@@ -27,11 +27,14 @@ import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -47,6 +50,7 @@ import riffet.ui.design.SegmentedControl
 import riffet.ui.design.RiffetSwitch
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.design.LocalRiffetSurfaces
 
@@ -96,7 +100,18 @@ internal fun SettingsGroup(
 /** A setting with optional wrapping supporting text and a trailing control. */
 @Composable
 private fun SettingsLine(title: String, description: String?, modifier: Modifier = Modifier, enabled: Boolean = true, trailing: @Composable () -> Unit) {
-    GroupRow(title = title, subtitle = description, subtitleLines = Int.MAX_VALUE, modifier = modifier.settingsSearchAnchor(title), enabled = enabled, trailing = trailing)
+    // Dim the whole row uniformly once with normal fg title and fg3 subtitle so disabled rows never
+    // invert contrast (GroupRow dims only its title to disabledContent while leaving subtitle at fg3).
+    val motion = LocalRiffetMotion.current
+    val dimmed = if (enabled) Modifier else Modifier.alpha(motion.disabledOpacity)
+    GroupRow(
+        title = title,
+        subtitle = description,
+        subtitleLines = Int.MAX_VALUE,
+        modifier = modifier.then(dimmed).settingsSearchAnchor(title),
+        enabled = true,
+        trailing = trailing,
+    )
 }
 
 /** Keep the label intact; move a wide control below it when both cannot share a line. */
@@ -167,12 +182,14 @@ internal fun SettingsSwitchRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    // SettingsLine applies disabledOpacity once to the entire row; keep the passive switch picture
+    // at enabled = true so it is not double-dimmed beneath the row's alpha.
     SettingsLine(
         title = title,
         description = description,
         enabled = enabled,
         modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-    ) { SettingsSwitch(checked = checked, enabled = enabled, onCheckedChange = null) }
+    ) { SettingsSwitch(checked = checked, enabled = true, onCheckedChange = null) }
 }
 
 /**
@@ -194,6 +211,7 @@ internal fun SettingsChoiceRow(
 ) {
     var open by remember { mutableStateOf(false) }
     val colors = LocalRiffetColors.current
+    val motion = LocalRiffetMotion.current
     androidx.compose.runtime.LaunchedEffect(openRequest) {
         if (openRequest) {
             open = true
@@ -205,6 +223,9 @@ internal fun SettingsChoiceRow(
         // settings show it as the summary under the title, grouped (iOS-like) styles at the row's end.
         val current = options.firstOrNull { it.first == value }?.second ?: value
         val trailing = LocalInterfaceStyle.current.components.lists.grouped
+        val rowModifier = Modifier
+            .then(if (enabled) Modifier else Modifier.semantics { disabled() }.alpha(motion.disabledOpacity))
+            .settingsSearchAnchor(title)
         GroupRow(
             // A setting's description is read in full (mobile.md §1.1: setting labels may wrap).
             title = title,
@@ -212,7 +233,7 @@ internal fun SettingsChoiceRow(
             subtitleLines = 4, leading = leading,
             value = current.takeIf { trailing },
             chevron = true, chevronIcon = riffet.ui.icons.RiffetIcons.ChevronsUpDown,
-            enabled = enabled, onClick = { open = true }, modifier = Modifier.settingsSearchAnchor(title),
+            enabled = true, onClick = if (enabled) ({ open = true }) else null, modifier = rowModifier,
         )
         // Anchored at the row's end, where the value is.
         Box(Modifier.align(Alignment.TopEnd)) {

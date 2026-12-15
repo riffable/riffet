@@ -108,7 +108,15 @@ internal fun TerminalBenchScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                if (!materialBackdropEnabled) HorizontalDivider(color = colors.line)
+                val style = LocalInterfaceStyle.current
+                val surfaces = LocalRiffetSurfaces.current
+                val backdropEnabled = materialBackdropEnabled
+                if (!backdropEnabled) {
+                    HorizontalDivider(
+                        thickness = style.metrics.hairlineWidth,
+                        color = if (style.components.surfaces.softLines) surfaces.hairline else colors.line,
+                    )
+                }
             }
         },
     ) { contentInsets ->

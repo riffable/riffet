@@ -95,7 +95,7 @@ internal fun TimelineDisclosure(
                 }
             }
             when {
-                detail != null -> {
+                detail != null -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.widthIn(max = 200.dp)) { title() }
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -104,7 +104,7 @@ internal fun TimelineDisclosure(
                         color = colors.fg3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     trail()
                 }
@@ -114,8 +114,8 @@ internal fun TimelineDisclosure(
                     Box(Modifier.weight(1f, fill = false)) { title() }
                     trail()
                 }
-                else -> {
-                    Box(Modifier.weight(1f)) { title() }
+                else -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f, fill = false)) { title() }
                     trail()
                 }
             }
@@ -123,7 +123,7 @@ internal fun TimelineDisclosure(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(start = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp),
                 ) {
                     status()
                 }

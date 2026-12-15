@@ -8,10 +8,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import riffet.ui.design.AlertDialog
@@ -150,6 +152,7 @@ internal fun FolderFavoriteChips(state: FolderFavoritesState, currentPath: Strin
         LazyRow(
             state = row,
             modifier = modifier.fillMaxWidth().horizontalSwipeChild(row),
+            contentPadding = PaddingValues(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -204,6 +207,7 @@ private fun FavoriteChip(state: FolderFavoritesState, favorite: FolderFavorite, 
                 RiffetMenuItem(stringResource(Res.string.favorites_rename), onClick = { menu = false; renaming = true })
                 RiffetMenuItem(stringResource(Res.string.favorites_move_up), onClick = { menu = false; state.move(favorite, -1, reorderFailed) }, enabled = index > 0)
                 RiffetMenuItem(stringResource(Res.string.favorites_move_down), onClick = { menu = false; state.move(favorite, 1, reorderFailed) }, enabled = index in 0 until state.favorites.lastIndex)
+                RiffetMenuSeparator()
             }
             RiffetMenuItem(stringResource(Res.string.favorites_unfavorite), onClick = { menu = false; state.remove(favorite, removeFailed) }, danger = true)
         }

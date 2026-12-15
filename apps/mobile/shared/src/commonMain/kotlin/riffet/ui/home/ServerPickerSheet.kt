@@ -18,10 +18,12 @@ import riffet.contracts.ServerInfo
 import riffet.i18n.L10n
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.pairing.PairingIcons
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerPage
 import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 
@@ -43,14 +45,14 @@ internal fun ServerPickerSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = metrics.controlInset),
+                    .padding(bottom = metrics.sectionGap),
             ) {
                 options.forEach { item ->
                     val subtitle = item.subtitle.takeIf { it.isNotEmpty() && item.reason == null }
                     OptionRow(
                         label = item.name,
                         description = subtitle,
-                        icon = if (item.self) RiffetIcons.Monitor else RiffetIcons.Globe,
+                        icon = if (item.self) RiffetIcons.Monitor else PairingIcons.Server,
                         iconTint = if (item.usable) colors.fg2 else colors.fg4,
                         selected = item.id == selectedId,
                         disabledReason = item.reason,
@@ -105,7 +107,7 @@ internal fun ServerScopeSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = metrics.controlInset),
+                    .padding(bottom = metrics.sectionGap),
             ) {
                 OptionRow(
                     label = L10n.uiText("servers.scope.relevant"),
@@ -115,7 +117,7 @@ internal fun ServerScopeSheet(
                 )
                 OptionRow(
                     label = L10n.uiText("servers.scope.all"),
-                    icon = RiffetIcons.Globe,
+                    icon = RiffetIcons.LayoutGrid,
                     selected = selectedScope == ServerScopeKind.ALL,
                     onClick = { pick(ServerScopeKind.ALL) },
                 )
@@ -125,11 +127,13 @@ internal fun ServerScopeSheet(
                     selected = selectedScope == ServerScopeKind.LOCAL,
                     onClick = { pick(ServerScopeKind.LOCAL) },
                 )
+                if (peers.isNotEmpty()) RiffetMenuSeparator()
                 peers.forEach { peer ->
                     OptionRow(
                         label = peer.name,
                         description = peer.note?.takeIf { it.isNotBlank() } ?: formatServerPlatform(peer.platform).takeIf { it.isNotEmpty() },
-                        icon = RiffetIcons.Globe,
+                        icon = PairingIcons.Server,
+                        iconTint = if (peer.online) colors.fg2 else colors.fg4,
                         selected = selectedScope == ServerScopeKind.PEER && selectedPeerId == peer.id,
                         trailing = if (!peer.online) {
                             {

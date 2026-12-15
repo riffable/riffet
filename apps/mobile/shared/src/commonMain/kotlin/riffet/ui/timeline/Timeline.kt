@@ -589,10 +589,10 @@ internal fun Timeline(
             .riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(nestedDrag)
             .pointerInput(nestedDrag) { with(nestedDrag) { clearOnRelease() } }
             .onPlaced { listPlace[0] = it },
-        // Every tail state clears the composer's edge by the same small amount. A larger
-        // completed-only inset left the last status row floating above the input.
+        // Every tail state clears the composer's edge by the same small amount, while top padding
+        // leaves clean breathing room below the top bar's feather transition.
         contentPadding = remember(contentPadding, gutter, metrics) {
-            contentPadding.plus(start = gutter, end = gutter, top = metrics.controlInset, bottom = metrics.controlInset / 2)
+            contentPadding.plus(start = gutter, end = gutter, top = metrics.controlInset + 8.dp, bottom = metrics.controlInset / 2)
         },
     ) {
         items(
@@ -634,7 +634,7 @@ internal fun Timeline(
         }
         if (footer != null) {
             item(key = "timeline-footer", contentType = "footer") {
-                Box(Modifier.fillMaxWidth().padding(top = 12.dp)) { footer() }
+                Box(Modifier.fillMaxWidth()) { footer() }
             }
         }
     }

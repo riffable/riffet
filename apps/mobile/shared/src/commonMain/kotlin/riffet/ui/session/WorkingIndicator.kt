@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -78,8 +79,12 @@ internal fun WorkingIndicator(
     sending: Boolean = false,
     compacting: Boolean = false,
     progressLabel: String? = null,
+    /** False when an active TurnProcessHeader already states the running status; only the live speed is shown. */
+    showLabel: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val speed = outputRate?.takeUnless { stopping }?.let(::outputRateTag)
+    if (!showLabel && speed == null) return
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val motion = LocalRiffetMotion.current
@@ -89,47 +94,56 @@ internal fun WorkingIndicator(
     // A liveness pulse uses the long motion role; reduced motion leaves a steady status dot.
     val pulseDuration = motion.LONG * 3
     // motion-loop: liveness pulse, in steps; animate is false under reduced motion
-    val pulse = rememberSteppedTurn(animate && pulseDuration > 0, periodMillis = pulseDuration * 2L)
+    val pulse = rememberSteppedTurn(showLabel && animate && pulseDuration > 0, periodMillis = pulseDuration * 2L)
     // Tabular figures, so the timer does not shimmer sideways as it counts.
     val elapsedStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
     // Ticks only while the row is on screen; a settled transcript holds no timer.
-    val now = rememberTickingNow(active = true, visible = visibility.visible)
+    val now = rememberTickingNow(active = showLabel, visible = visibility.visible)
     val started = instantMillis(run?.updatedAt)
     val seconds = if (started == null) 0L else ((now - started) / 1_000L).coerceAtLeast(0L)
 
     Row(
-        modifier = modifier.visualWorkVisibility(visibility).fillMaxWidth().heightIn(min = metrics.smallIconSize + metrics.controlInset),
+        modifier = modifier
+            .visualWorkVisibility(visibility)
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .heightIn(min = metrics.smallIconSize + metrics.controlInset),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         rememberResourceEnvironment()
-        Spacer(
-            Modifier
-                .size(8.dp)
-                .graphicsLayer {
-                    // Out and back over one turn, 0.35 to full.
-                    val turn = pulse?.floatValue ?: 0.5f
-                    alpha = 0.35f + 0.65f * motion.Standard.transform(if (turn < 0.5f) turn * 2f else 2f - turn * 2f)
-                }
-                .clip(CircleShape)
-                .background(colors.accent),
-        )
-        Spacer(Modifier.width(metrics.controlInset / 2))
-        val label = when {
-            stopping -> L10n.uiText("activity.state.stopping")
-            resuming -> stringResource(Res.string.session_resuming)
-            sending -> stringResource(Res.string.session_sending)
-            compacting -> L10n.uiText("activity.compaction.running")
-            progressLabel != null -> progressLabel
-            else -> stringResource(Res.string.session_working)
+        var hasLeadingToken = false
+        if (showLabel) {
+            Spacer(
+                Modifier
+                    .size(6.dp)
+                    .graphicsLayer {
+                        // Out and back over one turn, 0.35 to full.
+                        val turn = pulse?.floatValue ?: 0.5f
+                        alpha = 0.35f + 0.65f * motion.Standard.transform(if (turn < 0.5f) turn * 2f else 2f - turn * 2f)
+                    }
+                    .clip(CircleShape)
+                    .background(colors.fg3),
+            )
+            Spacer(Modifier.width(8.dp))
+            val label = when {
+                stopping -> L10n.uiText("activity.state.stopping")
+                resuming -> stringResource(Res.string.session_resuming)
+                sending -> stringResource(Res.string.session_sending)
+                compacting -> L10n.uiText("activity.compaction.running")
+                progressLabel != null -> progressLabel
+                else -> stringResource(Res.string.session_working)
+            }
+            Text(text = label, style = typography.bodySmall, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            hasLeadingToken = true
+            if (!stopping && run != null && seconds > 0L) {
+                Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
+                Text(text = formatElapsed(seconds), style = elapsedStyle, color = colors.fg3, maxLines = 1)
+            }
         }
-        Text(text = label, style = typography.label, color = colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!stopping && run != null && seconds > 0L) {
-            Spacer(Modifier.width(metrics.controlInset / 2))
-            Text(text = formatElapsed(seconds), style = elapsedStyle, color = colors.fg3, maxLines = 1)
-        }
-        val speed = outputRate?.takeUnless { stopping }?.let(::outputRateTag)
         if (speed != null) {
-            Spacer(Modifier.width(metrics.controlInset / 2))
+            if (hasLeadingToken) {
+                Text(text = " · ", style = typography.caption, color = colors.fg4, maxLines = 1)
+            }
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text(speed.description) } },
@@ -166,12 +180,13 @@ internal fun DelegatedWorkIndicator(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .padding(top = 12.dp)
             .heightIn(min = metrics.smallIconSize + metrics.controlInset)
             .clickable(role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.size(8.dp).clip(CircleShape).background(colors.fg4))
-        Spacer(Modifier.width(metrics.controlInset / 2))
-        Text(text = label, style = typography.label, color = colors.fg3, maxLines = 1)
+        Spacer(Modifier.size(6.dp).clip(CircleShape).background(colors.fg4))
+        Spacer(Modifier.width(8.dp))
+        Text(text = label, style = typography.bodySmall, color = colors.fg3, maxLines = 1)
     }
 }

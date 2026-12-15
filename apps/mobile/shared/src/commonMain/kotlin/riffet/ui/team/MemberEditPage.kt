@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,12 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
-import riffet.contracts.AgentIds
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMemberAvatarInput
 import riffet.contracts.AgentMemberCreate
@@ -41,10 +42,12 @@ import riffet.shared.assistantProject
 import riffet.shared.assistantSettings
 import riffet.shared.isAssistant
 import riffet.shared.createTeamMember
-import riffet.ui.icons.AgentMark
+import riffet.ui.agents.AgentGlyph
+import riffet.ui.agents.agentName
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.home.HomeConfigModelSheet
 import riffet.ui.home.ProjectPickerSheet
 import riffet.ui.home.homeConfigSummary
@@ -54,8 +57,6 @@ import riffet.ui.settings.PageBanner
 import riffet.ui.settings.SettingsChoiceRow
 import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
-import riffet.ui.design.agentMarkTint
-import androidx.compose.ui.graphics.isSpecified
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
@@ -119,8 +120,9 @@ internal fun MemberEditPage(
 
     // The catalog is read against the project the member would start in.
     val config = rememberMemberConfig(api, "new-member")
-    val catalogProject = if (scopeKind == "project") project?.id else assistantProject(list.projects)?.id
     val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
+    val catalogProject = if (scopeKind == "project") project?.id
+        else assistantProject(list.projects)?.id ?: defaultMember?.projectId ?: projects.firstOrNull()?.id
     val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
     LaunchedEffect(config, catalogProject, settings, list.backendRevision) {
         catalogProject?.let { config.sync(it, settings, list.backendRevision) }
@@ -194,8 +196,15 @@ internal fun MemberEditPage(
             }
         }
         SettingsGroup("") { GroupField(value = name, onValueChange = { name = it }, placeholder = stringResource(Res.string.team_name), enabled = !busy) }
-        SettingsGroup(stringResource(Res.string.team_role)) {
-            GroupField(value = role, onValueChange = { role = it }, singleLine = false, minLines = 4, enabled = !busy)
+        SettingsGroup("") {
+            GroupField(
+                value = role,
+                onValueChange = { role = it },
+                placeholder = stringResource(Res.string.team_role),
+                singleLine = false,
+                minLines = 4,
+                enabled = !busy,
+            )
         }
         SettingsFootnote(stringResource(Res.string.team_role_footer))
         SettingsGroup("") {
@@ -219,14 +228,31 @@ internal fun MemberEditPage(
                 value = mode, enabled = !busy,
                 onSelect = { modeChoice = it },
             )
-            // The summary (model, effort, profile) runs long: under the title rather than squeezing it. The mark goes at
-            // the end so the card's dividers keep one inset.
+            // The summary (model, effort, profile) runs long: under the title rather than squeezing it. The agent
+            // mark and name sit at the end so the card's dividers keep one inset.
+            val agentEnabled = !busy && catalogProject != null
+            val agentLabel = agentName(config.agent)
+            val agentTextColor = if (agentEnabled) colors.fg3 else LocalRiffetSurfaces.current.disabledContent
             GroupRow(
                 title = stringResource(Res.string.team_agent_model),
                 subtitle = homeConfigSummary(config),
-                trailing = { riffet.ui.agents.AgentGlyph(config.agent, size = metrics.iconSize) },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+                    ) {
+                        AgentGlyph(config.agent, size = metrics.smallIconSize)
+                        Text(
+                            text = agentLabel,
+                            style = LocalRiffetTypography.current.bodySmall,
+                            color = agentTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
                 chevron = true,
-                enabled = !busy && catalogProject != null,
+                enabled = agentEnabled,
                 onClick = { modelSheet = true },
             )
         }

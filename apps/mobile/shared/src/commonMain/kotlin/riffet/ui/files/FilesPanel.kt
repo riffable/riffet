@@ -5,9 +5,12 @@ import riffet.ui.preview.htmlPreviewSupported
 import riffet.ui.preview.nativePdfSupported
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.plus
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.imePadding
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.surfaces
 import androidx.compose.ui.semantics.Role
 import riffet.ui.favorites.FolderFavoriteChips
@@ -65,6 +68,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import riffet.contracts.FileEntry
@@ -194,7 +199,7 @@ private fun FilesBrowser(
 @Composable
 private fun FilePageChrome(
     title: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onClose: () -> Unit,
     /** A file page's directory under its name (mobile.md §9.3). */
     subtitle: String? = null,
@@ -203,15 +208,28 @@ private fun FilePageChrome(
     bottomBar: (@Composable () -> Unit)? = null,
     /** Replaces the title bar (the directory's search field); [onBack] is then the field's arrow. */
     searchBar: (@Composable () -> Unit)? = null,
-    closeInBar: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     RiffetPageScaffold(topBar = {
         if (searchBar != null) searchBar()
-        else PageTopBar(title = title, onBack = onBack, subtitle = subtitle) {
+        else if (onBack != null) PageTopBar(title = title, onBack = onBack, subtitle = subtitle) {
             actions()
-            if (closeInBar) PageBarAction(icon = RiffetIcons.Close, description = stringResource(Res.string.files_close), onClick = onClose)
-        }
+        } else StyleTopBar(
+            title = {
+                val centered = LocalInterfaceStyle.current.components.navigation.centeredTitle
+                Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+                    Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!subtitle.isNullOrEmpty()) {
+                        Text(subtitle, style = LocalRiffetTypography.current.caption, color = LocalRiffetColors.current.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            navigation = {},
+            actions = {
+                actions()
+                PageBarAction(icon = RiffetIcons.Close, description = stringResource(Res.string.files_close), onClick = onClose)
+            },
+        )
         header()
     }, bottomBar = bottomBar, content = content)
 }
@@ -272,11 +290,11 @@ private fun DirectoryPage(
             RiffetMenuItem(stringResource(Res.string.files_refresh), { close(); scope.launch { controller.refresh() } }, icon = RiffetIcons.Refresh, enabled = !directory.loading)
             RiffetMenuItem(stringResource(Res.string.files_close), { close(); onClose() }, icon = RiffetIcons.Close)
         }
-    }, closeInBar = false, searchBar = if (searching) ({
+    }, searchBar = if (searching) ({
         FilesSearchBar(query, { query = it }, stringResource(if (searchMode == SearchMode.NAME) Res.string.files_search_name_placeholder else Res.string.files_search_content_placeholder), closeSearch)
     }) else null, header = {
         if (searching) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(start = metrics.pageInset, end = metrics.pageInset, bottom = 4.dp)) {
                 SettingsSegmented(
                     options = SearchMode.entries.map { it.id to stringResource(if (it == SearchMode.NAME) Res.string.files_mode_name else Res.string.files_mode_content) },
                     value = mode, onSelect = { mode = it },
@@ -359,28 +377,41 @@ private fun FilePreviewPage(
     val outside = isAbsolutePath(path) || path == "~" || path.startsWith("~/")
     // Downloading reads the file as it is, so it does not wait on, or depend on, a preview that may fail.
     val download = if (downloadsSupported) ({ DownloadCenter.shared.start(api, projectId, path) }) else null
-    val textPreview = value != null && !(html && renderHtml) && value.image == null && !value.binary
-    val canEdit = value != null && value.editable && writeSupported && textPreview
-    val footer: (@Composable () -> Unit)? = if (value != null && textPreview) ({ TextPreviewFooter(value) }) else null
+    // Independent of the preview/source toggle so the edit icon stays in a fixed bar slot when switching tabs.
+    val canEdit = value != null && value.editable && writeSupported && value.image == null && !value.binary
     // The name is what the reader looks for; the directory is the line under it.
+    // Outside-project files surface read-only status inline in the subtitle instead of stacking a top banner.
     val shownPath = tildePath(path)
+    val directory = shownPath.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }
+    val outsideLabel = stringResource(Res.string.files_outside_banner)
+    val subtitle = when {
+        value != null && outside && directory != null -> "$outsideLabel · $directory"
+        value != null && outside -> outsideLabel
+        else -> directory
+    }
+    val metrics = LocalInterfaceStyle.current.metrics
     FilePageChrome(shownPath.substringAfterLast('/'), onBack, onClose,
-        subtitle = shownPath.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }, actions = {
-        if (canEdit && value != null) PageBarAction(icon = RiffetIcons.Pencil, description = stringResource(Res.string.files_edit), onClick = { onEdit(value) })
+        subtitle = subtitle, actions = {
+        if (canEdit && value != null) PageBarAction(
+            icon = RiffetIcons.Pencil,
+            description = stringResource(Res.string.files_edit),
+            onClick = { onEdit(value) },
+            enabled = sitePage == null || sitePage == entryPath,
+        )
         if (download != null) PageBarAction(icon = RiffetIcons.Download, description = stringResource(Res.string.files_download_file), onClick = download)
+        PageMoreAction { close ->
+            RiffetMenuItem(stringResource(Res.string.files_refresh), { close(); refresh++ }, icon = RiffetIcons.Refresh, enabled = !loading)
+            RiffetMenuItem(stringResource(Res.string.files_close), { close(); onClose() }, icon = RiffetIcons.Close)
+        }
     }, header = {
         error?.let { message -> BannerBox(message, SettingsNoticeKind.ERROR, stringResource(Res.string.files_retry)) { refresh++ } }
-        if (value != null) {
-            if (outside) BannerBox(stringResource(Res.string.files_outside_banner), SettingsNoticeKind.INFO)
-            if (html && !media) Box(Modifier.fillMaxWidth().padding(horizontal = LocalInterfaceStyle.current.metrics.pageInset, vertical = 8.dp)) {
-                SettingsSegmented(
-                    options = listOf("preview" to stringResource(Res.string.files_preview), "source" to stringResource(Res.string.files_source)),
-                    value = if (renderHtml) "preview" else "source", onSelect = { renderHtml = it == "preview" },
-                )
-            }
-            if (textPreview && value.truncated) BannerBox(stringResource(Res.string.files_truncated), SettingsNoticeKind.INFO)
+        if (value != null && html && !media) Box(Modifier.fillMaxWidth().padding(start = metrics.pageInset, end = metrics.pageInset, bottom = 4.dp)) {
+            SettingsSegmented(
+                options = listOf("preview" to stringResource(Res.string.files_preview), "source" to stringResource(Res.string.files_source)),
+                value = if (renderHtml) "preview" else "source", onSelect = { renderHtml = it == "preview" },
+            )
         }
-    }, bottomBar = footer) { insets ->
+    }) { insets ->
         Box(Modifier.fillMaxSize().blurOnTap()) {
             if (value != null)
                 PreviewBody(value, api, projectId, page.line, page.visualization, download, html && (media || renderHtml), insets) { sitePage = it }
@@ -457,7 +488,8 @@ private fun BrowseBody(
     }
 
     val now = platformNowMillis()
-    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = insets) {
+    val listPadding = remember(insets) { insets.plus(bottom = 8.dp) }
+    LazyColumn(Modifier.fillMaxSize().imePadding(), state = listState, contentPadding = listPadding) {
         if (loading) {
             item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
@@ -557,8 +589,9 @@ private fun SearchBody(
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    val listPadding = remember(insets) { insets.plus(bottom = 16.dp) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = insets) {
+    LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = listPadding) {
         if (searching) {
             item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
@@ -636,7 +669,7 @@ private fun PreviewBody(
                 PlatformPdfPreview(api, projectId, preview.path, preview.hash, Modifier.fillMaxSize()) { pdfFailed = true }
             preview.render?.kind == "pdf" -> BinaryMessage(preview, onDownload)
             renderHtml -> HtmlFilePreview(api, projectId, preview.path, visualization, Modifier.fillMaxSize(),
-                generated = preview.render != null, media = preview.render?.kind == "media")
+                generated = preview.render != null, media = preview.render?.kind == "media", version = preview.hash)
             preview.image != null -> ImagePreview(preview, projectId)
             else -> BinaryMessage(preview, onDownload)
         }
@@ -668,28 +701,78 @@ private fun TextPreview(preview: FilePreview, requestedLine: Int?, insets: Paddi
         listState.scrollToItem(index)
     }
 
+    val contentPadding = remember(insets) { TopSidePadding(insets, bottom = 8.dp) }
+
     // One horizontal viewport keeps every code line aligned; vertical padding remains inside
-    // the lazy list, allowing its recorded content to scroll behind the fixed chrome.
-    Box(Modifier.fillMaxSize().riffetHorizontalScroll(rememberScrollState())) {
-        LazyColumn(state = listState, modifier = Modifier.fillMaxHeight(), contentPadding = insets) {
-            items(lines.size, key = { it }) { index ->
-                LineRow(
-                    number = index + 1,
-                    text = highlighted?.getOrNull(index) ?: AnnotatedString(lines[index]),
-                    highlighted = requestedLine == index + 1,
-                )
+    // the lazy list so code scrolls cleanly under the top chrome while ending above the opaque footer.
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth().riffetHorizontalScroll(rememberScrollState())) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxHeight(), contentPadding = contentPadding) {
+                items(lines.size, key = { it }) { index ->
+                    LineRow(
+                        number = index + 1,
+                        text = highlighted?.getOrNull(index) ?: AnnotatedString(lines[index]),
+                        highlighted = requestedLine == index + 1,
+                    )
+                }
             }
         }
+        TextPreviewFooter(preview, insets)
     }
 }
 
+/** Preserves top/side chrome insets while clearing bottom space for a sibling footer. */
+private data class TopSidePadding(val base: PaddingValues, val bottom: Dp = 0.dp) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection) = base.calculateLeftPadding(layoutDirection)
+    override fun calculateTopPadding() = base.calculateTopPadding()
+    override fun calculateRightPadding(layoutDirection: LayoutDirection) = base.calculateRightPadding(layoutDirection)
+    override fun calculateBottomPadding() = bottom
+}
+
+/** Preserves bottom/side system insets for a footer docked at the bottom of a full-bleed scaffold body. */
+private data class BottomSidePadding(val base: PaddingValues) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection) = base.calculateLeftPadding(layoutDirection)
+    override fun calculateTopPadding() = 0.dp
+    override fun calculateRightPadding(layoutDirection: LayoutDirection) = base.calculateRightPadding(layoutDirection)
+    override fun calculateBottomPadding() = base.calculateBottomPadding()
+}
+
 @Composable
-private fun TextPreviewFooter(preview: FilePreview) {
+private fun TextPreviewFooter(preview: FilePreview, insets: PaddingValues) {
     val colors = LocalRiffetColors.current
+    val surface = LocalRiffetSurfaces.current
     val typography = LocalRiffetTypography.current
+    val metrics = LocalInterfaceStyle.current.metrics
     val lineCount = remember(preview.content) { preview.content.count { it == '\n' } + 1 }
-    Row(Modifier.fillMaxWidth().height(28.dp).padding(horizontal = LocalInterfaceStyle.current.metrics.pageInset), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(Res.string.files_line_count, lineCount, formatBytes(preview.size)), style = typography.caption, color = colors.fg3)
+    val meta = stringResource(Res.string.files_line_count, lineCount, formatBytes(preview.size))
+    val truncatedNote = if (preview.truncated) stringResource(Res.string.files_truncated) else null
+    val summary = if (truncatedNote != null) "$meta · $truncatedNote" else meta
+    val safePadding = remember(insets) { BottomSidePadding(insets) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(surface.page),
+    ) {
+        Box(Modifier.fillMaxWidth().height(metrics.hairlineWidth).background(surface.hairline))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(safePadding)
+                .padding(start = metrics.pageInset, end = metrics.pageInset, top = 8.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (preview.truncated) {
+                Icon(RiffetIcons.Info, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(14.dp))
+            }
+            Text(
+                summary,
+                style = typography.caption,
+                color = colors.fg3,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

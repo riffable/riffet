@@ -33,6 +33,7 @@ import riffet.ui.design.GroupShape
 import riffet.ui.design.GroupSpacer
 import riffet.ui.design.GroupTitle
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetIconButton
 import riffet.ui.design.cardEdge
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.LocalRiffetSurfaces
@@ -62,7 +63,6 @@ import riffet.ui.design.SidePaneFootnoteTop
 import riffet.ui.design.SidePaneHeadTop
 import riffet.ui.design.SidePaneRoleInset
 import riffet.ui.design.SidePaneSheetMark
-import riffet.ui.design.SidePaneSheetTop
 import riffet.ui.design.SidePaneSubtitleGap
 import riffet.ui.design.SidePaneTileGap
 import riffet.ui.design.SidePaneTileHeight
@@ -73,6 +73,7 @@ import riffet.ui.design.SidePaneTitleInset
 import riffet.ui.design.SidePaneTitleTop
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetDarkTheme
@@ -262,9 +263,12 @@ internal fun PaneActionBar(actions: List<PaneAction>) {
 @Composable
 internal fun PaneGap() = GroupSpacer()
 
-/** Room for the last block above the gesture bar. */
+/** Room for the last block and footnote above the navigation bar. */
 @Composable
-internal fun PaneEnd() = Box(Modifier.width(LocalInterfaceStyle.current.metrics.pageInset).height(LocalInterfaceStyle.current.metrics.sectionGap))
+internal fun PaneEnd() {
+    val metrics = LocalInterfaceStyle.current.metrics
+    Spacer(Modifier.height(metrics.sectionGap + metrics.controlInset))
+}
 
 /** The status bar's height over a side panel, which draws its own paper behind it and pads its content itself. */
 internal val LocalPaneTopInset = compositionLocalOf { 0.dp }
@@ -441,16 +445,24 @@ internal fun PaneMoreSheet(
         val colors = LocalRiffetColors.current
         val type = LocalRiffetTypography.current
         val act: (() -> Unit) -> Unit = { action -> action(); host?.dismiss?.invoke() }
+        // Header geometry aligned with SessionActionsSheet (mobile.md §2.5): mark, title + meta, and close button.
+        val slot = metrics.barHeight - metrics.controlInset
+        val density = LocalDensity.current
+        val firstLine = with(density) { ((slot - type.barTitle.lineHeight.toDp()) / 2).coerceAtLeast(0.dp) }
+        val markTop = ((slot - SidePaneSheetMark.dp) / 2).coerceAtLeast(0.dp)
         Row(
-            Modifier.fillMaxWidth().padding(start = SheetInset, end = SheetInset, top = SidePaneSheetTop.dp, bottom = metrics.controlInset),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+            Modifier.fillMaxWidth().padding(start = SheetInset, end = metrics.controlInset / 3, top = metrics.controlInset, bottom = metrics.controlInset / 2),
+            verticalAlignment = Alignment.Top,
         ) {
-            Box(Modifier.size(SidePaneSheetMark.dp), contentAlignment = Alignment.Center) { mark() }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = type.barTitle, color = colors.fg)
-                if (!meta.isNullOrBlank()) Text(meta, style = type.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Box(Modifier.padding(top = markTop).size(SidePaneSheetMark.dp), contentAlignment = Alignment.Center) { mark() }
+            Spacer(Modifier.width(metrics.controlInset))
+            Column(Modifier.weight(1f).padding(top = firstLine)) {
+                Text(title, style = type.barTitle, color = colors.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!meta.isNullOrBlank()) Text(meta, style = type.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
+            }
+            RiffetIconButton(onClick = { host?.dismiss?.invoke() }, modifier = Modifier.size(slot)) {
+                Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
             }
         }
         content(act)
@@ -458,6 +470,6 @@ internal fun PaneMoreSheet(
     }
 }
 
-/** The space before a removal in a [PaneMoreSheet]. */
+/** The separator before a destructive removal in a [PaneMoreSheet]. */
 @Composable
-internal fun PaneSheetGap() = Spacer(Modifier.height(LocalInterfaceStyle.current.metrics.menuGroupGap * 2))
+internal fun PaneSheetGap() = RiffetMenuSeparator()

@@ -249,7 +249,11 @@ internal fun Workbench(
             if (navigation.visit == visit && !store.unauthenticated.value) store.select(target)
         }
     }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val openSession: (Session) -> Unit = { target ->
+        focusManager.clearFocus()
+        keyboard?.hide()
         navigation.open(target)
         selectOpenedSession(target)
     }
@@ -578,12 +582,21 @@ internal fun Workbench(
             }
         }
         val startDrawer: @Composable () -> Unit = {
+                val signedOut by store.unauthenticated.collectAsState()
+                val rawStatus by store.listConnection.collectAsState()
+                val needsRepairLabel = stringResource(Res.string.settings_paired_needs_repair)
+                val drawerStatus = when {
+                    signedOut -> riffet.ui.state.ConnectionView.Disconnected(needsRepairLabel)
+                    list.error != null && !list.unreachable && rawStatus is riffet.ui.state.ConnectionView.Current ->
+                        riffet.ui.state.ConnectionView.Disconnected(list.error.orEmpty())
+                    else -> rawStatus
+                }
                 WorkbenchDrawer(
                     api = api,
                     store = store,
                     figures = drawerFigures,
                     connection = connection,
-                    status = store.listConnection.collectAsState().value,
+                    status = drawerStatus,
                     onPaired = onPaired,
                     onRepair = { address ->
                         navigation.drawerOpen = false
@@ -706,7 +719,20 @@ internal fun Workbench(
             Box(Modifier.fillMaxSize().traceFirstDraw("workbench ${layout.windowWidth} x ${layout.windowHeight}; tablet=${layout.tablet}")) {
                 if (layout.small) {
                     if (!covering) SmallWindowHome(store, list.sessions, onOpenSession = openSession)
-                } else CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !overTabs)) {
+                } else {
+                    val tabsCover = (sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs }
+                    // Treat the covered tabs as in view whenever the covering page is sliding in or out
+                    // (including back gestures), so KeyboardPadding and collectAsStateWhileShown stay in
+                    // sync before the underlying tab is uncovered instead of snapping on the final frame.
+                    val tabsUncovering by remember(tabsCover) {
+                        derivedStateOf {
+                            tabsCover != null && (tabsCover.dragging || tabsCover.settling || tabsCover.revealed > 0f || tabsCover.preview > 0f)
+                        }
+                    }
+                    CompositionLocalProvider(
+                        LocalPageActive provides (LocalPageActive.current && !overTabs),
+                        LocalPageInView provides (LocalPageInView.current || (LocalPageActive.current && tabsUncovering)),
+                    ) {
                     val activeTabs = riffet.ui.theme.visualWorkActive()
                     val ime = WindowInsets.ime
                     val density = LocalDensity.current
@@ -729,7 +755,7 @@ internal fun Workbench(
                     val opaquePage = pageColor().alpha == 1f
                     Box(tabBounds.then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier)
                         .coveredBy(
-                            (sessionPage.takeIf { covering } ?: teamPageState).takeIf { overTabs },
+                            tabsCover,
                             opaqueCover = covering && !layout.tablet && layout.tabletop == null && opaquePage,
                         )
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
@@ -779,6 +805,7 @@ internal fun Workbench(
                                 // away keeps its controls out of reach without consuming, so a swipe that
                                 // starts on it still reaches the drawers' arbiter. Read at hit time.
                                 val parentActiveState = rememberUpdatedState(LocalPageActive.current)
+                                val parentInViewState = rememberUpdatedState(LocalPageInView.current)
                                 val pageActiveState = remember(navigation, shown) {
                                     derivedStateOf { parentActiveState.value && navigation.tab == shown }
                                 }
@@ -787,7 +814,7 @@ internal fun Workbench(
                                 }
                                 val pageInViewState = remember(tabPager, tabSwipe, page, inViewState) {
                                     derivedStateOf {
-                                        parentActiveState.value && inViewState.value &&
+                                        (parentActiveState.value || parentInViewState.value) && inViewState.value &&
                                             (tabSwipe.isSwiping || !tabPager.isScrollInProgress || page == tabSwipe.heading)
                                     }
                                 }
@@ -822,6 +849,7 @@ internal fun Workbench(
                                                                 onOpenSession = openSession,
                                                                 onImportSession = { importScope = ImportScope(homeProject?.id) },
                                                                 onOpenTerminal = { id, title -> navigation.terminal = TerminalTarget(id, title) },
+                                                                onRepair = { navigation.requestPairing(api?.baseUrl) },
                                                             )
                                                         }
                                                     }
@@ -971,6 +999,7 @@ internal fun Workbench(
                                 }
                             }
                         }
+                    }
                     }
                 }
                 if (teamCovering && teamPage != null) CompositionLocalProvider(LocalPageActive provides (LocalPageActive.current && !covering)) {

@@ -49,7 +49,6 @@ import riffet.shared.MemberRowMark
 import riffet.shared.MemberRowState
 import riffet.ui.page.PageBarAction
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
@@ -153,7 +152,7 @@ internal fun TeamHeader(
                 Row(Modifier.pickerAnchor(anchor.member).clickable(role = Role.Button, onClickLabel = switchLabel) { onToggle(!open) }
                     .height(metrics.controlHeight).padding(horizontal = metrics.controlInset / 2),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
-                    MemberAvatar(current, metrics.iconSlot)
+                    MemberAvatar(current, metrics.iconSlot, background = colors.bgMuted)
                     Text(current.name, style = type.barTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Icon(RiffetIcons.ChevronDown, null, Modifier.size(metrics.smallIconSize), colors.fg3)
                 }
@@ -238,8 +237,8 @@ internal fun TeamHeader(
  */
 @Composable
 private fun AvatarStack(current: AgentMember, members: List<AgentMember>, count: Int, waiting: Boolean) {
-    val disc = LocalRiffetSurfaces.current.floating
     val colors = LocalRiffetColors.current
+    val disc = colors.bgMuted
     val behind = remember(current.id, members, count) { members.filter { it.id != current.id }.take(count) }
     val spots = StackGeometry.spots(behind.size)
     val left = spots.minOf { it.x }
@@ -253,11 +252,13 @@ private fun AvatarStack(current: AgentMember, members: List<AgentMember>, count:
         // Farthest first, so each nearer avatar cuts its gap out of the ones already drawn.
         behind.indices.reversed().forEach { index ->
             val spot = spots[index + 1]
-            CutOut(spot.x - left, spot.y - top, spot.size) { MemberAvatar(behind[index], spot.size, background = disc, faceOffset = spot.face) }
+            CutOut(spot.x - left, spot.y - top, spot.size) {
+                MemberAvatar(behind[index], spot.size, modifier = Modifier.background(disc, CircleShape), background = disc, faceOffset = spot.face)
+            }
         }
         CutOut(spots[0].x - left, spots[0].y - top, spots[0].size) {
             Crossfade(current, animationSpec = LocalRiffetMotion.current.medium(), label = "teamFront") { member ->
-                MemberAvatar(member, spots[0].size, background = disc)
+                MemberAvatar(member, spots[0].size, modifier = Modifier.background(disc, CircleShape), background = disc)
             }
         }
         val far = spots.last()
@@ -267,7 +268,7 @@ private fun AvatarStack(current: AgentMember, members: List<AgentMember>, count:
     }
 }
 
-/** Something of [size] at ([x], [y]) in the stack, first clearing a ring around itself out of whatever lies under it. */
+/** Something of [size] at ([x], [y]) in the stack, clearing a ring around itself out of whatever lies under it. */
 @Composable
 private fun CutOut(x: Dp, y: Dp, size: Dp, content: @Composable () -> Unit) {
     Box(

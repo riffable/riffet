@@ -1,6 +1,8 @@
 package riffet.ui.timeline
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.theme.rememberVisualWorkVisibility
+import riffet.ui.theme.visualWorkVisibility
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
@@ -45,10 +48,18 @@ internal fun TurnProcessHeader(
 ) {
     val colors = TimelineTheme.colors
     val running = row.running
+    val visibility = rememberVisualWorkVisibility()
+    val now = rememberTickingNow(active = running, visible = visibility.visible)
     val startMillis = instantMillis(row.startedAt)
     val endMillis = instantMillis(row.endedAt)
-    val seconds = if (running || startMillis == null || endMillis == null) 0L else ((endMillis - startMillis) / 1_000L).coerceAtLeast(0L)
+    val seconds = when {
+        startMillis == null -> 0L
+        running -> ((now - startMillis) / 1_000L).coerceAtLeast(0L)
+        endMillis == null -> 0L
+        else -> ((endMillis - startMillis) / 1_000L).coerceAtLeast(0L)
+    }
     val label = when {
+        running && seconds > 0 -> "${stringResource(Res.string.timeline_process_working)} · ${formatElapsed(seconds)}"
         running -> stringResource(Res.string.timeline_process_working)
         stopped && seconds > 0 -> stringResource(Res.string.timeline_process_stopped_elapsed, formatElapsed(seconds))
         stopped -> stringResource(Res.string.timeline_process_stopped)
@@ -59,6 +70,7 @@ internal fun TurnProcessHeader(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+            .visualWorkVisibility(visibility)
             .fillMaxWidth()
             .heightIn(min = TimelineRhythm.toolRowHeight)
             .clip(RoundedCornerShape(LocalInterfaceStyle.current.rowRadius))
@@ -79,8 +91,10 @@ internal fun TurnProcessHeader(
             style = TimelineTheme.type.rowLabel.copy(fontFeatureSettings = "tnum"),
             color = colors.fg2,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
         )
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(6.dp))
         Chevron(open)
     }
 }
@@ -92,6 +106,7 @@ internal fun TurnFooterRow(text: String?, endedAt: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         text?.let { CopyTextButton(it, stringResource(Res.string.timeline_copy_answer)) }
         formatDateTime(endedAt)?.let { time ->
+            if (text != null) Spacer(Modifier.width(4.dp))
             Text(
                 text = time,
                 style = TimelineTheme.type.caption,

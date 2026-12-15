@@ -1,14 +1,18 @@
 package riffet.ui.plugins
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.i18n.L10n
@@ -19,9 +23,12 @@ import riffet.shared.ViewDeclaration
 import riffet.shared.localizedPluginText
 import riffet.ui.agents.rememberAgentVector
 import riffet.ui.agents.rememberPluginViewIcon
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.icons.AgentMarks
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
@@ -92,6 +99,9 @@ private val GROUP_LOCATIONS: Map<PluginGroup, Set<String>> = mapOf(
  */
 @Composable
 internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = LocalRiffetColors.current.fg, serverId: String = "") {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
     val declared = plugin?.declared
     val group = remember(plugin) { plugin?.placement ?: PluginGroup.BACKGROUND }
     val agent = if (group == PluginGroup.AGENTS) declared?.agentBackends?.firstOrNull()?.id else null
@@ -103,12 +113,27 @@ internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = Local
         agent != null && AgentMarks.vector(agent) != null -> riffet.ui.agents.AgentGlyph(agent, size = size)
         agent != null && agentVector != RiffetIcons.Bot -> Icon(agentVector, contentDescription = null, tint = tint, modifier = Modifier.size(size))
         viewIcon != null -> Icon(viewIcon, contentDescription = null, tint = tint, modifier = Modifier.size(size))
-        else -> Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-            Text(
-                plugin?.shownTitle?.trim()?.take(1)?.uppercase().orEmpty(),
-                style = LocalRiffetTypography.current.row.copy(fontWeight = FontWeight.Normal),
-                color = tint, maxLines = 1,
-            )
+        else -> {
+            val shape = RoundedCornerShape(metrics.iconTileRadius)
+            val density = LocalDensity.current
+            val glyphSize = with(density) { (size * 0.54f).toSp() }
+            val glyphLineHeight = with(density) { (size * 0.64f).toSp() }
+            Box(
+                Modifier.size(size).clip(shape).background(surfaces.press),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    plugin?.shownTitle?.trim()?.take(1)?.uppercase().orEmpty(),
+                    style = LocalRiffetTypography.current.caption.copy(
+                        fontSize = glyphSize,
+                        lineHeight = glyphLineHeight,
+                        fontWeight = EmphasisWeight,
+                    ),
+                    color = colors.fg2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                )
+            }
         }
     }
 }

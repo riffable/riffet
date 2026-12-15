@@ -32,6 +32,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.PickerPages
 import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.SheetActionRow
 import riffet.ui.pickers.SheetInset
 import riffet.ui.session.backendName
@@ -107,8 +108,8 @@ internal fun SessionActionsSheet(
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
-                        // The mark's badge already draws the status; this line only names it.
-                        if (task != null) Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
+                        // Only show the task status line in the header when the editable action row below isn't shown.
+                        if (task != null && onTaskStatus == null) Text(stringResource(Res.string.timeline_task_number, task.number.toInt()) + " · " + stringResource(taskStatusLabel(task.status)),
                             style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
                     }
@@ -131,7 +132,7 @@ internal fun SessionActionsSheet(
                     onClick = { act { onArchive(!archived) } },
                 )
                 if (onDelete != null) {
-                    Spacer(Modifier.height(metrics.menuGroupGap * 2))
+                    RiffetMenuSeparator()
                     SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
                         onClick = { act(onDelete) })
                 }

@@ -70,6 +70,18 @@ class TerminalTest : TerminalTestCase() {
         assertEquals("\u001b[<0;1;1M", mOutput.getOutputAndClear())
         mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, 11, 11, false)
         assertEquals("\u001b[<0;10;10m", mOutput.getOutputAndClear())
+
+        // Wheel reports and DECSET ?1003h (any-event mouse tracking, used by Claude Code / TUIs).
+        mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_WHEELUP_BUTTON, 5, 5, true)
+        assertEquals("\u001b[<64;5;5M", mOutput.getOutputAndClear())
+        mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_WHEELDOWN_BUTTON, 5, 5, true)
+        assertEquals("\u001b[<65;5;5M", mOutput.getOutputAndClear())
+        enterString("\u001b[?1000l")
+        assertFalse(mTerminal.isMouseTrackingActive())
+        enterString("\u001b[?1003h")
+        assertTrue(mTerminal.isMouseTrackingActive())
+        enterString("\u001b[?1003l")
+        assertFalse(mTerminal.isMouseTrackingActive())
     }
 
     @Test

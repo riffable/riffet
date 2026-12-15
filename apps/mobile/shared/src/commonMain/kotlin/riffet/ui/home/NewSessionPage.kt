@@ -107,6 +107,10 @@ internal class NewSessionPlace(
     /** The server's name, or that there is none. */
     val server: String?,
     val online: Boolean,
+    /** Auth revoked or server error: takes precedence over [online] so the dot is never green. */
+    val error: Boolean = false,
+    /** Server unreachable / offline (amber dot), distinct from unconnected (neutral grey dot). */
+    val offline: Boolean = false,
     /** Sessions running in the project now. */
     val running: Int = 0,
     /** Opens the server sheet; null with a single server. */
@@ -180,8 +184,13 @@ private fun NewSessionTopBar(
         },
         actions = {
             if (onOpenTerminal != null) {
-                PageBarAction(RiffetIcons.Terminal, stringResource(Res.string.home_open_terminal), onOpenTerminal,
-                    enabled = terminalEnabled, tint = colors.fg)
+                PageBarAction(
+                    icon = RiffetIcons.Terminal,
+                    description = stringResource(Res.string.home_open_terminal),
+                    onClick = onOpenTerminal,
+                    enabled = terminalEnabled,
+                    tint = colors.fg,
+                )
             } else if (showMenu) {
                 Spacer(Modifier.width(metrics.controlHeight))
             }
@@ -295,7 +304,13 @@ private fun NewSessionServerLine(
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
-        StatusDot(if (place.online) colors.success else colors.fg4)
+        val dotColor = when {
+            place.error -> colors.danger
+            place.online -> colors.success
+            place.offline -> colors.warning
+            else -> colors.fg4
+        }
+        StatusDot(dotColor)
         val text = if (running && place.running > 0) "$server · ${stringResource(Res.string.session_projects_running, place.running)}" else server
         // No `tnum`: ColorOS's system sans draws a tabular hyphen, so 「Macbook-Pro-16」 came out spaced apart.
         Text(text, style = style, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)

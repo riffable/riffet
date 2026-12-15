@@ -21,9 +21,6 @@ import riffet.ui.pickers.pickerAnchor
 import riffet.ui.sessionlist.relativeTimeLabel
 import riffet.ui.timeline.rememberTickingNow
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,17 +33,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -55,7 +54,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +67,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -76,7 +75,6 @@ import riffet.contracts.AgentIds
 import riffet.contracts.FolderFavorite
 import riffet.contracts.MODEL_PICKER_BUDGET_STORED_MAX_AGE_MS
 import riffet.contracts.MODEL_PICKER_BUDGET_STORED_SCOPES
-import riffet.contracts.NativeBackendId
 import riffet.contracts.RiffetJson
 import riffet.contracts.UsageWindow
 import riffet.shared.AppPreferences
@@ -98,10 +96,8 @@ import riffet.stats.statsRangeBounds
 import riffet.ui.design.Group
 import riffet.ui.design.GroupInset
 import riffet.ui.design.GroupRow
-import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.design.SidePaneFootTop
 import riffet.ui.design.SidePaneRecentProjects
 import riffet.ui.design.SidePaneServerDot
 import riffet.ui.design.SidePaneServerHeight
@@ -113,8 +109,10 @@ import riffet.ui.home.projectsForServer
 import riffet.ui.home.selfServerName
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.pairing.displayServerAddress
 import riffet.ui.pickers.LOW_QUOTA_LEFT
 import riffet.ui.pickers.PickerOverlay
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.planName
 import riffet.ui.pickers.remainingPercent
 import riffet.ui.pickers.tightestWindow
@@ -127,7 +125,6 @@ import riffet.ui.state.ConnectionView
 import riffet.ui.state.SessionListState
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.design.Spinner
 import riffet.ui.timeline.StatusDot
@@ -205,6 +202,8 @@ internal fun WorkbenchDrawer(
         }
         return
     }
+    val metrics = LocalInterfaceStyle.current.metrics
+    val surfaces = LocalRiffetSurfaces.current
     Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.height(topInset))
         ServerRow(
@@ -226,19 +225,32 @@ internal fun WorkbenchDrawer(
             if (figures != null) Usage(figures, onStats)
             if (store != null) RecentProjects(store, onProject)
             PaneEnd()
+            Spacer(Modifier.height(metrics.controlInset))
         }
         val downloads = downloadsSupported
-        if (downloads || api != null) Group(Modifier.padding(top = SidePaneFootTop.dp, bottom = GroupInset)) {
-            if (downloads) {
-                val downloading = DownloadCenter.shared.items.collectAsState().value.any { it.state == DownloadState.RUNNING }
-                PaneRow(
-                    stringResource(if (downloading) Res.string.session_downloading else Res.string.session_downloads),
-                    leading = { PaneIcon(RiffetIcons.Download) }, onClick = onDownloads,
+        val canScrollDown by remember(scroll) { derivedStateOf { scroll.canScrollForward } }
+        if (downloads || api != null) {
+            if (canScrollDown) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = GroupInset)
+                        .height(metrics.hairlineWidth)
+                        .background(surfaces.hairline),
                 )
             }
-            if (api != null) {
-                PaneRow(stringResource(Res.string.drawer_terminal_sessions), leading = { PaneIcon(RiffetIcons.SquareTerminal) }, onClick = onTerminalSessions)
-                PaneRow(stringResource(Res.string.settings_extensions), leading = { PaneIcon(RiffetIcons.Puzzle) }, onClick = onExtensions)
+            Group(Modifier.padding(top = metrics.controlInset, bottom = GroupInset)) {
+                if (downloads) {
+                    val downloading = DownloadCenter.shared.items.collectAsState().value.any { it.state == DownloadState.RUNNING }
+                    PaneRow(
+                        stringResource(if (downloading) Res.string.session_downloading else Res.string.session_downloads),
+                        leading = { PaneIcon(RiffetIcons.Download) }, onClick = onDownloads,
+                    )
+                }
+                if (api != null) {
+                    PaneRow(stringResource(Res.string.drawer_terminal_sessions), leading = { PaneIcon(RiffetIcons.SquareTerminal) }, onClick = onTerminalSessions)
+                    PaneRow(stringResource(Res.string.settings_extensions), leading = { PaneIcon(RiffetIcons.Puzzle) }, onClick = onExtensions)
+                }
             }
         }
     }
@@ -281,38 +293,36 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
     LaunchedEffect(figures) { figures.refresh() }
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
-    val motion = LocalRiffetMotion.current
     val quotas = figures.quotas
     val sessions = figures.sessions
-    AnimatedVisibility(visible = quotas.isNotEmpty() || sessions != null || figures.pending, enter = fadeIn(motion.effects()), exit = ExitTransition.None) {
-        Column {
-            PaneSection(stringResource(Res.string.drawer_usage)) {
-                quotas.forEach { quota ->
-                    val left = remainingPercent(quota.window.usedPercent)
-                    // Only the figure speaks when a window runs low, as in the model picker.
-                    val tone = when {
-                        left <= 0 -> colors.danger
-                        left < LOW_QUOTA_LEFT -> colors.warning
-                        else -> null
-                    }
-                    val agent = AgentIds.builtin(quota.agent)?.let { backendName(it) } ?: quota.label
-                    PaneRow(
-                        listOfNotNull(agent, quota.plan).joinToString(" · "),
-                        leading = { AgentGlyph(quota.agent, metrics.iconSize) },
-                        trailing = { DrawerValue(windowLeftLabel(quota.window), phrase = true, color = tone, strong = tone != null) },
-                        onClick = onStats,
-                    )
-                }
-                if (sessions != null || figures.pending) PaneRow(
-                    stringResource(Res.string.session_stats), leading = { PaneIcon(RiffetIcons.Chart) },
-                    trailing = {
-                        if (sessions != null) DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true)
-                        else SkeletonBlock(Modifier.width(metrics.controlHeight * 2).height(metrics.iconSize * 2 / 3))
-                    },
-                    onClick = onStats,
-                )
+    val loadingSessions = figures.sessionsLoading && sessions == null
+    PaneSection(stringResource(Res.string.drawer_usage)) {
+        quotas.forEach { quota ->
+            val left = remainingPercent(quota.window.usedPercent)
+            // Only the figure speaks when a window runs low, as in the model picker.
+            val tone = when {
+                left <= 0 -> colors.danger
+                left < LOW_QUOTA_LEFT -> colors.warning
+                else -> null
             }
+            val agent = AgentIds.builtin(quota.agent)?.let { backendName(it) } ?: quota.label
+            PaneRow(
+                listOfNotNull(agent, quota.plan).joinToString(" · "),
+                leading = { AgentGlyph(quota.agent, metrics.iconSize) },
+                trailing = { DrawerValue(windowLeftLabel(quota.window), phrase = true, color = tone, strong = tone != null) },
+                onClick = onStats,
+            )
         }
+        PaneRow(
+            stringResource(Res.string.session_stats), leading = { PaneIcon(RiffetIcons.Chart) },
+            trailing = when {
+                sessions != null -> ({ DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true) })
+                loadingSessions -> ({ SkeletonBlock(Modifier.width(metrics.controlHeight * 2).height(metrics.iconSize * 2 / 3)) })
+                else -> null
+            },
+            chevron = sessions == null && !loadingSessions,
+            onClick = onStats,
+        )
     }
 }
 
@@ -382,19 +392,38 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
     /** Sessions in the last 30 days, as the stats page's default range counts them. */
     var sessions by mutableStateOf(saved?.sessions)
         private set
-    /** Nothing kept for this server and the first read still out: 用量 holds its place. */
-    var pending by mutableStateOf(saved == null)
+    /** True only while a bounded stats read is actively in flight and no count is held yet. */
+    var sessionsLoading by mutableStateOf(false)
         private set
 
     suspend fun refresh() {
-        coroutineScope {
-            launch { quietly { readSessions() }?.let { if (it != sessions) { sessions = it; save() } } }
-            launch { quietly { readQuotas() }?.let { if (it != quotas) { quotas = it; save() } } }
+        try {
+            coroutineScope {
+                launch {
+                    if (sessions == null) sessionsLoading = true
+                    try {
+                        withTimeoutOrNull(STATS_READ_TIMEOUT_MS) { quietly { readSessions() } }?.let {
+                            if (it != sessions) {
+                                sessions = it
+                                save()
+                            }
+                        }
+                    } finally {
+                        sessionsLoading = false
+                    }
+                }
+                launch {
+                    withTimeoutOrNull(QUOTAS_READ_TIMEOUT_MS) { quietly { readQuotas() } }?.let {
+                        if (it != quotas) {
+                            quotas = it
+                            save()
+                        }
+                    }
+                }
+            }
+        } finally {
+            sessionsLoading = false
         }
-        // Kept even when nothing changed (a server with no quotas whose count failed): the next launch then knows
-        // there is nothing to hold a place for.
-        if (pending) save()
-        pending = false
     }
 
     private suspend fun readSessions(): Long {
@@ -430,6 +459,8 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
 
     private companion object {
         const val KEY = "drawer-figures-v1"
+        const val STATS_READ_TIMEOUT_MS = 4_000L
+        const val QUOTAS_READ_TIMEOUT_MS = 12_000L
     }
 }
 
@@ -488,7 +519,7 @@ private fun ServerRow(
         ConnectionView.Syncing -> colors.fg3 to stringResource(Res.string.session_syncing)
         is ConnectionView.NoNetwork -> colors.fg3 to stringResource(Res.string.session_no_network)
         is ConnectionView.Offline -> colors.warning to stringResource(Res.string.session_offline)
-        is ConnectionView.Disconnected -> colors.danger to stringResource(Res.string.session_disconnected)
+        is ConnectionView.Disconnected -> colors.danger to (status.reason.takeIf { it.isNotBlank() && it.length <= 10 } ?: stringResource(Res.string.session_disconnected))
     }
     // Before any server there is no state to show.
     val dot = if (api == null) colors.fg4 else tint
@@ -559,13 +590,14 @@ private fun ServerRow(
                     val lastOnline = if (isCurrent && status is ConnectionView.Offline) status.syncedAt ?: server.lastUsedAt else server.lastUsedAt
                     val subtitle = if (offline && lastOnline > 0L) {
                         stringResource(Res.string.tablet_server_last_online, relativeTimeLabel(lastOnline, now))
-                    } else if (offline) stringResource(Res.string.session_offline) else server.baseUrl
+                    } else if (offline) stringResource(Res.string.session_offline) else displayServerAddress(server.baseUrl)
+                    val surfaces = LocalRiffetSurfaces.current
                     GroupRow(
                         title = (if (isCurrent) selfName else null) ?: server.displayName, subtitle = subtitle,
-                        leading = { if (tablet) PaneIcon(RiffetIcons.Monitor) else EntryMark(RiffetIcons.Monitor, colors.accent) },
+                        leading = { PaneIcon(RiffetIcons.Monitor) },
                         trailing = when {
                             busy == server.origin -> ({ Spinner(size = metrics.smallIconSize) })
-                            isCurrent -> ({ Icon(RiffetIcons.Check, null, tint = colors.accent, modifier = Modifier.size(metrics.smallIconSize)) })
+                            isCurrent -> ({ Icon(RiffetIcons.Check, null, tint = surfaces.primaryAction, modifier = Modifier.size(metrics.smallIconSize)) })
                             else -> null
                         },
                         enabled = busy == null, onClick = switch,
@@ -576,58 +608,59 @@ private fun ServerRow(
             RiffetDropdownMenu(expanded = true, onDismissRequest = { picking = false }, anchor = anchor, panelWidth = AdaptiveSwitcherWidth) {
                 SectionLabel(stringResource(Res.string.settings_group_server), strong = true)
                 rows()
-                if (onAddServer != null) PaneRow(stringResource(Res.string.tablet_add_server), leading = { PaneIcon(RiffetIcons.Plus) },
-                    onClick = { picking = false; onAddServer() })
+                if (onAddServer != null) {
+                    RiffetMenuSeparator()
+                    PaneRow(stringResource(Res.string.tablet_add_server), leading = { PaneIcon(RiffetIcons.Plus) },
+                        onClick = { picking = false; onAddServer() })
+                }
                 usage?.invoke { picking = false }
             }
         } else PickerOverlay(title = stringResource(Res.string.settings_paired_servers), onDismiss = { picking = false }) {
-            Group {
-                rows()
-                if (onAddServer != null) {
-                    GroupRow(
-                        title = stringResource(Res.string.settings_pair_new_server),
-                        leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
-                        titleColor = colors.accent,
-                        onClick = { picking = false; onAddServer() },
-                    )
-                }
-            }
-            if (linkedPeers.isNotEmpty()) {
-                Spacer(Modifier.height(metrics.controlInset))
-                PaneSection(stringResource(Res.string.settings_linked_servers)) {
-                    linkedPeers.forEach { peer ->
-                        val online = riffet.shared.ToolGroups.isServerOnline(peer, linkedStatus)
-                        val dotColor = when {
-                            !peer.compatible -> colors.danger
-                            online -> colors.success
-                            else -> colors.fg4
-                        }
-                        val statusText = when {
-                            !peer.compatible -> stringResource(Res.string.settings_link_incompatible)
-                            online -> stringResource(Res.string.settings_device_online)
-                            else -> stringResource(Res.string.settings_device_offline)
-                        }
-                        PaneRow(
-                            title = peer.alias?.takeIf { it.isNotBlank() } ?: peer.name,
-                            leading = { StatusDot(dotColor, SidePaneServerDot.dp) },
-                            trailing = { DrawerValue(statusText, phrase = true) },
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = metrics.controlInset)) {
+                Group {
+                    rows()
+                    if (onAddServer != null) {
+                        if ((here != null || others.isNotEmpty()) && !LocalInterfaceStyle.current.components.lists.dividers) RiffetMenuSeparator()
+                        GroupRow(
+                            title = stringResource(Res.string.settings_pair_new_server),
+                            leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
+                            titleColor = colors.accent,
+                            onClick = { picking = false; onAddServer() },
                         )
                     }
                 }
+                if (linkedPeers.isNotEmpty()) {
+                    Spacer(Modifier.height(metrics.controlInset))
+                    PaneSection(stringResource(Res.string.settings_linked_servers)) {
+                        linkedPeers.forEach { peer ->
+                            val online = riffet.shared.ToolGroups.isServerOnline(peer, linkedStatus)
+                            val dotColor = when {
+                                !peer.compatible -> colors.danger
+                                online -> colors.success
+                                else -> colors.fg4
+                            }
+                            val statusText = when {
+                                !peer.compatible -> stringResource(Res.string.settings_link_incompatible)
+                                online -> stringResource(Res.string.settings_device_online)
+                                else -> stringResource(Res.string.settings_device_offline)
+                            }
+                            PaneRow(
+                                title = peer.alias?.takeIf { it.isNotBlank() } ?: peer.name,
+                                leading = { PaneIcon(RiffetIcons.Monitor) },
+                                trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
+                                        StatusDot(dotColor, SidePaneServerDot.dp)
+                                        DrawerValue(statusText, phrase = true, color = if (!peer.compatible) colors.danger else null)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(metrics.controlInset))
         }
     }
 }
-
-/** Settings' leading mark per style: a tinted tile on grouped styles, a plain secondary glyph on Material. */
-@Composable
-private fun EntryMark(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color) {
-    val style = LocalInterfaceStyle.current
-    if (style.components.lists.grouped) IconTile(icon, tint)
-    else Icon(icon, null, Modifier.size(style.metrics.iconSize), LocalRiffetColors.current.fg2)
-}
-
 
 @Composable
 internal fun TabletSidebarEntries(teamRunning: Int, onNewSession: () -> Unit, onSearch: () -> Unit, onTeam: () -> Unit) {

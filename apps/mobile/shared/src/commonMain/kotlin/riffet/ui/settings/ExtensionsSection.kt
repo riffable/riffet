@@ -1,8 +1,14 @@
 package riffet.ui.settings
 
 import riffet.ui.agents.settingsLabel
+import kotlinx.coroutines.flow.first
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,10 +51,11 @@ import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.SkeletonRows
+import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
-import riffet.ui.settings.extensions.CenteredSpinner
 import riffet.ui.settings.extensions.ExtRoute
 import riffet.ui.settings.extensions.ExtensionCreatePage
 import riffet.ui.settings.extensions.ExtensionDetailPage
@@ -166,6 +174,16 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
     val roster = riffet.ui.agents.LocalAgentRoster.current
     val agentScopes = roster.entries.filter { it.id != "chat" && (it.available || it.id == controller.agent) }.map { it.id to roster.settingsLabel(it.id) }
     var reloading by remember { mutableStateOf(false) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullAttempt by remember { mutableStateOf(0) }
+    LaunchedEffect(controller, pullAttempt) {
+        if (pullAttempt == 0) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(300L) {
+            androidx.compose.runtime.snapshotFlow { controller.loading }.first { it }
+        }
+        androidx.compose.runtime.snapshotFlow { controller.loading }.first { !it }
+        pullRefreshing = false
+    }
     val inventory = controller.inventory
     val needle = query.trim()
     val items = inventory?.items.orEmpty().filter {
@@ -189,10 +207,14 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
     SettingsPage(
         title, onBack,
         search = PageSearch(query, { query = it }, stringResource(Res.string.ext_search_placeholder)),
-        refreshing = controller.loading && inventory != null,
-        onRefresh = controller::reload,
+        refreshing = pullRefreshing && controller.loading && inventory != null,
+        onRefresh = {
+            pullRefreshing = true
+            pullAttempt++
+            controller.reload()
+        },
         actions = {
-            if (controller.loading && inventory == null || reloading) PageBarProgress()
+            if ((controller.loading && inventory != null && !pullRefreshing) || reloading) PageBarProgress()
             if (addEntries.isNotEmpty()) AddMenu(addEntries, push)
             PageMoreAction { close ->
                 RiffetMenuItem(stringResource(Res.string.settings_extension_runtime), onClick = { close(); push(ExtRoute.Runtime) })
@@ -201,19 +223,24 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
             }
         },
     ) {
-        ChipRow(
-            items = emptyList(), selected = "", onSelect = {}, modifier = Modifier.bleed(),
-            leading = {
-                ScopeChip(roster.settingsLabel(controller.agent), agentScopes) { controller.chooseAgent(it) }
-                ScopeChip(
-                    controller.profiles.firstOrNull { it.id == controller.profileId }?.name ?: stringResource(Res.string.settings_select_config),
-                    controller.profiles.map { it.id to it.name },
-                ) { controller.chooseProfile(it) }
-            },
-        )
+        Row(
+            Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState())
+                .padding(vertical = metrics.controlInset / 2),
+            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ScopeChip(roster.settingsLabel(controller.agent), agentScopes) { controller.chooseAgent(it) }
+            ScopeChip(
+                controller.profiles.firstOrNull { it.id == controller.profileId }?.name ?: stringResource(Res.string.settings_select_config),
+                controller.profiles.map { it.id to it.name },
+            ) { controller.chooseProfile(it) }
+        }
         if (kinds.size > 1) ChipRow(
             items = listOf(ChipItem("", stringResource(Res.string.ext_all))) + kinds.map { ChipItem(it, extensionKind(it), items.count { item -> item.kind == it }) },
-            selected = kind, onSelect = { kindFilter = it }, modifier = Modifier.bleed(),
+            selected = kind,
+            onSelect = { kindFilter = it },
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(end = metrics.controlInset, top = metrics.controlInset / 2, bottom = metrics.controlInset / 2),
         )
         controller.error?.let { message ->
             PageBanner(message, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry), controller::reload)
@@ -232,11 +259,16 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
                         onClick = { push(ExtRoute.Detail(item.id)) },
                     )
                 }
-                if (shown.size < members.size) SettingsActionRow(stringResource(Res.string.ext_show_all, members.size), onClick = { kindFilter = group })
+                if (shown.size < members.size) GroupRow(
+                    title = stringResource(Res.string.ext_show_all, members.size),
+                    chevron = true,
+                    onClick = { kindFilter = group },
+                )
             }
         }
-        if (controller.loading && inventory == null) CenteredSpinner()
-        else if (items.isEmpty() && controller.error == null) {
+        if (controller.loading && inventory == null) {
+            SkeletonRows(count = 5, modifier = Modifier.bleed().padding(top = metrics.controlInset))
+        } else if (items.isEmpty() && controller.error == null) {
             ExtensionsEmpty(searching = needle.isNotEmpty(), entries = if (needle.isEmpty()) addEntries else emptyList(), push = push)
         }
         unsupportedReason?.let { SettingsFootnote(it) }

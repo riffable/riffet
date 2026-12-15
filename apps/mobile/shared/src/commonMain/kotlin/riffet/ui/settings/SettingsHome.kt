@@ -115,9 +115,9 @@ import riffet_mobile.shared.generated.resources.*
 
 /** The settings server and whether it answers. */
 @Immutable
-internal data class SettingsCoverInfo(val server: String, val online: Boolean) {
+internal data class SettingsCoverInfo(val server: String, val online: Boolean, val error: Boolean = false) {
     companion object {
-        val None = SettingsCoverInfo(server = "", online = false)
+        val None = SettingsCoverInfo(server = "", online = false, error = false)
     }
 }
 
@@ -292,7 +292,13 @@ private fun CoverHead(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
         ) {
-            StatusDot(if (cover.online) colors.success else colors.fg4)
+            StatusDot(
+                when {
+                    cover.error -> colors.danger
+                    cover.online -> colors.success
+                    else -> colors.fg4
+                },
+            )
             // No `tnum`: ColorOS's system sans draws a tabular hyphen wide (see NewSessionServerLine).
             Text(cover.server, style = typography.bodySmall, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

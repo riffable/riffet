@@ -73,7 +73,9 @@ fun LiveBrandMark(
     var picked by remember { mutableStateOf(LiveBrandStyle.entries.random()) }
     val current = style ?: picked
     val clock = remember { mutableLongStateOf(0L) }
-    val settled = remember { mutableStateOf(false) }
+    // Ambient resting marks (`style == null`) mount in their settled static pose so cold start never
+    // flashes a random draw/gallop/tilt mutation; tapping the mark still plays a random loop on demand.
+    val settled = remember(style, once) { mutableStateOf(style == null) }
     val activeStyle = remember { mutableStateOf(current) }
     val bounce = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()

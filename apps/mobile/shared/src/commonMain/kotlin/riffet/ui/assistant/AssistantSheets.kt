@@ -127,7 +127,7 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
         when {
             memory == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (setup.memoryFailed) Text(stringResource(Res.string.assistant_memory_failed), style = type.row, color = colors.fg3)
-                else RiffetProgressIndicator(color = colors.accent)
+                else RiffetProgressIndicator()
             }
             memory.profile.isBlank() && notes.isEmpty() && memory.index.isBlank() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.assistant_memory_empty), style = type.row, color = colors.fg3)
@@ -192,7 +192,7 @@ private fun RulesSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
         }
     }
     PickerOverlay(title = stringResource(Res.string.assistant_rules), onDismiss = onDismiss, fullHeight = true) {
-        if (loaded == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RiffetProgressIndicator(color = colors.accent) }
+        if (loaded == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RiffetProgressIndicator() }
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Group {
                 GroupField(
@@ -254,7 +254,7 @@ private fun DelegationsSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     PickerOverlay(title = stringResource(Res.string.assistant_delegations), onDismiss = onDismiss) {
         when {
-            items == null -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) { RiffetProgressIndicator(color = colors.accent) }
+            items == null -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) { RiffetProgressIndicator() }
             items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(SheetInset), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.assistant_delegations_empty), style = type.row, color = colors.fg3)
             }

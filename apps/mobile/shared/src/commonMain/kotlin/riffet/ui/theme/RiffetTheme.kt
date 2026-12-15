@@ -43,6 +43,7 @@ import riffet.theme.RiffetDefaultTheme
 import riffet.theme.riffetCodeTheme
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetPressIndication
+import riffet.ui.terminal.terminalFontFamily
 import riffet.ui.design.riffetSurfaces
 
 /**
@@ -157,9 +158,9 @@ internal val RiffetDefaultTypography: RiffetTypography by lazy { RiffetTypograph
     bodySmall = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
     label = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
     caption = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
-    mono = riffet.ui.design.MobileMonoText,
-    monoSmall = riffet.ui.design.MobileMonoSmallText,
-    monoFamily = FontFamily.Monospace,
+    mono = riffet.ui.design.MobileMonoText.copy(fontFamily = terminalFontFamily),
+    monoSmall = riffet.ui.design.MobileMonoSmallText.copy(fontFamily = terminalFontFamily),
+    monoFamily = terminalFontFamily,
     largeTitle = TextStyle(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp),
     barTitle = TextStyle(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium),
     headline = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
@@ -464,7 +465,7 @@ private fun RiffetTypography.overridden(overrides: Map<String, ThemeTextStyle>):
                 "system" -> FontFamily.Default
                 "sans" -> FontFamily.SansSerif
                 "serif" -> FontFamily.Serif
-                "mono" -> FontFamily.Monospace
+                "mono" -> terminalFontFamily
                 else -> base.fontFamily
             },
         )

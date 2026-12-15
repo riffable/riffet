@@ -1,6 +1,7 @@
 package riffet.ui.timeline
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import coil3.compose.AsyncImagePainter
 import riffet.ui.platform.LocalImageScope
 import riffet.ui.platform.RiffetImageAuth
@@ -8,7 +9,6 @@ import riffet.ui.platform.rememberRiffetPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -266,9 +267,9 @@ internal fun AttachmentImage(
 }
 
 /**
- * An image whose size is not known up front — a tool's screenshot, a markdown image — has a
- * stable frame. The decoded pixels fit inside it, so loading and cache hits measure identically
- * and do not move a transcript row after the page opens.
+ * An image whose size is not known up front — a tool's screenshot, a markdown image — sizes cleanly
+ * to its decoded natural aspect ratio (falling back to 16:10 while loading) with no letterbox strips
+ * or harsh borders.
  */
 @Composable
 internal fun FlexibleImage(
@@ -280,30 +281,39 @@ internal fun FlexibleImage(
     onDownload: (() -> Unit)? = null,
 ) {
     riffet.ui.page.TraceLifecycle("image")
-    val colors = TimelineTheme.colors
+    val metrics = LocalInterfaceStyle.current.metrics
+    val surfaces = LocalRiffetSurfaces.current
     val resolved = rememberImageUrl(source)
     val url = (resolved as? ResolvedUrl.Ready)?.url
     val openViewer = LocalOpenImageViewer.current
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
+    val shape = RoundedCornerShape(metrics.groupRadius)
     val density = LocalDensity.current
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val frameWidth = minOf(maxWidth, 320.dp)
-        val frameHeight = minOf(maxHeight, 240.dp)
-        val painter = rememberRiffetPainter(
-            url,
-            with(density) { frameWidth.roundToPx() },
-            with(density) { frameHeight.roundToPx() },
-        )
+        val maxFrameWidth = minOf(maxWidth, 360.dp)
+        val maxFrameHeight = minOf(maxHeight, 300.dp)
+        val decodeWidth = with(density) { maxFrameWidth.roundToPx() }.coerceAtLeast(1)
+        val decodeHeight = with(density) { maxFrameHeight.roundToPx() }.coerceAtLeast(1)
+        val painter = rememberRiffetPainter(url, decodeWidth, decodeHeight)
         val state by painter.state.collectAsState()
         val succeeded = state is AsyncImagePainter.State.Success
         val failed = state is AsyncImagePainter.State.Error
+        val intrinsic = (state as? AsyncImagePainter.State.Success)?.painter?.intrinsicSize
+        val aspect = if (intrinsic != null && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
+            (intrinsic.width / intrinsic.height).coerceIn(0.4f, 3.0f)
+        } else {
+            16f / 10f
+        }
+        val (frameWidth, frameHeight) = if (maxFrameWidth / aspect <= maxFrameHeight) {
+            maxFrameWidth to (maxFrameWidth / aspect)
+        } else {
+            (maxFrameHeight * aspect) to maxFrameHeight
+        }
         Box(
             Modifier
                 .size(width = frameWidth, height = frameHeight)
                 .clip(shape)
-                .background(colors.bgMuted)
-                .border(LocalInterfaceStyle.current.metrics.hairlineWidth, colors.line, shape)
+                .then(if (succeeded) Modifier else Modifier.background(surfaces.card))
                 .clickable(enabled = succeeded || failed, role = Role.Button) {
                     if (succeeded && url != null) openViewer(ImageViewerRequest(url, label, detail, onDownload))
                     else if (failed) painter.restart()
@@ -315,7 +325,7 @@ internal fun FlexibleImage(
                 url == null -> UnavailableBox(label = label)
                 state is AsyncImagePainter.State.Error -> FailedBox(label = label, detail = null)
                 else -> {
-                    Image(painter = painter, contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    Image(painter = painter, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     if (state is AsyncImagePainter.State.Loading) LoadingBox()
                 }
             }

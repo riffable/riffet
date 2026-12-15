@@ -80,17 +80,24 @@ internal fun Notice(
         NoticeKind.ERROR -> RiffetIcons.Error to colors.danger
     }
     val actionable = action != null && onAction != null
+    val compactPadding = metrics.controlInset * 2 / 3
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(metrics.groupRadius))
             .background(background)
-            .heightIn(min = metrics.controlHeight)
+            .then(if (actionable) Modifier.heightIn(min = metrics.controlHeight) else Modifier)
             // With an action, its 48dp touch target sets the height and the row centres on it.
-            .padding(start = metrics.rowPadding, end = if (actionable) metrics.controlInset / 2 else metrics.rowPadding,
-                top = if (actionable) 0.dp else metrics.controlInset, bottom = if (actionable) 0.dp else metrics.controlInset),
+            // Without an action, equal vertical padding centres a single-line notice cleanly while
+            // keeping the icon aligned to the first line when the message wraps.
+            .padding(
+                start = metrics.rowPadding,
+                end = if (actionable) metrics.controlInset / 2 else metrics.rowPadding,
+                top = if (actionable) 0.dp else compactPadding,
+                bottom = if (actionable) 0.dp else compactPadding,
+            ),
         verticalAlignment = if (actionable) Alignment.CenterVertically else Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset * 3 / 4),
     ) {
         // The icon sits on the first line of text; the line height is the body-small one.
         Box(Modifier.height(with(LocalDensity.current) { type.bodySmall.lineHeight.toDp() }), contentAlignment = Alignment.Center) {

@@ -402,7 +402,12 @@ internal fun RiffetMenuItem(
             Icon(icon, contentDescription = null, tint = if (danger) colors.danger else colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
             Spacer(Modifier.width(metrics.controlInset))
         }
-        content()
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+        }
         trailing?.invoke(this)
         if (recipe.trailingMenuIcons && icon != null && leading == null) {
             Spacer(Modifier.width(metrics.rowPadding))
@@ -462,7 +467,8 @@ internal fun RiffetMenuLabel(text: String) {
 @Composable
 internal fun RiffetMenuSeparator() {
     val metrics = LocalInterfaceStyle.current.metrics
-    if (!LocalInterfaceStyle.current.components.lists.groupSeparatorLine) {
+    val lists = LocalInterfaceStyle.current.components.lists
+    if (!lists.groupSeparatorLine && lists.dividers) {
         // Rows already draw hairlines. Separate action groups with space, not a solid colour band.
         Spacer(Modifier.height(metrics.menuGroupGap))
         return

@@ -115,9 +115,8 @@ internal fun ToolRun(
                 if (summary.totalRemoved > 0) {
                     Text("−${summary.totalRemoved}", style = type.codeSmall, color = colors.danger, maxLines = 1, softWrap = false)
                 }
+                Chevron(open)
             }
-            Spacer(Modifier.width(6.dp))
-            Chevron(open)
         }
         AnimatedVisibility(
             visible = open,

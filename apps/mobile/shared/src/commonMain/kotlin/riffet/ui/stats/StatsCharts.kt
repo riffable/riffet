@@ -49,7 +49,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.sqrt
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -80,6 +82,7 @@ import riffet.stats.scrubIndex
 import riffet.stats.stackCumulatives
 import riffet.theme.RiffetColors
 import riffet.ui.haptics.rememberAppHaptics
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -452,12 +455,16 @@ internal fun HorizontalBars(
                     Text(compactCount(row.value), style = typography.row.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
                 }
                 Canvas(Modifier.fillMaxWidth().height(8.dp).padding(top = 2.dp)) {
-                    drawRoundRect(colors.bgMuted, cornerRadius = CornerRadius(8f, 8f), size = Size(size.width, size.height))
-                    drawRoundRect(
-                        colors.accent,
-                        size = Size(size.width * anim.value, size.height),
-                        cornerRadius = CornerRadius(8f, 8f),
-                    )
+                    val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    drawRoundRect(colors.bgMuted, cornerRadius = radius, size = Size(size.width, size.height))
+                    val barW = if (row.value > 0.0) (size.width * anim.value).coerceAtLeast(3.dp.toPx()).coerceAtMost(size.width) else 0f
+                    if (barW > 0f) {
+                        drawRoundRect(
+                            colors.accent,
+                            size = Size(barW, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
                 }
             }
         } }
@@ -520,7 +527,16 @@ internal fun WeekHourHeatmap(cells: List<List<Long>>, modifier: Modifier = Modif
 internal fun CalendarHeatmap(weeks: List<List<CalendarCell>>, modifier: Modifier = Modifier) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    // Seven rows by at most twelve weeks, so a cell is ~20dp at 360dp; a year-long range shows its latest quarter.
+    val weekdays = listOf(
+        stringResource(Res.string.stats_weekday_mon),
+        stringResource(Res.string.stats_weekday_tue),
+        stringResource(Res.string.stats_weekday_wed),
+        stringResource(Res.string.stats_weekday_thu),
+        stringResource(Res.string.stats_weekday_fri),
+        stringResource(Res.string.stats_weekday_sat),
+        stringResource(Res.string.stats_weekday_sun),
+    )
+    // Seven rows by at most twelve weeks; a year-long range shows its latest quarter.
     val shown = weeks.takeLast(12)
     val days = shown.flatten().mapNotNull { it.date }
     if (days.isEmpty()) {
@@ -529,23 +545,163 @@ internal fun CalendarHeatmap(weeks: List<List<CalendarCell>>, modifier: Modifier
     }
     fun short(date: String): String = date.split("-").let { p -> if (p.size == 3) "${p[1].toIntOrNull() ?: p[1]}/${p[2].toIntOrNull() ?: p[2]}" else date }
     val dateRange = if (days.size == 1) short(days.first()) else "${short(days.first())} – ${short(days.last())}"
+    val weekLabels = remember(shown) { shown.map { week -> week.firstNotNullOfOrNull { it.date }?.let(::short).orEmpty() } }
+    val gutter = 24.dp
+    val cols = shown.size
+    val gap = if (cols <= 6) 4.dp else 3.dp
     Column(modifier) {
-        Text(dateRange, style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg3, maxLines = 1, modifier = Modifier.padding(bottom = 8.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                dateRange,
+                style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                color = colors.fg3,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (level in 0..4) {
+                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(heatColor(colors, level)))
+                }
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = 3.dp
-            val cell = ((maxWidth - gap * (shown.size - 1).toFloat()) / shown.size.toFloat()).coerceAtMost(28.dp)
-            Canvas(Modifier.width(cell * shown.size.toFloat() + gap * (shown.size - 1).toFloat()).height(cell * 7f + gap * 6f)) {
-                shown.forEachIndexed { col, week ->
-                    week.forEachIndexed { row, item ->
-                        drawRoundRect(
-                            heatColor(colors, item.level),
-                            topLeft = Offset(col * (cell + gap).toPx(), row * (cell + gap).toPx()),
-                            size = Size(cell.toPx(), cell.toPx()),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        )
+            val gridWidth = (maxWidth - gutter).coerceAtLeast(1.dp)
+            val cellW = ((gridWidth - gap * (cols - 1).toFloat()) / cols.toFloat()).coerceAtLeast(1.dp)
+            // Fill the card cleanly across short (30d / 5-week) ranges like WeekHourHeatmap, while staying square for 12-week quarters.
+            val cellH = if (cols <= 6) 24.dp else cellW.coerceIn(16.dp, 24.dp)
+            val gridHeight = cellH * 7f + gap * 6f
+            val sparseWeekdays = cellH < 18.dp
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().height(gridHeight)) {
+                    Column(Modifier.width(gutter).fillMaxHeight()) {
+                        weekdays.forEachIndexed { index, day ->
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                if (!sparseWeekdays || index % 2 == 0) {
+                                    Text(day, style = typography.caption, color = colors.fg3, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Canvas(Modifier.width(gridWidth).height(gridHeight)) {
+                        val gapPx = gap.toPx()
+                        val wPx = cellW.toPx()
+                        val hPx = cellH.toPx()
+                        val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                        shown.forEachIndexed { col, week ->
+                            week.forEachIndexed { row, item ->
+                                val fill = if (item.date == null) colors.bgMuted.copy(alpha = 0.35f) else heatColor(colors, item.level)
+                                drawRoundRect(
+                                    fill,
+                                    topLeft = Offset(col * (wPx + gapPx), row * (hPx + gapPx)),
+                                    size = Size(wPx, hPx),
+                                    cornerRadius = corner,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (cols <= 5) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = gutter, top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        weekLabels.forEach { label ->
+                            Text(
+                                label,
+                                style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                                color = colors.fg3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                } else {
+                    val tickCount = minOf(3, cols - 1)
+                    val tickIndices = (0..tickCount).map { i -> (i * (cols - 1) / tickCount).coerceIn(0, cols - 1) }.distinct()
+                    Box(Modifier.fillMaxWidth().padding(start = gutter, top = 6.dp)) {
+                        val labelWidth = 44.dp.coerceAtMost(gridWidth)
+                        tickIndices.forEach { col ->
+                            val center = (cellW + gap) * col.toFloat() + cellW / 2f
+                            val left = (center - labelWidth / 2f).coerceIn(0.dp, (gridWidth - labelWidth).coerceAtLeast(0.dp))
+                            Text(
+                                weekLabels.getOrElse(col) { "" },
+                                style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                                color = colors.fg3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = when (col) {
+                                    0 -> TextAlign.Start
+                                    cols - 1 -> TextAlign.End
+                                    else -> TextAlign.Center
+                                },
+                                modifier = Modifier.offset(x = left).width(labelWidth),
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Outlier-resilient axis scale for [LatencyRangeChart]: stays linear for tight distributions, uses a gentle
+ * sqrt curve for wide spreads, and caps extreme single-model outliers into a reserved tail band with a visual break
+ * so typical bars remain readable while keeping exact numeric labels.
+ */
+private class LatencyScale(
+    private val domain: Double,
+    private val cap: Double?,
+    private val useSqrt: Boolean,
+) {
+    val capFraction: Float? get() = if (cap != null) CAP_FRACTION else null
+
+    fun position(value: Double): Float {
+        if (value <= 0.0 || domain <= 0.0) return 0f
+        val clamped = value.coerceAtMost(domain)
+        if (cap != null && cap < domain) {
+            return if (clamped <= cap) {
+                val ratio = (clamped / cap).coerceIn(0.0, 1.0)
+                val scaled = if (useSqrt) sqrt(ratio) else ratio
+                (scaled * CAP_FRACTION).toFloat()
+            } else {
+                val excess = ((clamped - cap) / (domain - cap)).coerceIn(0.0, 1.0)
+                (CAP_FRACTION + (1f - CAP_FRACTION) * sqrt(excess).toFloat()).coerceIn(CAP_FRACTION, 1f)
+            }
+        }
+        val ratio = (clamped / domain).coerceIn(0.0, 1.0)
+        return (if (useSqrt) sqrt(ratio) else ratio).toFloat()
+    }
+
+    fun isOutlier(mark: LatencyMark): Boolean {
+        val threshold = cap ?: return false
+        return listOfNotNull(mark.low, mark.high, mark.mark).any { it > threshold }
+    }
+
+    companion object {
+        private const val CAP_FRACTION = 0.82f
+
+        fun of(marks: List<LatencyMark>): LatencyScale {
+            val domain = latencyDomain(marks)
+            val peaks = marks.mapNotNull { m ->
+                listOfNotNull(m.low, m.high, m.mark).maxOrNull()?.takeIf { it > 0.0 }
+            }.sorted()
+            if (peaks.size >= 3) {
+                val refIndex = ((peaks.size - 1) * 0.85).toInt().coerceAtMost(peaks.lastIndex - 1)
+                val ref = peaks[refIndex]
+                if (ref > 0.0 && domain > ref * 2.5) {
+                    val cap = (ref * 1.15).coerceAtMost(domain * 0.9)
+                    val minPeak = peaks.first()
+                    return LatencyScale(domain = domain, cap = cap, useSqrt = minPeak > 0.0 && cap > minPeak * 6.0)
+                }
+            }
+            val useSqrt = peaks.size >= 2 && peaks.first() > 0.0 && domain > peaks.first() * 4.0
+            return LatencyScale(domain = domain, cap = null, useSqrt = useSqrt)
         }
     }
 }
@@ -562,36 +718,65 @@ internal fun LatencyRangeChart(
         EmptyChart(stringResource(Res.string.stats_empty_latency), modifier)
         return
     }
-    val domain = latencyDomain(marks)
+    rememberResourceEnvironment()
+    val scale = remember(marks) { LatencyScale.of(marks) }
+    val capFraction = scale.capFraction
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         marks.forEach { mark ->
             val low = mark.low
             val high = mark.high
             val color = colors.accent
+            val outlier = scale.isOutlier(mark)
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(mark.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(
                         mark.mark?.let(format) ?: STATS_UNAVAILABLE,
-                        style = typography.row.copy(fontFeatureSettings = "tnum"), color = colors.fg, maxLines = 1,
+                        style = typography.row.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = if (outlier) EmphasisWeight else typography.row.fontWeight,
+                        ),
+                        color = colors.fg,
+                        maxLines = 1,
                         modifier = Modifier.padding(start = 12.dp),
                     )
                 }
-                Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                Canvas(Modifier.fillMaxWidth().height(18.dp)) {
                     val midY = size.height / 2f
-                    drawLine(colors.line, Offset(0f, midY), Offset(size.width, midY), strokeWidth = 2f)
+                    val trackStroke = 1.5.dp.toPx()
+                    val barStroke = 6.dp.toPx()
+                    val tickStroke = 2.dp.toPx()
+                    val minBar = 4.dp.toPx()
+                    val padX = tickStroke / 2f
+                    val plotW = (size.width - padX * 2f).coerceAtLeast(1f)
+                    fun xAt(fraction: Float) = padX + plotW * fraction.coerceIn(0f, 1f)
+
+                    drawLine(colors.line, Offset(padX, midY), Offset(size.width - padX, midY), strokeWidth = trackStroke, cap = StrokeCap.Round)
                     if (low != null && high != null) {
-                        val start = (minOf(low, high) / domain).toFloat().coerceIn(0f, 1f)
-                        val end = (maxOf(low, high) / domain).toFloat().coerceIn(0f, 1f)
-                        drawLine(color.copy(alpha = 0.78f), Offset(size.width * start, midY), Offset(size.width * end, midY), strokeWidth = 7f)
+                        var startX = xAt(scale.position(minOf(low, high)))
+                        var endX = xAt(scale.position(maxOf(low, high)))
+                        if (endX - startX < minBar) {
+                            val center = (startX + endX) / 2f
+                            startX = (center - minBar / 2f).coerceIn(padX, (size.width - padX - minBar).coerceAtLeast(padX))
+                            endX = (startX + minBar).coerceAtMost(size.width - padX)
+                        }
+                        drawLine(color.copy(alpha = 0.78f), Offset(startX, midY), Offset(endX, midY), strokeWidth = barStroke, cap = StrokeCap.Round)
+                    }
+                    if (capFraction != null && outlier) {
+                        val capX = xAt(capFraction)
+                        val slashHalf = 4.5.dp.toPx()
+                        val slant = 2.dp.toPx()
+                        val gap = 2.dp.toPx()
+                        val breakStroke = 1.25.dp.toPx()
+                        drawLine(colors.fg4, Offset(capX - gap - slant, midY + slashHalf), Offset(capX - gap + slant, midY - slashHalf), strokeWidth = breakStroke, cap = StrokeCap.Round)
+                        drawLine(colors.fg4, Offset(capX + gap - slant, midY + slashHalf), Offset(capX + gap + slant, midY - slashHalf), strokeWidth = breakStroke, cap = StrokeCap.Round)
                     }
                     val tick = mark.mark
                     if (tick != null) {
-                        val x = size.width * (tick / domain).toFloat().coerceIn(0f, 1f)
-                        drawLine(colors.fg, Offset(x, 1f), Offset(x, size.height - 1f), strokeWidth = 1.5f)
+                        val x = xAt(scale.position(tick))
+                        drawLine(colors.fg, Offset(x, 2.dp.toPx()), Offset(x, size.height - 2.dp.toPx()), strokeWidth = tickStroke, cap = StrokeCap.Round)
                     }
                 }
-                rememberResourceEnvironment()
                 if (low != null || high != null) {
                     Text(
                         "${low?.let(format) ?: STATS_UNAVAILABLE} – ${high?.let(format) ?: STATS_UNAVAILABLE}",
@@ -623,7 +808,7 @@ internal fun ReliabilityChart(rows: List<ReliabilityRow>, modifier: Modifier = M
             val total = values.sum().coerceAtLeast(1L)
             Column {
                 Text(row.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+                Canvas(Modifier.fillMaxWidth().padding(top = 4.dp).height(10.dp).clip(RoundedCornerShape(4.dp))) {
                     var x = 0f
                     values.forEachIndexed { index, value ->
                         if (value <= 0L) return@forEachIndexed

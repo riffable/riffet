@@ -200,26 +200,29 @@ internal fun SubagentScreen(
                 // the child lane's own `items`, `loaded`, and `error` instead of gating on `transcript`.
                 when {
                     entering -> Box(Modifier.fillMaxSize())
-                    items.isNotEmpty() -> Timeline(
-                        contentPadding = chromePadding,
-                        layout = layout,
-                        tail = items.lastOrNull(),
-                        onToggleProcess = folds::toggle,
-                        modifier = Modifier.fillMaxSize(),
-                        root = project?.cwd,
-                        onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
-                        listState = listState,
-                        // The child pages its own lane bidirectionally the way the parent pages the main one.
-                        onReachTop = { if (hasOlderHistory && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
-                        reachTopKey = listOf(anotherLaneLoading, loadingOlderHistory, hasOlderHistory, items.firstOrNull()?.key, page?.requestedRefreshRevision),
-                        follow = follow,
-                        hasOlderHistory = hasOlderHistory,
-                        hasNewerHistory = hasNewerHistory,
-                        loadingNewerHistory = loadingNewerHistory,
-                        onReachBottom = { if (hasNewerHistory && !loadingNewerHistory) store.loadNewerSubagent(target.toolCallId) },
-                        reachBottomKey = listOf(loadingNewerHistory, hasNewerHistory, items.lastOrNull()?.key, page?.requestedRefreshRevision),
-                        onReaderAtEndChanged = { atEnd -> store.setSubagentReaderAtEnd(target.toolCallId, atEnd) },
-                    )
+                    items.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
+                        Timeline(
+                            contentPadding = chromePadding,
+                            layout = layout,
+                            tail = items.lastOrNull(),
+                            onToggleProcess = folds::toggle,
+                            modifier = Modifier.fillMaxSize(),
+                            root = project?.cwd,
+                            onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
+                            listState = listState,
+                            // The child pages its own lane bidirectionally the way the parent pages the main one.
+                            onReachTop = { if (hasOlderHistory && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
+                            reachTopKey = listOf(anotherLaneLoading, loadingOlderHistory, hasOlderHistory, items.firstOrNull()?.key, page?.requestedRefreshRevision),
+                            follow = follow,
+                            hasOlderHistory = hasOlderHistory,
+                            hasNewerHistory = hasNewerHistory,
+                            loadingNewerHistory = loadingNewerHistory,
+                            onReachBottom = { if (hasNewerHistory && !loadingNewerHistory) store.loadNewerSubagent(target.toolCallId) },
+                            reachBottomKey = listOf(loadingNewerHistory, hasNewerHistory, items.lastOrNull()?.key, page?.requestedRefreshRevision),
+                            onReaderAtEndChanged = { atEnd -> store.setSubagentReaderAtEnd(target.toolCallId, atEnd) },
+                        )
+                        TranscriptTopScrim(chromePadding)
+                    }
                     streamError != null -> TranscriptMessage(
                         modifier = Modifier.fillMaxSize().padding(chromePadding),
                         title = stringResource(Res.string.session_connection_failed),
@@ -230,7 +233,7 @@ internal fun SubagentScreen(
                         modifier = Modifier.fillMaxSize().padding(chromePadding),
                         contentAlignment = Alignment.Center,
                     ) {
-                        RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        RiffetProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     }
                     else -> Box(Modifier.fillMaxSize().padding(chromePadding)) { EmptySubagent() }
                 }

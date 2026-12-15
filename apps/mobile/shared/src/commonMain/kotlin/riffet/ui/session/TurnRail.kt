@@ -372,7 +372,7 @@ internal fun HistoryPill(
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+            RiffetProgressIndicator(strokeWidth = 1.5.dp, modifier = Modifier.size(14.dp))
         }
         return
     }

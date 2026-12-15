@@ -29,12 +29,12 @@ import riffet.ui.theme.visualWorkVisibility
 import kotlinx.coroutines.delay
 import riffet.contracts.ANDROID_INDICATOR_STEP_MS
 
-/** Compact accent indicator shared by pages, previews, and the transcript. */
+/** Compact neutral indicator shared by pages, previews, and the transcript (riffet-style.md §4). */
 @Composable
 internal fun Spinner(size: Dp = 14.dp) {
     RiffetProgressIndicator(
         modifier = Modifier.size(size),
-        color = LocalRiffetColors.current.accent,
+        color = LocalRiffetColors.current.fg3,
         strokeWidth = 1.5.dp,
     )
 }
@@ -43,7 +43,7 @@ internal fun Spinner(size: Dp = 14.dp) {
 @Composable
 internal fun RiffetProgressIndicator(
     modifier: Modifier = Modifier,
-    color: Color = LocalRiffetSurfaces.current.primaryAction,
+    color: Color = LocalRiffetColors.current.fg3,
     strokeWidth: Dp = progressStrokeWidth(),
 ) {
     val metrics = LocalInterfaceStyle.current.metrics

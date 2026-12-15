@@ -6,6 +6,9 @@ package riffet.ui.interaction
 import riffet.ui.theme.EmphasisWeight
 
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.Notice
+import riffet.ui.design.NoticeKind
+import riffet.ui.design.RiffetButton
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import riffet.ui.design.LocalInterfaceStyle
@@ -37,7 +40,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -46,7 +48,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import riffet.ui.design.RiffetCheckbox as Checkbox
-import riffet.ui.icons.Icon
 import riffet.ui.design.RiffetRadioButton as RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,7 +88,6 @@ import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.NativeInteractionResult
 import riffet.shared.RiffetHttpException
 import riffet.ui.composer.newClientId
-import riffet.ui.icons.RiffetIcons
 import riffet.ui.platform.ApprovalVerification
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -375,15 +375,18 @@ fun InteractionCard(
         return
     }
 
+    val cardMetrics = LocalInterfaceStyle.current.metrics
+    val cardShape = RoundedCornerShape(cardMetrics.groupRadius)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .background(LocalRiffetSurfaces.current.card, RoundedCornerShape(LocalInterfaceStyle.current.groupRadius))
+            .padding(horizontal = cardMetrics.pageInset, vertical = cardMetrics.controlInset / 2)
+            .clip(cardShape)
+            .background(LocalRiffetSurfaces.current.card)
             // Long questions keep the transcript and composer visible; only the reading
             // area scrolls, while submission and recovery controls stay outside it.
             .heightIn(max = 320.dp)
-            .padding(12.dp),
+            .padding(cardMetrics.controlInset),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // The pressed button carries the spinner; the title row only notes an action no button shows.
@@ -694,9 +697,11 @@ private fun ApprovalCard(
         mutableStateOf(shown.actions.firstOrNull { it.id in oneOffActionIds }?.id)
     }
 
+    val metrics = style.metrics
+    val cardShape = RoundedCornerShape(metrics.groupRadius)
     BoxWithConstraints(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-            .background(surfaces.card, RoundedCornerShape(style.groupRadius)).padding(12.dp),
+        modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)
+            .clip(cardShape).background(surfaces.card).padding(metrics.controlInset),
     ) {
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
         fun labelFits(label: String) = !measurer.measure(label, typography.label, maxLines = 1,
@@ -724,12 +729,13 @@ private fun ApprovalCard(
                 }
             }
             if (!shown.message.isNullOrBlank()) {
+                val messageShape = RoundedCornerShape(metrics.controlRadius)
                 Text(shown.message.orEmpty(), style = if (shown.kind == NativeInteractionKind.PLAN) typography.bodySmall else typography.monoSmall, color = colors.fg2,
                     maxLines = if (shown.kind == NativeInteractionKind.PLAN) 5 else 3, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().background(surfaces.floating, RoundedCornerShape(style.controlRadius)).padding(8.dp))
+                    modifier = Modifier.fillMaxWidth().clip(messageShape).background(surfaces.press).padding(metrics.controlInset * 2 / 3))
             }
             ExpiryCountdownRow(shown = shown, connected = connected, extending = extending, onExtend = onExtend)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlainAction(stringResource(Res.string.session_details), ActionTone.NORMAL, true, neutral = true, onClick = onOpen)
                 shownQuick.sortedBy { !refuses(it) }.forEach { action ->
                     PlainAction(action.shortLabel ?: action.label, if (refuses(action)) ActionTone.NORMAL else ActionTone.PRIMARY, connected && !busy,
@@ -1122,55 +1128,49 @@ private fun SubmittingSpinner(color: androidx.compose.ui.graphics.Color) {
 
 @Composable
 private fun PlainAction(label: String, tone: ActionTone, enabled: Boolean, posting: Boolean = false, neutral: Boolean = false, singleLine: Boolean = false, onClick: () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val surfaces = LocalRiffetSurfaces.current
-    if (LocalInterfaceStyle.current.components.lists.grouped) {
-        riffet.ui.design.RiffetTextButton(onClick = onClick, enabled = enabled, danger = tone == ActionTone.DANGER) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    label,
-                    color = if (!enabled) surfaces.disabledContent else if (neutral) colors.fg else if (tone == ActionTone.SAFE) colors.success else if (tone == ActionTone.DANGER) colors.danger else colors.accent,
-                    fontWeight = if (tone == ActionTone.PRIMARY) EmphasisWeight else FontWeight.Normal,
-                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (posting) Modifier.alpha(0f) else Modifier,
-                )
-                if (posting) SubmittingSpinner(colors.fg3)
-            }
-        }
-        return
+    val primary = tone == ActionTone.PRIMARY
+    val background = when {
+        !enabled -> surfaces.press
+        primary && neutral -> surfaces.selected
+        primary -> surfaces.primaryAction
+        neutral -> surfaces.secondaryAction
+        tone == ActionTone.DANGER -> colors.dangerSoft
+        tone == ActionTone.SAFE -> colors.successSoft
+        else -> surfaces.secondaryAction
     }
-    val background = if (neutral) {
-        if (tone == ActionTone.PRIMARY) surfaces.selected else surfaces.floating
-    } else when (tone) {
-        ActionTone.DANGER -> colors.dangerSoft
-        ActionTone.SAFE -> colors.successSoft
-        ActionTone.PRIMARY -> colors.accent
-        ActionTone.NORMAL -> LocalRiffetSurfaces.current.floating
+    val foreground = when {
+        !enabled -> surfaces.disabledContent
+        primary && neutral -> surfaces.selectedContent
+        primary -> surfaces.primaryActionContent
+        neutral -> surfaces.secondaryActionContent
+        tone == ActionTone.DANGER -> colors.danger
+        tone == ActionTone.SAFE -> colors.success
+        else -> surfaces.secondaryActionContent
     }
-    val foreground = if (neutral) {
-        if (tone == ActionTone.PRIMARY) surfaces.selectedContent else colors.fg
-    } else when (tone) {
-        ActionTone.PRIMARY -> colors.accentFg
-        ActionTone.DANGER -> colors.danger
-        ActionTone.SAFE -> colors.success
-        ActionTone.NORMAL -> colors.fg
-    }
+    val shape = RoundedCornerShape(metrics.controlRadius)
     Box(
         modifier = Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-            .background(if (enabled) background else LocalRiffetSurfaces.current.press)
+            .heightIn(min = metrics.buttonHeight)
+            .clip(shape)
+            .background(background)
             .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = if (primary) metrics.buttonInset else metrics.controlInset, vertical = metrics.controlInset / 2),
         contentAlignment = Alignment.Center,
     ) {
         // The label keeps its space under the spinner, so the button does not change size.
-        Text(text = label, style = typography.label, color = if (enabled) foreground else LocalRiffetSurfaces.current.disabledContent,
-            maxLines = if (singleLine) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis,
-            modifier = if (posting) Modifier.alpha(0f) else Modifier)
-        if (posting) SubmittingSpinner(foreground)
+        Text(
+            text = label,
+            style = typography.button,
+            color = foreground,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (posting) Modifier.alpha(0f) else Modifier,
+        )
+        if (posting) SubmittingSpinner(if (enabled) foreground else colors.fg3)
     }
 }
 
@@ -1186,63 +1186,38 @@ internal val LocalTerminalOpen = staticCompositionLocalOf<(() -> Unit)?> { null 
  */
 @Composable
 private fun TerminalFallbackCard(interaction: NativeInteraction, modifier: Modifier = Modifier) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     var expanded by remember(interaction.id) { mutableStateOf(false) }
     val openTerminal = LocalTerminalOpen.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .background(colors.warningSoft, RoundedCornerShape(LocalInterfaceStyle.current.groupRadius))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(RiffetIcons.Warning, contentDescription = null, tint = colors.warning, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = interaction.title.ifBlank { stringResource(Res.string.timeline_interaction_terminal_required) },
-                style = typography.label,
-                color = colors.fg,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        val fallbackMessage = interaction.message
-        if (!fallbackMessage.isNullOrBlank()) {
-            Text(text = fallbackMessage, style = typography.bodySmall, color = colors.fg2, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
-        if (LocalInterfaceStyle.current.components.lists.grouped) {
-            riffet.ui.design.RiffetTextButton(
-                onClick = { if (openTerminal != null) openTerminal() else expanded = !expanded },
-                modifier = Modifier.fillMaxWidth(),
+    val heading = interaction.title.ifBlank { stringResource(Res.string.timeline_interaction_terminal_required) }
+    val fallbackMessage = interaction.message?.takeIf { it.isNotBlank() }
+    Notice(
+        message = fallbackMessage ?: heading,
+        title = if (fallbackMessage != null) heading else null,
+        kind = NoticeKind.WARNING,
+        maxLines = 4,
+        modifier = modifier.padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2),
+        actions = {
+            Column(
+                modifier = Modifier.padding(top = metrics.controlInset * 2 / 3),
+                verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
             ) {
-                Icon(RiffetIcons.Terminal, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(Res.string.timeline_interaction_answer_in_terminal), modifier = Modifier.weight(1f))
+                RiffetButton(
+                    text = stringResource(Res.string.timeline_interaction_answer_in_terminal),
+                    primary = openTerminal != null,
+                    onClick = { if (openTerminal != null) openTerminal() else expanded = !expanded },
+                )
+                AnimatedVisibility(visible = expanded, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                    Text(
+                        text = stringResource(Res.string.timeline_interaction_terminal_fallback),
+                        style = typography.caption,
+                        color = colors.fg2,
+                    )
+                }
             }
-        } else Row(
-            modifier = Modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                .background(LocalRiffetSurfaces.current.floating)
-                .clickable(role = Role.Button) { if (openTerminal != null) openTerminal() else expanded = !expanded }
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(RiffetIcons.Terminal, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(text = stringResource(Res.string.timeline_interaction_answer_in_terminal), style = typography.label, color = colors.fg)
-        }
-        AnimatedVisibility(visible = expanded, enter = motion.expandIn(), exit = motion.collapseOut()) {
-            Text(
-                text = stringResource(Res.string.timeline_interaction_terminal_fallback),
-                style = typography.caption,
-                color = colors.fg2,
-            )
-        }
-    }
+        },
+    )
 }

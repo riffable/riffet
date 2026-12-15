@@ -99,6 +99,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -640,7 +641,7 @@ fun SessionList(
         Text(text = title, style = typography.row, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 48.dp))
         if (body != null) {
             Spacer(Modifier.height(8.dp))
-            Text(text = body, style = typography.caption, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
+            Text(text = body, style = typography.caption.copy(lineBreak = LineBreak.Heading), color = scheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
         }
     }
 
@@ -689,16 +690,18 @@ fun SessionList(
         // Only a server known to be gone, or no network, makes the list offline (docs/MOBILE.md「连接状态」);
         // a failed read inside the settle window is not news. A read the server refused is.
         val listConnection by store.listConnection.collectAsState()
+        val signedOut by store.unauthenticated.collectAsState()
         val gone = listConnection as? ConnectionView.Offline
         val noNetwork = listConnection as? ConnectionView.NoNetwork
         val refused = list.error != null && !list.unreachable
-        val showOffline = list.projects.isNotEmpty() && (gone != null || noNetwork != null || refused)
+        val showOffline = list.projects.isNotEmpty() && (signedOut || gone != null || noNetwork != null || refused)
         // The lists still on screen are the device's copy; say how old, then why.
         val savedAt = gone?.syncedAt ?: noNetwork?.syncedAt
         val offlineNow = rememberTickingNow(active = showOffline && savedAt != null, intervalMillis = 60_000L)
         val offlineText = when {
             !showOffline -> null
-            refused && gone == null && noNetwork == null -> list.error.orEmpty()
+            (signedOut || refused) && gone == null && noNetwork == null ->
+                list.error?.takeIf { it.isNotBlank() } ?: L10n.uiText("auth.unauthenticated")
             savedAt == null -> if (noNetwork != null) stringResource(Res.string.session_no_network) else stringResource(Res.string.session_server_unreachable)
             noNetwork != null -> if (isJustNow(savedAt, offlineNow)) stringResource(Res.string.session_no_network_just_saved)
                 else stringResource(Res.string.session_no_network_saved_age, relativeTimeLabel(savedAt, offlineNow))
@@ -707,14 +710,15 @@ fun SessionList(
         }
         val offlineHeld = remember { Held("") }
         if (offlineText != null) offlineHeld.value = offlineText
+        val offlineKind = if ((signedOut || refused) && gone == null && noNetwork == null) NoticeKind.ERROR else NoticeKind.WARNING
         // The page's one notice (mobile.md §9.8): what the list on screen is, and a way to try again.
         AnimatedVisibility(visible = showOffline, enter = motion.expandIn(), exit = motion.collapseOut()) {
             Notice(
                 message = offlineHeld.value,
-                kind = NoticeKind.WARNING,
-                action = stringResource(Res.string.session_retry),
-                onAction = { store.retryConnection() },
-                maxLines = 2,
+                kind = offlineKind,
+                action = if (signedOut) null else stringResource(Res.string.session_retry),
+                onAction = if (signedOut) null else ({ store.retryConnection() }),
+                maxLines = 3,
                 modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
             )
         }
@@ -772,7 +776,7 @@ fun SessionList(
                     when {
                         list.loading && !list.loaded -> item(key = "loading", contentType = ITEM_EMPTY) {
                             Box(listItemMotion().fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.TopCenter) {
-                                CircularProgressIndicator(modifier = Modifier.size(designMetrics.iconSize), strokeWidth = 2.5.dp, color = colors.accent)
+                                CircularProgressIndicator(modifier = Modifier.size(designMetrics.iconSize), strokeWidth = 2.5.dp)
                             }
                         }
 
@@ -1262,7 +1266,7 @@ internal fun SessionRow(
         val wordColor = when (session.state) {
             SessionState.WAITING -> colors.warning
             SessionState.FAILED -> colors.danger
-            else -> colors.accent
+            else -> colors.fg3
         }
         val failure = session.error?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
         val backend = riffet.ui.agents.agentName(session.agent, serverId)
@@ -1352,7 +1356,7 @@ internal fun SessionRow(
                             maxLines = 1, modifier = Modifier.alignByBaseline())
                     } else if (compact && running) {
                         RiffetProgressIndicator(Modifier.align(Alignment.CenterVertically).size(metrics.smallIconSize * 3 / 4),
-                            color = colors.accent, strokeWidth = metrics.hairlineWidth)
+                            strokeWidth = metrics.hairlineWidth)
                     } else if (time != null) {
                         Text(text = time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
@@ -1447,12 +1451,15 @@ internal fun SessionMark(session: Session, task: WorkItemSummary?, running: Bool
     val markSize = metrics.iconSize + metrics.controlInset / 2
     Box(Modifier.size(markSize), contentAlignment = Alignment.Center) {
         // The ring sits outside the mark (28 + 4 on each side) and takes no layout, so a row keeps its geometry.
+        // While running, omit the corner task badge so it never overlaps the turning ring; the row's status line
+        // already states the task status in words.
         if (running) RiffetBreathingRing(
             modifier = Modifier.requiredSize(markSize + metrics.controlInset * 2 / 3).semantics { contentDescription = runningLabel },
             color = colors.fg3, strokeWidth = metrics.hairlineWidth * 2,
         )
-        riffet.ui.agents.AgentGlyph(agent, size = markSize, tint = avatarTint(agent, colors), serverId = serverId)
-        if (task != null) Box(
+        val glyphSize = if (running) markSize - metrics.controlInset / 3 else markSize
+        riffet.ui.agents.AgentGlyph(agent, size = glyphSize, tint = avatarTint(agent, colors), serverId = serverId)
+        if (task != null && !running) Box(
             Modifier.align(Alignment.BottomEnd)
                 .offset(x = metrics.controlInset / 3 + metrics.hairlineWidth, y = metrics.controlInset / 3 + metrics.hairlineWidth)
                 .size(metrics.smallIconSize + metrics.hairlineWidth * 2)

@@ -1,7 +1,6 @@
 package riffet.ui.preview
 
 import android.annotation.SuppressLint
-import android.graphics.Color
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -11,7 +10,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,8 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.viewinterop.AndroidView
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetMaterialPlatformView
 import java.io.ByteArrayInputStream
 import java.io.SequenceInputStream
@@ -142,6 +145,7 @@ internal actual fun PlatformHtmlPreview(
 internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit, picture: DiagramPicture? = null) {
     val reportError by rememberUpdatedState(onError)
     val failureMessage by rememberUpdatedState(stringResource(Res.string.timeline_preview_failed))
+    val pageBackground = LocalRiffetSurfaces.current.page.toArgb()
     val page = remember(document) { (document as? PreviewDocument.Generated)?.let(::GeneratedPreview) }
     val currentPage by rememberUpdatedState(page)
     val media = remember(document) {
@@ -152,82 +156,121 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
     val currentMedia by rememberUpdatedState(media)
     DisposableEffect(media) { onDispose { media?.close() } }
     val currentPicture by rememberUpdatedState(picture)
+    val currentDocument by rememberUpdatedState(document)
     val settled = LocalListSettled.current
+    val pageBackgroundColor = LocalRiffetSurfaces.current.page
+    val loadState = remember { WebViewLoadState() }
+    var revealed by remember { mutableStateOf(picture != null) }
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) {
         LaunchedEffect(picture) { picture?.render() }
-        AndroidView(
-            modifier = if (page == null) modifier else modifier.drawWithContent {
-                if (picture?.waiting != true && picture?.bitmap == null && page.canDraw(settled)) drawContent()
-            },
-            factory = { context ->
-                WebView(context).apply {
-                    // A wrap-content WebView gives the full-height srcdoc frame a zero CSS viewport.
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    setBackgroundColor(Color.TRANSPARENT)
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.domStorageEnabled = false
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    settings.setSupportMultipleWindows(false)
-                    settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView, url: String) {
-                            if (currentPage?.url == url) currentPicture?.receive(view)
-                        }
-
-                        override fun onPageCommitVisible(view: WebView, url: String) {
-                            currentPage?.takeIf { it.url == url }?.committed = true
-                        }
-
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                            request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
-
-                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            val url = request.url
-                            if (url.scheme in setOf("about", "data", "blob")) return null
-                            val local = currentPage
-                            if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
-                                return local.response()
+        Box(modifier) {
+            AndroidView(
+                modifier = if (page == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().drawWithContent {
+                    if (picture?.waiting != true && picture?.bitmap == null && page.canDraw(settled)) drawContent()
+                },
+                factory = { context ->
+                    WebView(context).apply {
+                        // A wrap-content WebView gives the full-height srcdoc frame a zero CSS viewport.
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        setBackgroundColor(pageBackground)
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.domStorageEnabled = false
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.setSupportMultipleWindows(false)
+                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                        webViewClient = object : WebViewClient() {
+                            private fun revealAfterPaint(view: WebView, token: Long) {
+                                view.postVisualStateCallback(token, object : WebView.VisualStateCallback() {
+                                    override fun onComplete(requestId: Long) {
+                                        if (!loadState.released && requestId == loadState.token) {
+                                            revealed = true
+                                        }
+                                    }
+                                })
                             }
-                            val player = currentMedia
-                            if (player != null && request.method == "GET") {
-                                if (request.isForMainFrame && url.toString() == player.pageUrl) return player.page()
-                                if (!request.isForMainFrame && url.toString() == player.url) {
-                                    val range = request.requestHeaders.entries.firstOrNull { it.key.equals(HttpHeaders.Range, ignoreCase = true) }?.value
-                                    player.response(range)?.let { return it }
-                                    view.post { if (currentMedia === player) reportError(failureMessage) }
+
+                            override fun onPageFinished(view: WebView, url: String) {
+                                if (loadState.released) return
+                                if (currentPage?.url == url) currentPicture?.receive(view)
+                                val matches = when (currentDocument) {
+                                    is PreviewDocument.Generated -> currentPage?.url == url
+                                    is PreviewDocument.Media -> currentMedia?.pageUrl == url
+                                    is PreviewDocument.Inline -> true
+                                }
+                                if (matches) revealAfterPaint(view, loadState.token)
+                            }
+
+                            override fun onPageCommitVisible(view: WebView, url: String) {
+                                if (!loadState.released) currentPage?.takeIf { it.url == url }?.committed = true
+                            }
+
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                                request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
+
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                val url = request.url
+                                if (url.scheme in setOf("about", "data", "blob")) return null
+                                val local = currentPage
+                                if (local != null && request.isForMainFrame && request.method == "GET" && url.toString() == local.url) {
+                                    return local.response()
+                                }
+                                val player = currentMedia
+                                if (player != null && request.method == "GET") {
+                                    if (request.isForMainFrame && url.toString() == player.pageUrl) return player.page()
+                                    if (!request.isForMainFrame && url.toString() == player.url) {
+                                        val range = request.requestHeaders.entries.firstOrNull { it.key.equals(HttpHeaders.Range, ignoreCase = true) }?.value
+                                        player.response(range)?.let { return it }
+                                        view.post { if (!loadState.released && currentMedia === player) reportError(failureMessage) }
+                                    }
+                                }
+                                if (local == null && player == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
+                                return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                            }
+
+                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                if (!loadState.released && request.isForMainFrame && (currentPage == null || request.url.toString() == currentPage?.url)) {
+                                    revealed = true
+                                    reportError(error.description.toString())
                                 }
                             }
-                            if (local == null && player == null && url.scheme == "https" && url.host?.lowercase() in previewHosts && url.port in setOf(-1, 443) && url.userInfo == null) return null
-                            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                        }
-
-                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                            if (request.isForMainFrame && (currentPage == null || request.url.toString() == currentPage?.url)) {
-                                reportError(error.description.toString())
-                            }
                         }
                     }
-                }
-            },
-            update = { view ->
-                if (view.tag !== document) {
-                    view.tag = document
-                    view.settings.javaScriptEnabled = document.interactive
-                    when (document) {
-                        is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
-                        is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
-                        is PreviewDocument.Media -> view.loadUrl(checkNotNull(media).pageUrl)
+                },
+                update = { view ->
+                    view.setBackgroundColor(pageBackground)
+                    if (view.tag !== document) {
+                        view.tag = document
+                        loadState.token += 1L
+                        revealed = picture != null
+                        view.settings.javaScriptEnabled = document.interactive
+                        when (document) {
+                            is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
+                            is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
+                            is PreviewDocument.Media -> view.loadUrl(checkNotNull(media).pageUrl)
+                        }
                     }
-                }
-            },
-            onRelease = { view ->
-                view.stopLoading()
-                view.destroy()
-            },
-        )
+                },
+                onRelease = { view ->
+                    loadState.released = true
+                    loadState.token += 1L
+                    view.stopLoading()
+                    view.destroy()
+                },
+            )
+            // Keep WebView drawing underneath while hiding initial unstyled Chromium frames so
+            // postVisualStateCallback always completes without a circular wait.
+            if (!revealed && picture == null) {
+                Box(Modifier.matchParentSize().background(pageBackgroundColor))
+            }
+        }
     }
+}
+
+private class WebViewLoadState {
+    var token: Long = 0L
+    var released: Boolean = false
 }
 
 private fun Uri.isSiteOf(origin: Uri?): Boolean =
@@ -240,13 +283,17 @@ private fun Uri.isSiteOf(origin: Uri?): Boolean =
 internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage: (url: String, status: Int) -> Unit, onError: (String) -> Unit) {
     val reportPage by rememberUpdatedState(onPage)
     val reportError by rememberUpdatedState(onError)
+    val pageBackground = LocalRiffetSurfaces.current.page.toArgb()
     val origin = remember(url) { url?.let(Uri::parse) }
     val currentOrigin by rememberUpdatedState(origin)
+    val loadState = remember { WebViewLoadState() }
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = modifier,
         factory = { context ->
             WebView(context).apply {
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(pageBackground)
+                alpha = 0f
                 settings.javaScriptEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -275,24 +322,48 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
+                        if (loadState.released) return
                         val status = refused?.takeIf { it.first == url }?.second ?: 200
                         refused = null
-                        if (url.contains("/api/file-sites/")) reportPage(url, status)
+                        if (url.contains("/api/file-sites/")) {
+                            val token = loadState.token
+                            if (status in 200..299) {
+                                view.postVisualStateCallback(token, object : WebView.VisualStateCallback() {
+                                    override fun onComplete(requestId: Long) {
+                                        if (!loadState.released && requestId == loadState.token) {
+                                            view.alpha = 1f
+                                            reportPage(url, status)
+                                        }
+                                    }
+                                })
+                            } else {
+                                view.alpha = 1f
+                                reportPage(url, status)
+                            }
+                        }
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (request.isForMainFrame) reportError(error.description.toString())
+                        if (!loadState.released && request.isForMainFrame) {
+                            view.alpha = 1f
+                            reportError(error.description.toString())
+                        }
                     }
                 }
             }
         },
         update = { view ->
+            view.setBackgroundColor(pageBackground)
             if (url != null && view.tag != url) {
                 view.tag = url
+                loadState.token += 1L
+                view.alpha = 0f
                 view.loadUrl(url)
             }
         },
         onRelease = { view ->
+            loadState.released = true
+            loadState.token += 1L
             view.stopLoading()
             view.destroy()
         },

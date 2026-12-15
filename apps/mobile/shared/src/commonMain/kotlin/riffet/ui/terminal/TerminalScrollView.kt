@@ -136,10 +136,14 @@ internal fun TerminalScrollView(
     modifier: Modifier = Modifier,
     /** The pane keeps its grid while the keyboard is open; reveal the input without its blank tail. */
     followCursor: Boolean = false,
+    /** Fallback for an alternate screen without mouse tracking (e.g. `less` / `git log`): steps > 0 scrolls up. */
+    onAlternateScroll: ((steps: Int) -> Unit)? = null,
     /** A tap that did not turn into a scroll. */
     onTap: () -> Unit = {},
 ) {
     val tap by rememberUpdatedState(onTap)
+    val alternateScroll by rememberUpdatedState(onAlternateScroll)
+    val alternateWheel = remember { { steps: Int -> alternateScroll?.invoke(steps); Unit } }
     val measurer = rememberTextMeasurer(cacheSize = 1024)
     val density = LocalDensity.current
     val font = appearanceTerminalFontFamily()
@@ -193,7 +197,11 @@ internal fun TerminalScrollView(
                 scroll.liveTop = liveTop
                 scroll.minFromBottom = min(0f, size.height - (transcript + screen.rows) * cell) - liveTop
                 scroll.maxFromBottom = -liveTop
-                scroll.wheel = if (transcript == 0 && screen.mouseTracking) wheel else null
+                scroll.wheel = when {
+                    transcript == 0 && screen.mouseTracking -> wheel
+                    transcript == 0 && screen.alternateScreen && alternateScroll != null -> alternateWheel
+                    else -> null
+                }
                 val contentTop = liveTop + scroll.fromBottom(screen)
                 // The transcript rows on screen, in the emulator's numbering, with a viewport of margin on
                 // both sides: the next frame copies them, so a scroll never waits for the emulator.

@@ -26,11 +26,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.createQrScanner
+import riffet.ui.page.coverSystemBars
 import riffet.ui.page.systemBarsPadding
+import riffet.ui.design.GroupRows
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.materialContentBackground
 import riffet.ui.icons.BrandMark
 import riffet.ui.icons.LiveBrandMark
 import riffet.ui.icons.LiveBrandStyle
@@ -82,6 +85,7 @@ internal fun OnboardingFlow(
 
     Column(
         Modifier.fillMaxSize()
+            .coverSystemBars()
             .appearancePageBackground(LocalRiffetSurfaces.current.page)
             .padding(systemBarsPadding(includeDisplayCutout = false))
             .padding(horizontal = metrics.pageInset),
@@ -185,11 +189,18 @@ private fun Connect(actions: SetupActions) {
             } else PrimaryAction(stringResource(Res.string.onboarding_enter_address), actions.enterAddress)
         },
     ) {
-        Spacer(Modifier.height(metrics.pageInset))
-        found.servers.forEach { server ->
-            FoundServerRow(server, enabled = actions.busy.value == null, onConnect = {
-                actions.connectTo(riffet.ui.pairing.formatServerAddress(server.host, server.port))
-            })
+        if (found.servers.isNotEmpty()) {
+            Spacer(Modifier.height(metrics.pageInset))
+            val shape = RoundedCornerShape(metrics.groupRadius)
+            GroupRows(
+                Modifier.fillMaxWidth().clip(shape).background(materialContentBackground(LocalRiffetSurfaces.current.card)),
+            ) {
+                found.servers.forEach { server ->
+                    FoundServerRow(server, enabled = actions.busy.value == null, onConnect = {
+                        actions.connectTo(riffet.ui.pairing.formatServerAddress(server.host, server.port))
+                    })
+                }
+            }
         }
     }
 }

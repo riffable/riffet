@@ -178,7 +178,6 @@ private fun AgentBody(lookup: AgentLookup, onRecheck: () -> Unit) {
         Text(
             (lookup as? AgentLookup.Failed)?.message?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.setup_no_agent),
             style = LocalRiffetTypography.current.bodySmall, color = LocalRiffetColors.current.fg3,
-            modifier = Modifier.padding(horizontal = metrics.controlInset / 2),
         )
         RiffetButton(stringResource(Res.string.settings_recheck), onRecheck, modifier = Modifier.fillMaxWidth())
     }
@@ -223,7 +222,7 @@ private fun SetupIsland(steps: List<Pair<String, StepState>>, body: @Composable 
                     StepLabel(label, state)
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(start = metrics.controlInset, end = metrics.controlInset, bottom = metrics.controlInset)) { body() }
+            Column(Modifier.fillMaxWidth().padding(start = metrics.rowPadding, end = metrics.rowPadding, bottom = metrics.rowPadding)) { body() }
         }
     }
 }

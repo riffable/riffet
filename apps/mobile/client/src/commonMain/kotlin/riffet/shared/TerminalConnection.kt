@@ -69,8 +69,8 @@ sealed interface TerminalLink {
  * - [sendInput] is the user's: without control it claims with takeover and sends what was typed
  *   once the lease arrives (the web's `pendingInputRef`). [sendReply] receives engine-generated
  *   responses: under protocol 5 the host answers terminal queries itself, so parser query replies
- *   are dropped and only DECSET `?1004` focus reports (`ESC[I` / `ESC[O`) are forwarded while this
- *   client already holds control (never claiming control).
+ *   are dropped while DECSET `?1004` focus reports (`ESC[I` / `ESC[O`) and SGR/X10 mouse reports
+ *   (`ESC[<...M/m`, `ESC[M...`) are forwarded while this client already holds control (never claiming control).
  * - Reconnection is the same endless backoff as the native stream ([RetryPolicy]); an `exit`
  *   frame, a rejected token or [close] stops it. The WebSocket handshake hides its HTTP status, so a
  *   failed dial asks the REST endpoint whether the token still works.
@@ -87,11 +87,39 @@ private val requestedAppearances = MutableStateFlow<Map<String, TerminalAppearan
 /**
  * DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports arrive through the terminal
  * engine's reply callback on SwiftTerm and Termux. Under protocol 5 the host answers all terminal
- * queries itself, so [TerminalConnection.sendReply] drops parser replies and forwards only these
- * focus reports while this client holds control.
+ * queries itself, so [TerminalConnection.sendReply] drops parser replies and forwards only client
+ * event reports (focus and mouse) while this client holds control.
  */
 internal fun isTerminalFocusReport(data: String): Boolean =
     data == "\u001b[I" || data == "\u001b[O"
+
+/**
+ * SGR (`ESC[<btn;col;rowM` / `m`) and X10 (`ESC[M<cb><cx><cy>`) mouse reports emitted by Termux
+ * (`sendMouseEvent`) and SwiftTerm through the emulator output callback.
+ */
+internal fun isTerminalMouseReport(data: String): Boolean {
+    if (data.length == 6 && data.startsWith("\u001b[M")) {
+        return data[3].code in 0x20..0x7F && data[4].code in 0x21..0x7F && data[5].code in 0x21..0x7F
+    }
+    if (data.length < 9 || !data.startsWith("\u001b[<")) return false
+    val tail = data[data.length - 1]
+    if (tail != 'M' && tail != 'm') return false
+    var i = 3
+    val end = data.length - 1
+    for (part in 0 until 3) {
+        val start = i
+        while (i < end && data[i] in '0'..'9') i++
+        if (i == start) return false
+        if (part < 2) {
+            if (i >= end || data[i] != ';') return false
+            i++
+        }
+    }
+    return i == end
+}
+
+internal fun isTerminalClientReport(data: String): Boolean =
+    isTerminalFocusReport(data) || isTerminalMouseReport(data)
 
 fun terminalClipboardPreview(write: TerminalClipboardWrite): String {
     val prefix = write.text.take(160)
@@ -247,7 +275,7 @@ class TerminalConnection(
     }
 
     fun sendReply(data: String) {
-        if (isTerminalFocusReport(data) && hasControl) offer(Command.Reply(data))
+        if (isTerminalClientReport(data) && hasControl) offer(Command.Reply(data))
     }
 
     fun requestSize(cols: Int, rows: Int) {

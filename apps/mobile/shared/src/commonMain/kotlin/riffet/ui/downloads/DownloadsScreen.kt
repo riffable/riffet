@@ -1,33 +1,16 @@
 package riffet.ui.downloads
 
-import riffet.ui.design.LocalInterfaceStyle
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.border
-import androidx.compose.ui.unit.sp
-import riffet.ui.design.surfaces
-import riffet.ui.page.pageColor
-import riffet.ui.page.cardColor
-import riffet.ui.page.pageBackground
-import androidx.compose.ui.semantics.Role
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
-import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.theme.LocalRiffetPageMotion
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,16 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import riffet.ui.design.ConfirmDialog
-import androidx.compose.material3.HorizontalDivider
-import riffet.ui.icons.Icon
-import riffet.ui.design.RiffetIconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import riffet.ui.design.RiffetTextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,35 +32,57 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.stringResource
+import riffet.shared.APK_MIME_TYPE
 import riffet.shared.DownloadCenter
 import riffet.shared.DownloadItem
 import riffet.shared.DownloadState
+import riffet.shared.INTERRUPTED_DOWNLOAD_ERROR
 import riffet.shared.RiffetApi
+import riffet.shared.downloadMimeType
 import riffet.shared.downloadPercent
 import riffet.shared.openDownload
-import riffet.shared.downloadMimeType
-import riffet.shared.APK_MIME_TYPE
-import riffet.shared.INTERRUPTED_DOWNLOAD_ERROR
+import riffet.ui.design.ConfirmDialog
+import riffet.ui.design.GroupInset
+import riffet.ui.design.GroupRow
+import riffet.ui.design.GroupTitle
+import riffet.ui.design.GroupedSurfaces
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetIconButton
+import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.cardEdge
+import riffet.ui.design.materialContentBackground
+import riffet.ui.design.rememberSteppedTurn
+import riffet.ui.design.surfaces
 import riffet.ui.files.formatBytes
-import riffet.ui.page.PageTopBar
-import riffet.ui.page.LocalRiffetSnackbar
-import riffet.ui.page.SnackbarNotice
+import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageTopBar
+import riffet.ui.page.SnackbarNotice
+import riffet.ui.page.plus
 import riffet.ui.pickers.RiffetDropdownMenu
-import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
-import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.settings.SettingsMessageBanner
+import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.LocalRiffetPageMotion
 import riffet.ui.theme.LocalRiffetTypography
+import riffet.ui.theme.rememberVisualWorkVisibility
+import riffet.ui.theme.visualWorkActive
+import riffet.ui.theme.visualWorkVisibility
 import riffet.ui.timeline.formatDateTime
 import riffet.ui.timeline.platformUtcOffsetMillis
-import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
 
 /**
@@ -102,10 +98,28 @@ fun DownloadsScreen(
     modifier: Modifier = Modifier,
     center: DownloadCenter = DownloadCenter.shared,
 ) {
+    GroupedSurfaces {
+        DownloadsScreenBody(api, projectName, onBack, modifier, center)
+    }
+}
+
+@Composable
+private fun DownloadsScreenBody(
+    api: RiffetApi?,
+    projectName: (String) -> String?,
+    onBack: () -> Unit,
+    modifier: Modifier,
+    center: DownloadCenter,
+) {
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val drawDividers = style.components.lists.dividers
     val motion = LocalRiffetMotion.current
     val pageMotion = LocalRiffetPageMotion.current
     val colors = LocalRiffetColors.current
+    val surface = surfaces
     val typography = LocalRiffetTypography.current
+    val pageActive = LocalPageActive.current
     val items by center.items.collectAsState()
     var message by remember { mutableStateOf<String?>(null) }
     var clearingHistory by remember { mutableStateOf(false) }
@@ -125,7 +139,7 @@ fun DownloadsScreen(
 
         if (LocalRiffetSnackbar.current == null) {
             message?.let { text ->
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset * 2 / 3)) {
                     SettingsMessageBanner(text, SettingsNoticeKind.ERROR)
                 }
             }
@@ -145,52 +159,75 @@ fun DownloadsScreen(
             if (empty) {
                 EmptyDownloads(Modifier.fillMaxSize().padding(chromeInsets))
             } else {
-                Column(Modifier.fillMaxSize()) {
-                    val entries = shown.value
-                    val runningLabel = stringResource(Res.string.downloads_group_running)
-                    val historyLabel = stringResource(Res.string.downloads_group_history)
-                    val groups = remember(entries, runningLabel, historyLabel) {
-                        listOf(
-                            runningLabel to entries.filter { it.state == DownloadState.RUNNING },
-                            historyLabel to entries.filter { it.state != DownloadState.RUNNING },
-                        ).filter { it.second.isNotEmpty() }
-                    }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = chromeInsets.calculateTopPadding(), bottom = chromeInsets.calculateBottomPadding() + 24.dp), // compose-pitfalls: allow pushed page with static scaffold insets
-                    ) {
-                        groups.forEach { (label, rows) ->
-                            item(key = "group:$label", contentType = "group") {
-                                Text("$label · ${rows.size}", style = LocalRiffetTypography.current.caption,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.animateItem(fadeInSpec = motion.effects(), placementSpec = motion.spatial(),
-                                        fadeOutSpec = motion.effects()).padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
-                            }
-                            itemsIndexed(rows, key = { _, item -> item.id }, contentType = { _, _ -> "download" }) { index, item ->
-                                // A row that moves between groups changes its corners; they glide rather than snap.
-                                val top by animateDpAsState(if (index == 0) LocalInterfaceStyle.current.groupRadius else 0.dp, motion.spatial(), label = "download-top-corner")
-                                val bottom by animateDpAsState(if (index == rows.lastIndex) LocalInterfaceStyle.current.groupRadius else 0.dp, motion.spatial(), label = "download-bottom-corner")
-                                val topRadius = top.coerceAtLeast(0.dp)
-                                val bottomRadius = bottom.coerceAtLeast(0.dp)
-                                Column(Modifier.animateItem(fadeInSpec = motion.effects(), placementSpec = motion.spatial(),
-                                    fadeOutSpec = motion.effects()).fillMaxWidth().clip(RoundedCornerShape(topStart = topRadius, topEnd = topRadius,
-                                    bottomStart = bottomRadius, bottomEnd = bottomRadius)).background(cardColor())) {
-                                    DownloadRow(
-                                        item = item,
-                                        projectName = projectName(item.projectId),
-                                        canRetry = item.canRetryOn(api),
-                                        onOpen = {
-                                            if (!openDownload(item)) message = openFailedMessage
-                                        },
-                                        onCancel = { center.cancel(item.id) },
-                                        onRetry = { api?.let { center.retry(it, item) } },
-                                        onRemove = { center.remove(item.id) },
-                                        onDelete = { deleting = item },
+                val entries = shown.value
+                val runningLabel = stringResource(Res.string.downloads_group_running)
+                val historyLabel = stringResource(Res.string.downloads_group_history)
+                val groups = remember(entries, runningLabel, historyLabel) {
+                    listOf(
+                        runningLabel to entries.filter { it.state == DownloadState.RUNNING },
+                        historyLabel to entries.filter { it.state != DownloadState.RUNNING },
+                    ).filter { it.second.isNotEmpty() }
+                }
+                val dividerInset = metrics.rowPadding + metrics.iconSlot + metrics.controlInset
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = chromeInsets.plus(bottom = metrics.sectionGap),
+                ) {
+                    groups.forEach { (label, rows) ->
+                        item(key = "group:$label", contentType = "group") {
+                            GroupTitle(
+                                text = label,
+                                value = rows.size.toString(),
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = motion.effects(),
+                                    placementSpec = motion.spatial(),
+                                    fadeOutSpec = motion.effects(),
+                                ),
+                            )
+                        }
+                        itemsIndexed(rows, key = { _, item -> item.id }, contentType = { _, _ -> "download" }) { index, item ->
+                            // A row that moves between groups changes its corners; they glide rather than snap.
+                            val top by animateDpAsState(if (index == 0) style.groupRadius else 0.dp, motion.spatial(), label = "download-top-corner")
+                            val bottom by animateDpAsState(if (index == rows.lastIndex) style.groupRadius else 0.dp, motion.spatial(), label = "download-bottom-corner")
+                            val rowShape = RoundedCornerShape(
+                                topStart = top.coerceAtLeast(0.dp),
+                                topEnd = top.coerceAtLeast(0.dp),
+                                bottomStart = bottom.coerceAtLeast(0.dp),
+                                bottomEnd = bottom.coerceAtLeast(0.dp),
+                            )
+                            Column(
+                                Modifier
+                                    .animateItem(
+                                        fadeInSpec = motion.effects(),
+                                        placementSpec = motion.spatial(),
+                                        fadeOutSpec = motion.effects(),
                                     )
-                                    if (index < rows.lastIndex) {
-                                        HorizontalDivider(modifier = Modifier.padding(start = 56.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant)
-                                    }
+                                    .fillMaxWidth()
+                                    .padding(horizontal = GroupInset)
+                                    .cardEdge(rowShape)
+                                    .clip(rowShape)
+                                    .background(materialContentBackground(surface.card)),
+                            ) {
+                                DownloadRow(
+                                    item = item,
+                                    projectName = projectName(item.projectId),
+                                    canRetry = item.canRetryOn(api),
+                                    onOpen = {
+                                        if (!openDownload(item)) message = openFailedMessage
+                                    },
+                                    onCancel = { center.cancel(item.id) },
+                                    onRetry = { api?.let { center.retry(it, item) } },
+                                    onRemove = { center.remove(item.id) },
+                                    onDelete = { deleting = item },
+                                )
+                                if (drawDividers && index < rows.lastIndex) {
+                                    Box(
+                                        Modifier
+                                            .padding(start = dividerInset)
+                                            .fillMaxWidth()
+                                            .height(metrics.hairlineWidth)
+                                            .background(surface.hairline),
+                                    )
                                 }
                             }
                         }
@@ -200,14 +237,18 @@ fun DownloadsScreen(
         }
     }
 
-    deleting?.takeIf { riffet.ui.theme.LocalPageActive.current }?.let { item ->
+    val pendingDelete = deleting
+    if (pendingDelete != null && pageActive) {
         ConfirmDialog(
-            title = stringResource(Res.string.confirm_delete_file_title, if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name),
+            title = stringResource(
+                Res.string.confirm_delete_file_title,
+                if (pendingDelete.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else pendingDelete.name,
+            ),
             message = stringResource(Res.string.confirm_delete_file_message),
             confirmLabel = stringResource(Res.string.downloads_delete),
             danger = true,
             onConfirm = {
-                center.deleteFile(item)
+                center.deleteFile(pendingDelete)
                 deleting = null
             },
             onDismiss = { deleting = null },
@@ -236,27 +277,39 @@ private fun EmptyDownloads(modifier: Modifier) {
  */
 @Composable
 private fun DownloadsSummary(items: List<DownloadItem>) {
-    val scheme = MaterialTheme.colorScheme
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val running = items.count { it.state == DownloadState.RUNNING }
     val summary = stringResource(Res.string.downloads_summary, items.size) +
         if (running > 0) " · " + stringResource(Res.string.downloads_summary_running, running) else ""
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset * 2 / 3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(summary, style = typography.label, color = scheme.onSurfaceVariant, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(12.dp))
-        Icon(RiffetIcons.Folder, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
+        Text(
+            summary,
+            style = typography.bodySmall,
+            color = colors.fg3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(metrics.controlInset))
+        Icon(RiffetIcons.Folder, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(metrics.smallIconSize))
+        Spacer(Modifier.width(metrics.controlInset / 3))
         // A filesystem location under the user's home; the persisted prefix is the system
         // Downloads folder's name, shown in the current language.
-        Text(stringResource(Res.string.downloads_location_riffet), style = typography.caption, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            stringResource(Res.string.downloads_location_riffet),
+            style = typography.caption,
+            color = colors.fg3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-/** Material list items and Cupertino file rows share download state and actions. */
 @Composable
 private fun DownloadRow(
     item: DownloadItem,
@@ -268,109 +321,72 @@ private fun DownloadRow(
     onRemove: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val designMetrics = LocalInterfaceStyle.current.metrics
+    val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
-    val scheme = MaterialTheme.colorScheme
     val colors = LocalRiffetColors.current
-    val grouped = LocalInterfaceStyle.current.components.lists.grouped
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val typography = LocalRiffetTypography.current
     val saved = item.state == DownloadState.SAVED
     val openLabel = if (downloadMimeType(item.name, item.mimeType) == APK_MIME_TYPE) stringResource(Res.string.downloads_install) else stringResource(Res.string.downloads_open)
+    val retryLabel = stringResource(Res.string.downloads_retry)
     val icon = when (item.state) {
         DownloadState.RUNNING -> RiffetIcons.Download
         DownloadState.SAVED -> RiffetIcons.FileText
         DownloadState.FAILED -> RiffetIcons.CircleAlert
         DownloadState.CANCELLED -> RiffetIcons.Close
     }
-    val statusColor = if (item.state == DownloadState.FAILED) scheme.error else scheme.onSurfaceVariant
-    val card = cardColor()
-    val containerColor by animatePremultipliedColorAsState(
-        targetValue = if (!grouped && item.state == DownloadState.RUNNING) surfaces.rowSelected else card,
-        animationSpec = motion.effects(),
-        label = "download-container",
-    )
-    // The tint is drawn by the column, under the ListItem, so a tap's ripple shows over it.
-    Column(Modifier.drawBehind { drawRect(containerColor) }) {
-        if (grouped) {
-            val rowAction = when {
-                saved -> onOpen
-                item.state == DownloadState.FAILED && canRetry -> onRetry
+    val statusColor = if (item.state == DownloadState.FAILED) colors.danger else colors.fg3
+    val rowAction = when {
+        saved -> onOpen
+        // A failed download's one remedy is the ⋯ menu's 重新下载, so the row is that action.
+        item.state == DownloadState.FAILED && canRetry -> onRetry
+        else -> null
+    }
+    val title = if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name
+    val meta = listOfNotNull(projectName, item.path).joinToString(" · ")
+    val status = statusLine(item)
+    val subtitle = if (meta.isEmpty()) status else "$status\n$meta"
+    val progressStart = metrics.rowPadding + metrics.iconSlot + metrics.controlInset
+    Column(Modifier.fillMaxWidth()) {
+        GroupRow(
+            title = title,
+            titleLines = 2,
+            subtitle = subtitle,
+            subtitleLines = 3,
+            subtitleColor = statusColor,
+            leading = {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (item.state == DownloadState.RUNNING) colors.accent else statusColor,
+                    modifier = Modifier.size(metrics.iconSize),
+                )
+            },
+            trailing = {
+                if (item.state == DownloadState.RUNNING) {
+                    RiffetIconButton(onClick = onCancel) {
+                        Icon(
+                            RiffetIcons.Close,
+                            contentDescription = stringResource(Res.string.downloads_cancel_download),
+                            modifier = Modifier.size(metrics.smallIconSize),
+                            tint = colors.fg3,
+                        )
+                    }
+                } else {
+                    DownloadMenu(saved, openLabel, canRetry, onOpen, onRetry, onRemove, onDelete)
+                }
+            },
+            onClickLabel = when {
+                saved -> openLabel
+                rowAction != null -> retryLabel
                 else -> null
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .then(if (focused) Modifier.border(designMetrics.focusWidth, surfaces.focus) else Modifier)
-                    .then(if (rowAction != null) Modifier.clickable(
-                        interactionSource = source, indication = LocalIndication.current,
-                        role = Role.Button,
-                        onClickLabel = if (saved) openLabel else stringResource(Res.string.downloads_retry),
-                        onClick = rowAction,
-                    ) else Modifier)
-                    .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(icon, contentDescription = null, tint = if (item.state == DownloadState.RUNNING) colors.accent else statusColor,
-                    modifier = Modifier.size(28.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name,
-                        style = typography.row, color = colors.fg,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(statusLine(item), style = typography.caption, color = statusColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val meta = listOfNotNull(projectName, item.path).joinToString(" · ")
-                    if (meta.isNotEmpty()) Text(meta, style = typography.monoSmall, color = colors.fg3,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (item.state == DownloadState.RUNNING) RiffetIconButton(onClick = onCancel) {
-                    Icon(RiffetIcons.Close, stringResource(Res.string.downloads_cancel_download), Modifier.size(designMetrics.buttonIconSize), tint = colors.fg3)
-                } else DownloadMenu(saved, openLabel, canRetry, onOpen, onRetry, onRemove, onDelete)
-            }
-        } else ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = when {
-                saved -> Modifier.clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
-                // A failed download's one remedy is the ⋯ menu's 重新下载, so the row is that action.
-                item.state == DownloadState.FAILED && canRetry ->
-                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(Res.string.downloads_retry), onClick = onRetry)
-                else -> Modifier
             },
-            leadingContent = {
-                Box(Modifier.width(24.dp).height(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = null,
-                        tint = if (item.state == DownloadState.RUNNING) scheme.primary else statusColor,
-                        modifier = Modifier.size(designMetrics.iconSize))
-                }
-            },
-            headlineContent = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (item.name.isBlank()) stringResource(Res.string.downloads_unnamed_file) else item.name, style = LocalRiffetTypography.current.row, color = scheme.onSurface,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (item.state == DownloadState.RUNNING) {
-                        RiffetIconButton(onClick = onCancel) {
-                            Icon(RiffetIcons.Close, contentDescription = stringResource(Res.string.downloads_cancel_download), modifier = Modifier.size(designMetrics.iconSize))
-                        }
-                    } else {
-                        DownloadMenu(saved, openLabel, canRetry, onOpen, onRetry, onRemove, onDelete)
-                    }
-                }
-            },
-            supportingContent = {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(statusLine(item), style = LocalRiffetTypography.current.bodySmall, color = statusColor,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                    val meta = listOfNotNull(projectName, item.path).joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(meta, style = typography.monoSmall, color = scheme.onSurfaceVariant, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            },
+            onClick = rowAction,
         )
-        AnimatedVisibility(visible = item.state == DownloadState.RUNNING, enter = motion.expandIn(), exit = motion.collapseOut()) {
-            Box(Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = if (!grouped) 16.dp else 12.dp)) {
+        AnimatedVisibility(
+            visible = item.state == DownloadState.RUNNING,
+            enter = motion.expandIn(),
+            exit = motion.collapseOut(),
+        ) {
+            Box(Modifier.fillMaxWidth().padding(start = progressStart, end = metrics.rowPadding, bottom = metrics.controlInset)) {
                 DownloadProgress(item)
             }
         }
@@ -380,37 +396,71 @@ private fun DownloadRow(
 /** Progress and percentage share a line aligned with the download's text. */
 @Composable
 private fun DownloadProgress(item: DownloadItem) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
+    val surface = surfaces
     val typography = LocalRiffetTypography.current
     val percent = downloadPercent(item.received, item.total)
+    val trackHeight = metrics.hairlineWidth * 4
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val bar = Modifier.weight(1f).height(4.dp).clip(CircleShape)
         if (percent == null) {
-            LinearProgressIndicator(modifier = bar, color = colors.accent, trackColor = pageColor())
+            val visibility = rememberVisualWorkVisibility()
+            val animated = visualWorkActive(visibility.visible, decorative = true) && motion.LONG > 0
+            // motion-loop: stepped indeterminate download bar; visualWorkActive stops it under reduced motion and off screen
+            val turn = rememberSteppedTurn(animated)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(trackHeight)
+                    .visualWorkVisibility(visibility)
+                    .clip(CircleShape)
+                    .background(surface.press),
+            ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val t = turn?.floatValue ?: 0.32f
+                    val segW = size.width * 0.35f
+                    val x = -segW + (size.width + segW) * t
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        color = colors.fg3,
+                        topLeft = Offset(x, 0f),
+                        size = Size(segW, size.height),
+                        cornerRadius = radius,
+                    )
+                }
+            }
         } else {
             // Throttled server updates arrive as whole percent steps; gliding between them keeps the
             // bar from jumping while the reader watches it.
             val progress by animateFloatAsState(
-                targetValue = percent / 100f,
+                targetValue = (percent / 100f).coerceIn(0f, 1f),
                 animationSpec = motion.spatial(),
                 label = "download-progress",
             )
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = bar,
-                color = colors.accent,
-                trackColor = pageColor(),
-                drawStopIndicator = {},
-            )
-            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(surface.press),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(colors.accent),
+                )
+            }
+            Spacer(Modifier.width(metrics.controlInset))
             Text(
                 text = "$percent%",
-                style = typography.label,
-                color = colors.accent,
+                style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                color = colors.fg3,
                 textAlign = TextAlign.End,
                 maxLines = 1,
-                modifier = Modifier.widthIn(min = 40.dp),
+                modifier = Modifier.widthIn(min = 36.dp),
             )
         }
     }
@@ -426,11 +476,17 @@ private fun DownloadMenu(
     onRemove: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val designMetrics = LocalInterfaceStyle.current.metrics
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
     var open by remember { mutableStateOf(false) }
     Box {
         RiffetIconButton(onClick = { open = true }) {
-            Icon(RiffetIcons.Ellipsis, contentDescription = stringResource(Res.string.downloads_more), modifier = Modifier.size(designMetrics.iconSize))
+            Icon(
+                RiffetIcons.Ellipsis,
+                contentDescription = stringResource(Res.string.downloads_more),
+                modifier = Modifier.size(metrics.smallIconSize),
+                tint = colors.fg3,
+            )
         }
         RiffetDropdownMenu(
             expanded = open,
@@ -441,8 +497,10 @@ private fun DownloadMenu(
             if (saved) RiffetMenuItem(openLabel, { open = false; onOpen() }, icon = RiffetIcons.ExternalLink)
             if (!saved && canRetry) RiffetMenuItem(stringResource(Res.string.downloads_retry), { open = false; onRetry() }, icon = RiffetIcons.Refresh)
             RiffetMenuItem(stringResource(Res.string.downloads_remove), { open = false; onRemove() }, icon = RiffetIcons.Close)
-            if (saved) RiffetMenuSeparator()
-            if (saved) RiffetMenuItem(stringResource(Res.string.downloads_delete_file), { open = false; onDelete() }, icon = RiffetIcons.Trash, danger = true)
+            if (saved) {
+                RiffetMenuSeparator()
+                RiffetMenuItem(stringResource(Res.string.downloads_delete_file), { open = false; onDelete() }, icon = RiffetIcons.Trash, danger = true)
+            }
         }
     }
 }

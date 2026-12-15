@@ -33,7 +33,6 @@ import riffet.ui.home.NewSessionTitle
 import riffet.ui.home.memberSettings
 import riffet.ui.home.rememberMemberConfig
 import riffet.ui.home.rememberNewSessionFold
-import riffet.ui.icons.LiveBrandMark
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.session.SessionHeader
@@ -60,7 +59,6 @@ internal fun MemberPage(
     head: (@Composable () -> Unit)? = null,
 ) {
     val list by store.list.collectAsState() // compose-pitfalls: allow pushed member page
-    val colors = LocalRiffetColors.current
     val config = rememberMemberConfig(api, member.id)
     val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
     val settings = remember(list.settings, config.backends, member.target, defaultMember?.target) { memberSettings(list.settings, member, defaultMember, config.backends) }
@@ -86,8 +84,7 @@ internal fun MemberPage(
             )
         }
         val mark: @Composable () -> Unit = {
-            if (member.isDefault) LiveBrandMark(modifier = Modifier.fillMaxSize(), fg = colors.fg, accent = colors.accent)
-            else MemberAvatar(member, NewSessionMarkSize)
+            MemberAvatar(member, NewSessionMarkSize)
         }
         val caption: @Composable () -> Unit = { MemberStageCaption(member) }
         if (tablet) {

@@ -1,7 +1,9 @@
 package riffet.ui.sessionlist
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -33,31 +39,36 @@ import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AgentIds
 import riffet.contracts.ExternalSession
 import riffet.contracts.ExternalSessionDirectory
+import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.shared.RiffetApi
 import riffet.shared.externalSessionDirectoriesPage
 import riffet.shared.externalSessions
-import riffet.ui.design.ChipItem
-import riffet.ui.design.ChipRow
+import riffet.ui.design.ChipButton
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.RiffetSearchField
-import riffet.ui.design.SegmentedControl
+import riffet.ui.design.ToggleChip
+import riffet.ui.design.agentMarkTint
+import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.home.tildePath
-import riffet.ui.icons.AgentMarks
+import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.AnimatedSheetNotice
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerPage
 import riffet.ui.pickers.PickerSheetFrame
+import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuText
 import riffet.ui.pickers.SheetInset
-import riffet.ui.pickers.ToggleRow
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.backendLabel
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.instantMillis
 import riffet.ui.timeline.platformNowMillis
@@ -72,7 +83,7 @@ import riffet_mobile.shared.generated.resources.external_scope_directory
 import riffet_mobile.shared.generated.resources.external_scope_project
 import riffet_mobile.shared.generated.resources.external_search_placeholder
 import riffet_mobile.shared.generated.resources.session_clear_search
-import riffet.ui.design.agentMarkTint
+import riffet_mobile.shared.generated.resources.statp_all_agents
 
 private const val PAGE_SIZE = 30
 private const val SEARCH_DEBOUNCE_MILLIS = 300L
@@ -81,8 +92,18 @@ private const val SCOPE_DIRECTORY = "directory"
 private const val SCOPE_ALL = "all"
 private val FALLBACK_AGENTS = listOf("claude", "codex")
 
-private fun externalAgentLabel(wire: String): String =
-    AgentIds.builtin(wire)?.let(::backendLabel) ?: wire
+private fun externalAgentLabel(wire: String): String = when (val id = AgentIds.builtin(wire)) {
+    NativeBackendId.TRAEX -> "TRAE"
+    null -> wire
+    else -> backendLabel(id)
+}
+
+@Composable
+private fun externalScopeLabel(scopeName: String): String = when (scopeName) {
+    SCOPE_PROJECT -> stringResource(Res.string.external_scope_project)
+    SCOPE_DIRECTORY -> stringResource(Res.string.external_scope_directory)
+    else -> stringResource(Res.string.external_scope_all)
+}
 
 /**
  * Provider conversations found on the server's machine (docs/TERMINAL-SESSIONS.md), listed from the
@@ -100,6 +121,7 @@ internal fun ExternalSessionPickerSheet(
     PickerSheetFrame(onDismiss = onDismiss) {
         val host = LocalPickerHost.current
         val metrics = LocalInterfaceStyle.current.metrics
+        val motion = LocalRiffetMotion.current
         val colors = LocalRiffetColors.current
         val typography = LocalRiffetTypography.current
         val scope = rememberCoroutineScope()
@@ -109,6 +131,8 @@ internal fun ExternalSessionPickerSheet(
         var agent by rememberSaveable { mutableStateOf("") }
         var query by rememberSaveable { mutableStateOf("") }
         var nonInteractive by rememberSaveable { mutableStateOf(false) }
+        var scopeMenuOpen by remember { mutableStateOf(false) }
+        var agentMenuOpen by remember { mutableStateOf(false) }
 
         var items by remember { mutableStateOf<List<ExternalSession>>(emptyList()) }
         var directories by remember { mutableStateOf<List<ExternalSessionDirectory>>(emptyList()) }
@@ -214,39 +238,100 @@ internal fun ExternalSessionPickerSheet(
             onBack = if (scopeName == SCOPE_DIRECTORY && directory != null) ({ directory = null }) else null,
             fullHeight = true,
         ) {
-            SegmentedControl(
-                options = scopes.map { name ->
-                    when (name) {
-                        SCOPE_PROJECT -> stringResource(Res.string.external_scope_project)
-                        SCOPE_DIRECTORY -> stringResource(Res.string.external_scope_directory)
-                        else -> stringResource(Res.string.external_scope_all)
-                    }
-                },
-                selected = scopes.indexOf(scopeName),
-                onSelect = { index ->
-                    scopeName = scopes[index]
-                    directory = null
-                },
-                modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
-            )
-            ChipRow(
-                items = listOf(ChipItem("", stringResource(Res.string.external_scope_all))) + backends.map { ChipItem(it, externalAgentLabel(it)) },
-                selected = agent,
-                onSelect = { agent = it },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = SheetInset, vertical = metrics.controlInset / 3),
-            )
-            ToggleRow(
-                label = stringResource(Res.string.external_include_non_interactive),
-                on = nonInteractive,
-                onToggle = { nonInteractive = it },
-            )
             RiffetSearchField(
                 query = query,
                 onQueryChange = { query = it },
                 placeholder = stringResource(Res.string.external_search_placeholder),
                 clearDescription = stringResource(Res.string.session_clear_search),
-                modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
+                modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset / 3),
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .riffetHorizontalScroll(rememberScrollState())
+                    .padding(horizontal = SheetInset, vertical = metrics.controlInset / 3),
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    ChipButton(
+                        label = externalScopeLabel(scopeName),
+                        active = scopeName != SCOPE_ALL,
+                        icon = RiffetIcons.Folder,
+                        expanded = scopeMenuOpen,
+                        labelMaxWidth = 200.dp,
+                        onClick = { scopeMenuOpen = true },
+                    )
+                    RiffetDropdownMenu(expanded = scopeMenuOpen, onDismissRequest = { scopeMenuOpen = false }) {
+                        scopes.forEach { name ->
+                            RiffetMenuItem(
+                                selected = name == scopeName,
+                                showCheck = true,
+                                onClick = {
+                                    scopeName = name
+                                    directory = null
+                                    scopeMenuOpen = false
+                                },
+                            ) {
+                                Text(externalScopeLabel(name), style = RiffetMenuText, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Box {
+                    val selectedAgentVector = if (agent.isNotEmpty()) riffet.ui.agents.rememberAgentVector(agent) else null
+                    val selectedAgentTint = if (agent.isNotEmpty()) colors.agentMarkTint(agent) else null
+                    ChipButton(
+                        label = if (agent.isEmpty()) stringResource(Res.string.statp_all_agents) else externalAgentLabel(agent),
+                        active = agent.isNotEmpty(),
+                        icon = selectedAgentVector,
+                        iconTint = selectedAgentTint,
+                        expanded = agentMenuOpen,
+                        labelMaxWidth = 200.dp,
+                        onClick = { agentMenuOpen = true },
+                    )
+                    RiffetDropdownMenu(expanded = agentMenuOpen, onDismissRequest = { agentMenuOpen = false }) {
+                        RiffetMenuItem(
+                            selected = agent.isEmpty(),
+                            showCheck = true,
+                            leading = { Spacer(Modifier.size(metrics.smallIconSize)) },
+                            onClick = {
+                                agent = ""
+                                agentMenuOpen = false
+                            },
+                        ) {
+                            Text(stringResource(Res.string.statp_all_agents), style = RiffetMenuText, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        backends.forEach { wire ->
+                            val vector = riffet.ui.agents.rememberAgentVector(wire)
+                            val tint = colors.agentMarkTint(wire)
+                            RiffetMenuItem(
+                                selected = agent == wire,
+                                showCheck = true,
+                                leading = {
+                                    Icon(
+                                        imageVector = vector,
+                                        contentDescription = null,
+                                        tint = tint ?: colors.fg2,
+                                        modifier = Modifier.size(metrics.smallIconSize),
+                                    )
+                                },
+                                onClick = {
+                                    agent = wire
+                                    agentMenuOpen = false
+                                },
+                            ) {
+                                Text(externalAgentLabel(wire), style = RiffetMenuText, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                ToggleChip(
+                    label = stringResource(Res.string.external_include_non_interactive),
+                    selected = nonInteractive,
+                    onToggle = { nonInteractive = it },
+                )
+            }
             AnimatedSheetNotice(importError ?: failure, SettingsNoticeKind.ERROR)
             val now = remember(items) { platformNowMillis() }
             val needle = query.trim()
@@ -271,6 +356,14 @@ internal fun ExternalSessionPickerSheet(
                     } else {
                         items(items, key = { "${it.backendId}\u0000${it.nativeSessionId}" }) { entry ->
                             val agentKey = entry.backendId
+                            val enabled = entry.cwdExists
+                            val agentVector = riffet.ui.agents.rememberAgentVector(agentKey)
+                            val rawTint = colors.agentMarkTint(agentKey)
+                            val iconTint = when {
+                                rawTint == Color.Unspecified -> Color.Unspecified
+                                !enabled -> colors.fg3
+                                else -> rawTint ?: colors.fg2
+                            }
                             val time = instantMillis(entry.updatedAt)?.let { relativeTimeLabel(it, now) }
                             val where = when {
                                 scopeName == SCOPE_PROJECT -> null
@@ -280,13 +373,21 @@ internal fun ExternalSessionPickerSheet(
                             OptionRow(
                                 label = entry.title,
                                 description = listOfNotNull(where, entry.gitBranch, time).joinToString(" · "),
-                                icon = riffet.ui.agents.rememberAgentVector(agentKey),
-                                iconTint = colors.agentMarkTint(agentKey),
+                                leading = {
+                                    Icon(
+                                        imageVector = agentVector,
+                                        contentDescription = null,
+                                        tint = iconTint,
+                                        modifier = Modifier
+                                            .size(metrics.iconSize)
+                                            .alpha(if (enabled) 1f else motion.disabledOpacity),
+                                    )
+                                },
                                 selected = false,
-                                disabledReason = if (entry.cwdExists) null else stringResource(Res.string.external_directory_missing),
+                                disabledReason = if (enabled) null else stringResource(Res.string.external_directory_missing),
                                 onClick = { choose(entry) },
                                 trailing = when {
-                                    importing == entry.nativeSessionId -> ({ RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp)) })
+                                    importing == entry.nativeSessionId -> ({ RiffetProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp)) })
                                     entry.live == "terminal" -> ({ Text(stringResource(Res.string.external_in_terminal), style = typography.caption, color = colors.fg3) })
                                     else -> null
                                 },
@@ -295,7 +396,7 @@ internal fun ExternalSessionPickerSheet(
                     }
                     if (loading) item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            RiffetProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            RiffetProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                         }
                     }
                     if (empty) item(key = "empty") {

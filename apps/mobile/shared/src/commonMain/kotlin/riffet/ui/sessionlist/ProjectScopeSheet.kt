@@ -135,7 +135,7 @@ internal fun ProjectScopeSheet(
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = sectioned && anchor == null),
-                contentPadding = PaddingValues(bottom = metrics.controlInset / 2),
+                contentPadding = PaddingValues(bottom = metrics.sectionGap),
             ) {
                 when {
                     needle.isNotEmpty() -> row("match", matches, false)

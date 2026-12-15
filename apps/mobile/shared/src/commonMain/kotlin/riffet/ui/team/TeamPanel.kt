@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -322,7 +323,11 @@ private fun RowScope.AvatarRowText(title: String, time: String?, line: String?, 
 /** One member: avatar, name and time; its conversation (`fg2`) or what it is for (`fg3`), running or unread at the end. */
 @Composable
 private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: Long, switcher: Boolean = false, onClick: () -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val rounded = style.components.lists.roundedSelection
+    val rowInset = if (rounded) metrics.controlInset / 2 else 0.dp
+    val rowShape = if (rounded) RoundedCornerShape(style.rowRadius) else RectangleShape
     val colors = LocalRiffetColors.current
     val surfaces = LocalRiffetSurfaces.current
     val session = card.session
@@ -332,11 +337,14 @@ private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: L
         else -> dayTimeLabel(activityAt(session), now, dayStart)
     }
     Row(
-        Modifier.fillMaxWidth().height(AvatarRowHeight)
+        Modifier.fillMaxWidth()
+            .padding(horizontal = rowInset)
+            .height(AvatarRowHeight)
+            .clip(rowShape)
             // The current member: the neutral selected fill; the others keep the node with no colour.
             .background(if (current && !switcher) surfaces.rowSelected else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = metrics.pageInset),
+            .padding(horizontal = (metrics.pageInset - rowInset).coerceAtLeast(0.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {
@@ -360,12 +368,19 @@ private fun MemberRow(card: MemberCard, current: Boolean, now: Long, dayStart: L
 /** 新建成员: a + where the avatar would be, the label at the row size. */
 @Composable
 private fun NewMemberRow(onNew: () -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val rounded = style.components.lists.roundedSelection
+    val rowInset = if (rounded) metrics.controlInset / 2 else 0.dp
+    val rowShape = if (rounded) RoundedCornerShape(style.rowRadius) else RectangleShape
     val colors = LocalRiffetColors.current
     Row(
-        Modifier.fillMaxWidth().height(AvatarRowHeight - metrics.controlInset * 2 / 3)
+        Modifier.fillMaxWidth()
+            .padding(horizontal = rowInset)
+            .height(AvatarRowHeight - metrics.controlInset * 2 / 3)
+            .clip(rowShape)
             .clickable(role = Role.Button, onClick = onNew)
-            .padding(horizontal = metrics.pageInset),
+            .padding(horizontal = (metrics.pageInset - rowInset).coerceAtLeast(0.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {
@@ -382,7 +397,11 @@ private fun NewMemberRow(onNew: () -> Unit) {
  */
 @Composable
 private fun PendingRow(store: SessionStore, session: Session, member: AgentMember, now: Long, dayStart: Long, onOpen: () -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val rounded = style.components.lists.roundedSelection
+    val rowInset = if (rounded) metrics.controlInset / 2 else 0.dp
+    val rowShape = if (rounded) RoundedCornerShape(style.rowRadius) else RectangleShape
     val colors = LocalRiffetColors.current
     val scope = rememberCoroutineScope()
     val failed = stringResource(Res.string.app_operation_failed)
@@ -413,9 +432,12 @@ private fun PendingRow(store: SessionStore, session: Session, member: AgentMembe
         }
     }
     Row(
-        Modifier.fillMaxWidth().height(AvatarRowHeight)
+        Modifier.fillMaxWidth()
+            .padding(horizontal = rowInset)
+            .height(AvatarRowHeight)
+            .clip(rowShape)
             .clickable(role = Role.Button, onClick = onOpen)
-            .padding(start = metrics.pageInset, end = metrics.pageInset),
+            .padding(horizontal = (metrics.pageInset - rowInset).coerceAtLeast(0.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {

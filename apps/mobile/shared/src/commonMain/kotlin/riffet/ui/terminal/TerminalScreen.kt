@@ -11,7 +11,6 @@ import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.materialBackdropEnabled
-import riffet.ui.design.materialContentBackground
 import riffet.ui.page.snackbarBottomBar
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
@@ -90,6 +89,8 @@ import riffet.ui.composer.PickedAttachment
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuSeparator
+import riffet.ui.pickers.RiffetMenuText
 import riffet.ui.settings.SettingsButton
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetDarkTheme
@@ -333,10 +334,40 @@ internal fun TerminalScreen(
                                     ) { Text(stringResource(label)) }
                                 }
                             } else {
+                                val metrics = LocalInterfaceStyle.current.metrics
+                                val currentPolicyLabel = when (displaySettings.terminalOsc52Policy) {
+                                    TerminalOsc52Policy.ASK -> Res.string.terminal_clipboard_ask
+                                    TerminalOsc52Policy.ALLOW -> Res.string.terminal_clipboard_allow
+                                    TerminalOsc52Policy.DENY -> Res.string.terminal_clipboard_deny
+                                }
                                 RiffetMenuItem(
-                                    text = stringResource(Res.string.terminal_clipboard_policy),
                                     onClick = { clipboardPolicyOpen = true },
-                                )
+                                    trailing = {
+                                        Spacer(Modifier.width(metrics.controlInset))
+                                        Text(
+                                            stringResource(currentPolicyLabel),
+                                            style = RiffetMenuText,
+                                            color = colors.fg3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(Modifier.width(metrics.controlInset / 3))
+                                        Icon(
+                                            RiffetIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = colors.fg3,
+                                            modifier = Modifier.size(metrics.smallIconSize),
+                                        )
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(Res.string.terminal_clipboard_policy),
+                                        style = RiffetMenuText,
+                                        color = colors.fg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 RiffetMenuItem(
                                     text = stringResource(Res.string.timeline_terminal_customize_keys),
                                     icon = RiffetIcons.Keyboard,
@@ -345,6 +376,7 @@ internal fun TerminalScreen(
                                         customizeKeysOpen = true
                                     },
                                 )
+                                RiffetMenuSeparator()
                                 RiffetMenuItem(
                                     text = stringResource(Res.string.timeline_terminal_interrupt_process),
                                     icon = RiffetIcons.OctagonX,
@@ -382,8 +414,16 @@ internal fun TerminalScreen(
             }
         },
         bottomBar = if (link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated) ({
+            val style = LocalInterfaceStyle.current
+            val surfaces = LocalRiffetSurfaces.current
+            val backdropEnabled = materialBackdropEnabled
             Column(Modifier.fillMaxWidth().snackbarBottomBar()) {
-                if (!materialBackdropEnabled) HorizontalDivider(color = colors.line)
+                if (!backdropEnabled) {
+                    HorizontalDivider(
+                        thickness = style.metrics.hairlineWidth,
+                        color = if (style.components.surfaces.softLines) surfaces.hairline else colors.line,
+                    )
+                }
                 if (lineInput) LineInput(onSend = { text, submit -> input.paste(text, submit) })
                 if (!riffet.ui.design.LocalRiffetWindowInfo.current.physicalKeyboard) TerminalKeyBar(
                     controller = input,
@@ -441,7 +481,7 @@ internal fun TerminalScreen(
                 val autoFontSp = if (mine || cols <= fitCols) BASE_FONT_SP else maxOf(MIN_FONT_SP, BASE_FONT_SP * fitCols / cols)
                 val fontSp = (autoFontSp * userFontScale).coerceIn(MIN_FONT_SP, MAX_FONT_SP)
                 val metrics = rememberTerminalCellMetrics(fontSp.sp)
-                val gridWidth = with(LocalDensity.current) { (cols * metrics.width).toDp() }
+                val surfaceWidth = maxOf(with(LocalDensity.current) { (cols * metrics.width).toDp() }, maxWidth)
                 riffet.ui.page.PageBody(Modifier.fillMaxSize()) {
                     Box(
                         Modifier
@@ -470,7 +510,13 @@ internal fun TerminalScreen(
                             palette = palette,
                             fontSize = fontSp.sp,
                             followCursor = imeOpen,
-                            modifier = Modifier.width(gridWidth).fillMaxHeight(),
+                            onAlternateScroll = { steps ->
+                                if (mine) {
+                                    val key = if (steps > 0) riffet.terminal.KeyHandler.KEYCODE_DPAD_UP else riffet.terminal.KeyHandler.KEYCODE_DPAD_DOWN
+                                    repeat(kotlin.math.abs(steps)) { input.key(key, useSticky = false) }
+                                }
+                            },
+                            modifier = Modifier.width(surfaceWidth).fillMaxHeight(),
                             onTap = { if (link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated) openKeyboard() },
                         )
                     }
@@ -489,7 +535,7 @@ private fun LineInput(onSend: (text: String, submit: Boolean) -> Boolean) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     var text by remember { mutableStateOf("") }
-    Row(Modifier.fillMaxWidth().background(materialContentBackground(LocalRiffetSurfaces.current.floating)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         riffet.ui.design.RiffetTextField(
             value = text,
             onValueChange = { text = it },

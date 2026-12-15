@@ -1,11 +1,15 @@
 package riffet.ui.composer
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -18,7 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
@@ -49,28 +53,28 @@ internal fun SlashMenu(
             .fillMaxWidth()
             .heightIn(max = 220.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(vertical = 4.dp),
     ) {
         groups.forEach { (skills, items) ->
             Text(
-                text = if (skills) "Skills" else stringResource(Res.string.composer_commands),
+                text = stringResource(if (skills) Res.string.pickers_tools_skills else Res.string.composer_commands),
                 style = typography.caption,
                 color = colors.fg4,
-                modifier = Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = metrics.rowPadding, end = metrics.rowPadding, top = 6.dp, bottom = 2.dp),
             )
             items.forEach { item ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = metrics.controlHeight)
+                        .heightIn(min = 42.dp)
                         .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                        .clickable { onPick(item) }
-                        .padding(horizontal = metrics.controlInset / 2),
+                        .clickable(role = Role.Button) { onPick(item) }
+                        .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "/${item.name}",
-                        style = typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        style = typography.bodySmall.copy(fontFamily = typography.monoFamily),
                         color = colors.fg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -95,5 +99,11 @@ internal fun SlashMenu(
 @Composable
 internal fun SlashMenuDivider() {
     val metrics = LocalInterfaceStyle.current.metrics
-    Spacer(Modifier.fillMaxWidth().heightIn(min = metrics.controlInset / 2, max = metrics.controlInset / 2))
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = metrics.rowPadding)
+            .height(metrics.hairlineWidth)
+            .background(LocalRiffetSurfaces.current.hairline),
+    )
 }

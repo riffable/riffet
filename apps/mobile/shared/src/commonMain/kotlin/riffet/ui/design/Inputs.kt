@@ -104,10 +104,11 @@ internal fun RiffetSearchField(
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val focusRing = LocalRiffetSurfaces.current.focus
-    val ring by animatePremultipliedColorAsState(if (focused) focusRing else focusRing.copy(alpha = 0f), motion.effects(), label = "search-ring")
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
+    val ring by animatePremultipliedColorAsState(if (focused) focusRing.copy(alpha = 0.45f) else focusRing.copy(alpha = 0f), motion.effects(), label = "search-ring")
+    val cornerRadius = metrics.menuRadius
+    val shape = RoundedCornerShape(cornerRadius)
     val text = remember(typography, colors.fg) { typography.input.copy(color = colors.fg) }
-    val radius = with(LocalDensity.current) { LocalInterfaceStyle.current.controlRadius.toPx() }
+    val radius = with(LocalDensity.current) { cornerRadius.toPx() }
     val pill = if (reveal == null) Modifier else Modifier.graphicsLayer {
         val unfolded = reveal()
         this.shape = RevealPillShape(unfolded, radius)
@@ -125,8 +126,8 @@ internal fun RiffetSearchField(
             .clip(shape)
             // The chips' fill rather than the card's: it reads on a page and on a sheet alike.
             .background(LocalRiffetSurfaces.current.press)
-            // A thin outline on the quiet fill, as on the web's inputs: the full focus ring is for controls without a fill.
-            .border(metrics.focusWidth * 3 / 4, ring, shape)
+            // A subtle hairline outline on focus rather than a heavy accent box.
+            .border(metrics.hairlineWidth, ring, shape)
             .clickable(interactionSource = null, indication = null) { requester.requestFocus() }
             .padding(start = metrics.inputInset, end = if (query.isNotEmpty()) metrics.controlInset / 3 else metrics.inputInset),
         verticalAlignment = Alignment.CenterVertically,

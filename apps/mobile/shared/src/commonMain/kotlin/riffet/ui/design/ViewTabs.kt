@@ -1,6 +1,7 @@
 package riffet.ui.design
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -9,6 +10,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -53,6 +55,20 @@ internal fun ViewTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Un
     if (style.variants.homeTabs == HomeTabPresentation.SEGMENTED && shortLabels) {
         SegmentedControl(options = labels, selected = selected, onSelect = onSelect,
             modifier = modifier.fillMaxWidth().padding(horizontal = style.metrics.pageInset))
+        return
+    }
+    if (style.components.navigation.tabs == ComponentBackend.SHARED) {
+        val items = remember(labels) { labels.mapIndexed { index, label -> ChipItem(key = index.toString(), label = label) } }
+        ChipRow(
+            items = items,
+            selected = selected.coerceIn(0, (labels.lastIndex).coerceAtLeast(0)).toString(),
+            onSelect = { key -> key.toIntOrNull()?.let(onSelect) },
+            modifier = modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(
+                horizontal = style.metrics.pageInset,
+                vertical = style.metrics.controlInset / 2,
+            ),
+        )
         return
     }
     SecondaryScrollableTabRow(

@@ -211,7 +211,7 @@ private fun EnvironmentSection(controller: SettingsController, onOpenModels: () 
                 },
             )
             SettingsValueRow("riffet-mux", if (capabilities.mux == true) stringResource(Res.string.settings_available) else stringResource(Res.string.settings_not_installed))
-            SettingsValueRow(stringResource(Res.string.settings_persistence), capabilities.nativePersistence)
+            SettingsValueRow(stringResource(Res.string.settings_persistence), nativePersistenceLabel(capabilities.nativePersistence))
             SettingsValueRow("Tailscale", if (capabilities.tailscale.present) capabilities.tailscale.message else stringResource(Res.string.settings_not_detected))
             SettingsValueRow(
                 stringResource(Res.string.settings_checked_at),
@@ -228,5 +228,20 @@ private fun EnvironmentSection(controller: SettingsController, onOpenModels: () 
         Column(verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
             capabilities.warnings.forEach { warning -> PageBanner(warning, SettingsNoticeKind.WARNING) }
         }
+    }
+}
+
+/**
+ * Localizes the server-sent Cursor CLI persistence status string (`plugins/riffet/cursor/config.ts`)
+ * so Chinese UI does not display raw English status sentences.
+ */
+@Composable
+private fun nativePersistenceLabel(raw: String): String {
+    val available = stringResource(Res.string.settings_available)
+    val notDetected = stringResource(Res.string.settings_not_detected)
+    return when (raw.trim()) {
+        "Cursor CLI persist command is available." -> available
+        "Cursor CLI persist command was not detected." -> notDetected
+        else -> raw
     }
 }

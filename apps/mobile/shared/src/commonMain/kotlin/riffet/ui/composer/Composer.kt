@@ -45,8 +45,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +69,6 @@ import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
 import riffet.ui.icons.Icon
 import riffet.ui.design.RiffetIconButton as IconButton
 import androidx.compose.material3.Text
-import riffet.ui.design.RiffetTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import riffet.shared.createAppPreferences
@@ -230,6 +227,12 @@ data class ComposerQuote(val text: String, val token: Long)
 private val commandSpace = Regex("\\s+")
 // The full-width ＠ too: a Chinese keyboard types it in place of @.
 private val mentionPattern = Regex("(?:^|\\s)[@＠]([^\\s@＠]*)$")
+
+/** A bare `/` or `@` is still opening the picker, not a message ready to send. */
+private fun isBareComposerTrigger(text: String): Boolean {
+    val trimmed = text.trim()
+    return trimmed == "/" || trimmed == "@" || trimmed == "＠"
+}
 
 @Composable
 fun Composer(
@@ -395,7 +398,7 @@ fun Composer(
     val steer = store.prefersSteerWhileRunning() && canSteerNow && draftSteerable
     fun submit(enqueue: Boolean = false) {
         val prompt = text.trim()
-        if (prompt.isEmpty() || uploading || !connected || configSwitching || awaitingSubmission) return
+        if (prompt.isEmpty() || isBareComposerTrigger(prompt) || uploading || !connected || configSwitching || awaitingSubmission) return
         if (!enqueue && prompt.startsWith("/") && onWorkbenchCommand != null) {
             val parts = prompt.substring(1).trim().split(commandSpace, limit = 2)
             val cmd = parts.firstOrNull().orEmpty().lowercase()
@@ -523,7 +526,7 @@ fun Composer(
             onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
             stopEnabled = stopEnabled,
-            sendEnabled = connected && !configSwitching && text.isNotBlank() && !uploading && !busy && !awaitingSubmission && !dictationState.active,
+            sendEnabled = connected && !configSwitching && text.isNotBlank() && !isBareComposerTrigger(text) && !uploading && !busy && !awaitingSubmission && !dictationState.active,
             sendBusy = sendState.sending,
             onSend = { submit() },
             onQueue = if (steer) ({ submit(enqueue = true) }) else null,
@@ -789,6 +792,7 @@ internal fun ComposerCard(
             restoringIme = false
         }
     }
+    val readyToSend = sendEnabled && !isBareComposerTrigger(text)
     val sendText = {
         onSend()
         if (smallWindow) {
@@ -799,7 +803,7 @@ internal fun ComposerCard(
         }
     }
     AndroidShortcutAction(AndroidShortcut.send, sendDescription ?: stringResource(Res.string.composer_send)) {
-        if (!sendEnabled || dictating) false else { sendText(); true }
+        if (!readyToSend || dictating) false else { sendText(); true }
     }
     AndroidShortcutAction(AndroidShortcut.interrupt, stopDescription) {
         if (!stoppable || !stopEnabled || stopping || dictating || onStop == null) false else { onStop(); true }
@@ -1013,18 +1017,55 @@ internal fun ComposerCard(
         Column(Modifier.fillMaxWidth().then(if (hero) Modifier else Modifier.weight(1f, fill = false)).animateContentSize(motion.spatial())
             .then(if (hero) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
         if (sessionReferences.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState()).padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 3)) {
+            Row(
+                Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState())
+                    .padding(start = metrics.controlInset, end = metrics.controlInset, top = metrics.controlInset * 2 / 3, bottom = metrics.controlInset / 4),
+                horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 sessionReferences.forEach { reference ->
                     if (LocalInterfaceStyle.current.components.controls.chips != ComponentBackend.MATERIAL) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { onOpenSessionReference?.invoke(reference) }, enabled = onOpenSessionReference != null) {
-                                Icon(RiffetIcons.Message, null, modifier = Modifier.size(16.dp))
+                        val chipShape = RoundedCornerShape(metrics.controlRadius)
+                        val removeLabel = stringResource(Res.string.session_reference_remove)
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = metrics.chipHeight)
+                                .clip(chipShape)
+                                .background(LocalRiffetSurfaces.current.press)
+                                .padding(start = metrics.controlInset * 2 / 3, end = if (onRemoveSessionReference != null) 2.dp else metrics.controlInset * 2 / 3),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .then(if (onOpenSessionReference != null) Modifier.clickable(role = Role.Button) { onOpenSessionReference(reference) } else Modifier)
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(reference.title ?: reference.sessionId.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp))
+                                Text(
+                                    text = reference.title ?: reference.sessionId.orEmpty(),
+                                    style = typography.buttonSmall,
+                                    color = colors.fg2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp),
+                                )
                             }
-                            IconButton(onClick = { onRemoveSessionReference?.invoke(reference) }, enabled = onRemoveSessionReference != null) {
-                                Icon(RiffetIcons.Close, stringResource(Res.string.session_reference_remove), modifier = Modifier.size(14.dp))
+                            if (onRemoveSessionReference != null) {
+                                Spacer(Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button, onClickLabel = removeLabel) {
+                                            onRemoveSessionReference(reference)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(RiffetIcons.Close, contentDescription = removeLabel, tint = colors.fg3, modifier = Modifier.size(12.dp))
+                                }
                             }
                         }
                     } else androidx.compose.material3.InputChip(
@@ -1039,72 +1080,113 @@ internal fun ComposerCard(
             }
         }
         if (mention != null) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(horizontal = metrics.controlInset / 2)) {
+            val rowShape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
+            val sectionModifier = Modifier.padding(start = metrics.rowPadding, end = metrics.rowPadding, top = 6.dp, bottom = 2.dp)
+            Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                 if (mentionMembers.isNotEmpty()) {
-                    Text(stringResource(Res.string.team_mention_members), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                    Text(stringResource(Res.string.team_mention_members), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
                     mentionMembers.forEach { target ->
-                        riffet.ui.design.RiffetTextButton(onClick = { insertMention(target.member.name) }, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-                                riffet.ui.team.MemberAvatar(target.member, 24.dp)
-                                Text(target.member.name, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                target.projectName?.let { Text(it, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .clip(rowShape)
+                                .clickable(role = Role.Button) { insertMention(target.member.name) }
+                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+                        ) {
+                            riffet.ui.team.MemberAvatar(target.member, 22.dp)
+                            Text(target.member.name, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            target.projectName?.let { Text(it, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                 }
                 if (mentionAgents.isNotEmpty()) {
-                    Text(stringResource(Res.string.team_mention_agents), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                    Text(stringResource(Res.string.team_mention_agents), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
                     mentionAgents.forEach { target ->
-                        riffet.ui.design.RiffetTextButton(onClick = { insertMention(target.label) }, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-                                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                    riffet.ui.agents.AgentGlyph(target.agent, size = 20.dp)
-                                }
-                                Text(target.label, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .clip(rowShape)
+                                .clickable(role = Role.Button) { insertMention(target.label) }
+                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+                        ) {
+                            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                                riffet.ui.agents.AgentGlyph(target.agent, size = 18.dp)
                             }
+                            Text(target.label, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 if (fileItems.isNotEmpty() && onReferenceFile != null) {
-                    Text(stringResource(Res.string.composer_mention_files), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                    Text(stringResource(Res.string.composer_mention_files), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
                     fileItems.forEach { entry ->
-                        riffet.ui.design.RiffetTextButton(onClick = {
-                            onReferenceFile(entry.path)
-                            if (mentionStart != null) {
-                                val next = value.text.removeRange(mentionStart, value.selection.start)
-                                field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-                                Icon(RiffetIcons.FileText, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.name, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val parent = entry.path.substringBeforeLast('/', "")
-                                    if (parent.isNotEmpty()) {
-                                        Text(parent, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .clip(rowShape)
+                                .clickable(role = Role.Button) {
+                                    onReferenceFile(entry.path)
+                                    if (mentionStart != null) {
+                                        val next = value.text.removeRange(mentionStart, value.selection.start)
+                                        field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
                                     }
+                                }
+                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+                        ) {
+                            Icon(RiffetIcons.FileText, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val parent = entry.path.substringBeforeLast('/', "")
+                                if (parent.isNotEmpty()) {
+                                    Text(parent, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
                     }
                 }
-                if (referenceItems.isNotEmpty() || (mentions == null && fileItems.isEmpty())) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = Modifier.padding(8.dp))
+                if (referenceItems.isNotEmpty() || (mentions == null && fileItems.isEmpty())) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
                 referenceItems.forEach { candidate ->
-                    riffet.ui.design.RiffetTextButton(onClick = {
-                        onReferenceSession?.invoke(candidate)
-                        if (mentionStart != null) {
-                            val next = value.text.removeRange(mentionStart, value.selection.start)
-                            field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(candidate.title, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOfNotNull(sessionProjects.firstOrNull { it.id == candidate.projectId }?.name, candidate.agent).joinToString(" · "),
-                                style = typography.caption, color = colors.fg3, maxLines = 1)
-                        }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .clip(rowShape)
+                            .clickable(role = Role.Button) {
+                                onReferenceSession?.invoke(candidate)
+                                if (mentionStart != null) {
+                                    val next = value.text.removeRange(mentionStart, value.selection.start)
+                                    field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
+                                }
+                            }
+                            .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(candidate.title, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(sessionProjects.firstOrNull { it.id == candidate.projectId }?.name, candidate.agent).joinToString(" · "),
+                            style = typography.caption,
+                            color = colors.fg3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty() && fileItems.isEmpty()) Text(stringResource(Res.string.session_reference_no_match), style = typography.caption, color = colors.fg3, modifier = Modifier.padding(8.dp))
+                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty() && fileItems.isEmpty()) {
+                    Text(
+                        stringResource(Res.string.session_reference_no_match),
+                        style = typography.caption,
+                        color = colors.fg3,
+                        modifier = Modifier.padding(horizontal = metrics.rowPadding, vertical = 8.dp),
+                    )
+                }
             }
             SlashMenuDivider()
         }
@@ -1186,7 +1268,7 @@ internal fun ComposerCard(
                             val next = value.text.removeRange(start, value.selection.start)
                             field = TextFieldValue(next, TextRange(start)); onTextChange(next)
                             true
-                        } else if (plainEnter && sendEnabled && !dictating) {
+                        } else if (plainEnter && readyToSend && !dictating) {
                             sendText()
                             true
                         } else {
@@ -1222,7 +1304,7 @@ internal fun ComposerCard(
             if (singleLineDock) {
                 RoundAction(
                     icon = RiffetIcons.Send, description = stringResource(Res.string.composer_send),
-                    enabled = sendEnabled, busy = sendBusy,
+                    enabled = readyToSend, busy = sendBusy,
                     background = LocalRiffetSurfaces.current.primaryAction,
                     tint = LocalRiffetSurfaces.current.primaryActionContent,
                     onClick = sendText,
@@ -1311,7 +1393,7 @@ internal fun ComposerCard(
                             RoundAction(
                                 icon = RiffetIcons.Send,
                                 description = sendDescription ?: if (running) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
-                                enabled = sendEnabled && !dictating,
+                                enabled = readyToSend && !dictating,
                                 busy = sendBusy,
                                 background = LocalRiffetSurfaces.current.primaryAction,
                                 tint = LocalRiffetSurfaces.current.primaryActionContent,
@@ -1319,7 +1401,7 @@ internal fun ComposerCard(
                                 onLongClick = if (onQueue != null || running && onStop != null) ({ menuOpen = true }) else null,
                             )
                             RiffetDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                if (onQueue != null) RiffetMenuItem(text = stringResource(Res.string.composer_send_queued), icon = RiffetIcons.Send, enabled = sendEnabled, onClick = { menuOpen = false; onQueue() })
+                                if (onQueue != null) RiffetMenuItem(text = stringResource(Res.string.composer_send_queued), icon = RiffetIcons.Send, enabled = readyToSend, onClick = { menuOpen = false; onQueue() })
                                 if (running && onStop != null) RiffetMenuItem(text = stopDescription, icon = RiffetIcons.Stop, enabled = stopEnabled && !stopping, onClick = { menuOpen = false; onStop() })
                             }
                         }
@@ -1425,8 +1507,17 @@ internal fun RoundAction(
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val plainStop = !recipe.tonal && icon == RiffetIcons.Stop
-    // Enabled and disabled controls share the active style state layers.
-    val fill = animatePremultipliedColorAsState(if (plainStop) background.copy(alpha = 0f) else if (enabled) background else LocalRiffetSurfaces.current.press, motion.effects(), label = "actionFill")
+    // Enabled and disabled controls share the active style state layers; stop gets a soft danger circle
+    // matching `metrics.sendButtonSize` instead of a bare un-surfaced square.
+    val fill = animatePremultipliedColorAsState(
+        when {
+            plainStop && enabled -> colors.danger.copy(alpha = 0.12f)
+            enabled -> background
+            else -> LocalRiffetSurfaces.current.press
+        },
+        motion.effects(),
+        label = "actionFill",
+    )
     val iconTint by animatePremultipliedColorAsState(if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (plainStop) colors.danger else tint, motion.effects(), label = "actionTint")
     Box(
         modifier = Modifier
@@ -1448,7 +1539,11 @@ internal fun RoundAction(
     ) {
         Crossfade(targetState = busy, animationSpec = motion.short(), label = "actionBusy") { working ->
             if (working) {
-                CircularProgressIndicator(modifier = Modifier.size(metrics.buttonIconSize), strokeWidth = metrics.focusWidth, color = colors.fg3)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(metrics.buttonIconSize),
+                    strokeWidth = metrics.focusWidth,
+                    color = if (enabled && !plainStop) tint else colors.fg3,
+                )
             } else {
                 Icon(icon, contentDescription = description, tint = iconTint, modifier = Modifier.size(metrics.buttonIconSize))
             }
@@ -1547,7 +1642,7 @@ private fun AttachmentChips(
             val thumbnail = thumbnails[attachment.id]
             Row(
                 modifier = Modifier
-                    .background(if (LocalInterfaceStyle.current.components.composer.tonal) LocalRiffetSurfaces.current.card else Color.Transparent, RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                    .background(if (LocalInterfaceStyle.current.components.composer.tonal) LocalRiffetSurfaces.current.card else LocalRiffetSurfaces.current.press, RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                     .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1579,6 +1674,7 @@ private fun AttachmentChips(
                     description = stringResource(Res.string.composer_remove_attachment),
                     enabled = true,
                     onClick = { onRemove(attachment.id) },
+                    size = 28.dp,
                 )
             }
         }
@@ -1625,36 +1721,28 @@ private fun QueueDock(
     ) {
         if (expandable) {
             val toggleLabel = if (open) stringResource(Res.string.composer_collapse) else stringResource(Res.string.composer_expand)
-            val header: @Composable RowScope.() -> Unit = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = metrics.buttonHeight)
+                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                    .clickable(role = Role.Button, onClickLabel = toggleLabel) { open = !open }
+                    .semantics { stateDescription = toggleLabel }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(Res.string.composer_queued_count, runs.size),
-                    style = if (LocalInterfaceStyle.current.components.composer.tonal) typography.label else typography.body,
+                    style = typography.subhead.copy(fontWeight = EmphasisWeight),
                     color = colors.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Chevron(open, size = 14.dp, tint = colors.fg4, icon = RiffetIcons.ChevronDown, openAngle = 180f)
             }
-            if (!LocalInterfaceStyle.current.components.composer.tonal) {
-                TextButton(
-                    onClick = { open = !open },
-                    modifier = Modifier.fillMaxWidth().semantics {
-                        stateDescription = toggleLabel
-                    },
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                    content = header,
-                )
-            } else Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = metrics.controlHeight)
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .clickable(role = Role.Button, onClickLabel = if (open) stringResource(Res.string.composer_collapse) else stringResource(Res.string.composer_expand)) { open = !open }
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = header,
-            )
         }
         AnimatedVisibility(visible = !expandable || open, enter = motion.expandIn(), exit = motion.collapseOut()) {
             Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
@@ -1676,7 +1764,7 @@ private fun QueueDock(
                     val showMenu = menuSend || menuSteer || showEdit || showCancel
                     var menuOpen by remember(run.id) { mutableStateOf(false) }
                     Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = metrics.controlHeight).padding(start = 6.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = metrics.buttonHeight).padding(start = 6.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!expandable) {
@@ -1698,45 +1786,52 @@ private fun QueueDock(
                             }
                         }
                         riffet.ui.timeline.steerFallbackLabel(run)?.let { label ->
+                            Spacer(Modifier.width(6.dp))
                             Text(text = label, style = typography.caption, color = colors.fg3, maxLines = 1)
                         }
-                        if (showSteer && onSteer != null) {
-                            IconAction(RiffetIcons.Steer, stringResource(Res.string.composer_steer_action), enabled = !blocked && (actions != null || running && steerEnabled), onClick = { onSteer(run) }, size = 44.dp)
-                        } else if (showSendNow) {
-                            IconAction(RiffetIcons.Send, stringResource(Res.string.composer_send_now), enabled = !blocked && (actions != null || running), onClick = { onSendNow(run) }, size = 44.dp)
-                        }
-                        if (showMenu) Box {
-                            IconAction(RiffetIcons.Ellipsis, stringResource(Res.string.timeline_more_actions), enabled = !blocked, onClick = { menuOpen = true }, size = 44.dp)
-                            RiffetDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                if (menuSend) {
-                                    RiffetMenuItem(
-                                        text = stringResource(Res.string.composer_send_now),
-                                        icon = RiffetIcons.Send,
-                                        enabled = !blocked && (actions != null || running),
-                                        onClick = { menuOpen = false; onSendNow(run) },
+                        Spacer(Modifier.width(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showSteer && onSteer != null) {
+                                IconAction(RiffetIcons.Steer, stringResource(Res.string.composer_steer_action), enabled = !blocked && (actions != null || running && steerEnabled), onClick = { onSteer(run) }, size = 32.dp)
+                            } else if (showSendNow) {
+                                IconAction(RiffetIcons.Send, stringResource(Res.string.composer_send_now), enabled = !blocked && (actions != null || running), onClick = { onSendNow(run) }, size = 32.dp)
+                            }
+                            if (showMenu) Box {
+                                IconAction(RiffetIcons.Ellipsis, stringResource(Res.string.timeline_more_actions), enabled = !blocked, onClick = { menuOpen = true }, size = 32.dp)
+                                RiffetDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    if (menuSend) {
+                                        RiffetMenuItem(
+                                            text = stringResource(Res.string.composer_send_now),
+                                            icon = RiffetIcons.Send,
+                                            enabled = !blocked && (actions != null || running),
+                                            onClick = { menuOpen = false; onSendNow(run) },
+                                        )
+                                    } else if (menuSteer && onSteer != null) {
+                                        RiffetMenuItem(
+                                            text = stringResource(Res.string.composer_steer_action),
+                                            icon = RiffetIcons.Steer,
+                                            enabled = !blocked && (actions != null || running && steerEnabled),
+                                            onClick = { menuOpen = false; onSteer(run) },
+                                        )
+                                    }
+                                    if (showEdit) RiffetMenuItem(
+                                        text = stringResource(Res.string.composer_edit),
+                                        icon = RiffetIcons.Pencil,
+                                        enabled = !blocked,
+                                        onClick = { menuOpen = false; onEdit(run) },
                                     )
-                                } else if (menuSteer && onSteer != null) {
-                                    RiffetMenuItem(
-                                        text = stringResource(Res.string.composer_steer_action),
-                                        icon = RiffetIcons.Steer,
-                                        enabled = !blocked && (actions != null || running && steerEnabled),
-                                        onClick = { menuOpen = false; onSteer(run) },
+                                    if (showCancel && (showEdit || menuSend || menuSteer && onSteer != null)) RiffetMenuSeparator()
+                                    if (showCancel) RiffetMenuItem(
+                                        text = stringResource(Res.string.composer_remove_queued),
+                                        icon = RiffetIcons.Trash,
+                                        danger = true,
+                                        enabled = !blocked,
+                                        onClick = { menuOpen = false; onRemove(run) },
                                     )
                                 }
-                                if (showEdit) RiffetMenuItem(
-                                    text = stringResource(Res.string.composer_edit),
-                                    icon = RiffetIcons.Pencil,
-                                    enabled = !blocked,
-                                    onClick = { menuOpen = false; onEdit(run) },
-                                )
-                                if (showCancel && (showEdit || menuSend || menuSteer && onSteer != null)) RiffetMenuSeparator()
-                                if (showCancel) RiffetMenuItem(
-                                    text = stringResource(Res.string.composer_remove_queued),
-                                    icon = RiffetIcons.Trash,
-                                    danger = true,
-                                    enabled = !blocked,
-                                    onClick = { menuOpen = false; onRemove(run) },
-                                )
                             }
                         }
                     }
@@ -1760,26 +1855,22 @@ private fun IconAction(
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    size: androidx.compose.ui.unit.Dp = 36.dp,
+    size: androidx.compose.ui.unit.Dp = 32.dp,
 ) {
     val colors = LocalRiffetColors.current
-    if (!LocalInterfaceStyle.current.components.composer.tonal) {
-        IconButton(onClick = onClick, enabled = enabled) {
-            Icon(icon, description, tint = if (enabled) colors.fg2 else LocalRiffetSurfaces.current.disabledContent, modifier = Modifier.size(16.dp))
-        }
-        return
-    }
+    val tonal = LocalInterfaceStyle.current.components.composer.tonal
+    val tint = if (!enabled) LocalRiffetSurfaces.current.disabledContent else if (tonal) colors.fg3 else colors.fg2
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .clickable(role = Role.Button, enabled = enabled, onClick = onClick),
+            .clickable(role = Role.Button, enabled = enabled, onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = description,
-            tint = if (enabled) colors.fg3 else LocalRiffetSurfaces.current.disabledContent,
+            tint = tint,
             modifier = Modifier.size(16.dp),
         )
     }

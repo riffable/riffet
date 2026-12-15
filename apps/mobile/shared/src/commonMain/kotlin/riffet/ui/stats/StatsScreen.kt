@@ -1,10 +1,13 @@
 package riffet.ui.stats
 
 import riffet.ui.gesture.riffetHorizontalScroll
+import kotlinx.coroutines.flow.first
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.ViewTabs
+import riffet.ui.page.PageBarProgress
 import riffet.ui.page.PageMoreAction
 import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -41,10 +44,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import riffet.ui.icons.Icon
 import riffet.ui.design.RiffetIconButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -136,17 +141,32 @@ internal fun StatsScreen(
     LaunchedEffect(stream, active) { if (active) collectStatsStream(stream, controller) }
     var tab by remember { mutableStateOf(StatsTab.OVERVIEW) }
     val state by controller.state.collectAsState()
+    var pullRefreshing by remember { mutableStateOf(false) }
+    var pullAttempt by remember { mutableStateOf(0) }
+    LaunchedEffect(controller, pullAttempt) {
+        if (pullAttempt == 0) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(300L) {
+            controller.state.first { it.refreshing }
+        }
+        controller.state.first { !it.refreshing }
+        pullRefreshing = false
+    }
     val dashboard = state.dashboard
     val pageStates = rememberSaveableStateHolder()
     val pagerState = rememberPagerState { StatsTab.entries.size }
+    val surface = surfaces
+    val edgeRow = pageColor()
+    val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
+    val pullClearancePx = with(LocalDensity.current) { 56.dp.toPx() }
 
     riffet.ui.page.RiffetPageScaffold(modifier = modifier, topBar = {
         PageTopBar(title = stringResource(Res.string.stats_title), onBack = onBack) {
+            if (state.refreshing && !pullRefreshing) PageBarProgress()
             PageMoreAction { close ->
                 RiffetMenuItem(selected = state.includeEstimated, showCheck = true, onClick = controller::toggleEstimated) {
                     Text(stringResource(Res.string.stats_include_estimated), style = RiffetMenuText, color = colors.fg, modifier = Modifier.weight(1f))
                 }
-                HorizontalDivider(color = colors.line)
+                RiffetMenuSeparator()
                 RiffetMenuItem(text = stringResource(Res.string.stats_refresh), onClick = { close(); controller.refresh() }, enabled = !state.refreshing)
             }
         }
@@ -158,11 +178,11 @@ internal fun StatsScreen(
             } else {
                 stringResource(Res.string.stats_offline_stale, stamp)
             }
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset * 2 / 3)) {
                 SettingsMessageBanner(message, SettingsNoticeKind.INFO)
             }
         } else if (dashboard == null && state.error != null) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset * 2 / 3)) {
                 SettingsMessageBanner(state.error ?: stringResource(Res.string.stats_load_failed), SettingsNoticeKind.ERROR)
             }
         }
@@ -179,8 +199,13 @@ internal fun StatsScreen(
         var agentsOpen by remember { mutableStateOf(false) }
         Row(
             Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState())
-                .padding(horizontal = LocalInterfaceStyle.current.metrics.pageInset, vertical = LocalInterfaceStyle.current.metrics.controlInset / 2),
-            horizontalArrangement = Arrangement.spacedBy(LocalInterfaceStyle.current.metrics.controlInset / 2),
+                .padding(
+                    start = designMetrics.pageInset,
+                    end = designMetrics.pageInset,
+                    top = designMetrics.controlInset / 3,
+                    bottom = designMetrics.controlInset * 2 / 3,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 2),
         ) {
             Box {
                 riffet.ui.design.ChipButton(state.range.label, active = false, onClick = { rangeOpen = true })
@@ -224,40 +249,69 @@ internal fun StatsScreen(
         }
         AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.revealTransition() }, label = "stats-body") { shown ->
             when (shown) {
-                StatsPhase.LOADING -> androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsSkeleton() }
+                StatsPhase.LOADING -> Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsSkeleton() }
                 StatsPhase.BLANK -> Spacer(Modifier.fillMaxSize())
-                StatsPhase.EMPTY -> androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsEmpty() }
+                StatsPhase.EMPTY -> Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsEmpty() }
                 StatsPhase.CONTENT -> if (dashboard != null) {
                     val pull = rememberPullToRefreshState()
-                    PullToRefreshBox(
-                        isRefreshing = state.refreshing,
-                        onRefresh = controller::refresh,
-                        modifier = Modifier.fillMaxSize(),
-                        state = pull,
-                        contentAlignment = Alignment.TopCenter,
-                        indicator = {
-                            PullToRefreshDefaults.Indicator(
-                                state = pull,
-                                isRefreshing = state.refreshing,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromeInsets.calculateTopPadding()), // compose-pitfalls: allow pull-to-refresh indicator offset
+                    Box(Modifier.fillMaxSize()) {
+                        PullToRefreshBox(
+                            isRefreshing = pullRefreshing,
+                            onRefresh = {
+                                pullRefreshing = true
+                                pullAttempt++
+                                controller.refresh()
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            state = pull,
+                            contentAlignment = Alignment.TopCenter,
+                            indicator = {
+                                PullToRefreshDefaults.Indicator(
+                                    state = pull,
+                                    isRefreshing = pullRefreshing,
+                                    containerColor = surface.floating,
+                                    color = colors.fg3,
+                                    modifier = Modifier.align(Alignment.TopCenter).padding(chromeInsets),
+                                )
+                            },
+                        ) {
+                            RiffetTabPager(
+                                selected = tab.ordinal,
+                                onSelect = { page -> StatsTab.entries.getOrNull(page)?.let { tab = it } },
+                                pageCount = StatsTab.entries.size,
+                                pagerState = pagerState,
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    // Give the pull-to-refresh indicator clear breathing space above the top card.
+                                    translationY = pull.distanceFraction.coerceIn(0f, 1.25f) * pullClearancePx
+                                },
+                            ) { page ->
+                                pageStates.SaveableStateProvider(page) {
+                                    when (StatsTab.entries[page]) {
+                                        StatsTab.OVERVIEW -> OverviewPage(dashboard)
+                                        StatsTab.AGENTS -> AgentsPage(dashboard)
+                                        StatsTab.TIME -> TimePage(controller, dashboard)
+                                        StatsTab.PERFORMANCE -> PerformancePage(controller, dashboard)
+                                    }
+                                }
+                            }
+                        }
+                        if (!hasWallpaper && edgeRow.alpha >= 1f) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(chromeInsets)
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            0f to edgeRow,
+                                            0.5f to edgeRow.copy(alpha = 0.65f),
+                                            1f to edgeRow.copy(alpha = 0f),
+                                        ),
+                                    ),
                             )
-                        },
-                    ) { RiffetTabPager(
-                    selected = tab.ordinal,
-                    onSelect = { page -> StatsTab.entries.getOrNull(page)?.let { tab = it } },
-                    pageCount = StatsTab.entries.size,
-                    pagerState = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
-                    pageStates.SaveableStateProvider(page) {
-                        when (StatsTab.entries[page]) {
-                            StatsTab.OVERVIEW -> OverviewPage(dashboard)
-                            StatsTab.AGENTS -> AgentsPage(dashboard)
-                            StatsTab.TIME -> TimePage(controller, dashboard)
-                            StatsTab.PERFORMANCE -> PerformancePage(controller, dashboard)
                         }
                     }
-                } }
                 }
             }
         }

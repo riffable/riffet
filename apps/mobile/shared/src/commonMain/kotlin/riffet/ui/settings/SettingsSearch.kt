@@ -1,12 +1,9 @@
 package riffet.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -25,7 +22,6 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.platform.VerificationAvailability
 import riffet.ui.platform.approvalVerificationAvailability
 import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
 
 /** One catalogue owns discovery and destinations; renderers only expose their existing labels. */
@@ -173,18 +169,35 @@ internal fun settingsSearchResults(query: String): List<SettingsSearchResult> {
 /** What the settings home's search ([riffet.ui.page.PageSearch], opened from the bar) finds. */
 @Composable
 internal fun SettingsSearchResults(query: String, onSelect: (SettingsSearchEntry) -> Unit) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
-    if (query.isNotBlank()) {
-        val results = settingsSearchResults(query)
-        if (results.isEmpty()) Text(stringResource(Res.string.settings_search_empty), style = LocalRiffetTypography.current.row,
-            color = colors.fg3, modifier = Modifier.padding(vertical = metrics.sectionGap))
-        else SettingsGroup("") {
-            results.forEach { result ->
-                SettingsLinkRow(result.title, result.sectionTitle.takeIf { it != result.title }, leading = {
-                    SettingsRowIcon(result.entry.section.icon)
-                }) { onSelect(result.entry) }
+    if (query.isBlank()) {
+        val sectionEntries = remember {
+            settingsSearchCatalogue.filter { it.id.startsWith("section.") }.associateBy { it.section }
+        }
+        availableSectionGroups.forEach { (group, sections) ->
+            SettingsGroup(stringResource(group.title)) {
+                sections.forEach { section ->
+                    val entry = sectionEntries[section]
+                    if (entry != null) {
+                        SettingsLinkRow(section.label, leading = { SettingsRowIcon(section.icon) }) { onSelect(entry) }
+                    }
+                }
             }
+        }
+        return
+    }
+    val results = settingsSearchResults(query)
+    if (results.isEmpty()) {
+        riffet.ui.design.EmptyState(
+            message = null,
+            icon = RiffetIcons.Search,
+            title = stringResource(Res.string.settings_search_empty),
+            fill = false,
+        )
+    } else SettingsGroup("") {
+        results.forEach { result ->
+            SettingsLinkRow(result.title, result.sectionTitle.takeIf { it != result.title }, leading = {
+                SettingsRowIcon(result.entry.section.icon)
+            }) { onSelect(result.entry) }
         }
     }
 }

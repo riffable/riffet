@@ -5,9 +5,12 @@ import riffet.ui.preview.PreviewDocument
 import riffet.ui.preview.PlatformSitePreview
 import riffet.ui.preview.htmlPreviewDocument
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,14 +44,24 @@ internal fun isHtmlPreviewPath(path: String): Boolean =
 
 /** The existing authenticated transport fetches the page; no credential reaches the WebView. */
 @Composable
-internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, interactive: Boolean, modifier: Modifier, generated: Boolean = false, media: Boolean = false) {
+internal fun HtmlFilePreview(
+    api: RiffetApi,
+    projectId: String,
+    path: String,
+    interactive: Boolean,
+    modifier: Modifier,
+    generated: Boolean = false,
+    media: Boolean = false,
+    version: String? = null,
+) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val pageBg = LocalRiffetSurfaces.current.page
     val scheme = if (colors.bg.luminance() < 0.5f) "dark" else "light"
-    var html by remember(api, projectId, path, colors, interactive, generated, media) { mutableStateOf<PreviewDocument?>(null) }
-    var failure by remember(api, projectId, path, colors, interactive, generated, media) { mutableStateOf<String?>(null) }
+    var html by remember(api, projectId, path, colors, interactive, generated, media, version) { mutableStateOf<PreviewDocument?>(null) }
+    var failure by remember(api, projectId, path, colors, interactive, generated, media, version) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(api, projectId, path, colors, interactive, generated, media, retry) {
+    LaunchedEffect(api, projectId, path, colors, interactive, generated, media, version, retry) {
         html = null
         failure = null
         try {
@@ -71,8 +84,10 @@ internal fun HtmlFilePreview(api: RiffetApi, projectId: String, path: String, in
             SettingsMessageBanner(error, SettingsNoticeKind.ERROR)
             SettingsButton(stringResource(Res.string.files_retry), onClick = { retry++ })
         }
-        content != null -> PlatformHtmlPreview(content, modifier, onError = { failure = it })
-        else -> Box(modifier, contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
+        content != null -> Box(modifier.background(pageBg)) {
+            PlatformHtmlPreview(content, Modifier.fillMaxSize(), onError = { failure = it })
+        }
+        else -> Box(modifier.background(pageBg), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
     }
 }
 
@@ -124,10 +139,12 @@ private class SiteState(var showing: String, var renewed: String? = null, var ve
 @Composable
 internal fun HtmlSitePreview(api: RiffetApi, projectId: String, entry: String, version: String?, onPage: (String) -> Unit, modifier: Modifier) {
     val designMetrics = LocalInterfaceStyle.current.metrics
+    val pageBg = LocalRiffetSurfaces.current.page
     val state = remember(api, projectId, entry) { SiteState(entry, version = version) }
     var load by remember(api, projectId, entry) { mutableStateOf(SiteLoad(entry, 0)) }
     var url by remember(api, projectId, entry) { mutableStateOf<String?>(null) }
     var failure by remember(api, projectId, entry) { mutableStateOf<String?>(null) }
+    var pageReady by remember(api, projectId, entry, load) { mutableStateOf(false) }
     LaunchedEffect(version) {
         if (state.version == version) return@LaunchedEffect
         state.version = version
@@ -151,22 +168,29 @@ internal fun HtmlSitePreview(api: RiffetApi, projectId: String, entry: String, v
     val error = failure
     val reportPage: (String, Int) -> Unit = { shown, status ->
         val page = sitePagePath(entry, shown)
-        if (page != null) when (status) {
-            401 -> if (state.renewed != page) {
-                state.renewed = page
-                state.showing = page
-                load = SiteLoad(page, load.count + 1)
-            }
-            200 -> {
+        if (page != null && status == 401 && state.renewed != page) {
+            state.renewed = page
+            state.showing = page
+            load = SiteLoad(page, load.count + 1)
+        } else {
+            if (page != null && status == 200) {
                 state.renewed = null
                 state.showing = page
                 onPage(page)
             }
+            pageReady = true
         }
     }
     if (error != null) Column(modifier.padding(designMetrics.rowPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsMessageBanner(error, SettingsNoticeKind.ERROR)
         SettingsButton(stringResource(Res.string.files_retry), onClick = { load = SiteLoad(load.page, load.count + 1) })
-    } else if (url == null) Box(modifier, contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
-    else PlatformSitePreview(url, modifier, onPage = reportPage, onError = { failure = it })
+    } else Box(modifier.background(pageBg)) {
+        // Keep the WebView covered with the page surface until its first main-frame load completes,
+        // avoiding Android's default white WebView flash before page content paints.
+        if (url != null) PlatformSitePreview(url, Modifier.fillMaxSize(), onPage = reportPage, onError = { failure = it })
+        if (url == null || !pageReady) Box(
+            Modifier.matchParentSize().background(pageBg),
+            contentAlignment = Alignment.Center,
+        ) { Spinner(size = 20.dp) }
+    }
 }

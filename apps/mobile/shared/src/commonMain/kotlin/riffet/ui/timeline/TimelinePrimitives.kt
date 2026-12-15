@@ -223,19 +223,18 @@ internal class MarkActions(
 internal val LocalMarkActions = staticCompositionLocalOf<MarkActions?> { null }
 
 /**
- * How far the ⋯ glyph's ink sits inside [MessageMenuButton]: the 14dp icon is centred in the 22dp
- * wide slot (4dp), and lucide's outer dots start 4 of 24 units in (~2.3dp). A row that leads with
- * the button shifts left by this so the dots line up with the text above (whose glyphs carry ~1dp
- * of side bearing of their own).
+ * How far the ⋯ glyph's ink sits inside [MessageMenuButton]: the 14dp icon is centred in the 32dp
+ * hit box overhanging left by 5dp, and lucide's outer dots start ~2.3dp in. A row that leads with
+ * the button shifts left by this so the dots line up with the text above while leaving comfortable
+ * breathing space before the metadata to its right.
  */
 internal val MessageMenuInkInset = 5.dp
 
-private val MessageMenuSlotWidth = 22.dp
+private val MessageMenuSlotWidth = 28.dp
 
 /**
  * A message's ⋯ button and the menu of what can be done with it; a new action is one more row here.
- * Narrow in the row rather than square: a square slot's side padding is what pushed the timestamp
- * away. The touch target is still 32dp square, overhanging the slot by 5dp on each side.
+ * Anchored flush to the left overhang while giving comfortable spacing before the trailing metadata.
  */
 @Composable
 internal fun MessageMenuButton(
@@ -258,7 +257,8 @@ internal fun MessageMenuButton(
                 .layout { measurable, _ ->
                     val target = measurable.measure(Constraints())
                     val slot = MessageMenuSlotWidth.roundToPx()
-                    layout(slot, target.height) { target.place((slot - target.width) / 2, 0) }
+                    val overhang = MessageMenuInkInset.roundToPx()
+                    layout(slot, target.height) { target.place(-overhang, 0) }
                 }
                 .size(32.dp)
                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
@@ -648,14 +648,24 @@ internal fun CopyTextButton(text: String, label: String? = null, size: Dp = 32.d
  * for the former, and this then renders nothing at all rather than a plausible-looking `0`.
  */
 @Composable
-internal fun SpeedLabel(tag: SpeedTag?) {
+internal fun SpeedLabel(tag: SpeedTag?, leadingDot: Boolean = true) {
     if (tag == null) return
     val colors = TimelineTheme.colors
-    Text(
-        text = tag.label,
-        style = TimelineTheme.type.caption,
-        color = if (tag.estimated) colors.fg4 else colors.fg3,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (leadingDot) {
+            Text(
+                text = "·",
+                style = TimelineTheme.type.caption,
+                color = colors.fg4,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        Text(
+            text = tag.label,
+            style = TimelineTheme.type.caption,
+            color = if (tag.estimated) colors.fg4 else colors.fg3,
+        )
+    }
 }
 
 /**

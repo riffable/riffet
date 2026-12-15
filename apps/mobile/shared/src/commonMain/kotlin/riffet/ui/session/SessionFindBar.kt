@@ -2,8 +2,11 @@ package riffet.ui.session
 
 import riffet.ui.gesture.horizontalSwipeChild
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,6 +21,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.theme.LocalRiffetMotion
+import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,17 +68,28 @@ internal fun SessionFindBar(find: SessionFind, readingKey: () -> String?) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
+    val motion = LocalRiffetMotion.current
     val state by find.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     val requester = remember { FocusRequester() }
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val focusRing = LocalRiffetSurfaces.current.focus
+    val ring by animatePremultipliedColorAsState(
+        if (focused) focusRing.copy(alpha = 0.45f) else focusRing.copy(alpha = 0f),
+        motion.effects(),
+        label = "find-ring",
+    )
+    val shape = RoundedCornerShape(metrics.menuRadius)
     LaunchedEffect(Unit) { requester.requestFocus() }
     // Back leaves find before it leaves the conversation.
     PageBackHandler(inline = true) { find.close() }
     val text = remember(typography, colors.fg) { typography.input.copy(color = colors.fg) }
+    val counterStyle = remember(typography) { typography.caption.copy(fontFeatureSettings = "tnum") }
     val placeholder = stringResource(Res.string.session_find_placeholder)
     // The conversation's top bar, the title's place taken by the field: same height, same edge insets.
     Row(
-        modifier = Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 4.dp),
+        modifier = Modifier.fillMaxWidth().height(metrics.barHeight).padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PageBarAction(icon = RiffetIcons.ArrowLeft, description = stringResource(Res.string.session_find_close), onClick = find::close, tint = colors.fg)
@@ -88,6 +104,7 @@ internal fun SessionFindBar(find: SessionFind, readingKey: () -> String?) {
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { find.next() }),
+            interactionSource = source,
             modifier = Modifier
                 .weight(1f)
                 .height(metrics.buttonHeight)
@@ -98,8 +115,9 @@ internal fun SessionFindBar(find: SessionFind, readingKey: () -> String?) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(CircleShape)
+                        .clip(shape)
                         .background(LocalRiffetSurfaces.current.press)
+                        .border(metrics.hairlineWidth, ring, shape)
                         .padding(start = metrics.inputInset, end = metrics.inputInset),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -111,7 +129,7 @@ internal fun SessionFindBar(find: SessionFind, readingKey: () -> String?) {
                     if (query.isNotEmpty()) {
                         Text(
                             text = if (state.total > 0) "${state.current + 1}/${state.total}" else if (state.loading) "" else "0/0",
-                            style = typography.caption,
+                            style = counterStyle,
                             color = colors.fg3,
                             maxLines = 1,
                             softWrap = false,

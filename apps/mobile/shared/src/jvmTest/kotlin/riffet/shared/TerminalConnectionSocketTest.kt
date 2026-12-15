@@ -219,7 +219,7 @@ class TerminalConnectionSocketTest {
                 assertEquals(command, connection.lastCommandBlock.first { it != null })
                 val pongFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.PONG, pongFrame[0])
-                // Protocol 5: parser query replies are suppressed, while ?1004 focus reports pass through.
+                // Protocol 5: parser query replies are suppressed, while ?1004 focus and mouse reports pass through.
                 connection.sendReply("\u001b[?62;c")
                 connection.sendReply("\u001b[12;34R")
                 connection.sendReply("\u001b[I")
@@ -228,6 +228,19 @@ class TerminalConnectionSocketTest {
                 val focusIdLen = focusFrame[5].toInt() and 0xFF
                 assertEquals("phone", focusFrame.decodeToString(6, 6 + focusIdLen))
                 assertEquals("\u001b[I", focusFrame.decodeToString(6 + focusIdLen, focusFrame.size))
+                connection.sendReply("\u001b[<64;26;20M")
+                val wheelFrame = server.receivedBinary.receive()
+                assertEquals(TerminalWireFrame.INPUT, wheelFrame[0])
+                val wheelIdLen = wheelFrame[5].toInt() and 0xFF
+                assertEquals("phone", wheelFrame.decodeToString(6, 6 + wheelIdLen))
+                assertEquals("\u001b[<64;26;20M", wheelFrame.decodeToString(6 + wheelIdLen, wheelFrame.size))
+                connection.sendReply("\u001b[M���")
+                connection.sendReply("\u001b[M`:4")
+                val x10Frame = server.receivedBinary.receive()
+                assertEquals(TerminalWireFrame.INPUT, x10Frame[0])
+                val x10IdLen = x10Frame[5].toInt() and 0xFF
+                assertEquals("phone", x10Frame.decodeToString(6, 6 + x10IdLen))
+                assertEquals("\u001b[M`:4", x10Frame.decodeToString(6 + x10IdLen, x10Frame.size))
                 connection.sendInput("ls\r")
                 val inputFrame = server.receivedBinary.receive()
                 assertEquals(TerminalWireFrame.INPUT, inputFrame[0])

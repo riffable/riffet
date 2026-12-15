@@ -97,6 +97,10 @@ internal fun normalizeServerAddress(input: String, defaultPort: Int = DEFAULT_RI
 internal fun formatServerAddress(host: String, port: Int): String =
     "${if (host.contains(':') && !host.startsWith("[")) "[$host]" else host}:$port"
 
+/** Quiet secondary host label for server lists: drops the `http(s)://` scheme and trailing slash. */
+internal fun displayServerAddress(baseUrl: String): String =
+    baseUrl.substringAfter("://", baseUrl).trimEnd('/')
+
 private fun isValidPort(port: Int): Boolean = port in 1..65535
 
 /**

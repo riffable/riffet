@@ -92,6 +92,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -201,6 +202,8 @@ import riffet_mobile.shared.generated.resources.session_refresh
 import riffet_mobile.shared.generated.resources.session_remove
 import riffet_mobile.shared.generated.resources.session_task_placeholder
 import riffet_mobile.shared.generated.resources.session_reference_limit
+import riffet_mobile.shared.generated.resources.settings_extra_pair_device_revoked_title
+import riffet_mobile.shared.generated.resources.settings_pair_again
 import riffet.ui.design.agentMarkTint
 
 /*
@@ -254,11 +257,14 @@ fun ProjectHome(
     onImportSession: () -> Unit,
     /** Shows a terminal by id and title. */
     onOpenTerminal: (String, String) -> Unit,
+    /** Opens re-pairing when the paired device token has been revoked. */
+    onRepair: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val pageMotion = LocalRiffetPageMotion.current
     val listState = store.list.collectAsStateWhileShown()
     val list by listState
+    val signedOut by store.unauthenticated.collectAsStateWhileShown()
     val scope = rememberCoroutineScope()
 
     // The picker is owned here rather than inside `HomeContent`, because the empty state needs the
@@ -392,7 +398,9 @@ fun ProjectHome(
 
     // The place the scene and the folded top bar show (mobile.md §9.13).
     val serverName = activeServer?.name ?: selfServerName(list) ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
-    val serverOnline = activeServer?.takeIf { !it.self }?.online ?: !list.unreachable
+    val serverError = signedOut || (activeServerId.isEmpty() && list.error != null && !list.unreachable)
+    val serverOffline = !serverError && (activeServer?.takeIf { !it.self }?.online == false || (activeServerId.isEmpty() && list.unreachable))
+    val serverOnline = !serverError && !serverOffline
     val running = remember(list.sessions, activeProject?.id) {
         val projectId = activeProject?.id
         if (projectId == null) 0 else list.sessions.count {
@@ -405,6 +413,7 @@ fun ProjectHome(
     val last = remember { arrayOfNulls<Project>(1) }
     activeProject?.let { last[0] = it }
     val shown = when {
+        signedOut -> HomeShown.Failed
         projectless || activeProject != null || needsRemoteDirectory -> HomeShown.Composer
         !list.loaded -> HomeShown.Loading
         list.error != null -> HomeShown.Failed
@@ -416,17 +425,20 @@ fun ProjectHome(
         HomeShown.Composer -> if (projectless) NewSessionPlace(
             title = projectlessTitle,
             onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
-            server = serverName, online = serverOnline, running = 0, onServer = openServers,
+            server = serverName, online = serverOnline, error = serverError, offline = serverOffline, running = 0, onServer = openServers,
         ) else if (needsRemoteDirectory) NewSessionPlace(
             title = stringResource(Res.string.session_add_directory), onTitle = openPicker?.let { open -> { _ -> open() } },
-            server = serverName, online = serverOnline, onServer = openServers,
+            server = serverName, online = serverOnline, error = serverError, offline = serverOffline, onServer = openServers,
         ) else NewSessionPlace(
             title = (activeProject ?: last[0])?.name,
             onTitle = { anchor -> projectAnchor = anchor; projectSheet = true },
-            server = serverName, online = serverOnline, running = running, onServer = openServers,
+            server = serverName, online = serverOnline, error = serverError, offline = serverOffline, running = running, onServer = openServers,
         )
         HomeShown.Loading -> NewSessionPlace(title = null, onTitle = null, server = null, online = false)
-        HomeShown.Failed, HomeShown.Setup -> NewSessionPlace(title = brand, onTitle = null, server = serverName, online = serverOnline, onServer = openServers)
+        HomeShown.Failed, HomeShown.Setup -> NewSessionPlace(
+            title = brand, onTitle = null, server = serverName, online = serverOnline,
+            error = serverError, offline = serverOffline, onServer = openServers,
+        )
     }
 
     // A Box, so the sheets emitted after the page cover the header too.
@@ -439,8 +451,8 @@ fun ProjectHome(
             .blurOnTap(),
     ) {
         NewSessionPage(place = place, onOpenMenu = onOpenMenu,
-            onOpenTerminal = if (api != null && shellProject != null) ::openShell else null,
-            terminalEnabled = !openingShell && serverUnavailableReason == null && !list.unreachable,
+            onOpenTerminal = if (api != null && shellProject != null && !signedOut) ::openShell else null,
+            terminalEnabled = !openingShell && serverUnavailableReason == null && !list.unreachable && !signedOut,
         ) {
             AnimatedContent(
                 targetState = shown,
@@ -451,10 +463,13 @@ fun ProjectHome(
                     // The scene already shows the mark; nothing is docked until the projects are known.
                     HomeShown.Loading -> Box(Modifier)
                     HomeShown.Failed -> HomeEmptyState(
-                        error = list.error,
-                        canAdd = api != null,
+                        error = list.error ?: if (signedOut) L10n.uiText("auth.unauthenticated") else null,
+                        signedOut = signedOut,
+                        unreachable = list.unreachable,
+                        canAdd = api != null && !signedOut,
                         onAdd = { openPicker?.invoke() },
                         onRefresh = { store.refresh() },
+                        onRepair = onRepair,
                     )
                     HomeShown.Setup -> riffet.ui.onboarding.HomeSetupCard(
                         api = api,
@@ -531,26 +546,77 @@ fun ProjectHome(
 
 /** The projects could not be read: why, and the ways on, docked where the composer goes. */
 @Composable
-private fun HomeEmptyState(error: String?, canAdd: Boolean, onAdd: () -> Unit, onRefresh: () -> Unit) {
-    riffet.ui.design.EmptyState(
-        message = error,
-        icon = if (error != null) RiffetIcons.Refresh else RiffetIcons.Folder,
-        title = stringResource(if (error != null) Res.string.session_load_projects_failed else Res.string.session_no_directory),
-        fill = false,
-        actions = {
-            riffet.ui.design.RiffetButton(
-                stringResource(if (error != null) Res.string.session_refresh else Res.string.session_add_directory),
-                if (error != null) onRefresh else onAdd,
-                enabled = error != null || canAdd,
-                primary = true,
+private fun HomeEmptyState(
+    error: String?,
+    signedOut: Boolean,
+    unreachable: Boolean,
+    canAdd: Boolean,
+    onAdd: () -> Unit,
+    onRefresh: () -> Unit,
+    onRepair: (() -> Unit)?,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val type = LocalRiffetTypography.current
+    val icon = when {
+        signedOut -> RiffetIcons.Error
+        unreachable -> RiffetIcons.ServerOff
+        error != null -> RiffetIcons.Refresh
+        else -> RiffetIcons.Folder
+    }
+    val iconTint = when {
+        signedOut -> colors.danger
+        unreachable -> colors.warning
+        else -> colors.fg3
+    }
+    val title = when {
+        signedOut -> stringResource(Res.string.settings_extra_pair_device_revoked_title)
+        error != null -> stringResource(Res.string.session_load_projects_failed)
+        else -> stringResource(Res.string.session_no_directory)
+    }
+    // NewSessionStage already insets this docked slot by pageInset on each side, so keep inner
+    // horizontal padding compact and use balanced line-breaking to avoid dangling orphan glyphs.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = metrics.rowPadding, vertical = metrics.sectionGap),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(metrics.iconSize * 4 / 3))
+        Spacer(Modifier.height(metrics.controlInset))
+        Text(title, style = type.headline, color = colors.fg, textAlign = TextAlign.Center)
+        if (!error.isNullOrBlank()) {
+            Spacer(Modifier.height(metrics.hairlineWidth * 4))
+            Text(
+                error,
+                style = type.bodySmall.copy(lineBreak = LineBreak.Heading),
+                color = colors.fg3,
+                textAlign = TextAlign.Center,
             )
-            if (error != null && canAdd) {
-                riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd)
-            } else if (error == null) {
-                riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
+        }
+        Spacer(Modifier.height(metrics.rowPadding))
+        Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset), verticalAlignment = Alignment.CenterVertically) {
+            if (signedOut && onRepair != null) {
+                riffet.ui.design.RiffetButton(
+                    stringResource(Res.string.settings_pair_again),
+                    onRepair,
+                    primary = true,
+                )
+            } else {
+                riffet.ui.design.RiffetButton(
+                    stringResource(if (error != null) Res.string.session_refresh else Res.string.session_add_directory),
+                    if (error != null) onRefresh else onAdd,
+                    enabled = error != null || canAdd,
+                    primary = true,
+                )
+                if (error != null && canAdd) {
+                    riffet.ui.design.RiffetButton(stringResource(Res.string.session_add_directory), onAdd)
+                } else if (error == null) {
+                    riffet.ui.design.RiffetButton(stringResource(Res.string.session_refresh), onRefresh)
+                }
             }
-        },
-    )
+        }
+    }
 }
 
 /**
@@ -809,6 +875,8 @@ private fun HomeContent(
     }
 
     val inlineLimit = stringResource(Res.string.composer_chat_attachment_limit)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     fun create() {
         val project = target
         if (project == null && !projectless) return
@@ -822,6 +890,10 @@ private fun HomeContent(
             creationError = L10n.errorText("COMMAND_UNAVAILABLE")?.let { FailureDisplay(it) }
             return
         }
+        // Dismiss the soft keyboard as soon as creation starts so the session never opens with a
+        // dangling keyboard that later collapses mid-return on NewSessionPage.
+        focusManager.clearFocus()
+        keyboard?.hide()
         creating = true
         creationError = null
         error = null

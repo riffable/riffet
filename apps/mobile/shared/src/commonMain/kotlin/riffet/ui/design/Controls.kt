@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 
@@ -228,18 +229,30 @@ internal fun SegmentedControl(
             .height(metrics.controlHeight)
             .graphicsLayer { alpha = if (enabled) 1f else motion.disabledOpacity },
     ) {
+        val trackColor = colors.fg.copy(alpha = if (s.dark) 0.11f else 0.08f)
+        val thumbColor = if (s.dark) colors.fg.copy(alpha = 0.16f) else colors.bgElevated
         Box(Modifier.fillMaxWidth().height(trackHeight).align(Alignment.Center)
-            .background(s.press, RoundedCornerShape(metrics.controlRadius)))
+            .background(trackColor, RoundedCornerShape(metrics.controlRadius)))
         val cell = (maxWidth - inset * 2) / options.size.coerceAtLeast(1)
         if (selected in options.indices) Box(
             Modifier
                 .offset { IntOffset((inset + cell * position).roundToPx(), ((metrics.controlHeight - thumbHeight) / 2).roundToPx()) }
                 .width(cell)
                 .height(thumbHeight)
-                .then(if (recipe.segmentShadow) Modifier.floatingShadow(segmentShape) else Modifier)
+                .then(
+                    if (recipe.segmentShadow) Modifier.dropShadow(
+                        segmentShape,
+                        Shadow(
+                            radius = 2.dp,
+                            color = s.shadow,
+                            offset = DpOffset(0.dp, 1.dp),
+                            alpha = if (s.dark) 0.24f else 0.08f,
+                        ),
+                    ) else Modifier,
+                )
                 // A raised neutral thumb, not the accent tint: over the gray track a tint reads as pressed (inputs.md「Segmented」).
-                .riffetMaterial(MaterialRole.CONTROL, segmentShape, if (s.dark) colors.fg.copy(alpha = 0.12f) else colors.bgElevated)
-                .border(metrics.hairlineWidth / 2, colors.lineStrong, segmentShape),
+                .riffetMaterial(MaterialRole.CONTROL, segmentShape, thumbColor)
+                .border(metrics.hairlineWidth / 2, colors.lineSoft, segmentShape),
         )
         val type = LocalRiffetTypography.current.segmented
         val restType = remember(type) { type.copy(fontWeight = FontWeight.Normal) }
@@ -520,14 +533,29 @@ private fun ChipFrame(
             .clip(RoundedCornerShape(metrics.controlRadius))
             .drawBehind { drawRect(fill) }
             .combinedClickable(enabled = enabled, role = role, onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = metrics.controlInset * 5 / 6),
+            .padding(horizontal = metrics.controlInset * 5 / 6, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
         leadingIcon?.let { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: tint else tint, modifier = Modifier.size(glyph)) }
-        Text(label, color = tint, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        val baseChipStyle = LocalRiffetTypography.current.buttonSmall
+        val chipTextStyle = remember(baseChipStyle) {
+            if (!baseChipStyle.fontSize.isSp) baseChipStyle
+            else {
+                val minHeight = baseChipStyle.fontSize.value * 1.5f
+                val current = if (baseChipStyle.lineHeight.isSp) baseChipStyle.lineHeight.value else 0f
+                baseChipStyle.copy(lineHeight = maxOf(current, minHeight).sp)
+            }
+        }
+        Text(
+            label,
+            color = tint,
+            style = chipTextStyle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             // Unbounded, the label still leaves the chevron its room inside a bounded chip.
-            modifier = if (labelMaxWidth == Dp.Infinity) Modifier.weight(1f, fill = false) else Modifier.widthIn(max = labelMaxWidth))
+            modifier = if (labelMaxWidth == Dp.Infinity) Modifier.weight(1f, fill = false) else Modifier.widthIn(max = labelMaxWidth),
+        )
         trailingIcon?.let { Icon(it, contentDescription = null, tint = tint, modifier = trailingModifier) }
     }
 }
@@ -762,14 +790,24 @@ internal fun RiffetCheckbox(checked: Boolean, onCheckedChange: ((Boolean) -> Uni
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val colors = LocalRiffetColors.current
-    val shape = RoundedCornerShape(metrics.selectionRadius / 2)
+    val boxSize = (metrics.iconSize - 2.dp).coerceAtLeast(18.dp)
+    val shape = RoundedCornerShape(6.dp)
     val tint = if (enabled) surfaces.primaryAction else surfaces.disabledContent
     val action = if (onCheckedChange == null) Modifier else Modifier.sizeIn(minWidth = metrics.controlHeight, minHeight = metrics.controlHeight)
         .toggleable(value = checked, interactionSource = source, indication = LocalIndication.current, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
     Box(modifier.then(action), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(metrics.iconSize).background(if (checked) tint else Color.Transparent, shape)
-            .border(if (focused) metrics.focusWidth else metrics.hairlineWidth, if (focused) surfaces.focus else if (checked) tint else colors.fg4, shape), contentAlignment = Alignment.Center) {
-            if (checked) riffet.ui.icons.Icon(riffet.ui.icons.RiffetIcons.Check, null, tint = surfaces.primaryActionContent, modifier = Modifier.size(metrics.smallIconSize))
+        Box(
+            Modifier
+                .size(boxSize)
+                .background(if (checked) tint else Color.Transparent, shape)
+                .border(
+                    width = if (focused) metrics.focusWidth else 1.5.dp,
+                    color = if (focused) surfaces.focus else if (checked) tint else colors.fg3.copy(alpha = 0.55f),
+                    shape = shape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) riffet.ui.icons.Icon(riffet.ui.icons.RiffetIcons.Check, null, tint = surfaces.primaryActionContent, modifier = Modifier.size(metrics.smallIconSize - 2.dp))
         }
     }
 }

@@ -24,6 +24,7 @@ import riffet.ui.page.PageBarProgress
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.SkeletonRows
 import riffet.ui.settings.ExtensionsController
 import riffet.ui.settings.PageBanner
 import riffet.ui.settings.SettingsActionRow
@@ -31,6 +32,7 @@ import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.SettingsPage
+import riffet.ui.settings.bleed
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
@@ -65,7 +67,7 @@ internal fun ExtensionRuntimePage(controller: ExtensionsController, onBack: () -
     SettingsPage(stringResource(Res.string.settings_extension_runtime), onBack, refreshing = loading && current != null, onRefresh = retry,
         actions = { if (runner.busy) PageBarProgress() }) {
         (runner.error ?: error)?.let { PageBanner(it, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry), retry.takeIf { error != null }) }
-        if (current == null) { if (loading) CenteredSpinner(); return@SettingsPage }
+        if (current == null) { if (loading) SkeletonRows(count = 4, modifier = Modifier.bleed()); return@SettingsPage }
         if (current.entries.isEmpty() && current.diagnostics.isEmpty()) {
             Text(stringResource(Res.string.ext_runtime_empty), style = typography.row, color = colors.fg3, modifier = Modifier.padding(metrics.pageInset))
         }

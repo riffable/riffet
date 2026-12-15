@@ -3,6 +3,7 @@ package riffet.ui.stats
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.page.cardColor
+import riffet.ui.page.plus
 import riffet.ui.pickers.RiffetMenuText
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.border
@@ -15,10 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -103,10 +102,23 @@ internal fun OverviewPage(dashboard: StatsDashboard, modifier: Modifier = Modifi
                 Text(it, style = typography.caption, color = colors.fg3, modifier = Modifier.padding(top = 4.dp))
             }
         }
+        val drawDividers = LocalInterfaceStyle.current.components.lists.dividers
+        val hairline = LocalRiffetSurfaces.current.hairline
         StatsCard(null, padded = false) {
             kpis.drop(1).forEachIndexed { index, spec ->
-                if (index > 0) HorizontalDivider(color = colors.line, modifier = Modifier.padding(horizontal = designMetrics.pageInset))
-                Row(Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (index > 0 && drawDividers) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = designMetrics.pageInset)
+                            .fillMaxWidth()
+                            .height(designMetrics.hairlineWidth)
+                            .background(hairline),
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Column(Modifier.weight(1f)) {
                         Text(spec.label, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (spec.delta != null) Text(formatDelta(spec.delta), style = typography.caption, color = deltaPolarity(spec.delta, spec.lowerIsBetter).color(colors))
@@ -219,11 +231,20 @@ internal fun PerformancePage(controller: StatsController, dashboard: StatsDashbo
 private fun PageScroll(modifier: Modifier, content: @Composable () -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(riffet.ui.page.LocalPageChromeInsets.current).padding(PaddingValues(horizontal = metrics.pageInset, vertical = metrics.pageInset)),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                riffet.ui.page.LocalPageChromeInsets.current.plus(
+                    start = metrics.pageInset,
+                    end = metrics.pageInset,
+                    top = metrics.pageInset,
+                    bottom = metrics.sectionGap,
+                ),
+            ),
+        verticalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {
         content()
-        Spacer(Modifier.height(12.dp))
     }
 }
 
@@ -241,7 +262,8 @@ private fun StatsCard(
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    Column(Modifier.fillMaxWidth().clip(StatsCardShape).background(cardColor()).padding(vertical = 16.dp)) {
+    val verticalPadding = if (title == null && !padded) designMetrics.controlInset * 2 / 3 else 16.dp
+    Column(Modifier.fillMaxWidth().clip(StatsCardShape).background(cardColor()).padding(vertical = verticalPadding)) {
         if (title != null) Row(
             Modifier.fillMaxWidth().heightIn(min = 24.dp).padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

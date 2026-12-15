@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -200,7 +199,7 @@ internal fun DirectoryPickerSheet(
                     ) {
                         Text(
                             text = crumb.label,
-                            style = typography.caption.copy(fontFamily = FontFamily.Monospace),
+                            style = typography.caption.copy(fontFamily = typography.monoFamily),
                             color = if (index == crumbs.lastIndex) colors.fg else colors.fg2,
                             maxLines = 1,
                         )
@@ -215,7 +214,7 @@ internal fun DirectoryPickerSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 if (loading) {
-                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                 } else {
                     Icon(RiffetIcons.Refresh, contentDescription = stringResource(Res.string.session_refresh), tint = colors.fg3, modifier = Modifier.size(16.dp))
                 }

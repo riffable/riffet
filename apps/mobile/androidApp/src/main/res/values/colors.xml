@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The default palette's `bg` (shared/…/riffet/theme/RiffetTheme.kt); see themes.xml. -->
+    <!-- The default palette's `bg`, `fg`, and `accent` (shared/…/riffet/theme/RiffetTheme.kt); see themes.xml. -->
     <color name="riffet_window_background">#FFFFFFFF</color>
+    <color name="riffet_splash_fg">#FF2A2C2E</color>
+    <color name="riffet_splash_accent">#FF4968B4</color>
 </resources>

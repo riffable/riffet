@@ -15,6 +15,9 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -24,11 +27,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.ReportDrawnWhen
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -47,14 +50,18 @@ import riffet.shared.AppLog
 import riffet.shared.AppLanguages
 import riffet.shared.NativeFeature
 import riffet.shared.NativeFeatures
+import riffet.shared.PreferenceKeys
 import riffet.shared.RiffetAndroid
+import riffet.shared.ThemeId
+import riffet.shared.ThemeMode
+import riffet.shared.createAppPreferences
 import riffet.shared.registerDownloadDeletion
 import riffet.ui.app.RiffetApp
 import riffet.ui.app.tempoFrames
 import riffet.ui.icons.LiveBrandMark
-import riffet.ui.icons.LiveBrandStyle
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.RiffetTheme
+import riffet.ui.theme.themeCatalog
 import riffet.ui.state.SessionStore
 
 /**
@@ -129,6 +136,11 @@ class RiffetActivity : RiffetLocalizedActivity() {
         // Keep both gesture and three-button navigation transparent, without the system's contrast
         // scrim. RiffetSystemBars owns icon contrast; the app draws the background under the bars.
         WindowCompat.enableEdgeToEdge(window)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Hand straight off from the static system splash to the first inset-aware Compose frame
+            // without a cross-fade ghosting two marks on top of each other.
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
         // Debug builds only: proves the crash record end to end (`--ez riffet.debug.crash true`).
         if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_CRASH, false)) {
             intent.removeExtra(EXTRA_DEBUG_CRASH)
@@ -137,28 +149,55 @@ class RiffetActivity : RiffetLocalizedActivity() {
         // A recreated Activity gets its launch intent again; only a fresh launch is a request.
         if (savedInstanceState == null) openRequested(intent)
         if (RiffetHost.restoring.value || RiffetHost.installed.value?.waitingForPalette == true) {
-            // A native handoff from the system splash while the pairing is still unknown.
-            // The launcher mark is decorative. Slow restores keep the existing animated
-            // indicator. Neither path holds the workbench for a minimum display time.
-            setContentView(ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER
-                val alias = intent.component?.takeIf { it.packageName == packageName && it.className.startsWith("riffet.android.AppIcon") }
-                val icon = alias?.let { runCatching { packageManager.getActivityIcon(it) }.getOrNull() }
-                if (icon == null) setImageResource(R.mipmap.ic_launcher) else setImageDrawable(icon)
-            })
-            lifecycleScope.launch {
-                withTimeoutOrNull(SLOW_RESTORE_MILLIS) {
-                    RiffetHost.restoring.first { !it }
-                    val installed = RiffetHost.installed.value ?: return@withTimeoutOrNull
-                    if (installed.waitingForPalette) installed.attachWindow()
-                    // The existing bootstrap publishes loading after trying the local
-                    // copy, before network I/O. A miss can show the workbench at once.
-                    combine(RiffetHost.installed, installed.store.listPresentation) { current, prepared ->
-                        val list = prepared.list
-                        current !== installed || list.loaded || list.loading || list.error != null || list.unreachable
-                    }.first { it }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Hold the system splash screen itself while pairing & local cache restore, instead of
+                // drawing a differently sized ImageView underneath a fading splash window.
+                var allowDraw = false
+                val contentView = findViewById<View>(android.R.id.content)
+                val preDraw = object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        if (!allowDraw) return false
+                        contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                        return true
+                    }
                 }
-                if (!isFinishing) showWorkbench()
+                contentView.viewTreeObserver.addOnPreDrawListener(preDraw)
+                lifecycleScope.launch {
+                    try {
+                        withTimeoutOrNull(SLOW_RESTORE_MILLIS) {
+                            RiffetHost.restoring.first { !it }
+                            val installed = RiffetHost.installed.value ?: return@withTimeoutOrNull
+                            if (installed.waitingForPalette) installed.attachWindow()
+                            combine(RiffetHost.installed, installed.store.listPresentation) { current, prepared ->
+                                val list = prepared.list
+                                current !== installed || list.loaded || list.loading || list.error != null || list.unreachable
+                            }.first { it }
+                        }
+                        if (!isFinishing) showWorkbench()
+                    } finally {
+                        allowDraw = true
+                        contentView.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
+                        contentView.invalidate()
+                    }
+                }
+            } else {
+                // Pre-Android 12 fallback: render the same 64dp brand mark as the workbench stage.
+                setContentView(ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER
+                    setImageResource(R.drawable.ic_splash_brand)
+                })
+                lifecycleScope.launch {
+                    withTimeoutOrNull(SLOW_RESTORE_MILLIS) {
+                        RiffetHost.restoring.first { !it }
+                        val installed = RiffetHost.installed.value ?: return@withTimeoutOrNull
+                        if (installed.waitingForPalette) installed.attachWindow()
+                        combine(RiffetHost.installed, installed.store.listPresentation) { current, prepared ->
+                            val list = prepared.list
+                            current !== installed || list.loaded || list.loading || list.error != null || list.unreachable
+                        }.first { it }
+                    }
+                    if (!isFinishing) showWorkbench()
+                }
             }
         } else {
             showWorkbench()
@@ -185,13 +224,22 @@ class RiffetActivity : RiffetLocalizedActivity() {
             val waiting = restoring || installed?.waitingForPalette == true
             ReportDrawnWhen { !waiting && ready.value }
             if (waiting) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
-                    AnimatedVisibility(visibleState = visible, enter = fadeIn()) {
-                        RiffetTheme {
-                            val colors = LocalRiffetColors.current
-                            LiveBrandMark(fg = colors.fg, accent = colors.accent, style = LiveBrandStyle.Run, modifier = Modifier.size(48.dp))
-                        }
+                val preferences = remember { createAppPreferences() }
+                val mode = remember(preferences) { preferences.themeMode() }
+                val dark = when (mode) {
+                    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                    ThemeMode.LIGHT -> false
+                    ThemeMode.DARK -> true
+                }
+                val entry = remember(preferences) {
+                    val savedId = ThemeId.stored(preferences.string(PreferenceKeys.THEME_ID))
+                    val themes = themeCatalog(null)
+                    themes.firstOrNull { it.id == savedId } ?: themes.first()
+                }
+                RiffetTheme(darkTheme = dark, entry = entry, amoled = riffet.shared.DisplaySettings.shared.amoled) {
+                    val colors = LocalRiffetColors.current
+                    Box(modifier = Modifier.fillMaxSize().background(colors.bg), contentAlignment = Alignment.Center) {
+                        LiveBrandMark(fg = colors.fg, accent = colors.accent, modifier = Modifier.size(64.dp))
                     }
                 }
             } else {
@@ -234,6 +282,14 @@ class RiffetActivity : RiffetLocalizedActivity() {
                     )
                 }
             }
+        }
+        // Synchronously deliver the window's already-known system bar insets to the newly attached
+        // ComposeView so the first frame lays out with real status & navigation bar padding.
+        findViewById<ViewGroup>(android.R.id.content)?.let { root ->
+            ViewCompat.getRootWindowInsets(window.decorView)?.let { insets ->
+                ViewCompat.dispatchApplyWindowInsets(root, insets)
+            }
+            ViewCompat.requestApplyInsets(root)
         }
     }
 

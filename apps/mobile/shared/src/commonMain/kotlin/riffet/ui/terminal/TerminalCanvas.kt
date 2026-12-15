@@ -116,6 +116,7 @@ class TerminalFrame private constructor(
     val cursorCol: Int,
     val cursorStyle: Int,
     val mouseTracking: Boolean,
+    val alternateScreen: Boolean,
     val cursorKeysApplication: Boolean,
     val keypadApplication: Boolean,
     /** Rows above the screen the emulator holds, and how many lines it has ever pushed there. */
@@ -177,6 +178,7 @@ class TerminalFrame private constructor(
                 cursorCol = emulator.getCursorCol(),
                 cursorStyle = emulator.getCursorStyle(),
                 mouseTracking = emulator.isMouseTrackingActive(),
+                alternateScreen = emulator.isAlternateBufferActive(),
                 cursorKeysApplication = emulator.isCursorKeysApplicationMode(),
                 keypadApplication = emulator.isKeypadApplicationMode(),
                 transcriptRows = transcript,

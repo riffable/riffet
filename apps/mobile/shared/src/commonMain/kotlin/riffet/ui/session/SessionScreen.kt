@@ -3,8 +3,14 @@ package riffet.ui.session
 import riffet.ui.design.JumpToLatest
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.dropsWithScrollAway
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -43,7 +49,6 @@ import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
 import riffet.ui.icons.Icon
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
 
 import riffet.ui.design.RiffetTextField as OutlinedTextField
@@ -136,7 +141,11 @@ import riffet.ui.pickers.optionLabelOf
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.interaction.InteractionCard
 import riffet.ui.focus.blurOnTap
+import riffet.ui.design.EmptyState
 import riffet.ui.design.Notice
+import riffet.ui.design.RiffetButton
+import riffet.ui.design.RiffetIconButton
+import riffet.ui.design.SkeletonBlock
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.state.SessionStore
 import riffet.ui.state.sessionIsWaiting
@@ -543,6 +552,7 @@ fun SessionScreen(
     val sendingTurn = !resumingTurn && (running?.native?.standing?.status == RunStatus.SENDING || running?.native?.stage == "sending")
     val serverCompacting = status?.activity?.compacting == true || presentation?.dock?.compacting == true
     val timelineCompacting = remember(layout) { showsRunningCompaction(layout.entries) }
+    val timelineRunningProcess = remember(layout) { showsRunningProcess(layout.entries) }
     val compactingTurn = status?.activity?.compacting == true && !stopping && !timelineCompacting
     val workingVisible = stopping || resumingTurn || sendingTurn || compactingTurn ||
         (presentation?.showsWorking == true && !(serverCompacting && timelineCompacting) && !presentation.dock.compacting && interaction == null && foreground?.phase != "attention")
@@ -1066,7 +1076,10 @@ fun SessionScreen(
 
                         androidx.compose.runtime.key(store, current.id) {
                             Reveal(persistentBanners.takeIf { it.isNotEmpty() }, onEnteredChanged = { persistentEntered = it }) { banners ->
-                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                    verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
+                                ) {
                                     banners.forEach { entry -> FeedbackVisible(entry, persistentEntered) { banner(entry) } }
                                 }
                             }
@@ -1315,12 +1328,12 @@ fun SessionScreen(
                         TranscriptBody.LOADING ->
                             Box(
                                 modifier = Modifier.fillMaxSize().padding(chromePadding),
-                                contentAlignment = Alignment.Center,
+                                contentAlignment = Alignment.TopCenter,
                             ) {
-                                // The stored transcript usually lands within a few frames: a spinner shown at once only
-                                // flashes, or sits still while the page settles. It fades in if the load is still going.
+                                // The stored transcript usually lands within a few frames: a placeholder shown at once
+                                // only flashes while the page settles. It fades in if the load is still going.
                                 // Counted from when the page is on screen: a tab kept composed behind another would have
-                                // used up the wait and show the spinner on the switch's first frame.
+                                // used up the wait and show the skeleton on the switch's first frame.
                                 val onScreen = riffet.ui.theme.LocalPageActive.current || riffet.ui.theme.LocalPageInView.current
                                 var slow by remember { mutableStateOf(false) }
                                 LaunchedEffect(onScreen) {
@@ -1328,7 +1341,9 @@ fun SessionScreen(
                                     if (onScreen) { delay(SLOW_TRANSCRIPT_MILLIS); slow = true }
                                 }
                                 AnimatedVisibility(visible = slow, enter = fadeIn(riffet.ui.theme.LocalRiffetMotion.current.effects())) {
-                                    CircularProgressIndicator(color = colors.accent)
+                                    TranscriptSkeleton(
+                                        modifier = Modifier.fillMaxWidth().widthIn(max = readingWidth),
+                                    )
                                 }
                             }
 
@@ -1384,6 +1399,7 @@ fun SessionScreen(
                                             sending = sendingTurn,
                                             compacting = compactingTurn,
                                             progressLabel = progressLabel,
+                                            hasRunningProcess = timelineRunningProcess,
                                         )
                                     }
                                 } else if (delegatedAgents + delegatedWorkflows > 0) {
@@ -1411,6 +1427,7 @@ fun SessionScreen(
                                 onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
                             }
+                            TranscriptTopScrim(chromePadding, tint = header?.tint?.invoke())
                         }
                     }
                 }
@@ -1418,7 +1435,10 @@ fun SessionScreen(
                 Box(Modifier.fillMaxSize().padding(top = chromePadding.calculateTopPadding())) {
                     androidx.compose.runtime.key(store, current.id) {
                         Reveal(floatingBanners.takeIf { it.isNotEmpty() }, Modifier.align(Alignment.TopCenter), onEnteredChanged = { floatingEntered = it }) { banners ->
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
+                            ) {
                                 banners.forEach { entry -> FeedbackVisible(entry, floatingEntered) { banner(entry) } }
                             }
                         }
@@ -1721,9 +1741,9 @@ private fun SessionTopBar(
         } else {
             ConnectionIndicator(view = connectionView, onRetry = onRetry)
         }
-        // Last in the bar: neither the title nor connection/resume controls can move this arrow.
+        // Last in the bar: unified info entry across phone, tablet and team conversation headers.
         PageBarAction(
-            icon = if (tablet) RiffetIcons.Info else RiffetIcons.ChevronRight,
+            icon = RiffetIcons.Info,
             description = stringResource(Res.string.session_info_actions),
             onClick = onOpenDetails,
             tint = colors.fg2,
@@ -1732,20 +1752,31 @@ private fun SessionTopBar(
 }
 
 /**
- * 恢复 in a conversation's bar (mobile.md「连接状态」): an icon of the bar's other icons' size and weight, not a filled
- * pill; 恢复 is its accessible name. While the CLI starts it is the bar's small spinner.
+ * 恢复 in a conversation's bar (mobile.md「连接状态」): a calm small icon matching the adjacent
+ * detail action's visual weight, not a filled pill; 恢复 is its accessible name. While the CLI
+ * starts it is the bar's small spinner.
  */
 @Composable
 private fun ResumeAction(resuming: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
+    val surfaces = LocalRiffetSurfaces.current
     if (resuming) {
         val startingLabel = stringResource(Res.string.session_state_starting)
         Box(Modifier.size(metrics.controlHeight).semantics { stateDescription = startingLabel }, contentAlignment = Alignment.Center) {
             CircularProgressIndicator(modifier = Modifier.size(metrics.smallIconSize * 0.875f), color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.5f)
         }
     } else {
-        riffet.ui.page.PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.session_resume), onClick, enabled = enabled)
+        Box(Modifier.size(metrics.controlHeight), contentAlignment = Alignment.Center) {
+            RiffetIconButton(onClick = onClick, enabled = enabled) {
+                Icon(
+                    RiffetIcons.Refresh,
+                    contentDescription = stringResource(Res.string.session_resume),
+                    tint = if (enabled) colors.fg2 else surfaces.disabledContent,
+                    modifier = Modifier.size(metrics.smallIconSize),
+                )
+            }
+        }
     }
 }
 
@@ -1821,42 +1852,20 @@ private data class WaitingContent(val label: String?, val text: String?)
 
 @Composable
 private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean) {
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(if (current) colors.warningSoft else colors.bg)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(if (current) RiffetIcons.Warning else RiffetIcons.Info, contentDescription = null, tint = if (current) colors.warning else colors.fg3, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            if (current || content.label != null) Text(text = content.label ?: stringResource(Res.string.session_waiting_for_you), style = typography.label, color = if (current) colors.warning else colors.fg3)
-            if (content.text != null) {
-                Text(
-                    text = content.text,
-                    style = typography.bodySmall,
-                    color = colors.fg2,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (action != null) {
-            Text(
-                text = action.first,
-                style = typography.label,
-                color = colors.accent,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .clickable(role = Role.Button, onClick = action.second)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
-        }
+    val metrics = LocalInterfaceStyle.current.metrics
+    val fallbackTitle = stringResource(Res.string.session_waiting_for_you)
+    val heading = if (current || content.label != null) content.label ?: fallbackTitle else null
+    val message = content.text ?: heading ?: fallbackTitle
+    val title = if (content.text != null) heading else null
+    Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)) {
+        Notice(
+            message = message,
+            title = title,
+            kind = if (current) SettingsNoticeKind.WARNING else SettingsNoticeKind.INFO,
+            action = action?.first,
+            onAction = action?.second,
+            maxLines = 3,
+        )
     }
 }
 
@@ -1867,34 +1876,85 @@ internal fun TranscriptMessage(
     body: String? = null,
     action: Pair<String, () -> Unit>? = null,
 ) {
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
+    EmptyState(
+        message = body,
+        title = title,
+        modifier = modifier,
+        actions = action?.let { (label, onClick) ->
+            {
+                RiffetButton(text = label, onClick = onClick, primary = true)
+            }
+        },
+    )
+}
+
+/** Calm transcript-shaped skeleton shown while a slow initial transcript fetch is in flight. */
+@Composable
+private fun TranscriptSkeleton(modifier: Modifier = Modifier) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val bubbleShape = RoundedCornerShape(metrics.groupRadius)
     Column(
-        modifier = modifier.padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        modifier = modifier.padding(horizontal = TimelineRhythm.gutter, vertical = metrics.sectionGap),
+        verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
     ) {
-        Text(text = title, style = typography.title, color = colors.fg)
-        if (body != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(text = body, style = typography.bodySmall, color = colors.fg3)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                SkeletonBlock(Modifier.fillMaxWidth(0.56f).height(40.dp), shape = bubbleShape)
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkeletonBlock(Modifier.fillMaxWidth(0.92f).height(14.dp))
+                SkeletonBlock(Modifier.fillMaxWidth(0.84f).height(14.dp))
+                SkeletonBlock(Modifier.fillMaxWidth(0.58f).height(14.dp))
+            }
         }
-        if (action != null) {
-            Spacer(Modifier.height(20.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .background(LocalRiffetSurfaces.current.card)
-                    .clickable(role = Role.Button, onClick = action.second)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(RiffetIcons.Refresh, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(text = action.first, style = typography.label, color = colors.fg)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                SkeletonBlock(Modifier.fillMaxWidth(0.42f).height(36.dp), shape = bubbleShape)
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkeletonBlock(Modifier.fillMaxWidth(0.88f).height(14.dp))
+                SkeletonBlock(Modifier.fillMaxWidth(0.70f).height(14.dp))
             }
         }
     }
+}
+
+/**
+ * Draw-phase top scrim inside the recorded transcript body: keeps the status-bar band opaque so
+ * scrolled images never smear harsh blotches behind the clock, and softly feathers the lower edge
+ * below the top bar so scrolled prose never hard-clips.
+ */
+@Composable
+internal fun TranscriptTopScrim(chromePadding: PaddingValues, tint: Color? = null) {
+    val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
+    val scrimColor = tint ?: LocalRiffetSurfaces.current.page
+    if (hasWallpaper || scrimColor.alpha < 1f) return
+    val statusBars = WindowInsets.statusBars
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val topBarPx = chromePadding.calculateTopPadding().toPx()
+                if (topBarPx <= 0f) return@drawBehind
+                val statusPx = statusBars.getTop(this).toFloat()
+                val fadePx = 16.dp.toPx()
+                val totalHeight = (topBarPx + fadePx).coerceAtMost(size.height)
+                if (totalHeight <= 0f) return@drawBehind
+                val statusStop = (statusPx / totalHeight).coerceIn(0f, 1f)
+                val barStop = (topBarPx / totalHeight).coerceIn(statusStop, 1f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to scrimColor,
+                        statusStop to scrimColor.copy(alpha = 0.96f),
+                        barStop to scrimColor.copy(alpha = 0.86f),
+                        1f to scrimColor.copy(alpha = 0f),
+                        startY = 0f,
+                        endY = totalHeight,
+                    ),
+                    size = Size(size.width, totalHeight),
+                )
+            },
+    )
 }
 
 private class LastRows {
@@ -1941,6 +2001,15 @@ private fun showsRunningCompaction(entries: List<riffet.ui.timeline.TimelineEntr
     return false
 }
 
+/** Whether the active turn already renders a running [riffet.ui.timeline.TurnProcessHeader]. */
+private fun showsRunningProcess(entries: List<riffet.ui.timeline.TimelineEntry>): Boolean {
+    for (index in entries.indices.reversed()) {
+        val entry = entries[index]
+        if (entry is riffet.ui.timeline.TimelineEntry.ProcessHeader && entry.row.running) return true
+    }
+    return false
+}
+
 /** The working line. It alone reads the status feed's output rate, so a rate frame recomposes only this. */
 @Composable
 private fun WorkingFooter(
@@ -1952,9 +2021,13 @@ private fun WorkingFooter(
     sending: Boolean,
     compacting: Boolean,
     progressLabel: String?,
+    hasRunningProcess: Boolean = false,
 ) {
     val feed = store.outputRate.collectAsStateWhileStarted()
     val rate = if (live && !stopping && !resuming && !sending && !compacting && progressLabel == null) feed.value else null
+    val hasSpecificState = stopping || resuming || sending || compacting || progressLabel != null
+    val showLabel = !hasRunningProcess || hasSpecificState
+    if (!showLabel && rate == null) return
     WorkingIndicator(
         run = run,
         outputRate = rate,
@@ -1963,6 +2036,7 @@ private fun WorkingFooter(
         sending = sending,
         compacting = compacting,
         progressLabel = progressLabel,
+        showLabel = showLabel,
     )
 }
 

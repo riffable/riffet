@@ -34,15 +34,19 @@ import riffet.ui.design.RiffetIconButton
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
+import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.design.EmptyState
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetTextField
+import riffet.ui.design.surfaces
 import riffet.ui.page.pageColor
 import riffet.ui.page.cardColor
 import riffet.ui.page.pageBackground
 import riffet.ui.page.coverSystemBars
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.itemsIndexed
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
@@ -68,8 +72,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,8 +90,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,7 +123,6 @@ import riffet.ui.focus.blurOnTap
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pager.RiffetTabPager
 import riffet.ui.settings.SettingsButton
-import riffet.ui.settings.SettingsField
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.settings.SettingsMessageBanner
 import riffet.ui.settings.SettingsSegmented
@@ -144,8 +152,6 @@ import riffet.ui.timeline.formatDateTime
  *     `expectedChanges` the reader was looking at. The server compares them with the current tree
  *     and answers `CHECKPOINT_CONFLICT` (409) if it moved on. On that answer this panel re-reads and
  *     re-presents the changes, so a stale confirmation cannot overwrite work the reader never saw.
- *
- * Every string of the panel is English in every locale, as on the other clients.
  *
  * @param sessionId attached to a checkpoint created here, exactly as the web does, and the
  *   conversation whose latest turn the Changes tab can compare with. Null is fine: checkpoints are
@@ -290,14 +296,21 @@ fun GitPanel(
             else -> Column(Modifier.fillMaxSize().coverSystemBars(gitBars).pageBackground(pageColor()).padding(gitBars)) {
             val title = when (page) {
                 is GitPage.Commit -> page.hash.take(8)
-                is GitPage.Diff -> page.target.title ?: stringResource(Res.string.git_diff_title)
+                is GitPage.Diff -> fileBasename(page.target.path).ifEmpty { page.target.title ?: stringResource(Res.string.git_diff_title) }
                 // The selected tab already names the view; the bar names the tool.
                 else -> "Git"
             }
             PageTopBar(
                 title = title,
                 onBack = { if (page is GitPage.Tabs) onBack() else back() },
-                subtitle = if (page is GitPage.Tabs) gitBranchLine(state.status, state.branch) else null,
+                subtitle = when (page) {
+                    is GitPage.Tabs -> gitBranchLine(state.status, state.branch)
+                    is GitPage.Diff -> listOfNotNull(
+                        page.target.title,
+                        page.target.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let(::tildePath),
+                    ).joinToString(" · ").ifEmpty { null }
+                    else -> null
+                },
             ) {
                 when (page) {
                     is GitPage.Tabs -> GitTabActions(
@@ -394,6 +407,7 @@ fun GitPanel(
                                     history = history,
                                     status = state.status,
                                     onCheckOutRemote = { prompt = GitPrompt.CheckOutRemote },
+                                    onNewBranch = { prompt = GitPrompt.NewBranch },
                                 )
 
                                 GitPanelTab.CHECKPOINTS -> CheckpointsTab(
@@ -466,7 +480,7 @@ fun GitPanel(
     }
 }
 
-/** The bar's tools for a tab: the add action of the list below, then the low-frequency ones in the menu. */
+/** The bar's tools for a tab: the add action of the list below, then either a direct refresh or a multi-item menu. */
 @Composable
 private fun RowScope.GitTabActions(
     tab: GitPanelTab,
@@ -477,6 +491,7 @@ private fun RowScope.GitTabActions(
     onPrompt: (GitPrompt) -> Unit,
     onNewWorktree: () -> Unit,
 ) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val publish = gitPublish(state.branch)
     val entries = state.status?.entries ?: emptyList()
     val allPaths = entries.map { it.path }
@@ -485,27 +500,44 @@ private fun RowScope.GitTabActions(
     val canUnstage = working && !busy && entries.any { gitStaged(it) }
     when (tab) {
         GitPanelTab.CHANGES -> Unit
-        GitPanelTab.HISTORY -> PageBarAction(RiffetIcons.Plus, stringResource(Res.string.gitp_new_branch), { onPrompt(GitPrompt.NewBranch) }, enabled = !busy)
+        GitPanelTab.HISTORY -> Box(
+            modifier = Modifier.heightIn(min = metrics.controlHeight).padding(end = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            ChipButton(
+                label = stringResource(Res.string.gitp_new_branch),
+                active = false,
+                onClick = { onPrompt(GitPrompt.NewBranch) },
+                icon = RiffetIcons.Plus,
+                trailingIcon = null,
+                enabled = !busy,
+            )
+        }
         GitPanelTab.CHECKPOINTS -> PageBarAction(RiffetIcons.Plus, stringResource(Res.string.gitp_new_checkpoint), { onPrompt(GitPrompt.NewCheckpoint) }, enabled = !busy)
         GitPanelTab.WORKTREES -> PageBarAction(RiffetIcons.Plus, stringResource(Res.string.gitp_new_worktree), onNewWorktree, enabled = !busy)
+    }
+    if (tab == GitPanelTab.CHECKPOINTS || tab == GitPanelTab.WORKTREES) {
+        if (busy) riffet.ui.page.PageBarProgress()
+        else PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.git_refresh), { controller.refresh(tab) })
+        return
     }
     if (busy) riffet.ui.page.PageBarProgress()
     riffet.ui.page.PageMoreAction { close ->
         if (tab == GitPanelTab.CHANGES) {
             RiffetMenuItem(text = stringResource(Res.string.git_stage_all), enabled = canStage, onClick = { close(); controller.stage(allPaths) })
             RiffetMenuItem(text = stringResource(Res.string.git_unstage_all), enabled = canUnstage, onClick = { close(); controller.unstage(allPaths) })
+            RiffetMenuSeparator()
             if (publish.behind) RiffetMenuItem(text = stringResource(Res.string.git_pull), enabled = !busy, onClick = { close(); controller.pull() })
             if (publish.canPush && !publish.choose) RiffetMenuItem(text = stringResource(Res.string.git_push), enabled = !busy, onClick = { close(); controller.push() })
             if (publish.canPush && publish.choose) publish.remotes.forEach { remote ->
                 RiffetMenuItem(text = stringResource(Res.string.gitp_push_to_remote, remote), enabled = !busy, onClick = { close(); controller.push(remote) })
             }
         }
-        if (tab == GitPanelTab.CHANGES || tab == GitPanelTab.HISTORY) {
-            RiffetMenuItem(text = stringResource(Res.string.git_fetch), enabled = !busy, onClick = { close(); history.fetch() })
-        }
+        RiffetMenuItem(text = stringResource(Res.string.git_fetch), enabled = !busy, onClick = { close(); history.fetch() })
         if (tab == GitPanelTab.HISTORY) {
             RiffetMenuItem(text = stringResource(Res.string.git_checkout_remote), enabled = !busy, onClick = { close(); onPrompt(GitPrompt.CheckOutRemote) })
         }
+        RiffetMenuSeparator()
         RiffetMenuItem(text = stringResource(Res.string.git_refresh), enabled = !busy, onClick = {
             close()
             controller.refresh(tab)
@@ -629,19 +661,19 @@ private fun ChangesTab(
         )
 
         when {
-            status == null && !state.statusLoaded -> CenteredBox { Spinner(size = 20.dp) }
+            status == null && !state.statusLoaded -> CenteredBox(Modifier.weight(1f)) { Spinner(size = 20.dp) }
 
-            status == null -> CenteredBox { Text(stringResource(Res.string.git_not_repo), style = typography.row, color = colors.fg3) }
+            status == null -> CenteredBox(Modifier.weight(1f)) { Text(stringResource(Res.string.git_not_repo), style = typography.row, color = colors.fg3) }
 
-            working && entries.isEmpty() -> CenteredBox { Text(stringResource(Res.string.git_clean), style = typography.row, color = colors.fg) }
+            working && entries.isEmpty() -> CenteredBox(Modifier.weight(1f)) { Text(stringResource(Res.string.git_clean), style = typography.row, color = colors.fg) }
 
-            working && visible.isEmpty() -> CenteredBox { Text(stringResource(Res.string.gitp_no_files), style = typography.row, color = colors.fg3) }
+            working && visible.isEmpty() -> CenteredBox(Modifier.weight(1f)) { Text(stringResource(Res.string.gitp_no_files), style = typography.row, color = colors.fg3) }
 
-            state.scopedFailed || (!working && scoped == null) -> CenteredBox {
+            state.scopedFailed || (!working && scoped == null) -> CenteredBox(Modifier.weight(1f)) {
                 if (state.scopedFailed) Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3) else Spinner(size = 20.dp)
             }
 
-            !working && scoped != null && scoped.files.isEmpty() -> CenteredBox {
+            !working && scoped != null && scoped.files.isEmpty() -> CenteredBox(Modifier.weight(1f)) {
                 Text(
                     text = if (scope == GitScope.TURN) stringResource(Res.string.git_no_turn_changes)
                     else stringResource(Res.string.git_no_differences, scoped.ref ?: scoped.base ?: ""),
@@ -656,7 +688,10 @@ private fun ChangesTab(
                 val shownFiles = if (working) emptyList() else scoped?.files.orEmpty().take(state.shownRows)
                 val listed = if (working) visible.size else scoped?.files?.size ?: 0
                 val total = scoped?.total
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                ) {
                     itemsIndexed(shownEntries, key = { _, it -> "e:${it.path}:${it.index}${it.worktree}" }, contentType = { _, _ -> "row" }) { index, entry ->
                         GitEntryRow(
                             entry = entry,
@@ -700,12 +735,118 @@ private fun ChangesTab(
         }
 
         if (working && entries.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsField(
+            GitCommitDock(
+                commitMessage = commitMessage,
+                onCommitMessageChange = onCommitMessageChange,
+                stagedCount = stagedCount,
+                unstagedCount = unstagedCount,
+                canCommit = canCommit,
+                busy = busy,
+                onStageAll = { controller.stage(entries.map { it.path }) },
+                onCommit = onCommit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GitCommitDock(
+    commitMessage: String,
+    onCommitMessageChange: (String) -> Unit,
+    stagedCount: Int,
+    unstagedCount: Int,
+    canCommit: Boolean,
+    busy: Boolean,
+    onStageAll: () -> Unit,
+    onCommit: () -> Unit,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val s = surfaces
+    val typography = LocalRiffetTypography.current
+    var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    var focusRequested by remember { mutableStateOf(false) }
+    val requester = remember { FocusRequester() }
+    val showFull = stagedCount > 0 || commitMessage.isNotBlank() || focused || expanded
+
+    LaunchedEffect(focusRequested, showFull) {
+        if (focusRequested && showFull) {
+            focusRequested = false
+            requester.requestFocus()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(s.floating)
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Box(Modifier.fillMaxWidth().height(metrics.hairlineWidth).background(s.hairline))
+        if (!showFull) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = metrics.pageInset, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .clip(RoundedCornerShape(metrics.controlRadius))
+                        .background(if (s.input == Color.Transparent) s.press else s.input)
+                        .clickable(enabled = !busy, role = Role.Button) {
+                            expanded = true
+                            focusRequested = true
+                        }
+                        .padding(horizontal = metrics.inputInset),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.git_commit_placeholder),
+                        style = typography.bodySmall,
+                        color = colors.fg3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (unstagedCount > 0) {
+                    ChipButton(
+                        label = stringResource(Res.string.git_stage_all),
+                        active = false,
+                        onClick = onStageAll,
+                        trailingIcon = null,
+                        enabled = !busy,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = metrics.pageInset, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RiffetTextField(
                     value = commitMessage,
                     onValueChange = onCommitMessageChange,
                     placeholder = stringResource(Res.string.git_commit_placeholder),
                     enabled = !busy,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (canCommit) onCommit() }),
+                    modifier = Modifier
+                        .focusRequester(requester)
+                        .onFocusChanged { state ->
+                            val hadFocus = focused
+                            focused = state.hasFocus
+                            if (hadFocus && !state.hasFocus && !focusRequested && commitMessage.isBlank() && stagedCount == 0) {
+                                expanded = false
+                            }
+                        },
                 )
                 SettingsButton(
                     text = when (stagedCount) {
@@ -724,8 +865,8 @@ private fun ChangesTab(
 }
 
 @Composable
-private fun CenteredBox(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { content() }
+private fun CenteredBox(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { content() }
 }
 
 /** `N more files`: shows the next thousand. */
@@ -869,15 +1010,23 @@ internal fun Modifier.listCard(first: Boolean, last: Boolean): Modifier {
 
 @Composable
 internal fun ListDivider(start: androidx.compose.ui.unit.Dp) {
-    val colors = LocalRiffetColors.current
-    HorizontalDivider(color = colors.line, modifier = Modifier.background(cardColor()).padding(start = start))
+    val style = LocalInterfaceStyle.current
+    if (!style.components.lists.dividers) return
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(cardColor())
+            .padding(start = start)
+            .height(style.metrics.hairlineWidth)
+            .background(surfaces.hairline),
+    )
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Checkpoints and worktrees                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
-/** A list row that opens a page: a mark, a title, one line under it and the chevron. */
+/** A list row that opens a page: a restrained monochrome mark, a title, one line under it and the chevron. */
 @Composable
 private fun GitListRow(
     first: Boolean,
@@ -886,8 +1035,11 @@ private fun GitListRow(
     title: String,
     subtitle: String,
     monoSubtitle: Boolean,
+    active: Boolean = false,
+    statusLabel: String? = null,
     onClick: () -> Unit,
 ) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     Row(
@@ -895,25 +1047,38 @@ private fun GitListRow(
             .fillMaxWidth()
             .listCard(first, last)
             .clickable(role = Role.Button, onClick = onClick)
-            .height(60.dp)
-            .padding(start = 12.dp, end = 12.dp),
+            .heightIn(min = metrics.rowSubtitleHeight)
+            .padding(horizontal = metrics.rowPadding, vertical = metrics.controlInset / 2),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
     ) {
         Box(
-            modifier = Modifier.size(32.dp).clip(CircleShape).background(colors.accentSoft),
+            modifier = Modifier.width(metrics.iconSlot),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (active) colors.accent else colors.fg2,
+                modifier = Modifier.size(metrics.iconSize),
+            )
         }
-        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = if (monoSubtitle) typography.monoSmall else typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                subtitle,
+                style = if (monoSubtitle) typography.monoSmall else typography.caption,
+                color = colors.fg3,
+                maxLines = 1,
+                overflow = if (monoSubtitle) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
+            )
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(16.dp))
+        if (!statusLabel.isNullOrEmpty()) {
+            Text(statusLabel, style = typography.caption, color = if (active) colors.accent else colors.fg3, maxLines = 1)
+        }
+        Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
     }
-    if (!last) ListDivider(start = LocalInterfaceStyle.current.metrics.let { it.rowPadding + it.smallIconSize + it.controlInset })
+    if (!last) ListDivider(start = metrics.rowPadding + metrics.iconSlot + metrics.controlInset)
 }
 
 @Composable
@@ -954,6 +1119,7 @@ private fun WorktreesTab(worktrees: List<WorktreeInfo>?, onOpen: (WorktreeInfo) 
 
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
             itemsIndexed(worktrees, key = { _, it -> it.path }) { index, worktree ->
+                val isCurrent = worktree.current == true
                 GitListRow(
                     first = index == 0,
                     last = index == worktrees.lastIndex,
@@ -961,6 +1127,8 @@ private fun WorktreesTab(worktrees: List<WorktreeInfo>?, onOpen: (WorktreeInfo) 
                     title = worktree.branch ?: stringResource(Res.string.git_detached_head),
                     subtitle = tildePath(worktree.path),
                     monoSubtitle = true,
+                    active = isCurrent,
+                    statusLabel = if (isCurrent) stringResource(Res.string.git_history_current) else null,
                     onClick = { onOpen(worktree) },
                 )
             }

@@ -208,7 +208,9 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             } else {
                 CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message))
             }
-            if (delivery != null || time != null || item.from != null) {
+            val showDelivery = delivery != null && sendFailure == null
+            if (showDelivery || time != null || item.from != null) {
+                val showTime = time != null && !sending
                 Spacer(Modifier.width(4.dp))
                 if (item.from != null) {
                     Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg3)
@@ -220,13 +222,15 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Spacer(Modifier.width(4.dp))
+                    if (item.run?.isSteer() == true || showDelivery || showTime) {
+                        Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
                 }
                 if (item.run?.isSteer() == true) {
                     Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
                     Spacer(Modifier.width(4.dp))
                 }
-                if (delivery != null && sendFailure == null) {
+                if (showDelivery) {
                     if (deliveryError != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +253,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                             )
                             Chevron(open = errorOpen, size = 12.dp)
                         }
-                        Spacer(Modifier.width(8.dp))
+                        if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                     } else {
                         Text(
                             text = delivery,
@@ -257,11 +261,12 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                             color = colors.fg3,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                     }
                 }
-                if (time != null && !sending) {
+                if (showTime) {
                     Text(text = time, style = type.caption, color = colors.fg3, softWrap = false)
                 }
             }
@@ -381,12 +386,13 @@ internal fun AssistantRow(
                     marked = marked,
                     onToggleMark = markActions?.takeIf { markable(item) }?.let { { it.toggle(item, item.text) } },
                 )
+                val time = formatDateTime(timelineItemTime(item))
                 if (marked) {
                     Icon(
                         imageVector = RiffetIcons.Bookmark,
                         contentDescription = null,
                         tint = colors.accent,
-                        modifier = Modifier.padding(start = 2.dp).size(14.dp),
+                        modifier = Modifier.padding(end = 6.dp).size(14.dp),
                     )
                 }
                 if (stopped) {
@@ -394,21 +400,20 @@ internal fun AssistantRow(
                         text = stoppedLabel(),
                         style = type.caption,
                         color = colors.fg3,
-                        modifier = Modifier.padding(start = 2.dp, end = 4.dp),
                     )
+                    if (time != null) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                 }
-                formatDateTime(timelineItemTime(item))?.let { time ->
+                if (time != null) {
                     Text(
                         text = time,
                         style = type.caption,
                         color = colors.fg3,
-                        modifier = Modifier.padding(start = 2.dp, end = 4.dp),
                     )
                 }
                 // Beside the timestamp rather than only in the turn's process row: a turn that
                 // produced nothing but prose has no process row at all, and that is exactly the
                 // kind of turn whose speed you would still want to read back later.
-                SpeedLabel(speed)
+                SpeedLabel(speed, leadingDot = stopped || time != null)
             }
         }
     }

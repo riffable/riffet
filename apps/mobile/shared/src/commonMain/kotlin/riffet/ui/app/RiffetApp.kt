@@ -37,9 +37,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.AppPreferences
@@ -585,13 +585,42 @@ private fun PluginUsagePage(
 /** The connected server and whether it answers, shown on the settings cover (mobile.md §2.4). */
 @Composable
 private fun rememberSettingsCover(store: SessionStore, api: RiffetApi?): riffet.ui.settings.SettingsCoverInfo {
-    fun cover(list: riffet.ui.state.SessionListState): riffet.ui.settings.SettingsCoverInfo {
+    fun cover(list: riffet.ui.state.SessionListState, signedOut: Boolean): riffet.ui.settings.SettingsCoverInfo {
         val server = riffet.ui.home.selfServerName(list)
             ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/').orEmpty()
-        return riffet.ui.settings.SettingsCoverInfo(server, !list.unreachable)
+        val hasError = signedOut || (list.error != null && !list.unreachable)
+        return riffet.ui.settings.SettingsCoverInfo(server, online = !hasError && !list.unreachable, error = hasError)
     }
-    val flow = remember(store, api) { store.list.map(::cover).distinctUntilChanged() }
-    return flow.collectAsState(initial = remember(store, api) { cover(store.list.value) }).value
+    val flow = remember(store, api) { combine(store.list, store.unauthenticated, ::cover).distinctUntilChanged() }
+    return flow.collectAsState(initial = remember(store, api) { cover(store.list.value, store.unauthenticated.value) }).value
+}
+
+/** Public subset of active design metrics for host-module modal sheets (e.g. Android DeviceConfirmSheet). */
+@androidx.compose.runtime.Immutable
+data class RiffetSheetMetrics(
+    val groupRadius: androidx.compose.ui.unit.Dp,
+    val controlRadius: androidx.compose.ui.unit.Dp,
+    val pageInset: androidx.compose.ui.unit.Dp,
+    val rowPadding: androidx.compose.ui.unit.Dp,
+    val controlInset: androidx.compose.ui.unit.Dp,
+    val sectionGap: androidx.compose.ui.unit.Dp,
+    val sheetMaxWidth: androidx.compose.ui.unit.Dp,
+)
+
+@Composable
+fun rememberRiffetSheetMetrics(): RiffetSheetMetrics {
+    val metrics = riffet.ui.design.LocalInterfaceStyle.current.metrics
+    return remember(metrics) {
+        RiffetSheetMetrics(
+            groupRadius = metrics.groupRadius,
+            controlRadius = metrics.controlRadius,
+            pageInset = metrics.pageInset,
+            rowPadding = metrics.rowPadding,
+            controlInset = metrics.controlInset,
+            sectionGap = metrics.sectionGap,
+            sheetMaxWidth = metrics.sheetMaxWidth,
+        )
+    }
 }
 
 /** Navigation and unsent content belong to the server; appearance remains device-wide. */

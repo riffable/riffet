@@ -4,9 +4,9 @@ import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.composerBottomGap
 import riffet.ui.design.surfaces
 import androidx.compose.foundation.background
-import riffet.ui.design.materialContentBackground
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -29,8 +32,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Stable
@@ -42,7 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,12 +67,17 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,6 +85,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.material3.Text
 import org.jetbrains.compose.resources.stringResource
 import riffet.shared.TerminalConnection
@@ -78,6 +94,7 @@ import riffet.shared.TerminalQuickKey
 import riffet.terminal.KeyHandler
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
@@ -112,10 +129,11 @@ internal class TerminalInputController(
     }
 
     /** A special key, encoded for the program's current cursor/keypad modes. */
-    fun key(keyCode: Int, mods: Int = 0) {
+    fun key(keyCode: Int, mods: Int = 0, useSticky: Boolean = true) {
         val frame = screen()
-        val code = KeyHandler.getCode(keyCode, mods or stickyMods(), frame.cursorKeysApplication, frame.keypadApplication)
-        resetSticky()
+        val effectiveMods = if (useSticky) mods or stickyMods() else mods
+        val code = KeyHandler.getCode(keyCode, effectiveMods, frame.cursorKeysApplication, frame.keypadApplication)
+        if (useSticky) resetSticky()
         if (code != null) connection.sendInput(code)
     }
 
@@ -268,8 +286,46 @@ internal fun TerminalKeyboardField(controller: TerminalInputController, focusReq
     )
 }
 
-/** [primary]: the key that submits, filled like the composer's send button. */
-private class BarKey(val label: String, val repeat: Boolean = false, val active: (() -> Boolean)? = null, val primary: Boolean = false, val onPress: () -> Unit)
+/** [primary]: the key that submits, shaded with the tonal selection fill. */
+private class BarKey(
+    val label: String,
+    val repeat: Boolean = false,
+    val active: (() -> Boolean)? = null,
+    val primary: Boolean = false,
+    val icon: ImageVector? = null,
+    val shiftTab: Boolean = false,
+    val onPress: () -> Unit,
+)
+
+private val ShiftUpIcon: ImageVector = ImageVector.Builder(
+    name = "TerminalShiftUp",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes("M12 21V5 M6.5 10.5L12 5L17.5 10.5"),
+    stroke = SolidColor(Color.Black),
+    strokeLineWidth = 2.2f,
+    strokeLineCap = StrokeCap.Round,
+    strokeLineJoin = StrokeJoin.Round,
+).build()
+
+private val ReturnKeyIcon: ImageVector = ImageVector.Builder(
+    name = "TerminalReturn",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes("M9 10L4 15L9 20 M20 5V11A4 4 0 0 1 16 15H4"),
+    stroke = SolidColor(Color.Black),
+    strokeLineWidth = 1.9f,
+    strokeLineCap = StrokeCap.Round,
+    strokeLineJoin = StrokeJoin.Round,
+).build()
+
+private const val ShiftTabInlineId = "shift_arrow"
 
 /**
  * Two rows of keys a phone keyboard lacks, chosen for the CLIs Riffet drives: ⇧Tab cycles Claude
@@ -291,6 +347,10 @@ internal fun TerminalKeyBar(
     modifier: Modifier = Modifier,
 ) {
     val c = controller
+    val metrics = LocalInterfaceStyle.current.metrics
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeOpen by remember(ime, density) { androidx.compose.runtime.derivedStateOf { ime.getBottom(density) > 0 } }
     val link by controller.link.collectAsState()
     val enabled = link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated
     val newlineLabel = stringResource(Res.string.timeline_terminal_newline)
@@ -303,13 +363,20 @@ internal fun TerminalKeyBar(
         BarKey("←", repeat = true) { c.key(KeyHandler.KEYCODE_DPAD_LEFT) },
         BarKey("↓", repeat = true) { c.key(KeyHandler.KEYCODE_DPAD_DOWN) },
         BarKey("→", repeat = true) { c.key(KeyHandler.KEYCODE_DPAD_RIGHT) },
-        BarKey("⌨") { onToggleKeyboard() },
+        BarKey("⌨", icon = RiffetIcons.Keyboard) { onToggleKeyboard() },
         BarKey(
             if (moreOpen) stringResource(Res.string.timeline_collapse) else stringResource(Res.string.timeline_more),
             active = { moreOpen },
         ) { onToggleMore() },
     )
-    Column(modifier.fillMaxWidth().background(materialContentBackground(LocalRiffetSurfaces.current.floating)).padding(horizontal = 4.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Lift the bottom row clear of the gesture bar when the IME is closed; keep compact spacing above the IME.
+    val bottomPadding = if (imeOpen) 6.dp else metrics.composerBottomGap
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(KeyGap),
+    ) {
         if (moreOpen) {
             // The text actions lead: they are what a reader opens 更多 for most often.
             val extra = moreActions.map { (label, action) -> BarKey(label) { action() } } + listOf(
@@ -366,12 +433,12 @@ private fun TerminalQuickKey.toBarKey(c: TerminalInputController, newlineLabel: 
     return when (this) {
         TerminalQuickKey.ESC -> BarKey(label) { c.key(KeyHandler.KEYCODE_ESCAPE) }
         TerminalQuickKey.TAB -> BarKey(label) { c.key(KeyHandler.KEYCODE_TAB) }
-        TerminalQuickKey.SHIFT_TAB -> BarKey(label) { c.key(KeyHandler.KEYCODE_TAB, KeyHandler.KEYMOD_SHIFT) }
+        TerminalQuickKey.SHIFT_TAB -> BarKey(label, shiftTab = true) { c.key(KeyHandler.KEYCODE_TAB, KeyHandler.KEYMOD_SHIFT) }
         TerminalQuickKey.CTRL_C -> BarKey(label) { c.raw("\u0003") }
         TerminalQuickKey.UP -> BarKey(label, repeat = true) { c.key(KeyHandler.KEYCODE_DPAD_UP) }
         TerminalQuickKey.SLASH -> BarKey(label) { c.typed("/") }
         TerminalQuickKey.NEWLINE -> BarKey(label) { c.raw("\n") }
-        TerminalQuickKey.ENTER -> BarKey(label, primary = true) { c.raw("\r") }
+        TerminalQuickKey.ENTER -> BarKey(label, primary = true, icon = ReturnKeyIcon) { c.raw("\r") }
         TerminalQuickKey.CTRL_D -> BarKey(label) { c.raw("\u0004") }
         TerminalQuickKey.CTRL_Z -> BarKey(label) { c.raw("\u001a") }
         TerminalQuickKey.CTRL_L -> BarKey(label) { c.raw("\u000c") }
@@ -393,10 +460,14 @@ internal fun TerminalQuickKeysDialog(
     onChange: (List<TerminalQuickKey>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val style = LocalInterfaceStyle.current
     val colors = LocalRiffetColors.current
+    val surface = LocalRiffetSurfaces.current
     val typography = LocalRiffetTypography.current
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
-    val hairline = LocalInterfaceStyle.current.metrics.hairlineWidth
+    val shape = RoundedCornerShape(style.metrics.controlRadius)
+    val hairline = style.metrics.hairlineWidth
+    val lineColor = if (style.components.surfaces.softLines) surface.hairline else colors.line
+    val keyFill = surface.press.compositeOver(surface.card)
     val newlineLabel = stringResource(Res.string.timeline_terminal_newline)
     val available = remember(keys) { TerminalQuickKey.entries.filter { it !in keys } }
     AlertDialog(
@@ -408,7 +479,7 @@ internal fun TerminalQuickKeysDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Portrait phone mockup showing the live quick-key bar arrangement.
-                val frameRadius = RoundedCornerShape(LocalInterfaceStyle.current.metrics.groupRadius)
+                val frameRadius = RoundedCornerShape(style.metrics.groupRadius)
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -416,7 +487,7 @@ internal fun TerminalQuickKeysDialog(
                         .fillMaxWidth()
                         .clip(frameRadius)
                         .background(colors.bg)
-                        .border(hairline, colors.line, frameRadius)
+                        .border(hairline, lineColor, frameRadius)
                         .padding(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -424,7 +495,7 @@ internal fun TerminalQuickKeysDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(shape)
-                            .background(surfaces.card)
+                            .background(surface.card)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -440,17 +511,16 @@ internal fun TerminalQuickKeysDialog(
                                         .weight(1f)
                                         .height(24.dp)
                                         .clip(shape)
-                                        .background(if (isPrimary) surfaces.primaryAction else surfaces.card)
-                                        .border(hairline, if (isPrimary) surfaces.primaryAction else colors.line, shape),
+                                        .background(if (isPrimary) surface.selected else keyFill),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        key.label(newlineLabel),
-                                        style = typography.caption,
-                                        color = if (isPrimary) surfaces.primaryActionContent else colors.fg2,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Clip,
+                                    KeyContent(
+                                        label = key.label(newlineLabel),
+                                        color = if (isPrimary) surface.selectedContent else colors.fg2,
+                                        textStyle = typography.caption,
+                                        icon = if (isPrimary) ReturnKeyIcon else null,
+                                        shiftTab = key == TerminalQuickKey.SHIFT_TAB,
+                                        iconSize = 12.dp,
                                     )
                                 }
                             }
@@ -467,18 +537,17 @@ internal fun TerminalQuickKeysDialog(
                                         .widthIn(min = 28.dp)
                                         .height(24.dp)
                                         .clip(shape)
-                                        .background(if (isPrimary) surfaces.primaryAction else surfaces.card)
-                                        .border(hairline, if (isPrimary) surfaces.primaryAction else colors.line, shape)
+                                        .background(if (isPrimary) surface.selected else keyFill)
                                         .padding(horizontal = 4.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        key.label(newlineLabel),
-                                        style = typography.caption,
-                                        color = if (isPrimary) surfaces.primaryActionContent else colors.fg2,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Clip,
+                                    KeyContent(
+                                        label = key.label(newlineLabel),
+                                        color = if (isPrimary) surface.selectedContent else colors.fg2,
+                                        textStyle = typography.caption,
+                                        icon = if (isPrimary) ReturnKeyIcon else null,
+                                        shiftTab = key == TerminalQuickKey.SHIFT_TAB,
+                                        iconSize = 12.dp,
                                     )
                                 }
                             }
@@ -491,9 +560,8 @@ internal fun TerminalQuickKeysDialog(
                         Row(
                             modifier = Modifier
                                 .clip(shape)
-                                .background(surfaces.card)
-                                .border(hairline, colors.line, shape)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                .background(keyFill)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -510,7 +578,14 @@ internal fun TerminalQuickKeysDialog(
                                     },
                                 )
                             }
-                            Text(key.label(newlineLabel), style = typography.label, color = colors.fg)
+                            KeyContent(
+                                label = key.label(newlineLabel),
+                                color = colors.fg,
+                                textStyle = typography.buttonSmall,
+                                icon = if (key == TerminalQuickKey.ENTER) ReturnKeyIcon else null,
+                                shiftTab = key == TerminalQuickKey.SHIFT_TAB,
+                                iconSize = 14.dp,
+                            )
                             if (index < keys.lastIndex) {
                                 Icon(
                                     imageVector = RiffetIcons.ChevronRight,
@@ -545,15 +620,21 @@ internal fun TerminalQuickKeysDialog(
                             Row(
                                 modifier = Modifier
                                     .clip(shape)
-                                    .background(colors.bg)
-                                    .border(hairline, colors.line, shape)
+                                    .background(surface.card)
                                     .clickable { onChange(keys + key) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(imageVector = RiffetIcons.Plus, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(12.dp))
-                                Text(key.label(newlineLabel), style = typography.label, color = colors.fg2)
+                                KeyContent(
+                                    label = key.label(newlineLabel),
+                                    color = colors.fg2,
+                                    textStyle = typography.buttonSmall,
+                                    icon = if (key == TerminalQuickKey.ENTER) ReturnKeyIcon else null,
+                                    shiftTab = key == TerminalQuickKey.SHIFT_TAB,
+                                    iconSize = 14.dp,
+                                )
                             }
                         }
                     }
@@ -579,24 +660,95 @@ private val KeyGap = 4.dp
 private val MinKeyWidth = 40.dp
 
 @Composable
+private fun KeyContent(
+    label: String,
+    color: Color,
+    textStyle: TextStyle,
+    icon: ImageVector? = null,
+    shiftTab: Boolean = false,
+    iconSize: Dp = 16.dp,
+) {
+    when {
+        icon != null -> Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = color,
+            modifier = Modifier.size(iconSize),
+        )
+        shiftTab -> {
+            // Place the upward arrow on the exact text baseline shared with "Tab".
+            val inlineContent = remember(color) {
+                mapOf(
+                    ShiftTabInlineId to InlineTextContent(
+                        Placeholder(
+                            width = 0.85.em,
+                            height = 0.82.em,
+                            placeholderVerticalAlign = PlaceholderVerticalAlign.AboveBaseline,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = ShiftUpIcon,
+                            contentDescription = null,
+                            tint = color,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
+                )
+            }
+            val annotated = remember {
+                buildAnnotatedString {
+                    appendInlineContent(ShiftTabInlineId, "↑")
+                    append("Tab")
+                }
+            }
+            Text(
+                text = annotated,
+                inlineContent = inlineContent,
+                style = textStyle,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+        }
+        else -> Text(
+            text = label,
+            style = textStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+@Composable
 private fun KeyButton(key: BarKey, modifier: Modifier, enabled: Boolean, inset: Dp = 6.dp) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val surface = surfaces
     val typography = LocalRiffetTypography.current
     val active = key.active?.invoke() == true
     val press by rememberUpdatedState(key.onPress)
     var pressed by remember(key.label) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
-    val selected = surfaces.selected
-    val selectedContent = surfaces.selectedContent
-    val pressColor = surfaces.press
-    val keyColor = if (!enabled) surfaces.card else if (key.primary) surfaces.primaryAction else if (active) selected else colors.bg
+    val shape = RoundedCornerShape(designMetrics.controlRadius)
+    val pressColor = surface.press
+    val normalFill = pressColor.compositeOver(surface.card)
+    val keyColor = when {
+        !enabled -> surface.card
+        key.primary || active -> surface.selected
+        else -> normalFill
+    }
+    val content = when {
+        !enabled -> surface.disabledContent
+        key.primary || active -> surface.selectedContent
+        else -> colors.fg2
+    }
     Box(
         modifier
             .heightIn(min = designMetrics.controlHeight)
             .clip(shape)
             .background(if (pressed) pressColor.compositeOver(keyColor) else keyColor)
-            .border(designMetrics.hairlineWidth, if (key.primary && enabled) surfaces.primaryAction else if (active) selected else colors.line, shape)
             // Accessibility activation sends one command without requesting IME focus.
             .semantics {
                 role = Role.Button
@@ -648,12 +800,12 @@ private fun KeyButton(key: BarKey, modifier: Modifier, enabled: Boolean, inset: 
             .padding(horizontal = inset),
         contentAlignment = Alignment.Center,
     ) {
-        val content = when {
-            !enabled -> surfaces.disabledContent
-            key.primary -> surfaces.primaryActionContent
-            active -> selectedContent
-            else -> colors.fg2
-        }
-        Text(key.label, style = typography.label, color = content, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+        KeyContent(
+            label = key.label,
+            color = content,
+            textStyle = typography.buttonSmall,
+            icon = key.icon,
+            shiftTab = key.shiftTab,
+        )
     }
 }

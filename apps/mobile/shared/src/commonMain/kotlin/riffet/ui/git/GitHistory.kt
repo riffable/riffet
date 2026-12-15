@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,9 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,32 +38,41 @@ import riffet.contracts.GitCommit
 import riffet.contracts.GitRefKind
 import riffet.contracts.GitRefLabel
 import riffet.contracts.GitStatus
-import riffet.ui.theme.LocalPageActive
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ChipButton
 import riffet.ui.design.ChipItem
 import riffet.ui.design.ChipRow
+import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.Spinner
+import riffet.ui.design.surfaces
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.RiffetMenuItem
-import riffet.ui.settings.SettingsButton
+import riffet.ui.pickers.RiffetMenuSeparator
+import riffet.ui.sessionlist.relativeTimeAgo
 import riffet.ui.settings.SettingsField
-import riffet.ui.settings.SettingsSegmented
+import riffet.ui.theme.EmphasisWeight
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.design.Spinner
 import riffet.ui.timeline.formatDateTime
-import riffet.ui.timeline.instantMillis
 import riffet.ui.timeline.platformNowMillis
 import riffet_mobile.shared.generated.resources.*
 
-private val HistoryRowHeight = 52.dp
+private val HistoryRowHeight = 56.dp
 
 /** The History tab: the branch menu and the Current / All filter in one strip, then the commit list with its graph. */
 @Composable
-internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController, status: GitStatus?, onCheckOutRemote: () -> Unit) {
+internal fun GitHistoryTab(
+    state: GitHistoryState,
+    history: GitHistoryController,
+    status: GitStatus?,
+    onCheckOutRemote: () -> Unit,
+    onNewBranch: () -> Unit = {},
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val busy = state.busy
@@ -88,6 +94,7 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
                         active = false,
                         onClick = { if (!busy) menu = true },
                         icon = RiffetIcons.Branch,
+                        expanded = menu,
                     )
                     RiffetDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         refs?.branches?.forEach { branch ->
@@ -98,15 +105,21 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
                                 enabled = branch.elsewhere != true,
                             ) { Text(branch.name, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
-                        if (refs != null && refs.remoteCount <= GIT_REMOTES_IN_MENU) {
-                            refs.remotes.take(GIT_REMOTES_IN_MENU).forEach { remote ->
-                                RiffetMenuItem(onClick = { menu = false; history.checkOutRemote(remote.name) }) {
-                                    Text(remote.name, style = typography.row, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                        val inlineRemotes = if (refs != null && refs.remoteCount <= GIT_REMOTES_IN_MENU) refs.remotes.take(GIT_REMOTES_IN_MENU) else emptyList()
+                        if (inlineRemotes.isNotEmpty() && !refs?.branches.isNullOrEmpty()) RiffetMenuSeparator()
+                        inlineRemotes.forEach { remote ->
+                            RiffetMenuItem(onClick = { menu = false; history.checkOutRemote(remote.name) }) {
+                                Text(remote.name, style = typography.row, color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        if (!refs?.branches.isNullOrEmpty() || inlineRemotes.isNotEmpty()) RiffetMenuSeparator()
+                        RiffetMenuItem(
+                            text = stringResource(Res.string.gitp_new_branch),
+                            enabled = !busy,
+                            onClick = { menu = false; onNewBranch() },
+                        )
                         if (refs != null && refs.remoteCount > GIT_REMOTES_IN_MENU) {
-                            RiffetMenuItem(text = stringResource(Res.string.git_checkout_remote), onClick = { menu = false; onCheckOutRemote() })
+                            RiffetMenuItem(text = stringResource(Res.string.git_checkout_remote), enabled = !busy, onClick = { menu = false; onCheckOutRemote() })
                         }
                     }
                 }
@@ -114,9 +127,9 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
         )
 
         when {
-            !state.loaded -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
+            !state.loaded -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
 
-            state.commits.isEmpty() -> Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+            state.commits.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.git_no_commits), style = typography.row, color = colors.fg3)
             }
 
@@ -125,9 +138,21 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
                 // The next page is read when the last rows come into view.
                 val nearEnd by remember { derivedStateOf { list.layoutInfo.let { it.totalItemsCount > 0 && (it.visibleItemsInfo.lastOrNull()?.index ?: 0) >= it.totalItemsCount - 15 } } }
                 LaunchedEffect(nearEnd, state.commits.size, state.more) { if (nearEnd) history.loadMore() }
-                LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    state = list,
+                    contentPadding = PaddingValues(start = metrics.groupInset, end = metrics.groupInset, top = 4.dp, bottom = 16.dp),
+                ) {
                     itemsIndexed(state.commits, key = { _, commit -> commit.hash }) { index, commit ->
-                        GitCommitRow(commit, state.rows.getOrNull(index), lanes, now, onOpen = { history.openCommit(commit.hash) })
+                        GitCommitRow(
+                            commit = commit,
+                            graph = state.rows.getOrNull(index),
+                            lanes = lanes,
+                            now = now,
+                            first = index == 0,
+                            last = index == state.commits.lastIndex,
+                            onOpen = { history.openCommit(commit.hash) },
+                        )
                     }
                     if (state.loadingMore) item(key = "loading") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) { Spinner(size = 16.dp) }
@@ -139,14 +164,34 @@ internal fun GitHistoryTab(state: GitHistoryState, history: GitHistoryController
 }
 
 @Composable
-private fun GitCommitRow(commit: GitCommit, graph: riffet.shared.GitGraphRow?, lanes: Int, now: Long, onOpen: () -> Unit) {
+private fun GitCommitRow(
+    commit: GitCommit,
+    graph: riffet.shared.GitGraphRow?,
+    lanes: Int,
+    now: Long,
+    first: Boolean,
+    last: Boolean,
+    onOpen: () -> Unit,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    val current = commit.refs.any { it.current == true || it.kind == GitRefKind.HEAD }
+    val ago = relativeTimeAgo(commit.date, now)
     Row(
-        modifier = Modifier.fillMaxWidth().height(HistoryRowHeight).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .listCard(first, last)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .height(HistoryRowHeight)
+            .padding(start = 12.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (graph != null) GitGraphCell(graph, lanes, HistoryRowHeight) else Spacer(Modifier.width(GitLaneWidth * lanes))
+        if (graph != null) {
+            GitGraphCell(graph, lanes, HistoryRowHeight, first = first, last = last, current = current)
+        } else {
+            Spacer(Modifier.width(GitLaneWidth * lanes))
+        }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -157,31 +202,35 @@ private fun GitCommitRow(commit: GitCommit, graph: riffet.shared.GitGraphRow?, l
                 Text(commit.subject, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             Text(
-                text = listOf(commit.author, gitAgo(commit.date, now)).filter { it.isNotEmpty() }.joinToString(" · "),
+                text = listOfNotNull(commit.author.takeIf { it.isNotEmpty() }, ago).joinToString(" · "),
                 style = typography.caption,
                 color = colors.fg3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.width(8.dp))
+        Icon(RiffetIcons.ChevronRight, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
     }
+    if (!last) ListDivider(start = 12.dp + GitLaneWidth * lanes + 10.dp)
 }
 
 /** A name on a commit: the checked-out branch stands out, tags and remotes recede. */
 @Composable
 private fun GitRefChip(ref: GitRefLabel) {
     val colors = LocalRiffetColors.current
+    val s = surfaces
     val typography = LocalRiffetTypography.current
     val emphasised = ref.current == true || ref.kind == GitRefKind.HEAD
     Text(
         text = ref.name,
-        style = typography.monoSmall,
-        color = if (emphasised) colors.accent else colors.fg3,
+        style = if (emphasised) typography.monoSmall.copy(fontWeight = EmphasisWeight) else typography.monoSmall,
+        color = if (emphasised) s.selectedContent else colors.fg3,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(if (emphasised) colors.accentSoft else colors.bgMuted)
+            .background(if (emphasised) s.selected else colors.bgMuted)
             .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }
@@ -193,6 +242,7 @@ internal fun GitCommitPage(
     state: GitHistoryState,
     onOpenDiff: (String) -> Unit,
 ) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val detail = state.detail?.takeIf { it.hash == hash }
@@ -201,19 +251,37 @@ internal fun GitCommitPage(
         Box(Modifier.fillMaxSize().padding(vertical = 40.dp), contentAlignment = Alignment.TopCenter) { Spinner(size = 20.dp) }
     } else {
         val total = detail.filesTotal
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = metrics.groupInset, end = metrics.groupInset, top = 4.dp, bottom = 16.dp),
+        ) {
             item(key = "header") {
-                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(detail.subject, style = typography.row, color = colors.fg)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .listCard(first = true, last = true)
+                        .padding(horizontal = metrics.rowPadding, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(detail.subject, style = typography.row.copy(fontWeight = EmphasisWeight), color = colors.fg)
                     if (detail.body.isNotBlank()) Text(detail.body.trim(), style = typography.bodySmall, color = colors.fg2)
-                    Text(
-                        text = listOfNotNull(detail.author.takeIf { it.isNotEmpty() }, formatDateTime(detail.date)).joinToString(" · "),
-                        style = typography.caption,
-                        color = colors.fg3,
-                    )
-                    Text(detail.hash.take(8), style = typography.monoSmall, color = colors.fg2)
-                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = listOfNotNull(detail.author.takeIf { it.isNotEmpty() }, formatDateTime(detail.date)).joinToString(" · "),
+                            style = typography.caption,
+                            color = colors.fg3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(detail.hash.take(8), style = typography.monoSmall, color = colors.fg3, maxLines = 1)
+                    }
                 }
+                Spacer(Modifier.height(12.dp))
             }
             itemsIndexed(detail.files, key = { _, file -> file.path }) { index, file ->
                 GitFileRow(
@@ -256,18 +324,4 @@ internal fun GitTextPrompt(title: String, placeholder: String, confirm: String, 
         confirmButton = { RiffetTextButton(enabled = !required || text.isNotBlank(), onClick = { onConfirm(text.trim()) }) { Text(confirm) } },
         dismissButton = { RiffetTextButton(onClick = onDismiss) { Text(stringResource(Res.string.git_cancel)) } },
     )
-}
-
-/** A short English age: `now`, `5m`, `3h`, `2d`, `4mo`, `1y`; empty when the date cannot be read. */
-private fun gitAgo(date: String, now: Long): String {
-    val at = instantMillis(date) ?: return ""
-    val minutes = (now - at).coerceAtLeast(0L) / 60_000L
-    return when {
-        minutes < 1L -> "now"
-        minutes < 60L -> "${minutes}m"
-        minutes < 1_440L -> "${minutes / 60L}h"
-        minutes < 43_200L -> "${minutes / 1_440L}d"
-        minutes < 525_600L -> "${minutes / 43_200L}mo"
-        else -> "${minutes / 525_600L}y"
-    }
 }

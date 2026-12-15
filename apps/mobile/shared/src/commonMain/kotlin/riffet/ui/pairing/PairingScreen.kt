@@ -1,7 +1,6 @@
 package riffet.ui.pairing
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,11 +11,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +32,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.widthIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
@@ -50,26 +53,30 @@ import riffet.shared.ServerDiscovery
 import riffet.shared.createQrScanner
 import riffet.shared.createServerDiscovery
 import riffet.ui.page.LocalPageBack
+import riffet.ui.page.LocalTabContentBottomPadding
 import riffet.ui.page.PageBackHandler
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageBarProgress
 import riffet.ui.page.PageHost
 import riffet.ui.page.PageLeaveGuard
-import riffet.ui.page.PageNavigation
 import riffet.ui.page.PageStack
 import riffet.ui.page.PageTopBar
+import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.pageBackground
+import riffet.ui.page.pageColor
+import riffet.ui.page.plus
+import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
+import riffet.ui.design.GroupedSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetIconButton
 import riffet.ui.design.RiffetTextButton
-import riffet.ui.design.RiffetTextField
+import riffet.ui.design.StyleTopBar
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
-import riffet.ui.settings.SettingsNoticeKind
-import riffet.ui.settings.SettingsPage
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
@@ -240,78 +247,88 @@ fun PairingScreen(
 
     PageHost(pages, modifier) { route, back ->
         when (route) {
-            PairingRoute.Form -> SettingsPage(
+            PairingRoute.Form -> PairingFormPage(
                 title = stringResource(if (initialAddress.isBlank()) Res.string.pairing_title_new else Res.string.pairing_title_repair),
+                pairing = pairing,
+                canSubmit = canSubmit,
+                canScan = scanner.isSupported,
                 onBack = { if (!pairing) onCancel?.invoke() },
-                navigation = PageNavigation.CLOSE,
-                actions = {
-                    if (pairing) PageBarProgress() else {
-                        // Offered only where there is a camera to offer: a device with none keeps exactly
-                        // the page it had, rather than a button that can only fail.
-                        if (scanner.isSupported) PageBarAction(PairingIcons.ScanLine, stringResource(Res.string.pairing_scan_start), {
-                            error = null
-                            pages.push(PairingRoute.Scan)
-                        })
-                        RiffetTextButton(onClick = ::submit, enabled = canSubmit) { Text(stringResource(Res.string.pairing_pair)) }
-                    }
+                onScan = {
+                    error = null
+                    pages.push(PairingRoute.Scan)
                 },
+                onSubmit = ::submit,
             ) {
+                val style = LocalInterfaceStyle.current
+                val metrics = style.metrics
+                val surfaces = LocalRiffetSurfaces.current
                 val failure = error
                 if (failure != null && failure.field == PairingField.PAGE) {
                     PairingBanner(failure)
-                    Spacer(Modifier.height(16.dp))
                 }
 
-                RiffetTextField(
-                    value = address,
-                    onValueChange = {
-                        address = it
-                        serverName = null
-                        error = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(Res.string.pairp_address)) },
-                    placeholder = stringResource(Res.string.pairing_server_address_placeholder),
-                    singleLine = true,
-                    enabled = !pairing,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
-                if (failure != null && failure.field == PairingField.ADDRESS) FieldError(failure)
-
-                Spacer(Modifier.height(16.dp))
-                RiffetTextField(
-                    value = code,
-                    onValueChange = { raw ->
-                        code = raw.uppercase().filter { it in PAIRING_CODE_ALPHABET }.take(PAIRING_CODE_LENGTH)
-                        error = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(Res.string.pairing_code)) },
-                    placeholder = stringResource(Res.string.pairing_code_placeholder),
-                    singleLine = true,
-                    enabled = !pairing,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        capitalization = KeyboardCapitalization.Characters,
-                    ),
-                    trailingIcon = {
-                        RiffetIconButton(
-                            enabled = !pairing,
-                            onClick = {
-                                readClipboardCode()
-                                    ?.filter { char -> char in PAIRING_CODE_ALPHABET }
-                                    ?.take(PAIRING_CODE_LENGTH)
-                                    ?.let { code = it }
+                SettingsGroup("") {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupField(
+                            value = address,
+                            onValueChange = {
+                                address = it
+                                serverName = null
+                                error = null
                             },
-                        ) {
-                            Icon(PairingIcons.ClipboardPaste, contentDescription = stringResource(Res.string.pairing_paste), modifier = Modifier.size(20.dp))
-                        }
-                    },
-                )
-                if (failure != null && failure.field == PairingField.CODE) FieldError(failure)
+                            label = stringResource(Res.string.pairp_address),
+                            placeholder = stringResource(Res.string.pairing_server_address_placeholder),
+                            singleLine = true,
+                            enabled = !pairing,
+                            mono = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        )
+                        if (failure != null && failure.field == PairingField.ADDRESS) FieldError(failure)
+                    }
+                    if (!style.components.lists.dividers) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = metrics.rowPadding)
+                                .height(metrics.hairlineWidth)
+                                .background(surfaces.hairline),
+                        )
+                    }
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupField(
+                            value = code,
+                            onValueChange = { raw ->
+                                code = raw.uppercase().filter { it in PAIRING_CODE_ALPHABET }.take(PAIRING_CODE_LENGTH)
+                                error = null
+                            },
+                            label = stringResource(Res.string.pairing_code),
+                            placeholder = stringResource(Res.string.pairing_code_placeholder),
+                            singleLine = true,
+                            enabled = !pairing,
+                            mono = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                capitalization = KeyboardCapitalization.Characters,
+                            ),
+                            trailingIcon = {
+                                RiffetIconButton(
+                                    enabled = !pairing,
+                                    onClick = {
+                                        readClipboardCode()
+                                            ?.filter { char -> char in PAIRING_CODE_ALPHABET }
+                                            ?.take(PAIRING_CODE_LENGTH)
+                                            ?.let { code = it }
+                                    },
+                                ) {
+                                    Icon(PairingIcons.ClipboardPaste, contentDescription = stringResource(Res.string.pairing_paste), modifier = Modifier.size(metrics.buttonIconSize))
+                                }
+                            },
+                        )
+                        if (failure != null && failure.field == PairingField.CODE) FieldError(failure)
+                    }
+                }
                 SettingsFootnote(stringResource(Res.string.pairing_connect_hint))
 
-                Spacer(Modifier.height(16.dp))
                 DiscoverySection(
                     discovering = discovering,
                     servers = discovered,
@@ -333,6 +350,72 @@ fun PairingScreen(
                     pairFromScan(raw)
                 },
             )
+        }
+    }
+}
+
+/**
+ * Grouped form scaffold for pairing: keeps the top bar solid at scroll rest so the grouped page
+ * runs seamlessly through the status bar without a frosted blur seam at the bar boundary.
+ */
+@Composable
+private fun PairingFormPage(
+    title: String,
+    pairing: Boolean,
+    canSubmit: Boolean,
+    canScan: Boolean,
+    onBack: () -> Unit,
+    onScan: () -> Unit,
+    onSubmit: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val typography = LocalRiffetTypography.current
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val scroll = rememberScrollState()
+    val scrolled by remember(scroll) { derivedStateOf { scroll.value > 0 } }
+    CompositionLocalProvider(
+        LocalRiffetTypography provides typography.copy(subhead = typography.bodySmall, caption = typography.bodySmall),
+    ) {
+        GroupedSurfaces {
+            val page = pageColor()
+            RiffetPageScaffold(
+                modifier = Modifier.fillMaxSize().pageBackground(page),
+                solidTopBar = !scrolled,
+                topBar = {
+                    StyleTopBar(
+                        title = { Text(title, style = LocalRiffetTypography.current.barTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigation = { PageBarAction(RiffetIcons.Close, stringResource(Res.string.settings_cancel), onBack) },
+                        background = Color.Transparent,
+                        actions = {
+                            if (pairing) PageBarProgress() else {
+                                if (canScan) PageBarAction(PairingIcons.ScanLine, stringResource(Res.string.pairing_scan_start), onScan)
+                                RiffetTextButton(onClick = onSubmit, enabled = canSubmit) { Text(stringResource(Res.string.pairing_pair)) }
+                            }
+                        },
+                    )
+                },
+            ) { contentInsets ->
+                val tabBottom = LocalTabContentBottomPadding.current
+                val padding = remember(contentInsets, metrics.pageInset, metrics.sectionGap, tabBottom) {
+                    contentInsets.plus(
+                        start = metrics.pageInset,
+                        end = metrics.pageInset,
+                        top = metrics.controlInset / 2,
+                        bottom = metrics.sectionGap + tabBottom,
+                    )
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier
+                            .widthIn(max = metrics.contentMaxWidth)
+                            .fillMaxWidth()
+                            .verticalScroll(scroll)
+                            .padding(padding),
+                        content = content,
+                    )
+                }
+            }
         }
     }
 }
@@ -362,11 +445,14 @@ private fun ScannerPage(
         done[0] = true
         if (raw != null) onDecoded(raw) else onBack()
     }
-    Column(Modifier.fillMaxSize().background(LocalRiffetSurfaces.current.page)) {
-        PageTopBar(title = stringResource(Res.string.pairing_scan_start), onBack = { finish(null) })
+    RiffetPageScaffold(
+        modifier = Modifier.fillMaxSize().pageBackground(LocalRiffetSurfaces.current.page),
+        solidTopBar = true,
+        topBar = { PageTopBar(title = stringResource(Res.string.pairing_scan_start), onBack = { finish(null) }) },
+    ) { insets ->
         // Black behind the preview, so the frame where the camera has not started yet is an empty
         // viewfinder rather than a flash of the page background.
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).padding(insets)) {
             scanner.Preview(
                 onDecoded = { raw -> finish(raw) },
                 onUnavailable = { finish(null) },
@@ -384,15 +470,17 @@ private fun DiscoverySection(
     enabled: Boolean,
     onPick: (DiscoveredServer) -> Unit,
 ) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
     val typography = LocalRiffetTypography.current
     when {
         discovering -> Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.rowPadding, vertical = metrics.controlInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            riffet.ui.design.Spinner(size = 14.dp)
-            Spacer(Modifier.width(8.dp))
+            riffet.ui.design.Spinner(size = metrics.smallIconSize * 7 / 8)
+            Spacer(Modifier.width(metrics.controlInset * 2 / 3))
             Text(text = stringResource(Res.string.pairing_discovering), style = typography.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
@@ -403,8 +491,9 @@ private fun DiscoverySection(
                     title = server.name,
                     subtitle = serverAddress,
                     enabled = enabled,
+                    leading = { Icon(RiffetIcons.Monitor, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize)) },
                     trailing = if (serverAddress == selected.trim()) {
-                        { Icon(RiffetIcons.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp)) }
+                        { Icon(RiffetIcons.Check, contentDescription = null, tint = surfaces.primaryAction, modifier = Modifier.size(metrics.smallIconSize)) }
                     } else null,
                     onClick = { onPick(server) },
                 )
@@ -458,15 +547,15 @@ private fun pairingErrorBody(error: PairingError): String = when (error) {
 @Composable
 private fun PairingBanner(error: PairingError) {
     riffet.ui.design.Notice(pairingErrorBody(error), riffet.ui.design.NoticeKind.ERROR, title = pairingErrorTitle(error))
-    Spacer(Modifier.height(12.dp))
 }
 
 /** A failure under the field it is about: the diagnosis in danger colour, what to do after it in grey. */
 @Composable
 private fun FieldError(error: PairingError) {
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = metrics.rowPadding, end = metrics.rowPadding, bottom = metrics.controlInset)) {
         Text(text = pairingErrorTitle(error), style = typography.bodySmall, color = colors.danger)
         Text(text = pairingErrorBody(error), style = typography.bodySmall, color = colors.fg3)
     }

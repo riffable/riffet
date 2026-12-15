@@ -32,6 +32,7 @@ import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.GroupField
 import riffet.ui.design.RiffetTextField
+import riffet.ui.design.SkeletonRows
 import riffet.ui.settings.EditPage
 import riffet.ui.settings.ExtensionsController
 import riffet.ui.settings.PageBanner
@@ -40,6 +41,7 @@ import riffet.ui.settings.SettingsField
 import riffet.ui.settings.SettingsFootnote
 import riffet.ui.settings.SettingsGroup
 import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.settings.bleed
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
@@ -84,7 +86,7 @@ internal fun ExtensionEditorPage(controller: ExtensionsController, documentId: S
         title = if (loaded == null || editable) stringResource(Res.string.ext_edit_title) else stringResource(Res.string.ext_view_title),
         onBack = onBack,
         dirty = loaded != null && editable && text != loaded.content,
-        busy = busy,
+        busy = busy && loaded != null,
         canSave = loaded != null && editable && text != loaded.content,
         onSave = {
             val target = loaded ?: return@EditPage
@@ -114,7 +116,7 @@ internal fun ExtensionEditorPage(controller: ExtensionsController, documentId: S
         error?.let { message ->
             SelectionContainer { Text(message, style = typography.caption, color = colors.danger, modifier = Modifier.padding(top = metrics.rowPadding / 2)) }
         }
-        if (loaded == null && !loadFailed) CenteredSpinner()
+        if (loaded == null && !loadFailed) SkeletonRows(count = 4, modifier = Modifier.bleed())
     }
 }
 

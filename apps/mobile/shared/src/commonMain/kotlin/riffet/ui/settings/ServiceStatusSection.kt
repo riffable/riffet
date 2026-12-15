@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -51,6 +52,7 @@ import riffet.ui.page.PageStack
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.pickers.RiffetDropdownMenu
 import riffet.ui.pickers.parseIsoMillis
 import riffet.ui.pickers.RiffetMenuItem
@@ -188,13 +190,13 @@ private fun ColumnScope.ServiceOverview(
     val series = data.series.takeLast(60)
     SettingsGroup(stringResource(Res.string.settings_service_requests_latency_chart)) {
         Column {
-            RequestsChart(series, Modifier.fillMaxWidth().height(140.dp).padding(metrics.pageInset))
+            RequestsChart(series, Modifier.fillMaxWidth().padding(metrics.pageInset))
             Legend(listOf(stringResource(Res.string.settings_service_requests) to colors.accent, "5xx" to colors.danger, stringResource(Res.string.settings_service_avg_latency) to colors.warning))
         }
     }
     SettingsGroup(stringResource(Res.string.settings_service_cpu_memory_chart)) {
         Column {
-            LoadChart(series, Modifier.fillMaxWidth().height(140.dp).padding(metrics.pageInset))
+            LoadChart(series, Modifier.fillMaxWidth().padding(metrics.pageInset))
             Legend(listOf("CPU" to colors.accent, stringResource(Res.string.settings_service_memory) to colors.success))
         }
     }
@@ -326,25 +328,85 @@ private fun ColumnScope.ProcessDetail(process: ServiceProcess, onEnd: () -> Unit
     }
 }
 
+/** Shared dual-axis chart frame with peak + 0 baseline labels and subtle horizontal grid rules. */
+@Composable
+private fun DualAxisChartFrame(
+    leftTop: String,
+    leftBottom: String,
+    rightTop: String,
+    rightBottom: String,
+    modifier: Modifier = Modifier,
+    plot: DrawScope.(plotTop: Float, plotBottom: Float) -> Unit,
+) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
+    val axisStyle = LocalRiffetTypography.current.caption.copy(fontFeatureSettings = "tnum")
+    val chartHeight = 128.dp
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset * 2 / 3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            Modifier.height(chartHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(leftTop, style = axisStyle, color = colors.fg3, maxLines = 1)
+            Text(leftBottom, style = axisStyle, color = colors.fg4, maxLines = 1)
+        }
+        Canvas(Modifier.weight(1f).height(chartHeight)) {
+            val rule = surfaces.hairline
+            val stroke = metrics.hairlineWidth.toPx()
+            val pad = 2.dp.toPx()
+            val plotTop = pad
+            val plotBottom = (size.height - pad).coerceAtLeast(plotTop)
+            val plotMid = (plotTop + plotBottom) / 2f
+            drawLine(rule.copy(alpha = rule.alpha * 0.6f), Offset(0f, plotTop), Offset(size.width, plotTop), strokeWidth = stroke)
+            drawLine(rule.copy(alpha = rule.alpha * 0.4f), Offset(0f, plotMid), Offset(size.width, plotMid), strokeWidth = stroke)
+            drawLine(rule, Offset(0f, plotBottom), Offset(size.width, plotBottom), strokeWidth = stroke)
+            plot(plotTop, plotBottom)
+        }
+        Column(
+            Modifier.height(chartHeight),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(rightTop, style = axisStyle, color = colors.fg3, maxLines = 1)
+            Text(rightBottom, style = axisStyle, color = colors.fg4, maxLines = 1)
+        }
+    }
+}
+
 /** Requests as bars (the 5xx share in red) under the mean latency as a line on its own scale. */
 @Composable
 private fun RequestsChart(samples: List<ServiceMonitorSample>, modifier: Modifier) {
     val colors = LocalRiffetColors.current
-    Canvas(modifier) {
-        if (samples.isEmpty()) return@Canvas
-        val top = samples.maxOf { it.requests }.coerceAtLeast(1)
+    val reqTop = (samples.maxOfOrNull { it.requests } ?: 0).coerceAtLeast(1)
+    val latencyTop = (samples.maxOfOrNull { it.avgMs } ?: 0.0).coerceAtLeast(1.0)
+    DualAxisChartFrame(
+        leftTop = reqTop.toString(),
+        leftBottom = "0",
+        rightTop = "${fixed(latencyTop)} ms",
+        rightBottom = "0 ms",
+        modifier = modifier,
+    ) { plotTop, plotBottom ->
+        if (samples.isEmpty()) return@DualAxisChartFrame
+        val span = (plotBottom - plotTop).coerceAtLeast(1f)
         val slot = size.width / samples.size
         samples.forEachIndexed { index, sample ->
-            val height = size.height * sample.requests / top
-            val errors = size.height * sample.errors / top
+            val height = span * sample.requests / reqTop
+            val errors = span * sample.errors / reqTop
             val x = index * slot + slot * 0.15f
-            drawRect(colors.accent.copy(alpha = 0.7f), Offset(x, size.height - height), Size(slot * 0.7f, height - errors))
-            if (errors > 0f) drawRect(colors.danger, Offset(x, size.height - errors), Size(slot * 0.7f, errors))
+            if (height > errors) {
+                drawRect(colors.accent.copy(alpha = 0.7f), Offset(x, plotBottom - height), Size(slot * 0.7f, height - errors))
+            }
+            if (errors > 0f) drawRect(colors.danger, Offset(x, plotBottom - errors), Size(slot * 0.7f, errors))
         }
-        val slowest = samples.maxOf { it.avgMs }.coerceAtLeast(1e-9)
         val line = Path()
         samples.forEachIndexed { index, sample ->
-            val point = Offset(index * slot + slot / 2, size.height - (sample.avgMs / slowest).toFloat() * size.height)
+            val point = Offset(index * slot + slot / 2, plotBottom - (sample.avgMs / latencyTop).toFloat().coerceIn(0f, 1f) * span)
             if (index == 0) line.moveTo(point.x, point.y) else line.lineTo(point.x, point.y)
         }
         drawPath(line, colors.warning, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
@@ -355,22 +417,34 @@ private fun RequestsChart(samples: List<ServiceMonitorSample>, modifier: Modifie
 @Composable
 private fun LoadChart(samples: List<ServiceMonitorSample>, modifier: Modifier) {
     val colors = LocalRiffetColors.current
-    Canvas(modifier) {
-        if (samples.size < 2) return@Canvas
+    val cpuTop = (samples.maxOfOrNull { it.cpuPercent } ?: 0.0).coerceAtLeast(1.0)
+    val rssPeakBytes = samples.maxOfOrNull { it.rssBytes } ?: 0L
+    val rssTopBytes = rssPeakBytes.coerceAtLeast(1L shl 20)
+    val rssUnit = when {
+        rssTopBytes >= 1L shl 30 -> "GB"
+        rssTopBytes >= 1L shl 20 -> "MB"
+        else -> "KB"
+    }
+    DualAxisChartFrame(
+        leftTop = percent(cpuTop),
+        leftBottom = "0%",
+        rightTop = bytes(rssTopBytes),
+        rightBottom = "0 $rssUnit",
+        modifier = modifier,
+    ) { plotTop, plotBottom ->
+        if (samples.size < 2) return@DualAxisChartFrame
+        val span = (plotBottom - plotTop).coerceAtLeast(1f)
         val step = size.width / (samples.size - 1)
-        fun path(value: (ServiceMonitorSample) -> Double): Path {
-            val top = samples.maxOf(value).coerceAtLeast(1e-9)
-            return Path().apply {
-                samples.forEachIndexed { index, sample ->
-                    val y = size.height - (value(sample) / top).toFloat() * size.height
-                    if (index == 0) moveTo(0f, y) else lineTo(index * step, y)
-                }
+        fun path(top: Double, value: (ServiceMonitorSample) -> Double): Path = Path().apply {
+            samples.forEachIndexed { index, sample ->
+                val y = plotBottom - (value(sample) / top).toFloat().coerceIn(0f, 1f) * span
+                if (index == 0) moveTo(0f, y) else lineTo(index * step, y)
             }
         }
-        val cpu = path { it.cpuPercent }
-        drawPath(Path().apply { addPath(cpu); lineTo(size.width, size.height); lineTo(0f, size.height); close() }, colors.accent.copy(alpha = 0.16f))
+        val cpu = path(cpuTop) { it.cpuPercent }
+        drawPath(Path().apply { addPath(cpu); lineTo(size.width, plotBottom); lineTo(0f, plotBottom); close() }, colors.accent.copy(alpha = 0.16f))
         drawPath(cpu, colors.accent, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
-        drawPath(path { it.rssBytes.toDouble() }, colors.success, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(path(rssTopBytes.toDouble()) { it.rssBytes.toDouble() }, colors.success, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 

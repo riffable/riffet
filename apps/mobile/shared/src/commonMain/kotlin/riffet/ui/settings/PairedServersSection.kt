@@ -1,21 +1,26 @@
 package riffet.ui.settings
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.groupDividerInset
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.icons.Icon
 import riffet.ui.design.RiffetIconButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import riffet.ui.design.RiffetTextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,7 +40,9 @@ import riffet.shared.RiffetConnection
 import riffet.shared.RiffetUnauthenticatedException
 import riffet.i18n.L10n
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.pairing.displayServerAddress
 import riffet.ui.pickers.RiffetDropdownMenu
+import riffet.ui.pickers.RiffetMenuLabel
 import riffet.ui.pickers.RiffetMenuSeparator
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
@@ -103,6 +110,7 @@ internal fun PairedServersSection(
             }
         }
     }
+    val surfaces = LocalRiffetSurfaces.current
     val ordered = servers.sortedWith(compareByDescending<PairedServer> { it.baseUrl == current }.thenByDescending { it.lastUsedAt })
     SettingsGroup(stringResource(Res.string.settings_paired_servers)) {
         if (loading) Box(Modifier.fillMaxWidth().heightIn(min = 72.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
@@ -110,25 +118,26 @@ internal fun PairedServersSection(
             key(server.origin) {
                 val isCurrent = server.baseUrl == current
                 val shownName = (if (isCurrent) selfName else null) ?: server.displayName
+                val hostLabel = displayServerAddress(server.baseUrl)
                 var menu by remember { mutableStateOf(false) }
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                    Modifier
+                        .groupDividerInset(metrics.rowPadding + metrics.iconSlot + metrics.controlInset)
+                        .fillMaxWidth()
+                        .heightIn(min = maxOf(metrics.controlHeight, metrics.rowSubtitleHeight))
                         .semantics { selected = isCurrent }
                         .clickable(enabled = busy == null, role = Role.RadioButton) { connect(server) }
-                        .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                        .padding(start = metrics.rowPadding, end = metrics.controlInset / 3, top = metrics.rowPadding / 2, bottom = metrics.rowPadding / 2),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
-                        when {
-                            busy == server.origin -> Spinner(size = 18.dp)
-                            else -> riffet.ui.design.SelectionMark(isCurrent, enabled = busy == null)
-                        }
+                    Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) {
+                        Icon(RiffetIcons.Monitor, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize))
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(metrics.controlInset))
                     Column(Modifier.weight(1f)) {
                         Text(shownName, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(2.dp))
-                        Text(server.baseUrl, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(metrics.hairlineWidth * 2))
+                        Text(hostLabel, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         error?.takeIf { it.first == server.origin }?.let {
                             if (it.second == needsRepair) {
                                 // The one remedy is pairing again, so the state is that action.
@@ -140,12 +149,23 @@ internal fun PairedServersSection(
                             }
                         }
                     }
+                    when {
+                        busy == server.origin -> {
+                            Spacer(Modifier.width(metrics.controlInset / 2))
+                            Spinner(size = metrics.smallIconSize)
+                        }
+                        isCurrent -> {
+                            Spacer(Modifier.width(metrics.controlInset / 2))
+                            Icon(RiffetIcons.Check, contentDescription = stringResource(Res.string.settings_paired_current), tint = surfaces.primaryAction, modifier = Modifier.size(metrics.smallIconSize))
+                        }
+                    }
                     Box {
                         RiffetIconButton(onClick = { menu = true }, enabled = busy == null) {
-                            Icon(RiffetIcons.Ellipsis, stringResource(Res.string.settings_paired_actions), tint = colors.fg2, modifier = Modifier.size(20.dp))
+                            Icon(RiffetIcons.Ellipsis, stringResource(Res.string.settings_paired_actions), tint = colors.fg2, modifier = Modifier.size(metrics.buttonIconSize))
                         }
                         RiffetDropdownMenu(menu, { menu = false }) {
-                            Text(server.baseUrl, style = typography.caption, color = colors.fg3, modifier = Modifier.widthIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 8.dp))
+                            RiffetMenuLabel(hostLabel)
+                            RiffetMenuSeparator()
                             RiffetMenuItem(stringResource(Res.string.session_rename), {
                                 menu = false
                                 renameName = server.name.orEmpty()
@@ -160,6 +180,7 @@ internal fun PairedServersSection(
                 }
             }
         }
+        if (ordered.isNotEmpty() && !LocalInterfaceStyle.current.components.lists.dividers) RiffetMenuSeparator()
         riffet.ui.design.GroupRow(
             title = stringResource(Res.string.settings_pair_new_server),
             leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
@@ -263,6 +284,7 @@ internal fun LinkedServersSection(api: RiffetApi) {
             if (peers == null) peers = emptyList()
         }
     }
+    val metrics = LocalInterfaceStyle.current.metrics
     val list = peers.orEmpty()
     if (list.isEmpty() && error == null) return
     SettingsGroup(stringResource(Res.string.settings_linked_servers)) {
@@ -293,10 +315,35 @@ internal fun LinkedServersSection(api: RiffetApi) {
             riffet.ui.design.GroupRow(
                 title = server.alias?.takeIf { it.isNotBlank() } ?: server.name,
                 subtitle = subtitle,
-                leading = { riffet.ui.timeline.StatusDot(dotColor, 8.dp) },
-                value = statusText,
+                leading = { Icon(RiffetIcons.Monitor, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize)) },
+                trailing = { ServerStatusPill(statusText, dotColor, danger = !server.compatible) },
             )
         }
+    }
+}
+
+/** Inline tonal status pill: dot + status label in one compact badge, replacing a lone floating dot. */
+@Composable
+private fun ServerStatusPill(text: String, dotColor: Color, danger: Boolean = false) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
+    val typography = LocalRiffetTypography.current
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (danger) colors.dangerSoft else surfaces.press)
+            .padding(horizontal = metrics.controlInset * 2 / 3, vertical = metrics.controlInset / 4),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+    ) {
+        riffet.ui.timeline.StatusDot(dotColor, 6.dp)
+        Text(
+            text = text,
+            style = typography.caption,
+            color = if (danger) colors.danger else colors.fg2,
+            maxLines = 1,
+        )
     }
 }
 
@@ -354,7 +401,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
                 subtitle = statusParts.joinToString(" · ").takeIf { it.isNotEmpty() },
                 leading = {
                     Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
-                        Icon(icon, null, tint = if (device.online) colors.fg else colors.fg3, modifier = Modifier.size(metrics.iconSize))
+                        Icon(icon, null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize))
                     }
                 },
                 trailing = {
@@ -400,6 +447,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
             Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
         } else {
             activeDevices.forEach { deviceRow(it) }
+            if (activeDevices.isNotEmpty() && !LocalInterfaceStyle.current.components.lists.dividers) RiffetMenuSeparator()
         }
         riffet.ui.design.GroupRow(
             title = stringResource(Res.string.settings_pair_device),

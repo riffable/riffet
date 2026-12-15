@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +92,6 @@ import riffet.ui.design.IconTile
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetTextButton
-import riffet.ui.design.TaskStatusIcon
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.taskStatusLabel
 import riffet.ui.icons.RiffetIcons
@@ -107,6 +110,7 @@ import riffet.ui.sessionlist.relativeTimeAgo
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.localizedAppearanceTitle
 import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.activityDock
@@ -267,7 +271,7 @@ internal fun SessionDetailsPane(
 
     Column(modifier = modifier.fillMaxHeight().background(
         materialContentBackground(LocalRiffetSurfaces.current.groupedPage),
-    )) {
+    ).navigationBarsPadding()) {
         if (shownAll != null) {
             Spacer(Modifier.height(LocalPaneTopInset.current))
             PaneHeader(
@@ -276,7 +280,10 @@ internal fun SessionDetailsPane(
                 onBack = { showAll = null },
             )
             if (shownAll == WorkKind.CALLS) {
-                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = GroupInset)) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(start = GroupInset, end = GroupInset, bottom = metrics.sectionGap),
+                ) {
                     items(calls, key = { it.id }) { call ->
                         CalledSessionRow(call, agentServer, callMembers, callUnavailable == null, onOpenCall)
                     }
@@ -351,23 +358,29 @@ internal fun SessionDetailsPane(
                 val outputItems = outputs?.items.orEmpty()
                 if (!quickChat && !inAssistant && outputItems.isNotEmpty()) {
                     val totalOutputs = outputs?.total?.toInt() ?: outputItems.size
+                    val colors = LocalRiffetColors.current
+                    val diffStyle = LocalRiffetTypography.current.caption.copy(fontFeatureSettings = "tnum")
                     PaneSection(stringResource(Res.string.session_outputs), figure = totalOutputs.toString()) {
                         outputItems.take(5).forEach { file ->
                             val fileName = file.path.substringAfterLast('/')
                             val parent = file.path.substringBeforeLast('/', "").ifEmpty { null }
-                            val delta = buildString {
-                                if (file.added > 0) append("+${file.added}")
-                                if (file.removed > 0) {
-                                    if (isNotEmpty()) append(" ")
-                                    append("-${file.removed}")
-                                }
-                            }.ifEmpty { file.status.orEmpty() }
+                            val hasDiff = file.added > 0 || file.removed > 0
                             PaneRow(
                                 title = fileName,
                                 subtitle = parent,
                                 subtitleMono = true,
                                 leading = { PaneIcon(RiffetIcons.FileText) },
-                                value = delta.takeIf { it.isNotEmpty() },
+                                value = if (hasDiff) null else file.status?.takeIf { it.isNotEmpty() },
+                                trailing = if (hasDiff) ({
+                                    val stats = buildAnnotatedString {
+                                        if (file.added > 0) withStyle(SpanStyle(color = colors.success)) { append("+${file.added}") }
+                                        if (file.removed > 0) {
+                                            if (length > 0) append(" ")
+                                            withStyle(SpanStyle(color = colors.danger)) { append("−${file.removed}") }
+                                        }
+                                    }
+                                    Text(stats, style = diffStyle, maxLines = 1, softWrap = false)
+                                }) else null,
                                 onClick = {
                                     if (onOpenFile != null) onOpenFile(file.path, null)
                                     else onOpenGit?.invoke()
@@ -377,7 +390,8 @@ internal fun SessionDetailsPane(
                         if (totalOutputs > 5 && onOpenGit != null) {
                             PaneRow(
                                 title = stringResource(Res.string.session_outputs_more, totalOutputs),
-                                tone = LocalRiffetColors.current.accent,
+                                tone = colors.accent,
+                                chevron = true,
                                 onClick = onOpenGit,
                             )
                         }
@@ -430,10 +444,9 @@ internal fun SessionDetailsPane(
                         task?.let { item ->
                             PaneRow(
                                 title = stringResource(Res.string.timeline_task_number, item.number.toInt()),
-                                leading = {
-                                    TaskStatusIcon(item.status, running = false, size = metrics.iconSize, background = LocalRiffetSurfaces.current.card)
-                                },
+                                leading = { PaneIcon(RiffetIcons.ListTodo) },
                                 value = stringResource(taskStatusLabel(item.status)),
+                                chevron = true,
                                 enabled = api != null && !taskStatusBusy,
                                 onClick = { taskStatusOpen = true },
                             )
@@ -487,8 +500,9 @@ internal fun SessionDetailsPane(
         val editable = writeBlocked == null && !writeBusy
         val now = platformNowMillis()
         val meta = listOfNotNull(
-            member?.member?.name ?: project?.name?.takeIf { !inAssistant },
-            relativeTimeAgo(current.createdAt, now)?.let { stringResource(Res.string.details_created, it) },
+            member?.member?.name ?: agentLabel,
+            project?.name?.takeIf { !inAssistant },
+            relativeTimeAgo(activityAt(current), now),
         ).joinToString(" · ")
         PaneMoreSheet(
             title = current.shownTitle,
@@ -501,13 +515,13 @@ internal fun SessionDetailsPane(
             }
             if (!inAssistant) {
                 val pinned = current.pinnedAt != null
-                SheetActionRow(stringResource(if (pinned) Res.string.details_unpin else Res.string.details_pin),
+                SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, enabled = editable, onClick = { act(onRename) })
+                SheetActionRow(stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
                     if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin, enabled = editable,
                     onClick = { act { controller?.update(SessionUpdate(pinned = !pinned)) } })
-                SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, enabled = editable, onClick = { act(onRename) })
             }
             val archived = current.archivedAt != null
-            SheetActionRow(stringResource(if (archived) Res.string.details_unarchive else Res.string.details_archive),
+            SheetActionRow(stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
                 if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
                 // Restoring is how an archived session becomes writable again.
                 enabled = editable || archived,

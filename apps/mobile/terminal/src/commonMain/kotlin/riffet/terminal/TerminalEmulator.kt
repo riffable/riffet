@@ -218,6 +218,8 @@ class TerminalEmulator(
         private const val DECSET_BIT_LEFTRIGHT_MARGIN_MODE = 1 shl 11
         /** Not really DECSET bit... - http://www.vt100.net/docs/vt510-rm/DECSACE */
         private const val DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE = 1 shl 12
+        /** DECSET 1003 - report all mouse motion events, including while unpressed. */
+        private const val DECSET_BIT_MOUSE_TRACKING_ANY_EVENT = 1 shl 13
 
         /** The number of terminal transcript rows that can be scrolled back to. */
         const val TERMINAL_TRANSCRIPT_ROWS_MIN = 100
@@ -255,6 +257,7 @@ class TerminalEmulator(
                 69 -> DECSET_BIT_LEFTRIGHT_MARGIN_MODE
                 1000 -> DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE
                 1002 -> DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT
+                1003 -> DECSET_BIT_MOUSE_TRACKING_ANY_EVENT
                 1004 -> DECSET_BIT_SEND_FOCUS_EVENTS
                 1006 -> DECSET_BIT_MOUSE_PROTOCOL_SGR
                 2004 -> DECSET_BIT_BRACKETED_PASTE_MODE
@@ -477,8 +480,13 @@ class TerminalEmulator(
             // The mouse modes are mutually exclusive.
             if (internalBit == DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) {
                 setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT, false)
+                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT, false)
             } else if (internalBit == DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT) {
                 setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE, false)
+                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT, false)
+            } else if (internalBit == DECSET_BIT_MOUSE_TRACKING_ANY_EVENT) {
+                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE, false)
+                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT, false)
             }
         }
         if (set) {
@@ -540,7 +548,7 @@ class TerminalEmulator(
         if (row < 1) row = 1
         if (row > mRows) row = mRows
 
-        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
+        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT) && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT)) {
             // Do not send tracking.
         } else if (isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR)) {
             mSession.write("\u001b[<$mouseButton;$column;$row" + (if (pressed) 'M' else 'm'))
@@ -656,7 +664,9 @@ class TerminalEmulator(
 
     /** If mouse events are being sent as escape codes to the terminal. */
     fun isMouseTrackingActive(): Boolean {
-        return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)
+        return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) ||
+            isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT) ||
+            isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT)
     }
 
     private fun setDefaultTabStops() {
