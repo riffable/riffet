@@ -10,3 +10,4 @@ export * from './toolPresentation.js';
 export * from './lineDiff.js';
 export * from './findText.js';
 export * from './visualizationReferences.js';
+export * from './prose/index.js';

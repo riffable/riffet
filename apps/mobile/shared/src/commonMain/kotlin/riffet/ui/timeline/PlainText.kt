@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import riffet.prose.ProseEngine
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeature
 import riffet.ui.theme.LocalRiffetMotion
@@ -318,6 +319,16 @@ internal fun PlainText(
     row: MarkdownRow? = null,
 ) {
     val normalised = remember(text) { normaliseNewlines(text) }
+    if (ProseEngine.isAvailable) {
+        val flags = proseFlagsFor(streaming)
+        val doc = remember(normalised, flags) { ProseEngine.parseCached(normalised, flags) }
+        if (doc != null) {
+            SelectableText(modifier = modifier) {
+                ProseRichDocument(doc = doc, color = color, style = style, codeStyle = codeStyle)
+            }
+            return
+        }
+    }
     val stream = row.takeIf { streaming }
     val cached = remember(normalised, stream) { MarkdownCache.get(normalised, stream) }
     var parsed by remember(row) { mutableStateOf(cached) }
@@ -337,7 +348,7 @@ internal fun PlainText(
         // text does not move when the parse catches up.
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TimelineTheme.prose.paragraph)) {
             if (shown != null) {
-                PreparedMarkdownBody(prepared = shown, color = color, style = style, codeStyle = codeStyle)
+                PreparedMarkdownBody(prepared = shown, color = color, style = style, codeStyle = codeStyle, streaming = streaming)
             }
             if (rest.isNotBlank()) {
                 PlainBlocks(text = rest, style = style, color = color, codeStyle = codeStyle, streaming = streaming, reserveImages = true)

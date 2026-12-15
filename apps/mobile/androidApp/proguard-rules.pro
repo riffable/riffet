@@ -29,3 +29,10 @@
 -dontwarn io.ktor.**
 -dontwarn org.slf4j.**
 -dontwarn java.lang.management.**
+
+# riffet-prose JNI bridge: Rust exports `Java_riffet_prose_RiffetProseJni_native*` symbols,
+# so the class name, singleton INSTANCE, and all native method signatures must survive R8.
+-keep class riffet.prose.RiffetProseJni {
+    public static final riffet.prose.RiffetProseJni INSTANCE;
+    native <methods>;
+}

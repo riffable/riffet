@@ -80,3 +80,11 @@ crates/riffet-process/dist/
 crates/riffet-index/target/
 crates/riffet-index/dist/
 /bin/index/
+
+# Native prose IR, highlighter, and offline math layout engine build artifacts
+crates/riffet-prose/target/
+crates/riffet-prose/dist/
+/bin/prose/
+apps/web/src/lib/generated/riffet_prose.wasm
+apps/mobile/shared/src/androidMain/jniLibs/
+

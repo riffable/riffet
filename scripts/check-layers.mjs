@@ -80,7 +80,7 @@ if (added.size && !update) {
 const LAYERS = [
   ['base', ['assistant-capability.ts', 'errors.ts', 'exec.ts', 'version.ts', 'environment.ts', 'wsl.ts', 'compat.ts', 'server-log.ts', 'server-id.ts', 'mdns-name.ts',
     'connection-addresses.ts', 'discovery.ts', 'service-files.ts', 'loop-health.ts', 'crash-diagnostics.ts', 'compat-signals.ts', 'surface-drift.ts', 'safe-boundary.ts', 'pairing.ts', 'auth.ts',
-    'process', 'clientLogs.ts', 'sqlite-storage.ts', 'wal-checkpoint.ts', 'session-identity.ts', 'session-audience.ts', 'session-title.ts', 'memory', 'metrics', 'prompts', 'links', 'access']],
+    'process', 'prose', 'clientLogs.ts', 'sqlite-storage.ts', 'wal-checkpoint.ts', 'session-identity.ts', 'session-audience.ts', 'session-title.ts', 'memory', 'metrics', 'prompts', 'links', 'access']],
   ['kernel-fact', ['store.ts', 'store', 'settings', 'journal']],
   ['kernel-engine', ['timeline', 'terminal', 'agent-host', 'backends']],
   ['kernel-wire', ['sync', 'native', 'auxiliary']],

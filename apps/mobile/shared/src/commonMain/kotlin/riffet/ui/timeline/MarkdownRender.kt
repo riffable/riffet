@@ -57,6 +57,8 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.parser.MarkdownParser
 import org.jetbrains.compose.resources.stringResource
+import riffet.prose.ProseEngine
+import riffet.prose.ProseFlags
 import riffet.theme.RiffetColors
 import riffet.theme.RiffetRadius
 import riffet.ui.preview.htmlPreviewSupported
@@ -94,6 +96,10 @@ import riffet_mobile.shared.generated.resources.*
  * one. Only on a miss does the row parse on `Dispatchers.Default` and stay plain until it lands —
  * the swap is a change of height, which is why the presenter's warmup exists.
  */
+/** Maps a transcript row's [streaming] state onto the `riffet-prose` parser flags. */
+internal fun proseFlagsFor(streaming: Boolean): Int =
+    if (streaming) ProseFlags.DEFAULT or ProseFlags.STREAMING else ProseFlags.DEFAULT
+
 @Composable
 internal fun MarkdownBody(
     text: String,
@@ -101,15 +107,27 @@ internal fun MarkdownBody(
     style: TextStyle,
     codeStyle: TextStyle,
     modifier: Modifier = Modifier,
+    streaming: Boolean = false,
 ) {
+    if (ProseEngine.isAvailable) {
+        val rendered = ProseMarkdownBody(
+            text = text,
+            color = color,
+            style = style,
+            codeStyle = codeStyle,
+            modifier = modifier,
+            flags = proseFlagsFor(streaming),
+        )
+        if (rendered) return
+    }
     var prepared by remember(text) { mutableStateOf(cachedPreparedMarkdown(text)) }
     LaunchedEffect(text) {
         if (prepared != null) return@LaunchedEffect
         val next = withContext(Dispatchers.Default) { MarkdownCache.prepare(text, active = { isActive }).prepared } // compose-pitfalls: allow — a miss of the presenter's warmup
         prepared = next
     }
-    if (prepared != null) PreparedMarkdownBody(prepared!!, color, style, codeStyle, modifier)
-    else PlainBlocks(text = text, style = style, color = color, codeStyle = codeStyle, modifier = modifier, reserveImages = true)
+    if (prepared != null) PreparedMarkdownBody(prepared!!, color, style, codeStyle, modifier, streaming = streaming)
+    else PlainBlocks(text = text, style = style, color = color, codeStyle = codeStyle, modifier = modifier, streaming = streaming, reserveImages = true)
 }
 
 /** A document ready to draw: fences closed, standalone images split out, every text part parsed. */
@@ -172,7 +190,19 @@ internal fun PreparedMarkdownBody(
     style: TextStyle,
     codeStyle: TextStyle,
     modifier: Modifier = Modifier,
+    streaming: Boolean = false,
 ) {
+    if (ProseEngine.isAvailable) {
+        val rendered = ProseMarkdownBody(
+            text = prepared.source,
+            color = color,
+            style = style,
+            codeStyle = codeStyle,
+            modifier = modifier,
+            flags = proseFlagsFor(streaming),
+        )
+        if (rendered) return
+    }
     val segments = prepared.segments
     val files = LocalFileAccess.current
     val system = LocalUriHandler.current
@@ -188,10 +218,13 @@ internal fun PreparedMarkdownBody(
                 }
                 when (val target = markdownLinkTarget(destination)) {
                     is MarkdownLinkTarget.File -> {
-                        if (files == null) runCatching { system.openUri(destination) }
-                        else files.filePath(files.resolve(target.link.path))?.let { files.open(it, target.link.line) }
+                        if (files == null) {
+                            if (isSafeExternalUrl(destination)) runCatching { system.openUri(destination) }
+                        } else {
+                            files.filePath(files.resolve(target.link.path))?.let { files.open(it, target.link.line) }
+                        }
                     }
-                    MarkdownLinkTarget.Web -> runCatching { system.openUri(destination) }
+                    MarkdownLinkTarget.Web -> if (isSafeExternalUrl(destination)) runCatching { system.openUri(destination) }
                     MarkdownLinkTarget.Text -> Unit
                 }
             }

@@ -9,8 +9,8 @@ import { isApiRequest, localRequest } from './auth.js';
 import type { Store } from './store.js';
 
 const gzipAsync = promisify(gzip), brotliAsync = promisify(brotliCompress);
-const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const mime: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 // Lets Chrome attach the page's JS call stack to the crash report it sends when the user exits an unresponsive tab.
 const CRASH_REPORTING = { 'Document-Policy': 'include-js-call-stacks-in-crash-reports', 'Reporting-Endpoints': 'crash-reporting="/api/client-reports", default="/api/client-reports"' };
 type Encoding = 'br' | 'gzip' | 'identity';
@@ -118,7 +118,7 @@ export function registerWebAssets(app: FastifyInstance, root?: string, documentP
     }
     const encoding = encodingFor(request.headers['accept-encoding']);
     if (!encoding) return reply.code(406).send();
-    const compressible = /\.(html|js|css|svg|json)$/.test(path);
+    const compressible = /\.(html|js|css|svg|json|wasm)$/.test(path);
     // Small assets need no compression, unless identity was explicitly rejected.
     const identityAllowed = encodingFor(request.headers['accept-encoding'], ['identity']) === 'identity';
     const selected = (asset.body.length < 1024 || !compressible) && identityAllowed ? 'identity' : encoding;

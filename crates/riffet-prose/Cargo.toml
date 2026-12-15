@@ -1,0 +1,26 @@
+[package]
+name = "riffet-prose"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Cross-platform incremental Markdown and rich-content IR, highlighter, and offline math layout engine for Riffet"
+
+[lib]
+name = "riffet_prose"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = []
+jni-bridge = []
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+strip = "symbols"

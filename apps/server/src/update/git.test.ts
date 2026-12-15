@@ -154,6 +154,7 @@ describe('Git release protocol', () => {
     await writeFile(join(clone, 'scripts/build-mux.mjs'), '');
     await writeFile(join(clone, 'scripts/build-process.mjs'), '');
     await writeFile(join(clone, 'scripts/build-index.mjs'), '');
+    await writeFile(join(clone, 'scripts/build-prose.mjs'), '');
     await writeFile(join(clone, '.gitignore'), '.riffet/\nnode_modules/\n');
     git(clone, 'add', '.');
     git(clone, 'commit', '-m', 'build coordinator');

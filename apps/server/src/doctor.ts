@@ -1,4 +1,5 @@
 import { listRiffetTaskHosts, probe, probeTaskHostVersion, processBinaryInfo, snapshot, type ProcessBinaryInfo, type ProcessSnapshot } from './process/index.js';
+import { proseBinaryInfo, type ProseBinaryInfo } from './prose/index.js';
 import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -526,6 +527,58 @@ export function runtimeProcessCheck(input: {
   };
 }
 
+/** Native prose engine addon check for the Runtime section (`riffet-prose`), including staleness and build hash. */
+export function runtimeProseCheck(input?: {
+  info?: ProseBinaryInfo;
+}): DoctorCheck {
+  const info = input?.info ?? proseBinaryInfo();
+  const buildHash = info.buildHash?.trim().toLowerCase() || undefined;
+  const metaHash = info.metaSourceHash?.trim().toLowerCase() || undefined;
+  const parts = [
+    info.nativeAvailable
+      ? 'native addon available'
+      : info.addonInstalled
+        ? 'native addon failed to load'
+        : 'native addon missing',
+  ];
+  if (buildHash) parts.push(`build ${buildHash.slice(0, 12)}`);
+  if (info.origin) parts.push(info.origin);
+
+  if (!info.nativeAvailable) {
+    return {
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'warn',
+      detail: parts.join(', '),
+      fix: 'Reinstall Riffet or run `node scripts/build-prose.mjs` in a source checkout.',
+    };
+  }
+  if (info.stale) {
+    return {
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'warn',
+      detail: `${parts.join(', ')} (stale: crates/riffet-prose/ changed since this binary was built)`,
+      fix: 'Run `node scripts/build-prose.mjs` to rebuild riffet-prose from the updated source.',
+    };
+  }
+  if (buildHash && metaHash && buildHash !== metaHash) {
+    return {
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'warn',
+      detail: `${parts.join(', ')} (build hash mismatch: addon ${buildHash.slice(0, 12)} vs meta ${metaHash.slice(0, 12)})`,
+      fix: 'Reinstall Riffet or run `node scripts/build-prose.mjs --force` to rebuild riffet-prose cleanly.',
+    };
+  }
+  return {
+    id: 'riffet-prose',
+    label: 'riffet-prose',
+    status: 'ok',
+    detail: parts.join(', '),
+  };
+}
+
 function wslChecks(): DoctorCheck[] {
   if (!inWsl()) return [];
   const distro = process.env.WSL_DISTRO_NAME || 'Linux';
@@ -559,6 +612,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
     info: processInfo,
     ...(taskHostVersion?.buildHash ? { taskHostBuildHash: taskHostVersion.buildHash } : {}),
   });
+  const proseCheck = runtimeProseCheck();
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
   });
@@ -573,7 +627,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, indexCheck, ...terminalChecks, ...daemonChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, proseCheck, indexCheck, ...terminalChecks, ...daemonChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

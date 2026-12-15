@@ -1,4 +1,4 @@
-import { createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react';
+import { createContext, Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options as ReactMarkdownOptions } from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
@@ -31,11 +31,22 @@ import { mayContainMath, useMath, type MathModules } from './mathRenderer';
 import { useRemembered } from './rememberedState';
 import { VisualizationPreview } from './VisualizationPreview';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref } from '../../../../../packages/timeline/src/index';
-import { BUILTIN_DIAGRAM_LANGUAGES } from '@contracts';
+import { BUILTIN_DIAGRAM_LANGUAGES, PROSE_BUDGET } from '@contracts';
 import { diagramFrameUrl } from '@/lib/api';
 import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { MessageCommandsContext } from './messageCommands';
 import { registerBounded } from '@/lib/cache-registry';
+import {
+  PROSE_FLAGS,
+  createProseStreamWasm,
+  isProseWasmReady,
+  onProseWasmReady,
+  parseProseWasm,
+  type HeadingEntry,
+  type ProseDocument,
+  type ProseStreamHandle,
+} from '@/lib/prose';
+import { ProseRenderer } from './ProseRenderer';
 
 const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
 const DiagramFrame = createContext<(language: string) => string | undefined>(() => undefined);
@@ -673,15 +684,33 @@ function prepare(text: string, visualizationLabel: string): string {
   return protectBareUrls(alignListFences(normalizeSlashMath(escapeCurrencyDollars(relaxUnderscoreEmphasis(rewriteVisualizationReferences(text, visualizationLabel))))));
 }
 
+export interface MarkdownProps {
+  text: string;
+  className?: string;
+  resourceComponents?: ResourceComponents;
+  streaming?: boolean;
+  chapters?: boolean;
+  onHeadings?: (headings: readonly MarkdownHeading[]) => void;
+}
+
+const proseDocCache = boundedCache<string, ProseDocument>({
+  limit: PROSE_BUDGET.blockCacheEntries,
+  maxWeight: PROSE_BUDGET.blockCacheBytes,
+  weigh: (key) => key.length,
+});
+registerBounded('prose-docs', proseDocCache, PROSE_BUDGET.blockCacheEntries, PROSE_BUDGET.blockCacheBytes);
+
 /**
  * Rendered block by block (see `markdownBlocks`), so a streaming answer re-parses only its last
- * block. The `\n` between blocks is the text node the whole-document parse puts between top-level
- * nodes, which keeps the DOM the same as parsing the text in one piece.
+ * block. When `riffet-prose` WebAssembly is ready, parsing, highlighting, word-level diffs, table
+ * sizing and offline vector math run in Rust via `ProseRenderer` (with O(tail) incremental streaming);
+ * before WASM finishes loading (or in pure SSR/unit-test runs without WASM), the existing
+ * `react-markdown` pipeline renders seamlessly as fallback.
  *
  * `streaming` says the text is still arriving, which makes its last block live: re-parsed on a
  * clock once it is long, kept out of the parse cache, and its unclosed fence left plain.
  */
-export const Markdown = memo(function Markdown({ text, className, resourceComponents, streaming = false, chapters = false }: { text: string; className?: string; resourceComponents?: ResourceComponents; streaming?: boolean; chapters?: boolean }) {
+export const Markdown = memo(function Markdown({ text, className, resourceComponents, streaming = false, chapters = false, onHeadings }: MarkdownProps) {
   const resources = useTranscriptResources();
   const sessionId = useContext(MessageCommandsContext)?.sessionId;
   const projectId = useFileAccess()?.projectId;
@@ -695,6 +724,11 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
   const printing = useContext(PrintRenderingContext);
   const { t } = useLingui();
   const body = useRef<HTMLDivElement>(null);
+  const onHeadingsRef = useRef(onHeadings);
+  onHeadingsRef.current = onHeadings;
+  const chaptersRef = useRef(chapters);
+  chaptersRef.current = chapters;
+  const proseActiveRef = useRef(false);
   const publishHeadings = useMemo<PublishHeadings>(() => {
     const indexed = new Map<number, readonly BlockHeading[]>();
     let queued = false;
@@ -707,25 +741,31 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
       queueMicrotask(() => {
         queued = false;
         const element = body.current;
-        if (!element) return;
+        if (!element || proseActiveRef.current) return;
         const next = [...indexed].sort(([a], [b]) => a - b).flatMap(([start, values]) => values.map((heading) => ({ key: String(start + heading.offset), depth: heading.depth, text: heading.text })));
         const previous = markdownHeadings(element);
         if (next.length === previous.length && next.every((heading, position) => heading.key === previous[position]!.key && heading.depth === previous[position]!.depth && heading.text === previous[position]!.text)) return;
-        headingIndexes.set(element, next);
-        element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+        onHeadingsRef.current?.(next);
+        if (chaptersRef.current) {
+          headingIndexes.set(element, next);
+          element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+        }
       });
     };
   }, []);
-  const displayed = useRef({ text, streaming });
+  const liveProseReady = useSyncExternalStore(onProseWasmReady, isProseWasmReady, () => false);
+  const displayed = useRef({ text, streaming, proseReady: liveProseReady });
   const held = useRef(false);
   const dragging = useRef(false);
   const [selecting, setSelecting] = useState(false);
-  // Preserve the rendered subtree while it owns a selection. SSE and the server keep running;
-  // clearing the selection publishes the latest text in one render, including the final delta.
-  if (!held.current) displayed.current = { text, streaming };
+  // Preserve the rendered subtree (and active render engine) while it owns a selection. SSE,
+  // server updates and WASM preload keep running; clearing the selection publishes the latest
+  // text and engine switch in one render, including the final delta.
+  if (!held.current) displayed.current = { text, streaming, proseReady: liveProseReady };
+  const shown = displayed.current;
   useLayoutEffect(() => {
     const element = body.current;
-    if (!element || !streaming && !selecting) return;
+    if (!element || (!streaming && !selecting && shown.proseReady)) return;
     const read = () => {
       const selection = document.getSelection();
       const inside = Boolean(selection && !selection.isCollapsed && selection.rangeCount && element.contains(selection.getRangeAt(0).commonAncestorContainer));
@@ -747,13 +787,73 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
       document.removeEventListener('selectionchange', read);
       window.removeEventListener('blur', up);
     };
-  }, [streaming, selecting]);
-  const shown = displayed.current;
-  // Until KaTeX arrives, remark-math's nodes render as `PendingMath`.
+  }, [streaming, selecting, shown.proseReady]);
+  // Until KaTeX arrives, remark-math's nodes render as `PendingMath` (and ProseRenderer draws offline SVG).
   const math = useMath(mayContainMath(shown.text));
+  const streamRef = useRef<ProseStreamHandle | null>(null);
+  useEffect(() => {
+    if (!shown.proseReady || !shown.streaming) return;
+    const handle = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
+    streamRef.current = handle;
+    return () => {
+      if (streamRef.current === handle) streamRef.current = null;
+      handle?.dispose();
+    };
+  }, [shown.proseReady, shown.streaming]);
+  const proseDoc = useMemo<ProseDocument | null>(() => {
+    if (!shown.proseReady) return null;
+    if (shown.streaming) {
+      return streamRef.current?.update(shown.text, true) ?? parseProseWasm(shown.text, PROSE_FLAGS.DEFAULT | PROSE_FLAGS.STREAMING);
+    }
+    const cached = proseDocCache.get(shown.text);
+    if (cached) return cached;
+    const settled = streamRef.current?.update(shown.text, false) ?? parseProseWasm(shown.text, PROSE_FLAGS.DEFAULT);
+    if (settled) proseDocCache.set(shown.text, settled);
+    return settled;
+  }, [shown.proseReady, shown.text, shown.streaming]);
+  const hasProseDoc = Boolean(proseDoc);
+  proseActiveRef.current = hasProseDoc;
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (!element) return;
+    if (!chapters && headingIndexes.delete(element)) {
+      element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+    }
+    return () => {
+      if (headingIndexes.delete(element)) {
+        element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+      }
+    };
+  }, [chapters, hasProseDoc]);
+  const handleProseHeadings = useCallback((entries: readonly HeadingEntry[]) => {
+    const next: MarkdownHeading[] = entries.map((entry) => ({
+      key: String(entry.ordinal),
+      depth: entry.level,
+      text: entry.title,
+    }));
+    onHeadingsRef.current?.(next);
+    const element = body.current;
+    if (!element) return;
+    if (!chapters || next.length === 0) {
+      if (headingIndexes.delete(element)) {
+        element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+      }
+      return;
+    }
+    const previous = markdownHeadings(element);
+    if (
+      next.length === previous.length &&
+      next.every((heading, position) => heading.key === previous[position]!.key && heading.depth === previous[position]!.depth && heading.text === previous[position]!.text)
+    ) {
+      return;
+    }
+    headingIndexes.set(element, next);
+    element.dispatchEvent(new Event('markdown-headings', { bubbles: true }));
+  }, [chapters]);
   const visualizationLabel = t`交互预览`;
-  const preparedText = useMemo(() => prepare(shown.text, visualizationLabel), [shown.text, visualizationLabel]);
+  const preparedText = useMemo(() => (proseDoc ? '' : prepare(shown.text, visualizationLabel)), [proseDoc, shown.text, visualizationLabel]);
   const blocks = useMemo(() => {
+    if (proseDoc) return [];
     let end = 0;
     return markdownBlocks(preparedText).map((text) => {
       // Separating blank lines are omitted by the splitter. Keep each block's document offset
@@ -762,12 +862,29 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
       end = start + text.length;
       return { text, start };
     });
-  }, [preparedText]);
+  }, [proseDoc, preparedText]);
   return (
     <div ref={body} data-print-pending={printing && mayContainMath(shown.text) && !math ? '' : undefined} className={cn('md', className)}>
-      <HeadingIndex.Provider value={chapters ? publishHeadings : undefined}>
-      <DiagramFrame.Provider value={diagramFrame}>{blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}</DiagramFrame.Provider>
-      </HeadingIndex.Provider>
+      {proseDoc ? (
+        <ProseRenderer
+          bare
+          doc={proseDoc}
+          streaming={shown.streaming}
+          chapters={chapters}
+          frozen={selecting}
+          sessionId={sessionId}
+          serverId={serverId}
+          diagrams={diagrams}
+          diagramFrame={diagramFrame}
+          mathModules={math}
+          resourceComponents={resourceComponents}
+          onHeadings={handleProseHeadings}
+        />
+      ) : (
+        <HeadingIndex.Provider value={chapters || onHeadings ? publishHeadings : undefined}>
+          <DiagramFrame.Provider value={diagramFrame}>{blocks.map((block, index) => <Fragment key={index}>{index > 0 && '\n'}<MarkdownBlock text={block.text} index={index} start={block.start} live={shown.streaming && index === blocks.length - 1} frozen={selecting} math={math} resourceComponents={resourceComponents} /></Fragment>)}</DiagramFrame.Provider>
+        </HeadingIndex.Provider>
+      )}
     </div>
   );
 });

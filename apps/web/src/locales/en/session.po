@@ -150,6 +150,8 @@ msgid "{skipped} 行未改动"
 msgstr "{skipped} unchanged lines"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "{title} · 预览不可用"
 msgstr "{title} · Preview unavailable"
 
@@ -458,6 +460,8 @@ msgid "互联机器"
 msgstr "Linked servers"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/VisualizationPreview.tsx
 msgid "交互预览"
 msgstr "Interactive preview"
@@ -892,6 +896,7 @@ msgid "取消收藏"
 msgstr "Remove from favorites"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "取消自动换行"
 msgstr "Disable word wrap"
 
@@ -1048,6 +1053,7 @@ msgstr "Team members"
 
 #: src/app/session/image-upload.ts
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 msgctxt "session-image-name"
 msgid "图片"
 msgstr "Image"
@@ -1057,6 +1063,7 @@ msgid "图片 · {label}"
 msgstr "Image · {label}"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "图片不可用"
 msgstr "Image unavailable"
@@ -1108,13 +1115,16 @@ msgstr "Show in Finder"
 msgid "在会话中查找"
 msgstr "Find in session"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/TimelineBlocks.tsx
 #: src/app/session/TimelineTools.tsx
 msgid "在右侧预览 {path}"
 msgstr "Preview {path} in the right panel"
 
+#. placeholder {0}: line ? `:${line}` : ''
 #. placeholder {0}: target.line ? `:${target.line}` : ''
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 msgid "在右侧预览 {path}{0}"
 msgstr "Preview {path}{0} in the right panel"
 
@@ -1139,6 +1149,7 @@ msgid "备注"
 msgstr "Note"
 
 #: src/app/session/MarkLayer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/Timeline.tsx
 msgid "复制"
 msgstr "Copy"
@@ -1152,6 +1163,7 @@ msgid "复制 JSON"
 msgstr "Copy JSON"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "复制代码"
 msgstr "Copy code"
 
@@ -1276,6 +1288,7 @@ msgstr "This will stop all background tasks: this session can't stop just one."
 msgid "尝试"
 msgstr "Attempts"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SideDiscussion.tsx
 msgid "展开"
 msgstr "Expand"
@@ -1535,6 +1548,7 @@ msgid "引用"
 msgstr "References"
 
 #: src/app/session/MarkLayer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgctxt "session-quote-action"
 msgid "引用"
 msgstr "Quote"
@@ -1809,6 +1823,7 @@ msgid "收藏的目录"
 msgstr "Favorite folders"
 
 #: src/app/session/MemberBackgroundRuns.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/TranscriptRowView.tsx
@@ -1863,6 +1878,7 @@ msgstr "File"
 msgid "文件内容无法作为 HTML 读取"
 msgstr "File contents can't be read as HTML"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "文件变更"
 msgstr "File changes"
@@ -2074,6 +2090,7 @@ msgid "显示更早话题"
 msgstr "Show earlier topics"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "显示源码"
 msgstr "Show source"
 
@@ -2455,6 +2472,7 @@ msgid "添加附件"
 msgstr "Add attachment"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgctxt "session-render-preview-toggle"
 msgid "渲染预览"
 msgstr "Render preview"
@@ -2766,6 +2784,7 @@ msgid "自动压缩阈值：{0} tokens；按最近一次模型响应计量"
 msgstr "Automatic compaction threshold: {0} tokens; measured from the latest model response"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "自动换行"
 msgstr "Word wrap"
 

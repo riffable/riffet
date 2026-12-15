@@ -163,21 +163,35 @@ fingerprint() {
         stat -L -f '%m %z %N' "$f" 2>/dev/null || true
       fi
     done
+    echo "RIFFET_PROSE_BUILD=${RIFFET_PROSE_BUILD:-}"
+    echo "prose-prebuilt=${RIFFET_PROSE_PREBUILT:-}"
+    if [[ -n "${RIFFET_PROSE_PREBUILT:-}" && -e "$RIFFET_PROSE_PREBUILT/riffet-prose-darwin-$ARCH.node" ]]; then
+      stat -L -f '%m %z %N' "$RIFFET_PROSE_PREBUILT/riffet-prose-darwin-$ARCH.node" 2>/dev/null || true
+    fi
+    for f in "$REPO"/bin/prose/riffet-prose-darwin-"$ARCH"*; do
+      if [[ -e "$f" ]]; then
+        stat -L -f '%m %z %N' "$f" 2>/dev/null || true
+      fi
+    done
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index crates/riffet-prose 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
 STAMP="$MACOS/build/server-payload.fingerprint"
 CURRENT="$(fingerprint)"
+PROSE_BUILD_LC="$(printf '%s' "${RIFFET_PROSE_BUILD:-}" | tr '[:upper:]' '[:lower:]')"
+PROSE_REUSE_OK=0
+if [[ "$PROSE_BUILD_LC" == "skip" || "$PROSE_BUILD_LC" == "0" || "$PROSE_BUILD_LC" == "false" || -d "$OUT/bin/prose" ]]; then
+  PROSE_REUSE_OK=1
+fi
 if [[ "${RIFFET_PAYLOAD_FORCE:-0}" != "1" && -x "$OUT/bin/node" && -f "$STAMP" && "$(cat "$STAMP")" == "$CURRENT" ]]; then
-  # A missing mux or index can be staged by the `pnpm build` below (build-mux/build-index run
-  # inside it). Reuse a payload missing either binary only when no build will run, when that
-  # binary is disabled, or when it is already present; otherwise fall through so the build gets
-  # a chance to stage and bundle it.
-  if [[ "$SKIP_BUILD" -eq 1 || ( ( "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ) && ( "$BUNDLE_INDEX" == "0" || -n "$INDEX_BIN" ) ) ]]; then
+  # A missing mux, index, or prose addon can be staged by the `pnpm build` below. Reuse a payload
+  # only when prose is skipped or `$OUT/bin/prose` is already present, and mux/index are either
+  # disabled, already present, or no build will run.
+  if [[ "$PROSE_REUSE_OK" -eq 1 && ( "$SKIP_BUILD" -eq 1 || ( ( "$BUNDLE_MUX" == "0" || -n "$MUX_BIN" ) && ( "$BUNDLE_INDEX" == "0" || -n "$INDEX_BIN" ) ) ) ]]; then
     echo "server payload: unchanged, reusing $OUT"
     exit 0
   fi
@@ -243,6 +257,35 @@ for bin in "$PROCESS_TASK" "$PROCESS_ADDON"; do
 done
 cp "$PROCESS_TASK" "$PROCESS_ADDON" "$OUT/bin/process/"
 chmod 755 "$OUT/bin/process/riffet-task-darwin-$ARCH" "$OUT/bin/process/riffet-process-darwin-$ARCH.node"
+
+# Optional native riffet-prose Node-API addon (staged by `node scripts/build-prose.mjs` or RIFFET_PROSE_PREBUILT).
+PROSE_ADDON=""
+for candidate in \
+  "${RIFFET_PROSE_PREBUILT:+$RIFFET_PROSE_PREBUILT/riffet-prose-darwin-$ARCH.node}" \
+  "$REPO/bin/prose/riffet-prose-darwin-$ARCH.node"; do
+  if [[ -n "$candidate" && -f "$candidate" ]]; then
+    PROSE_ADDON="$candidate"
+    break
+  fi
+done
+if [[ -n "$PROSE_ADDON" ]]; then
+  if ! lipo -archs "$PROSE_ADDON" 2>/dev/null | grep -qw "$ARCH"; then
+    echo "error: native prose addon at $PROSE_ADDON does not contain $ARCH slice" >&2
+    exit 1
+  fi
+  leftover="$(list_non_system_deps "$PROSE_ADDON")"
+  if [[ -n "$leftover" ]]; then
+    echo "error: native prose addon at $PROSE_ADDON links non-system dylibs: $leftover" >&2
+    exit 1
+  fi
+  mkdir -p "$OUT/bin/prose"
+  cp -L "$PROSE_ADDON" "$OUT/bin/prose/riffet-prose-darwin-$ARCH.node"
+  chmod 755 "$OUT/bin/prose/riffet-prose-darwin-$ARCH.node"
+  PROSE_META="${PROSE_ADDON%.node}.meta.json"
+  if [[ -f "$PROSE_META" ]]; then
+    cp -L "$PROSE_META" "$OUT/bin/prose/riffet-prose-darwin-$ARCH.meta.json"
+  fi
+fi
 
 # Official runtime, verified against the release's SHASUMS256.txt.
 TARBALL="node-$NODE_VERSION-darwin-$ARCH.tar.xz"

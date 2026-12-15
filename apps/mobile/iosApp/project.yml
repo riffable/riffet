@@ -42,6 +42,12 @@ targets:
       - ../../macos/Riffet/Features/Transcript/MarkdownSource.swift
       - ../../macos/Riffet/Features/Transcript/UnderscoreEmphasis.swift
       - ../../macos/Riffet/Features/Transcript/TextLayout.swift
+      - ../../macos/Riffet/Features/Transcript/ProseWireReader.swift
+      - ../../macos/Riffet/Features/Transcript/ProseEngine.swift
+      - ../../macos/Riffet/Features/Transcript/DocumentSelectionCoordinator.swift
+      - ../../macos/Riffet/Features/Transcript/MathSceneView.swift
+      - ../../macos/Riffet/Features/Transcript/ProseRichViews.swift
+      - ../../macos/Riffet/Features/Transcript/ProseRichBlocks.swift
       - path: ../../macos/Riffet/Resources/highlight.js
         type: file
         buildPhase: resources
@@ -101,15 +107,45 @@ targets:
         FRAMEWORK_SEARCH_PATHS:
           - $(inherited)
           - $(SRCROOT)/../client/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+          # Optional native riffet-prose XCFramework (node scripts/build-prose.mjs --xcframework).
+          # ProseEngine.swift degrades cleanly via `#if canImport(RiffetProseC)` when absent;
+          # after building the XCFramework, pass RIFFET_PROSE_LDFLAGS=-lriffet_prose to link RiffetProseC.
+          - $(SRCROOT)/../../../bin/prose
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64/Headers
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator/Headers
+        "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64/Headers
+        "SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator/Headers
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator
+        OTHER_SWIFT_FLAGS:
+          - $(inherited)
+          - $(RIFFET_PROSE_SWIFT_FLAGS)
         OTHER_LDFLAGS:
           - $(inherited)
           - -framework
           - RiffetKit
           - -lsqlite3
+          - $(RIFFET_PROSE_LDFLAGS)
           # The main thread gets 8 MB, as on macOS and in the simulator, instead of iOS's 1 MB: SwiftUI
           # resolves a page's whole view type and builds its body on this thread, and iOS 27 overflows
           # 1 MB on long pages. ios.md §2.0 has the rules that keep pages within it regardless.
           - -Wl,-stack_size,0x800000
+        # Empty by default so builds without bin/prose/RiffetProse.xcframework keep working.
+        # Pass RIFFET_PROSE_LDFLAGS=-lriffet_prose once the XCFramework is staged to link RiffetProseC.
+        RIFFET_PROSE_SWIFT_FLAGS: ""
+        RIFFET_PROSE_LDFLAGS: ""
         # -stack_size only links into a main executable; the debug dylib would carry the app's code instead.
         ENABLE_DEBUG_DYLIB: NO
       configs:

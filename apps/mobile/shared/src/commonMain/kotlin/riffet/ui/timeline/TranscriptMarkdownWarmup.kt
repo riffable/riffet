@@ -15,6 +15,7 @@ import riffet.contracts.ANDROID_TEMPO_MARKDOWN_TAIL_CHARS
 import riffet.contracts.ANDROID_TEMPO_MARKDOWN_TAIL_DOCS
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
+import riffet.prose.ProseEngine
 import riffet.ui.state.SessionStore
 import riffet.ui.state.traced
 import riffet.ui.theme.LocalWarmupAllowed
@@ -29,7 +30,13 @@ internal fun prepareTranscriptMarkdown(grouping: TimelineGrouping) = prepareTail
 
 private class Document(val row: MarkdownRow, val text: String, val streaming: Boolean) {
     fun prepare(active: () -> Boolean) {
-        if (active()) MarkdownCache.prepare(normaliseNewlines(text), row, streaming, active)
+        if (!active()) return
+        val normalised = normaliseNewlines(text)
+        if (ProseEngine.isAvailable) {
+            ProseEngine.parseCached(normalised, proseFlagsFor(streaming))
+        } else {
+            MarkdownCache.prepare(normalised, row, streaming, active)
+        }
     }
 }
 

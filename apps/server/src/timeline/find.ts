@@ -1,5 +1,6 @@
-import { FIND_MAX_ROWS, type LaneFind, type LaneFindHit, type SyncLane } from '../../../../packages/contracts/src/sync.js';
-import { countOccurrences, findableText, findNeedle } from '../../../../packages/timeline/src/findText.js';
+import { FIND_MAX_ROWS, type LaneFind, type LaneFindHit, type SyncLane, type TimelineRow } from '../../../../packages/contracts/src/sync.js';
+import { countOccurrences, findableText, findNeedle, markdownShown } from '../../../../packages/timeline/src/findText.js';
+import { nativeProseAvailable, visibleTextNative } from '../prose/index.js';
 import { rowOf, type TimelineTables } from './tables.js';
 
 /*
@@ -23,6 +24,25 @@ const KEPT_LANES = 6;
 const STEP_ROWS = 250;
 
 const yieldLoop = () => new Promise<void>(resolve => setImmediate(resolve));
+
+function shownMarkdown(text: string): string {
+  if (nativeProseAvailable) {
+    const native = visibleTextNative(text);
+    if (native !== undefined) return native;
+  }
+  return markdownShown(text);
+}
+
+function rowFindableText(row: TimelineRow, root?: string): string {
+  if (!nativeProseAvailable) return findableText(row, root);
+  if (row.kind === 'assistant') return shownMarkdown(row.text).toLowerCase();
+  if (row.kind === 'thought' && row.channel === 'narration') return shownMarkdown(row.text).toLowerCase();
+  if (row.kind === 'task_notification' && row.status === 'failed' && row.detail && row.taskKind === 'subagent') {
+    return [row.command && row.title.trim() === row.command.trim() ? undefined : row.title, row.command, shownMarkdown(row.detail)]
+      .filter(Boolean).join('\n').toLowerCase();
+  }
+  return findableText(row, root);
+}
 
 export class LaneFinder {
   private readonly lanes = new Map<string, LaneTexts>();
@@ -74,7 +94,7 @@ export class LaneFinder {
     let after: { pos: number; key: string } | undefined;
     for (;;) {
       const slice = this.tables.findRows(sessionId, lane, after, this.stepRows);
-      for (const entry of slice) rows.set(entry.key, { rev: entry.rev, pos: entry.pos, turn: entry.turn, text: findableText(entry.row, root) });
+      for (const entry of slice) rows.set(entry.key, { rev: entry.rev, pos: entry.pos, turn: entry.turn, text: rowFindableText(entry.row, root) });
       if (slice.length < this.stepRows) return { generation, root, rows };
       after = { pos: slice.at(-1)!.pos, key: slice.at(-1)!.key };
       await yieldLoop();
@@ -90,7 +110,7 @@ export class LaneFinder {
       if (entry && entry.rev === place.rev) { entry.pos = place.pos; entry.turn = place.turn; continue; }
       const stored = this.tables.row(sessionId, lane, place.key);
       if (!stored || stored.deleted) continue;
-      texts.rows.set(place.key, { rev: place.rev, pos: place.pos, turn: place.turn, text: findableText(rowOf(stored.payload, stored.seq, stored.rev), texts.root) });
+      texts.rows.set(place.key, { rev: place.rev, pos: place.pos, turn: place.turn, text: rowFindableText(rowOf(stored.payload, stored.seq, stored.rev), texts.root) });
     }
     for (const key of texts.rows.keys()) if (!live.has(key)) texts.rows.delete(key);
   }

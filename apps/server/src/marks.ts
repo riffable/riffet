@@ -4,6 +4,7 @@ import type { StatementSync } from 'node:sqlite';
 import type { Mark, MarkAnchor, MarkAsset, MarkColor, MarkFacets, MarkKind, MarkListPage, MarkListQuery, MarkLocation, MarkPrompt, MarkQuote, NativeBackendId, Run, Session, WorkbenchEvent } from '../../../packages/contracts/src/index.js';
 import { AppError, requireString } from './errors.js';
 import { isNativeBackendId } from './backends/registry.js';
+import { nativeProseAvailable, visibleTextNative } from './prose/index.js';
 import { likePattern, MAX_INDEXED_TEXT, MAX_TOOL_INDEXED_TEXT } from './search/messages.js';
 import type { Store } from './store.js';
 
@@ -33,6 +34,16 @@ const skeleton = (text: string) => text
   .replace(/\]\([^)\s]*(?:\s+"[^"]*")?\)/g, ']')
   .replace(/[^\p{L}\p{N}]+/gu, '')
   .toLowerCase();
+/** Authoritative visible-text skeleton from the native `riffet-prose` parser when available. */
+const visibleSkeleton = (text: string): string | undefined => {
+  if (!nativeProseAvailable) return undefined;
+  const visible = visibleTextNative(text);
+  return visible !== undefined ? skeleton(visible) : undefined;
+};
+const candidateSkeletons = (text: string): { norm: string; rawNorm: string } => {
+  const rawNorm = skeleton(text);
+  return { norm: visibleSkeleton(text) ?? rawNorm, rawNorm };
+};
 /** Live Claude turns are keyed by the workbench command (`claude:…:run:<commandId>:<type>`); the transcript renames them. */
 const liveRunCommand = (messageId: string) => /:run:([^:]+):/.exec(messageId)?.[1];
 
@@ -107,7 +118,7 @@ function assetOf(value: unknown, kind: MarkKind): { asset: MarkAsset; data?: Buf
 }
 
 /** One assistant message of a conversation as locate sees it: from the provider's transcript, or from the search index. */
-interface Candidate { messageId: string; aliases: string[]; runId?: string; nativeTurnId?: string; sequence?: number; text: string; norm: string; truncated: boolean }
+interface Candidate { messageId: string; aliases: string[]; runId?: string; nativeTurnId?: string; sequence?: number; text: string; norm: string; rawNorm: string; truncated: boolean }
 
 /**
  * Assistant messages in transcript order, with each message's chunks joined like the search index
@@ -116,7 +127,7 @@ interface Candidate { messageId: string; aliases: string[]; runId?: string; nati
  * and command, as the search index has it.
  */
 function transcriptCandidates(events: readonly WorkbenchEvent[], assets = false): { candidates: Candidate[]; turnByCommand: Map<string, string> } {
-  const byId = new Map<string, Omit<Candidate, 'norm' | 'truncated'>>(), turnByCommand = new Map<string, string>();
+  const byId = new Map<string, Omit<Candidate, 'norm' | 'rawNorm' | 'truncated'>>(), turnByCommand = new Map<string, string>();
   for (const event of events) {
     const data = event.data as { content?: { type?: unknown; text?: unknown }; commandId?: unknown } | undefined;
     if (event.type === 'user_message_chunk' && typeof data?.commandId === 'string' && event.runId) turnByCommand.set(data.commandId, event.runId);
@@ -137,7 +148,7 @@ function transcriptCandidates(events: readonly WorkbenchEvent[], assets = false)
       ...(event.runId ? { runId: event.runId } : {}), ...(typeof native.nativeTurnId === 'string' ? { nativeTurnId: native.nativeTurnId } : {}),
     });
   }
-  return { candidates: [...byId.values()].map(candidate => ({ ...candidate, norm: skeleton(candidate.text), truncated: false })), turnByCommand };
+  return { candidates: [...byId.values()].map(candidate => ({ ...candidate, ...candidateSkeletons(candidate.text), truncated: false })), turnByCommand };
 }
 
 /** What a tool call or picture contributes to locating an image or file mark; nothing for other events. */
@@ -156,23 +167,29 @@ function assetText(event: WorkbenchEvent): string | undefined {
 function relocate(mark: Mark, candidates: readonly Candidate[], runIds: ReadonlySet<string>): Candidate | undefined {
   const quote = mark.quote ? skeleton(mark.quote.exact) : '';
   const context = mark.quote ? skeleton(`${mark.quote.prefix}${mark.quote.exact}`) : '';
-  const opening = skeleton(mark.snapshot.text).slice(0, OPENING_CHARS);
+  const openingRaw = skeleton(mark.snapshot.text).slice(0, OPENING_CHARS);
+  const openingVis = (visibleSkeleton(mark.snapshot.text) ?? openingRaw).slice(0, OPENING_CHARS);
   // A file is found by its path; a picture has no words, so only its ids lead back to it.
   const assetKey = mark.asset ? skeleton(mark.asset.path ?? mark.asset.name) : '';
+  const matchesOpening = (norm: string, opening: string) => Boolean(opening) && (
+    norm.startsWith(opening) || norm.includes(opening)
+    // A snapshot of a whole turn's answer runs on past its first message.
+    || (norm.length >= Math.min(40, opening.length) && opening.startsWith(norm))
+  );
   const matches = (candidate: Candidate) => {
     if (mark.kind === 'image') return false;
-    if (mark.kind === 'file') return Boolean(assetKey) && candidate.norm.includes(assetKey);
-    if (mark.kind === 'span') return candidate.norm.includes(quote);
-    if (!opening) return false;
-    return candidate.norm.startsWith(opening) || candidate.norm.includes(opening)
-      // A snapshot of a whole turn's answer runs on past its first message.
-      || (candidate.norm.length >= Math.min(40, opening.length) && opening.startsWith(candidate.norm));
+    if (mark.kind === 'file') return Boolean(assetKey) && (candidate.norm.includes(assetKey) || candidate.rawNorm.includes(assetKey));
+    if (mark.kind === 'span') return candidate.norm.includes(quote) || candidate.rawNorm.includes(quote);
+    return matchesOpening(candidate.norm, openingVis)
+      || matchesOpening(candidate.rawNorm, openingRaw)
+      || (openingVis !== openingRaw && matchesOpening(candidate.norm, openingRaw));
   };
   // A draft (`-draft:`) is the same answer while it was streaming; the settled message is the one to keep.
   const best = (all: readonly Candidate[]) => {
     const found = [...all.filter(candidate => !candidate.messageId.includes('-draft:')), ...all.filter(candidate => candidate.messageId.includes('-draft:'))];
     return found.find(candidate => candidate.messageId === mark.anchor.messageId)
-      ?? (context ? found.find(candidate => candidate.norm.includes(context)) : undefined) ?? found.find(matches) ?? found[0];
+      ?? (context ? (found.find(candidate => candidate.norm.includes(context)) ?? found.find(candidate => candidate.rawNorm.includes(context))) : undefined)
+      ?? found.find(matches) ?? found[0];
   };
   const aliases = (mark.anchor.aliases ?? []).filter(Boolean);
   const byAlias = () => best(candidates.filter(candidate => aliases.some(alias => candidate.aliases.includes(alias)
@@ -184,15 +201,20 @@ function relocate(mark: Mark, candidates: readonly Candidate[], runIds: Readonly
     if (!inRun.length) return undefined;
     const found = inRun.filter(matches);
     if (found.length) return best(found);
-    if (mark.kind !== 'message') return undefined;
+    if (mark.kind !== 'message' || (!openingVis && !openingRaw)) return undefined;
     // The closest start: the answer may have been marked while it was still being written.
+    const sharedPrefix = (left: string, right: string) => {
+      let shared = 0;
+      while (shared < left.length && shared < right.length && left[shared] === right[shared]) shared += 1;
+      return shared;
+    };
     let pick: Candidate | undefined, score = 0;
     for (const candidate of inRun) {
-      let shared = 0;
-      while (shared < opening.length && shared < candidate.norm.length && opening[shared] === candidate.norm[shared]) shared += 1;
+      const shared = Math.max(sharedPrefix(openingVis, candidate.norm), sharedPrefix(openingRaw, candidate.rawNorm));
       if (shared > score) { pick = candidate; score = shared; }
     }
-    return score >= Math.min(20, opening.length) ? pick : undefined;
+    const minOpening = Math.min(openingVis.length || openingRaw.length, openingRaw.length || openingVis.length);
+    return score >= Math.min(20, minOpening) ? pick : undefined;
   };
   const byText = () => { const found = candidates.filter(matches); return found.length ? best(found) : undefined; };
   // Only the index had it, and too little of its text to check the quote against.
@@ -410,7 +432,7 @@ export class MarkStore {
         messageId: row.messageId,
         aliases: [],
         text: row.text,
-        norm: skeleton(row.text),
+        ...candidateSkeletons(row.text),
         truncated: row.kind === 'tool' ? row.text.length >= MAX_TOOL_INDEXED_TEXT - 16 : row.text.length >= MAX_INDEXED_TEXT - 100,
       }) satisfies Candidate);
     let found = liveRunCommand(mark.anchor.messageId) ? undefined : relocate({ ...mark, anchor: { messageId: mark.anchor.messageId } }, indexed.filter(row => row.messageId === mark.anchor.messageId && !row.truncated), new Set());

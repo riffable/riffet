@@ -150,6 +150,8 @@ msgid "{skipped} 行未改动"
 msgstr "{skipped} 行未改动"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "{title} · 预览不可用"
 msgstr "{title} · 预览不可用"
 
@@ -458,6 +460,8 @@ msgid "互联机器"
 msgstr "互联机器"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/VisualizationPreview.tsx
 msgid "交互预览"
 msgstr "交互预览"
@@ -892,6 +896,7 @@ msgid "取消收藏"
 msgstr "取消收藏"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "取消自动换行"
 msgstr "取消自动换行"
 
@@ -1048,6 +1053,7 @@ msgstr "团队成员"
 
 #: src/app/session/image-upload.ts
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 msgctxt "session-image-name"
 msgid "图片"
 msgstr "图片"
@@ -1057,6 +1063,7 @@ msgid "图片 · {label}"
 msgstr "图片 · {label}"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "图片不可用"
 msgstr "图片不可用"
@@ -1108,13 +1115,16 @@ msgstr "在 Finder 中显示"
 msgid "在会话中查找"
 msgstr "在会话中查找"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/TimelineBlocks.tsx
 #: src/app/session/TimelineTools.tsx
 msgid "在右侧预览 {path}"
 msgstr "在右侧预览 {path}"
 
+#. placeholder {0}: line ? `:${line}` : ''
 #. placeholder {0}: target.line ? `:${target.line}` : ''
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRenderer.tsx
 msgid "在右侧预览 {path}{0}"
 msgstr "在右侧预览 {path}{0}"
 
@@ -1139,6 +1149,7 @@ msgid "备注"
 msgstr "备注"
 
 #: src/app/session/MarkLayer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/Timeline.tsx
 msgid "复制"
 msgstr "复制"
@@ -1152,6 +1163,7 @@ msgid "复制 JSON"
 msgstr "复制 JSON"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "复制代码"
 msgstr "复制代码"
 
@@ -1276,6 +1288,7 @@ msgstr "将停止全部后台任务：这个会话不能单独停止其中一个
 msgid "尝试"
 msgstr "尝试"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SideDiscussion.tsx
 msgid "展开"
 msgstr "展开"
@@ -1535,6 +1548,7 @@ msgid "引用"
 msgstr "引用"
 
 #: src/app/session/MarkLayer.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgctxt "session-quote-action"
 msgid "引用"
 msgstr "引用"
@@ -1809,6 +1823,7 @@ msgid "收藏的目录"
 msgstr "收藏的目录"
 
 #: src/app/session/MemberBackgroundRuns.tsx
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/TranscriptRowView.tsx
@@ -1863,6 +1878,7 @@ msgstr "文件"
 msgid "文件内容无法作为 HTML 读取"
 msgstr "文件内容无法作为 HTML 读取"
 
+#: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/TimelineBlocks.tsx
 msgid "文件变更"
 msgstr "文件变更"
@@ -2074,6 +2090,7 @@ msgid "显示更早话题"
 msgstr "显示更早话题"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "显示源码"
 msgstr "显示源码"
 
@@ -2455,6 +2472,7 @@ msgid "添加附件"
 msgstr "添加附件"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgctxt "session-render-preview-toggle"
 msgid "渲染预览"
 msgstr "渲染预览"
@@ -2766,6 +2784,7 @@ msgid "自动压缩阈值：{0} tokens；按最近一次模型响应计量"
 msgstr "自动压缩阈值：{0} tokens；按最近一次模型响应计量"
 
 #: src/app/session/Markdown.tsx
+#: src/app/session/ProseRichBlocks.tsx
 msgid "自动换行"
 msgstr "自动换行"
 

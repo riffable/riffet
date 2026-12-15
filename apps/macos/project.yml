@@ -161,11 +161,32 @@ targets:
           - $(inherited)
           - $(SRCROOT)/../mobile/client/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
           - $(SRCROOT)/../mobile/client/build/xcode-frameworks/release/$(SDK_NAME)
+          # Optional native riffet-prose XCFramework (node scripts/build-prose.mjs --xcframework).
+          # ProseEngine.swift degrades cleanly via `#if canImport(RiffetProseC)` when absent;
+          # after building the XCFramework, pass RIFFET_PROSE_LDFLAGS=-lriffet_prose to link RiffetProseC.
+          - $(SRCROOT)/../../bin/prose
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64/Headers
+        SWIFT_INCLUDE_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64/Headers
+        LIBRARY_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64
+        OTHER_SWIFT_FLAGS:
+          - $(inherited)
+          - $(RIFFET_PROSE_SWIFT_FLAGS)
         OTHER_LDFLAGS:
           - $(inherited)
           - -framework
           - RiffetKit
           - -lsqlite3
+          - $(RIFFET_PROSE_LDFLAGS)
+        # Empty by default so builds without bin/prose/RiffetProse.xcframework keep working.
+        # Pass RIFFET_PROSE_LDFLAGS=-lriffet_prose once the XCFramework is staged to link RiffetProseC.
+        RIFFET_PROSE_SWIFT_FLAGS: ""
+        RIFFET_PROSE_LDFLAGS: ""
         RIFFET_APPCAST_URL: https://riffable.github.io/riffet/appcast.xml
         RIFFET_SPARKLE_PUBLIC_KEY: ""
         RIFFET_BUNDLE_SERVER: NO

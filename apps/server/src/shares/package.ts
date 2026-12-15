@@ -24,7 +24,7 @@ import { optimizeShareImage } from './images.js';
 const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
 const MAX_BLOB_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
-const SHARE_PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const SHARE_PAGE_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const imageExtensions: Record<string, string> = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp',

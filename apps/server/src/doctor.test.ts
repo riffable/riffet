@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type SurfaceReading } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET, TERMINAL_BUDGET } from '../../../packages/contracts/src/index.js';
-import { compatSignalChecks, evaluateMuxDaemonsCheck, evaluateTaskHostsCheck, runtimeProcessCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
+import { compatSignalChecks, evaluateMuxDaemonsCheck, evaluateTaskHostsCheck, runtimeProcessCheck, runtimeProseCheck, runtimeTerminalChecks, satisfiesMinimum, type DoctorMachineReport } from './doctor.js';
 import { parseMuxBuildHash } from './terminal/mux-bin.js';
 import { closeCompatSignals, configureCompatSignals, noteCliVersion, readCompatSignals, recordCompatSignal, recordSurfaceUnknown } from './compat-signals.js';
 import { cliVersionStatus, versionAtLeast } from './backends/shared/cli-version.js';
@@ -356,5 +356,63 @@ describe('doctor', () => {
       status: 'ok',
       detail: '2 running · total 12 MiB RSS · 1 tree-scoped',
     });
+  });
+
+  it('reports live ok status plus stale, mismatch, load failure, and missing states in runtimeProseCheck', () => {
+    const live = runtimeProseCheck();
+    expect(live).toMatchObject({
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'ok',
+    });
+    expect(live.detail).toContain('native addon available');
+    expect(live.detail).toMatch(/build [0-9a-f]{12}/);
+
+    const hashA = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const hashB = 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210';
+
+    expect(runtimeProseCheck({
+      info: { nativeAvailable: true, addonInstalled: true, stale: false, origin: 'source', buildHash: hashA, metaSourceHash: hashA },
+    })).toEqual({
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'ok',
+      detail: 'native addon available, build 0123456789ab, source',
+    });
+
+    const stale = runtimeProseCheck({
+      info: { nativeAvailable: true, addonInstalled: true, stale: true, origin: 'source', buildHash: hashA },
+    });
+    expect(stale).toMatchObject({
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'warn',
+      fix: 'Run `node scripts/build-prose.mjs` to rebuild riffet-prose from the updated source.',
+    });
+    expect(stale.detail).toContain('stale: crates/riffet-prose/ changed since this binary was built');
+
+    const mismatch = runtimeProseCheck({
+      info: { nativeAvailable: true, addonInstalled: true, stale: false, buildHash: hashA, metaSourceHash: hashB },
+    });
+    expect(mismatch).toMatchObject({
+      id: 'riffet-prose',
+      label: 'riffet-prose',
+      status: 'warn',
+    });
+    expect(mismatch.detail).toContain('build hash mismatch: addon 0123456789ab vs meta fedcba987654');
+    expect(mismatch.fix).toContain('build-prose.mjs --force');
+
+    const failedLoad = runtimeProseCheck({
+      info: { nativeAvailable: false, addonInstalled: true, stale: false },
+    });
+    expect(failedLoad).toMatchObject({ id: 'riffet-prose', status: 'warn' });
+    expect(failedLoad.detail).toContain('native addon failed to load');
+
+    const missing = runtimeProseCheck({
+      info: { nativeAvailable: false, addonInstalled: false, stale: false },
+    });
+    expect(missing).toMatchObject({ id: 'riffet-prose', status: 'warn' });
+    expect(missing.detail).toContain('native addon missing');
+    expect(missing.fix).toContain('build-prose.mjs');
   });
 });

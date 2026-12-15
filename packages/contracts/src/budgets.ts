@@ -1362,3 +1362,34 @@ export const ROOM_BUDGET = {
   /** Throttle window (ms) for streaming draft broadcasts on the room SSE stream. */
   draftBroadcastMs: 180,
 } as const;
+
+/** Native Markdown, code highlighting, and offline math layout engine (`crates/riffet-prose`). */
+export const PROSE_BUDGET = {
+  /** Largest raw Markdown input (bytes) accepted for one parse pass. */
+  maxInputBytes: 2 * MIB,
+  /** Maximum characters of one code block highlighted by the native tokenizer. */
+  highlightMaxChars: 200_000,
+  /** Lines per incremental code highlight slice when streaming or virtualizing long blocks. */
+  codeSliceLines: 24,
+  /** Bounded LRU cache entries and total bytes for decoded prose blocks. */
+  blockCacheEntries: 512,
+  blockCacheBytes: 1 * MIB,
+  /** Maximum concurrent incremental streaming parse handles kept alive per engine instance. */
+  streamHandlesMax: 64,
+  /** Visible and raw character ceilings for share-image prose excerpts. */
+  excerptVisibleChars: 12_000,
+  excerptRawChars: 48_000,
+  /** Maximum height and total pixel area for rasterized share-image prose exports. */
+  shareMaxPixelsTall: 16_384,
+  shareMaxPixelsArea: 12_000_000,
+  /** Target reading measure in characters for Latin and CJK prose columns. */
+  proseMeasureLatinChars: 72,
+  proseMeasureCjkChars: 38,
+  /** Maximum nesting depth for custom container directives and math AST recursion. */
+  maxDirectiveDepth: 2,
+  maxMathDepth: 32,
+  /** Minimum and maximum throttle intervals (ms) while reparsing streaming assistant prose. */
+  streamingThrottleMinMs: 100,
+  streamingThrottleMaxMs: 1_000,
+} as const;
+

@@ -141,6 +141,29 @@ if (packagedIndex.length) {
   console.warn('pack-npm: no prebuilt riffet-index binaries found in crates/riffet-index/dist/ or bin/index/; packaging without bin/index/ (set RIFFET_REQUIRE_INDEX_BINS=1 for release builds).');
 }
 
+// Bundle prebuilt riffet-prose native addons (and WASM) into bin/prose/ when present (docs/RIFFET-PROSE.md).
+const proseTargets = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'linux-x64-musl', 'linux-arm64-musl'];
+const proseRoot = process.env.RIFFET_PROSE_PREBUILT || join(root, 'bin/prose');
+const proseDest = join(out, 'bin/prose');
+const packagedProse = [];
+for (const target of proseTargets) {
+  const name = `riffet-prose-${target}.node`;
+  const src = join(proseRoot, name);
+  if (!existsSync(src)) {
+    if (process.env.RIFFET_PROSE_PREBUILT) fail(`missing native prose addon for ${target}`);
+    continue;
+  }
+  mkdirSync(proseDest, { recursive: true });
+  copyFileSync(src, join(proseDest, name));
+  chmodSync(join(proseDest, name), 0o755);
+  packagedProse.push(name);
+}
+if (existsSync(join(proseRoot, 'riffet_prose.wasm'))) {
+  mkdirSync(proseDest, { recursive: true });
+  copyFileSync(join(proseRoot, 'riffet_prose.wasm'), join(proseDest, 'riffet_prose.wasm'));
+  packagedProse.push('riffet_prose.wasm');
+}
+
 const repository = 'https://github.com/riffable/riffet';
 const manifest = {
   name: 'riffet',
@@ -160,6 +183,7 @@ const manifest = {
     'bin/process/',
     ...(packagedMux.length ? ['bin/mux/'] : []),
     ...(packagedIndex.length ? ['bin/index/'] : []),
+    ...(packagedProse.length ? ['bin/prose/'] : []),
     'scripts/riffet.mjs',
     'LICENSE',
     'NOTICE',

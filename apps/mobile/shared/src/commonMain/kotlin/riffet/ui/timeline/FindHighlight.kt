@@ -21,6 +21,7 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
+import riffet.prose.ProseEngine
 
 /*
  * 会话内查找's mark in the transcript: the one occurrence the reader stepped to, drawn as a
@@ -267,6 +268,11 @@ internal fun markDrawn(item: riffet.core.TimelineItem, highlight: FindHighlight)
 }
 
 private fun markedInMarkdown(text: String, highlight: FindHighlight): Boolean {
-    val prepared = cachedPreparedMarkdown(normaliseNewlines(text)) ?: return false
+    val normalised = normaliseNewlines(text)
+    if (ProseEngine.isAvailable) {
+        val doc = ProseEngine.parseCached(normalised)
+        if (doc != null) return findOccurrenceOffset(doc.visibleText, highlight) >= 0
+    }
+    val prepared = cachedPreparedMarkdown(normalised) ?: return false
     return findMarks(prepared, highlight).any { !it.isNullOrEmpty() }
 }

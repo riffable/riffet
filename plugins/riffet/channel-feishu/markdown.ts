@@ -122,6 +122,575 @@ function fence(value: string, lang?: string | null): string {
   return `${ticks}${tag}\n${value.replace(/\n+$/, '')}\n${ticks}`;
 }
 
+function inlineCode(value: string): string {
+  const longest = Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length));
+  const ticks = '`'.repeat(longest + 1);
+  const pad = value.startsWith('`') || value.endsWith('`') || (value.startsWith(' ') && value.endsWith(' ') && value.trim().length > 0) ? ' ' : '';
+  return `${ticks}${pad}${value}${pad}${ticks}`;
+}
+
+type FeishuMetricItem = { label: string; value: string; delta: string };
+type FeishuStepStatus = 'done' | 'active' | 'pending' | 'error';
+type FeishuStepItem = { status: FeishuStepStatus; title: string; detail: string };
+
+const FEISHU_CALLOUT_LABELS: Record<string, string> = {
+  note: 'Note',
+  tip: 'Tip',
+  important: 'Important',
+  warning: 'Warning',
+  caution: 'Caution',
+};
+const FEISHU_METRIC_TONES = new Set([
+  'neutral', 'accent', 'info', 'primary', 'success', 'positive', 'good', 'ok',
+  'warning', 'warn', 'danger', 'error', 'negative', 'bad',
+]);
+const FEISHU_STEP_SYMBOLS: Record<FeishuStepStatus, string> = {
+  done: '✓',
+  active: '▸',
+  pending: '○',
+  error: '✕',
+};
+
+function stripContainerPrefix(line: string): string {
+  let rest = line;
+  for (let round = 0; round < 12; round++) {
+    const trimmed = rest.replace(/^ {0,3}/, '');
+    if (trimmed.startsWith('>')) {
+      rest = trimmed.startsWith('> ') ? trimmed.slice(2) : trimmed.slice(1);
+      continue;
+    }
+    const listMatch = /^(?:[-+*]|\d{1,9}[.)])[ \t]+/.exec(trimmed);
+    if (listMatch) {
+      rest = trimmed.slice(listMatch[0].length);
+      continue;
+    }
+    return trimmed;
+  }
+  return rest;
+}
+
+function parseFenceOpener(line: string): { char: '`' | '~'; size: number; rest: string; topLevel: boolean } | undefined {
+  const stripped = stripContainerPrefix(line);
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(stripped);
+  if (!match) return undefined;
+  const char = match[1]![0] as '`' | '~';
+  if (char === '`' && match[2]!.includes('`')) return undefined;
+  const topLevel = /^ {0,3}(?:`{3,}|~{3,})/.test(line);
+  return { char, size: match[1]!.length, rest: match[2]!, topLevel };
+}
+
+function closesFenceLine(line: string, char: '`' | '~', size: number): boolean {
+  const stripped = stripContainerPrefix(line);
+  const match = /^(`+|~+)[ \t]*$/.exec(stripped);
+  return Boolean(match && match[1]![0] === char && match[1]!.length >= size);
+}
+
+const stripLeading3 = (line: string): string => line.replace(/^ {1,3}/, '');
+const isColonClose = (trimmed: string): boolean => /^:{3,}[ \t]*$/.test(trimmed);
+const isColonOpen = (trimmed: string): boolean => /^:{3,}[A-Za-z]/.test(trimmed);
+const escapePipeCell = (value: string): string => value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+const quoteBlock = (heading: string, body: string): string => {
+  const lines = [`> **${heading}**`];
+  if (body.trim()) {
+    lines.push('>');
+    for (const part of body.trim().split('\n')) lines.push(part.trim() ? `> ${part}` : '>');
+  }
+  return lines.join('\n');
+};
+
+function scalarText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return undefined;
+}
+
+function parseFeishuMetrics(body: string): { title: string; items: FeishuMetricItem[] } | undefined {
+  const trimmed = body.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+      const arr = Array.isArray(parsed) ? parsed : Array.isArray(obj?.items) ? obj.items : Array.isArray(obj?.metrics) ? obj.metrics : undefined;
+      if (arr) {
+        const title = typeof obj?.title === 'string' ? obj.title.trim() : '';
+        const items: FeishuMetricItem[] = [];
+        for (const entry of arr) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) { items.length = 0; break; }
+          const rec = entry as Record<string, unknown>;
+          const label = scalarText(rec.label ?? rec.name);
+          const value = scalarText(rec.value);
+          if (!label || !value) { items.length = 0; break; }
+          items.push({ label, value, delta: scalarText(rec.delta) ?? '' });
+        }
+        if (items.length) return { title, items };
+      }
+    } catch { /* fall through to line syntax */ }
+  }
+  let title = '';
+  const items: FeishuMetricItem[] = [];
+  for (const raw of trimmed.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (!line.includes('|') && !title && /^title:/i.test(line)) { title = line.slice(6).trim(); continue; }
+    if (line.includes('|')) {
+      const parts = line.split('|').map(part => part.trim());
+      if (parts.length >= 2 && parts[0] && parts[1]) {
+        const third = parts[2] ?? '';
+        const delta = parts.length === 3 && FEISHU_METRIC_TONES.has(third.toLowerCase()) ? '' : third;
+        items.push({ label: parts[0], value: parts[1], delta });
+      }
+      continue;
+    }
+    const colon = line.search(/[:：]/);
+    if (colon > 0) {
+      const label = line.slice(0, colon).trim();
+      const value = line.slice(colon + 1).trim();
+      if (label && value) items.push({ label, value, delta: '' });
+    }
+  }
+  return items.length ? { title, items } : undefined;
+}
+
+function parseFeishuStepStatus(raw: string): FeishuStepStatus | undefined {
+  switch (raw.trim().toLowerCase()) {
+    case 'done': case 'complete': case 'completed': case 'ok': case 'success': case 'x': case '✓': return 'done';
+    case 'active': case 'running': case 'in_progress': case 'in-progress': case 'current': case '*': case '>': return 'active';
+    case 'pending': case 'todo': case 'queued': case 'waiting': case '': return 'pending';
+    case 'error': case 'fail': case 'failed': case '!': return 'error';
+    default: return undefined;
+  }
+}
+
+function parseFeishuSteps(body: string): FeishuStepItem[] | undefined {
+  const trimmed = body.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const obj = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+      const arr = Array.isArray(parsed) ? parsed : Array.isArray(obj?.steps) ? obj.steps : Array.isArray(obj?.items) ? obj.items : undefined;
+      if (arr) {
+        const items: FeishuStepItem[] = [];
+        for (const entry of arr) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) { items.length = 0; break; }
+          const rec = entry as Record<string, unknown>;
+          const title = typeof (rec.title ?? rec.label) === 'string' ? String(rec.title ?? rec.label).trim() : '';
+          if (!title) { items.length = 0; break; }
+          const status = typeof rec.status === 'string' ? parseFeishuStepStatus(rec.status) ?? 'pending' : 'pending';
+          const detail = typeof (rec.detail ?? rec.description) === 'string' ? String(rec.detail ?? rec.description).trim() : '';
+          items.push({ status, title, detail });
+        }
+        if (items.length) return items;
+      }
+    } catch { /* fall through to line syntax */ }
+  }
+  const items: FeishuStepItem[] = [];
+  for (const raw of trimmed.split(/\r?\n/)) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    line = line.replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '');
+    let status: FeishuStepStatus = 'pending';
+    if (line.startsWith('[')) {
+      const close = line.indexOf(']');
+      if (close > 0) {
+        const parsed = parseFeishuStepStatus(line.slice(1, close));
+        if (parsed) { status = parsed; line = line.slice(close + 1).trimStart(); }
+      }
+    }
+    const splitAt = line.indexOf('::');
+    const title = (splitAt >= 0 ? line.slice(0, splitAt) : line).trim();
+    const detail = splitAt >= 0 ? line.slice(splitAt + 2).trim() : '';
+    if (title) items.push({ status, title, detail });
+  }
+  return items.length ? items : undefined;
+}
+
+function parseFeishuDetailsHeader(trimmed: string): string | undefined {
+  if (!/^:::details(?=$|[\s[{])/i.test(trimmed)) return undefined;
+  let rest = trimmed.slice(':::details'.length);
+  if (rest.startsWith('{')) {
+    const close = rest.indexOf('}');
+    if (close < 0) return undefined;
+    rest = rest.slice(close + 1);
+  }
+  if (!rest) return '';
+  if (rest.startsWith('[')) {
+    const close = rest.indexOf(']');
+    if (close < 0) return undefined;
+    return rest.slice(1, close).trim();
+  }
+  if (/^[ \t]/.test(rest)) return rest.trim();
+  return undefined;
+}
+
+function parseFeishuCalloutHeader(trimmed: string): { tone: string; title: string } | undefined {
+  if (!/^:::callout(?=$|[\s[])/i.test(trimmed)) return undefined;
+  const rest = trimmed.slice(':::callout'.length);
+  if (!rest.trim()) return { tone: 'note', title: '' };
+  if (rest.startsWith('[')) {
+    const close = rest.indexOf(']');
+    if (close < 0) return undefined;
+    const tone = rest.slice(1, close).trim().toLowerCase();
+    if (!(tone in FEISHU_CALLOUT_LABELS)) return undefined;
+    return { tone, title: rest.slice(close + 1).trim() };
+  }
+  if (/^[ \t]/.test(rest)) {
+    const s = rest.trim();
+    const space = s.search(/\s/);
+    const tone = (space < 0 ? s : s.slice(0, space)).toLowerCase();
+    if (!(tone in FEISHU_CALLOUT_LABELS)) return undefined;
+    return { tone, title: space < 0 ? '' : s.slice(space).trim() };
+  }
+  return undefined;
+}
+
+function parseFeishuTabHeader(trimmed: string): string | undefined {
+  if (!/^:::tab(?=$|[\s[])/i.test(trimmed)) return undefined;
+  const rest = trimmed.slice(':::tab'.length);
+  if (rest.startsWith('[')) {
+    const close = rest.indexOf(']');
+    if (close < 0) return undefined;
+    const label = rest.slice(1, close).trim();
+    return label || undefined;
+  }
+  if (/^[ \t]/.test(rest)) {
+    const label = rest.trim();
+    return label || undefined;
+  }
+  return undefined;
+}
+
+function collectFeishuColonBlock(lines: readonly string[], start: number): { body: string; endIndex: number } {
+  if (start >= lines.length) return { body: '', endIndex: lines.length - 1 };
+  const body: string[] = [];
+  let activeFence: { char: '`' | '~'; size: number } | undefined;
+  let depth = 1;
+  let endIndex = lines.length - 1;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (activeFence) {
+      if (closesFenceLine(line, activeFence.char, activeFence.size)) activeFence = undefined;
+      body.push(line);
+      continue;
+    }
+    const opener = parseFenceOpener(line);
+    if (opener) { activeFence = { char: opener.char, size: opener.size }; body.push(line); continue; }
+    const trimmed = stripLeading3(line);
+    if (isColonClose(trimmed)) {
+      depth -= 1;
+      if (depth === 0) { endIndex = i; break; }
+      body.push(line);
+    } else if (isColonOpen(trimmed)) {
+      depth += 1;
+      body.push(line);
+    } else {
+      body.push(line);
+    }
+  }
+  return { body: body.join('\n'), endIndex };
+}
+
+function collectFeishuTabs(lines: readonly string[], start: number): { tabs: Array<{ label: string; body: string }>; endIndex: number } | undefined {
+  const tabs: Array<{ label: string; body: string }> = [];
+  let currentLabel: string | undefined;
+  let currentLines: string[] = [];
+  let activeFence: { char: '`' | '~'; size: number } | undefined;
+  let innerDepth = 0;
+  let endIndex = lines.length - 1;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (activeFence) {
+      if (closesFenceLine(line, activeFence.char, activeFence.size)) activeFence = undefined;
+      if (currentLabel !== undefined) currentLines.push(line);
+      continue;
+    }
+    const opener = parseFenceOpener(line);
+    if (opener) {
+      activeFence = { char: opener.char, size: opener.size };
+      if (currentLabel !== undefined) currentLines.push(line);
+      continue;
+    }
+    const trimmed = stripLeading3(line);
+    if (innerDepth === 0) {
+      const label = parseFeishuTabHeader(trimmed);
+      if (label !== undefined) {
+        if (currentLabel !== undefined) { tabs.push({ label: currentLabel, body: currentLines.join('\n') }); currentLines = []; }
+        currentLabel = label;
+        continue;
+      }
+    }
+    if (isColonClose(trimmed)) {
+      if (innerDepth > 0) {
+        innerDepth -= 1;
+        if (currentLabel !== undefined) currentLines.push(line);
+        continue;
+      }
+      if (currentLabel !== undefined) {
+        tabs.push({ label: currentLabel, body: currentLines.join('\n') });
+        currentLabel = undefined;
+        currentLines = [];
+        const nextNonEmpty = lines.slice(i + 1).map(stripLeading3).find(item => item.trim().length > 0);
+        if (nextNonEmpty && (parseFeishuTabHeader(nextNonEmpty) !== undefined || isColonClose(nextNonEmpty))) continue;
+      }
+      endIndex = i;
+      break;
+    }
+    if (isColonOpen(trimmed) && currentLabel !== undefined) innerDepth += 1;
+    if (currentLabel !== undefined) currentLines.push(line);
+  }
+  if (currentLabel !== undefined) tabs.push({ label: currentLabel, body: currentLines.join('\n') });
+  return tabs.length ? { tabs, endIndex } : undefined;
+}
+
+function normalizeFeishuRichBlocks(md: string, depth = 0): string {
+  if (depth >= 2 || (!md.includes(':::') && !/riffet:(?:metrics|kv|steps)/i.test(md))) return md;
+  const lines = md.split('\n').map(line => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const out: string[] = [];
+  let activeFence: { char: '`' | '~'; size: number } | undefined;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (activeFence) {
+      if (closesFenceLine(line, activeFence.char, activeFence.size)) activeFence = undefined;
+      out.push(line);
+      continue;
+    }
+    const opener = parseFenceOpener(line);
+    if (opener) {
+      const token = opener.rest.trim().split(/[\s,]+/)[0]?.toLowerCase() ?? '';
+      if (opener.topLevel && (token === 'riffet:metrics' || token === 'riffet:kv' || token === 'riffet:steps')) {
+        const bodyLines: string[] = [];
+        let endIndex = lines.length - 1;
+        for (let j = i + 1; j < lines.length; j++) {
+          if (closesFenceLine(lines[j]!, opener.char, opener.size)) { endIndex = j; break; }
+          bodyLines.push(lines[j]!);
+        }
+        const body = bodyLines.join('\n');
+        if (token === 'riffet:steps') {
+          const steps = parseFeishuSteps(body);
+          if (steps) {
+            const list = steps.map((step, index) => {
+              const title = step.title.replace(/\s+/g, ' ');
+              const detail = step.detail.replace(/\s+/g, ' ');
+              return `${index + 1}. ${FEISHU_STEP_SYMBOLS[step.status]} **${title}**${detail ? ` — ${detail}` : ''}`;
+            }).join('\n');
+            out.push('', list, '');
+            i = endIndex;
+            continue;
+          }
+        } else {
+          const metrics = parseFeishuMetrics(body);
+          if (metrics) {
+            const hasDelta = metrics.items.some(item => item.delta.length > 0);
+            const tableLines: string[] = [];
+            if (metrics.title) tableLines.push(`**${metrics.title}**`, '');
+            tableLines.push(hasDelta ? '| Metric | Value | Delta |' : '| Metric | Value |');
+            tableLines.push(hasDelta ? '| --- | --- | --- |' : '| --- | --- |');
+            for (const item of metrics.items) {
+              const l = escapePipeCell(item.label);
+              const v = escapePipeCell(item.value);
+              const d = escapePipeCell(item.delta);
+              tableLines.push(hasDelta ? `| ${l} | **${v}** | ${d} |` : `| ${l} | **${v}** |`);
+            }
+            out.push('', ...tableLines, '');
+            i = endIndex;
+            continue;
+          }
+        }
+      }
+      activeFence = { char: opener.char, size: opener.size };
+      out.push(line);
+      continue;
+    }
+
+    const trimmed = stripLeading3(line);
+    const detailsSummary = parseFeishuDetailsHeader(trimmed);
+    if (detailsSummary !== undefined) {
+      const { body, endIndex } = collectFeishuColonBlock(lines, i + 1);
+      const inner = normalizeFeishuRichBlocks(body, depth + 1);
+      out.push('', quoteBlock(detailsSummary || 'Details', inner), '');
+      i = endIndex;
+      continue;
+    }
+
+    if (/^:::tabs[ \t]*$/i.test(trimmed)) {
+      const collected = collectFeishuTabs(lines, i + 1);
+      if (collected) {
+        for (const tab of collected.tabs) {
+          const inner = normalizeFeishuRichBlocks(tab.body, depth + 1).trim();
+          out.push('', `**${tab.label}**`, ...(inner ? ['', inner] : []), '');
+        }
+        i = collected.endIndex;
+        continue;
+      }
+    }
+
+    const callout = parseFeishuCalloutHeader(trimmed);
+    if (callout) {
+      const { body, endIndex } = collectFeishuColonBlock(lines, i + 1);
+      const inner = normalizeFeishuRichBlocks(body, depth + 1);
+      const label = FEISHU_CALLOUT_LABELS[callout.tone] ?? 'Note';
+      const heading = callout.title ? `${label} · ${callout.title}` : label;
+      out.push('', quoteBlock(heading, inner), '');
+      i = endIndex;
+      continue;
+    }
+
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function isEscapedAt(text: string, index: number): boolean {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) slashes += 1;
+  return slashes % 2 === 1;
+}
+
+function scanInlineCodeMask(line: string, state: { backticks: number | undefined }): boolean[] {
+  const mask = new Array<boolean>(line.length).fill(false);
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '`') {
+      let end = i;
+      while (end < line.length && line[end] === '`') end += 1;
+      const run = end - i;
+      if (!isEscapedAt(line, i)) {
+        if (state.backticks === undefined) state.backticks = run;
+        else if (state.backticks === run) state.backticks = undefined;
+      }
+      for (let k = i; k < end; k++) mask[k] = true;
+      i = end;
+      continue;
+    }
+    if (state.backticks !== undefined) mask[i] = true;
+    i += 1;
+  }
+  return mask;
+}
+
+function findUnescapedPair(line: string, pair: string, from: number, mask: readonly boolean[]): number {
+  for (let i = from; i <= line.length - 2; i++) {
+    if (mask[i] || mask[i + 1]) continue;
+    if (line[i] === pair[0] && line[i + 1] === pair[1] && !isEscapedAt(line, i)) return i;
+  }
+  return -1;
+}
+
+function rewriteInlineSlashParens(line: string, mask: readonly boolean[]): string {
+  if (!line.includes('\\(')) return line;
+  let out = '';
+  let pos = 0;
+  while (pos < line.length) {
+    const open = findUnescapedPair(line, '\\(', pos, mask);
+    if (open < 0) { out += line.slice(pos); break; }
+    const close = findUnescapedPair(line, '\\)', open + 2, mask);
+    if (close < 0) { out += line.slice(pos); break; }
+    const inner = line.slice(open + 2, close).trim();
+    if (!inner) { out += line.slice(pos, close + 2); pos = close + 2; continue; }
+    out += line.slice(pos, open) + inlineCode(inner);
+    pos = close + 2;
+  }
+  return out;
+}
+
+function normalizeFeishuSlashMath(md: string): string {
+  if (!md.includes('\\(') && !md.includes('\\[')) return md;
+  const lines = md.split('\n').map(line => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const out: string[] = [];
+  let activeFence: { char: '`' | '~'; size: number } | undefined;
+  const codeState: { backticks: number | undefined } = { backticks: undefined };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (activeFence) {
+      if (closesFenceLine(line, activeFence.char, activeFence.size)) activeFence = undefined;
+      out.push(line);
+      continue;
+    }
+    if (!line.trim()) codeState.backticks = undefined;
+    const opener = parseFenceOpener(line);
+    if (opener) {
+      activeFence = { char: opener.char, size: opener.size };
+      codeState.backticks = undefined;
+      out.push(line);
+      continue;
+    }
+
+    const mask = scanInlineCodeMask(line, codeState);
+    const open = findUnescapedPair(line, '\\[', 0, mask);
+    if (open >= 0) {
+      let endIdx = -1;
+      let closePos = -1;
+      const sameLineClose = findUnescapedPair(line, '\\]', open + 2, mask);
+      if (sameLineClose >= 0) {
+        endIdx = i;
+        closePos = sameLineClose;
+      } else {
+        for (let j = i + 1; j < lines.length; j++) {
+          const nextLine = lines[j]!;
+          if (parseFenceOpener(nextLine)) break;
+          const nextMask = scanInlineCodeMask(nextLine, { backticks: undefined });
+          const found = findUnescapedPair(nextLine, '\\]', 0, nextMask);
+          if (found >= 0) { endIdx = j; closePos = found; break; }
+        }
+      }
+      if (endIdx >= 0 && closePos >= 0) {
+        const quotePrefix = /^(?:[ \t]*>[ \t]?)+/.exec(line)?.[0] ?? '';
+        const stripQuote = (value: string) => (quotePrefix ? value.replace(/^(?:[ \t]*>[ \t]?)+/, '') : value);
+        const before = rewriteInlineSlashParens(line.slice(0, open), mask.slice(0, open));
+        const endLine = lines[endIdx]!;
+        const afterRaw = endLine.slice(closePos + 2);
+        const afterMask = scanInlineCodeMask(afterRaw, { backticks: undefined });
+        const after = rewriteInlineSlashParens(afterRaw, afterMask).trim();
+
+        const mathLines: string[] = [];
+        if (endIdx === i) {
+          const mid = line.slice(open + 2, closePos).trim();
+          if (mid) mathLines.push(mid);
+        } else {
+          const first = line.slice(open + 2).trim();
+          if (first) mathLines.push(first);
+          for (let j = i + 1; j < endIdx; j++) mathLines.push(stripQuote(lines[j]!));
+          const last = stripQuote(endLine.slice(0, closePos)).trim();
+          if (last) mathLines.push(last);
+        }
+
+        const inner = mathLines.join('\n').trim();
+        if (inner) {
+          const beforeText = stripQuote(before).trim();
+          if (beforeText) out.push(before.trimEnd());
+          if (quotePrefix) {
+            for (const part of inner.split('\n')) out.push(`${quotePrefix}${part.trim() ? inlineCode(part.trim()) : ''}`);
+          } else {
+            out.push('', fence(inner), '');
+          }
+          if (after) out.push(`${quotePrefix}${after}`);
+          codeState.backticks = undefined;
+          i = endIdx;
+          continue;
+        }
+      }
+    }
+
+    out.push(rewriteInlineSlashParens(line, mask));
+  }
+  return out.join('\n');
+}
+
+/**
+ * Safely degrades declarative rich blocks (`:::callout`, `:::details`, `:::tabs`,
+ * `riffet:metrics`/`riffet:kv`, `riffet:steps`) and LaTeX slash math (`\(...\)`, `\[...\]`)
+ * into native Feishu card Markdown structures (quotes, bold headings, lists, tables, code).
+ */
+export function normalizeRichBlocksForFeishu(md: string): string {
+  if (!md.includes(':::') && !/riffet:(?:metrics|kv|steps)/i.test(md) && !md.includes('\\(') && !md.includes('\\[')) {
+    return md;
+  }
+  return normalizeFeishuSlashMath(normalizeFeishuRichBlocks(md));
+}
+
 /** `<font>` is an inline span: one that crosses a line break leaks its closing tag as text. */
 function keepFontOnOneLine(text: string): string {
   if (!text.includes('<font')) return text;
@@ -236,7 +805,8 @@ function pieces(source: string, tables: TableMode, images: ReadonlyMap<string, A
 }
 
 export function renderMarkdown(source: string, options: RenderOptions = {}): CardElement[] {
-  const cleaned = cleanInline(source, options.media);
+  const normalized = normalizeRichBlocksForFeishu(source);
+  const cleaned = cleanInline(normalized, options.media);
   if (!cleaned.trim()) return [];
   if (options.single) {
     // One element: tables are code blocks, since a native table cannot live inside Markdown text.

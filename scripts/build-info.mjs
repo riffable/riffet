@@ -76,6 +76,8 @@ function runBuild() {
       if (typeof bin !== 'string') throw new Error(`${name} does not declare its executable`);
       execFileSync(process.execPath, [resolve(dirname(packagePath), bin), ...args], { cwd: root, env: buildEnv, stdio: 'inherit' });
     };
+    execFileSync(process.execPath, [resolve(root, 'scripts/build-prose.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
+    verifyRecord(record);
     runTool('vite', ['build', '--config', 'apps/web/vite.config.ts']);
     verifyRecord(record);
     runTool('vite', ['build', '--config', 'apps/web/vite.config.ts', '--mode', 'share']);

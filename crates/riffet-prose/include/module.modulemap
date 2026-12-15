@@ -1,0 +1,4 @@
+module RiffetProseC {
+    header "riffet_prose.h"
+    export *
+}
