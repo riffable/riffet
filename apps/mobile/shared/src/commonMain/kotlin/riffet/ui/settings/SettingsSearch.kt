@@ -24,6 +24,8 @@ import riffet.ui.platform.approvalVerificationAvailability
 import riffet.ui.theme.LocalRiffetColors
 import riffet_mobile.shared.generated.resources.*
 
+private val WHITESPACE_PATTERN = Regex("\\s+")
+
 /** One catalogue owns discovery and destinations; renderers only expose their existing labels. */
 internal data class SettingsSearchEntry(
     val id: String,
@@ -151,7 +153,7 @@ internal fun settingsSearchResults(query: String): List<SettingsSearchResult> {
         (it.id != "icons.app" || appIconSupported) && (resourcesAvailable || it.id !in resourceTargets) }.map { entry ->
         SettingsSearchResult(entry, stringResource(entry.title), entry.section.label)
     }
-    val terms = query.trim().split(Regex("\\s+")).map(String::searchText).filter(String::isNotEmpty)
+    val terms = query.trim().split(WHITESPACE_PATTERN).map(String::searchText).filter(String::isNotEmpty)
     if (terms.isEmpty()) return emptyList()
     return resolved.mapNotNull { result ->
         val title = result.title.searchText()

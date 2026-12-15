@@ -165,6 +165,8 @@ internal fun rememberPluginViewIcon(viewId: String?, serverId: String = ""): Ima
     return remember(icon?.digest) { icon?.let(::iconPathsVector) }
 }
 
+private val WHITESPACE_COMMA_PATTERN = Regex("[\\s,]+")
+
 /**
  * Normalised icon paths as a vector drawn like the app's Lucide glyphs: strokes 1.25 wide, round caps and joins, in
  * black for the call site's tint. The name puts it on [riffet.ui.icons.Icon]'s constant-stroke path (the stroke keeps
@@ -172,7 +174,7 @@ internal fun rememberPluginViewIcon(viewId: String?, serverId: String = ""): Ima
  * that does not start at the origin is moved into place by a group, which draws with a scaling stroke.
  */
 internal fun iconPathsVector(icon: IconPaths): ImageVector? = try {
-    val box = icon.viewBox.trim().split(Regex("[\\s,]+")).mapNotNull { it.toFloatOrNull() }
+    val box = icon.viewBox.trim().split(WHITESPACE_COMMA_PATTERN).mapNotNull { it.toFloatOrNull() }
     val (x, y, w, h) = if (box.size == 4) box else listOf(0f, 0f, 24f, 24f)
     val builder = ImageVector.Builder("Lucide·plugin/${icon.digest}", 24.dp, 24.dp, w, h)
     val shifted = x != 0f || y != 0f

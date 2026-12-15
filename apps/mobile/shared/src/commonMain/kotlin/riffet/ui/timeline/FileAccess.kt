@@ -61,12 +61,13 @@ internal data class LocalFileLink(val path: String, val line: Int?)
 
 private val anchorPattern = Regex("#L(\\d+)(?:-L?\\d+)?$", RegexOption.IGNORE_CASE)
 private val lineSuffixPattern = Regex("^(.+?):(\\d+)(?::\\d+)?$")
+private val fragmentPattern = Regex("#.*$")
 
 /** A markdown link that names a local file, with the line from a `#L12` anchor or a trailing `:12`. */
 internal fun localFileLink(href: String): LocalFileLink? {
     val value = markdownLinkDestination(href)
     val anchor = anchorPattern.find(value)?.groupValues?.get(1)
-    val path = localImagePath(value.replace(Regex("#.*$"), "")) ?: return null
+    val path = localImagePath(value.replace(fragmentPattern, "")) ?: return null
     if (path.endsWith("/")) return null
     val suffix = lineSuffixPattern.find(path)
     val line = (anchor ?: suffix?.groupValues?.get(2))?.toIntOrNull()?.takeIf { it > 0 }

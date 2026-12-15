@@ -436,9 +436,11 @@ internal fun MarkdownCodeBlockView(code: String, language: String?, codeStyle: T
 
 internal class CodeCitation(val start: Int, val end: Int, val path: String)
 
+private val CODE_CITATION_PATTERN = Regex("""^(\d+):(\d+):(.+)$""")
+
 /** A fence's info string as `start:end:path` (the web's `citation`), or null for a language. */
 internal fun codeCitation(info: String): CodeCitation? {
-    val match = Regex("""^(\d+):(\d+):(.+)$""").find(info.trim()) ?: return null
+    val match = CODE_CITATION_PATTERN.find(info.trim()) ?: return null
     val start = match.groupValues[1].toIntOrNull() ?: return null
     val end = match.groupValues[2].toIntOrNull() ?: return null
     return CodeCitation(start, end, match.groupValues[3])

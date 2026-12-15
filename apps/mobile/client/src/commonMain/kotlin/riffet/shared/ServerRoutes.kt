@@ -71,9 +71,11 @@ internal fun PairedServices.applyRoutes() {
     TransportPins.replace(servers.mapNotNull { server -> server.tlsFingerprint?.let { server.origin to it } }.toMap())
 }
 
+private val DEVICE_TOKEN_ID_PATTERN = Regex("^wkn_([0-9a-f]+)_")
+
 /** The record id a device token carries: `wkn_<id>_<secret>`. */
 internal fun deviceIdOf(token: String): String? =
-    Regex("^wkn_([0-9a-f]+)_").find(token)?.groupValues?.get(1)
+    DEVICE_TOKEN_ID_PATTERN.find(token)?.groupValues?.get(1)
 
 /**
  * `POST /api/devices/prove` at [baseUrl]: true when the server there holds this device's record.

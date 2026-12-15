@@ -3,6 +3,8 @@ package riffet.shared
 import riffet.contracts.GitCommit
 import riffet.contracts.GitLineChange
 
+private val PATCH_HEADER_PATTERN = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@""")
+
 /** A lane of the history graph: its column and the colour it keeps from the commit that opened it. */
 data class GitGraphLane(val column: Int, val color: Int)
 
@@ -66,7 +68,7 @@ data class GitPatchChunk(val change: GitLineChange, val patchLine: Int)
  */
 fun gitPatchChunks(patch: String): List<GitPatchChunk> {
     val chunks = mutableListOf<GitPatchChunk>()
-    val header = Regex("""^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@""")
+    val header = PATCH_HEADER_PATTERN
     var before = -1
     var after = -1
     var start: Triple<Int, Int, Int>? = null

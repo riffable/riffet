@@ -4,6 +4,8 @@ import riffet.contracts.WorkbenchEvent
 import riffet.core.TimelineItem
 import riffet.core.toolView
 
+private val WHITESPACE_PATTERN = Regex("\\s+")
+
 /** What a searchable message is: a prompt, a reply, or a tool call's title. */
 @kotlinx.serialization.Serializable
 enum class IndexRole { USER, ASSISTANT, TOOL }
@@ -113,7 +115,7 @@ fun ftsQuery(query: String): String? {
     return phrases.takeIf { it.isNotEmpty() }?.joinToString(" ")
 }
 
-fun queryTerms(query: String): List<String> = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+fun queryTerms(query: String): List<String> = query.trim().split(WHITESPACE_PATTERN).filter { it.isNotEmpty() }
 
 /**
  * The part of [text] around the first match of a [query] term, on one line, with every term's
@@ -121,7 +123,7 @@ fun queryTerms(query: String): List<String> = query.trim().split(Regex("\\s+")).
  * shows from its start.
  */
 fun snippet(text: String, query: String, radius: Int = SNIPPET_RADIUS): Pair<String, List<IntRange>> {
-    val flat = text.replace(Regex("\\s+"), " ").trim()
+    val flat = text.replace(WHITESPACE_PATTERN, " ").trim()
     // Matched case-insensitively on the text itself: `lowercase()` can change a string's length,
     // and positions found in the lowered copy would not fit the original.
     val terms = queryTerms(query)

@@ -490,6 +490,9 @@ internal fun ThoughtRow(item: TimelineItem.Thought, streaming: Boolean = false) 
     }
 }
 
+private val SENTENCE_END_PATTERN = Regex("[.。!！?？](\\s|$)")
+private val PARAGRAPH_BREAK_PATTERN = Regex("\\r?\\n[\\t ]*\\r?\\n")
+
 /**
  * The folded title: the first sentence or line, `**` stripped, at most 160 characters. While the
  * reasoning streams it follows the first line of the latest finished paragraph, so it advances
@@ -499,13 +502,13 @@ internal fun reasoningPreview(text: String, running: Boolean = false): String {
     val line = (if (running) streamingReasoningLine(text) else "").ifEmpty {
         text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
     }
-    val stop = Regex("[.。!！?？](\\s|$)").find(line)?.range?.first ?: -1
+    val stop = SENTENCE_END_PATTERN.find(line)?.range?.first ?: -1
     val sentence = (if (stop > 0) line.substring(0, stop + 1) else line).replace("**", "")
     return if (sentence.length > 160) sentence.take(160) + "…" else sentence
 }
 
 private fun streamingReasoningLine(text: String): String {
-    val paragraphs = text.split(Regex("\\r?\\n[\\t ]*\\r?\\n"))
+    val paragraphs = text.split(PARAGRAPH_BREAK_PATTERN)
     for (index in paragraphs.indices.reversed()) {
         val paragraph = paragraphs[index]
         val newline = paragraph.indexOf('\n')

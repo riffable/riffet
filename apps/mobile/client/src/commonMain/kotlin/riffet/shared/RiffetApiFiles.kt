@@ -211,10 +211,13 @@ suspend fun RiffetApi.uploadAttachment(projectId: String?, body: UploadAttachmen
 suspend fun RiffetApi.archiveInfo(projectId: String, path: String): ArchiveInfo =
     get("/api/projects/${projectId.enc()}/archive", listOf("path" to path, "check" to "1")).decode()
 
+private val URI_SCHEME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
+private val URI_ORIGIN_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*")
+
 /** [location] against [base], dot segments removed (RFC 3986 §5.2); the server answers with `../` paths. */
 internal fun resolveLocation(base: String, location: String): String {
-    if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(location)) return location
-    val origin = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#]*").find(base)?.value ?: return location
+    if (URI_SCHEME_PATTERN.containsMatchIn(location)) return location
+    val origin = URI_ORIGIN_PATTERN.find(base)?.value ?: return location
     val basePath = base.removePrefix(origin).substringBefore('#').substringBefore('?')
     val tail = location.indexOfFirst { it == '?' || it == '#' }.let { if (it < 0) "" else location.substring(it) }
     val ref = if (tail.isEmpty()) location else location.substring(0, location.length - tail.length)

@@ -11,6 +11,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+private val WHITESPACE_PATTERN = Regex("\\s+")
+
 /*
  * The screen as the agent sees it (docs/DEVICES.md §3「协议（R3，T1）」): windows of nodes with
  * stable `@eN` refs, bounds on a 0–999 grid, and a diff against the last observation sent. Pure, so
@@ -257,7 +259,7 @@ class ScreenRefs {
         const val MAX_ELEMENTS = 1500
         const val MAX_DEPTH = 80
         const val TEXT_LIMIT = 300
-        fun String.clean(): String? = replace(Regex("\\s+"), " ").trim().take(TEXT_LIMIT).takeIf { it.isNotEmpty() }
+        fun String.clean(): String? = replace(WHITESPACE_PATTERN, " ").trim().take(TEXT_LIMIT).takeIf { it.isNotEmpty() }
     }
 }
 

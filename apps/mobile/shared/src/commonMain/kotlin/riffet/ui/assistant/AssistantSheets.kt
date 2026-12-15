@@ -99,14 +99,17 @@ internal fun AssistantSheets(setup: AssistantSetup, open: AssistantSheet?, onDis
 
 private class MemoryNote(val entry: AssistantMemoryEntry, val title: String, val note: String, val body: String)
 
+private val FRONT_MATTER_PATTERN = Regex("^---\\n([\\s\\S]*?)\\n---\\n?")
+private val HEADING_PATTERN = Regex("^# (.+)\\n?")
+
 /** A topic file's front matter names it and says what it holds; without one its first heading does, else the file name. */
 private fun describe(entry: AssistantMemoryEntry): MemoryNote {
-    val front = Regex("^---\\n([\\s\\S]*?)\\n---\\n?").find(entry.text)
+    val front = FRONT_MATTER_PATTERN.find(entry.text)
     fun field(name: String): String = front?.let {
         Regex("^$name:\\s*(.+)$", RegexOption.MULTILINE).find(it.groupValues[1])?.groupValues?.get(1)?.trim()?.trim('"', '\'')
     }.orEmpty()
     val text = (if (front != null) entry.text.substring(front.value.length) else entry.text).trim()
-    val heading = Regex("^# (.+)\\n?").find(text)
+    val heading = HEADING_PATTERN.find(text)
     return MemoryNote(
         entry,
         field("name").ifEmpty { heading?.groupValues?.get(1)?.trim() ?: entry.name.removeSuffix(".md") },

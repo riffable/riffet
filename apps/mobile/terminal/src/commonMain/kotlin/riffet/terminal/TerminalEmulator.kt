@@ -5,6 +5,9 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.math.max
 import kotlin.math.min
 
+private val ESCAPE_OR_C1_PATTERN = Regex("(\u001B|[\u0080-\u009F])")
+private val NEWLINE_CRLF_PATTERN = Regex("\r?\n")
+
 /**
  * Renders text into a screen. Contains all the terminal-specific knowledge and state. Emulates a subset of the X Window
  * System xterm terminal, which in turn is an emulator for a subset of the Digital Equipment Corporation vt100 terminal.
@@ -39,9 +42,9 @@ class TerminalEmulator(
         /** [encodePaste] for a caller that read the bracketed-paste mode ([isBracketedPasteMode]) earlier. */
         fun encodePaste(text: String, bracketed: Boolean): String {
             // First: Always remove escape key and C1 control characters [0x80,0x9F]:
-            var text = text.replace(Regex("(\u001B|[\u0080-\u009F])"), "")
+            var text = text.replace(ESCAPE_OR_C1_PATTERN, "")
             // Second: Replace all newlines (\n) or CRLF (\r\n) with carriage returns (\r).
-            text = text.replace(Regex("\r?\n"), "\r")
+            text = text.replace(NEWLINE_CRLF_PATTERN, "\r")
             // Then: Implement bracketed paste mode if enabled:
             return if (bracketed) "\u001b[200~$text\u001b[201~" else text
         }

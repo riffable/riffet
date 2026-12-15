@@ -322,7 +322,7 @@ class RiffetApi(
         header(FeaturesHeader, negotiatedFeatures)
         pluginCapabilities(config)
         terminalAppearance?.let { colors ->
-            if (Regex("^#[0-9a-fA-F]{6}$").matches(colors.foreground) && Regex("^#[0-9a-fA-F]{6}$").matches(colors.background)) {
+            if (HEX_COLOR_PATTERN.matches(colors.foreground) && HEX_COLOR_PATTERN.matches(colors.background)) {
                 header("X-Riffet-Terminal-Appearance", "${colors.foreground};${colors.background}")
             }
         }
@@ -386,12 +386,16 @@ class ExportedText(val name: String?, val text: String)
 /** What reopening a conversation's CLI returned; either may be absent depending on the server. */
 class StartSessionResult(val session: Session?, val terminal: TerminalInfo?)
 
+private val HEX_COLOR_PATTERN = Regex("^#[0-9a-fA-F]{6}$")
+private val FILENAME_STAR_PATTERN = Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE)
+private val FILENAME_QUOTED_PATTERN = Regex("filename=\"([^\"]*)\"")
+
 /** `filename*=UTF-8''…` carries the real name; the quoted `filename` is the ASCII fallback. */
 fun dispositionFileName(header: String): String? {
-    Regex("filename\\*=UTF-8''([^;]+)", RegexOption.IGNORE_CASE).find(header)?.let { match ->
+    FILENAME_STAR_PATTERN.find(header)?.let { match ->
         return runCatching { match.groupValues[1].trim().decodeURLPart() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
-    return Regex("filename=\"([^\"]*)\"").find(header)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+    return FILENAME_QUOTED_PATTERN.find(header)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
 }
 
 /** The wire spelling of a backend id is its `@SerialName`, not its Kotlin constant name. */

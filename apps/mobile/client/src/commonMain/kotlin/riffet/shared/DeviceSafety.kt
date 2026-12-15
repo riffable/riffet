@@ -11,6 +11,10 @@ import riffet.contracts.RiffetJson
 import kotlin.random.Random
 import kotlin.time.Clock
 
+private val WHITESPACE_PATTERN = Regex("\\s+")
+private val CAMEL_BOUNDARY_PATTERN = Regex("([a-z])([A-Z])")
+private val NON_ALNUM_PATTERN = Regex("[^a-z0-9]+")
+
 /*
  * The device's own safety rules for screen control (docs/DEVICES.md §5). Nothing here trusts the
  * agent: the category of a tap is read off the screen, grants and per-app policies live on this
@@ -101,14 +105,14 @@ object RiskClassifier {
         for ((w, category) in PREFIX_WORDS) if (n.startsWith(w) && n.length <= w.length + PREFIX_SLACK) return category
         for (w in PUNCT_WORDS) if (n.startsWith(w) && n.drop(w.length).none { it.isLetterOrDigit() }) return RiskCategory.SEND
         if (BOOKING_WORDS.any { w -> BOOKING_PREFIXES.any { n == it + w } }) return RiskCategory.ORDER
-        val lower = raw.lowercase().replace(Regex("\\s+"), " ")
+        val lower = raw.lowercase().replace(WHITESPACE_PATTERN, " ")
         for ((w, category) in ENGLISH) if (lower.startsWith(w) && lower.getOrNull(w.length)?.isLetter() != true) return category
         return null
     }
 
     /** A resource id split on `_ - .` and camel case, e.g. `btn_send`, `sendButton`. */
     fun ofResourceId(id: String?): RiskCategory? {
-        val words = id?.substringAfter(":id/")?.replace(Regex("([a-z])([A-Z])"), "$1 $2")?.lowercase()?.split(Regex("[^a-z0-9]+")).orEmpty()
+        val words = id?.substringAfter(":id/")?.replace(CAMEL_BOUNDARY_PATTERN, "$1 $2")?.lowercase()?.split(NON_ALNUM_PATTERN).orEmpty()
         return words.firstNotNullOfOrNull { RESOURCE_WORDS[it] }
     }
 
@@ -137,7 +141,7 @@ object RiskClassifier {
     }
 
     private fun strong(label: String): RiskCategory? {
-        for (part in listOf(label) + label.split(Regex("\\s+"))) {
+        for (part in listOf(label) + label.split(WHITESPACE_PATTERN)) {
             var t = part.filterNot(Char::isWhitespace)
             EXCLUDED.forEach { t = t.replace(it, "") }
             if (t.isEmpty() || t.length > STRONG_MAX_LEN) continue

@@ -3,6 +3,8 @@ package riffet.ui.composer
 import platform.Foundation.NSHomeDirectory
 import riffet.cache.DirectoryLocalFiles
 
+private val UNSAFE_NAME_PATTERN = Regex("[^A-Za-z0-9_-]")
+
 /**
  * One file per entry, written atomically before the POST: a crash between the request and its
  * answer must still leave the exact request on disk (see the package comment in `Outbox.kt`).
@@ -13,7 +15,7 @@ private class MacOutboxStore(serverUrl: String? = null) : OutboxStore {
 
     private fun name(sessionId: String, commandId: String) = "${sessionId.safe()}.${commandId.safe()}.json"
 
-    private fun String.safe() = replace(Regex("[^A-Za-z0-9_-]"), "_")
+    private fun String.safe() = replace(UNSAFE_NAME_PATTERN, "_")
 
     override fun list(sessionId: String): List<OutboxEntry> {
         val prefix = "${sessionId.safe()}."

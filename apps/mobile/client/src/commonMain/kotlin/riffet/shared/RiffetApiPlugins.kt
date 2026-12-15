@@ -10,6 +10,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.decodeFromJsonElement
 
+private val UNSAFE_FILENAME_PATTERN = Regex("[^a-zA-Z0-9._-]")
+
 /** Management calls target this API's service and use its bearer token, including multipart upload. */
 @Throws(Exception::class)
 suspend fun RiffetApi.updatePlugin(id: String, update: PluginUpdate): PluginDescriptor =
@@ -43,7 +45,7 @@ suspend fun RiffetApi.deletePluginData(id: String): List<PluginDescriptor> =
 @Throws(Exception::class)
 suspend fun RiffetApi.installPluginPackage(bytes: ByteArray, fileName: String, grant: List<String>, trusted: Boolean = false): PluginInstallationResult {
     require(bytes.size <= 32 * 1024 * 1024) { "Package exceeds 32 MB" }
-    val name = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(128).ifEmpty { "plugin.tgz" }
+    val name = fileName.replace(UNSAFE_FILENAME_PATTERN, "_").take(128).ifEmpty { "plugin.tgz" }
     val body = MultiPartFormDataContent(formData {
         append("package", bytes, Headers.build {
             append(HttpHeaders.ContentType, "application/gzip")

@@ -824,5 +824,7 @@ internal fun backendName(id: NativeBackendId?): String = when (id) {
     NativeBackendId.CURSOR, null -> "Cursor"
 }
 
+private val HOME_PREFIX_PATTERN = Regex("^/(?:Users|home)/[^/]+")
+
 private fun tildePath(path: String): String =
-    Regex("^/(?:Users|home)/[^/]+").replace(path, "~")
+    HOME_PREFIX_PATTERN.replace(path, "~")

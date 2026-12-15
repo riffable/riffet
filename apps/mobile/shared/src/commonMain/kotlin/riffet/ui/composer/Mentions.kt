@@ -19,6 +19,8 @@ import riffet.shared.memberOf
 import riffet.shared.sortTeamMembers
 import riffet.ui.state.SessionStore
 
+private const val MENTION_PUNCTUATION = ",.;:!?，。；：！？、"
+
 /** A team member the `@` menu offers, with the project it is bound to when it has one. */
 class MentionMember(val member: AgentMember, val projectName: String?)
 
@@ -58,8 +60,19 @@ class MentionTargets(val members: List<MentionMember>, val agents: List<MentionA
 }
 
 /** `@name` at the start or after a space, and followed by the end, a space or punctuation. */
-private fun mentionedIn(text: String, name: String): Boolean =
-    Regex("(?:^|\\s)@" + Regex.escape(name) + "(?=$|[\\s,.;:!?，。；：！？、])").containsMatchIn(text)
+private fun mentionedIn(text: String, name: String): Boolean {
+    if (name.isEmpty()) return false
+    val token = "@$name"
+    var start = text.indexOf(token)
+    while (start >= 0) {
+        val beforeOk = start == 0 || text[start - 1].isWhitespace()
+        val end = start + token.length
+        val afterOk = end == text.length || text[end].isWhitespace() || text[end] in MENTION_PUNCTUATION
+        if (beforeOk && afterOk) return true
+        start = text.indexOf(token, start + 1)
+    }
+    return false
+}
 
 /** The targets for [session]; null where `@` does not call anyone (a quick chat or no available agents/members). */
 @Composable

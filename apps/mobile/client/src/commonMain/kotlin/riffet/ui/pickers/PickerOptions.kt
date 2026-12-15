@@ -61,6 +61,7 @@ fun cleanLabel(value: String): String =
 // a pattern far slower than the JVM.
 private val INVISIBLE = Regex("[\u200B-\u200D\uFEFF]")
 private val WHITESPACE_RUN = Regex("\\s+")
+private val TRAILING_1M_MARKER = Regex("(?:\\[1m\\])+$", RegexOption.IGNORE_CASE)
 
 /** Only the two catalog categories the CLI exposes as controls are parameters. */
 private val PARAM_CATEGORIES = setOf("thought_level", "model_config")
@@ -355,7 +356,7 @@ fun resolveModelSelection(catalog: List<ModelInfo>, selection: String?): ParsedS
         return ParsedSelection(info.value, normalizeEffortAlias(info, parsed.params))
     }
     if (parsed.model.endsWith("[1m]", ignoreCase = true)) {
-        val base = parsed.model.replace(Regex("(?:\\[1m\\])+$", RegexOption.IGNORE_CASE), "")
+        val base = parsed.model.replace(TRAILING_1M_MARKER, "")
         val info = catalog.firstOrNull { it.value == base }
         if (info?.configOptions?.any { it.id == "context" && it.options.any { option -> option.value == "1m" } } == true) {
             val merged = linkedMapOf("context" to "1m").apply { putAll(normalizeEffortAlias(info, parsed.params)) }

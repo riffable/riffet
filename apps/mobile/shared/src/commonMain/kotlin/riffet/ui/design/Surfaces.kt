@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import riffet.theme.RiffetColors
 import riffet.ui.theme.LocalRiffetMotion
 
+private val HEX_COLOR_ALPHA_PATTERN = Regex("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+
 /**
  * The app's surface layers, derived from the palette in scope so every theme gets them without a
  * new colour role:
@@ -117,7 +119,7 @@ internal fun riffetSurfaces(colors: RiffetColors, dark: Boolean, recipe: Surface
 
 /** Strict hex parsing, also for cached documents received before their server was upgraded. */
 private fun designColor(raw: String): Color? {
-    if (!Regex("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$").matches(raw)) return null
+    if (!HEX_COLOR_ALPHA_PATTERN.matches(raw)) return null
     val value = raw.substring(1).toLongOrNull(16) ?: return null
     val rgb = if (raw.length == 9) value shr 8 else value
     return Color(((rgb shr 16) and 255).toFloat() / 255f, ((rgb shr 8) and 255).toFloat() / 255f,

@@ -1264,6 +1264,8 @@ internal fun MemberComposer(
     )
 }
 
+private val HOME_TILDE_PATTERN = Regex("^(/Users/[^/]+|(/[^/]+)?/home/[^/]+|/root)(?=/|$)")
+
 /** The web's `tildePath`, also covering Linux homes (`/home/x`, `/<mount>/home/x`, `/root`). */
 internal fun tildePath(path: String): String =
-    path.replace(Regex("^(/Users/[^/]+|(/[^/]+)?/home/[^/]+|/root)(?=/|$)"), "~")
+    path.replace(HOME_TILDE_PATTERN, "~")
