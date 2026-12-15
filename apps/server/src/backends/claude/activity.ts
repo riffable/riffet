@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { open, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { canonicalPathSync } from '@riffet/plugin-api/kit';
-import type { NativeActivity, NativeModelFallback, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
+import type { NativeActivity, NativeActivityCommand, NativeModelFallback, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { taskReportDetail } from '../../../../../packages/timeline/src/values.js';
+import { formatContextCommandSummary, parseClaudeContextCommand } from './context-command.js';
+import { formatCostCommandSummary, parseClaudeCostCommand } from './cost-command.js';
 import { claudeModelName } from './models.js';
 import { forkedSkill } from './subagents.js';
 import {
@@ -245,9 +247,19 @@ export function compactedOutput(output: { stream: 'stdout' | 'stderr'; text: str
   return output.stream === 'stdout' && /^Compacted\b/.test(clipDetail(output.text));
 }
 
-/** `<command-name>/compact</command-name>` → `compact`. */
+/** `<command-name>/compact</command-name>` → `compact` (tolerates `<command-message>` before `<command-name>`). */
 export function commandNameOf(text: string): string | undefined {
-  return /^\s*<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(text)?.[1];
+  const trimmed = text.trimStart();
+  if (!/^<command-(?:message|name)>/.test(trimmed)) return undefined;
+  return /<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/.exec(trimmed)?.[1];
+}
+
+/** `<command-args>foo</command-args>` → `foo`, when the row opens with command markup. */
+export function commandArgsOf(text: string): string | undefined {
+  const trimmed = text.trimStart();
+  if (!/^<command-(?:message|name)>/.test(trimmed)) return undefined;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(trimmed)?.[1]?.trim();
+  return args || undefined;
 }
 
 /** A shell command the reader ran with `!`, as the CLI records it when it starts: `<bash-input>ls</bash-input>`. */
@@ -329,7 +341,7 @@ export interface ClaudeActivitiesState {
   prompt?: string;
   awaitingSummary?: string;
   bareCommand?: { name: string; promptId?: string };
-  lastCommand?: { name: string; promptId?: string };
+  lastCommand?: { name: string; args?: string; promptId?: string };
   shell?: string;
 }
 
@@ -379,7 +391,7 @@ export class ClaudeActivities {
   private awaitingSummary?: string;
   /** The bare `/compact` row that stands for the user's command; its `<command-name>` twin adds nothing. */
   private bareCommand?: { name: string; promptId?: string };
-  private lastCommand?: { name: string; promptId?: string };
+  private lastCommand?: { name: string; args?: string; promptId?: string };
   /** The `!` command whose output has not been written yet. */
   private shell?: string;
 
@@ -407,9 +419,14 @@ export class ClaudeActivities {
     return restored;
   }
 
-  state(): ClaudeActivitiesState {
+  state(retainResultIds?: ReadonlySet<string>): ClaudeActivitiesState {
+    const items = this.states.list().map(item => {
+      if (item.kind !== 'local_command' || isLiveActivity(item) || !item.command?.result || retainResultIds?.has(item.id)) return item;
+      const { result: _omitted, ...command } = item.command;
+      return { ...item, command };
+    });
     return {
-      items: this.states.list(),
+      items,
       ...(this.runs.size ? { runs: [...this.runs].map(([id, run]): [string, string | null] => [id, run ?? null]) } : {}),
       ...(this.byToolCall.size ? { byToolCall: [...this.byToolCall] } : {}),
       ...(this.outputs.size ? { outputs: [...this.outputs] } : {}),
@@ -812,19 +829,30 @@ export class ClaudeActivities {
    * A `<command-name>` row. True when it only repeats a command the bare row already showed (`/compact`),
    * so it must not become a second bubble; the name still labels the output that follows.
    */
-  commandRow(name: string, promptId: string | undefined): boolean {
+  commandRow(name: string, promptId: string | undefined, args?: string): boolean {
     // The two rows do not always share a prompt id (the CLI gave them different ones in 2.1.302), so the name and the order decide.
     const repeated = this.bareCommand !== undefined && this.bareCommand.name === name;
-    this.lastCommand = { name, ...(promptId ? { promptId } : {}) };
+    this.lastCommand = { name, ...(args ? { args } : {}), ...(promptId ? { promptId } : {}) };
     if (repeated) this.bareCommand = undefined;
     return repeated;
   }
 
   /** Output a local command printed. `Compacted…` belongs to the compaction and adds no row of its own. */
-  localOutput(output: { stream: 'stdout' | 'stderr'; text: string }, uuid: string, promptId: string | undefined, at: string, runId: string | undefined): MappedEvent[] {
+  localOutput(
+    output: { stream: 'stdout' | 'stderr'; text: string },
+    uuid: string,
+    promptId: string | undefined,
+    at: string,
+    runId: string | undefined,
+    commandRun?: { command?: string; args?: string },
+  ): MappedEvent[] {
     const plain = clipDetail(output.text, ACTIVITY_BLOB_LIMIT);
-    const command = this.lastCommand;
+    const previous = this.lastCommand;
     this.lastCommand = undefined;
+    const commandName = commandRun?.command?.replace(/^\//, '').trim() || previous?.name;
+    const commandArgs = commandRun?.args !== undefined
+      ? commandRun.args.trim() || undefined
+      : (!commandRun?.command || commandName === previous?.name ? previous?.args : undefined);
     if (!plain) return [];
     // `/compact` that printed something other than "Compacted…" before any boundary did not compact.
     if (this.compaction && !/^Compacted\b/.test(plain)) {
@@ -833,13 +861,30 @@ export class ClaudeActivities {
       const known = this.states.get(open.id);
       if (known) return this.put({ ...known, status: 'failed', endedAt: at, detail: clipDetail(plain) }, at, runId);
     }
-    if (command?.name === 'compact' || /^Compacted\b/.test(plain)) return [];
-    const blobRef = plain.length > ACTIVITY_DETAIL_LIMIT ? this.hooks.putBlob?.(plain) : undefined;
+    if (commandName === 'compact' || /^Compacted\b/.test(plain)) return [];
+    const parsedContext = commandName === 'context' && output.stream === 'stdout' ? parseClaudeContextCommand(output.text) : undefined;
+    const parsedCost = !parsedContext && commandName === 'cost' && output.stream === 'stdout' ? parseClaudeCostCommand(output.text) : undefined;
+    const detail = parsedContext ? clipDetail(formatContextCommandSummary(parsedContext))
+      : parsedCost ? clipDetail(formatCostCommandSummary(parsedCost))
+      : clipDetail(plain);
+    const blobRef = plain.length > ACTIVITY_DETAIL_LIMIT || ((parsedContext || parsedCost) && plain !== detail)
+      ? this.hooks.putBlob?.(plain)
+      : undefined;
+    const result = parsedContext ? { kind: 'context' as const, context: parsedContext }
+      : parsedCost ? { kind: 'cost' as const, cost: parsedCost }
+      : undefined;
+    const command: NativeActivityCommand | undefined = commandName
+      ? {
+        name: commandName,
+        ...(commandArgs ? { args: commandArgs } : {}),
+        ...(result ? { result } : {}),
+      }
+      : undefined;
     return this.put({
       id: activityId('claude', `local:${uuid}`), kind: 'local_command', status: output.stream === 'stderr' ? 'failed' : 'completed',
-      title: command ? `/${command.name}` : activityTitle(plain, '本地命令'), detail: clipDetail(plain),
+      title: commandName ? `/${commandName}` : activityTitle(plain, '本地命令'), detail,
       ...(blobRef ? { blobRef } : {}), startedAt: at, endedAt: at, durationMs: 0,
-      ...(command ? { command: { name: command.name } } : {}),
+      ...(command ? { command } : {}),
     }, at, runId);
   }
 

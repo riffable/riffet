@@ -186,7 +186,7 @@ export function useConversationCommands(options: Options) {
       query('mcp', t`MCP 服务`, !!session.projectId && !!capabilities?.supportsMcpQuery),
       query('skills', t`会话技能`),
       query('help', t`可用命令`),
-      open('status', t`会话信息`, paneActive, current => ui.setSessionInfoOpen(current.session.id, true)),
+      query('status', t`会话状态`),
       open('diff', t`查看变更`, paneActive && changes, () => { ui.set({ panelTab: 'changes' }); ui.setPanelOpen(true); }),
       open('terminal', t`打开终端`, terminal, current => current.openTerminal?.()),
       open('handoff', t`交接会话…`, handoff && !working, current => current.openHandoff?.()),

@@ -86,7 +86,7 @@ function queuedInputEvents(runs: readonly Run[], session: Session, row: ClaudeRo
   }
   const candidates = runs.flatMap(run => {
     const native = run.native;
-    if (!native?.nativeInputBoundary || native.backendId !== backendId || native.nativeSessionId !== nativeSessionId) return [];
+    if (!native?.nativeInputBoundary || native.slashCommand || native.backendId !== backendId || native.nativeSessionId !== nativeSessionId) return [];
     let fence: Record<string, unknown> | undefined;
     try { fence = asRecord(JSON.parse(native.nativeInputBoundary)); } catch { return []; }
     if (fence?.type !== 'claude-transcript' || fence.nativeSessionId !== nativeSessionId
@@ -367,6 +367,9 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
         { name: 'plan', description: 'Enable Plan mode or view the current plan' },
         { name: 'model', description: 'Change the Claude model' },
         { name: 'permissions', description: 'View native permission rules' },
+        // /context and /cost write structured output to the transcript; keep them inline in the conversation.
+        { name: 'context', description: 'Visualize current context usage as a colored grid', result: 'conversation' },
+        { name: 'cost', description: 'Show the total cost and duration of the current session', result: 'conversation' },
       ],
       compactCommand: 'compact',
       inlineSkills: true,

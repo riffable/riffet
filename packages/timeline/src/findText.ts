@@ -100,7 +100,29 @@ export function findableText(item: TimelineItem | TimelineRow, root?: string): s
       // A compaction shows its state and sizes, not its title.
       if (activity.kind === 'background_task') parts = [activity.title || command, command && activity.title.trim() !== command.trim() ? command : undefined];
       else if (activity.kind === 'local_command' && command) parts = [command, activity.detail];
-      else if (activity.kind === 'local_command') parts = [name && `/${name}`, activity.detail || (name ? undefined : activity.title)];
+      else if (activity.kind === 'local_command' && activity.command?.result?.kind === 'context' && activity.command.result.context) {
+        const report = activity.command.result.context;
+        parts = [
+          name && `/${name}`,
+          report.model,
+          ...report.categories.map((cat) => cat.label),
+          report.autoCompact?.note,
+          ...(report.sections ?? []).map((sec) => sec.title),
+          ...(report.suggestions ?? []).flatMap((item) => [item.title, item.savings, item.detail]),
+        ];
+      } else if (activity.kind === 'local_command' && activity.command?.result?.kind === 'cost' && activity.command.result.cost) {
+        const report = activity.command.result.cost;
+        parts = [
+          name && `/${name}`,
+          report.totalCostText,
+          report.note,
+          report.apiDuration,
+          report.wallDuration,
+          ...report.models.map((item) => item.model),
+          report.promptCache,
+          report.spendLimit,
+        ];
+      } else if (activity.kind === 'local_command') parts = [name && `/${name}`, activity.detail || (name ? undefined : activity.title)];
       break;
     }
   }

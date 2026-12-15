@@ -1,4 +1,7 @@
-import { AGENT_CALL_BUDGET, type ModelInfo, type NativeSlashItem, type NativeStatus } from '@contracts';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { AGENT_CALL_BUDGET, type LoadedExtensions, type ModelInfo, type NativeSlashItem, type NativeStatus } from '@contracts';
 import {
   AGENT_PROTOCOL_VERSION, type AgentAvailability, type AgentBackend, type AgentCapabilities,
   type AgentConfigurePatch, type AgentConfigureResult, type AgentContext, type AgentExternal, type AgentHost,
@@ -119,6 +122,26 @@ export class DroidBackend implements AgentBackend {
 
   async available(_host: AgentHost, profile: AgentProfile): Promise<AgentAvailability> {
     return await probeDroidCli(profile);
+  }
+
+  async loadedExtensions(_host: AgentHost, project: AgentProjectView, _profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+    const readMcpFile = async (filePath: string): Promise<string[]> => {
+      try {
+        const parsed = JSON.parse(await readFile(filePath, 'utf8')) as { mcpServers?: Record<string, { disabled?: boolean; enabled?: boolean }> };
+        const servers = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+        return Object.entries(servers).flatMap(([name, value]) => {
+          const trimmed = name.trim();
+          return trimmed && value?.disabled !== true && value?.enabled !== false ? [trimmed] : [];
+        });
+      } catch {
+        return [];
+      }
+    };
+    const names = new Set<string>([
+      ...(await readMcpFile(join(homedir(), '.factory', 'mcp.json'))),
+      ...(await readMcpFile(join(project.cwd, '.factory', 'mcp.json'))),
+    ]);
+    return { mcp: [...names].map(name => ({ name })), skills: [] };
   }
 
   normalizeModel(model: string): string {

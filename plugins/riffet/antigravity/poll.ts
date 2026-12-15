@@ -6,7 +6,7 @@ import { agyToolPermission } from './config.js';
 import { editableComposer, onboardingScreen, readyComposer } from './composer.js';
 import { queueConfiguration } from './config-queue.js';
 import { launchProfile, nativeModels } from './models.js';
-import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord } from './protocol.js';
+import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord, type AgySnapshot } from './protocol.js';
 import { receipts } from './receipts.js';
 import { AgyRpc } from './rpc.js';
 import { interactionOf } from './interactions.js';
@@ -671,21 +671,99 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
     else if (runtime.appearancePending) queueConfiguration(hub, runtime);
   }
   if (!runtime.host.view.session(session.id)?.configPending) await adoptObservedConfig(runtime, session, status);
-  const meter = status.context_window;
-  if (Number.isFinite(meter?.context_window_size) && meter.context_window_size > 0) {
-    const usage = meter.current_usage;
-    const used =
-      Number(usage?.input_tokens ?? 0) +
-      Number(usage?.cache_read_input_tokens ?? 0) +
-      Number(usage?.cache_creation_input_tokens ?? 0);
-    if (usage || used > 0) {
-      const context = { used, size: meter.context_window_size, breakdown: [] };
-      const contextJson = JSON.stringify(context);
-      if (contextJson !== runtime.lastContextJson) {
-        runtime.lastContextJson = contextJson;
-        runtime.host.emit(session.id, { type: 'context', context });
-      }
+  const context = buildAgyContext(runtime.snapshot, status.context_window);
+  if (context) {
+    const contextJson = JSON.stringify(context);
+    if (contextJson !== runtime.lastContextJson) {
+      runtime.lastContextJson = contextJson;
+      runtime.host.emit(session.id, { type: 'context', context });
     }
   }
   changed(hub, runtime);
+}
+
+const AGY_TOKEN_GROUP_META: Record<string, { id: string; label: string }> = {
+  TOKEN_TYPE_SYSTEM_PROMPT: { id: 'system_prompt', label: 'System prompt' },
+  '1': { id: 'system_prompt', label: 'System prompt' },
+  TOKEN_TYPE_TOOLS: { id: 'system_tools', label: 'System tools' },
+  '2': { id: 'system_tools', label: 'System tools' },
+  TOKEN_TYPE_RULES: { id: 'rules', label: 'Rules' },
+  '3': { id: 'rules', label: 'Rules' },
+  TOKEN_TYPE_MCP_TOOLS: { id: 'mcp_tools', label: 'MCP tools' },
+  '4': { id: 'mcp_tools', label: 'MCP tools' },
+  TOKEN_TYPE_SKILLS: { id: 'skills', label: 'Skills' },
+  '5': { id: 'skills', label: 'Skills' },
+  TOKEN_TYPE_SUBAGENTS: { id: 'subagents', label: 'Subagents' },
+  '6': { id: 'subagents', label: 'Subagents' },
+  TOKEN_TYPE_CHAT_MESSAGES: { id: 'messages', label: 'Messages' },
+  '7': { id: 'messages', label: 'Messages' },
+  TOKEN_TYPE_WORKFLOWS: { id: 'workflows', label: 'Workflows' },
+  '8': { id: 'workflows', label: 'Workflows' },
+  TOKEN_TYPE_PLUGINS: { id: 'plugins', label: 'Plugins' },
+  '9': { id: 'plugins', label: 'Plugins' },
+  TOKEN_TYPE_FLOWS: { id: 'flows', label: 'Flows' },
+  '10': { id: 'flows', label: 'Flows' },
+};
+
+function agyTokenGroupsBreakdown(cwu: AgyRecord | undefined): Array<{ id: string; label: string; tokens: number }> {
+  const groups = cwu?.tokenGroups ?? cwu?.token_groups;
+  if (!Array.isArray(groups)) return [];
+  const merged = new Map<string, { id: string; label: string; tokens: number }>();
+  for (const group of groups) {
+    if (!group || typeof group !== 'object') continue;
+    const tokens = Number(group.numTokens ?? group.num_tokens ?? 0);
+    if (!Number.isFinite(tokens) || tokens <= 0) continue;
+    const typeKey = String(group.type ?? '');
+    const meta = AGY_TOKEN_GROUP_META[typeKey] ?? {
+      id: typeof group.name === 'string' && group.name.trim()
+        ? group.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'other'
+        : 'other',
+      label: typeof group.name === 'string' && group.name.trim() ? group.name.trim() : 'Other',
+    };
+    const existing = merged.get(meta.id);
+    if (existing) existing.tokens += Math.round(tokens);
+    else merged.set(meta.id, { id: meta.id, label: meta.label, tokens: Math.round(tokens) });
+  }
+  return [...merged.values()];
+}
+
+function agyStatusUsageBreakdown(usage: AgyRecord | undefined): Array<{ id: string; label: string; tokens: number }> {
+  if (!usage || typeof usage !== 'object') return [];
+  const entries: Array<[string, string, unknown]> = [
+    ['cacheRead', '缓存读取', usage.cache_read_input_tokens],
+    ['cacheWrite', '缓存写入', usage.cache_creation_input_tokens],
+    ['input', '未缓存输入', usage.input_tokens],
+  ];
+  return entries.flatMap(([id, label, raw]) => {
+    const tokens = Number(raw);
+    return Number.isFinite(tokens) && tokens > 0 ? [{ id, label, tokens: Math.round(tokens) }] : [];
+  });
+}
+
+function finiteNonNeg(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function buildAgyContext(snapshot: AgySnapshot | undefined, meter: AgyRecord | undefined) {
+  const cwu = snapshot?.contextWindowUsage;
+  const cwuSize = finiteNonNeg(cwu?.maxContextTokens ?? cwu?.max_context_tokens);
+  const cwuUsed = finiteNonNeg(cwu?.estimatedTokensUsed ?? cwu?.estimated_tokens_used);
+  const meterSize = finiteNonNeg(meter?.context_window_size);
+  const usage = meter?.current_usage && typeof meter.current_usage === 'object' ? meter.current_usage : undefined;
+  const meterUsed =
+    finiteNonNeg(usage?.input_tokens) +
+    finiteNonNeg(usage?.cache_read_input_tokens) +
+    finiteNonNeg(usage?.cache_creation_input_tokens);
+  const size = meterSize > 0 ? Math.round(meterSize) : cwuSize > 0 ? Math.round(cwuSize) : 0;
+  if (size <= 0) return undefined;
+  const groupBreakdown = agyTokenGroupsBreakdown(cwu);
+  if (groupBreakdown.length > 0) {
+    const used = meterUsed > 0 ? Math.round(meterUsed) : (cwuUsed > 0 ? Math.round(cwuUsed) : groupBreakdown.reduce((s, item) => s + item.tokens, 0));
+    return { used, size, breakdown: groupBreakdown, breakdownEstimated: true };
+  }
+  if (usage || meterUsed > 0) {
+    return { used: Math.round(meterUsed), size, breakdown: agyStatusUsageBreakdown(usage) };
+  }
+  return undefined;
 }

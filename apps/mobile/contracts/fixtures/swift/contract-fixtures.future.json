@@ -6460,6 +6460,90 @@
         },
         "command": {
           "name": "text",
+          "args": "text",
+          "result": {
+            "kind": "context",
+            "context": {
+              "model": "text",
+              "used": 1,
+              "size": 1,
+              "percent": 1,
+              "estimated": true,
+              "autoCompact": {
+                "tokens": 1,
+                "note": "text",
+                "futureField": 4
+              },
+              "categories": [
+                {
+                  "id": "text",
+                  "label": "text",
+                  "tokens": 1,
+                  "percent": 1,
+                  "role": "used",
+                  "futureField": 4
+                }
+              ],
+              "sections": [
+                {
+                  "id": "text",
+                  "title": "text",
+                  "command": "text",
+                  "totalItems": 1,
+                  "totalTokens": 1,
+                  "items": [
+                    {
+                      "name": "text",
+                      "tokens": 1,
+                      "tokensText": "text",
+                      "group": "text",
+                      "futureField": 4
+                    }
+                  ],
+                  "futureField": 4
+                }
+              ],
+              "suggestions": [
+                {
+                  "title": "text",
+                  "savings": "text",
+                  "detail": "text",
+                  "tone": "info",
+                  "futureField": 4
+                }
+              ],
+              "futureField": 4
+            },
+            "cost": {
+              "totalCostUsd": 1,
+              "totalCostText": "text",
+              "note": "text",
+              "apiDuration": "text",
+              "wallDuration": "text",
+              "codeChanges": {
+                "added": 1,
+                "removed": 1,
+                "futureField": 4
+              },
+              "models": [
+                {
+                  "model": "text",
+                  "inputTokens": 1,
+                  "outputTokens": 1,
+                  "cacheReadTokens": 1,
+                  "cacheWriteTokens": 1,
+                  "webSearchRequests": 1,
+                  "costUsd": 1,
+                  "costText": "text",
+                  "futureField": 4
+                }
+              ],
+              "promptCache": "text",
+              "spendLimit": "text",
+              "futureField": 4
+            },
+            "futureField": 4
+          },
           "futureField": 4
         },
         "modelFallback": {
@@ -7668,6 +7752,90 @@
         },
         "command": {
           "name": "text",
+          "args": "text",
+          "result": {
+            "kind": "context",
+            "context": {
+              "model": "text",
+              "used": 1,
+              "size": 1,
+              "percent": 1,
+              "estimated": true,
+              "autoCompact": {
+                "tokens": 1,
+                "note": "text",
+                "futureField": 4
+              },
+              "categories": [
+                {
+                  "id": "text",
+                  "label": "text",
+                  "tokens": 1,
+                  "percent": 1,
+                  "role": "used",
+                  "futureField": 4
+                }
+              ],
+              "sections": [
+                {
+                  "id": "text",
+                  "title": "text",
+                  "command": "text",
+                  "totalItems": 1,
+                  "totalTokens": 1,
+                  "items": [
+                    {
+                      "name": "text",
+                      "tokens": 1,
+                      "tokensText": "text",
+                      "group": "text",
+                      "futureField": 4
+                    }
+                  ],
+                  "futureField": 4
+                }
+              ],
+              "suggestions": [
+                {
+                  "title": "text",
+                  "savings": "text",
+                  "detail": "text",
+                  "tone": "info",
+                  "futureField": 4
+                }
+              ],
+              "futureField": 4
+            },
+            "cost": {
+              "totalCostUsd": 1,
+              "totalCostText": "text",
+              "note": "text",
+              "apiDuration": "text",
+              "wallDuration": "text",
+              "codeChanges": {
+                "added": 1,
+                "removed": 1,
+                "futureField": 4
+              },
+              "models": [
+                {
+                  "model": "text",
+                  "inputTokens": 1,
+                  "outputTokens": 1,
+                  "cacheReadTokens": 1,
+                  "cacheWriteTokens": 1,
+                  "webSearchRequests": 1,
+                  "costUsd": 1,
+                  "costText": "text",
+                  "futureField": 4
+                }
+              ],
+              "promptCache": "text",
+              "spendLimit": "text",
+              "futureField": 4
+            },
+            "futureField": 4
+          },
           "futureField": 4
         },
         "modelFallback": {
@@ -8450,6 +8618,90 @@
       },
       "command": {
         "name": "text",
+        "args": "text",
+        "result": {
+          "kind": "context",
+          "context": {
+            "model": "text",
+            "used": 1,
+            "size": 1,
+            "percent": 1,
+            "estimated": true,
+            "autoCompact": {
+              "tokens": 1,
+              "note": "text",
+              "futureField": 4
+            },
+            "categories": [
+              {
+                "id": "text",
+                "label": "text",
+                "tokens": 1,
+                "percent": 1,
+                "role": "used",
+                "futureField": 4
+              }
+            ],
+            "sections": [
+              {
+                "id": "text",
+                "title": "text",
+                "command": "text",
+                "totalItems": 1,
+                "totalTokens": 1,
+                "items": [
+                  {
+                    "name": "text",
+                    "tokens": 1,
+                    "tokensText": "text",
+                    "group": "text",
+                    "futureField": 4
+                  }
+                ],
+                "futureField": 4
+              }
+            ],
+            "suggestions": [
+              {
+                "title": "text",
+                "savings": "text",
+                "detail": "text",
+                "tone": "info",
+                "futureField": 4
+              }
+            ],
+            "futureField": 4
+          },
+          "cost": {
+            "totalCostUsd": 1,
+            "totalCostText": "text",
+            "note": "text",
+            "apiDuration": "text",
+            "wallDuration": "text",
+            "codeChanges": {
+              "added": 1,
+              "removed": 1,
+              "futureField": 4
+            },
+            "models": [
+              {
+                "model": "text",
+                "inputTokens": 1,
+                "outputTokens": 1,
+                "cacheReadTokens": 1,
+                "cacheWriteTokens": 1,
+                "webSearchRequests": 1,
+                "costUsd": 1,
+                "costText": "text",
+                "futureField": 4
+              }
+            ],
+            "promptCache": "text",
+            "spendLimit": "text",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
         "futureField": 4
       },
       "modelFallback": {
@@ -8696,6 +8948,90 @@
       },
       "command": {
         "name": "text",
+        "args": "text",
+        "result": {
+          "kind": "context",
+          "context": {
+            "model": "text",
+            "used": 1,
+            "size": 1,
+            "percent": 1,
+            "estimated": true,
+            "autoCompact": {
+              "tokens": 1,
+              "note": "text",
+              "futureField": 4
+            },
+            "categories": [
+              {
+                "id": "text",
+                "label": "text",
+                "tokens": 1,
+                "percent": 1,
+                "role": "used",
+                "futureField": 4
+              }
+            ],
+            "sections": [
+              {
+                "id": "text",
+                "title": "text",
+                "command": "text",
+                "totalItems": 1,
+                "totalTokens": 1,
+                "items": [
+                  {
+                    "name": "text",
+                    "tokens": 1,
+                    "tokensText": "text",
+                    "group": "text",
+                    "futureField": 4
+                  }
+                ],
+                "futureField": 4
+              }
+            ],
+            "suggestions": [
+              {
+                "title": "text",
+                "savings": "text",
+                "detail": "text",
+                "tone": "info",
+                "futureField": 4
+              }
+            ],
+            "futureField": 4
+          },
+          "cost": {
+            "totalCostUsd": 1,
+            "totalCostText": "text",
+            "note": "text",
+            "apiDuration": "text",
+            "wallDuration": "text",
+            "codeChanges": {
+              "added": 1,
+              "removed": 1,
+              "futureField": 4
+            },
+            "models": [
+              {
+                "model": "text",
+                "inputTokens": 1,
+                "outputTokens": 1,
+                "cacheReadTokens": 1,
+                "cacheWriteTokens": 1,
+                "webSearchRequests": 1,
+                "costUsd": 1,
+                "costText": "text",
+                "futureField": 4
+              }
+            ],
+            "promptCache": "text",
+            "spendLimit": "text",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
         "futureField": 4
       },
       "modelFallback": {
@@ -11147,7 +11483,81 @@
           "exitCode": 1
         },
         "command": {
-          "name": "text"
+          "name": "text",
+          "args": "text",
+          "result": {
+            "kind": "future-value",
+            "context": {
+              "model": "text",
+              "used": 1,
+              "size": 1,
+              "percent": 1,
+              "estimated": true,
+              "autoCompact": {
+                "tokens": 1,
+                "note": "text"
+              },
+              "categories": [
+                {
+                  "id": "text",
+                  "label": "text",
+                  "tokens": 1,
+                  "percent": 1,
+                  "role": "future-value"
+                }
+              ],
+              "sections": [
+                {
+                  "id": "text",
+                  "title": "text",
+                  "command": "text",
+                  "totalItems": 1,
+                  "totalTokens": 1,
+                  "items": [
+                    {
+                      "name": "text",
+                      "tokens": 1,
+                      "tokensText": "text",
+                      "group": "text"
+                    }
+                  ]
+                }
+              ],
+              "suggestions": [
+                {
+                  "title": "text",
+                  "savings": "text",
+                  "detail": "text",
+                  "tone": "future-value"
+                }
+              ]
+            },
+            "cost": {
+              "totalCostUsd": 1,
+              "totalCostText": "text",
+              "note": "text",
+              "apiDuration": "text",
+              "wallDuration": "text",
+              "codeChanges": {
+                "added": 1,
+                "removed": 1
+              },
+              "models": [
+                {
+                  "model": "text",
+                  "inputTokens": 1,
+                  "outputTokens": 1,
+                  "cacheReadTokens": 1,
+                  "cacheWriteTokens": 1,
+                  "webSearchRequests": 1,
+                  "costUsd": 1,
+                  "costText": "text"
+                }
+              ],
+              "promptCache": "text",
+              "spendLimit": "text"
+            }
+          }
         },
         "modelFallback": {
           "model": "text",

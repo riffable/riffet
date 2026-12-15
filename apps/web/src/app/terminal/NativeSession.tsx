@@ -75,7 +75,7 @@ import { useNativeSessionNotices } from './nativeSessionNotices';
 import { useNativeLiveOutputs } from './nativeSessionOutputs';
 import { turnActiveBeforeStatus } from './nativeSessionState';
 import { ComposerSlotContext, SessionComposerSlot, useViewDotsShift } from './nativeSessionViews';
-import { ConversationQueryDialog, type QueryName } from './ConversationQueries';
+import { ConversationQueryCard, type QueryName } from './ConversationQueries';
 import { useConversationCommands } from './useConversationCommands';
 import { useNativeConfigSwitch } from './useNativeConfigSwitch';
 import { useSessionBlockage } from './BlockageNotice';
@@ -568,14 +568,22 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     catalog, continuations, profiles, providerLabel, modelFallback, modeFallback, catalogLoading, catalogError, onRetryCatalog, onSwitchingModel: handleSwitchingModel, onRememberModel, onSessionChanged, onError,
   });
   const selection = useMemo(() => parseSelection(launchSelection(catalog, backendSelection(backendId, catalog, session.model))), [backendId, catalog, session.model]);
+  const submitConversation = useCallback<typeof submit>((...args) => {
+    setDialog(current => typeof current === 'object' ? undefined : current);
+    return submit(...args);
+  }, [submit]);
+  const sendConversation = useCallback<typeof native.send>((...args) => {
+    setDialog(current => typeof current === 'object' ? undefined : current);
+    return native.send(...args);
+  }, [native]);
   const conversationCommands = useConversationCommands({
     session, selection, capabilities: backendCapabilities, provider,
     catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
-    openQuery: name => setDialog({ name, scope: queryScope }),
+    openQuery: name => { changeView('chat'); setDialog({ name, scope: queryScope }); requestAnimationFrame(() => transcriptScrollRef.current?.followSent()); },
     openTerminal: supportsTerminal && (terminalLive || !reopenDisabled) ? () => { changeView('chat'); openTerminal(); } : undefined,
     openHandoff: !assistant && !session.handedOffTo && onLaunched ? () => setDialog('handoff') : undefined,
     recipientAlive, openPicker, changeModel, changeMode, fork: note => turnAction('fork', undefined, note || undefined),
-    discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: native.send, submit, sendLater,
+    discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: sendConversation, submit: submitConversation, sendLater,
   });
   const settingsLinks = useMemo(() => remoteSession ? undefined : failureSettings(stores, backendId, session.backendProfileId),
     [remoteSession, stores, backendId, session.backendProfileId]);
@@ -615,11 +623,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const original = query && provider.commands.get(query.name);
   const dialogs = (
     <>
-      {query && <ConversationQueryDialog key={query.scope} name={query.name} session={session}
-        close={() => setDialog(current => current === query ? undefined : current)}
-        menu={conversationCommands.menu} slash={slash} usage={native.context} compression={compression}
-        runNative={!archived && !submitDisabled && original && original.kind !== 'skill' && !original.path
-          ? () => submit(`/${query.name}`, [], []) : undefined} />}
       {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
       <HandoffDialog open={dialog === 'handoff'} onOpenChange={(open) => setDialog(open ? 'handoff' : undefined)} session={session} backends={backends} working={working} onLaunched={(result) => onLaunched?.(result)} onError={onError} />
       <SaveAutomationDialog open={dialog === 'automation'} onOpenChange={(open) => setDialog(open ? 'automation' : undefined)} session={session} backends={backends} onError={onError} />
@@ -884,6 +887,22 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           <FeedbackNotice scope={feedbackScope} tone="warning" className="mt-5"
             message={unknownAttention && supportsTerminal && mobileViewport && t`${backendLabel} 正在等待操作。` + t`请打开终端继续。`}
             action={() => supportsTerminal && !drawer ? <Button size="xs" variant="secondary" onClick={() => setDrawer(true)}><Trans>打开终端</Trans></Button> : undefined} />
+          {query && (
+            <ConversationQueryCard
+              key={`${query.scope}:${query.name}`}
+              name={query.name}
+              session={session}
+              close={() => setDialog(current => current === query ? undefined : current)}
+              menu={conversationCommands.menu}
+              slash={slash}
+              usage={native.context}
+              compression={compression}
+              backendLabel={backendLabel}
+              cwd={root}
+              runNative={!archived && !submitDisabled && original && original.kind !== 'skill' && !original.path
+                ? () => submit(`/${query.name}`, [], []) : undefined}
+            />
+          )}
           {handedOff}
       </TranscriptView>
         </RoomActionsContext.Provider>

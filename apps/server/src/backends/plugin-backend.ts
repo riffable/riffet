@@ -321,6 +321,28 @@ export class PluginBackendDriver implements NativeBackendDriver {
     const extensions: NativeDriverExtensions = {};
     if (backend.extensionLayout) extensions.layout = profile => backend.extensionLayout!(profileView(profile));
     if (backend.extensionRuntime) extensions.runtime = (host, project, profile) => backend.extensionRuntime!(this.hostFor(host), project && projectView(project), profileView(profile));
+    if (backend.loadedExtensions) extensions.loaded = async (host, project, profile) => {
+      if (this.retired) return { mcp: [], skills: [] };
+      const raw = await backend.loadedExtensions!(this.hostFor(host), projectView(project), profileView(profile));
+      if (this.retired || !raw) return { mcp: [], skills: [] };
+      const mcp = Array.isArray(raw.mcp) ? raw.mcp.flatMap(item => {
+        const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+        if (!name || name === RIFFET_MCP_NAME) return [];
+        return [{
+          name,
+          ...(typeof item.tools === 'number' && Number.isSafeInteger(item.tools) && item.tools >= 0 ? { tools: item.tools } : {}),
+        }];
+      }) : [];
+      const skills = Array.isArray(raw.skills) ? raw.skills.flatMap(item => {
+        const name = item && typeof item.name === 'string' ? item.name.trim() : '';
+        if (!name) return [];
+        return [{
+          name,
+          ...(typeof item.description === 'string' && item.description.trim() ? { description: item.description.trim() } : {}),
+        }];
+      }) : [];
+      return { mcp, skills };
+    };
     if (backend.sessionMcp) extensions.sessionMcp = async (session, project, profile) => {
       if (this.retired || backendIdOf(session) !== this.id || session.projectId !== project.id) return;
       const { id, projectId, nativeSessionId } = sessionView(session);
@@ -328,9 +350,10 @@ export class PluginBackendDriver implements NativeBackendDriver {
       if (this.retired || !Array.isArray(rows)) return;
       // Only expose the query's public fields, even when a JS plugin returns raw provider objects.
       return rows.flatMap(row => {
-        if (!row || typeof row.name !== 'string' || !row.name.trim() || row.name === RIFFET_MCP_NAME) return [];
+        const name = row && typeof row.name === 'string' ? row.name.trim() : '';
+        if (!name || name === RIFFET_MCP_NAME) return [];
         if ('sessionId' in row && row.sessionId !== id) return [];
-        const { name, state, enabled, tools } = row;
+        const { state, enabled, tools } = row;
         if (!['unknown', 'loaded', 'error', 'pending'].includes(state)) return [];
         return [{ name, state, ...(typeof enabled === 'boolean' ? { enabled } : {}),
           ...(typeof tools === 'number' && Number.isSafeInteger(tools) && tools >= 0 ? { tools } : {}) }];

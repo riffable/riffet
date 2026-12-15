@@ -91,6 +91,81 @@ export const NativeActivityTaskSchema = z.object({
   command: z.string().optional(),
   exitCode: z.number().optional(),
 });
+export const NativeContextCommandCategorySchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  tokens: z.number(),
+  percent: z.number().optional(),
+  role: z.enum(['used', 'buffer', 'free']).meta({ open: true }).optional(),
+});
+export const NativeContextCommandItemSchema = z.object({
+  name: z.string(),
+  tokens: z.number().optional(),
+  tokensText: z.string().optional(),
+  group: z.string().optional(),
+});
+export const NativeContextCommandSectionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  command: z.string().optional(),
+  totalItems: z.number().optional(),
+  totalTokens: z.number().optional(),
+  items: z.array(NativeContextCommandItemSchema),
+});
+export const NativeContextCommandSuggestionSchema = z.object({
+  title: z.string(),
+  savings: z.string().optional(),
+  detail: z.string().optional(),
+  tone: z.enum(['info', 'warning']).meta({ open: true }).optional(),
+});
+export const NativeContextCommandResultSchema = z.object({
+  model: z.string().optional(),
+  used: z.number(),
+  size: z.number(),
+  percent: z.number().optional(),
+  estimated: z.boolean().optional(),
+  autoCompact: z.object({
+    tokens: z.number().optional(),
+    note: z.string().optional(),
+  }).optional(),
+  categories: z.array(NativeContextCommandCategorySchema),
+  sections: z.array(NativeContextCommandSectionSchema).optional(),
+  suggestions: z.array(NativeContextCommandSuggestionSchema).optional(),
+});
+export const NativeCostCommandModelUsageSchema = z.object({
+  model: z.string(),
+  inputTokens: z.number(),
+  outputTokens: z.number(),
+  cacheReadTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
+  webSearchRequests: z.number().optional(),
+  costUsd: z.number().optional(),
+  costText: z.string().optional(),
+});
+export const NativeCostCommandResultSchema = z.object({
+  totalCostUsd: z.number().optional(),
+  totalCostText: z.string(),
+  note: z.string().optional(),
+  apiDuration: z.string().optional(),
+  wallDuration: z.string().optional(),
+  codeChanges: z.object({
+    added: z.number(),
+    removed: z.number(),
+  }).optional(),
+  models: z.array(NativeCostCommandModelUsageSchema),
+  promptCache: z.string().optional(),
+  spendLimit: z.string().optional(),
+});
+export const NativeCommandResultSchema = z.object({
+  kind: z.enum(['context', 'cost']).meta({ open: true }),
+  context: NativeContextCommandResultSchema.optional(),
+  cost: NativeCostCommandResultSchema.optional(),
+});
+export const NativeActivityCommandSchema = z.object({
+  name: z.string(),
+  args: z.string().optional(),
+  result: NativeCommandResultSchema.optional(),
+});
 export const NativeActivitySchema = z.object({
   id: z.string(),
   kind: NativeActivityKindSchema,
@@ -105,7 +180,7 @@ export const NativeActivitySchema = z.object({
   stop: NativeActivityStopSchema.optional(),
   compaction: NativeActivityCompactionSchema.optional(),
   task: NativeActivityTaskSchema.optional(),
-  command: z.object({ name: z.string() }).optional(),
+  command: NativeActivityCommandSchema.optional(),
   modelFallback: NativeModelFallbackSchema.optional(),
 });
 

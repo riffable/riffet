@@ -1,7 +1,9 @@
 import type { ClaudeScreenState } from './launch.js';
 import type { ClaudeProcess } from './session-state.js';
 
-type Surface = Pick<ClaudeScreenState, 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind'>;
+type Surface = Pick<ClaudeScreenState, 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'overlayDisposition'> & {
+  unwindable?: boolean;
+};
 type RoutedSurface = Surface & Pick<ClaudeScreenState, 'kind'>;
 type Reason = 'foreground_busy' | 'surface_unknown' | 'composer_draft' | 'live_background_work'
   | 'background_unknown' | 'interaction' | 'write_in_progress' | 'starting' | 'binding_changed';
@@ -13,7 +15,7 @@ type Facts =
   | { op: 'send'; stage: 'route'; routeBlocked: boolean }
   | { op: 'send'; stage: 'turn'; nativeTurnOpen: boolean; attention?: boolean }
   | { op: 'send'; stage: 'write'; writeInProgress: boolean }
-  | { op: 'send'; stage: 'observed'; process: ClaudeProcess; surface?: Surface }
+  | { op: 'send'; stage: 'observed'; process: ClaudeProcess; nativeTurnOpen?: boolean; surface?: Surface }
   | { op: 'send'; stage: 'paste'; frame: boolean; surface: RoutedSurface; routeBlocked: boolean }
   | { op: 'enter'; surface: Surface; nativeTurnOpen: boolean }
   | { op: 'reconfigure'; bindingChanged?: boolean; surface?: Surface; process?: ClaudeProcess; nativeTurnOpen?: boolean;
@@ -55,6 +57,7 @@ export function admit(facts: Facts): Admission {
         case 'observed':
           if (!surface || facts.process !== 'alive') return ready ? allowed : deferred;
           if (surface.foreground === 'busy') return blocked('foreground_busy', 'busy');
+          if (!facts.nativeTurnOpen && (surface.unwindable || (surface.keyboard === 'dialog' && surface.overlayDisposition === 'dismissible'))) return deferred;
           if (surface.keyboard === 'unknown' || surface.keyboard === 'dialog' || surface.keyboard === 'terminal_blocker') return blocked('surface_unknown');
           if (!mainComposer) return deferred;
           if (surface.draft) return blocked('composer_draft');

@@ -3,11 +3,13 @@ import type { NativeStatus, Session } from '../../../../../packages/contracts/sr
 import { recordCompatSignal, recordSurfaceUnknown } from '../../compat-signals.js';
 import { AppError } from '../../errors.js';
 import { admit, type AdmissionRejection } from './admission.js';
-import { backendId, type ClaudeScreenState } from './launch.js';
+import { backendId, canUnwindLocalOverlay, type ClaudeScreenState } from './launch.js';
 import type { ClaudeProcess } from './session-state.js';
 
 type SurfaceOperation = 'send' | 'reconfigure' | 'interrupt';
-type SurfaceSnapshot = Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'escalationReady' | 'reason' | 'unknownSince'>;
+type SurfaceSnapshot = Pick<ClaudeScreenState, 'terminalId' | 'epoch' | 'keyboard' | 'foreground' | 'background' | 'draft' | 'draftKind' | 'overlayDisposition' | 'escalationReady' | 'reason' | 'unknownSince'> & {
+  unwindable?: boolean;
+};
 
 interface ClaudeSurfaceObservationDeps {
   terminalId(): string | undefined;
@@ -54,7 +56,13 @@ export class ClaudeSurfaceObservation {
   }
 
   sendSurfaceAdmission(surface: SurfaceSnapshot | undefined) {
-    return admit({ op: 'send', stage: 'observed', process: this.deps.process(), surface });
+    return admit({
+      op: 'send',
+      stage: 'observed',
+      process: this.deps.process(),
+      nativeTurnOpen: this.deps.nativeTurnOpen(),
+      surface,
+    });
   }
 
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void {
@@ -82,10 +90,12 @@ export class ClaudeSurfaceObservation {
     if (!surface.escalationReady) this.sampledUnknown = undefined;
     if (surface.draftKind !== 'foreignDraft') this.sampledSuspectDraft = undefined;
     const previous = this.surface;
-    const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady, reason, unknownSince } = surface;
-    this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, escalationReady, reason, unknownSince };
+    const { terminalId, epoch, keyboard, foreground, background, draft, draftKind, overlayDisposition, escalationReady, reason, unknownSince } = surface;
+    const unwindable = canUnwindLocalOverlay(surface);
+    this.surface = { terminalId, epoch, keyboard, foreground, background, draft, draftKind, overlayDisposition, unwindable, escalationReady, reason, unknownSince };
     const changed = previous?.terminalId !== terminalId || previous.epoch !== epoch || previous.keyboard !== keyboard
       || previous.foreground !== foreground || previous.background !== background || previous.draftKind !== draftKind
+      || previous.overlayDisposition !== overlayDisposition || previous.unwindable !== unwindable
       || previous.escalationReady !== escalationReady || previous.reason !== reason;
     const decision = this.sendSurfaceAdmission(this.surface);
     const blocked = decision.allow ? undefined : decision.reason;

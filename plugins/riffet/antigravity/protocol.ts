@@ -8,6 +8,7 @@ export interface AgySnapshot {
   metadata?: AgyRecord;
   status?: string;
   fullyIdle?: boolean;
+  contextWindowUsage?: AgyRecord;
 }
 export const AGY_PROTOCOL_VERSION = '1.5.6';
 export const AGY_TESTED_VERSION = '1.5.30';
@@ -116,6 +117,7 @@ export function applyAgyUpdate(snapshot: AgySnapshot | undefined, value: AgyReco
     if (agyRecord(main.metadata)) next.metadata = main.metadata;
   }
   if (typeof update.status === 'string') next.status = update.status;
+  if (agyRecord(update.contextWindowUsage)) next.contextWindowUsage = update.contextWindowUsage;
   // Protobuf JSON omits false. Never retain an earlier idle=true when native activity resumes.
   next.fullyIdle = update.fullyIdle === true;
   return next;

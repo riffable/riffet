@@ -47,6 +47,7 @@ export function conversationSlashRoutes<T extends SlashCommand & { enabled: bool
   for (const action of actions) {
     const entry = provider.commands.get(action.name);
     if (entry?.kind === 'skill' || entry?.path) continue;
+    if (action.query && entry?.result === 'conversation') continue;
     if (action.query && !action.enabled && (entry || provider.allowUnknown)) continue;
     if (!entry || (entry.goal ? action.goal : action.query)) local.set(action.name, action);
   }

@@ -159,6 +159,10 @@ msgstr "{title} · Preview unavailable"
 msgid "{title}，{hint}"
 msgstr "{title}. {hint}"
 
+#: src/app/session/CommandResults.tsx
+msgid "{total} 项"
+msgstr "{total} items"
+
 #: src/app/session/RoomTurnView.tsx
 msgid "{totalChars} 字"
 msgstr "{totalChars} chars"
@@ -195,6 +199,10 @@ msgstr "“{title}” needs your choice on the web page"
 msgid "「{title}」需要你处理"
 msgstr "“{title}” needs your attention"
 
+#: src/app/session/CommandResults.tsx
+msgid "Agent 回复"
+msgstr "Agent responses"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 设置"
 msgstr "Agent settings"
@@ -202,6 +210,10 @@ msgstr "Agent settings"
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
 msgstr "Images attached by the agent"
+
+#: src/app/session/CommandResults.tsx
+msgid "API 耗时"
+msgstr "API duration"
 
 #: src/app/session/useSessionSync.ts
 msgid "CLI 仍显示同一个待处理交互，请先同步当前状态。"
@@ -248,6 +260,14 @@ msgstr "MCP"
 msgid "MCP 与动态工具"
 msgstr "MCP and dynamic tools"
 
+#: src/app/session/CommandResults.tsx
+msgid "MCP 工具"
+msgstr "MCP tools"
+
+#: src/app/session/CommandResults.tsx
+msgid "MCP 服务指令"
+msgstr "MCP server instructions"
+
 #: src/app/model-chat/ModelChatWireTab.tsx
 msgid "Output / Stop"
 msgstr "Output / Stop"
@@ -276,6 +296,7 @@ msgstr "Schema name"
 msgid "Seed"
 msgstr "Seed"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerMenus.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/ToolsPicker.tsx
@@ -364,9 +385,15 @@ msgstr "Context compaction stopped"
 msgid "上下文已压缩"
 msgstr "Context compacted"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "上下文用量"
 msgstr "Context usage"
+
+#. placeholder {0}: Number(percent.toFixed(1))
+#: src/app/session/CommandResults.tsx
+msgid "上下文用量网格，已用 {0}%"
+msgstr "Context usage grid, {0}% used"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "上下文策略"
@@ -511,6 +538,10 @@ msgstr "Partial history"
 msgid "从此处另开会话"
 msgstr "Start another conversation from here"
 
+#: src/app/session/CommandResults.tsx
+msgid "代码变更"
+msgstr "Code changes"
+
 #: src/app/session/useSessionReturn.ts
 msgctxt "nav-page"
 msgid "任务"
@@ -575,6 +606,10 @@ msgstr "Session views"
 #: src/app/session/TranscriptView.tsx
 msgid "会话记录"
 msgstr "Transcript"
+
+#: src/app/session/CommandResults.tsx
+msgid "会话费用"
+msgstr "Session cost"
 
 #. placeholder {0}: current.label
 #: src/app/session/ApprovalPicker.tsx
@@ -762,6 +797,10 @@ msgstr "Mention at most {0} Agents"
 msgid "最近回复节选：{0}"
 msgstr "Recent answer excerpt: {0}"
 
+#: src/app/session/CommandResults.tsx
+msgid "分类估算用量"
+msgstr "Estimated usage by category"
+
 #. placeholder {0}: doc.name
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "切换材料 {0}"
@@ -775,6 +814,10 @@ msgstr "Delete"
 #: src/app/session/SideDiscussion.tsx
 msgid "删除…"
 msgstr "Delete…"
+
+#: src/app/session/CommandResults.tsx
+msgid "剩余空间"
+msgstr "Free space"
 
 #: src/app/session/ComposerControls.tsx
 msgid "加入队列"
@@ -830,6 +873,10 @@ msgstr "{0} before compaction"
 #: src/app/session/Activities.tsx
 msgid "压缩后 {0}"
 msgstr "{0} after compaction"
+
+#: src/app/session/CommandResults.tsx
+msgid "原始输出"
+msgstr "Raw output"
 
 #: src/app/session/nativeRunCommands.ts
 msgid "原排队消息可能已经执行，不能恢复为新消息"
@@ -1200,6 +1247,7 @@ msgstr "{0, plural, one {Side-by-side compare · # response} other {Side-by-side
 msgid "失败"
 msgstr "Failed"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SessionWorkActions.tsx
 #: src/app/session/subagents.ts
@@ -1265,6 +1313,10 @@ msgstr "Compare {comparingCount} models"
 msgid "对话"
 msgstr "Conversation"
 
+#: src/app/session/CommandResults.tsx
+msgid "对话消息"
+msgstr "Messages"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "对话规则"
 msgstr "Conversation rules"
@@ -1310,6 +1362,7 @@ msgid "工作模式：{0}"
 msgstr "Work mode: {0}"
 
 #: src/app/session/Activities.tsx
+#: src/app/session/CommandResults.tsx
 #: src/app/session/TimelineTools.tsx
 msgid "工作流"
 msgstr "Workflow"
@@ -1330,6 +1383,7 @@ msgstr "Workflow finished"
 msgid "工具完成后补充"
 msgstr "Sends after tool finishes"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "工具定义"
 msgstr "Tool definitions"
@@ -1338,6 +1392,7 @@ msgstr "Tool definitions"
 msgid "工具结果"
 msgstr "Tool results"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/toolView.ts
 msgid "工具调用"
 msgstr "Tool call"
@@ -1469,6 +1524,10 @@ msgstr "Answer favorited"
 #: src/app/session/marks.tsx
 msgid "已收藏图片"
 msgstr "Image favorited"
+
+#: src/app/session/CommandResults.tsx
+msgid "已显示前 {shown} / {total} 项"
+msgstr "Showing first {shown} of {total}"
 
 #: src/app/session/ComposerDock.tsx
 msgid "已暂停"
@@ -1625,6 +1684,10 @@ msgstr "Pending"
 msgid "思考输出"
 msgstr "Reasoning output"
 
+#: src/app/session/CommandResults.tsx
+msgid "总耗时"
+msgstr "Wall duration"
+
 #: src/app/session/Timeline.tsx
 msgid "恢复中"
 msgstr "Resuming"
@@ -1715,6 +1778,10 @@ msgstr "Hold to talk"
 msgid "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。"
 msgstr "Tracks net changes from this session's file edits and observed commands; concurrent edits in the same workspace may affect accuracy. Check Git for full workspace changes."
 
+#: src/app/session/CommandResults.tsx
+msgid "按模型用量"
+msgstr "Usage by model"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "换模型对比"
 msgstr "Compare with another model"
@@ -1775,6 +1842,7 @@ msgstr "Request excerpt: {0}"
 msgid "提问节选：{content}"
 msgstr "Request excerpt: {content}"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ToolsPicker.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "插件"
@@ -2190,6 +2258,7 @@ msgstr "Off"
 msgid "未提交改动不在起点内。"
 msgstr "Uncommitted changes aren't part of the base."
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "未缓存输入"
 msgstr "Uncached input"
@@ -2460,6 +2529,10 @@ msgctxt "prose-callout-title"
 msgid "注记"
 msgstr "Note"
 
+#: src/app/session/CommandResults.tsx
+msgid "流程"
+msgstr "Flows"
+
 #: src/app/session/nativeRunCommands.ts
 msgid "消息可能已执行，无法恢复为新消息"
 msgstr "The message may have run, so it can't be restored as a new message."
@@ -2510,6 +2583,11 @@ msgstr "Generate"
 #: src/app/session/SessionReferences.tsx
 msgid "用户"
 msgstr "User"
+
+#: src/app/session/CommandResults.tsx
+msgctxt "context-usage-category"
+msgid "用户消息"
+msgstr "User messages"
 
 #: src/app/session/ComposerDock.tsx
 msgid "用量已达上限"
@@ -2666,9 +2744,18 @@ msgstr "Paste read-only reference text"
 msgid "精确 token 数"
 msgstr "Exact token count"
 
+#: src/app/session/CommandResults.tsx
+msgid "系统工具"
+msgstr "System tools"
+
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "系统提示词"
 msgstr "System prompt"
+
+#: src/app/session/CommandResults.tsx
+msgid "系统消息"
+msgstr "System messages"
 
 #: src/app/session/marks.tsx
 msgid "红色"
@@ -2729,6 +2816,7 @@ msgstr "Continue conversation"
 msgid "绿色"
 msgstr "Green"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存写入"
 msgstr "Cache writes"
@@ -2738,10 +2826,12 @@ msgstr "Cache writes"
 msgid "缓存命中 {cachePct}%"
 msgstr "Cache hit {cachePct}%"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存读取"
 msgstr "Cache reads"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存输入"
 msgstr "Cached input"
@@ -2795,9 +2885,18 @@ msgstr "Auto"
 msgid "自动化"
 msgstr "Automations"
 
+#: src/app/session/CommandResults.tsx
+msgid "自动压缩缓冲"
+msgstr "Autocompact buffer"
+
 #: src/app/session/ComposerPickers.tsx
 msgid "自动压缩阈值"
 msgstr "Automatic compaction threshold"
+
+#. placeholder {0}: compactTokens(report.autoCompact.tokens)
+#: src/app/session/CommandResults.tsx
+msgid "自动压缩阈值：{0} tokens"
+msgstr "Auto-compact threshold: {0} tokens"
 
 #. placeholder {0}: compactTokens(usage.size)
 #: src/app/session/ComposerPickers.tsx
@@ -2812,6 +2911,10 @@ msgstr "Word wrap"
 #: src/app/session/ApprovalPicker.tsx
 msgid "自定义"
 msgstr "Custom"
+
+#: src/app/session/CommandResults.tsx
+msgid "自定义 Agent"
+msgstr "Custom agents"
 
 #: src/app/session/Composer.tsx
 #: src/app/session/nativeRunCommands.ts
@@ -2837,6 +2940,7 @@ msgstr "Add to current task"
 msgid "观测到的模型响应时间（含首字延迟）"
 msgstr "Observed model response time (includes first-token latency)"
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "规则"
@@ -2845,6 +2949,10 @@ msgstr "Rules"
 #: src/app/session/SessionAside.tsx
 msgid "计划"
 msgstr "Plan"
+
+#: src/app/session/CommandResults.tsx
+msgid "记忆文件"
+msgstr "Memory files"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "设备"

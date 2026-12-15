@@ -51,6 +51,10 @@ msgstr ""
 msgid "{count} 个工具"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "Agent"
+msgstr ""
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "Agent 启动后生效"
 msgstr ""
@@ -158,8 +162,8 @@ msgstr ""
 msgid "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能接着发送它自己排队的消息。"
 msgstr ""
 
-#: src/app/terminal/useConversationCommands.ts
-msgid "会话信息"
+#: src/app/terminal/ConversationQueries.tsx
+msgid "会话 ID"
 msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
@@ -172,6 +176,10 @@ msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "会话技能"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话状态"
 msgstr ""
 
 #: src/app/terminal/useNativeSessionActions.ts
@@ -225,6 +233,10 @@ msgstr ""
 
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "共 {serverCount} 个"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "关闭"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
@@ -294,6 +306,7 @@ msgstr ""
 msgid "区分大小写"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/useConversationCommands.ts
 msgid "压缩上下文"
 msgstr ""
@@ -397,12 +410,21 @@ msgstr ""
 msgid "在终端中查找"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "在终端运行 {command}"
+msgstr ""
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "处理终端未发送内容后生效"
 msgstr ""
 
 #: src/app/terminal/TerminalSelectionBar.tsx
 msgid "复制"
+msgstr ""
+
+#. placeholder {0}: row.label
+#: src/app/terminal/ConversationQueries.tsx
+msgid "复制 {0}"
 msgstr ""
 
 #: src/app/terminal/ConversationQueries.tsx
@@ -452,6 +474,10 @@ msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "工作模式尚未生效，输入已保留"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "工作目录"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -749,6 +775,10 @@ msgstr ""
 msgid "本轮结束后生效"
 msgstr ""
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "权限"
+msgstr ""
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "权限模式"
 msgstr ""
@@ -776,6 +806,14 @@ msgstr ""
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "检查状态"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "模型"
+msgstr ""
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "模式"
 msgstr ""
 
 #: src/app/terminal/TerminalSearchBar.tsx
@@ -989,6 +1027,11 @@ msgstr ""
 msgid "编辑目标"
 msgstr ""
 
+#. placeholder {0}: compactTokens(usage.size)
+#: src/app/terminal/ConversationQueries.tsx
+msgid "自动压缩阈值：{0} tokens"
+msgstr ""
+
 #: src/app/terminal/TerminalChrome.tsx
 msgid "获取控制权"
 msgstr ""
@@ -1049,10 +1092,6 @@ msgstr ""
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "运行中的任务会中断，对话记录保留"
-msgstr ""
-
-#: src/app/terminal/ConversationQueries.tsx
-msgid "运行原生命令 {command}"
 msgstr ""
 
 #. placeholder {0}: runOwnerMember?.name

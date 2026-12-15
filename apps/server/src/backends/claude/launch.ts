@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { readSurface, type DraftKind, type SurfaceReading, type SurfaceReason, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { readSurface, type DraftKind, type SurfaceOverlayDisposition, type SurfaceReading, type SurfaceReason, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { runCliProbe } from '../shared/cli-check.js';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -308,21 +308,41 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
 }
 
 /** Only the owner of a recognized card can publish its id or answer it. */
+export type ClaudeTerminalBlockerKind = 'physical' | 'setup' | 'login' | 'question' | 'modal';
+
 type ClaudeScreenRoute =
   | { kind: 'dialog'; interaction: NativeInteraction }
-  | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']> }
-  | { kind: 'shared' | 'composer' | 'unknown' };
+  | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']>; blockerKind: ClaudeTerminalBlockerKind }
+  | { kind: 'shared' | 'dismissible' | 'composer' | 'unknown'; suppressedGate?: true };
 
 export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
   terminalId: string;
   epoch: number;
   draftKind: DraftKind;
   draftText?: string;
+  overlayTag?: string;
+  overlayDisposition?: SurfaceOverlayDisposition;
   reason?: SurfaceReason;
   unknownSince?: number;
   statusZone?: SurfaceReading['zones']['status'];
   escalationReady: boolean;
 };
+
+/**
+ * Whether a non-composer screen is eligible for bounded physical `Esc` unwind when the session is
+ * `alive`, `idle`, and has zero pending Hook interactions. Driven strictly by physical & structural
+ * signals — never by CLI menu-name regexes.
+ */
+export function canUnwindLocalOverlay(
+  surface: Pick<ClaudeScreenState, 'kind' | 'keyboard' | 'reason' | 'overlayDisposition'> & { blockerKind?: ClaudeTerminalBlockerKind },
+): boolean {
+  if (surface.kind === 'composer' || surface.kind === 'dialog' || surface.kind === 'shared') return false;
+  if (surface.overlayDisposition === 'blocking' || surface.overlayDisposition === 'actionable') return false;
+  if (surface.reason === 'pane_dead' || surface.reason === 'terminal_blocker' || surface.reason === 'password_input'
+    || surface.reason === 'alt_screen' || surface.reason === 'stale_frame' || surface.reason === 'geometry_unknown') return false;
+  if (surface.kind === 'terminal') return surface.blockerKind === 'modal';
+  return surface.kind === 'dismissible' || surface.keyboard === 'dialog';
+}
 
 export function inspectClaudeScreen(
   capture: string | TerminalSurfaceFrame,
@@ -333,57 +353,77 @@ export function inspectClaudeScreen(
 ): ClaudeScreenState {
   const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
   const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
-  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind } = surface;
-  const identity = { terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince, statusZone: surface.zones.status };
+  const { keyboard, foreground, background, reason, escalationReady, unknownSince, draftText, draft: draftKind, overlayTag, overlayDisposition } = surface;
+  const identity = {
+    terminalId: terminal.id, epoch: terminal.epoch, reason, escalationReady, unknownSince, statusZone: surface.zones.status,
+    ...(overlayTag !== undefined ? { overlayTag } : {}),
+  };
   const state = { ...identity, keyboard, foreground, background, draftKind, draftText,
     draft: draftKind === 'ownedDraft' || draftKind === 'foreignDraft' };
-  // tmux copy mode and Claude's shell composer keep input out of the main agent.
-  if (reason === 'terminal_blocker') {
-    return { ...state, kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
+  // tmux copy mode, password prompts, and Claude's shell composer keep input out of the main agent.
+  if (reason === 'terminal_blocker' || reason === 'password_input') {
+    return { ...state, kind: 'terminal', blockerKind: 'physical', overlayDisposition: 'blocking', requiredAction: { reason: 'terminal', target: 'terminal' } };
   }
   if (reason === 'pane_dead' || reason === 'alt_screen' || reason === 'stale_frame' || reason === 'geometry_unknown') {
     return { ...state, kind: 'unknown' };
   }
 
   const screen = frame.grid.plainText();
-  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer));
+  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer), overlayDisposition);
   if (route.kind === 'composer') {
     return { ...state, kind: keyboard === 'unknown' || keyboard === 'dialog' ? 'unknown' : 'composer' };
   }
   const backgroundPanel = claudeBackgroundScreen(frame.grid);
+  const normalizedDisposition: SurfaceOverlayDisposition | undefined = route.kind === 'dismissible' ? 'dismissible'
+    : route.kind === 'dialog' || route.kind === 'shared' ? 'actionable'
+    : route.kind === 'terminal' ? (route.blockerKind === 'modal' ? undefined : 'blocking')
+    : route.suppressedGate ? 'blocking'
+    : overlayDisposition;
   return {
     ...identity, ...route, draft: false, draftKind: 'unknown', foreground: 'unknown',
+    ...(normalizedDisposition ? { overlayDisposition: normalizedDisposition } : {}),
     keyboard: route.kind === 'terminal' ? 'terminal_blocker'
-      : route.kind === 'dialog' || route.kind === 'shared' || backgroundPanel || keyboard === 'dialog' ? 'dialog' : 'unknown',
+      : route.kind === 'dialog' || route.kind === 'shared' || route.kind === 'dismissible' || backgroundPanel || keyboard === 'dialog' ? 'dialog' : 'unknown',
     background: backgroundPanel?.kind === 'empty' ? 'none' : backgroundPanel ? 'present' : 'unknown',
   };
 }
 
-function inspectClaudeRoute(screen: string, grid: TerminalSurfaceFrame['grid'], terminal: Pick<TerminalInfo, 'id' | 'epoch'>, endorsed: (dialog: NativeInteraction) => boolean, questionHookDue: boolean, composer: boolean): ClaudeScreenRoute {
+function inspectClaudeRoute(
+  screen: string,
+  grid: TerminalSurfaceFrame['grid'],
+  terminal: Pick<TerminalInfo, 'id' | 'epoch'>,
+  endorsed: (dialog: NativeInteraction) => boolean,
+  questionHookDue: boolean,
+  composer: boolean,
+  overlayDisposition?: SurfaceOverlayDisposition,
+): ClaudeScreenRoute {
   if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
     && /^\s*To change this later, run \/theme\s*$/m.test(screen)
     && /^\s*(?:❯\s*)?(?:✔\s*)?Auto \(match terminal\)\s*$/m.test(screen)
     && /^\s*Syntax theme: [^\n]+\(ctrl\+t to disable\)\s*$/m.test(screen)) {
-    return { kind: 'terminal', requiredAction: { reason: 'setup', target: 'terminal' } };
+    return { kind: 'terminal', blockerKind: 'setup', requiredAction: { reason: 'setup', target: 'terminal' } };
   }
   if (!composer && /^\s*Welcome to Claude Code v[\d.]+\s*$/m.test(screen)
     && /^\s*Select login method:\s*$/m.test(screen)
     && /^\s*(?:❯\s*)?1\. Claude account with subscription\b/m.test(screen)
     && /^\s*(?:❯\s*)?2\. Anthropic Console account\b/m.test(screen)) {
-    return { kind: 'terminal', requiredAction: { reason: 'login', target: 'terminal' } };
+    return { kind: 'terminal', blockerKind: 'login', requiredAction: { reason: 'login', target: 'terminal' } };
   }
   const shared = parseDialog(screen, terminal);
   const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
   if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
-  if (!dialog) {
-    const blocker = claudeTerminalBlocker(screen, grid);
-    if (blocker && !(blocker === 'question' && questionHookDue)) {
-      return { kind: 'terminal', requiredAction: { reason: 'terminal', target: 'terminal' } };
-    }
+  if (dialog) return { kind: 'unknown', suppressedGate: true };
+  const blocker = claudeTerminalBlocker(screen, grid);
+  if (blocker) {
+    if (blocker === 'question' && questionHookDue) return { kind: 'unknown', suppressedGate: true };
+    return { kind: 'terminal', blockerKind: blocker, requiredAction: { reason: 'terminal', target: 'terminal' } };
+  }
+  if (!composer && overlayDisposition === 'dismissible') {
+    return { kind: 'dismissible' };
   }
   // A rule followed by a focused numbered option also looks like the start of a box.
   // Dispatch and dialog completion require both edges, or a bare prompt at the end of the pane.
-  return { kind: composer && !dialog ? 'composer' : 'unknown' };
+  return { kind: composer ? 'composer' : 'unknown' };
 }
 
 /**

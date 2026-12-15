@@ -63,6 +63,9 @@ export interface ClaudeScreenDialog {
 function parseFooter(line: string): { confirm: string; cancel: string } | undefined {
   const hints = line.split(/\s+·\s+/);
   if (hints.some(hint => !FOOTER_HINT.test(hint))) return undefined;
+  // A vertical list menu (`↑/↓ to navigate`, `↑/↓ to select`) activates whichever row is highlighted
+  // on Enter (e.g. `/mcp` Manage MCP servers, `/plugins`, `/hooks`) and must never become a Yes/No card.
+  if (hints.some(hint => /^↑\/↓ to (?:navigate|select)\b/i.test(hint))) return undefined;
   const confirm = hints.find(hint => /^Enter to /i.test(hint));
   const cancel = hints.at(-1);
   if (!confirm || !cancel || !/^Esc to /i.test(cancel)) return undefined;
@@ -236,7 +239,7 @@ export function isClaudeScreenInteraction(interaction: Pick<NativeInteraction, '
 
 function hasBlockingHints(line: string): boolean {
   const hints = line.trim().split(/\s+·\s+/);
-  return hints.some(hint => /^(?:Enter|Space) to /i.test(hint)) && /^Esc to (?:cancel|close|go back)$/i.test(hints.at(-1) ?? '')
+  return hints.some(hint => /^(?:Enter|Space) to /i.test(hint)) && /^Esc to (?:cancel|close|back|go back)$/i.test(hints.at(-1) ?? '')
     && hints.every(hint => BLOCKING_HINT.test(hint));
 }
 

@@ -51,6 +51,10 @@ msgstr "{backendLabel} 终端"
 msgid "{count} 个工具"
 msgstr "{count} 个工具"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "Agent"
+msgstr "Agent"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "Agent 启动后生效"
 msgstr "Agent 启动后生效"
@@ -158,9 +162,9 @@ msgstr "会同时中止后台任务和子 Agent"
 msgid "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能接着发送它自己排队的消息。"
 msgstr "会向终端发送 Ctrl+C。Agent CLI 会停止当前任务，并可能接着发送它自己排队的消息。"
 
-#: src/app/terminal/useConversationCommands.ts
-msgid "会话信息"
-msgstr "会话信息"
+#: src/app/terminal/ConversationQueries.tsx
+msgid "会话 ID"
+msgstr "会话 ID"
 
 #: src/app/terminal/NativeSession.tsx
 msgid "会话已归档"
@@ -173,6 +177,10 @@ msgstr "会话或目标已变更，请重新编辑"
 #: src/app/terminal/useConversationCommands.ts
 msgid "会话技能"
 msgstr "会话技能"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "会话状态"
+msgstr "会话状态"
 
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "会话状态已变化，操作未执行"
@@ -226,6 +234,10 @@ msgstr "全词匹配"
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "共 {serverCount} 个"
 msgstr "共 {serverCount} 个"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "关闭"
+msgstr "关闭"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "关闭快速模式"
@@ -294,6 +306,7 @@ msgstr "前台进程会立即退出，未保存的数据可能丢失。"
 msgid "区分大小写"
 msgstr "区分大小写"
 
+#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/useConversationCommands.ts
 msgid "压缩上下文"
 msgstr "压缩上下文"
@@ -397,6 +410,10 @@ msgstr "在终端中"
 msgid "在终端中查找"
 msgstr "在终端中查找"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "在终端运行 {command}"
+msgstr "在终端运行 {command}"
+
 #: src/app/terminal/BlockageNotice.tsx
 msgid "处理终端未发送内容后生效"
 msgstr "处理终端未发送内容后生效"
@@ -404,6 +421,11 @@ msgstr "处理终端未发送内容后生效"
 #: src/app/terminal/TerminalSelectionBar.tsx
 msgid "复制"
 msgstr "复制"
+
+#. placeholder {0}: row.label
+#: src/app/terminal/ConversationQueries.tsx
+msgid "复制 {0}"
+msgstr "复制 {0}"
 
 #: src/app/terminal/ConversationQueries.tsx
 msgid "复制 {copy}"
@@ -453,6 +475,10 @@ msgstr "尚未设置目标"
 #: src/app/terminal/useConversationCommands.ts
 msgid "工作模式尚未生效，输入已保留"
 msgstr "工作模式尚未生效，输入已保留"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "工作目录"
+msgstr "工作目录"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "左"
@@ -749,6 +775,10 @@ msgstr "本轮开始前没有检查点，无法回退代码。"
 msgid "本轮结束后生效"
 msgstr "本轮结束后生效"
 
+#: src/app/terminal/ConversationQueries.tsx
+msgid "权限"
+msgstr "权限"
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "权限模式"
 msgstr "权限模式"
@@ -777,6 +807,14 @@ msgstr "查看或设置目标"
 #: src/app/terminal/BlockageNotice.tsx
 msgid "检查状态"
 msgstr "检查状态"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "模型"
+msgstr "模型"
+
+#: src/app/terminal/ConversationQueries.tsx
+msgid "模式"
+msgstr "模式"
 
 #: src/app/terminal/TerminalSearchBar.tsx
 msgid "正则表达式"
@@ -989,6 +1027,11 @@ msgstr "继续对话"
 msgid "编辑目标"
 msgstr "编辑目标"
 
+#. placeholder {0}: compactTokens(usage.size)
+#: src/app/terminal/ConversationQueries.tsx
+msgid "自动压缩阈值：{0} tokens"
+msgstr "自动压缩阈值：{0} tokens"
+
 #: src/app/terminal/TerminalChrome.tsx
 msgid "获取控制权"
 msgstr "获取控制权"
@@ -1050,10 +1093,6 @@ msgstr "运行中"
 #: src/app/terminal/useNativeSessionActions.ts
 msgid "运行中的任务会中断，对话记录保留"
 msgstr "运行中的任务会中断，对话记录保留"
-
-#: src/app/terminal/ConversationQueries.tsx
-msgid "运行原生命令 {command}"
-msgstr "运行原生命令 {command}"
 
 #. placeholder {0}: runOwnerMember?.name
 #: src/app/terminal/nativeSessionLineage.tsx

@@ -4,7 +4,7 @@ import { describeCommandActions } from '../../../../../packages/timeline/src/too
 import { canServeSessionImage } from '../../timeline/media.js';
 import { commandActions } from '../shared/command-actions.js';
 import { isImagePath, toolImageContent } from '../shared/tool-images.js';
-import { ClaudeActivities, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
+import { ClaudeActivities, commandArgsOf, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
 import { sameConcreteClaudeModel } from './models.js';
 import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, claudeModelFallback, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
 
@@ -369,6 +369,46 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
     if (state.activities) {
       if (row.subtype === 'compact_boundary') return state.activities.compactionBoundary(uuid, record(row.compactMetadata), createdAt, state.turnId);
       if (row.subtype === 'agents_killed') return state.activities.agentsKilled(createdAt, state.turnId);
+      if (row.subtype === 'local_command' && row.isMeta !== true) {
+        const raw = string(row.content)?.trim() ?? '';
+        const promptId = promptIdOf(row);
+        const output = localCommandOutput(raw);
+        if (output) {
+          const run = record(row.commandRun);
+          const commandRun = run
+            ? {
+              ...(string(run.command) ? { command: string(run.command)! } : {}),
+              ...(typeof run.args === 'string' ? { args: run.args } : {}),
+            }
+            : undefined;
+          return state.activities.localOutput(output, uuid, promptId, createdAt, state.turnId, commandRun);
+        }
+        const commandName = commandNameOf(raw);
+        if (commandName) {
+          if (state.activities.commandRow(commandName, promptId, commandArgsOf(raw))) return [];
+          const typed = commandPrompt(raw);
+          state.nativeTurnId = promptId;
+          state.turnId = `claude-turn:${uuid}`;
+          state.turnPromptId = promptId;
+          state.turnAt = createdAt;
+          const commandId = typed === '/clear' ? undefined : hooks.commandForUserMessage?.({ uuid, ...(promptId ? { promptId } : {}), text: typed });
+          const ev: Omit<NativeWorkbenchEvent, 'sequence'> = {
+            sessionId: session.id,
+            nativeId: `claude:${session.nativeSessionId ?? session.id}:${uuid}:0`,
+            nativeAliases: [uuid],
+            runId: state.turnId,
+            ...(state.nativeTurnId ? { nativeTurnId: state.nativeTurnId } : {}),
+            createdAt,
+            type: 'user_message_chunk',
+            data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: typed }, ...(commandId ? { commandId } : {}) },
+          };
+          const trailing = commandName === 'compact'
+            ? state.activities.compactionStarted(uuid, promptId, createdAt, state.turnId)
+            : state.activities.promptSubmitted(promptId, createdAt, state.turnId);
+          return [ev, ...state.activities.shellLost(createdAt, state.turnId), ...trailing];
+        }
+        return [];
+      }
     }
   }
   if (!message) return [];
@@ -512,7 +552,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
         if (printed !== undefined) return [...events, ...activities.shellOutput(printed, uuid, createdAt, state.turnId)];
         // `/compact` is written twice (bare, then as `<command-name>` markup): one bubble is the reader's command.
         const commandName = commandNameOf(raw);
-        if (commandName && activities.commandRow(commandName, promptId)) return events;
+        if (commandName && activities.commandRow(commandName, promptId, commandArgsOf(raw))) return events;
       }
       if (!notice || !isTranscriptOnly(row)) {
         state.nativeTurnId = notice ? undefined : promptId;

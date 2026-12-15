@@ -159,6 +159,10 @@ msgstr ""
 msgid "{title}，{hint}"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "{total} 项"
+msgstr ""
+
 #: src/app/session/RoomTurnView.tsx
 msgid "{totalChars} 字"
 msgstr ""
@@ -195,12 +199,20 @@ msgstr ""
 msgid "「{title}」需要你处理"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "Agent 回复"
+msgstr ""
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 设置"
 msgstr ""
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "API 耗时"
 msgstr ""
 
 #: src/app/session/useSessionSync.ts
@@ -248,6 +260,14 @@ msgstr ""
 msgid "MCP 与动态工具"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "MCP 工具"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "MCP 服务指令"
+msgstr ""
+
 #: src/app/model-chat/ModelChatWireTab.tsx
 msgid "Output / Stop"
 msgstr ""
@@ -276,6 +296,7 @@ msgstr ""
 msgid "Seed"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerMenus.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/ToolsPicker.tsx
@@ -364,8 +385,14 @@ msgstr ""
 msgid "上下文已压缩"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "上下文用量"
+msgstr ""
+
+#. placeholder {0}: Number(percent.toFixed(1))
+#: src/app/session/CommandResults.tsx
+msgid "上下文用量网格，已用 {0}%"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
@@ -511,6 +538,10 @@ msgstr ""
 msgid "从此处另开会话"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "代码变更"
+msgstr ""
+
 #: src/app/session/useSessionReturn.ts
 msgctxt "nav-page"
 msgid "任务"
@@ -574,6 +605,10 @@ msgstr ""
 
 #: src/app/session/TranscriptView.tsx
 msgid "会话记录"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "会话费用"
 msgstr ""
 
 #. placeholder {0}: current.label
@@ -762,6 +797,10 @@ msgstr ""
 msgid "最近回复节选：{0}"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "分类估算用量"
+msgstr ""
+
 #. placeholder {0}: doc.name
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "切换材料 {0}"
@@ -774,6 +813,10 @@ msgstr ""
 
 #: src/app/session/SideDiscussion.tsx
 msgid "删除…"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "剩余空间"
 msgstr ""
 
 #: src/app/session/ComposerControls.tsx
@@ -829,6 +872,10 @@ msgstr ""
 #. placeholder {0}: compactCount(postTokens)
 #: src/app/session/Activities.tsx
 msgid "压缩后 {0}"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "原始输出"
 msgstr ""
 
 #: src/app/session/nativeRunCommands.ts
@@ -1200,6 +1247,7 @@ msgstr ""
 msgid "失败"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SessionWorkActions.tsx
 #: src/app/session/subagents.ts
@@ -1265,6 +1313,10 @@ msgstr ""
 msgid "对话"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "对话消息"
+msgstr ""
+
 #: src/app/session/ToolsPicker.tsx
 msgid "对话规则"
 msgstr ""
@@ -1310,6 +1362,7 @@ msgid "工作模式：{0}"
 msgstr ""
 
 #: src/app/session/Activities.tsx
+#: src/app/session/CommandResults.tsx
 #: src/app/session/TimelineTools.tsx
 msgid "工作流"
 msgstr ""
@@ -1330,6 +1383,7 @@ msgstr ""
 msgid "工具完成后补充"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "工具定义"
 msgstr ""
@@ -1338,6 +1392,7 @@ msgstr ""
 msgid "工具结果"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/toolView.ts
 msgid "工具调用"
 msgstr ""
@@ -1468,6 +1523,10 @@ msgstr ""
 
 #: src/app/session/marks.tsx
 msgid "已收藏图片"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "已显示前 {shown} / {total} 项"
 msgstr ""
 
 #: src/app/session/ComposerDock.tsx
@@ -1625,6 +1684,10 @@ msgstr ""
 msgid "思考输出"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "总耗时"
+msgstr ""
+
 #: src/app/session/Timeline.tsx
 msgid "恢复中"
 msgstr ""
@@ -1715,6 +1778,10 @@ msgstr ""
 msgid "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "按模型用量"
+msgstr ""
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "换模型对比"
 msgstr ""
@@ -1775,6 +1842,7 @@ msgstr ""
 msgid "提问节选：{content}"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ToolsPicker.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "插件"
@@ -2190,6 +2258,7 @@ msgstr ""
 msgid "未提交改动不在起点内。"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "未缓存输入"
 msgstr ""
@@ -2460,6 +2529,10 @@ msgctxt "prose-callout-title"
 msgid "注记"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "流程"
+msgstr ""
+
 #: src/app/session/nativeRunCommands.ts
 msgid "消息可能已执行，无法恢复为新消息"
 msgstr ""
@@ -2509,6 +2582,11 @@ msgstr ""
 #: src/app/model-chat/ModelChatSession.tsx
 #: src/app/session/SessionReferences.tsx
 msgid "用户"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgctxt "context-usage-category"
+msgid "用户消息"
 msgstr ""
 
 #: src/app/session/ComposerDock.tsx
@@ -2666,8 +2744,17 @@ msgstr ""
 msgid "精确 token 数"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "系统工具"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "系统提示词"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "系统消息"
 msgstr ""
 
 #: src/app/session/marks.tsx
@@ -2729,6 +2816,7 @@ msgstr ""
 msgid "绿色"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存写入"
 msgstr ""
@@ -2738,10 +2826,12 @@ msgstr ""
 msgid "缓存命中 {cachePct}%"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存读取"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 msgid "缓存输入"
 msgstr ""
@@ -2795,8 +2885,17 @@ msgstr ""
 msgid "自动化"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
+msgid "自动压缩缓冲"
+msgstr ""
+
 #: src/app/session/ComposerPickers.tsx
 msgid "自动压缩阈值"
+msgstr ""
+
+#. placeholder {0}: compactTokens(report.autoCompact.tokens)
+#: src/app/session/CommandResults.tsx
+msgid "自动压缩阈值：{0} tokens"
 msgstr ""
 
 #. placeholder {0}: compactTokens(usage.size)
@@ -2811,6 +2910,10 @@ msgstr ""
 
 #: src/app/session/ApprovalPicker.tsx
 msgid "自定义"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "自定义 Agent"
 msgstr ""
 
 #: src/app/session/Composer.tsx
@@ -2837,6 +2940,7 @@ msgstr ""
 msgid "观测到的模型响应时间（含首字延迟）"
 msgstr ""
 
+#: src/app/session/CommandResults.tsx
 #: src/app/session/ComposerPickers.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "规则"
@@ -2844,6 +2948,10 @@ msgstr ""
 
 #: src/app/session/SessionAside.tsx
 msgid "计划"
+msgstr ""
+
+#: src/app/session/CommandResults.tsx
+msgid "记忆文件"
 msgstr ""
 
 #: src/app/session/ToolsPicker.tsx

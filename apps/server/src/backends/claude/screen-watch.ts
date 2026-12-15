@@ -14,7 +14,7 @@ import { isSuspectComposerDraft } from '../../surface-drift.js';
 import { ClaudeTranscriptSource } from './transcript-source.js';
 import { claudeScreenInteraction, isClaudeScreenInteraction, parseClaudeScreenDialog } from './screen-dialog.js';
 import { type ClaudeSessionState, type ClaudeSignal, type Transition } from './session-state.js';
-import { inspectClaudeScreen, screenDialogEndorsed, type ClaudeScreenState } from './launch.js';
+import { canUnwindLocalOverlay, inspectClaudeScreen, screenDialogEndorsed, type ClaudeScreenState } from './launch.js';
 import { ComposerDriver, type ScreenAnswer } from './composer.js';
 import { ClaudeInteractions } from './interactions.js';
 import { ClaudeSends } from './sends.js';
@@ -290,14 +290,16 @@ export class ClaudeScreenWatch {
     this.deps.setScreenAttention(blocked);
     const status = this.deps.status();
     const requiredAction = screen?.kind === 'terminal' ? screen.requiredAction
+      : blocked && screen && canUnwindLocalOverlay(screen) ? { reason: 'terminal' as const, target: 'terminal' as const }
       : blocked && (!screen || screen.kind === 'unknown') ? status.requiredAction : undefined;
     this.deps.setStatus({ ...status, requiredAction, interaction: screen?.kind === 'dialog' ? screen.interaction : undefined });
   }
 
   /** The locked capture can reveal an obstacle before the next poll. Hold dispatch until the composer returns. */
-  blocksSend(current: ClaudeScreenState): boolean {
+  blocksSend(current: ClaudeScreenState, options?: { allowUnwindable?: boolean }): boolean {
     if (this.screenHeld()) return true;
     if (current.kind === 'composer') return false;
+    if (options?.allowUnwindable && canUnwindLocalOverlay(current)) return false;
     this.publishScreen(true, current);
     return true;
   }
@@ -485,13 +487,17 @@ export class ClaudeScreenWatch {
       this.deps.observeSurface(surface);
       void this.convergeBackground(frame?.grid.plainText() ?? '', surface).catch(() => undefined);
       if (!this.deps.stops.interrupting) await this.convergeMainTurn(checked, frame, surface);
-      if (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal') {
+      const idleLocalOverlay = this.deps.state().process === 'alive'
+        && this.deps.state().mainTurn.kind === 'idle'
+        && !this.deps.interactions.hasPending()
+        && canUnwindLocalOverlay(surface);
+      if (!idleLocalOverlay && (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal')) {
         if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
       }
-      if (surface.kind === 'unknown' && this.deps.screenAttention()) {
-        // Withdraw the old card during a redraw, but keep the dispatch gate closed.
-        this.publishScreen(true);
+      if ((surface.kind === 'unknown' || idleLocalOverlay) && this.deps.screenAttention()) {
+        // Withdraw the old card during a redraw, or preserve a failed auto-unwind escalation until the overlay clears.
+        this.publishScreen(true, idleLocalOverlay ? surface : undefined);
         return;
       }
       const cleared = this.deps.screenAttention();

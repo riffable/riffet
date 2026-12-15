@@ -82,4 +82,21 @@ describe('Claude admission', () => {
   it('defers passive dispatch when the footer has the keyboard', () => {
     expect(admit({ ...observed, surface: footer })).toEqual({ allow: true, defer: true });
   });
+
+  it('defers passive send only on idle unwindable overlays and blocks during active turns or on non-send operations', () => {
+    const unwindable = { ...main, keyboard: 'dialog' as const, foreground: 'unknown' as const, draftKind: 'unknown' as const, unwindable: true };
+    const hardGate = { ...main, keyboard: 'dialog' as const, foreground: 'unknown' as const, draftKind: 'unknown' as const, unwindable: false };
+
+    expect(admit({ ...observed, nativeTurnOpen: false, surface: unwindable })).toEqual({ allow: true, defer: true });
+    // During an active turn, overlays are NEVER passively deferred for unwind.
+    expect(admit({ ...observed, nativeTurnOpen: true, surface: unwindable })).toMatchObject({ allow: false, kind: 'interaction', reason: 'surface_unknown' });
+    expect(admit({ ...observed, nativeTurnOpen: false, surface: hardGate })).toMatchObject({ allow: false, kind: 'interaction', reason: 'surface_unknown' });
+
+    // Non-send operations never auto-unwind overlays.
+    expect(admit({ op: 'send', stage: 'paste', frame: true, surface: { ...unwindable, kind: 'dismissible' }, routeBlocked: false })).toMatchObject({ allow: false });
+    expect(admit({ op: 'enter', surface: unwindable, nativeTurnOpen: false })).toMatchObject({ allow: false });
+    expect(admit({ op: 'reconfigure', surface: unwindable, process: 'alive', nativeTurnOpen: false })).toMatchObject({ allow: false, kind: 'interaction' });
+    expect(admit({ op: 'release_input', stage: 'screen', surface: unwindable })).toMatchObject({ allow: false });
+    expect(admit({ op: 'clear_input', surface: unwindable })).toMatchObject({ allow: false });
+  });
 });

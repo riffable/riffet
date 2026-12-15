@@ -659,6 +659,8 @@ export interface AgentBackend {
   /** Inspect only this session's existing connection, without starting or reloading anything.
    * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
   sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
+  /** Launch-time MCP servers and skills configured for a project (cached by the core). No credentials or command details. */
+  loadedExtensions?(host: AgentHost, project: AgentProjectView, profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
   skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{ path: string; enabled: boolean }>>;
   setSkillEnabled?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, path: string, enabled: boolean): Promise<void>;
   reloadExtensions?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<number>;

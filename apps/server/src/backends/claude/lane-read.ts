@@ -110,7 +110,7 @@ export interface ClaudeMainMetadata {
   model?: string;
   fallback?: NativeModelFallback;
 }
-export interface LaneState { metadata?: ClaudeMainMetadata; meter?: ClaudeMeterCheckpoint; m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; q?: ClaudeInputQueue['entries']; compactions?: CompactionControl[] }
+export interface LaneState { metadata?: ClaudeMainMetadata; meter?: ClaudeMeterCheckpoint; m: MapperSnapshot; t?: Turn; r?: string[]; d?: 1; x?: Op[]; parents?: Array<[string, string]>; localClaims?: Array<[string, string]>; q?: ClaudeInputQueue['entries']; compactions?: CompactionControl[] }
 
 /** File `f` of the conversation's transcripts, read up to byte `o`; `i` and `p` are the inode and the bytes before `o` it was read with. */
 export interface Cursor { v: 1; f: number; o: number; i?: number; p?: string; s: LaneState; lifecycle?: 1; imageSnapshots?: 1 }
@@ -245,6 +245,8 @@ export class LaneRead {
   /** Controls accepted by the scratch reader, waiting to be replayed by this main reader. */
   private readonly compactions: CompactionControl[];
   private readonly parents: Map<string, string>;
+  /** Settled local slash-command `commandId -> row.uuid` already claimed on this lane. */
+  private readonly localClaims: Map<string, string>;
 
   /** Takes up the serving main lane after reading what is already on disk. */
   static async afterDrain(source: ClaudeTranscriptSource, writer: LaneWriter): Promise<LaneRead | undefined> {
@@ -296,6 +298,7 @@ export class LaneRead {
     this.queuedInputs = new ClaudeInputQueue(cursor.s.q);
     this.compactions = cursor.s.compactions ?? [];
     this.parents = new Map(cursor.s.parents ?? []);
+    this.localClaims = new Map(cursor.s.localClaims ?? []);
     // A prior reader may have persisted this launch before its identity became ambiguous. Retire
     // only the activity, retaining the actual Skill call/result, and keep cursor state in sync.
     const invalid = activities?.list().filter(activity => source.invalidAgentActivity(activity)) ?? [];
@@ -615,8 +618,9 @@ export class LaneRead {
       else if (this.source.invalidAgentActivity(activity)) this.mapper.activities?.forgetAgent(activity.id);
       else if (!activities.includes(activity.id)) activities.push(activity.id);
     }
-    if (this.main && row.type === 'user') {
+    if (this.main && (row.type === 'user' || (row.type === 'system' && row.subtype === 'local_command'))) {
       const prompt = visible.find(event => event.type === 'user_message_chunk');
+      const typed = string(record(prompt?.data.content)?.text);
       if (clear) {
         if (prompt) {
           const commandId = this.source.commandForClear(row, this.f);
@@ -624,9 +628,16 @@ export class LaneRead {
         }
         return { visible, activities, uuid, at };
       }
+      if (row.type === 'system') {
+        if (prompt && !prompt.data.commandId && typed) {
+          const commandId = this.claimLocalCommand(row, start, typed, uuid);
+          if (commandId) prompt.data.commandId = commandId;
+        }
+        return { visible, activities, uuid, at };
+      }
       // Hidden peer prompts and task reports can take an entry without rendering a bubble.
       if (prompt || signals.some(signal => signal.type === 'prompt') || visible.some(event => event.type === 'task_notification')) {
-        const queued = this.queuedInputs.take(row, string(record(prompt?.data.content)?.text));
+        const queued = this.queuedInputs.take(row, typed);
         if (prompt && queued?.matched) {
           const receipt = queued.input?.receipt;
           if (receipt) prompt.data.commandId = receipt.commandId;
@@ -636,8 +647,20 @@ export class LaneRead {
           }
         }
       }
+      if (prompt && !prompt.data.commandId && typed?.startsWith('/')) {
+        const commandId = this.claimLocalCommand(row, start, typed, uuid);
+        if (commandId) prompt.data.commandId = commandId;
+      }
     }
     return { visible, activities, uuid, at };
+  }
+
+  private claimLocalCommand(row: ClaudeRow, start: number, typed: string, uuid: string): string | undefined {
+    const commandId = this.source.commandForLocalCommand(row, this.f, start, this.ino, typed, this.localClaims);
+    if (!commandId) return undefined;
+    this.localClaims.set(commandId, uuid);
+    while (this.localClaims.size > RETAIN_ENDED) this.localClaims.delete(this.localClaims.keys().next().value!);
+    return commandId;
   }
 
   /** Puts a row's events into the turn they belong to (G3), and lists the activity states it changed (G10). */
@@ -720,16 +743,20 @@ export class LaneRead {
 
   private encode(): string {
     const m = this.mapper;
+    const pendingActivityIds = this.ops.length
+      ? new Set(this.ops.flatMap(op => op[0] === 'act' ? [op[1]] : []))
+      : undefined;
     const mapper: MapperSnapshot = {
       ...(m.nativeTurnId ? { n: m.nativeTurnId } : {}), ...(m.turnId ? { u: m.turnId } : {}), ...(m.turnPromptId ? { q: m.turnPromptId } : {}),
       ...(m.calls.size ? { c: [...m.calls] } : {}), ...(m.tasks.size ? { k: [...m.tasks.values()] } : {}),
-      ...(m.activities ?? m.compactions ? { x: (m.activities ?? m.compactions)!.state() } : {}),
+      ...(m.activities ? { x: m.activities.state(pendingActivityIds) } : m.compactions ? { x: m.compactions.state() } : {}),
     };
     const state: LaneState = {
       m: mapper, ...(this.main ? { metadata: this.metadata } : {}), ...(this.meter ? { meter: this.meter.checkpoint() } : {}), ...(this.turn ? { t: this.turn } : {}), ...(this.recent.length ? { r: this.recent } : {}),
       ...(this.settled ? { d: 1 as const } : {}), ...(this.ops.length ? { x: this.ops } : {}),
       ...(this.queuedInputs.entries.length ? { q: this.queuedInputs.entries } : {}),
       ...(this.parents.size ? { parents: [...this.parents] } : {}),
+      ...(this.localClaims.size ? { localClaims: [...this.localClaims] } : {}),
       ...(this.compactions.length ? { compactions: this.compactions } : {}),
     };
     const cursor: Cursor = { v: 1, f: this.f, o: this.o, ...(this.ino !== undefined ? { i: this.ino } : {}), ...(this.probe.length ? { p: this.probe.toString('base64') } : {}), s: state, lifecycle: this.lifecycle, imageSnapshots: this.imageSnapshots };

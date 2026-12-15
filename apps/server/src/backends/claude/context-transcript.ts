@@ -33,6 +33,7 @@ export const claudeReadingProjection = {
 export const claudeLargeRowProjection = {
   ...claudeContextProjection,
   parentUuid: true, subtype: true, operation: true, reason: true, content: true,
+  commandRun: { command: true, args: true },
   hookAdditionalContext: { '*': {} },
   message: {
     ...claudeContextProjection.message,

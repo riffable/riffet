@@ -161,6 +161,17 @@ export class ClaudeTranscriptSource implements TranscriptSource {
     return this.inputReceipts.commandForClear(row, fileIndex);
   }
 
+  commandForLocalCommand(
+    row: ClaudeRow,
+    fileIndex: number,
+    offset: number,
+    inode: number | undefined,
+    typed: string,
+    claimed?: ReadonlyMap<string, string>,
+  ): string | undefined {
+    return this.inputReceipts.commandForLocalCommand(row, fileIndex, offset, inode, typed, claimed);
+  }
+
   fencedInputs(file: number): ReturnType<ClaudeInputReceipts['fencedInputs']> {
     return this.inputReceipts.fencedInputs(file);
   }

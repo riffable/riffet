@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
+import type { LoadedExtensions, NativeInteractionResponse, NativeInteractionResult, NativeSlashItem, NativeStatus, NativeTurnTarget } from '@contracts';
 import {
   canonicalPathSync,
   isCliMissing,
@@ -18,6 +19,7 @@ import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentConfigurePatch, type AgentContext, type AgentDiscussionRequest, type AgentDispatchHold, type AgentExtensionLayout, type AgentExternal, type AgentHistoryOptions, type AgentHost,
   type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
+import { BRIDGE_PLUGIN } from './bridge.js';
 import { readyComposer, sameInput } from './composer.js';
 import { agyAppearanceTone, agyLaunchConfig, agyMode, agySelection, agySessionGeminiDir, agyToolPermission, parseAgyProfile } from './config.js';
 import { streamAgyDiscussion } from './discussion.js';
@@ -27,6 +29,7 @@ import { interrupt, runtimeAction } from './control.js';
 import { interactionOf } from './interactions.js';
 import { attach } from './lifecycle.js';
 import { open, RIFFET_MCP_TIMEOUT_SECONDS } from './launch.js';
+import { mcpServerName } from './mcp-scope.js';
 import { capabilities, extensionLayout } from './metadata.js';
 import { listModels } from './models.js';
 import { AGY_PROTOCOL_VERSION, AGY_STEER_MIN_VERSION, AGY_TESTED_VERSION, agyConversationId, agyRecord, composerInput, type AgyRecord } from './protocol.js';
@@ -155,6 +158,49 @@ export class AntigravityBackend implements AgentBackend {
 
   extensionLayout(profile: AgentProfile): AgentExtensionLayout {
     return extensionLayout(parseAgyProfile(profile.config).sourceDir);
+  }
+
+  async sessionMcp(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']> {
+    const runtime = this.hub.runtimes.get(session.id);
+    if (!runtime || runtime.stopped || !runtime.rpc) return undefined;
+    if (session.nativeSessionId && runtime.snapshot?.conversationId && session.nativeSessionId !== runtime.snapshot.conversationId) return undefined;
+    const own = mcpServerName(session.id);
+    const ownPlugin = `${BRIDGE_PLUGIN}_${own}`;
+    try {
+      const inventory = await runtime.rpc.call('GetMcpServerStates', {});
+      if (!Array.isArray(inventory?.states)) return undefined;
+      return inventory.states.flatMap((entry: AgyRecord) => {
+        const name = typeof entry?.spec?.serverName === 'string' ? entry.spec.serverName.trim() : '';
+        if (!name || name === own || name === ownPlugin || name.startsWith('riffet_') || name.startsWith(`${BRIDGE_PLUGIN}_riffet_`)) return [];
+        const rawStatus = String(entry.status ?? '');
+        const state: 'loaded' | 'pending' | 'error' | 'unknown' =
+          rawStatus === 'MCP_SERVER_STATUS_READY' ? 'loaded'
+          : rawStatus === 'MCP_SERVER_STATUS_PENDING' ? 'pending'
+          : rawStatus === 'MCP_SERVER_STATUS_ERROR' ? 'error'
+          : 'unknown';
+        const enabled = rawStatus === 'MCP_SERVER_STATUS_DISABLED_BY_ADMIN' ? false : undefined;
+        const tools = Array.isArray(entry.tools) ? entry.tools.length : undefined;
+        return [{ name, state, ...(enabled !== undefined ? { enabled } : {}), ...(tools !== undefined ? { tools } : {}) }];
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  async loadedExtensions(_host: AgentHost, _project: AgentProjectView, profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+    const configPath = join(parseAgyProfile(profile.config).sourceDir, 'config', 'mcp_config.json');
+    try {
+      const parsed = JSON.parse(await readFile(configPath, 'utf8')) as { mcpServers?: Record<string, { disabled?: boolean; enabled?: boolean }> };
+      const servers = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+      const mcp = Object.entries(servers).flatMap(([name, value]) => {
+        const trimmed = name.trim();
+        if (!trimmed || trimmed.startsWith('riffet_') || value?.disabled === true || value?.enabled === false) return [];
+        return [{ name: trimmed }];
+      });
+      return { mcp, skills: [] };
+    } catch {
+      return { mcp: [], skills: [] };
+    }
   }
 
   continuationKey(profile: AgentProfile): string {

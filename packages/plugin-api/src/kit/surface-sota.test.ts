@@ -816,6 +816,56 @@ describe('SurfaceTrace', () => {
       { field: 'reason', expected: 'foreground_busy', actual: undefined },
     ]);
   });
+
+  it('propagates overlayDisposition on SurfaceReading, fails closed when omitted, and checks it in trace replay', () => {
+    const overlayProfile: TuiSurfaceProfile = {
+      ...profile,
+      overlayRegions: [
+        {
+          region: 'fullscreen_absent',
+          detect(slice) {
+            const rows = slice.nonEmptyRows();
+            if (!rows.length) return undefined;
+            const zone = { top: rows[0]!.y, bottom: rows.at(-1)!.y + 1, left: 0, right: slice.cols };
+            const text = rows.map(r => r.text).join('\n');
+            if (text.includes('DISMISSIBLE')) return { zone, tag: 'viewer', disposition: 'dismissible' };
+            if (text.includes('UNTAGGED')) return { zone, tag: 'dialog' };
+            return undefined;
+          },
+        },
+      ],
+    };
+    const dismissFrame = surfaceFrameFromString('DISMISSIBLE\nEsc to close', {
+      styleAvailable: false, cols: 40, rows: 2, terminalId: 't1', paneId: 't1', epoch: 1, frameId: 20, capturedAt: 100,
+    });
+    const untaggedFrame = surfaceFrameFromString('UNTAGGED\nEsc to cancel', {
+      styleAvailable: false, cols: 40, rows: 2, terminalId: 't1', paneId: 't1', epoch: 1, frameId: 21, capturedAt: 200,
+    });
+    expect(readSurface(dismissFrame, overlayProfile)).toMatchObject({
+      keyboard: 'dialog',
+      overlayTag: 'viewer',
+      overlayDisposition: 'dismissible',
+    });
+    const untaggedReading = readSurface(untaggedFrame, overlayProfile);
+    expect(untaggedReading.keyboard).toBe('dialog');
+    expect(untaggedReading.overlayDisposition).toBeUndefined();
+
+    const header: SurfaceTraceHeader = { version: 2, width: 40, height: 6, backendId: 'test.cli' };
+    const trace = formatSurfaceTrace(header, [
+      formatDecisionEvent(0.1, { frameId: 20, keyboard: 'dialog', overlayTag: 'viewer', overlayDisposition: 'dismissible' }),
+      formatDecisionEvent(0.2, { frameId: 21, keyboard: 'dialog', overlayTag: 'dialog', overlayDisposition: null }),
+    ]);
+    expect(replaySurfaceTrace(trace, [dismissFrame, untaggedFrame], overlayProfile).allMatched).toBe(true);
+
+    const badTrace = formatSurfaceTrace(header, [
+      formatDecisionEvent(0.2, { frameId: 21, overlayDisposition: 'dismissible' }),
+    ]);
+    const mismatch = replaySurfaceTrace(badTrace, [dismissFrame, untaggedFrame], overlayProfile);
+    expect(mismatch.allMatched).toBe(false);
+    expect(mismatch.decisions[0]!.mismatches).toEqual([
+      { field: 'overlayDisposition', expected: 'dismissible', actual: undefined },
+    ]);
+  });
 });
 
 function attachRowMeta(

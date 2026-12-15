@@ -3123,6 +3123,133 @@ describe('Claude sending while background work is tracked', () => {
     expect(h.control.keys).toEqual([]);
   });
 
+  it('unwinds 1-level (/usage) and 2-level (/mcp) local TUI overlays with bounded physical Esc steps, syncs flushed dismissal rows, and fails closed when Esc has no effect or foreign draft exists', async () => {
+    const rule = '─'.repeat(60);
+    const padLines = (text: string, height = 10) => {
+      const lines = text.split('\n');
+      while (lines.length < height) lines.unshift('');
+      return lines.join('\n');
+    };
+    const mcpPage2 = padLines([
+      rule,
+      ' Riffet MCP Server',
+      ' Status: ✔ connected',
+      ' ❯ 1. View tools',
+      '   2. Clear authentication',
+      '   3. Reconnect',
+      '   4. Disable',
+      ' ↑/↓ to navigate · Enter to select · Esc to back',
+    ].join('\n'));
+    const mcpPage1 = padLines([
+      rule,
+      ' Manage MCP servers',
+      ' 1 server',
+      '',
+      '   Built-in MCPs (always available)',
+      ' ❯ ✔ riffet   39 tools',
+      '',
+      ' ↑/↓ to navigate · Enter to confirm · Esc to cancel',
+    ].join('\n'));
+    const usageOverlay = padLines([
+      rule,
+      ' Settings:  Status   Config   Usage',
+      '',
+      ' Current session',
+      ' ████████████████ 28% used',
+      '',
+      ' Esc to cancel',
+    ].join('\n'));
+    const idlePadded = padLines(IDLE_SCREEN);
+    const idlePromptRow = idlePadded.split('\n').findIndex(line => line.startsWith('❯ '));
+
+    // 1. 2-level /mcp stack: Page 2 (`Esc to back`) --Esc--> Page 1 (`Esc to cancel`) --Esc--> IDLE_SCREEN
+    //    -> Claude flushes `MCP dialog dismissed` to JSONL -> send() syncs transcript, captures fresh byte fence, and delivers.
+    const h = await makeHarness();
+    await h.open();
+    await h.deliverSessionStart('default');
+    let depth = 2;
+    let flushed = false;
+    let frameSeq = 10;
+    const origWithInteraction = h.host.terminal.withInteraction;
+    h.host.terminal.withInteraction = async (terminalId, fn) => origWithInteraction(terminalId, async control => {
+      const base = control as {
+        screen: (opts?: { styled?: boolean }) => Promise<string>;
+        keys: (keys: string[]) => Promise<void>;
+        paste: (text: string) => Promise<void>;
+      };
+      return fn({
+        ...base,
+        surfaceFrame: async () => surfaceFrameFromString(
+          depth === 2 ? mcpPage2
+            : depth === 1 ? mcpPage1
+            : h.control.typed ? idlePadded.replace(/^❯ $/m, `❯ ${h.control.typed}`) : idlePadded,
+          {
+            styleAvailable: true, cols: 100, rows: 10,
+            terminalId, paneId: terminalId, epoch: 1, frameId: ++frameSeq,
+            cursorVisible: depth === 0, cursorX: 2 + (h.control.typed?.length ?? 0), cursorY: idlePromptRow,
+          },
+        ),
+        keys: async (keys: string[]) => {
+          await base.keys(keys);
+          if (keys.includes('Escape') && depth > 0) {
+            depth -= 1;
+            if (depth === 0 && !flushed) {
+              flushed = true;
+              const ts = new Date().toISOString();
+              await writeFile(h.transcriptPath, [
+                JSON.stringify({ type: 'system', subtype: 'local_command', uuid: 'u-mcp', isMeta: false, timestamp: ts, content: '<command-name>/mcp</command-name><command-args></command-args>' }),
+                JSON.stringify({ type: 'system', subtype: 'local_command', uuid: 'o-mcp', parentUuid: 'u-mcp', isMeta: false, timestamp: ts, content: '<local-command-stdout>MCP dialog dismissed</local-command-stdout>' }),
+                '',
+              ].join('\n'));
+            }
+          }
+        },
+      } as never);
+    });
+    const fences: Array<Record<string, unknown>> = [];
+    const req = request(h, 'hello after 2-level mcp');
+    await h.adapter.send(h.host, {
+      ...req,
+      commitDispatchFence: binding => {
+        if (binding?.nativeInputBoundary) fences.push(JSON.parse(binding.nativeInputBoundary));
+        return req.commitDispatchFence(binding);
+      },
+    });
+    expect(h.control.keys.filter(k => k.includes('Escape'))).toHaveLength(2);
+    expect(h.control.pastes).toContain('hello after 2-level mcp');
+    expect(fences).toHaveLength(1);
+    expect(Number(fences[0]!.offset)).toBeGreaterThan(0);
+
+    // 2. Foreign user draft underneath the overlay is preserved and blocks send after Esc.
+    const h2 = await makeHarness();
+    await h2.open();
+    await h2.deliverSessionStart('default');
+    h2.control.screens = [usageOverlay, idlePadded.replace(/^❯ $/m, '❯ user unfinished draft')];
+    const fence2 = vi.fn();
+    await expect(h2.adapter.send(h2.host, { ...request(h2, 'do not clobber'), commitDispatchFence: fence2 }))
+      .rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(h2.control.keys).toContainEqual(['Escape']);
+    expect(h2.control.pastes).toEqual([]);
+    expect(fence2).not.toHaveBeenCalled();
+
+    // 3. When Escape causes zero physical change (stuck overlay), abort after 1 Esc and escalate cleanly to attention.
+    const h3 = await makeHarness();
+    await h3.open();
+    await h3.deliverSessionStart('default');
+    h3.terminals.screens.set(h3.getSession().terminalId!, usageOverlay);
+    h3.control.screens = [usageOverlay];
+    const fence3 = vi.fn();
+    await expect(h3.adapter.send(h3.host, { ...request(h3, 'stuck overlay'), commitDispatchFence: fence3 }))
+      .rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
+    expect(h3.control.keys.filter(k => k.includes('Escape'))).toHaveLength(1);
+    expect(fence3).not.toHaveBeenCalled();
+    expect(h3.control.pastes).toEqual([]);
+    expect(h3.adapter.status(h3.host, h3.getSession())).toMatchObject({
+      phase: 'attention',
+      requiredAction: { reason: 'terminal', target: 'terminal' },
+    });
+  });
+
   it('refuses send and stop keys when only the locked frame shows tmux copy mode', async () => {
     const h = await makeHarness();
     await h.open();

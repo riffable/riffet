@@ -1240,7 +1240,103 @@ data class NativeActivityTask(
 )
 
 @Serializable
-data class NativeActivityCommand(val name: String? = null)
+data class NativeContextCommandCategory(
+    val id: String,
+    val label: String,
+    val tokens: Long,
+    val percent: Double? = null,
+    val role: String? = null,
+)
+
+@Serializable
+data class NativeContextCommandItem(
+    val name: String,
+    val tokens: Long? = null,
+    val tokensText: String? = null,
+    val group: String? = null,
+)
+
+@Serializable
+data class NativeContextCommandSection(
+    val id: String,
+    val title: String,
+    val command: String? = null,
+    val totalItems: Long? = null,
+    val totalTokens: Long? = null,
+    val items: List<NativeContextCommandItem> = emptyList(),
+)
+
+@Serializable
+data class NativeContextCommandSuggestion(
+    val title: String,
+    val savings: String? = null,
+    val detail: String? = null,
+    val tone: String? = null,
+)
+
+@Serializable
+data class NativeContextCommandAutoCompact(
+    val tokens: Long? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class NativeContextCommandResult(
+    val model: String? = null,
+    val used: Long,
+    val size: Long,
+    val percent: Double? = null,
+    val estimated: Boolean? = null,
+    val autoCompact: NativeContextCommandAutoCompact? = null,
+    val categories: List<NativeContextCommandCategory> = emptyList(),
+    val sections: List<NativeContextCommandSection>? = null,
+    val suggestions: List<NativeContextCommandSuggestion>? = null,
+)
+
+@Serializable
+data class NativeCostCommandModelUsage(
+    val model: String,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val cacheReadTokens: Long? = null,
+    val cacheWriteTokens: Long? = null,
+    val webSearchRequests: Long? = null,
+    val costUsd: Double? = null,
+    val costText: String? = null,
+)
+
+@Serializable
+data class NativeCostCommandCodeChanges(
+    val added: Long,
+    val removed: Long,
+)
+
+@Serializable
+data class NativeCostCommandResult(
+    val totalCostUsd: Double? = null,
+    val totalCostText: String,
+    val note: String? = null,
+    val apiDuration: String? = null,
+    val wallDuration: String? = null,
+    val codeChanges: NativeCostCommandCodeChanges? = null,
+    val models: List<NativeCostCommandModelUsage> = emptyList(),
+    val promptCache: String? = null,
+    val spendLimit: String? = null,
+)
+
+@Serializable
+data class NativeCommandResult(
+    val kind: String? = null,
+    val context: NativeContextCommandResult? = null,
+    val cost: NativeCostCommandResult? = null,
+)
+
+@Serializable
+data class NativeActivityCommand(
+    val name: String? = null,
+    val args: String? = null,
+    val result: NativeCommandResult? = null,
+)
 
 @Serializable
 data class NativeActivity(

@@ -1,10 +1,12 @@
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { ModelInfo, NativeStatus } from '@contracts';
+import type { LoadedExtensions, ModelInfo, NativeStatus } from '@contracts';
 import { parseSelection } from '@contracts';
 import { canonicalPathSync, isCliMissing, parseVersion, resolveCliExecutable, runProcess } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentBackend, type AgentCapabilities, type AgentContext, type AgentDispatchHold, type AgentHistoryOptions, type AgentHost,
-  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentStopOptions,
+  type AgentInterruptOutcome, type AgentModelQuery, type AgentOpenResult, type AgentProfile, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentStopOptions,
 } from '@riffet/plugin-api/experimental/agent';
 import { GROK_ENV_MANAGED, hasAuth, open } from './launch.js';
 import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, grokLaunchConfig, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
@@ -113,6 +115,41 @@ export class GrokBackend implements AgentBackend {
     const ids = [...new Set([...(served ?? []).map(model => model.value), ...saved])];
     const names = new Map((served ?? []).map(model => [model.value, model.name]));
     return ids.map(id => ({ value: id, name: names.get(id) ?? id, configOptions: [] }));
+  }
+
+  async loadedExtensions(_host: AgentHost, project: AgentProjectView, _profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+    const readTomlMcp = async (filePath: string): Promise<string[]> => {
+      try {
+        const text = await readFile(filePath, 'utf8');
+        const servers = new Map<string, boolean>();
+        let current: string | undefined;
+        for (const rawLine of text.split(/\r?\n/)) {
+          const line = rawLine.replace(/#.*$/, '').trim();
+          if (!line) continue;
+          const header = /^\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\]$/.exec(line);
+          if (header) {
+            current = (header[1] ?? header[2] ?? header[3] ?? '').trim();
+            if (current && !servers.has(current)) servers.set(current, true);
+            continue;
+          }
+          if (line.startsWith('[')) {
+            current = undefined;
+            continue;
+          }
+          if (current && (/^enabled\s*=\s*false\b/.test(line) || /^disabled\s*=\s*true\b/.test(line))) {
+            servers.set(current, false);
+          }
+        }
+        return [...servers.entries()].flatMap(([name, enabled]) => (enabled ? [name] : []));
+      } catch {
+        return [];
+      }
+    };
+    const names = new Set<string>([
+      ...(await readTomlMcp(join(homedir(), '.grok', 'config.toml'))),
+      ...(await readTomlMcp(join(project.cwd, '.grok', 'config.toml'))),
+    ]);
+    return { mcp: [...names].map(name => ({ name })), skills: [] };
   }
 
   open(host: AgentHost, context: AgentContext): Promise<AgentOpenResult> {

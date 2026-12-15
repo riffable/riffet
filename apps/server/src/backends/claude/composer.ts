@@ -299,6 +299,58 @@ export class ComposerDriver {
   }
 
   /**
+   * Unwind an idle local TUI overlay stack (e.g. `/usage`, 2-level `/mcp`, `/help`, `Background`) back
+   * to `main_composer` using bounded physical `Escape` steps. Driven solely by physical redraw evidence
+   * and caller-supplied safety gates — never by menu-text regexes.
+   */
+  async unwindToMainComposer<S extends { kind: string }>(
+    control: TerminalInteractionControl,
+    terminal: TerminalInfo,
+    initialFrame: TerminalSurfaceFrame,
+    inspect: (frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo) => S,
+    canContinue: (surface: S) => boolean,
+  ): Promise<{ reached: true; frame: TerminalSurfaceFrame; steps: number } | { reached: false; frame?: TerminalSurfaceFrame; reason: 'no_effect' | 'hard_gate' | 'max_steps' | 'binding_changed' }> {
+    const MAX_UNWIND_STEPS = 3;
+    const UNWIND_STEP_TIMEOUT_MS = 650;
+    const UNWIND_POLL_MS = 50;
+    let current = initialFrame;
+    for (let step = 1; step <= MAX_UNWIND_STEPS; step += 1) {
+      const beforeText = current.grid.plainText();
+      const receipt = control.writeKeys
+        ? await control.writeKeys(['Escape'], { ...(current.surfaceEpoch !== undefined ? { expectSurfaceEpoch: current.surfaceEpoch } : {}) })
+        : (await control.keys(['Escape']), undefined);
+      const wake = this.deps.surfaceReader.createWake(terminal.id, COMPOSER_WATCH_OPTIONS);
+      let latestFrame: TerminalSurfaceFrame | undefined;
+      const next = await waitFor<TerminalSurfaceFrame | undefined>(async () => {
+        const candidate = await this.deps.surfaceReader.capture(terminal, { fresh: true }, control).catch(() => undefined);
+        if (!candidate) return undefined;
+        if (candidate.terminalId !== initialFrame.terminalId || candidate.paneId !== initialFrame.paneId
+          || candidate.epoch !== initialFrame.epoch || candidate.streamId !== initialFrame.streamId) {
+          latestFrame = candidate;
+          return candidate;
+        }
+        if (receipt && !isAfterWriteReceipt(candidate, receipt)) return undefined;
+        if (candidate.syncActive === true) return undefined;
+        latestFrame = candidate;
+        if (candidate.grid.plainText() !== beforeText || inspect(candidate, terminal).kind === 'composer') return candidate;
+        return undefined;
+      }, { timeoutMs: UNWIND_STEP_TIMEOUT_MS, intervalMs: UNWIND_POLL_MS, wake, maxStallAllowanceMs: 0 });
+      const settled = next ?? latestFrame ?? await this.deps.surfaceReader.capture(terminal, { fresh: true }, control).catch(() => undefined);
+      if (!settled) return { reached: false, reason: 'no_effect' };
+      if (settled.terminalId !== initialFrame.terminalId || settled.paneId !== initialFrame.paneId
+        || settled.epoch !== initialFrame.epoch || settled.streamId !== initialFrame.streamId) {
+        return { reached: false, frame: settled, reason: 'binding_changed' };
+      }
+      const nextSurface = inspect(settled, terminal);
+      if (nextSurface.kind === 'composer') return { reached: true, frame: settled, steps: step };
+      if (!canContinue(nextSurface)) return { reached: false, frame: settled, reason: 'hard_gate' };
+      if (settled.grid.plainText() === beforeText) return { reached: false, frame: settled, reason: 'no_effect' };
+      current = settled;
+    }
+    return { reached: false, frame: current, reason: 'max_steps' };
+  }
+
+  /**
    * Press Enter once the composer actually shows the write.
    *
    * `TerminalService.paste(text, true)` presses Enter 80 ms after the write, which is too early for

@@ -164,12 +164,12 @@ export function TerminalChrome({
   return (
     <>
       {!steadyControl && (
-        <div className="absolute top-2 left-3 z-10 flex max-w-[calc(100%-7rem)] items-center gap-2 rounded-full border border-line bg-elevated/90 px-2.5 py-1 shadow-soft backdrop-blur-md">
+        <div className="absolute top-2 left-3 z-10 flex max-w-[calc(100%-7rem)] items-center gap-2 rounded-container border border-line bg-elevated/90 px-2.5 py-1 shadow-soft backdrop-blur-md">
           {statusContent}
         </div>
       )}
       {!searchOpen && (
-        <div className="absolute top-2 right-3 z-10 flex items-center gap-0.5 rounded-full border border-line/70 bg-elevated/85 p-0.5 opacity-65 shadow-soft backdrop-blur-md transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
+        <div className="absolute top-2 right-3 z-10 flex items-center gap-0.5 rounded-container border border-line/70 bg-elevated/85 p-0.5 opacity-65 shadow-soft backdrop-blur-md transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
           {actions}
           <Tip label={t`查找`} kbd="⌘F">
             <Button size="icon-xs" variant="quiet" aria-label={t`在终端中查找`} aria-pressed={searchOpen} className="no-hover:size-11" onClick={onToggleSearch}>

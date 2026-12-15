@@ -290,6 +290,11 @@ export function claudeRowSignals(row: ClaudeRow, parents?: Map<string, string>, 
       return Array.isArray(row.hookAdditionalContext) && row.hookAdditionalContext.length ? [] : [{ type: 'turn_end', source: 'transcript', reason: 'stop', ...(owner ? { promptId: owner } : {}) }];
     }
     if (row.subtype === 'compact_boundary') return [{ type: 'compact_boundary' }];
+    if (row.subtype === 'local_command' && row.isMeta !== true) {
+      const output = localCommandOutput(string(row.content)?.trim() ?? '');
+      if (output) return [{ type: compactedOutput(output) ? 'compact_boundary' : 'command_output' }];
+      return [];
+    }
     if (row.subtype === 'informational' && string(row.content)?.startsWith(AUTO_MODE_UNCHECKED)) return [{ type: 'auto_mode_unchecked' }];
     return [];
   }
@@ -496,7 +501,11 @@ export function commandPrompt(text: string): string {
 
 /** The input row of Claude's local `/clear`, which never starts a model turn. */
 export function isClearCommandRow(row: ClaudeRow, text?: string): boolean {
-  if (row.type !== 'user' || row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return false;
+  if (row.isMeta === true || row.isCompactSummary === true || isTranscriptOnly(row)) return false;
+  if (row.type === 'system' && row.subtype === 'local_command') {
+    return commandPrompt(text ?? string(row.content)?.trim() ?? '') === '/clear';
+  }
+  if (row.type !== 'user') return false;
   const origin = record(row.origin)?.kind;
   return (origin === undefined || origin === 'human') && commandPrompt(text ?? stripPastedContent(rowText(row.message?.content)).trim()) === '/clear';
 }

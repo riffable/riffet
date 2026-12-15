@@ -10,7 +10,7 @@ import { claudeTasksEntryShown } from '../../adapters/cli/claude-code.js';
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
 import { claudePromptKey, claudeSamePrompt, stripPastedContent } from './rows.js';
 import { type ClaudeHookState } from './session-state.js';
-import { string, backendId, asRecord } from './launch.js';
+import { string, backendId, asRecord, canUnwindLocalOverlay } from './launch.js';
 import { ComposerDriver, checkSendInterrupt, type PasteBlock, type PendingSend } from './composer.js';
 import { READY_GATE_MS } from './ready-gate.js';
 import { recordCompatSignal } from '../../compat-signals.js';
@@ -101,7 +101,7 @@ export interface ClaudeSendsDeps {
   terminalId(): string | undefined;
   assertExpectedStop(stop: NativeStopRequest, terminalId: string, allowEnded?: boolean, stopping?: NativeTurnTarget): Promise<void>;
   surfaceReader: ClaudeSurfaceReader;
-  blocksSend(surface: ClaudeScreenState): boolean;
+  blocksSend(surface: ClaudeScreenState, options?: { allowUnwindable?: boolean }): boolean;
   inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, options?: { expectedOwnedText?: string }): ClaudeScreenState;
   observeSurface(surface: ClaudeScreenState): void;
   logSurface(op: 'send', decision: AdmissionRejection, surface?: ClaudeScreenState): void;
@@ -236,16 +236,61 @@ export class ClaudeSends {
           let frame = await capture();
           let surface = this.deps.inspect(frame, info);
           // A terminal dialog can appear between polls while the input box is still visible.
-          const verifyRoute = () => {
-            if (!frame || surface.kind === 'unknown') return;
-            const decision = admit({ op: 'send', stage: 'route', routeBlocked: this.deps.blocksSend(surface) });
+          const verifyRoute = (allowUnwindable = false) => {
+            if (!frame || surface.kind === 'unknown' && !(allowUnwindable && canUnwindLocalOverlay(surface))) return;
+            const decision = admit({ op: 'send', stage: 'route', routeBlocked: this.deps.blocksSend(surface, { allowUnwindable }) });
             if (decision.allow) return;
             this.deps.observeSurface(surface);
             this.deps.logSurface('send', decision, surface);
             throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code is not at its input prompt; check its terminal', 409);
           };
-          verifyRoute();
-          this.assertTurnIdle();
+          verifyRoute(true);
+          this.assertTurnIdle(this.deps.status().phase === 'attention');
+          // On an alive, idle session with no pending Hook, unwind any local TUI overlay stack (e.g. /usage,
+          // multi-level /mcp, /help, /model, Background) with bounded physical Escape steps back to main_composer.
+          if (frame && surface.kind !== 'composer' && canUnwindLocalOverlay(surface)) {
+            checkSendInterrupt(pending);
+            if (untested) {
+              throw conservativeHold(untested,
+                `Claude Code ${untested} is showing an overlay panel; close it in the terminal to return to the input box`);
+            }
+            const unwound = await this.deps.composer.unwindToMainComposer(
+              control,
+              info,
+              frame,
+              (candidate, terminal) => this.deps.inspect(candidate, terminal),
+              nextSurface => canUnwindLocalOverlay(nextSurface),
+            );
+            if (!unwound.reached) {
+              const latest = await this.deps.host.terminal.get(terminalId);
+              if (latest.epoch !== info.epoch || unwound.reason === 'binding_changed') {
+                throw new AppError('TERMINAL_INTERACTION_STALE', 'Claude Code terminal control changed before sending', 409);
+              }
+              frame = unwound.frame ?? await capture();
+              surface = this.deps.inspect(frame, info);
+              this.deps.observeSurface(surface);
+              this.deps.blocksSend(surface);
+              throw new AppError('CLI_INTERACTION_REQUIRED', 'Claude Code overlay could not be dismissed back to its input prompt; check its terminal', 409);
+            }
+            // Unwinding a local TUI overlay (e.g. /usage, /mcp) may flush local_command rows to JSONL.
+            // Sync the journal before capturing the post-unwind byte fence so the tail check stays aligned.
+            await this.deps.refreshTranscript();
+            const postPath = this.deps.transcript.path ?? path;
+            if (postPath && this.deps.host.journal) {
+              try {
+                const postStat = statSync(postPath);
+                const postTail = this.deps.transcript.tailPosition;
+                if (postStat.size && (postTail?.offset !== postStat.size || postTail.inode !== postStat.ino)) {
+                  await this.deps.refreshTranscript();
+                }
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+              }
+            }
+            frame = await capture();
+            surface = this.deps.inspect(frame, info);
+            verifyRoute(false);
+          }
           // A reader can leave the keyboard on a background agent or the footer's tasks entry.
           if (frame && surface.kind === 'composer' && (surface.keyboard === 'subagent_composer' || surface.keyboard === 'footer')) {
             if (untested) {

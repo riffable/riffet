@@ -1,9 +1,10 @@
 import { addAbortListener } from 'node:events';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { NativeActivity, NativeInteractionResponse, NativeSlashItem, NativeTurnTarget } from '@contracts';
-import { AppError, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, verifyTerminalInputRelease, type AwakeClock } from '@riffet/plugin-api/kit';
+import type { LoadedExtensions, NativeActivity, NativeInteractionResponse, NativeSlashItem, NativeTurnTarget } from '@contracts';
+import { AppError, canonicalPathSync, estimatedTokens, isCliMissing, materializeNativeInput, queryDirectory, redactSensitiveText, resolveCliExecutable, scanCommandRoots, scanSkillRoots, slashTokens, verifyTerminalInputRelease, type AwakeClock } from '@riffet/plugin-api/kit';
 import {
   AGENT_PROTOCOL_VERSION, type AgentActivityLedger, type AgentAvailability, type AgentBackend, type AgentCapabilities, type AgentCommandRequest, type AgentConfigurePatch, type AgentContext,
   type AgentControlMessage, type AgentDelivery, type AgentDispatchHold, type AgentDiscussionRequest, type AgentExternal, type AgentHistoryOptions, type AgentHost, type AgentInterruptOutcome, type AgentLaunchSpec, type AgentModelQuery, type AgentOpenOptions, type AgentPrewarmRequest,
@@ -23,7 +24,7 @@ import { CursorLiveReceipts } from './backend/live-receipts.js';
 import { CursorProjectConfigs } from './backend/project-configs.js';
 import { CURSOR_DEFAULT_PROFILE_ID, cursorChatsKey, cursorProfileConfig, cursorProfileDir, prepareCursorProfileDir, shareCursorChats } from './backend/profiles.js';
 import { readCursorShare } from './backend/share-read.js';
-import { cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, wrapStandingPrompt } from './backend/standing.js';
+import { cursorDataProjectSlug, cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, wrapStandingPrompt } from './backend/standing.js';
 import { CursorSteerBridge } from './backend/steer.js';
 import { isCursorSteerBoundary, submitCursorTerminalSteer, withdrawCursorTerminalSteer } from './backend/terminal-steer.js';
 import { cursorTerminalSteerIdle } from './native/steer-surface.js';
@@ -538,6 +539,39 @@ export class CursorBackend implements AgentBackend {
   }
 
   extensionLayout() { return CURSOR_EXTENSION_LAYOUT; }
+
+  async loadedExtensions(_host: AgentHost, project: AgentProjectView, _profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+    const readMcpFile = async (filePath: string): Promise<string[]> => {
+      try {
+        const parsed = JSON.parse(await readFile(filePath, 'utf8')) as { mcpServers?: Record<string, { disabled?: boolean; enabled?: boolean }> };
+        const servers = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+        return Object.entries(servers).flatMap(([name, value]) => {
+          const trimmed = name.trim();
+          return trimmed && value?.disabled !== true && value?.enabled !== false ? [trimmed] : [];
+        });
+      } catch {
+        return [];
+      }
+    };
+    const dataDir = process.env.CURSOR_DATA_DIR?.trim() || join(homedir(), '.cursor');
+    const disabled = new Set<string>();
+    const slugs = new Set<string>([cursorDataProjectSlug(project.cwd), cursorDataProjectSlug(canonicalPathSync(project.cwd))]);
+    for (const slug of slugs) {
+      if (!slug) continue;
+      try {
+        const raw = JSON.parse(await readFile(join(dataDir, 'projects', slug, 'mcp-disabled.json'), 'utf8'));
+        if (Array.isArray(raw)) for (const name of raw) if (typeof name === 'string') disabled.add(name);
+      } catch { /* absent */ }
+    }
+    const names = new Set<string>([
+      ...(await readMcpFile(join(dataDir, 'mcp.json'))),
+      ...(await readMcpFile(join(project.cwd, '.cursor', 'mcp.json'))),
+    ]);
+    return {
+      mcp: [...names].filter(name => !disabled.has(name)).map(name => ({ name })),
+      skills: [],
+    };
+  }
 
   async prewarm(host: AgentHost, project: AgentProjectView, profile: AgentProfile, request: AgentPrewarmRequest): Promise<AgentPrewarmResult> {
     // The warm CLI launches with the requesting profile's own launch, keyed by its identity; standing conversations launch isolated.

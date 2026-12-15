@@ -198,6 +198,46 @@ export class ClaudeInputReceipts {
     return undefined;
   }
 
+  /**
+   * Pairs a settled local slash-command row (e.g. `/context`) with the Run that dispatched it using
+   * the Run's byte-offset fence, so repeated sends within seconds never duplicate or swap bubbles.
+   */
+  commandForLocalCommand(
+    row: ClaudeRow,
+    fileIndex: number,
+    offset: number,
+    inode: number | undefined,
+    typed: string,
+    claimed?: ReadonlyMap<string, string>,
+  ): string | undefined {
+    const ids = [...(this.deps.previousNativeSessionIds() ?? []), this.deps.nativeSessionId()];
+    const nativeSessionId = ids[fileIndex];
+    const uuid = typeof row.uuid === 'string' ? row.uuid : undefined;
+    if (!nativeSessionId || (row.sessionId !== undefined && row.sessionId !== nativeSessionId) || !uuid) return undefined;
+    const runs = this.runSnapshot?.runs ?? this.deps.hooks()?.inputRuns?.() ?? [];
+    const fences = (this.runSnapshot?.fences ?? inputFences(runs)).get(nativeSessionId) ?? [];
+    const compatible = fences.filter(fence => inode === undefined || fence.inode === undefined || fence.inode === inode);
+    const slashFences = compatible.filter(fence => Boolean(fence.run.native?.slashCommand));
+    const sameCommand = slashFences.filter(fence => {
+      const native = fence.run.native!;
+      return claudeSamePrompt(native.renderedText ?? native.input.text, typed);
+    });
+    const at = Date.parse(row.timestamp ?? '');
+    const candidates = sameCommand.filter(fence => {
+      const native = fence.run.native!;
+      if (native.nativeMessageId && !native.nativeMessageId.endsWith(`:${uuid}:0`)) return false;
+      const owner = claimed?.get(fence.run.commandId);
+      if (owner && owner !== uuid) return false;
+      if (sameCommand.filter(other => other.offset === fence.offset).length !== 1) return false;
+      const next = compatible.filter(other => other.offset > fence.offset).reduce((limit, other) => Math.min(limit, other.offset), Infinity);
+      if (offset < fence.offset || offset >= next) return false;
+      const dispatchAt = native.timings?.dispatchAt;
+      if (dispatchAt !== undefined && Number.isFinite(dispatchAt) && Number.isFinite(at) && at < dispatchAt) return false;
+      return true;
+    });
+    return candidates.length === 1 ? candidates[0]!.run.commandId : undefined;
+  }
+
   /** Durable byte positions reinsert the app input before its echo during scratch promotion. */
   fencedInputs(file: number): Array<{ offset: number; inode?: number; runId: string; commandId: string; at: string }> {
     const id = [...(this.deps.previousNativeSessionIds() ?? []), this.deps.nativeSessionId()][file];
@@ -469,14 +509,17 @@ export class ClaudeInputReceipts {
       }
       if (signal?.aborted || nativeSessionId !== this.deps.nativeSessionId()) return undefined;
       if (budget === Infinity) this.inputHistory = history;
+      // Slash-command runs (e.g. /usage opening a TUI overlay) may append 0 bytes to JSONL before the next
+      // conversation message dispatches. Keep message-fence collision and upper-bound checks within message runs.
+      const messageFences = compatible.filter(({ run }) => !run.native!.slashCommand);
       const matches = recent.map(fence => {
         const native = fence.run.native!;
-        const next = compatible.filter(other => other.offset > fence.offset).reduce((limit, other) => Math.min(limit, other.offset), Infinity);
+        const next = messageFences.filter(other => other.offset > fence.offset).reduce((limit, other) => Math.min(limit, other.offset), Infinity);
         const at = native.timings?.dispatchAt;
         const hookPrompt = this.deps.hooks()?.inputPromptId?.(fence.run.commandId);
         const candidates = users.filter(user => {
           if (compatible.some(other => other.run.native!.nativeMessageId === user.event.nativeId)
-            || compatible.filter(other => other.offset === fence.offset).length !== 1
+            || messageFences.filter(other => other.offset === fence.offset).length !== 1
             || user.offset < fence.offset || user.offset >= next || at === undefined || !Number.isFinite(at)
             || !Number.isFinite(user.at) || user.at < at
             // A queued input is the queue receipt's to claim; this only settles one whose send was left unknown.

@@ -7597,6 +7597,256 @@
                       "properties": {
                         "name": {
                           "type": "string"
+                        },
+                        "args": {
+                          "type": "string"
+                        },
+                        "result": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "context",
+                                "cost"
+                              ],
+                              "open": true
+                            },
+                            "context": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "used": {
+                                  "type": "number"
+                                },
+                                "size": {
+                                  "type": "number"
+                                },
+                                "percent": {
+                                  "type": "number"
+                                },
+                                "estimated": {
+                                  "type": "boolean"
+                                },
+                                "autoCompact": {
+                                  "type": "object",
+                                  "properties": {
+                                    "tokens": {
+                                      "type": "number"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "categories": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "type": "number"
+                                      },
+                                      "percent": {
+                                        "type": "number"
+                                      },
+                                      "role": {
+                                        "type": "string",
+                                        "enum": [
+                                          "used",
+                                          "buffer",
+                                          "free"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "label",
+                                      "tokens"
+                                    ]
+                                  }
+                                },
+                                "sections": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "command": {
+                                        "type": "string"
+                                      },
+                                      "totalItems": {
+                                        "type": "number"
+                                      },
+                                      "totalTokens": {
+                                        "type": "number"
+                                      },
+                                      "items": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "tokensText": {
+                                              "type": "string"
+                                            },
+                                            "group": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "name"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title",
+                                      "items"
+                                    ]
+                                  }
+                                },
+                                "suggestions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "savings": {
+                                        "type": "string"
+                                      },
+                                      "detail": {
+                                        "type": "string"
+                                      },
+                                      "tone": {
+                                        "type": "string",
+                                        "enum": [
+                                          "info",
+                                          "warning"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "title"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "used",
+                                "size",
+                                "categories"
+                              ]
+                            },
+                            "cost": {
+                              "type": "object",
+                              "properties": {
+                                "totalCostUsd": {
+                                  "type": "number"
+                                },
+                                "totalCostText": {
+                                  "type": "string"
+                                },
+                                "note": {
+                                  "type": "string"
+                                },
+                                "apiDuration": {
+                                  "type": "string"
+                                },
+                                "wallDuration": {
+                                  "type": "string"
+                                },
+                                "codeChanges": {
+                                  "type": "object",
+                                  "properties": {
+                                    "added": {
+                                      "type": "number"
+                                    },
+                                    "removed": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "added",
+                                    "removed"
+                                  ]
+                                },
+                                "models": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "inputTokens": {
+                                        "type": "number"
+                                      },
+                                      "outputTokens": {
+                                        "type": "number"
+                                      },
+                                      "cacheReadTokens": {
+                                        "type": "number"
+                                      },
+                                      "cacheWriteTokens": {
+                                        "type": "number"
+                                      },
+                                      "webSearchRequests": {
+                                        "type": "number"
+                                      },
+                                      "costUsd": {
+                                        "type": "number"
+                                      },
+                                      "costText": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model",
+                                      "inputTokens",
+                                      "outputTokens"
+                                    ]
+                                  }
+                                },
+                                "promptCache": {
+                                  "type": "string"
+                                },
+                                "spendLimit": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "totalCostText",
+                                "models"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
                         }
                       },
                       "required": [
@@ -9883,6 +10133,256 @@
                               "properties": {
                                 "name": {
                                   "type": "string"
+                                },
+                                "args": {
+                                  "type": "string"
+                                },
+                                "result": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "context",
+                                        "cost"
+                                      ],
+                                      "open": true
+                                    },
+                                    "context": {
+                                      "type": "object",
+                                      "properties": {
+                                        "model": {
+                                          "type": "string"
+                                        },
+                                        "used": {
+                                          "type": "number"
+                                        },
+                                        "size": {
+                                          "type": "number"
+                                        },
+                                        "percent": {
+                                          "type": "number"
+                                        },
+                                        "estimated": {
+                                          "type": "boolean"
+                                        },
+                                        "autoCompact": {
+                                          "type": "object",
+                                          "properties": {
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "note": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "categories": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "tokens": {
+                                                "type": "number"
+                                              },
+                                              "percent": {
+                                                "type": "number"
+                                              },
+                                              "role": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "used",
+                                                  "buffer",
+                                                  "free"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "label",
+                                              "tokens"
+                                            ]
+                                          }
+                                        },
+                                        "sections": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "command": {
+                                                "type": "string"
+                                              },
+                                              "totalItems": {
+                                                "type": "number"
+                                              },
+                                              "totalTokens": {
+                                                "type": "number"
+                                              },
+                                              "items": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "tokens": {
+                                                      "type": "number"
+                                                    },
+                                                    "tokensText": {
+                                                      "type": "string"
+                                                    },
+                                                    "group": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "name"
+                                                  ]
+                                                }
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "items"
+                                            ]
+                                          }
+                                        },
+                                        "suggestions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "savings": {
+                                                "type": "string"
+                                              },
+                                              "detail": {
+                                                "type": "string"
+                                              },
+                                              "tone": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "info",
+                                                  "warning"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "title"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "used",
+                                        "size",
+                                        "categories"
+                                      ]
+                                    },
+                                    "cost": {
+                                      "type": "object",
+                                      "properties": {
+                                        "totalCostUsd": {
+                                          "type": "number"
+                                        },
+                                        "totalCostText": {
+                                          "type": "string"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "apiDuration": {
+                                          "type": "string"
+                                        },
+                                        "wallDuration": {
+                                          "type": "string"
+                                        },
+                                        "codeChanges": {
+                                          "type": "object",
+                                          "properties": {
+                                            "added": {
+                                              "type": "number"
+                                            },
+                                            "removed": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "added",
+                                            "removed"
+                                          ]
+                                        },
+                                        "models": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "model": {
+                                                "type": "string"
+                                              },
+                                              "inputTokens": {
+                                                "type": "number"
+                                              },
+                                              "outputTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheReadTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheWriteTokens": {
+                                                "type": "number"
+                                              },
+                                              "webSearchRequests": {
+                                                "type": "number"
+                                              },
+                                              "costUsd": {
+                                                "type": "number"
+                                              },
+                                              "costText": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "model",
+                                              "inputTokens",
+                                              "outputTokens"
+                                            ]
+                                          }
+                                        },
+                                        "promptCache": {
+                                          "type": "string"
+                                        },
+                                        "spendLimit": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "totalCostText",
+                                        "models"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
                                 }
                               },
                               "required": [
@@ -10721,6 +11221,256 @@
                               "properties": {
                                 "name": {
                                   "type": "string"
+                                },
+                                "args": {
+                                  "type": "string"
+                                },
+                                "result": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "context",
+                                        "cost"
+                                      ],
+                                      "open": true
+                                    },
+                                    "context": {
+                                      "type": "object",
+                                      "properties": {
+                                        "model": {
+                                          "type": "string"
+                                        },
+                                        "used": {
+                                          "type": "number"
+                                        },
+                                        "size": {
+                                          "type": "number"
+                                        },
+                                        "percent": {
+                                          "type": "number"
+                                        },
+                                        "estimated": {
+                                          "type": "boolean"
+                                        },
+                                        "autoCompact": {
+                                          "type": "object",
+                                          "properties": {
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "note": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "categories": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "tokens": {
+                                                "type": "number"
+                                              },
+                                              "percent": {
+                                                "type": "number"
+                                              },
+                                              "role": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "used",
+                                                  "buffer",
+                                                  "free"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "label",
+                                              "tokens"
+                                            ]
+                                          }
+                                        },
+                                        "sections": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "command": {
+                                                "type": "string"
+                                              },
+                                              "totalItems": {
+                                                "type": "number"
+                                              },
+                                              "totalTokens": {
+                                                "type": "number"
+                                              },
+                                              "items": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "tokens": {
+                                                      "type": "number"
+                                                    },
+                                                    "tokensText": {
+                                                      "type": "string"
+                                                    },
+                                                    "group": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "name"
+                                                  ]
+                                                }
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "items"
+                                            ]
+                                          }
+                                        },
+                                        "suggestions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "savings": {
+                                                "type": "string"
+                                              },
+                                              "detail": {
+                                                "type": "string"
+                                              },
+                                              "tone": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "info",
+                                                  "warning"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "title"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "used",
+                                        "size",
+                                        "categories"
+                                      ]
+                                    },
+                                    "cost": {
+                                      "type": "object",
+                                      "properties": {
+                                        "totalCostUsd": {
+                                          "type": "number"
+                                        },
+                                        "totalCostText": {
+                                          "type": "string"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "apiDuration": {
+                                          "type": "string"
+                                        },
+                                        "wallDuration": {
+                                          "type": "string"
+                                        },
+                                        "codeChanges": {
+                                          "type": "object",
+                                          "properties": {
+                                            "added": {
+                                              "type": "number"
+                                            },
+                                            "removed": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "added",
+                                            "removed"
+                                          ]
+                                        },
+                                        "models": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "model": {
+                                                "type": "string"
+                                              },
+                                              "inputTokens": {
+                                                "type": "number"
+                                              },
+                                              "outputTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheReadTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheWriteTokens": {
+                                                "type": "number"
+                                              },
+                                              "webSearchRequests": {
+                                                "type": "number"
+                                              },
+                                              "costUsd": {
+                                                "type": "number"
+                                              },
+                                              "costText": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "model",
+                                              "inputTokens",
+                                              "outputTokens"
+                                            ]
+                                          }
+                                        },
+                                        "promptCache": {
+                                          "type": "string"
+                                        },
+                                        "spendLimit": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "totalCostText",
+                                        "models"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
                                 }
                               },
                               "required": [
@@ -11575,6 +12325,256 @@
                               "properties": {
                                 "name": {
                                   "type": "string"
+                                },
+                                "args": {
+                                  "type": "string"
+                                },
+                                "result": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "context",
+                                        "cost"
+                                      ],
+                                      "open": true
+                                    },
+                                    "context": {
+                                      "type": "object",
+                                      "properties": {
+                                        "model": {
+                                          "type": "string"
+                                        },
+                                        "used": {
+                                          "type": "number"
+                                        },
+                                        "size": {
+                                          "type": "number"
+                                        },
+                                        "percent": {
+                                          "type": "number"
+                                        },
+                                        "estimated": {
+                                          "type": "boolean"
+                                        },
+                                        "autoCompact": {
+                                          "type": "object",
+                                          "properties": {
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "note": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "categories": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "tokens": {
+                                                "type": "number"
+                                              },
+                                              "percent": {
+                                                "type": "number"
+                                              },
+                                              "role": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "used",
+                                                  "buffer",
+                                                  "free"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "label",
+                                              "tokens"
+                                            ]
+                                          }
+                                        },
+                                        "sections": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "command": {
+                                                "type": "string"
+                                              },
+                                              "totalItems": {
+                                                "type": "number"
+                                              },
+                                              "totalTokens": {
+                                                "type": "number"
+                                              },
+                                              "items": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "tokens": {
+                                                      "type": "number"
+                                                    },
+                                                    "tokensText": {
+                                                      "type": "string"
+                                                    },
+                                                    "group": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "name"
+                                                  ]
+                                                }
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "items"
+                                            ]
+                                          }
+                                        },
+                                        "suggestions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "savings": {
+                                                "type": "string"
+                                              },
+                                              "detail": {
+                                                "type": "string"
+                                              },
+                                              "tone": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "info",
+                                                  "warning"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "title"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "used",
+                                        "size",
+                                        "categories"
+                                      ]
+                                    },
+                                    "cost": {
+                                      "type": "object",
+                                      "properties": {
+                                        "totalCostUsd": {
+                                          "type": "number"
+                                        },
+                                        "totalCostText": {
+                                          "type": "string"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "apiDuration": {
+                                          "type": "string"
+                                        },
+                                        "wallDuration": {
+                                          "type": "string"
+                                        },
+                                        "codeChanges": {
+                                          "type": "object",
+                                          "properties": {
+                                            "added": {
+                                              "type": "number"
+                                            },
+                                            "removed": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "added",
+                                            "removed"
+                                          ]
+                                        },
+                                        "models": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "model": {
+                                                "type": "string"
+                                              },
+                                              "inputTokens": {
+                                                "type": "number"
+                                              },
+                                              "outputTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheReadTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheWriteTokens": {
+                                                "type": "number"
+                                              },
+                                              "webSearchRequests": {
+                                                "type": "number"
+                                              },
+                                              "costUsd": {
+                                                "type": "number"
+                                              },
+                                              "costText": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "model",
+                                              "inputTokens",
+                                              "outputTokens"
+                                            ]
+                                          }
+                                        },
+                                        "promptCache": {
+                                          "type": "string"
+                                        },
+                                        "spendLimit": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "totalCostText",
+                                        "models"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
                                 }
                               },
                               "required": [
@@ -12413,6 +13413,256 @@
                               "properties": {
                                 "name": {
                                   "type": "string"
+                                },
+                                "args": {
+                                  "type": "string"
+                                },
+                                "result": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "context",
+                                        "cost"
+                                      ],
+                                      "open": true
+                                    },
+                                    "context": {
+                                      "type": "object",
+                                      "properties": {
+                                        "model": {
+                                          "type": "string"
+                                        },
+                                        "used": {
+                                          "type": "number"
+                                        },
+                                        "size": {
+                                          "type": "number"
+                                        },
+                                        "percent": {
+                                          "type": "number"
+                                        },
+                                        "estimated": {
+                                          "type": "boolean"
+                                        },
+                                        "autoCompact": {
+                                          "type": "object",
+                                          "properties": {
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "note": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "categories": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "label": {
+                                                "type": "string"
+                                              },
+                                              "tokens": {
+                                                "type": "number"
+                                              },
+                                              "percent": {
+                                                "type": "number"
+                                              },
+                                              "role": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "used",
+                                                  "buffer",
+                                                  "free"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "label",
+                                              "tokens"
+                                            ]
+                                          }
+                                        },
+                                        "sections": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "command": {
+                                                "type": "string"
+                                              },
+                                              "totalItems": {
+                                                "type": "number"
+                                              },
+                                              "totalTokens": {
+                                                "type": "number"
+                                              },
+                                              "items": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "name": {
+                                                      "type": "string"
+                                                    },
+                                                    "tokens": {
+                                                      "type": "number"
+                                                    },
+                                                    "tokensText": {
+                                                      "type": "string"
+                                                    },
+                                                    "group": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "name"
+                                                  ]
+                                                }
+                                              }
+                                            },
+                                            "required": [
+                                              "id",
+                                              "title",
+                                              "items"
+                                            ]
+                                          }
+                                        },
+                                        "suggestions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "type": "string"
+                                              },
+                                              "savings": {
+                                                "type": "string"
+                                              },
+                                              "detail": {
+                                                "type": "string"
+                                              },
+                                              "tone": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "info",
+                                                  "warning"
+                                                ],
+                                                "open": true
+                                              }
+                                            },
+                                            "required": [
+                                              "title"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "used",
+                                        "size",
+                                        "categories"
+                                      ]
+                                    },
+                                    "cost": {
+                                      "type": "object",
+                                      "properties": {
+                                        "totalCostUsd": {
+                                          "type": "number"
+                                        },
+                                        "totalCostText": {
+                                          "type": "string"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        },
+                                        "apiDuration": {
+                                          "type": "string"
+                                        },
+                                        "wallDuration": {
+                                          "type": "string"
+                                        },
+                                        "codeChanges": {
+                                          "type": "object",
+                                          "properties": {
+                                            "added": {
+                                              "type": "number"
+                                            },
+                                            "removed": {
+                                              "type": "number"
+                                            }
+                                          },
+                                          "required": [
+                                            "added",
+                                            "removed"
+                                          ]
+                                        },
+                                        "models": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "model": {
+                                                "type": "string"
+                                              },
+                                              "inputTokens": {
+                                                "type": "number"
+                                              },
+                                              "outputTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheReadTokens": {
+                                                "type": "number"
+                                              },
+                                              "cacheWriteTokens": {
+                                                "type": "number"
+                                              },
+                                              "webSearchRequests": {
+                                                "type": "number"
+                                              },
+                                              "costUsd": {
+                                                "type": "number"
+                                              },
+                                              "costText": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "model",
+                                              "inputTokens",
+                                              "outputTokens"
+                                            ]
+                                          }
+                                        },
+                                        "promptCache": {
+                                          "type": "string"
+                                        },
+                                        "spendLimit": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "totalCostText",
+                                        "models"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
                                 }
                               },
                               "required": [
@@ -16134,6 +17384,256 @@
                       "properties": {
                         "name": {
                           "type": "string"
+                        },
+                        "args": {
+                          "type": "string"
+                        },
+                        "result": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "context",
+                                "cost"
+                              ],
+                              "open": true
+                            },
+                            "context": {
+                              "type": "object",
+                              "properties": {
+                                "model": {
+                                  "type": "string"
+                                },
+                                "used": {
+                                  "type": "number"
+                                },
+                                "size": {
+                                  "type": "number"
+                                },
+                                "percent": {
+                                  "type": "number"
+                                },
+                                "estimated": {
+                                  "type": "boolean"
+                                },
+                                "autoCompact": {
+                                  "type": "object",
+                                  "properties": {
+                                    "tokens": {
+                                      "type": "number"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "categories": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "tokens": {
+                                        "type": "number"
+                                      },
+                                      "percent": {
+                                        "type": "number"
+                                      },
+                                      "role": {
+                                        "type": "string",
+                                        "enum": [
+                                          "used",
+                                          "buffer",
+                                          "free"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "label",
+                                      "tokens"
+                                    ]
+                                  }
+                                },
+                                "sections": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "command": {
+                                        "type": "string"
+                                      },
+                                      "totalItems": {
+                                        "type": "number"
+                                      },
+                                      "totalTokens": {
+                                        "type": "number"
+                                      },
+                                      "items": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string"
+                                            },
+                                            "tokens": {
+                                              "type": "number"
+                                            },
+                                            "tokensText": {
+                                              "type": "string"
+                                            },
+                                            "group": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "name"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title",
+                                      "items"
+                                    ]
+                                  }
+                                },
+                                "suggestions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "title": {
+                                        "type": "string"
+                                      },
+                                      "savings": {
+                                        "type": "string"
+                                      },
+                                      "detail": {
+                                        "type": "string"
+                                      },
+                                      "tone": {
+                                        "type": "string",
+                                        "enum": [
+                                          "info",
+                                          "warning"
+                                        ],
+                                        "open": true
+                                      }
+                                    },
+                                    "required": [
+                                      "title"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "used",
+                                "size",
+                                "categories"
+                              ]
+                            },
+                            "cost": {
+                              "type": "object",
+                              "properties": {
+                                "totalCostUsd": {
+                                  "type": "number"
+                                },
+                                "totalCostText": {
+                                  "type": "string"
+                                },
+                                "note": {
+                                  "type": "string"
+                                },
+                                "apiDuration": {
+                                  "type": "string"
+                                },
+                                "wallDuration": {
+                                  "type": "string"
+                                },
+                                "codeChanges": {
+                                  "type": "object",
+                                  "properties": {
+                                    "added": {
+                                      "type": "number"
+                                    },
+                                    "removed": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "added",
+                                    "removed"
+                                  ]
+                                },
+                                "models": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "model": {
+                                        "type": "string"
+                                      },
+                                      "inputTokens": {
+                                        "type": "number"
+                                      },
+                                      "outputTokens": {
+                                        "type": "number"
+                                      },
+                                      "cacheReadTokens": {
+                                        "type": "number"
+                                      },
+                                      "cacheWriteTokens": {
+                                        "type": "number"
+                                      },
+                                      "webSearchRequests": {
+                                        "type": "number"
+                                      },
+                                      "costUsd": {
+                                        "type": "number"
+                                      },
+                                      "costText": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "model",
+                                      "inputTokens",
+                                      "outputTokens"
+                                    ]
+                                  }
+                                },
+                                "promptCache": {
+                                  "type": "string"
+                                },
+                                "spendLimit": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "totalCostText",
+                                "models"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
                         }
                       },
                       "required": [
@@ -19049,6 +20549,256 @@
                     "properties": {
                       "name": {
                         "type": "string"
+                      },
+                      "args": {
+                        "type": "string"
+                      },
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "context",
+                              "cost"
+                            ],
+                            "open": true
+                          },
+                          "context": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "used": {
+                                "type": "number"
+                              },
+                              "size": {
+                                "type": "number"
+                              },
+                              "percent": {
+                                "type": "number"
+                              },
+                              "estimated": {
+                                "type": "boolean"
+                              },
+                              "autoCompact": {
+                                "type": "object",
+                                "properties": {
+                                  "tokens": {
+                                    "type": "number"
+                                  },
+                                  "note": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "categories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "tokens": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "role": {
+                                      "type": "string",
+                                      "enum": [
+                                        "used",
+                                        "buffer",
+                                        "free"
+                                      ],
+                                      "open": true
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "label",
+                                    "tokens"
+                                  ]
+                                }
+                              },
+                              "sections": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "command": {
+                                      "type": "string"
+                                    },
+                                    "totalItems": {
+                                      "type": "number"
+                                    },
+                                    "totalTokens": {
+                                      "type": "number"
+                                    },
+                                    "items": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "tokensText": {
+                                            "type": "string"
+                                          },
+                                          "group": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "name"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title",
+                                    "items"
+                                  ]
+                                }
+                              },
+                              "suggestions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "savings": {
+                                      "type": "string"
+                                    },
+                                    "detail": {
+                                      "type": "string"
+                                    },
+                                    "tone": {
+                                      "type": "string",
+                                      "enum": [
+                                        "info",
+                                        "warning"
+                                      ],
+                                      "open": true
+                                    }
+                                  },
+                                  "required": [
+                                    "title"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "size",
+                              "categories"
+                            ]
+                          },
+                          "cost": {
+                            "type": "object",
+                            "properties": {
+                              "totalCostUsd": {
+                                "type": "number"
+                              },
+                              "totalCostText": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              },
+                              "apiDuration": {
+                                "type": "string"
+                              },
+                              "wallDuration": {
+                                "type": "string"
+                              },
+                              "codeChanges": {
+                                "type": "object",
+                                "properties": {
+                                  "added": {
+                                    "type": "number"
+                                  },
+                                  "removed": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "added",
+                                  "removed"
+                                ]
+                              },
+                              "models": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "inputTokens": {
+                                      "type": "number"
+                                    },
+                                    "outputTokens": {
+                                      "type": "number"
+                                    },
+                                    "cacheReadTokens": {
+                                      "type": "number"
+                                    },
+                                    "cacheWriteTokens": {
+                                      "type": "number"
+                                    },
+                                    "webSearchRequests": {
+                                      "type": "number"
+                                    },
+                                    "costUsd": {
+                                      "type": "number"
+                                    },
+                                    "costText": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "inputTokens",
+                                    "outputTokens"
+                                  ]
+                                }
+                              },
+                              "promptCache": {
+                                "type": "string"
+                              },
+                              "spendLimit": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "totalCostText",
+                              "models"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
                       }
                     },
                     "required": [
@@ -19887,6 +21637,256 @@
                     "properties": {
                       "name": {
                         "type": "string"
+                      },
+                      "args": {
+                        "type": "string"
+                      },
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "context",
+                              "cost"
+                            ],
+                            "open": true
+                          },
+                          "context": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "used": {
+                                "type": "number"
+                              },
+                              "size": {
+                                "type": "number"
+                              },
+                              "percent": {
+                                "type": "number"
+                              },
+                              "estimated": {
+                                "type": "boolean"
+                              },
+                              "autoCompact": {
+                                "type": "object",
+                                "properties": {
+                                  "tokens": {
+                                    "type": "number"
+                                  },
+                                  "note": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "categories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "tokens": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "role": {
+                                      "type": "string",
+                                      "enum": [
+                                        "used",
+                                        "buffer",
+                                        "free"
+                                      ],
+                                      "open": true
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "label",
+                                    "tokens"
+                                  ]
+                                }
+                              },
+                              "sections": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "command": {
+                                      "type": "string"
+                                    },
+                                    "totalItems": {
+                                      "type": "number"
+                                    },
+                                    "totalTokens": {
+                                      "type": "number"
+                                    },
+                                    "items": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "name": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "tokensText": {
+                                            "type": "string"
+                                          },
+                                          "group": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "name"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title",
+                                    "items"
+                                  ]
+                                }
+                              },
+                              "suggestions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "savings": {
+                                      "type": "string"
+                                    },
+                                    "detail": {
+                                      "type": "string"
+                                    },
+                                    "tone": {
+                                      "type": "string",
+                                      "enum": [
+                                        "info",
+                                        "warning"
+                                      ],
+                                      "open": true
+                                    }
+                                  },
+                                  "required": [
+                                    "title"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "used",
+                              "size",
+                              "categories"
+                            ]
+                          },
+                          "cost": {
+                            "type": "object",
+                            "properties": {
+                              "totalCostUsd": {
+                                "type": "number"
+                              },
+                              "totalCostText": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              },
+                              "apiDuration": {
+                                "type": "string"
+                              },
+                              "wallDuration": {
+                                "type": "string"
+                              },
+                              "codeChanges": {
+                                "type": "object",
+                                "properties": {
+                                  "added": {
+                                    "type": "number"
+                                  },
+                                  "removed": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "added",
+                                  "removed"
+                                ]
+                              },
+                              "models": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "inputTokens": {
+                                      "type": "number"
+                                    },
+                                    "outputTokens": {
+                                      "type": "number"
+                                    },
+                                    "cacheReadTokens": {
+                                      "type": "number"
+                                    },
+                                    "cacheWriteTokens": {
+                                      "type": "number"
+                                    },
+                                    "webSearchRequests": {
+                                      "type": "number"
+                                    },
+                                    "costUsd": {
+                                      "type": "number"
+                                    },
+                                    "costText": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "inputTokens",
+                                    "outputTokens"
+                                  ]
+                                }
+                              },
+                              "promptCache": {
+                                "type": "string"
+                              },
+                              "spendLimit": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "totalCostText",
+                              "models"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
                       }
                     },
                     "required": [
@@ -20720,6 +22720,256 @@
                           "properties": {
                             "name": {
                               "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
                             }
                           },
                           "required": [
@@ -21558,6 +23808,256 @@
                           "properties": {
                             "name": {
                               "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
                             }
                           },
                           "required": [
@@ -22423,6 +24923,256 @@
                           "properties": {
                             "name": {
                               "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
                             }
                           },
                           "required": [
@@ -23261,6 +26011,256 @@
                           "properties": {
                             "name": {
                               "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
                             }
                           },
                           "required": [

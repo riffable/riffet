@@ -13,7 +13,7 @@ import { canonicalPathSync, isWithinPath, type TerminalSurfaceFrame } from '@rif
 import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
+import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, canUnwindLocalOverlay, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -254,12 +254,15 @@ export class ClaudeTerminalBinding {
       // Let the active screen poll publish recovery and commit the temporal observation.
       if (screen && (!screenPolling || inspected.frame && screen.kind !== 'composer')) this.deps.observeSurface(screen);
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
+      const idleLocalOverlay = process === 'alive' && this.deps.state().mainTurn.kind === 'idle' && Boolean(screen && canUnwindLocalOverlay(screen));
+      const keepEscalation = idleLocalOverlay && !held && this.deps.status().phase === 'attention';
       if (held || process === 'exited' || (screen && screen.kind !== 'unknown')) {
-        this.deps.setScreenAttention(!held && process !== 'exited' && screen?.kind !== 'composer');
+        this.deps.setScreenAttention(keepEscalation || (!held && process !== 'exited' && screen?.kind !== 'composer' && !idleLocalOverlay));
       }
       const interaction = held || (!screen && process !== 'exited') ? this.deps.status().interaction
         : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
       const requiredAction = held || process === 'exited' ? undefined
+        : idleLocalOverlay ? (keepEscalation ? { reason: 'terminal' as const, target: 'terminal' as const } : undefined)
         : screen?.kind === 'terminal' ? screen.requiredAction
           : !screen || screen.kind === 'unknown' ? this.deps.status().requiredAction : undefined;
       if (process === 'alive') this.terminalExitNotice = undefined;

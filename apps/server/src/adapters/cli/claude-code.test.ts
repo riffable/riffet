@@ -417,3 +417,35 @@ describe('reading which agent the composer talks to', () => {
     expect(claudeFooterFocused(screen)).toBe(false);
   });
 });
+
+describe('Claude structural overlay zones', () => {
+  it('recognizes Esc to back / cancel / close overlays structurally without menu-name regexes', () => {
+    const mcpDetail = [
+      rule,
+      ' Riffet MCP Server',
+      ' Status: connected',
+      ' ❯ 1. View tools',
+      '   2. Clear authentication',
+      ' ↑/↓ to navigate · Enter to select · Esc to back',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(mcpDetail), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      overlayTag: 'dialog',
+    });
+
+    const stacked = [
+      rule,
+      ' Select auto-compact window: auto',
+      ' ←/→ to adjust · Enter to apply · Esc to cancel',
+      rule,
+      '❯ ',
+      rule,
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(readSurface(claudeStringFrame(stacked), CLAUDE_SURFACE_PROFILE)).toMatchObject({
+      keyboard: 'dialog',
+      overlayTag: 'stacked_panel',
+      overlayDisposition: 'actionable',
+    });
+  });
+});

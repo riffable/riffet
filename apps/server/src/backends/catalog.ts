@@ -55,7 +55,13 @@ export function mergeSlashItems(builtins: NativeSlashItem[], discovered: NativeS
   for (const builtin of builtins) {
     const item = byName.get(builtin.name);
     if (!item) result.push(builtin);
-    else if (item.kind === 'command') byName.set(item.name, { ...builtin, ...item });
+    else if (item.kind === 'command') {
+      byName.set(item.name, {
+        ...builtin,
+        ...item,
+        ...(item.result === undefined && builtin.result !== undefined ? { result: builtin.result } : {}),
+      });
+    }
   }
   return [...result, ...byName.values()];
 }

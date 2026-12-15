@@ -62,6 +62,8 @@ export interface SurfaceReading {
   readonly draftText?: string;
   readonly statusDigest?: string;
   readonly overlayTag?: string;
+  /** Semantic disposition of an active overlay; absent defaults fail-closed (never auto-dismissed). */
+  readonly overlayDisposition?: SurfaceOverlayDisposition;
   readonly reason?: SurfaceReason;
   readonly unknownSince?: number;
   readonly escalationReady: boolean;
@@ -73,9 +75,19 @@ export type SurfaceOverlayRegion =
   | 'composer_head'
   | 'fullscreen_absent';
 
+/**
+ * Semantic disposition of a matched overlay:
+ * - `dismissible`: zero-side-effect inspection/navigation/settings viewer that `Escape` safely closes back to `main_composer`.
+ * - `actionable`: decision dialog that Riffet lifts into a structured interaction card for explicit user choice.
+ * - `blocking`: terminal-only gate (`setup`, `login`, `trust`, complex wizard, unknown modal) requiring human terminal action.
+ * Omitting `disposition` fails closed (never auto-dismissed).
+ */
+export type SurfaceOverlayDisposition = 'dismissible' | 'actionable' | 'blocking';
+
 export interface SurfaceOverlayMatch {
   readonly zone: SurfaceZone;
   readonly tag?: string;
+  readonly disposition?: SurfaceOverlayDisposition;
 }
 
 export interface SurfaceOverlayRule {
@@ -259,7 +271,7 @@ function evaluateOverlay(
   grid: CellGrid,
   profile: TuiSurfaceProfile,
   composer: SurfaceComposer | undefined,
-): { readonly zone?: SurfaceZone; readonly tag?: string; readonly invalid?: boolean } {
+): { readonly zone?: SurfaceZone; readonly tag?: string; readonly disposition?: SurfaceOverlayDisposition; readonly invalid?: boolean } {
   if (profile.overlayRegions === undefined) {
     return { zone: profile.locateOverlay?.(grid, composer) };
   }
@@ -288,10 +300,11 @@ function evaluateOverlay(
     if (!raw) continue;
     const zone = 'zone' in raw ? raw.zone : raw;
     const tag = 'zone' in raw ? raw.tag : undefined;
+    const disposition = 'zone' in raw ? raw.disposition : undefined;
     if (zone.top < slice.top || zone.bottom > slice.bottom || !knownGeometry(grid, zone)) {
       return { invalid: true };
     }
-    return { zone, tag };
+    return { zone, tag, disposition };
   }
   return {};
 }
@@ -405,10 +418,12 @@ function unresolved(
   keyboard: KeyboardOwner = 'unknown',
   zones: SurfaceZones = {},
   overlayTag?: string,
+  overlayDisposition?: SurfaceOverlayDisposition,
 ): SurfaceReading {
   return {
     keyboard, foreground: 'unknown', background: 'unknown', draft: 'unknown', reason, zones, escalationReady: false,
     ...(overlayTag !== undefined ? { overlayTag } : {}),
+    ...(overlayDisposition !== undefined ? { overlayDisposition } : {}),
   };
 }
 
@@ -447,7 +462,13 @@ export function readSurface(
       || (zones.overlay && !knownGeometry(grid, zones.overlay))) return unresolved('geometry_unknown');
   const namedKeyboard = zones.overlay ? 'dialog' : profile.keyboard?.(grid, zones, context);
   if (namedKeyboard === 'dialog' || namedKeyboard === 'terminal_blocker') {
-    return unresolved(namedKeyboard, namedKeyboard, zones, zones.overlay ? overlayResult.tag : undefined);
+    return unresolved(
+      namedKeyboard,
+      namedKeyboard,
+      zones,
+      zones.overlay ? overlayResult.tag : undefined,
+      zones.overlay ? overlayResult.disposition : undefined,
+    );
   }
 
   const background = profile.background?.(grid, zones) ?? 'unknown';

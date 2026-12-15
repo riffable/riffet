@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { claudeStringFrame } from '../../adapters/cli/claude-code.js';
+import { canUnwindLocalOverlay, inspectClaudeScreen } from './launch.js';
 import { claudeScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction, parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 const rule = '─'.repeat(100);
@@ -323,5 +325,53 @@ describe('Claude Code screen dialogs', () => {
     const clipped = optionFocused.slice(optionFocused.indexOf('❯ 1. Compact'));
     const prose = [rule, 'A report says compact is better in this workspace.', '', 'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel'].join('\n');
     for (const screen of [noFocus, clipped, prose]) expect(claudeTerminalBlocker(screen)).toBeUndefined();
+  });
+
+  it('never lifts /mcp server list as a confirmation card, marks idle local overlays unwindable, and blocks physical/question gates', () => {
+    const mcpPage1 = [
+      rule,
+      ' Manage MCP servers',
+      ' 1 server',
+      '',
+      '   Built-in MCPs (always available)',
+      ' ❯ ✔ riffet   39 tools',
+      '',
+      ' https://code.claude.com/docs/en/mcp for help',
+      ' ↑/↓ to navigate · Enter to confirm · Esc to cancel',
+    ].join('\n');
+    // Must NEVER be lifted as a Yes/No confirmation card!
+    expect(parseClaudeScreenDialog(mcpPage1)).toBeUndefined();
+    expect(claudeScreenInteraction(mcpPage1, { id: 'term-1', epoch: 1 })).toBeUndefined();
+    const inspectedPage1 = inspectClaudeScreen(mcpPage1, { id: 'term-1', epoch: 1 }, () => true);
+    expect(canUnwindLocalOverlay(inspectedPage1)).toBe(true);
+
+    const mcpPage2 = [
+      rule,
+      ' Riffet MCP Server',
+      ' Status: ✔ connected',
+      ' ❯ 1. View tools',
+      '   2. Clear authentication',
+      '   3. Reconnect',
+      '   4. Disable',
+      ' ↑/↓ to navigate · Enter to select · Esc to back',
+    ].join('\n');
+    expect(parseClaudeScreenDialog(mcpPage2)).toBeUndefined();
+    const inspectedPage2 = inspectClaudeScreen(mcpPage2, { id: 'term-1', epoch: 1 }, () => true);
+    expect(canUnwindLocalOverlay(inspectedPage2)).toBe(true);
+
+    // Physical blockers (password_input) and AskUserQuestion wizards are NEVER unwindable.
+    const passwordFrame = { ...claudeStringFrame(`${rule}\n❯ \n${rule}\n`, { terminalId: 'term-1', epoch: 1 }), passwordInput: true };
+    const passwordInspected = inspectClaudeScreen(passwordFrame, { id: 'term-1', epoch: 1 }, () => true);
+    expect(passwordInspected).toMatchObject({
+      kind: 'terminal',
+      blockerKind: 'physical',
+      keyboard: 'terminal_blocker',
+      requiredAction: { reason: 'terminal', target: 'terminal' },
+    });
+    expect(canUnwindLocalOverlay(passwordInspected)).toBe(false);
+
+    const questionInspected = inspectClaudeScreen(previewQuestion('option'), { id: 'term-1', epoch: 1 }, () => true);
+    expect(questionInspected).toMatchObject({ kind: 'terminal', blockerKind: 'question' });
+    expect(canUnwindLocalOverlay(questionInspected)).toBe(false);
   });
 });

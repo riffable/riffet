@@ -43,13 +43,15 @@ export interface SurfaceDecisionRecord {
   readonly reason?: SurfaceReading['reason'] | null;
   /** Expected `reading.overlayTag`; `null` explicitly asserts `reading.overlayTag === undefined`. */
   readonly overlayTag?: string | null;
+  /** Expected `reading.overlayDisposition`; `null` explicitly asserts `reading.overlayDisposition === undefined`. */
+  readonly overlayDisposition?: SurfaceReading['overlayDisposition'] | null;
   readonly escalationReady?: boolean;
   /** Optional redacted driver verdict/outcome label (e.g. `'submitted'`, `'blocked'`, `'confirmed'`). */
   readonly outcome?: string;
 }
 
 export interface SurfaceDecisionMismatch {
-  readonly field: 'keyboard' | 'foreground' | 'background' | 'draft' | 'reason' | 'overlayTag' | 'escalationReady';
+  readonly field: 'keyboard' | 'foreground' | 'background' | 'draft' | 'reason' | 'overlayTag' | 'overlayDisposition' | 'escalationReady';
   readonly expected: unknown;
   readonly actual: unknown;
 }
@@ -191,6 +193,7 @@ function sanitizeDecisionRecord(raw: unknown): SurfaceDecisionRecord {
     draft?: SurfaceReading['draft'];
     reason?: SurfaceReading['reason'] | null;
     overlayTag?: string | null;
+    overlayDisposition?: SurfaceReading['overlayDisposition'] | null;
     escalationReady?: boolean;
     outcome?: string;
   } = {};
@@ -215,7 +218,7 @@ function sanitizeDecisionRecord(raw: unknown): SurfaceDecisionRecord {
       (out as Record<string, unknown>)[key] = obj[key];
     }
   }
-  for (const key of ['reason', 'overlayTag'] as const) {
+  for (const key of ['reason', 'overlayTag', 'overlayDisposition'] as const) {
     if (obj[key] !== undefined) {
       if (obj[key] !== null && typeof obj[key] !== 'string') {
         throw new Error(`Invalid surface decision record: ${key} must be a string or null`);
@@ -297,6 +300,7 @@ function compareDecision(
   check('draft', recorded.draft, actual?.draft);
   check('reason', recorded.reason, actual?.reason);
   check('overlayTag', recorded.overlayTag, actual?.overlayTag);
+  check('overlayDisposition', recorded.overlayDisposition, actual?.overlayDisposition);
   check('escalationReady', recorded.escalationReady, actual?.escalationReady);
   return mismatches;
 }

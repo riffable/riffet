@@ -55,6 +55,97 @@ export interface NativeModelFallback {
   reason?: string;
 }
 
+/** One semantic category in a structured `/context` command report. */
+export interface NativeContextCommandCategory {
+  /** Stable slug (e.g. `system_prompt`, `mcp_tools`, `messages`, `free_space`, `autocompact_buffer`). */
+  id: string;
+  label: string;
+  tokens: number;
+  /** Provider-reported share of the context window (0–100), when reported. */
+  percent?: number;
+  /** Semantic bucket for visualization (`used`, `buffer`, or `free`). */
+  role?: 'used' | 'buffer' | 'free';
+}
+/** One itemized entry inside a `/context` detail section (e.g. one MCP tool, memory file, or skill). */
+export interface NativeContextCommandItem {
+  name: string;
+  tokens?: number;
+  /** Formatted token string when approximate or bounded (e.g. `~340`, `< 20`). */
+  tokensText?: string;
+  /** Optional subgroup or source label (e.g. `User`, `Built-in`, server name). */
+  group?: string;
+}
+/** One collapsible detail section in a `/context` report (e.g. MCP tools, Memory files, Skills). */
+export interface NativeContextCommandSection {
+  id: string;
+  title: string;
+  /** Companion slash command without the leading slash (e.g. `mcp`, `memory`, `skills`). */
+  command?: string;
+  /** Original item count prior to any sync-budget cap. */
+  totalItems?: number;
+  totalTokens?: number;
+  items: NativeContextCommandItem[];
+}
+/** One actionable optimization suggestion emitted by a `/context` report. */
+export interface NativeContextCommandSuggestion {
+  title: string;
+  /** Potential savings callout (e.g. `save ~40.3k`), when reported. */
+  savings?: string;
+  detail?: string;
+  tone?: 'info' | 'warning';
+}
+/** Structured context-window diagnostic returned by an inline `/context` command. */
+export interface NativeContextCommandResult {
+  model?: string;
+  used: number;
+  size: number;
+  percent?: number;
+  estimated?: boolean;
+  autoCompact?: { tokens?: number; note?: string };
+  categories: NativeContextCommandCategory[];
+  sections?: NativeContextCommandSection[];
+  suggestions?: NativeContextCommandSuggestion[];
+}
+/** Per-model token and cost usage row inside a structured `/cost` command report. */
+export interface NativeCostCommandModelUsage {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  webSearchRequests?: number;
+  costUsd?: number;
+  costText?: string;
+}
+/** Structured session cost and duration summary returned by an inline `/cost` command. */
+export interface NativeCostCommandResult {
+  totalCostUsd?: number;
+  totalCostText: string;
+  note?: string;
+  apiDuration?: string;
+  wallDuration?: string;
+  codeChanges?: { added: number; removed: number };
+  models: NativeCostCommandModelUsage[];
+  promptCache?: string;
+  spendLimit?: string;
+}
+/**
+ * Extensible structured result for a `local_command` activity. Uses an open `kind` tag paired
+ * with optional typed payload slots so new command kinds stay wire-compatible across clients.
+ */
+export interface NativeCommandResult {
+  kind: 'context' | 'cost';
+  context?: NativeContextCommandResult;
+  cost?: NativeCostCommandResult;
+}
+/** Invocation metadata (and optional structured result) of a `local_command` activity. */
+export interface NativeActivityCommand {
+  /** The slash command name without the leading slash. */
+  name: string;
+  args?: string;
+  result?: NativeCommandResult;
+}
+
 /**
  * Something the CLI does on its own inside a conversation: compacting the context, running a background
  * task, printing the output of a local command, or reporting a model fallback. It travels as a
@@ -82,8 +173,8 @@ export interface NativeActivity {
   compaction?: { trigger: 'manual' | 'auto'; preTokens?: number; postTokens?: number };
   /** A `background_task`'s process; on a `local_command`, the shell command the reader ran with `!` (its output is `detail`). */
   task?: { kind: 'shell' | 'monitor' | 'agent' | 'workflow' | 'terminal'; command?: string; exitCode?: number };
-  /** For `local_command`: the command it printed for, without the slash. */
-  command?: { name: string };
+  /** For `local_command`: the command it printed for, without the slash, plus any structured result. */
+  command?: NativeActivityCommand;
   /** For `model_fallback`: the requested/actual model details. */
   modelFallback?: NativeModelFallback;
 }

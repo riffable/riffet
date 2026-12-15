@@ -1264,7 +1264,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             role="status"
             aria-label={connection === 'reconnecting' ? connectionLabel : terminal.passwordInput && !uploading ? t`密码输入中` : undefined}
             className={cn(
-              'pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-elevated text-xs text-fg-2 shadow-md',
+              'pointer-events-none absolute right-3 top-2 inline-flex h-7 items-center justify-center gap-1.5 rounded-container bg-elevated text-xs text-fg-2 shadow-md',
               connection === 'reconnecting' ? 'px-3' : uploading && terminal.passwordInput ? 'px-2' : 'w-7',
             )}
           >

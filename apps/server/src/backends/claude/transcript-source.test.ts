@@ -1238,4 +1238,218 @@ describe('Claude transcript source', () => {
     expect(childEnds().map(row => (row.payload as { turnId: string }).turnId)).toEqual(['claude-turn:bg2-u1']);
     expect(journal.head(childKey)).toBeDefined();
   });
+
+  it('ingests system:local_command /context rows as structured activities, closes turns, and attributes repeated sends by fence', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-context-cmd-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
+    const blobs = new Map<string, string>();
+    const makeRun = (id: string, commandId: string, offset: number, dispatchAt: number) => ({
+      id, commandId, sessionId: 'wb', state: 'completed',
+      native: {
+        backendId: 'claude', nativeSessionId: file.id,
+        input: { text: '/context', attachmentIds: [], context: [] }, renderedText: '/context',
+        slashCommand: true, delivery: 'input_sent',
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset }),
+        timings: { dispatchAt, inputSentAt: dispatchAt + 5 },
+      },
+    }) as unknown as Run;
+    const runs: Run[] = [];
+    const source = new ClaudeTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
+      hooks: {
+        inputRuns: () => runs,
+        putBlob: text => { const ref = `blob-${blobs.size + 1}`; blobs.set(ref, text); return ref; },
+      },
+    });
+    const stdout = [
+      ' \u001b[1mContext Usage\u001b[22m',
+      '\u001b[38;5;244m⛀ ⛁\u001b[39m   gemini-4-neon',
+      '⛁ ⛶   222.8k/922k tokens (24%)',
+      '⛶ ⛶   Estimated usage by category',
+      '⛶ ⛶   ⛁ System prompt: 1.7k tokens (0.2%)',
+      '⛶ ⛶   ⛁ Messages: 195.1k tokens (21.2%)',
+      '⛶ ⛶   ⛶ Free space: 666.2k (72.3%)',
+      '⛶ ⛝   ⛝ Autocompact buffer: 33k tokens (3.6%)',
+      '',
+      'Auto-compact window: 922k tokens (default for an unrecognized model)',
+      '',
+      'MCP tools · /mcp',
+      '└ mcp__riffet__agent_call: 284 tokens',
+    ].join('\n');
+    const writeContextSequence = (suffix: string, ts: string) => {
+      file.write(
+        {
+          type: 'system', subtype: 'local_command', uuid: `cmd-${suffix}`, isMeta: false, timestamp: ts,
+          content: '<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>',
+        },
+        {
+          type: 'system', subtype: 'local_command', uuid: `out-${suffix}`, parentUuid: `cmd-${suffix}`, isMeta: false, timestamp: ts,
+          commandRun: { command: 'context', args: '' },
+          content: `<local-command-stdout>${stdout}</local-command-stdout>`,
+        },
+        {
+          type: 'user', uuid: `meta-${suffix}`, parentUuid: `out-${suffix}`, isMeta: true, timestamp: ts,
+          message: { role: 'user', content: '## Context Usage\n\n**Model:** gemini-4-neon\n**Tokens:** 222.8k / 922k (24%)' },
+        },
+      );
+    };
+
+    const baseTime = Date.UTC(2026, 11, 15, 9, 18, 30);
+    // First /context sent from Riffet
+    runs.push(makeRun('run-ctx-1', 'cmd-ctx-1', statSync(file.path).size, baseTime));
+    writeContextSequence('1', new Date(baseTime + 100).toISOString());
+    // Second /context sent from Riffet immediately after
+    runs.push(makeRun('run-ctx-2', 'cmd-ctx-2', statSync(file.path).size, baseTime + 500));
+    writeContextSequence('2', new Date(baseTime + 600).toISOString());
+    // Third /context typed directly in terminal (no Run)
+    writeContextSequence('3', new Date(baseTime + 1000).toISOString());
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const writer = await importAll(source, journal);
+    checkSession(journal, 'wb');
+
+    const rows = rowsOf(journal, 'wb');
+    const contextUsers = rows
+      .filter(row => row.kind === 'user_message_chunk' && row.turnId !== 'p-t1')
+      .map(row => {
+        const data = (row.payload as NativeWorkbenchEvent).data as { content: { text: string }; commandId?: string };
+        return [row.turnId, data.content.text, data.commandId];
+      });
+    expect(contextUsers).toEqual([
+      ['claude-turn:cmd-1', '/context', 'cmd-ctx-1'],
+      ['claude-turn:cmd-2', '/context', 'cmd-ctx-2'],
+      ['claude-turn:cmd-3', '/context', undefined],
+    ]);
+
+    const ends = Object.fromEntries(
+      rows.filter(row => row.kind === 'meta.turn_ended').map(row => [row.turnId, (row.payload as { status: string }).status]),
+    );
+    expect(ends).toMatchObject({
+      'claude-turn:cmd-1': 'completed',
+      'claude-turn:cmd-2': 'completed',
+      'claude-turn:cmd-3': 'completed',
+    });
+
+    const contextActivities = rows
+      .map(row => activityOfEvent(row.payload))
+      .filter((activity): activity is NonNullable<typeof activity> => activity?.kind === 'local_command');
+    expect(contextActivities).toHaveLength(3);
+    for (const activity of contextActivities) {
+      expect(activity.status).toBe('completed');
+      expect(activity.blobRef).toBeDefined();
+      expect(activity.command?.name).toBe('context');
+      expect(activity.command?.result).toMatchObject({
+        kind: 'context',
+        context: {
+          model: 'gemini-4-neon',
+          used: 222_800,
+          size: 922_000,
+          percent: 24,
+          estimated: true,
+          autoCompact: { tokens: 922_000, note: 'default for an unrecognized model' },
+        },
+      });
+      expect(activity.command?.result?.context?.categories).toHaveLength(4);
+      expect(activity.command?.result?.context?.sections?.[0]?.items).toEqual([
+        { name: 'mcp__riffet__agent_call', tokens: 284 },
+      ]);
+    }
+
+    // Committed cursor strips command.result from ended local_command items while keeping the journal intact.
+    const cursor = writer.cursor;
+    expect(cursor).toBeTruthy();
+    expect(cursor).not.toContain('"categories"');
+  });
+
+  it('isolates 0-byte slash-command fences from message and distinct slash-command fences at the same byte offset', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-claude-fence-iso-'));
+    dirs.push(dir);
+    const file = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('t1');
+    const sharedOffset = statSync(file.path).size;
+    const baseTime = Date.UTC(2026, 11, 15, 10, 18, 0);
+
+    // 1. `/usage` ran at `sharedOffset` (writing 0 bytes while the Settings panel stayed open),
+    //    followed by a normal conversation message dispatched at the exact same `sharedOffset`,
+    //    AND a `/context` slash command also dispatched at `sharedOffset`.
+    const usageRun = {
+      id: 'run-usage', commandId: 'cmd-usage', sessionId: 'wb', state: 'completed',
+      native: {
+        backendId: 'claude', nativeSessionId: file.id,
+        input: { text: '/usage', attachmentIds: [], context: [] }, renderedText: '/usage',
+        slashCommand: true, delivery: 'input_sent',
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset: sharedOffset }),
+        timings: { dispatchAt: baseTime, inputSentAt: baseTime + 20 },
+      },
+    } as unknown as Run;
+    const contextRun = {
+      id: 'run-ctx', commandId: 'cmd-ctx', sessionId: 'wb', state: 'completed',
+      native: {
+        backendId: 'claude', nativeSessionId: file.id,
+        input: { text: '/context', attachmentIds: [], context: [] }, renderedText: '/context',
+        slashCommand: true, delivery: 'input_sent',
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset: sharedOffset }),
+        timings: { dispatchAt: baseTime + 100, inputSentAt: baseTime + 110 },
+      },
+    } as unknown as Run;
+    const messageRun = {
+      id: 'run-msg', commandId: 'cmd-msg', sessionId: 'wb', state: 'interrupted',
+      native: {
+        backendId: 'claude', nativeSessionId: file.id,
+        input: { text: 'follow up after usage', attachmentIds: [], context: [] }, renderedText: 'follow up after usage',
+        slashCommand: false, delivery: 'uncertain',
+        nativeInputBoundary: JSON.stringify({ type: 'claude-transcript', nativeSessionId: file.id, offset: sharedOffset }),
+        timings: { dispatchAt: baseTime + 200, inputSentAt: baseTime + 220 },
+      },
+    } as unknown as Run;
+
+    const receipts: NativeWorkbenchEvent[] = [];
+    const source = new ClaudeTranscriptSource({
+      sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path,
+      hooks: { inputRuns: () => [usageRun, contextRun, messageRun], inputReceipt: event => receipts.push(event) },
+    });
+
+    file.write(
+      {
+        type: 'system', subtype: 'local_command', uuid: 'u-usage', isMeta: false, timestamp: new Date(baseTime + 50).toISOString(),
+        content: '<command-name>/usage</command-name>\n<command-args></command-args>',
+      },
+      {
+        type: 'system', subtype: 'local_command', uuid: 'o-usage', parentUuid: 'u-usage', isMeta: false, timestamp: new Date(baseTime + 50).toISOString(),
+        content: '<local-command-stdout>Settings dialog dismissed</local-command-stdout>',
+      },
+      {
+        type: 'system', subtype: 'local_command', uuid: 'u-ctx', isMeta: false, timestamp: new Date(baseTime + 150).toISOString(),
+        content: '<command-name>/context</command-name>\n<command-args></command-args>',
+      },
+      {
+        type: 'user', uuid: 'u-msg', promptId: 'p-msg', origin: { kind: 'human' }, timestamp: new Date(baseTime + 250).toISOString(),
+        message: { role: 'user', content: 'follow up after usage' },
+      },
+    ).answer('msg').duration('msg');
+
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    await importAll(source, journal);
+    checkSession(journal, 'wb');
+
+    // Normal message gets its authoritative receipt despite sharing byte offset with `/usage` and `/context`.
+    expect(receipts).toMatchObject([{
+      type: 'native_input_receipt',
+      runId: 'run-msg',
+      data: { commandId: 'cmd-msg' },
+    }]);
+
+    // Both distinct slash commands pair cleanly with their own commandId at the same byte offset.
+    const users = rowsOf(journal, 'wb')
+      .filter(row => row.kind === 'user_message_chunk' && row.turnId !== 'p-t1')
+      .map(row => {
+        const data = (row.payload as NativeWorkbenchEvent).data as { content: { text: string }; commandId?: string };
+        return [data.content.text, data.commandId];
+      });
+    expect(users).toEqual([
+      ['/usage', 'cmd-usage'],
+      ['/context', 'cmd-ctx'],
+      ['follow up after usage', 'cmd-msg'],
+    ]);
+  });
 });

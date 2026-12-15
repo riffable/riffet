@@ -360,7 +360,7 @@ const CLAUDE_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
         const left = firstContentColumn(slice, y);
         const right = endContentColumn(slice, y);
         if (left === composer.left && right === composer.right) {
-          return { zone: { top: y, bottom: endRow.y + 1, left, right }, tag: 'stacked_panel' };
+          return { zone: { top: y, bottom: endRow.y + 1, left, right }, tag: 'stacked_panel', disposition: 'actionable' };
         }
         return undefined;
       }
@@ -376,13 +376,17 @@ const CLAUDE_OVERLAY_REGIONS: readonly SurfaceOverlayRule[] = [
       const footer = endRow.text.trim();
       const bgPanel = readBackgroundPanelSlice(slice);
       const hintLine = isOverlayHintLine(footer)
-        && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|go back)|x to stop)(?: · |$)/i.test(footer);
+        && /(?:^| · )(?:Esc(?:\/\w+)* to (?:cancel|close|back|go back)|x to stop)(?: · |$)/i.test(footer);
       if (!hintLine && !bgPanel) return undefined;
       for (let y = endRow.y - 1; y >= slice.top; y -= 1) {
         if (!OVERLAY_RULE_PATTERN.test(slice.rowText(y) ?? '')) continue;
         const left = firstContentColumn(slice, y);
         const right = endContentColumn(slice, y);
-        return { zone: { top: y, bottom: endRow.y + 1, left, right }, tag: bgPanel ? 'background_panel' : 'dialog' };
+        const zone = { top: y, bottom: endRow.y + 1, left, right };
+        if (bgPanel) {
+          return { zone, tag: 'background_panel', disposition: bgPanel.view.closable ? 'dismissible' : 'blocking' };
+        }
+        return { zone, tag: 'dialog' };
       }
       return undefined;
     },

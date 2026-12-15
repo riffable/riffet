@@ -74,4 +74,26 @@ describe('slash command ownership', () => {
     }
     expect(routes.resolve('/mcp')).toMatchObject({ available: true });
   });
+
+  it('yields a local query command when the provider declares result=conversation for it', () => {
+    const provider = nativeSlashRoutes({
+      inlineSkills: true,
+      slashPolicy: { unknown: 'forward', result: 'terminal' },
+      items: [
+        { name: 'context', kind: 'command', description: 'Visualize context usage', result: 'conversation' },
+        { name: 'usage', kind: 'command', description: 'Show usage' },
+      ],
+    }, { interactionTransport: 'both' });
+    const routes = conversationSlashRoutes(provider, [
+      { name: 'context', enabled: true, query: true },
+      { name: 'usage', enabled: true, query: true },
+    ]);
+    // Provider owns /context and answers inline in the conversation without opening the terminal drawer.
+    expect(routes.resolve('/context')).toBeUndefined();
+    expect(provider.result('/context')).toBe('conversation');
+    expect(routes.menu.filter(item => item.name === 'context')).toHaveLength(1);
+    // Without result='conversation', the local query dialog still handles /usage.
+    expect(routes.resolve('/usage')).toMatchObject({ available: true, action: { name: 'usage', query: true } });
+    expect(provider.result('/usage')).toBe('terminal');
+  });
 });
