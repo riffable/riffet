@@ -38,6 +38,7 @@ const ZH: Words = {
 
 function bytes(value: number): string {
   if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  // perf-rules: allow human-readable MB formatting precision threshold, not a resource limit
   if (value < 1024 ** 3) return `${(value / 1024 / 1024).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
   return `${(value / 1024 ** 3).toFixed(1)} GB`;
 }

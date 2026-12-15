@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { readdir, readlink } from 'node:fs/promises';
+import { CURSOR_RUNTIME_BUDGET } from '@contracts';
 
 /** Runs a command for information only: a missing binary is an answer, not a failure. */
 export function tryExec(command: string, args: string[], timeoutMs = 3000): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile(command, args, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => resolve(error ? undefined : stdout));
+    execFile(command, args, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: CURSOR_RUNTIME_BUDGET.openStoreProbeBytes }, (error, stdout) => resolve(error ? undefined : stdout));
   });
 }
 

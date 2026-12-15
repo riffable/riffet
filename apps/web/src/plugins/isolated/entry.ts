@@ -1,7 +1,8 @@
 import { pluginEntryFileUrl, requestResponse } from '@/lib/api';
+import { PLUGIN_ENTRY_BUDGET } from '@contracts';
 
 /** The largest web entry the host will read. A bundled view is a few hundred kilobytes; this leaves room for a library. */
-export const MAX_ENTRY_BYTES = 8 * 1024 * 1024;
+export const MAX_ENTRY_BYTES = PLUGIN_ENTRY_BUDGET.webEntryBytes;
 
 const HEX = /^[0-9a-f]{64}$/;
 

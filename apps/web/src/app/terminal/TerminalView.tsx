@@ -84,7 +84,7 @@ type ClientMessage =
 
 const createClientId = () => `web-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
 /** Above the server's 2M allowance, so a client whose parser lags is reseeded by the server first. */
-const MAX_PENDING_TERMINAL_CHARS = 4 * 1024 * 1024;
+const MAX_PENDING_TERMINAL_CHARS = TERMINAL_BUDGET.webPendingWriteChars;
 const KEY_REPEAT_DELAY_MS = 400;
 const KEY_REPEAT_MS = 80;
 /** Longer than this in the background and a phone has usually dropped the socket underneath us. */

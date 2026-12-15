@@ -3,7 +3,7 @@ import { constants, readFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { parseColor, parseSelection, relativeLuminance, type TerminalAppearance } from '@contracts';
+import { ANTIGRAVITY_BUDGET, parseColor, parseSelection, relativeLuminance, type TerminalAppearance } from '@contracts';
 import type { AgentHost, AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import {
   AppError,
@@ -27,7 +27,7 @@ export interface AgyProfile {
   readonly hasApiKey: boolean;
 }
 const secrets = new WeakMap<AgyProfile, string>();
-const MAX_FILE = 4 * 1024 * 1024;
+const MAX_FILE = ANTIGRAVITY_BUDGET.configFileBytes;
 const SETTINGS_KEYS = new Set([
   'agentMode',
   'colorScheme',

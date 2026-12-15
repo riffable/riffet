@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { NativeActivity, NativeContext, NativeWorkbenchEvent } from '@contracts';
+import { CURSOR_RUNTIME_BUDGET, type NativeActivity, type NativeContext, type NativeWorkbenchEvent } from '@contracts';
 import { activityEvent, activityId, AppError, clipDetail } from '@riffet/plugin-api/kit';
 import { ChatReader, TranscriptMapper, userQuery, type ChatCompaction, type ChatMessage, type ChatMeta } from './chat-store.js';
 
@@ -7,7 +7,7 @@ const HISTORY_TURNS = 8;
 const HISTORY_MESSAGE_LIMIT = 512;
 /** What a followed chat store keeps decoded in memory, for its status, subagents and jobs. */
 const TRANSCRIPT_EVENT_LIMIT = 8_000;
-const TRANSCRIPT_BYTE_LIMIT = 4 * 1024 * 1024;
+const TRANSCRIPT_BYTE_LIMIT = CURSOR_RUNTIME_BUDGET.transcriptEventBytes;
 const NATIVE_EVENT_BYTE_LIMIT = 64 * 1024;
 
 export function digestIds(ids: string[], count = ids.length): string {

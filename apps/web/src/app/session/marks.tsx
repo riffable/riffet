@@ -3,6 +3,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
 import type { Mark, MarkAnchor, MarkAsset, MarkColor, MarkQuote, MarkUpdateRequest, NativeWorkbenchEvent, WorkbenchEvent } from '@contracts';
+import { SESSION_MARK_BUDGET } from '@contracts';
 import { IconBookmark, IconBookmarkFilled, IconBookmarkMinus, IconFileText, IconImage } from '@/components/icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
@@ -189,7 +190,7 @@ export function sourceAnchor(event: WorkbenchEvent): MarkAnchor | undefined {
 }
 
 /** A saved image travels whole, inline; past this the server refuses it. */
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = SESSION_MARK_BUDGET.imageBytes;
 
 async function imageData(src: string): Promise<{ data: string; mimeType: string; bytes: number }> {
   const blob = await (await fetch(src)).blob();

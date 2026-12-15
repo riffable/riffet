@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { PROCESS_KIT_BUDGET } from '@riffet/contracts';
 import { signalOwnedGroup } from './child-process.js';
 
 export interface ProcessResult { code: number | null; stdout: string; stderr: string; stdoutData: Buffer; stderrData: Buffer; timedOut: boolean; truncated: boolean; aborted?: boolean; spawnErrorCode?: string; }
@@ -15,7 +16,7 @@ export interface ProcessOptions {
 }
 
 export function runProcess(file: string, args: string[], options: ProcessOptions): Promise<ProcessResult> {
-  const maxBytes = options.maxOutputBytes ?? 8 * 1024 * 1024;
+  const maxBytes = options.maxOutputBytes ?? PROCESS_KIT_BUDGET.defaultOutputBytes;
   const timeoutMs = options.timeoutMs === undefined ? 15_000 : options.timeoutMs;
   if (timeoutMs === null && !options.signal) return Promise.reject(new TypeError('A signal is required when the process has no timeout'));
   return new Promise((resolve, reject) => {

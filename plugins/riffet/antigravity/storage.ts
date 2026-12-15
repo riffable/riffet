@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { ANTIGRAVITY_BUDGET } from '@contracts';
 import { FILE_EDIT_TYPE, fileEditHunks } from './file-edit.js';
 import { AGY_ID, AGY_STEP_LIMIT, type AgyRecord, type AgySnapshot } from './protocol.js';
 
@@ -8,7 +9,7 @@ import { AGY_ID, AGY_STEP_LIMIT, type AgyRecord, type AgySnapshot } from './prot
 // transcript data is decoded: configs, credentials and model signatures never leave the store.
 type Wire = bigint | Uint8Array;
 type Fields = Map<number, Wire[]>;
-const MAX_BYTES = 256 * 1024 * 1024;
+const MAX_BYTES = ANTIGRAVITY_BUDGET.transcriptRecordBytes;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 function refuse(detail: string): never {
   throw new Error(`Unsupported Antigravity transcript: ${detail}`);

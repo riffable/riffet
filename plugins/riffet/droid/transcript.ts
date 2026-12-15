@@ -1,5 +1,5 @@
 import type { AgentLaneWriter, AgentSubagentInfo, AgentTranscriptSource, AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
-import { SERVER_BUDGET } from '@contracts';
+import { DROID_BUDGET, SERVER_BUDGET } from '@contracts';
 import {
   activityId, AppError, captureTranscriptFile, findJsonlTailStart, transcriptBatch, transcriptLines, type TranscriptLine,
 } from '@riffet/plugin-api/kit';
@@ -21,9 +21,9 @@ import { projectOversizedDroidRecord, validateDroidSessionId } from './history.j
  */
 
 /** A pull reads about this much of a file, so a long import goes in steps. */
-const PULL_BYTES = 4 * 1024 * 1024;
+const PULL_BYTES = DROID_BUDGET.pullBytes;
 /** A first import longer than one step serves a tail window of about this much meanwhile (G4). */
-const TAIL_BYTES = 1024 * 1024;
+const TAIL_BYTES = DROID_BUDGET.tailBytes;
 /** Rows per commit inside one long turn. */
 const COMMIT_EVENTS = 256;
 /** Droid may report a message just before its line reaches the file, so a report is followed by one more look. */

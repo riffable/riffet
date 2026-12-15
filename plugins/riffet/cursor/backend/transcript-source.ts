@@ -4,7 +4,7 @@ import { createHash, type Hash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { samePromptText, type NativeActivity, type NativeWorkbenchEvent } from '@contracts';
+import { CURSOR_RUNTIME_BUDGET, samePromptText, type NativeActivity, type NativeWorkbenchEvent } from '@contracts';
 import { activityId, clipDetail, isLiveActivity } from '@riffet/plugin-api/kit';
 import { type AgentLaneWriter, type AgentSubagentInfo, type AgentTranscriptSource, type AgentTurnStatus } from '@riffet/plugin-api/experimental/agent';
 import { ChatReader, TranscriptMapper, userQuery, type ChatCompaction, type ChatMessage, type ChatMeta, type ChatSnapshot, type TranscriptEvent, type TranscriptMapperState } from '../native/chat-store.js';
@@ -78,7 +78,7 @@ export interface CursorTranscriptOptions {
   limits?: Partial<CursorTranscriptLimits>;
 }
 
-const DEFAULT_LIMITS: CursorTranscriptLimits = { stepMessages: 512, stepBytes: 4 * 1024 * 1024, tailTurns: 8, tailMessages: 512, sliceMs: 40 };
+const DEFAULT_LIMITS: CursorTranscriptLimits = { stepMessages: 512, stepBytes: CURSOR_RUNTIME_BUDGET.stepBytes, tailTurns: 8, tailMessages: 512, sliceMs: 40 };
 const STATE_VERSION = 1;
 /** Normalized events can be upgraded without clearing turn ends or changing lane generations. */
 const MAPPING_VERSION = 4;

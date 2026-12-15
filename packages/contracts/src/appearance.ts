@@ -4,6 +4,7 @@
 // and `/api/themes` are untouched.
 
 import type { LocalizedText } from './plugins.js';
+import { APPEARANCE_ASSET_BUDGET } from './budgets.js';
 
 export const APPEARANCE_FONT_ROLES = ['ui', 'mono'] as const;
 export type AppearanceFontRole = typeof APPEARANCE_FONT_ROLES[number];
@@ -20,8 +21,8 @@ export const APPEARANCE_BACKGROUND_POSITIONS = [
 export type AppearanceBackgroundPosition = typeof APPEARANCE_BACKGROUND_POSITIONS[number];
 
 /** Largest file the server will serve per kind of asset. */
-export const APPEARANCE_MAX_FONT_BYTES = 2 * 1024 * 1024;
-export const APPEARANCE_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const APPEARANCE_MAX_FONT_BYTES = APPEARANCE_ASSET_BUDGET.fontBytes;
+export const APPEARANCE_MAX_IMAGE_BYTES = APPEARANCE_ASSET_BUDGET.imageBytes;
 export const APPEARANCE_MAX_LOGO_BYTES = 512 * 1024;
 export const APPEARANCE_MAX_PALETTE_BYTES = 256 * 1024;
 

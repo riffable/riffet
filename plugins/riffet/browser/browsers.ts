@@ -5,6 +5,7 @@
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
+import { BROWSER_PLUGIN_BUDGET } from '@contracts';
 import type { PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
 import { browserChoice, Engine } from './engine.js';
 import type { BrowserLiveState, BrowserPending, BrowserTab } from './protocol.js';
@@ -30,7 +31,7 @@ async function sizeOf(path: string): Promise<number> {
   return total;
 }
 const RING = 200;
-const VIEWER_BUFFER_LIMIT = 2 * 1024 * 1024;
+const VIEWER_BUFFER_LIMIT = BROWSER_PLUGIN_BUDGET.viewerBufferBytes;
 export const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 
 export interface LogEntry { at: string; [key: string]: unknown }

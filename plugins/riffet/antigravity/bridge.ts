@@ -4,13 +4,13 @@ import { constants, existsSync, readFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FILE_BUDGET } from '@contracts';
+import { ANTIGRAVITY_BUDGET, FILE_BUDGET } from '@contracts';
 import { canonicalPath, ensureSafeDirectoryBelow, isWithinPath } from '@riffet/plugin-api/kit';
 import { AGY_ID, agyRecord, type AgyRecord } from './protocol.js';
 import type { PreparedAgySession } from './config.js';
 import type { StandingGuardPolicy } from './standing.js';
 
-const MAX_JSON = 4 * 1024 * 1024;
+const MAX_JSON = ANTIGRAVITY_BUDGET.bridgeJsonBytes;
 async function info(path: string) {
   try {
     return await lstat(path);

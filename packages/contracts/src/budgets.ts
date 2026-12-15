@@ -152,6 +152,8 @@ export const TERMINAL_BUDGET = {
   surfaceConcurrentCaptures: 4,
   /** Maximum queued or active terminal panes accepted for surface capture. */
   surfaceMaxPendingPanes: 68,
+  /** Web UTF-16 characters written to xterm but not yet parsed before a lagging viewer is reseeded; above the server's 2 MiB allowance. */
+  webPendingWriteChars: 4 * MIB,
   /** Maximum scrollback bytes kept in `riffet-mux` for agent terminals. */
   muxScrollbackBytesAgent: 8 * MIB,
   /** Maximum scrollback bytes kept in `riffet-mux` for interactive shell terminals. */
@@ -194,6 +196,15 @@ export const WORKBENCH_APPEARANCE_BUDGET = {
   pingMs: 30_000,
   receiptBytes: 64 * KIB,
   themes: 200,
+} as const;
+
+/**
+ * Appearance pack assets (`packages/contracts/src/appearance.ts`): the largest font and image the server
+ * serves per kind. The values keep the exported `APPEARANCE_MAX_*` names as aliases.
+ */
+export const APPEARANCE_ASSET_BUDGET = {
+  fontBytes: 2 * MIB,
+  imageBytes: 4 * MIB,
 } as const;
 
 /** UTF-16 bytes (keys and values). Rebuildable lists yield space to preferences and drafts. */
@@ -360,6 +371,11 @@ export const SESSION_REFERENCE_BUDGET = {
   toolScanBytes: 16 * MIB,
   timeoutMs: 10_000,
   excerptTokens: 600,
+} as const;
+
+/** Images a saved session mark carries inline (`apps/web/src/app/session/marks.tsx`, server `marks.ts`). */
+export const SESSION_MARK_BUDGET = {
+  imageBytes: 10 * MIB,
 } as const;
 
 /** Workbench query pages and the owner's window to confirm an instance setting proposal. */
@@ -624,6 +640,42 @@ export const CURSOR_CHAT_CACHE_BUDGET = {
   busyTimeoutMs: 50,
 } as const;
 
+/**
+ * Cursor plugin read/process ceilings outside the shared chat cache: transcript step bytes, the in-memory
+ * followed-store byte cap, cursor-agent CLI output and the `lsof`/`/proc` probe buffer.
+ */
+export const CURSOR_RUNTIME_BUDGET = {
+  stepBytes: 4 * MIB,
+  transcriptEventBytes: 4 * MIB,
+  cliOutputBytes: 2 * MIB,
+  openStoreProbeBytes: 4 * MIB,
+} as const;
+
+/** Antigravity plugin (`plugins/riffet/antigravity`): bridge/config file reads, loopback RPC frames and transcript records. */
+export const ANTIGRAVITY_BUDGET = {
+  bridgeJsonBytes: 4 * MIB,
+  configFileBytes: 4 * MIB,
+  rpcResponseBytes: 256 * MIB,
+  rpcFrameBytes: 256 * MIB,
+  rpcRequestBytes: 4 * MIB,
+  transcriptRecordBytes: 256 * MIB,
+  cursorBytes: 32 * MIB,
+} as const;
+
+/** Browser plugin (`plugins/riffet/browser`): live-viewer backpressure and screenshot decode pixels. */
+export const BROWSER_PLUGIN_BUDGET = {
+  viewerBufferBytes: 2 * MIB,
+  /** Sharp `limitInputPixels` for one screenshot before it is resized. */
+  screenshotInputPixels: 128 * MIB,
+} as const;
+
+/** Droid plugin (`plugins/riffet/droid`): JSON-RPC frame ceiling and transcript pull window sizes. */
+export const DROID_BUDGET = {
+  frameBytes: 64 * MIB,
+  pullBytes: 4 * MIB,
+  tailBytes: MIB,
+} as const;
+
 /** The Grok Build session store (`session.sqlite`): decoded-message cache, idle handle lifetime and the change poll. */
 export const GROK_SESSION_BUDGET = {
   maxEntries: 512,
@@ -774,6 +826,22 @@ export const PLUGIN_QUERY_BUDGET = {
   requestBytes: 64 * KIB,
   resultBytes: MIB,
   timeoutMs: 30_000,
+} as const;
+
+/** The largest web entry script an isolated plugin view fetches and verifies (`apps/web/src/plugins/isolated/entry.ts`). */
+export const PLUGIN_ENTRY_BUDGET = {
+  webEntryBytes: 8 * MIB,
+} as const;
+
+/** Plugin package archives (`packages/plugin-api/src/package-files.ts`): the tar.gz input and its total unpacked size. */
+export const PLUGIN_PACKAGE_BUDGET = {
+  archiveBytes: 32 * MIB,
+  unpackedBytes: 96 * MIB,
+} as const;
+
+/** Default retained stdout/stderr for `runProcess` in the plugin kit when a caller sets no `maxOutputBytes`. */
+export const PROCESS_KIT_BUDGET = {
+  defaultOutputBytes: 8 * MIB,
 } as const;
 
 /** Plugin indexes the server reads (docs/PLUGINS.md「插件市场」). */

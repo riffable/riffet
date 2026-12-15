@@ -1,12 +1,13 @@
 import { Agent, request, type IncomingMessage } from 'node:http';
+import { ANTIGRAVITY_BUDGET } from '@contracts';
 import { agyConversationId, agyRecord, agySnapshot, type AgyRecord, type AgySnapshot } from './protocol.js';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
 // Loopback from the verified agy process. A reconnect's first frame and GetCascadeTrajectory both carry the whole
 // branch (≈24 KB per executor record, inline file and command output), so a long session passes tens of MB.
-const MAX_RESPONSE = 256 * 1024 * 1024;
-const MAX_FRAME = 256 * 1024 * 1024;
-const MAX_REQUEST = 4 * 1024 * 1024;
+const MAX_RESPONSE = ANTIGRAVITY_BUDGET.rpcResponseBytes;
+const MAX_FRAME = ANTIGRAVITY_BUDGET.rpcFrameBytes;
+const MAX_REQUEST = ANTIGRAVITY_BUDGET.rpcRequestBytes;
 const RPC_METHOD = /^[A-Z][A-Za-z0-9]{0,100}$/;
 const decoder = new TextDecoder('utf-8', { fatal: true });
 function errorMessage(value: unknown): string {

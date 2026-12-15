@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CURSOR_RUNTIME_BUDGET } from '@contracts';
 import type { CapabilityReport, CommandResult } from '@contracts';
 import { AppError, detectTailscale, runProcess } from '@riffet/plugin-api/kit';
 import { cursorCommand, cursorLaunchProfileOf, runCursor, type CursorLaunchProfile } from './cli-driver.js';
@@ -126,7 +127,7 @@ export async function runCursorOperation(profile: CursorLaunchProfile, operation
     } catch { throw new AppError('INVALID_CWD', 'CLI working directory is unavailable', 404); }
   }
   const timeoutMs = ['update', 'cli.update'].includes(operation) ? 120_000 : ['mcp', 'mcp.enable', 'mcp.disable', 'mcp.list-tools', 'plugin', 'plugin.marketplace.add', 'plugin.marketplace.remove', 'plugin.marketplace.update'].includes(operation) ? 60_000 : 15_000;
-  const result = await runCursor(profile, commandArgs, { cwd: workingDirectory, timeoutMs, maxOutputBytes: 2 * 1024 * 1024 });
+  const result = await runCursor(profile, commandArgs, { cwd: workingDirectory, timeoutMs, maxOutputBytes: CURSOR_RUNTIME_BUDGET.cliOutputBytes });
   return { code: result.code, stdout: scrubCliOutput(result.stdout), stderr: scrubCliOutput(result.stderr), ...(result.timedOut ? { timedOut: true } : {}), ...(result.truncated ? { truncated: true } : {}) };
 }
 

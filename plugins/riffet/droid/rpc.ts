@@ -1,6 +1,7 @@
 import type { Readable, Writable } from 'node:stream';
+import { DROID_BUDGET } from '@contracts';
 
-const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_FRAME_BYTES = DROID_BUDGET.frameBytes;
 const FACTORY_API_VERSION = '1.0.0';
 const NOTIFICATION_METHOD = 'droid.session_notification';
 

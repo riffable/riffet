@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { NativeJob, NativeTurnTarget, NativeWorkbenchEvent, ShareModelInfo, ShareSelection, ShareTurn, TaskNotificationStatus } from '@riffet/contracts';
+import { ANTIGRAVITY_BUDGET, type NativeJob, type NativeTurnTarget, type NativeWorkbenchEvent, type ShareModelInfo, type ShareSelection, type ShareTurn, type TaskNotificationStatus } from '@riffet/contracts';
 import { AppError, activityEvent, clipDetail, parseSteerContexts, toolImageContent, type SteerContext } from '@riffet/plugin-api/kit';
 import {
   type AgentHistory, type AgentHistoryOptions, type AgentHost, type AgentLaneWriter, type AgentTranscriptSource, type AgentTurnStatus, type AgentUsageRecord,
@@ -543,7 +543,7 @@ function pairList(value: unknown, optional = false): boolean {
 }
 function cursor(raw: string | null): Cursor | undefined {
   if (!raw) return undefined;
-  if (raw.length > 32 * 1024 * 1024) throw new Error('Antigravity transcript cursor exceeds limit');
+  if (raw.length > ANTIGRAVITY_BUDGET.cursorBytes) throw new Error('Antigravity transcript cursor exceeds limit');
   let value: unknown;
   try {
     value = JSON.parse(raw);
