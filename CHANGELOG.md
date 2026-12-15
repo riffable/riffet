@@ -4,6 +4,12 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Android
+
+- See what's new when an update is available, or check manually in Settings → About.
+- Remind yourself later or skip a release. You can keep chatting while the update downloads.
+- Install the verified APK when ready, even after reopening Riffet.
+
 ### Workbench
 
 - On the web, each team member now has a separate new-conversation draft. The model picker arrow stays with each @Agent mention, including at line breaks and at the end of a message.

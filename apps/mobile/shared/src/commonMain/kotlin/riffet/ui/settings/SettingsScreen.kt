@@ -265,6 +265,8 @@ internal fun SettingsScreen(
             } else if (route.section == SettingsSection.APPEARANCE) AppearancePage(
                 route.section.label, back, sectionSearchTarget(route.searchTargetId),
                 themes, themeId, onThemeIdChange,
+            ) else if (route.section == SettingsSection.ABOUT) AppAboutPage(
+                route.section.label, back, sectionSearchTarget(route.searchTargetId),
             ) else if (route.section == SettingsSection.DIAGNOSTICS) DiagnosticsPage(
                 api, controller, route.section.label, back, sectionSearchTarget(route.searchTargetId),
                 onOpenBenchmark = { pages.push(SettingsPageRoute.TerminalBench) },
@@ -323,7 +325,7 @@ internal fun SettingsScreen(
                         }
                         SettingsSection.SERVICE -> Unit
                         SettingsSection.DIAGNOSTICS -> Unit
-                        SettingsSection.ABOUT -> AppAboutSection()
+                        SettingsSection.ABOUT -> Unit
                     }
                 }
             }
@@ -903,7 +905,7 @@ private fun EditorCommandPage(controller: SettingsController, onBack: () -> Unit
 }
 
 @Composable
-internal fun AppAboutSection() {
+internal fun AppAboutSection(onUpdates: () -> Unit, onNotes: () -> Unit) {
     val info = remember { appBuildInfo() }
     val uriHandler = LocalUriHandler.current
     val colors = LocalRiffetColors.current
@@ -913,6 +915,7 @@ internal fun AppAboutSection() {
         SettingsValueRow(stringResource(Res.string.settings_build_number), info.build)
         SettingsValueRow(stringResource(Res.string.settings_platform), info.platform)
     }
+    appUpdates?.let { UpdateLinks(it, onUpdates, onNotes) }
     SettingsGroup("") {
         GroupRow(
             title = "GitHub",

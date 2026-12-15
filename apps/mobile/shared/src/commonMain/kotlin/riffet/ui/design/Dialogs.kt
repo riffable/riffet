@@ -88,8 +88,9 @@ internal fun AlertDialog(
     val handoff = rememberKeyboardHandoff()
     if (handoff.value) return
     val type = LocalRiffetTypography.current
-    val splitWindow = LocalRiffetWindowInfo.current.hasSeparatingFold
-    if (!splitWindow && !materialBackdropEnabled && LocalInterfaceStyle.current.components.dialogs.backend == ComponentBackend.MATERIAL) {
+    // The platform's default dialog width caps wide content before the surface is measured.
+    val useViewport = wideContent || LocalRiffetWindowInfo.current.hasSeparatingFold
+    if (!useViewport && !materialBackdropEnabled && LocalInterfaceStyle.current.components.dialogs.backend == ComponentBackend.MATERIAL) {
         val heading: (@Composable () -> Unit)? = title?.let { slot -> { CompositionLocalProvider(LocalTextStyle provides type.dialogTitle) { slot() } } }
         val body: (@Composable () -> Unit)? = text?.let { slot -> { CompositionLocalProvider(LocalTextStyle provides type.dialogBody) { slot() } } }
         androidx.compose.material3.AlertDialog(
@@ -98,20 +99,21 @@ internal fun AlertDialog(
         )
         return
     }
-    Dialog(onDismissRequest = onDismissRequest, properties = if (splitWindow) adaptiveDialogProperties(properties) else properties) {
+    Dialog(onDismissRequest = onDismissRequest, properties = if (useViewport) adaptiveDialogProperties(properties) else properties) {
         RiffetMaterialWindow {
-            if (splitWindow) {
+            if (useViewport) {
                 Box(Modifier.fillMaxSize()) {
                     if (properties.dismissOnClickOutside) Box(Modifier.matchParentSize()
                         .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDismissRequest))
                     AdaptiveModalViewport(fullWindowCoordinates = true) {
-                        RiffetDialogContent(confirmButton, modifier.pointerInput(Unit) { detectTapGestures(onTap = {}) },
+                        val inset = if (wideContent) LocalInterfaceStyle.current.metrics.dialogInset else 0.dp
+                        RiffetDialogContent(confirmButton, modifier.padding(horizontal = inset).pointerInput(Unit) { detectTapGestures(onTap = {}) },
                             dismissButton, icon, title, text, shape, containerColor, iconContentColor, titleContentColor, textContentColor, wideContent)
                     }
                 }
             } else {
-            RiffetDialogContent(confirmButton, modifier, dismissButton, icon, title, text, shape,
-                containerColor, iconContentColor, titleContentColor, textContentColor, wideContent)
+                RiffetDialogContent(confirmButton, modifier, dismissButton, icon, title, text, shape,
+                    containerColor, iconContentColor, titleContentColor, textContentColor, wideContent)
             }
         }
     }

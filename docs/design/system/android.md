@@ -143,6 +143,7 @@ riffet 的字阶见 §10。
 - 只有一个弹窗组件：`ui/design/Dialogs.kt` 的 `AlertDialog` 和 `RiffetDialogContent`。material3 用 Material 的弹窗；riffet 用共享实现，宽度 `alertWidth`，按配方竖排或并排操作。
 - 确认一律用 `ConfirmDialog(title, confirmLabel, …, danger)`：标题写动作和对象（「删除会话「x」？」），正文只写推断不出的后果，主操作写动作本身，危险操作用 `danger` 色；取消在主操作之前。超大字体时操作改为竖排。
 - 弹窗只放确认和一两个字段；更长的表单压栈成页面，顶部放取消和保存。
+- 软件更新确认窗用 `AlertDialog(wideContent = true)`。在当前屏幕分区的左右各留 `dialogInset`，宽度最多 `sheetMaxWidth`。标题和操作固定，更新摘要过长时单独滚动，完整日志在下一级页面阅读。
 
 ### 4.3 菜单与选择面板
 

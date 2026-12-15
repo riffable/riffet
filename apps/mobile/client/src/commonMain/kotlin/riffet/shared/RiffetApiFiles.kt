@@ -175,7 +175,7 @@ suspend fun RiffetApi.downloadMemberFile(
 }
 
 /** Copies the body into [writer] one read at a time, reporting as it goes; returns the byte count. */
-private suspend fun HttpResponse.copyBody(writer: DownloadWriter, onProgress: ((Long, Long?) -> Unit)?): Long {
+internal suspend fun HttpResponse.copyBody(writer: DownloadWriter, onProgress: ((Long, Long?) -> Unit)?): Long {
     val total = contentLength()
     val channel = bodyAsChannel()
     val buffer = ByteArray(8 * 1024)

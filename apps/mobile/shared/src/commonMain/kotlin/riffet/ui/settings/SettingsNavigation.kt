@@ -250,6 +250,7 @@ private fun SettingsSectionGroup(
                         SettingsSection.ICONS -> iconPacks.choices.firstOrNull { it.id == iconPacks.selected }?.title
                             ?.let { riffet.ui.theme.localizedAppearanceTitle(it) }.orEmpty()
                         SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
+                        SettingsSection.ABOUT -> updateSummary()
                         SettingsSection.CONNECTION -> server
                         SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
                         else -> ""
@@ -257,7 +258,8 @@ private fun SettingsSectionGroup(
                     if (tablet) {
                         val shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.rowRadius)
                         val modifier = if (selected == section) Modifier.clip(shape).background(LocalRiffetSurfaces.current.rowSelected) else Modifier
-                        GroupRow(section.label, modifier = modifier, leading = icon, onClick = { onSelect(section) })
+                        GroupRow(section.label, modifier = modifier, leading = icon,
+                            value = summary.takeIf { section == SettingsSection.ABOUT && it.isNotEmpty() }, onClick = { onSelect(section) })
                     } else SettingsNavigationRow(section.label, summary, section.icon, muted = offline) { onSelect(section) }
                 }
             }

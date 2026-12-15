@@ -38,6 +38,7 @@
 ## 2. 变更记录
 
 - `CHANGELOG.md`（英文）与 `CHANGELOG.zh-CN.md`（中文）内容一一对应，只写使用者能感知的变化，由人整理，不从提交信息生成。开发期间随改动的提交一起写在各自的「Unreleased」「未发布」节；CI 发现用户可感知的提交没有对应条目时给出警告（`release.mjs changelog`，不阻塞）。`pnpm release:notes` 列出上一个发布以来的 `feat` / `fix` / `perf` 提交（不含 `ci`、`scripts`、`tests`、`build` 作用域），发布前对照补齐。
+- Android 用户关心的变化放进两份日志的 `### Android` 小节。标题下用一组 `- ` 开头的单行纯文本条目，按重要程度排序。弹窗取其中前五条短句，中文每条最多 50 字、英文最多 100 字符。更长的条目仍在软件更新页和完整日志中展示。
 - stable：`release:prepare` 把两份文件的未发布节改为 `## <版本> - <日期>`，再在上方新建空的未发布节。
 - beta：不改动变更记录。它的发布说明取 tag 所在提交上的未发布节，因此变更记录里只出现 stable 版本。
 - GitHub Release 正文：英文在前，中文放在 `<details><summary>简体中文</summary>` 里。appcast 把两段分别写成 `xml:lang="en"` 与 `xml:lang="zh-Hans"` 的说明，Sparkle 按 App 的语言选用。
@@ -63,7 +64,7 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | `draft` | 汇总产物与 `SHA256SUMS`，仓库公开时附 build provenance attestation，创建草稿 Release | 不对外可见 |
 | `smoke` | 在 Ubuntu 和 macOS 上从 tarball 全局安装 npm 包，核对 `riffet-server --version` 和 `/health` 的版本 | 草稿保留，可排查后重跑 |
 | `publish` | stable 在 `release` environment 等待人工批准，beta 进入 `beta` environment 直接执行。依次：npm 发布、草稿转正、更新 Homebrew cask（仅最新 stable） | — |
-| `appcast` | 调用 `pages.yml` 重新部署站点，appcast 加入本次 Mac 更新 | Release 已公开，Sparkle 暂时还看不到新版本；手动运行 Pages 补上 |
+| `appcast` | 调用 `pages.yml` 重新部署站点，更新 Android 和 Mac 清单 | Release 已公开，App 暂时还看不到新版本；手动运行 Pages 补上 |
 
 顺序有讲究：npm 在 Release 公开之前发布，因为页面一公开就有人安装；appcast 最后更新，Sparkle 才不会指向还没公开的下载。手动运行工作流（输入已有 tag）可以重建产物：草稿 Release 的资产按同名替换；已公开的 Release 逐个比对 SHA-256，内容相同跳过，有增减或字节不同就失败，要发新版本号。npm 上已有的版本不重发，但会核对 tarball 的 SHA-512 与本次构建一致。
 
@@ -87,9 +88,20 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | 源码 clone | GitHub | `riffet update`，只认 stable tag，beta tag 不参与比较（[UPDATE.md](UPDATE.md)） |
 | `Riffet-<版本>.dmg` | GitHub Release、Homebrew tap `riffable/homebrew-riffet` | Sparkle 2；cask 设了 `auto_updates true`，由 Sparkle 负责更新 |
 | `Riffet-<版本>.zip` 与 `Riffet-<版本>.appcast.json` | GitHub Release | 前者是 Sparkle 实际安装的包；后者记录前者的 EdDSA 签名、大小和最低系统版本 |
-| `Riffet-<版本>.apk` | GitHub Release（只能侧载，见 [MOBILE.md](MOBILE.md)） | 手动安装；按 `versionCode` 覆盖 |
+| `Riffet-<版本>.apk` | GitHub Release（只能侧载，见 [MOBILE.md](MOBILE.md)） | 「设置 → 关于」检查更新，校验 APK 后由系统确认安装 |
 | `riffet-contracts-<版本>.tgz`、`riffet-plugin-api-<版本>.tgz`、`riffet-plugin-web-<版本>.tgz` | GitHub Release（`pnpm build:plugin-sdk`） | 外部插件仓库在 `package.json` 与锁文件中按 Release URL 固定版本 |
 | `SHA256SUMS` | GitHub Release | — |
+
+### Android 更新
+
+每次部署 Pages 时，`scripts/build-appcast.ts` 从最近 100 条 GitHub Release 中选取已发布且带同版本 APK 的记录。它用 tag 中的 `package.json` 和 Android 版本目录核对版本、构建号和最低系统要求，从 APK 资产取下载地址、大小和 SHA-256。清单保留旧分支补丁。手机先排除系统不兼容和构建号未增加的包，再选择可安装的最高版本。正式版、测试版各保留最近 20 条。即使跳过 Mac 构建，发布后也会部署 Pages。
+
+- `https://riffable.github.io/riffet/android.json` 的 `releases` 按构建号降序排列。每条记录含 `versionName`、`versionCode`、`minSdk`、`channel`、`publishedAt` 和 `apk`（`url`、`size`、`sha256`）。
+- 有 Android 小节时，记录还带弹窗摘要 `summary` 和软件更新页的条目 `mobileNotes`，两者都按 `en`、`zh-Hans` 分别保存字符串数组。清单受 `UPDATE_CHECK_BUDGET.changelogBytes` 限制，单个版本超过分配的份额时只内嵌摘要。
+- `android/<versionName>/{en,zh-Hans}.md` 来自同一 Release 正文，缺少中文时用英文。手机只在打开日志或切换版本时读取对应文件。
+- 发布后核对清单中的构建号、摘要和两个语言的日志。需要撤回某个版本时移除对应 APK，再运行 Pages。手机成功刷新清单后会撤下该版本的安装入口，即使清单已空。已升级用户等下一个构建号更高的修复版。
+
+手机端的检查、缓存与安装流程见 [移动客户端](MOBILE.md#android-应用更新)。
 
 ### macOS 更新（appcast）
 
@@ -119,7 +131,6 @@ App 只接收 stable 记录。用户打开「设置 → 关于 → 接收测试�
 | 项 | 内容 | 前提 |
 | --- | --- | --- |
 | iOS | 新增 job：archive，导出后直接上传 App Store Connect。beta 进 TestFlight 外部测试组，stable 由维护者在 App Store Connect 提交审核 | Apple 开发者账号、App 记录、分发证书与 profile；上架所需的隐私清单与审核材料 |
-| Android 应用内更新 | 读取 GitHub Releases 的最新版本，下载后先校验签名证书再安装 | — |
 | 构建记录的分发方式 | `build-info.json` 记录 `distribution`（source、npm、app、appstore、apk），各端按它决定检查更新的方式 | — |
 | nightly | `main` 有新提交时按日构建，滚动更新 `nightly` prerelease 与 Sparkle `nightly` 渠道，构建号由 CI 注入 `yyMMdd90`–`99` | beta 运行一段时间后再评估 |
 | 插件 SDK（npm） | 当前随宿主 GitHub Release 分发 SDK 归档；后续 `@riffet/plugin-api`、`@riffet/plugin-web` 用独立的 `sdk-v*` tag 按 semver 发布到 npm | — |

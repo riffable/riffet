@@ -64,7 +64,8 @@ internal fun LocalSettingsScreen(
                 val section = route.section
                 if (section == SettingsSection.APPEARANCE) AppearancePage(
                     section.label, back, null, themes, themeId, onThemeIdChange,
-                ) else SettingsPage(section.label, back) {
+                ) else if (section == SettingsSection.ABOUT) AppAboutPage(section.label, back)
+                else SettingsPage(section.label, back) {
                     when {
                         section.needsServer -> NeedsServerState(onConnect = { setup?.showSetup?.invoke() }, fill = false)
                         section == SettingsSection.STYLE -> InterfaceStylePicker()
@@ -86,7 +87,6 @@ internal fun LocalSettingsScreen(
                                 onClick = { pages.push(LocalSettingsRoute.TerminalBench) },
                             )
                         }
-                        section == SettingsSection.ABOUT -> AppAboutSection()
                     }
                 }
             }

@@ -7,4 +7,25 @@
     <string name="setp_notification_blocked_desc">Notifications are off for this app, so session alerts will not arrive.</string>
     <string name="setp_keepalive_battery_allow">Allow battery optimization exemption</string>
     <string name="setp_keepalive_autostart_allow">Allow auto-start</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_automatic">Auto-check for updates</string>
+    <string name="update_beta">Include beta releases</string>
+    <string name="update_notes">Release notes</string>
+    <string name="update_available">Update to %1$s</string>
+    <string name="update_current">No updates available</string>
+    <string name="update_failed">Could not check for updates</string>
+    <string name="update_install">Install update</string>
+    <string name="update_invalid">Download or verification failed. Download the update again.</string>
+    <string name="update_notes_error">Could not load release notes</string>
+    <string name="update_title">Software update</string>
+    <string name="update_later">Remind me later</string>
+    <string name="update_skip">Skip this version</string>
+    <string name="update_background">Run in background</string>
+    <string name="update_install_later">Install later</string>
+    <string name="update_ready">Update ready</string>
+    <string name="update_last">Last checked %1$s</string>
+    <string name="update_changes">What’s new</string>
+    <string name="update_start">Download update</string>
+    <string name="update_full_notes">Full release notes</string>
+    <string name="update_downloading">Downloading %1$s</string>
 </resources>

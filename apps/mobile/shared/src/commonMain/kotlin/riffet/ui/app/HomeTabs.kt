@@ -419,13 +419,14 @@ internal fun HomeShell(
                 val destinations: @Composable () -> Unit = {
                     HomeTab.entries.forEach { entry ->
                         val face = tabFace(entry)
+                        val update = if (entry == HomeTab.SETTINGS) riffet.ui.settings.updateSummary() else ""
                         val selected = entry == tab
                         val select = { if (selected) chrome.reselected += 1 else onTab(entry) }
                         if ((style.components.navigation.rail == riffet.ui.design.ComponentBackend.MATERIAL)) {
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = select,
-                                icon = { TabIcon(if (selected) face.selected else face.icon, face.label, badge(entry, waiting, teamWaiting)) },
+                                icon = { TabIcon(if (selected) face.selected else face.icon, face.label, badge(entry, waiting, teamWaiting), update) },
                                 alwaysShowLabel = false,
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = surfaces.selectedContent,
@@ -445,7 +446,7 @@ internal fun HomeShell(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 CompositionLocalProvider(LocalContentColor provides if (selected) colors.accent else colors.fg3) {
-                                    TabIcon(if (selected) face.selected else face.icon, face.label, badge(entry, waiting, teamWaiting))
+                                    TabIcon(if (selected) face.selected else face.icon, face.label, badge(entry, waiting, teamWaiting), update)
                                 }
                             }
                         }
@@ -609,7 +610,8 @@ internal fun HomeShell(
                     val newLabel = stringResource(Res.string.session_tab_new)
                     val assistantLabel = stringResource(if (hasTeam) Res.string.team_tab else Res.string.assistant_tab)
                     val tasksLabel = stringResource(Res.string.session_tab_sessions)
-                    val settingsLabel = stringResource(Res.string.session_settings)
+                    val update = riffet.ui.settings.updateSummary()
+                    val settingsLabel = listOfNotNull(stringResource(Res.string.session_settings), update.takeIf { it.isNotEmpty() }).joinToString(" · ")
                     val items = remember(hasTeam, newLabel, assistantLabel, tasksLabel, settingsLabel, waiting, teamWaiting) {
                         listOf(
                             TabBarItem(RiffetIcons.MessageSquarePlus, RiffetIcons.MessageSquarePlusFilled, newLabel, 0),
@@ -620,7 +622,7 @@ internal fun HomeShell(
                                 teamWaiting,
                             ),
                             TabBarItem(RiffetIcons.ListTodo, RiffetIcons.ListTodo, tasksLabel, waiting),
-                            TabBarItem(RiffetIcons.Settings, RiffetIcons.SettingsFilled, settingsLabel, 0),
+                            TabBarItem(RiffetIcons.Settings, RiffetIcons.SettingsFilled, settingsLabel, dot = update.isNotEmpty()),
                         )
                     }
                     val onSelectIndex = remember(handleTab) { { index: Int -> handleTab(HomeTab.entries[index]) } }
@@ -718,8 +720,14 @@ private fun tabFace(tab: HomeTab): TabFace = when (tab) {
 }
 
 @Composable
-private fun TabIcon(icon: ImageVector, label: String, count: Int) {
+private fun TabIcon(icon: ImageVector, label: String, count: Int, update: String) {
     val metrics = LocalInterfaceStyle.current.metrics
+    if (update.isNotEmpty()) {
+        BadgedBox(badge = { Badge() }) {
+            Icon(icon, contentDescription = "$label · $update", modifier = Modifier.size(metrics.iconSize))
+        }
+        return
+    }
     if (!(LocalInterfaceStyle.current.components.navigation.badges == riffet.ui.design.ComponentBackend.MATERIAL)) {
         val colors = LocalRiffetColors.current
         Box {

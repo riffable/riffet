@@ -7,4 +7,25 @@
     <string name="setp_notification_blocked_desc">系统已关闭本 App 的通知，会话提醒无法送达。</string>
     <string name="setp_keepalive_battery_allow">允许忽略电池优化</string>
     <string name="setp_keepalive_autostart_allow">允许自启动</string>
+    <string name="update_check">检查更新</string>
+    <string name="update_automatic">自动检查更新</string>
+    <string name="update_beta">接收测试版更新</string>
+    <string name="update_notes">更新日志</string>
+    <string name="update_available">可更新至 %1$s</string>
+    <string name="update_current">暂无可用更新</string>
+    <string name="update_failed">检查更新失败</string>
+    <string name="update_install">安装更新</string>
+    <string name="update_invalid">下载或校验失败，请重新下载</string>
+    <string name="update_notes_error">无法读取更新日志</string>
+    <string name="update_title">软件更新</string>
+    <string name="update_later">稍后提醒</string>
+    <string name="update_skip">跳过此版本</string>
+    <string name="update_background">后台下载</string>
+    <string name="update_install_later">稍后安装</string>
+    <string name="update_ready">更新已准备就绪</string>
+    <string name="update_last">上次检查于 %1$s</string>
+    <string name="update_changes">本次更新</string>
+    <string name="update_start">下载更新</string>
+    <string name="update_full_notes">查看完整更新日志</string>
+    <string name="update_downloading">正在下载 %1$s</string>
 </resources>

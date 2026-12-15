@@ -355,6 +355,7 @@ internal sealed interface RiffetPage {
     data object Workbench : RiffetPage
     data object Pairing : RiffetPage
     data object Stats : RiffetPage
+    data object ReleaseNotes : RiffetPage
     data object Downloads : RiffetPage
     data object Abilities : RiffetPage
     data object Extensions : RiffetPage

@@ -56,7 +56,7 @@ import riffet.ui.theme.LocalRiffetColors
 
 /** One destination of a [RiffetTabBar]. */
 @Immutable
-internal data class TabBarItem(val icon: ImageVector, val selectedIcon: ImageVector, val label: String, val badge: Int = 0)
+internal data class TabBarItem(val icon: ImageVector, val selectedIcon: ImageVector, val label: String, val badge: Int = 0, val dot: Boolean = false)
 
 /** The bar's visible height, and its gap to the page's bottom edge. */
 internal val DesignMetrics.tabBarPanelHeight: Dp get() = maxOf(56.dp, controlHeight)
@@ -218,7 +218,10 @@ internal fun RiffetTabBar(
                                         .clip(faceShape)
                                         .then(if (focused) Modifier.border(metrics.focusWidth, s.focus, faceShape) else Modifier)
                                         .indication(source, androidx.compose.foundation.LocalIndication.current), contentAlignment = Alignment.Center) {
-                                        BadgedBox(badge = { if (item.badge > 0) Badge { Text(if (item.badge > 99) "99+" else item.badge.toString()) } }) {
+                                        BadgedBox(badge = {
+                                            if (item.dot) Badge()
+                                            else if (item.badge > 0) Badge { Text(if (item.badge > 99) "99+" else item.badge.toString()) }
+                                        }) {
                                             Icon(
                                                 imageVector = if (on) item.selectedIcon else item.icon,
                                                 tint = { tint.value },

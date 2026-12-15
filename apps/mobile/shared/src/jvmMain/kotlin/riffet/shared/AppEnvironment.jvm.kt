@@ -9,3 +9,5 @@ actual fun openNotificationSettings() = Unit
 actual val appIconSupported = false
 actual fun currentAppIcon() = AppIcon.LIGHT_BLUE
 actual fun setAppIcon(icon: AppIcon) = Unit
+
+internal actual val appUpdates: AppUpdates? = null

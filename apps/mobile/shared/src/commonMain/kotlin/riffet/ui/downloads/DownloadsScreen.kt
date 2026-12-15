@@ -387,7 +387,7 @@ private fun DownloadRow(
             exit = motion.collapseOut(),
         ) {
             Box(Modifier.fillMaxWidth().padding(start = progressStart, end = metrics.rowPadding, bottom = metrics.controlInset)) {
-                DownloadProgress(item)
+                DownloadProgress(downloadPercent(item.received, item.total))
             }
         }
     }
@@ -395,13 +395,12 @@ private fun DownloadRow(
 
 /** Progress and percentage share a line aligned with the download's text. */
 @Composable
-private fun DownloadProgress(item: DownloadItem) {
+internal fun DownloadProgress(percent: Int?) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val surface = surfaces
     val typography = LocalRiffetTypography.current
-    val percent = downloadPercent(item.received, item.total)
     val trackHeight = metrics.hairlineWidth * 4
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (percent == null) {

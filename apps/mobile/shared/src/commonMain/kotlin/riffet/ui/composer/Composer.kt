@@ -141,6 +141,7 @@ import riffet.ui.pickers.ContextGlyph
 import riffet.shared.find
 import riffet.shared.rankedSessionReferences
 import riffet.shared.sessionReference
+import riffet.ui.focus.LocalFocusCoordinator
 import riffet.ui.focus.keepsFocusOnTap
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
@@ -699,6 +700,7 @@ internal fun ComposerCard(
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
     val dictating = dictationState.active
+    if (focused || dictating) LocalFocusCoordinator.current.EditingEffect()
     // Voice mode (docs/design/system/surfaces.md「语音输入（触屏）」): hold to talk in place of the keyboard, kept on this device.
     val preferences = remember { createAppPreferences() }
     var voiceMode by remember { mutableStateOf(ComposerVoiceMode.isOn(preferences)) }

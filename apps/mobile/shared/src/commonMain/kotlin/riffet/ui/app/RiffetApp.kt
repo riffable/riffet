@@ -295,6 +295,8 @@ fun RiffetApp(
                 // One per server, shared by the drawer's header and the settings pages.
                 val owner = remember(api, scope) { api?.let { OwnerController(it, scope) } }
                 RefreshOwnerOnResume(owner, installed?.tempo)
+                CheckUpdatesOnResume(installed?.tempo)
+                if (onboardingStage < 0) UpdateReminderHost(navigation, load)
 
                 ImageViewerHost(owner = navigation.session?.id to navigation.pages.entries.last()) {
                 Scaffold(
@@ -361,6 +363,7 @@ fun RiffetApp(
                                             operationScope = connectionScope,
                                             connectionOperation = navigation.connectionOperation,
                                         )
+                                        RiffetPage.ReleaseNotes -> riffet.ui.settings.ReleaseNotesPage(onBack = back)
                                         RiffetPage.Downloads -> DownloadsScreen(api = null, projectName = { null }, onBack = back)
                                         else -> Unit
                                     }
@@ -419,6 +422,7 @@ fun RiffetApp(
                                         operationScope = connectionScope,
                                         connectionOperation = navigation.connectionOperation,
                                     )
+                                    RiffetPage.ReleaseNotes -> riffet.ui.settings.ReleaseNotesPage(onBack = back)
                                     RiffetPage.Stats -> if (api != null) StatsScreen(api = api, onBack = back)
                                     RiffetPage.Abilities -> if (api != null) ExtensionsPage(
                                         api = api,
@@ -529,6 +533,21 @@ fun RiffetApp(
             }
           }
         }
+    }
+}
+
+@Composable
+private fun CheckUpdatesOnResume(tempo: Tempo?) {
+    val resumed = riffet.ui.theme.rememberVisualHostResumed()
+    LaunchedEffect(tempo, resumed) {
+        if (!resumed) return@LaunchedEffect
+        if (tempo == null) {
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow — wait one frame on the unpaired home
+        } else {
+            tempo.awaitContent()
+            tempo.work.checkpoint()
+        }
+        riffet.shared.appUpdates?.checkIfDue()
     }
 }
 

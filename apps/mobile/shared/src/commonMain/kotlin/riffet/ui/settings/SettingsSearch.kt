@@ -84,6 +84,10 @@ internal val settingsSearchCatalogue: List<SettingsSearchEntry> = buildList {
     fun beneath(id: String, section: SettingsSection, title: StringResource, english: String, pinyin: String) {
         add(SettingsSearchEntry(id, section, title, aliases(english, pinyin), anchor = null))
     }
+    row("about.updates", SettingsSection.ABOUT, Res.string.update_title, "software update", "ruan jian geng xin") { riffet.shared.appUpdates != null }
+    row("about.check", SettingsSection.ABOUT, Res.string.update_check, "check update release notes 更新日志", "jian cha geng xin") { riffet.shared.appUpdates != null }
+    row("about.auto", SettingsSection.ABOUT, Res.string.update_automatic, "automatic update", "zi dong geng xin") { riffet.shared.appUpdates != null }
+    row("about.beta", SettingsSection.ABOUT, Res.string.update_beta, "beta updates", "ce shi ban") { riffet.shared.appUpdates != null }
     row("language.system", SettingsSection.LANGUAGE, Res.string.settings_language_system, "language locale follow system 语言 跟随系统", "yu yan gen sui xi tong")
     row("language.chinese", SettingsSection.LANGUAGE, Res.string.settings_language_chinese, "language locale simplified chinese 语言 简体中文 中文", "yu yan jian ti zhong wen")
     row("language.english", SettingsSection.LANGUAGE, Res.string.settings_language_english, "language locale english 语言 英文 英语", "yu yan ying wen ying yu")

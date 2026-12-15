@@ -2,7 +2,7 @@ name: Release
 
 # A `vX.Y.Z` or `vX.Y.Z-beta.N` tag (made by `pnpm release:prepare`, docs/RELEASE.md) builds every
 # artifact into a draft GitHub release, smoke-tests what was built, then publishes: npm, the release
-# itself, the Homebrew cask (newest stable only) and the Sparkle appcast. A stable release waits for
+# itself, the Homebrew cask (newest stable only) and the Android and Mac feeds. A stable release waits for
 # approval in the `release` environment before anything public happens; a beta publishes on its own.
 #
 # A manual rerun may replace draft assets. Published assets and npm tarballs must match the rebuild.
@@ -454,10 +454,9 @@ jobs:
           git push
 
   appcast:
-    # Rebuilds the site, whose appcast now lists this release's Mac update. Last, so Sparkle never
-    # offers a download that is not public yet.
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.macos.result == 'success' }}
-    needs: [publish, macos]
+    # Only advertise public downloads. The APK ships even when the Mac build is disabled.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: publish
     permissions:
       contents: read
       pages: write

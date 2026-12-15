@@ -7,7 +7,7 @@ on:
     # packed and checked by the plugin tooling and the server's package reader.
     # The features page is generated from the READMEs and their recordings.
     paths: ['site/**', 'README.md', 'README.zh-CN.md', 'docs/assets/reel-*', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/site-features.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
-  # The release workflow deploys again once a release is published, so its Mac update joins the appcast.
+  # Redeploy after publication so Android and Mac see the new release.
   workflow_call:
   # riffable/riffet-plugins dispatches this after it releases a plugin, so the new version joins the index.
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # Release dates in the plugin index come from each package's last commit.
+          # The plugin index reads commit dates and the Android feed reads build settings at each tag.
           fetch-depth: 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
@@ -54,9 +54,8 @@ jobs:
         env:
           # Official plugins are listed from riffable/riffet-plugins releases.
           GITHUB_TOKEN: ${{ github.token }}
-      # Every deployment replaces the whole site, so the Sparkle feed is rebuilt from the published
-      # releases each time rather than kept anywhere else.
-      - name: Mac update feed
+      # Every deployment replaces the whole site, including the release notes and both feeds.
+      - name: Android and Mac update feeds
         run: pnpm exec tsx scripts/build-appcast.ts dist/site
         env:
           GITHUB_TOKEN: ${{ github.token }}

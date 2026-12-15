@@ -34,6 +34,7 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 
 ## 外部行为
 
+- Android 客户端更新由 `src/androidMain/kotlin/riffet/shared/AppUpdates.android.kt` 按进程持有，独立于配对和服务器。APK 只交给 `src/androidMain/kotlin/riffet/shared/ApkInstaller.android.kt` 校验，授权往返沿用 `InstallDownloadActivity`。
 - WebView 会对 206 媒体响应再跳一次偏移。
 - 外部链接的预填消息使用临时草稿，离开后恢复原草稿。主转录投影跟随 InstalledWorkbench，速率更新单独订阅。下载记录按入口和对端匹配，来源未知的旧记录只保留文件操作。
 

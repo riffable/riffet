@@ -1,12 +1,17 @@
 package riffet.ui.focus
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
+import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalPageVisibility
 
 /*
  * ============================================================================================
@@ -16,7 +21,7 @@ import androidx.compose.ui.geometry.Offset
  * Compose has one focus owner per window, and on a screen with a composer and a selectable
  * transcript three states compete for it:
  *
- *  - the composer's text field is focused: the keyboard is up;
+ *  - the composer's text field is focused, with or without a soft keyboard;
  *  - a `SelectionContainer` is focused: it takes focus when a long press starts a selection, shows
  *    the Copy menu only while it has focus, and drops the selection (menu included) the moment focus
  *    leaves it (`SelectionManager.modifier`: `onFocusChanged { if (!hasFocus) onRelease() }`);
@@ -45,6 +50,20 @@ class FocusCoordinator {
     /** A finger is down on a [blurOnTap] area; [keyboardPadding] holds the keyboard's space meanwhile. */
     var pressing: Boolean by mutableStateOf(false)
         internal set
+
+    private var activeEditors by mutableIntStateOf(0)
+    internal val editing: Boolean get() = activeEditors > 0
+
+    /** Only a visible composer owns input. Retained tabs keep their fields mounted. */
+    @Composable
+    internal fun EditingEffect() {
+        val page = LocalPageActive.current
+        val tab = LocalPageVisibility.current
+        if (page && tab?.active != false) DisposableEffect(this) {
+            activeEditors++
+            onDispose { activeEditors-- }
+        }
+    }
 
     private val selections = mutableStateListOf<Any>()
 
