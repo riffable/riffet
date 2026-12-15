@@ -202,7 +202,9 @@ function CodeFence({ info, code, start, end, resourceComponents }: { info: strin
   // The block, the offset in it and the first line name the fence's remembered toggles; all three hold while it streams, once that line is in.
   const lineEnd = code.indexOf('\n');
   const place = `md-fence:${block.index}.${start ?? ''}:${digest(`${info}\n${code.slice(0, Math.min(200, lineEnd < 0 ? code.length : lineEnd))}`)}`;
-  const [wrapped, setWrapped] = useRemembered(`${place}:wrap`, true);
+  const [wrapOverride, setWrapped] = useRemembered<boolean | undefined>(`${place}:wrap`, undefined);
+  const hasBoxDrawing = useMemo(() => /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬]/.test(code), [code]);
+  const wrapped = wrapOverride ?? !hasBoxDrawing;
   const [previewOverride, setPreview] = useRemembered<boolean | undefined>(`${place}:preview`, undefined);
   const [frame, observed] = useInView<HTMLDivElement>();
   const cited = useMemo(() => citation(info), [info]);

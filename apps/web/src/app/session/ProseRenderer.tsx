@@ -2,6 +2,7 @@ import {
   Fragment,
   memo,
   useContext,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -204,12 +205,14 @@ function ProseImage({
   isLocal,
   localPath,
   placeholder,
+  className = 'my-1',
 }: {
   src: string;
   alt: string;
   isLocal: boolean;
   localPath: string;
   placeholder: 'small' | 'large';
+  className?: string;
 }) {
   const { t } = useLingui();
   const ctx = useContext(ProseRenderContext);
@@ -241,7 +244,7 @@ function ProseImage({
       name={alt || path?.split('/').pop() || t({ message: '图片', context: 'session-image-name' })}
       {...(label ? { label } : {})}
       maxHeight={448}
-      className="my-1"
+      className={className}
       placeholder={placeholder}
     />
   );
@@ -485,20 +488,7 @@ function InlineRuns({ runs }: { runs: readonly InlineRun[] }) {
             return run.hard ? <br key={index} /> : '\n';
           case 'footnoteRef':
             return (
-              <sup key={index} className="md-footnote-ref">
-                <a
-                  href={`#fn-${encodeURIComponent(run.label)}`}
-                  data-footnote-ref={run.label}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    const root = event.currentTarget.closest('.md');
-                    const target = root?.querySelector<HTMLElement>(`[data-footnote-id="${CSS.escape(run.label)}"]`);
-                    target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                  }}
-                >
-                  {run.index}
-                </a>
-              </sup>
+              <ProseFootnoteRef key={index} label={run.label} index={run.index} />
             );
           case 'citation':
             return <ProseCitationRun key={index} run={run} />;
@@ -519,6 +509,26 @@ function InlineRuns({ runs }: { runs: readonly InlineRun[] }) {
   );
 }
 
+function ProseFootnoteRef({ label, index }: { label: string; index: number }) {
+  const { footnoteIdPrefix } = useContext(ProseRenderContext);
+  return (
+    <sup className="md-footnote-ref">
+      <a
+        href={`#${footnoteIdPrefix}-fn-${encodeURIComponent(label)}`}
+        data-footnote-ref={label}
+        onClick={(event) => {
+          event.preventDefault();
+          const root = event.currentTarget.closest('.md');
+          const target = root?.querySelector<HTMLElement>(`[data-footnote-id="${CSS.escape(label)}"]`);
+          target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }}
+      >
+        {index}
+      </a>
+    </sup>
+  );
+}
+
 function MathBlockView({ block }: { block: Extract<DisplayBlock, { kind: 'mathBlock' }> }) {
   const { mathModules } = useContext(ProseRenderContext);
   const html = useMemo(
@@ -526,7 +536,7 @@ function MathBlockView({ block }: { block: Extract<DisplayBlock, { kind: 'mathBl
     [mathModules, block.tex],
   );
   if (html) {
-    return <div className="katex-display" dangerouslySetInnerHTML={{ __html: html }} />;
+    return <div className="md-math-katex" dangerouslySetInnerHTML={{ __html: html }} />;
   }
   if (sceneHasContent(block.scene)) {
     return (
@@ -612,13 +622,14 @@ function renderBlockInner(block: DisplayBlock, chapters: boolean): ReactNode {
       return <DiagramBlockView block={block} />;
     case 'image':
       return (
-        <div className="my-2">
+        <div className="md-image">
           <ProseImage
             src={block.src}
             alt={block.alt}
             isLocal={block.isLocal}
             localPath={block.localPath}
             placeholder="large"
+            className=""
           />
         </div>
       );
@@ -643,13 +654,31 @@ function renderBlockInner(block: DisplayBlock, chapters: boolean): ReactNode {
   }
 }
 
-function wrapBlockNesting(block: DisplayBlock, body: ReactNode): ReactNode {
-  let content = body;
-  const isProse = block.widthClass === 'prose';
+function wrapBlockNesting(block: DisplayBlock, body: ReactNode, orderedList: boolean): ReactNode {
+  const quoteInsideList = (block.flags & BLOCK_FLAGS.QUOTE_INSIDE_LIST) !== 0;
+  const quoteGroupStart = (block.flags & BLOCK_FLAGS.QUOTE_GROUP_START) !== 0;
+  const listGroupStart = (block.flags & BLOCK_FLAGS.LIST_GROUP_START) !== 0;
+  const tightListItem = (block.flags & BLOCK_FLAGS.TIGHT_LIST_ITEM) !== 0;
 
-  if (block.listDepth > 0) {
+  const wrapQuotes = (node: ReactNode): ReactNode => {
+    let wrapped = node;
+    for (let q = 0; q < block.quoteDepth; q += 1) {
+      const isOutermost = q === block.quoteDepth - 1;
+      wrapped = (
+        <div
+          className="md-quote-block"
+          data-quote-start={isOutermost && quoteGroupStart ? '' : undefined}
+        >
+          {wrapped}
+        </div>
+      );
+    }
+    return wrapped;
+  };
+
+  const wrapList = (node: ReactNode): ReactNode => {
     const continuation = block.listMarkerKind === 'none';
-    const indentPx = (block.listDepth - 1) * 20;
+    const indentEm = (block.listDepth - 1) * 1.35;
     let marker: ReactNode = null;
     if (block.listMarkerKind === 'bullet') {
       const bulletDepth = Math.min(3, block.listDepth);
@@ -667,24 +696,31 @@ function wrapBlockNesting(block: DisplayBlock, body: ReactNode): ReactNode {
         />
       );
     }
-    content = (
+    return (
       <div
-        className={cn('md-list-row', isProse && 'md-prose-measure')}
+        className="md-list-row"
         data-continuation={continuation ? '' : undefined}
-        style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined}
+        data-list-start={listGroupStart ? '' : undefined}
+        data-marker-kind={block.listMarkerKind}
+        data-ordered={orderedList ? '' : undefined}
+        data-tight={tightListItem ? '' : undefined}
+        style={indentEm > 0 ? { paddingLeft: `${indentEm}em` } : undefined}
       >
         <span className="md-list-marker" aria-hidden={marker === null || undefined}>
           {marker}
         </span>
-        <div className="md-list-body min-w-0">{content}</div>
+        <div className="md-list-body min-w-0">{node}</div>
       </div>
     );
-  } else if (isProse) {
-    content = <div className="md-prose-measure">{content}</div>;
-  }
+  };
 
-  for (let q = 0; q < block.quoteDepth; q += 1) {
-    content = <div className="md-quote-block">{content}</div>;
+  let content = body;
+  if (quoteInsideList && block.listDepth > 0 && block.quoteDepth > 0) {
+    content = wrapQuotes(content);
+    content = wrapList(content);
+  } else {
+    if (block.listDepth > 0) content = wrapList(content);
+    if (block.quoteDepth > 0) content = wrapQuotes(content);
   }
 
   return content;
@@ -692,20 +728,22 @@ function wrapBlockNesting(block: DisplayBlock, body: ReactNode): ReactNode {
 
 interface DisplayBlockItemProps {
   readonly block: DisplayBlock;
+  readonly orderedList: boolean;
   readonly chapters: boolean;
   readonly hasMath: boolean;
   readonly frozen: boolean;
 }
 
 const DisplayBlockItem = memo(
-  function DisplayBlockItem({ block, chapters }: DisplayBlockItemProps) {
+  function DisplayBlockItem({ block, orderedList, chapters }: DisplayBlockItemProps) {
     const inner = renderBlockInner(block, chapters);
     if (inner === null) return null;
-    return <>{wrapBlockNesting(block, inner)}</>;
+    return <>{wrapBlockNesting(block, inner, orderedList)}</>;
   },
   (prev, next) =>
     prev.block.hash === next.block.hash &&
     prev.block.id === next.block.id &&
+    prev.orderedList === next.orderedList &&
     prev.chapters === next.chapters &&
     prev.hasMath === next.hasMath &&
     prev.frozen === next.frozen,
@@ -721,10 +759,36 @@ function stableBlockKeys(blocks: readonly DisplayBlock[]): string[] {
   });
 }
 
+function orderedListFlags(blocks: readonly DisplayBlock[]): boolean[] {
+  const orderedByDepth = new Map<number, boolean>();
+  return blocks.map((block) => {
+    if (block.listDepth === 0) {
+      orderedByDepth.clear();
+      return false;
+    }
+    if ((block.flags & BLOCK_FLAGS.LIST_GROUP_START) !== 0) {
+      orderedByDepth.clear();
+    }
+    for (const depth of orderedByDepth.keys()) {
+      if (depth > block.listDepth) orderedByDepth.delete(depth);
+    }
+    if (block.listMarkerKind === 'ordered') {
+      orderedByDepth.set(block.listDepth, true);
+      return true;
+    }
+    if (block.listMarkerKind !== 'none') {
+      orderedByDepth.set(block.listDepth, false);
+      return false;
+    }
+    return orderedByDepth.get(block.listDepth) === true;
+  });
+}
+
 function ProseBlockList({ blocks }: { blocks: readonly DisplayBlock[] }) {
   const ctx = useContext(ProseRenderContext);
   const hasMath = Boolean(ctx.mathModules);
   const keys = stableBlockKeys(blocks);
+  const orderedFlags = orderedListFlags(blocks);
 
   return (
     <>
@@ -732,6 +796,7 @@ function ProseBlockList({ blocks }: { blocks: readonly DisplayBlock[] }) {
         <DisplayBlockItem
           key={keys[index]!}
           block={block}
+          orderedList={orderedFlags[index]!}
           chapters={ctx.chapters}
           hasMath={hasMath}
           frozen={ctx.frozen}
@@ -833,6 +898,7 @@ export const ProseRenderer = memo(function ProseRenderer({
     if (prev && prev.headings.length > 0) prev.onHeadings([]);
   }, []);
 
+  const footnoteIdPrefix = useId();
   const contextValue = useMemo<ProseRenderContextValue>(
     () => ({
       onOpenFile,
@@ -843,11 +909,12 @@ export const ProseRenderer = memo(function ProseRenderer({
       mathModules,
       chapters,
       frozen,
+      footnoteIdPrefix,
       InlineRuns,
       BlockList: ProseBlockList,
       MarkdownPreview: ProseMarkdownPreview,
     }),
-    [onOpenFile, conversationFiles, projectPath, diagramFrame, resourceComponents, mathModules, chapters, frozen],
+    [onOpenFile, conversationFiles, projectPath, diagramFrame, resourceComponents, mathModules, chapters, frozen, footnoteIdPrefix],
   );
 
   const content = (

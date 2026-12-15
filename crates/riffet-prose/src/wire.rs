@@ -587,4 +587,18 @@ mod tests {
         let str_pool_len = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
         assert_eq!(str_pool_off + str_pool_len, bytes.len());
     }
+
+    #[test]
+    fn encodes_phase2_block_flags_byte_in_rprs_v1() {
+        let doc = crate::parser::parse_document("- > quoted in list", DEFAULT_PARSE_FLAGS);
+        let bytes = encode_document(&doc);
+        assert_eq!(&bytes[0..4], b"RPRS");
+        let blocks_off = u32::from_le_bytes(bytes[32..36].try_into().unwrap()) as usize;
+        // Block header layout: id(8) + hash(8) + kind(1) + width(1) + qdepth(1) + ldepth(1) + marker(1) + flags(1)
+        let wire_flags = bytes[blocks_off + 21];
+        assert_eq!(wire_flags, doc.blocks[0].flags);
+        assert_ne!(wire_flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_ne!(wire_flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_ne!(wire_flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+    }
 }

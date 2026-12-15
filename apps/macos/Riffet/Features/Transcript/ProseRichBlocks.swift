@@ -31,7 +31,12 @@ enum ProseSyntaxPalette {
         }
     }
 
-    static func color(for role: ProseSyntaxRole, palette: Palette, codeTheme: RiffetCodeThemeValues) -> Color? {
+    static func color(
+        for role: ProseSyntaxRole,
+        palette: Palette,
+        codeTheme: RiffetCodeThemeValues,
+        codeRevision: String = "builtin"
+    ) -> Color? {
         switch role {
         case .plain: return nil
         case .punctuation: return palette.fg3
@@ -39,7 +44,7 @@ enum ProseSyntaxPalette {
         default:
             guard let keyPath = roleKeyPath(for: role) else { return nil }
             #if canImport(AppKit)
-            return Color(nsColor: palette.codeNSColor(keyPath, codeTheme: codeTheme))
+            return Color(nsColor: palette.codeNSColor(keyPath, codeTheme: codeTheme, codeRevision: codeRevision))
             #else
             return palette.codeColor(keyPath, codeTheme: codeTheme)
             #endif
@@ -53,6 +58,7 @@ enum ProseSyntaxPalette {
         bodyFontSize: CGFloat,
         palette: Palette,
         codeTheme: RiffetCodeThemeValues,
+        codeRevision: String = "builtin",
         dark: Bool
     ) -> AttributedString {
         guard !highlightLines.isEmpty else {
@@ -95,7 +101,7 @@ enum ProseSyntaxPalette {
                 let segment = String(decoding: utf8[cursor..<next], as: UTF8.self)
                 if !segment.isEmpty {
                     var piece = AttributedString(segment)
-                    piece.foregroundColor = color(for: token.role, palette: palette, codeTheme: codeTheme) ?? palette.fg
+                    piece.foregroundColor = color(for: token.role, palette: palette, codeTheme: codeTheme, codeRevision: codeRevision) ?? palette.fg
                     if token.italic || (token.role == .comment && commentItalic) { piece.font = italicFont }
                     output.append(piece)
                 }
@@ -142,10 +148,17 @@ struct ProseCodeBlockView: View {
     }
 
     private func attributedCode() -> AttributedString {
+        #if canImport(AppKit)
+        let selection = DisplayPreferences.shared.codeTheme
+        let codeTheme = ThemeStore.shared.resolveCodeTheme(selection: selection)
+        let codeRevision = ThemeStore.shared.resolveCodeThemeRevision(selection: selection)
+        #else
         let codeTheme = RiffetCodeThemeCatalog.resolve(selection: nil, uiThemeId: palette.values.id)
+        let codeRevision = "builtin"
+        #endif
         var attr = ProseSyntaxPalette.buildAttributedCode(
             code, highlightLines: highlightLines, bodyFontSize: ctx.bodyFontSize,
-            palette: palette, codeTheme: codeTheme, dark: colorScheme == .dark
+            palette: palette, codeTheme: codeTheme, codeRevision: codeRevision, dark: colorScheme == .dark
         )
         if let range = ctx.selectionCoordinator?.blockSelectionRange(for: block) {
             ProseSelectionOverlay.apply(to: &attr, localRange: range, color: palette.accentSoft)
@@ -214,10 +227,13 @@ struct ProseTableView: View {
     /// `isShort && minEmX10 == 0` columns using full-width/half-width char units (`> 0x2E7F ? 2 : 1`).
     static func columnWidths(for columns: [ProseTableColumnSpec], rows: [[ProseTableCell]] = [], emSize: CGFloat) -> [CGFloat] {
         let safeEm = Double(max(11, emSize))
+        let colCount = columns.count
+        let padH = Double(ProseSpacing.sm)
         return columns.enumerated().map { colIndex, spec in
             if spec.minEmX10 > 0 {
                 return CGFloat((Double(spec.minEmX10) / 10.0) * safeEm).rounded()
             }
+            let hPad: Double = colCount <= 1 ? 0 : ((colIndex == 0 || colIndex + 1 == colCount) ? padH : padH * 2)
             if spec.isShort {
                 var maxUnits = 0
                 for row in rows where colIndex < row.count {
@@ -233,9 +249,9 @@ struct ProseTableView: View {
                     }
                     maxUnits = max(maxUnits, cellUnits)
                 }
-                return CGFloat(max(56.0, safeEm * (Double(maxUnits) * 0.58 + 0.8))).rounded()
+                return CGFloat(max(56.0, safeEm * (Double(maxUnits) * 0.58 + 0.8)) + hPad).rounded()
             }
-            return CGFloat(max(96.0, safeEm * 7.0)).rounded()
+            return CGFloat(max(96.0, safeEm * 7.0) + hPad).rounded()
         }
     }
 
@@ -256,25 +272,31 @@ struct ProseTableView: View {
         let colCount = max(columns.count, rows.map(\.count).max() ?? 0)
         if !rows.isEmpty, colCount > 0 {
             let specs = effectiveColumns(count: colCount)
-            let widths = Self.columnWidths(for: specs, rows: rows, emSize: ctx.bodyFontSize)
+            let cellFontSize = max(11, ctx.bodyFontSize - 1)
+            let widths = Self.columnWidths(for: specs, rows: rows, emSize: cellFontSize)
             let pixelHairline = 1 / max(1, displayScale)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
                         let isHeader = rowIndex == 0
-                        HStack(alignment: .top, spacing: ProseSpacing.md) {
+                        HStack(alignment: .top, spacing: 0) {
                             ForEach(0..<colCount, id: \.self) { colIndex in
                                 let spec = specs[colIndex]
                                 let cell = colIndex < row.count ? row[colIndex] : ProseTableCell(isShort: true, runs: [])
+                                let leadingPad: CGFloat = colIndex == 0 ? 0 : ProseSpacing.sm
+                                let trailingPad: CGFloat = colIndex + 1 == colCount ? 0 : ProseSpacing.sm
                                 ProseInlineRunsView(
                                     runs: cell.runs,
-                                    baseFont: ProseTypography.subheadline(ctx.bodyFontSize, weight: isHeader ? .medium : .regular),
-                                    inkRole: isHeader ? \.fg : \.fg2,
+                                    baseFont: ProseTypography.subheadline(ctx.bodyFontSize, weight: isHeader ? .medium : .regular).monospacedDigit(),
+                                    inkRole: isHeader ? \.fg2 : \.fg,
                                     ctx: ctx
                                 )
                                 .multilineTextAlignment(textAlignment(spec.align))
                                 .lineLimit(cell.isShort && spec.isShort ? 1 : nil)
+                                .frame(maxWidth: .infinity, alignment: swiftUIAlignment(spec.align))
+                                .padding(.leading, leadingPad)
+                                .padding(.trailing, trailingPad)
                                 .frame(width: widths[colIndex], alignment: swiftUIAlignment(spec.align))
                             }
                         }
@@ -575,7 +597,7 @@ struct ProseCodeDiffView: View {
     }
 
     private func markerSymbol(for kind: ProseDiffLineKind) -> String {
-        switch kind { case .add: "+"; case .delete: "-"; case .hunk: "@@"; case .context, .meta: " " }
+        switch kind { case .add: "+"; case .delete: "−"; case .hunk: "@@"; case .context, .meta: " " }
     }
 
     private func markerColor(for kind: ProseDiffLineKind) -> Color {
@@ -610,7 +632,7 @@ struct ProseCodeDiffView: View {
                         Text(verbatim: "+\(added)").font(ProseTypography.caption(bodyFontSize).monospacedDigit()).foregroundStyle(palette.success)
                     }
                     if removed > 0 {
-                        Text(verbatim: "-\(removed)").font(ProseTypography.caption(bodyFontSize).monospacedDigit()).foregroundStyle(palette.danger)
+                        Text(verbatim: "−\(removed)").font(ProseTypography.caption(bodyFontSize).monospacedDigit()).foregroundStyle(palette.danger)
                     }
                 }
                 .padding(.vertical, ProseSpacing.xs)
@@ -708,7 +730,12 @@ struct ProseLeafBlockView: View {
         let size = ctx.bodyFontSize
         switch block.payload {
         case let .prose(runs):
-            ProseInlineRunsView(runs: runs, baseFont: ProseTypography.body(size), ctx: ctx)
+            ProseInlineRunsView(
+                runs: runs,
+                baseFont: ProseTypography.body(size),
+                inkRole: block.quoteDepth > 0 ? \.fg2 : \.fg,
+                ctx: ctx
+            )
         case let .heading(level, _, _, runs):
             ProseInlineRunsView(runs: runs, baseFont: ProseTypography.heading(level: level, bodySize: size), ctx: ctx)
         case let .code(lang, _, code, citePath, citeStart, citeEnd, _, highlightLines):

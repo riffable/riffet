@@ -1157,18 +1157,14 @@ html:root {
   box-shadow: inset -1px 0 0 var(--line-soft);
 }
 
-/* Assistant reading surface. */
-.md {
-  color: var(--fg);
-  font-size: var(--text-md);
-  line-height: var(--leading-md);
-  overflow-wrap: anywhere;
-}
-.md > :first-child {
-  margin-top: 0;
-}
-.md > :last-child {
-  margin-bottom: 0;
+/* Assistant reading surface. Layered in `components` so utility classes on `<Markdown className="...">` win cleanly. */
+@layer components {
+  .md {
+    color: var(--fg);
+    font-size: var(--text-md);
+    line-height: var(--leading-md);
+    overflow-wrap: anywhere;
+  }
 }
 .md p {
   margin: 0 0 calc(14px * var(--text-scale));
@@ -1180,10 +1176,19 @@ html:root {
 .md h4,
 .md h5,
 .md h6 {
-  margin: 22px 0 8px;
   color: var(--fg);
   font-weight: 500;
   letter-spacing: -0.005em;
+}
+.md h1,
+.md h2 {
+  margin: calc(22px * var(--text-scale)) 0 calc(8px * var(--text-scale));
+}
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: calc(16px * var(--text-scale)) 0 calc(6px * var(--text-scale));
 }
 .md h1 {
   font-size: var(--text-h1);
@@ -1202,6 +1207,10 @@ html:root {
 .md h6 {
   font-size: var(--text-md);
   line-height: var(--leading-h4);
+}
+.md h5,
+.md h6 {
+  color: var(--fg-2);
 }
 .md strong {
   font-weight: 500;
@@ -1261,7 +1270,7 @@ html:root {
 .md blockquote[data-alert="caution"] { border-left-color: var(--danger); }
 .md blockquote[data-alert="caution"] > strong { color: var(--danger); }
 .md hr {
-  margin: 20px 0;
+  margin: calc(20px * var(--text-scale)) 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
@@ -1269,7 +1278,7 @@ html:root {
 .md :not(pre) > code {
   color: var(--fg-2);
   font-family: var(--font-mono);
-  font-size: var(--text-code);
+  font-size: 0.9em;
 }
 /*
  * Inline code that names a real file is a button, not a span: the dashed underline is the only
@@ -1299,7 +1308,7 @@ html:root {
 .md .md-table {
   display: block;
   max-width: 100%;
-  margin: 0 0 14px;
+  margin: 0 0 calc(14px * var(--text-scale));
   overflow-x: auto;
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
@@ -1448,6 +1457,9 @@ html:root {
   max-width: 100%;
   border-radius: var(--corner-container);
 }
+.md .md-image {
+  margin: 0 0 calc(14px * var(--text-scale));
+}
 /*
  * KaTeX (math). The stylesheet itself comes with the library; these three rules are the app's own
  * fit — a long display formula scrolls sideways in the column instead of widening it, and the type
@@ -1458,11 +1470,17 @@ html:root {
   font-size: 1.05em;
 }
 .md .katex-display {
-  margin: 12px 0;
+  margin: calc(12px * var(--text-scale)) 0;
   padding: 2px 0;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+}
+.md .md-math-katex {
+  margin: calc(12px * var(--text-scale)) 0;
+}
+.md .md-math-katex > .katex-display {
+  margin: 0;
 }
 .md .katex-display > .katex {
   font-size: 1.15em;
@@ -2215,6 +2233,7 @@ html:root {
   }
   html:root {
     --text-md: calc(15px * var(--text-scale));
+    --text-h3: calc(16px * var(--text-scale));
   }
 }
 
@@ -2651,12 +2670,16 @@ html:root {
   color: var(--code-comment);
   font-style: var(--code-comment-style, italic);
 }
-.token.punctuation,
 .token.operator,
 .token.entity,
-.token.url,
 .token.variable {
   color: var(--code-fg);
+}
+.token.punctuation {
+  color: var(--code-punctuation, var(--code-fg));
+}
+.token.url {
+  color: var(--code-link, var(--accent));
 }
 .token.namespace {
   color: var(--code-namespace);
@@ -2702,9 +2725,11 @@ html:root {
 .token.deleted {
   color: var(--danger);
 }
-.token.function,
-.token.title {
+.token.function {
   color: var(--code-declaration);
+}
+.token.title {
+  color: var(--code-heading);
 }
 .token.class-name,
 .token.symbol {
@@ -3123,8 +3148,6 @@ html[data-corner-style='soft'] {
 .md.share-md h1 { margin: 1.4em 0 0.6em; font-size: 22px; }
 .md.share-md h2 { margin: 1.5em 0 0.55em; font-size: 19px; }
 .md.share-md :is(h3, h4, h5, h6) { margin: 1.4em 0 0.45em; font-size: 16.5px; }
-.md.share-md > :first-child { margin-top: 0; }
-.md.share-md > :last-child { margin-bottom: 0; }
 .md.share-md em { color: var(--fg-2); font-style: normal; text-emphasis: filled dot; text-emphasis-position: under right; }
 .md.share-md a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .md.share-md :is(ul, ol) { margin: 0 0 0.95em; padding-left: 1.35em; }
@@ -3149,11 +3172,14 @@ html[data-corner-style='soft'] {
 .md.share-md blockquote { margin: 0 0 1em; padding-left: 16px; border-left: 2px solid var(--line-strong); color: var(--fg-3); }
 .md.share-md hr { height: auto; margin: 1.7em 0; border: 0; text-align: center; }
 .md.share-md hr::before { content: "·  ·  ·"; color: var(--fg-4); font-size: 14px; letter-spacing: 0.3em; white-space: pre; }
+.md.share-md .md-diff-scroll { max-height: none; overflow: visible; }
+.md.share-md .md-diff-scroll > div { width: 100%; }
+.md.share-md .md-diff-scroll .whitespace-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .share-card:is(.share-paper, .share-ink) :is(.token.keyword, .token.atrule, .token.title) { color: var(--share-k); }
-.share-card:is(.share-paper, .share-ink) :is(.token.string, .token.char, .token.attr-value, .token.inserted) { color: var(--share-s); }
+.share-card:is(.share-paper, .share-ink) :is(.token.string, .token.char, .token.attr-value, .token.inserted, .token.escape) { color: var(--share-s); }
 .share-card:is(.share-paper, .share-ink) :is(.token.boolean, .token.number, .token.constant, .token.important, .token.regex, .token.property, .token.tag, .token.selector, .token.attr-name, .token.builtin, .token.symbol, .token.deleted) { color: var(--share-n); }
-.share-card:is(.share-paper, .share-ink) :is(.token.function, .token.class-name) { color: var(--share-f); }
-.share-card:is(.share-paper, .share-ink) :is(.token.comment, .token.prolog, .token.doctype, .token.cdata) { color: var(--fg-4); }
+.share-card:is(.share-paper, .share-ink) :is(.token.function, .token.class-name, .token.namespace, .token.url) { color: var(--share-f); }
+.share-card:is(.share-paper, .share-ink) :is(.token.comment, .token.prolog, .token.doctype, .token.cdata, .token.annotation) { color: var(--fg-4); }
 .share-card:is(.share-paper, .share-ink) .token.punctuation { color: var(--fg-3); }
 /*
  * View Transitions for navigation inside the settings dialog (docs/WEB.md §3.3). The rules are inert
@@ -3339,49 +3365,67 @@ html[data-corner-style='square'] .tab-dash::after {
   display: none;
 }
 
-/* riffet-prose rich blocks and reading measure. */
-.md .md-prose-measure {
-  max-width: var(--prose-measure, 68ch);
-}
-.md.share-md .md-prose-measure {
-  max-width: none;
-}
-.md > .md-prose-measure:first-child > :first-child,
-.md > .md-quote-block:first-child > :first-child {
-  margin-top: 0;
-}
-.md > .md-prose-measure:last-child > :last-child,
-.md > .md-quote-block:last-child > :last-child {
-  margin-bottom: 0;
-}
+/* riffet-prose rich blocks. */
 .md .md-tight {
   margin-bottom: calc(6px * var(--text-scale));
 }
 .md .md-quote-block {
+  display: flow-root;
   margin: 0 0 calc(14px * var(--text-scale));
   padding: 0 0 0 14px;
   border-left: 2px solid var(--line-strong);
   color: var(--fg-2);
 }
-.md .md-quote-block:has(+ .md-quote-block) {
+.md .md-quote-block:has(+ .md-quote-block:not([data-quote-start])) {
   margin-bottom: 0;
   padding-bottom: calc(10px * var(--text-scale));
 }
-.md .md-quote-block > :last-child,
-.md .md-quote-block > .md-prose-measure:last-child > :last-child {
-  margin-bottom: 0;
+.md .md-quote-block:has(> .md-quote-block):has(+ .md-quote-block:not([data-quote-start]) > .md-quote-block) {
+  padding-bottom: 0;
+}
+.md .md-quote-block:has(+ .md-quote-block:not([data-quote-start]) > .md-quote-block) > .md-quote-block {
+  padding-bottom: calc(10px * var(--text-scale));
+}
+.md .md-quote-block:has(> .md-quote-block > .md-quote-block):has(+ .md-quote-block:not([data-quote-start]) > .md-quote-block > .md-quote-block) > .md-quote-block {
+  padding-bottom: 0;
+}
+.md .md-quote-block:has(+ .md-quote-block:not([data-quote-start]) > .md-quote-block > .md-quote-block) > .md-quote-block > .md-quote-block {
+  padding-bottom: calc(10px * var(--text-scale));
+}
+.md .md-quote-block:has(> .md-list-row):has(+ .md-quote-block:not([data-quote-start]) > .md-list-row:not([data-list-start])) {
+  padding-bottom: 3px;
+}
+.md .md-quote-block:has(> .md-list-row):has(+ .md-quote-block:not([data-quote-start]) > .md-list-row[data-continuation]) {
+  padding-bottom: 8px;
 }
 .md .md-list-row {
   display: grid;
-  grid-template-columns: minmax(22px, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(1.55em, auto) minmax(0, 1fr);
   align-items: baseline;
   margin: 3px 0;
 }
-.md .md-list-row:not(:has(+ .md-list-row)) {
+.md .md-list-row[data-marker-kind='ordered'],
+.md .md-list-row[data-ordered] {
+  grid-template-columns: minmax(1.85em, auto) minmax(0, 1fr);
+}
+.md .md-list-row:where(:not(:has(+ .md-list-row))) {
   margin-bottom: calc(14px * var(--text-scale));
+}
+.md .md-list-row + .md-list-row[data-list-start] {
+  margin-top: calc(12px * var(--text-scale));
 }
 .md .md-list-row[data-continuation] {
   margin-top: 8px;
+}
+.md .md-list-row:has(> .md-list-body > .md-quote-block):has(+ .md-list-row[data-continuation] > .md-list-body > .md-quote-block:not([data-quote-start])) {
+  margin-bottom: 0;
+}
+.md .md-list-row:has(> .md-list-body > .md-quote-block):has(+ .md-list-row[data-continuation] > .md-list-body > .md-quote-block:not([data-quote-start])) > .md-list-body > .md-quote-block {
+  margin-bottom: 0;
+  padding-bottom: calc(10px * var(--text-scale));
+}
+.md .md-list-row:has(> .md-list-body > .md-quote-block) + .md-list-row[data-continuation]:has(> .md-list-body > .md-quote-block:not([data-quote-start])) {
+  margin-top: 0;
 }
 .md .md-list-row > .md-list-body > p {
   margin: 0;
@@ -3390,19 +3434,25 @@ html[data-corner-style='square'] .tab-dash::after {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  min-width: 22px;
-  padding-right: 4px;
+  padding-right: 0.35em;
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+.md .md-list-row[data-marker-kind='ordered'] > .md-list-marker {
+  justify-content: flex-end;
+  padding-right: 0.45em;
+}
+.md .md-list-marker > input[type="checkbox"] {
+  margin-right: 0;
+}
 .md .md-list-bullet {
   display: inline-block;
-  width: 5px;
-  height: 5px;
+  width: 0.34em;
+  height: 0.34em;
   border-radius: 9999px;
   background: var(--fg-3);
-  transform: translateY(-2px);
+  transform: translateY(-0.1em);
 }
 .md .md-list-bullet[data-depth='2'] {
   background: transparent;
@@ -3429,6 +3479,18 @@ html[data-corner-style='square'] .tab-dash::after {
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
+.md .md-callout[data-tone='tip'] {
+  border-left-color: var(--success);
+}
+.md .md-callout[data-tone='tip'] > .md-callout-title {
+  color: var(--success);
+}
+.md .md-callout[data-tone='important'] {
+  border-left-color: var(--accent);
+}
+.md .md-callout[data-tone='important'] > .md-callout-title {
+  color: var(--accent);
+}
 .md .md-callout[data-tone='warning'] {
   border-left-color: var(--warning);
 }
@@ -3440,19 +3502,6 @@ html[data-corner-style='square'] .tab-dash::after {
 }
 .md .md-callout[data-tone='caution'] > .md-callout-title {
   color: var(--danger);
-}
-.md .md-callout-body > :first-child > :first-child,
-.md .md-details-body > :first-child > :first-child,
-.md .md-tabs-panel > :first-child > :first-child {
-  margin-top: 0;
-}
-.md .md-callout-body > :last-child,
-.md .md-callout-body > :last-child > :last-child,
-.md .md-details-body > :last-child,
-.md .md-details-body > :last-child > :last-child,
-.md .md-tabs-panel > :last-child,
-.md .md-tabs-panel > :last-child > :last-child {
-  margin-bottom: 0;
 }
 .md .md-details {
   margin: 0 0 calc(14px * var(--text-scale));
@@ -3498,7 +3547,8 @@ html[data-corner-style='square'] .tab-dash::after {
   margin: 0 0 calc(14px * var(--text-scale));
 }
 .md .md-tabs-bar {
-  height: 34px;
+  min-height: calc(34px * var(--text-scale));
+  height: auto;
   margin-bottom: 10px;
   box-shadow: inset 0 -1px 0 var(--line-soft);
 }
@@ -3652,8 +3702,8 @@ html[data-corner-style='square'] .tab-dash::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 1.45em;
+  height: 1.45em;
   margin-left: 2px;
   padding: 0 4px;
   border: 0;
@@ -3728,7 +3778,7 @@ html[data-corner-style='square'] .tab-dash::after {
   box-shadow: inset 0 -1px 0 var(--line-strong);
 }
 .md .md-math-block {
-  margin: 12px 0;
+  margin: calc(12px * var(--text-scale)) 0;
   padding: 2px 0;
   max-width: 100%;
   overflow-x: auto;
@@ -3742,19 +3792,31 @@ html[data-corner-style='square'] .tab-dash::after {
 }
 .md .md-table-wrap {
   position: relative;
-  margin: 0 0 14px;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 calc(14px * var(--text-scale));
 }
 .md .md-table-wrap > .md-table {
   margin-bottom: 0;
 }
 .md .md-table-bar {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  z-index: 2;
   display: flex;
   justify-content: flex-end;
   margin-bottom: 2px;
+  pointer-events: none;
 }
 .md .md-table-copy {
+  pointer-events: auto;
   opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--bg-elevated) 88%, transparent);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 0 0 1px var(--line-soft);
+  transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 .md .md-table-wrap:hover .md-table-copy,
 .md .md-table-wrap:focus-within .md-table-copy,
@@ -3770,6 +3832,7 @@ html[data-corner-style='square'] .tab-dash::after {
     min-height: 44px;
   }
   .md .md-table-bar {
+    position: static;
     margin-bottom: 4px;
   }
   .md .md-table-copy {
@@ -3783,4 +3846,97 @@ html[data-corner-style='square'] .tab-dash::after {
 .md .md-mention {
   color: var(--accent);
   font-weight: 500;
+}
+
+/* Variant rhythm & tone alignment for flattened prose blocks. */
+.md.md-thought .md-quote-block,
+.md.md-thought .md-table-wrap,
+.md.md-thought .md-list-row:where(:not(:has(+ .md-list-row))) {
+  margin-bottom: 8px;
+}
+.md.md-thought .md-quote-block {
+  color: var(--fg-3);
+}
+.md.md-thought .md-quote-block:has(+ .md-quote-block:not([data-quote-start])) {
+  margin-bottom: 0;
+  padding-bottom: 6px;
+}
+.md.md-thought .md-list-marker {
+  color: var(--fg-4);
+}
+.md.md-compact .md-list-row:not([data-continuation]) {
+  margin: 2px 0;
+}
+.md.md-compact .md-quote-block,
+.md.md-compact .md-table-wrap,
+.md.md-compact .md-list-row:where(:not(:has(+ .md-list-row))) {
+  margin-bottom: 6px;
+}
+.md.md-compact .md-quote-block:has(+ .md-quote-block:not([data-quote-start])) {
+  margin-bottom: 0;
+  padding-bottom: 5px;
+}
+.md.md-compact .md-list-marker {
+  color: var(--fg-3);
+}
+.md.share-md .md-list-row:not([data-continuation]) {
+  margin: 0.28em 0;
+}
+.md.share-md .md-list-row:where(:not(:has(+ .md-list-row))) {
+  margin-bottom: 0.95em;
+}
+.md.share-md .md-list-marker {
+  color: var(--fg-4);
+}
+.md.share-md .md-list-row[data-marker-kind='ordered'] > .md-list-marker {
+  font-family: var(--share-sans);
+  font-size: 0.92em;
+}
+.md.share-md .md-list-bullet {
+  background: var(--fg-4);
+}
+.md.share-md .md-list-bullet[data-depth='2'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.25px var(--fg-4);
+}
+.md.share-md .md-quote-block {
+  margin: 0 0 1em;
+  padding-left: 16px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--fg-3);
+}
+.md.share-md .md-quote-block:has(+ .md-quote-block:not([data-quote-start])) {
+  margin-bottom: 0;
+  padding-bottom: 0.7em;
+}
+.md.share-md .md-table-wrap {
+  width: 100%;
+  margin: 0 0 1.1em;
+}
+.md.share-md .md-table-wrap > .md-table {
+  margin-bottom: 0;
+}
+
+/* Consolidated edge margin resets: placed after all `.md-*` block & variant declarations so no block leaks leading/trailing margin. */
+.md > :first-child,
+.md.md-thought > :first-child,
+.md.md-compact > :first-child,
+.md.share-md > :first-child,
+.md .md-quote-block > :first-child,
+.md .md-callout-body > :first-child,
+.md .md-details-body > :first-child,
+.md .md-tabs-panel > :first-child,
+.md .md-list-row > .md-list-body > :first-child {
+  margin-top: 0;
+}
+.md > :last-child,
+.md.md-thought > :last-child,
+.md.md-compact > :last-child,
+.md.share-md > :last-child,
+.md .md-quote-block > :last-child,
+.md .md-callout-body > :last-child,
+.md .md-details-body > :last-child,
+.md .md-tabs-panel > :last-child,
+.md .md-list-row > .md-list-body > :last-child {
+  margin-bottom: 0;
 }

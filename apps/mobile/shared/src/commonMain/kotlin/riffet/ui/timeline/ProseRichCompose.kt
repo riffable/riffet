@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -60,9 +61,8 @@ import kotlin.math.min
 /** Lines per separately laid-out code piece, synced with `packages/contracts/src/budgets.ts`. */
 internal const val PROSE_CODE_PIECE_LINES: Int = PROSE_BUDGET_CODE_SLICE_LINES
 
-/** Max comfortable reading measure for `WidthClass.Prose` on wide tablets/foldables. */
-private val PROSE_MEASURE_MAX = 640.dp
-private const val INLINE_CODE_CHIP_ALPHA = 0.55f
+/** Approximate comfortable reading measure multiplier (`~40em`) when `constrainProseMeasure` is opted into. */
+private const val PROSE_MEASURE_EM = 40f
 private val PROSE_BULLETS = listOf("•", "◦", "▪")
 
 /**
@@ -259,7 +259,7 @@ internal fun ProseRichDocument(
     codeStyle: TextStyle,
     modifier: Modifier = Modifier,
     markHighlights: List<ProseMarkSpan> = emptyList(),
-    constrainProseMeasure: Boolean = true,
+    constrainProseMeasure: Boolean = false,
     onOpenFile: ((String, Int?) -> Unit)? = null,
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
@@ -335,63 +335,100 @@ internal fun ProseBlockList(blocks: List<DisplayBlock>, env: ProseRenderEnv, mod
     val prose = TimelineTheme.prose
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
-            if (index > 0) Spacer(Modifier.height(proseGapBetween(blocks[index - 1], block, prose)))
-            ProseNestedBlock(block = block, env = env)
+            val prev = if (index > 0) blocks[index - 1] else null
+            val gap = if (prev != null) proseGapBetween(prev, block, prose) else 0.dp
+            val continuedQuoteDepth = if (prev != null) proseContinuedQuoteDepth(prev, block) else 0
+            if (index > 0 && continuedQuoteDepth == 0) Spacer(Modifier.height(gap))
+            ProseNestedBlock(
+                block = block,
+                env = env,
+                topGapInsideQuote = if (continuedQuoteDepth > 0) gap else 0.dp,
+                continuedQuoteDepth = continuedQuoteDepth,
+            )
         }
     }
 }
 
-private fun proseGapBetween(prev: DisplayBlock, cur: DisplayBlock, prose: ProseScale): Dp = when {
+internal fun proseGapBetween(prev: DisplayBlock, cur: DisplayBlock, prose: ProseScale): Dp = when {
     cur is DisplayBlock.Heading -> prose.headingTop
+    prev.quoteDepth > 0 && cur.quoteDepth > 0 && (cur.flags and BlockFlags.QUOTE_GROUP_START) != 0 -> prose.paragraph
     prev is DisplayBlock.Heading -> prose.headingBottom
     cur is DisplayBlock.Rule || prev is DisplayBlock.Rule -> prose.rule
     prev is DisplayBlock.Table -> prose.tableGap
-    prev.listDepth > 0 && cur.listDepth > 0 -> {
-        val tight = (cur.flags and BlockFlags.TIGHT_SPACING) != 0 || (prev.flags and BlockFlags.TIGHT_SPACING) != 0
-        when {
-            cur.listMarkerKind == ListMarkerKind.None && cur.listDepth == prev.listDepth -> prose.itemBlock
-            cur.listDepth > prev.listDepth -> prose.nestedList
-            tight -> prose.item * 2
-            else -> prose.paragraph
-        }
+    prev.listDepth == 0 && cur.listDepth > 0 && (prev.flags and BlockFlags.TIGHT_SPACING) != 0 -> prose.item * 2
+    prev.listDepth > 0 && cur.listDepth > 0 -> when {
+        (cur.flags and BlockFlags.LIST_GROUP_START) != 0 -> prose.paragraph
+        cur.listMarkerKind == ListMarkerKind.None && cur.listDepth == prev.listDepth -> prose.itemBlock
+        cur.listDepth > prev.listDepth -> prose.nestedList
+        (cur.flags and BlockFlags.TIGHT_LIST_ITEM) != 0 ||
+            (prev.listDepth == cur.listDepth && (prev.flags and BlockFlags.TIGHT_LIST_ITEM) != 0) -> prose.item * 2
+        else -> prose.paragraph
     }
     else -> prose.paragraph
 }
 
+internal fun proseContinuedQuoteDepth(prev: DisplayBlock, cur: DisplayBlock): Int {
+    if (prev.quoteDepth <= 0 || cur.quoteDepth <= 0 || (cur.flags and BlockFlags.QUOTE_GROUP_START) != 0) return 0
+    val prevInside = (prev.flags and BlockFlags.QUOTE_INSIDE_LIST) != 0 && prev.listDepth > 0
+    val curInside = (cur.flags and BlockFlags.QUOTE_INSIDE_LIST) != 0 && cur.listDepth > 0
+    if (prevInside || curInside) {
+        if (!prevInside || !curInside || prev.listDepth != cur.listDepth || cur.listMarkerKind != ListMarkerKind.None) return 0
+    }
+    return min(prev.quoteDepth, cur.quoteDepth)
+}
+
 /** Applies reading-measure separation (`WidthClass`), quote bars (`quoteDepth`), and hanging list markers (`listDepth`). */
 @Composable
-private fun ProseNestedBlock(block: DisplayBlock, env: ProseRenderEnv) {
+private fun ProseNestedBlock(
+    block: DisplayBlock,
+    env: ProseRenderEnv,
+    topGapInsideQuote: Dp = 0.dp,
+    continuedQuoteDepth: Int = 0,
+) {
     val colors = TimelineTheme.colors
     val prose = TimelineTheme.prose
+    val density = LocalDensity.current
     val widthMod = if (env.constrainProseMeasure && block.widthClass == WidthClass.Prose) {
-        Modifier.widthIn(max = PROSE_MEASURE_MAX).fillMaxWidth()
+        val bodyFont = if (env.style.fontSize.isSpecified) env.style.fontSize else 16.sp
+        val maxMeasure = with(density) { bodyFont.toDp() * PROSE_MEASURE_EM }
+        Modifier.widthIn(max = maxMeasure).fillMaxWidth()
     } else {
         Modifier.fillMaxWidth()
     }
     val effectiveEnv = if (block.quoteDepth > 0 && block !is DisplayBlock.Heading) env.copy(color = colors.fg2) else env
+    val quoteInsideList = (block.flags and BlockFlags.QUOTE_INSIDE_LIST) != 0 && block.listDepth > 0 && block.quoteDepth > 0
     val quoteMod = if (block.quoteDepth > 0) {
         val barColor = colors.lineStrong
         val step = prose.quoteInset
         Modifier.drawBehind {
             val stroke = 2.dp.toPx()
             val stepPx = step.toPx()
+            val topGapPx = topGapInsideQuote.toPx()
             for (q in 0 until block.quoteDepth) {
                 val x = q * stepPx + stroke / 2f
-                drawLine(barColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                val startY = if (q < continuedQuoteDepth) 0f else topGapPx
+                drawLine(barColor, Offset(x, startY), Offset(x, size.height), stroke)
             }
-        }.padding(start = step * block.quoteDepth)
+        }.padding(start = step * block.quoteDepth, top = topGapInsideQuote)
     } else Modifier
 
-    Box(widthMod.then(quoteMod)) {
+    val outerMod = if (quoteInsideList) widthMod else widthMod.then(quoteMod)
+    Box(outerMod) {
         if (block.listDepth > 0) {
             val baseIndent = prose.listIndent * (block.listDepth - 1)
+            val bodyQuoteMod = if (quoteInsideList) quoteMod else Modifier
             if (block.listMarkerKind != ListMarkerKind.None) {
                 Row(Modifier.fillMaxWidth().padding(start = baseIndent)) {
-                    Box(Modifier.width(prose.listIndent)) { ProseListMarker(block, effectiveEnv.style) }
-                    Box(Modifier.weight(1f)) { ProseBlockBody(block, effectiveEnv) }
+                    Box(
+                        modifier = Modifier.widthIn(min = prose.listIndent).padding(end = prose.markerGap),
+                        contentAlignment = Alignment.TopEnd,
+                    ) {
+                        ProseListMarker(block, effectiveEnv.style)
+                    }
+                    Box(Modifier.weight(1f).then(bodyQuoteMod)) { ProseBlockBody(block, effectiveEnv) }
                 }
             } else {
-                Box(Modifier.fillMaxWidth().padding(start = prose.listIndent * block.listDepth)) {
+                Box(Modifier.fillMaxWidth().padding(start = prose.listIndent * block.listDepth).then(bodyQuoteMod)) {
                     ProseBlockBody(block, effectiveEnv)
                 }
             }
@@ -406,19 +443,19 @@ private fun ProseListMarker(block: DisplayBlock, baseStyle: TextStyle) {
     val colors = TimelineTheme.colors
     val prose = TimelineTheme.prose
     val markerStyle = baseStyle.copy(color = colors.fg3, fontFeatureSettings = "tnum")
-    val markerWidth = (prose.listIndent - prose.markerGap).coerceAtLeast(12.dp)
+    val minGlyphWidth = (prose.listIndent - prose.markerGap).coerceAtLeast(12.dp)
     when (block.listMarkerKind) {
         ListMarkerKind.Bullet -> {
             val glyph = PROSE_BULLETS[(block.listDepth - 1).coerceIn(0, PROSE_BULLETS.lastIndex)]
-            Text(glyph, style = markerStyle, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.width(markerWidth))
+            Text(glyph, style = markerStyle, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.widthIn(min = minGlyphWidth))
         }
         ListMarkerKind.Ordered -> Text(
             "${block.listOrder}.", style = markerStyle, textAlign = TextAlign.End,
-            maxLines = 1, softWrap = false, modifier = Modifier.width(markerWidth),
+            maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = minGlyphWidth),
         )
         ListMarkerKind.TaskChecked, ListMarkerKind.TaskUnchecked -> {
             val checked = block.listMarkerKind == ListMarkerKind.TaskChecked
-            Box(Modifier.width(markerWidth).padding(top = 4.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.widthIn(min = minGlyphWidth).padding(top = 4.dp), contentAlignment = Alignment.Center) {
                 Icon(
                     if (checked) RiffetIcons.CircleCheck else RiffetIcons.Circle,
                     contentDescription = null,
@@ -473,7 +510,6 @@ private class BuiltInlineText(
     val inlineContent: Map<String, InlineTextContent>,
     val solidUnderlines: List<LocalDecorRange>,
     val dashedUnderlines: List<LocalDecorRange>,
-    val codeChips: List<LocalDecorRange>,
     val kbdSpans: List<LocalDecorRange>,
     val mentionSpans: List<LocalDecorRange>,
     val overlayHighlights: List<LocalMarkRange>,
@@ -505,15 +541,13 @@ internal fun ProseInlineText(
     val hasFind = built.findLocalOffset >= 0
     val findSpan: () -> Pair<Float, Float>? = remember(built.findLocalOffset) { { findLineSpan(layoutResult, built.findLocalOffset) } }
 
-    val codeChipColor = surfaces.press.copy(alpha = surfaces.press.alpha * INLINE_CODE_CHIP_ALPHA)
     val kbdFill = surfaces.card
     val kbdBorder = colors.lineStrong
     val underlineColor = colors.lineStrong
     val mentionFill = colors.accentSoft
 
     val hasDecorations = built.solidUnderlines.isNotEmpty() || built.dashedUnderlines.isNotEmpty() ||
-        built.codeChips.isNotEmpty() || built.kbdSpans.isNotEmpty() ||
-        built.mentionSpans.isNotEmpty() || built.overlayHighlights.isNotEmpty()
+        built.kbdSpans.isNotEmpty() || built.mentionSpans.isNotEmpty() || built.overlayHighlights.isNotEmpty()
 
     val decorMod = if (hasDecorations) {
         Modifier.drawBehind {
@@ -531,21 +565,18 @@ internal fun ProseInlineText(
             for (mark in built.overlayHighlights) {
                 drawSpanPills(layout, mark.start, mark.end, textLen, mark.color, 1.dp.toPx(), 1.dp.toPx(), 2f, markRadius)
             }
-            for (chip in built.codeChips) {
-                drawSpanPills(layout, chip.start, chip.end, textLen, codeChipColor, 2.dp.toPx(), codeInset, 4f, chipRadius)
-            }
             for (mention in built.mentionSpans) {
                 drawSpanPills(layout, mention.start, mention.end, textLen, mentionFill, 2.dp.toPx(), codeInset, 4f, chipRadius)
             }
 
-            val kbdPadX = 3.dp.toPx()
+            val kbdPadX = 2.dp.toPx()
             val kbdPadY = 2.dp.toPx()
-            val bevelPx = 1.5.dp.toPx()
+            val bevelPx = 1.dp.toPx()
             for (kbd in built.kbdSpans) {
                 forEachLineSegment(layout, kbd.start, kbd.end, textLen) { l, r, top, bottom, _ ->
                     val rectTop = top + kbdPadY
                     val rectLeft = l - kbdPadX
-                    val sz = Size((r - l) + kbdPadX * 2f, (bottom - top - kbdPadY * 2f).coerceAtLeast(6f))
+                    val sz = Size((r - l) + kbdPadX * 2f, (bottom - top - kbdPadY * 2f - bevelPx).coerceAtLeast(6f))
                     drawRoundRect(kbdBorder, Offset(rectLeft, rectTop + bevelPx), sz, chipRadius)
                     drawRoundRect(kbdFill, Offset(rectLeft, rectTop), sz, chipRadius)
                     drawRoundRect(kbdBorder, Offset(rectLeft, rectTop), sz, chipRadius, style = Stroke(width = strokePx))
@@ -641,7 +672,6 @@ private fun buildInlineText(
     val inlineContent = LinkedHashMap<String, InlineTextContent>()
     val solidUnderlines = ArrayList<LocalDecorRange>()
     val dashedUnderlines = ArrayList<LocalDecorRange>()
-    val codeChips = ArrayList<LocalDecorRange>()
     val kbdSpans = ArrayList<LocalDecorRange>()
     val mentionSpans = ArrayList<LocalDecorRange>()
     val overlayHighlights = ArrayList<LocalMarkRange>()
@@ -710,7 +740,6 @@ private fun buildInlineText(
                         dashedUnderlines.add(LocalDecorRange(start, length))
                     } else {
                         withStyle(styleSpan.merge(codeSpanBase.copy(color = colors.fg2))) { append(run.text) }
-                        codeChips.add(LocalDecorRange(start, length))
                     }
                     recordOverlays(run, start, length)
                 }
@@ -777,7 +806,6 @@ private fun buildInlineText(
                     } else {
                         val start = length
                         withStyle(codeSpanBase.copy(color = colors.fg2)) { append(run.tex.ifEmpty { run.text }) }
-                        codeChips.add(LocalDecorRange(start, length))
                         recordOverlays(run, start, length)
                     }
                 }
@@ -787,14 +815,14 @@ private fun buildInlineText(
                     recordOverlays(run, start, length)
                 }
                 is InlineRun.Kbd -> {
-                    append(" ")
+                    append(" ")
                     val start = length
                     withStyle(styleSpan.merge(SpanStyle(fontFamily = prose.monoFamily, fontSize = kbdFontSize, fontWeight = FontWeight.Medium, color = colors.fg))) {
                         append(run.text)
                     }
                     kbdSpans.add(LocalDecorRange(start, length))
                     recordOverlays(run, start, length)
-                    append(" ")
+                    append(" ")
                 }
                 is InlineRun.Sup -> {
                     val start = length
@@ -806,7 +834,7 @@ private fun buildInlineText(
                     withStyle(styleSpan.copy(baselineShift = BaselineShift.Subscript, fontSize = smallScriptSize)) { append(run.text) }
                     recordOverlays(run, start, length)
                 }
-                is InlineRun.Break -> append(if (run.hard) "\n" else run.text.ifEmpty { "\n" })
+                is InlineRun.Break -> append(if (run.hard) "\n" else " ")
                 is InlineRun.FootnoteRef -> {
                     val start = length
                     withStyle(SpanStyle(color = colors.accent, baselineShift = BaselineShift.Superscript, fontSize = smallScriptSize, fontWeight = FontWeight.Medium)) {
@@ -821,6 +849,7 @@ private fun buildInlineText(
                     inlineContent[id] = InlineTextContent(Placeholder(pillWidthSp.sp, (bodyFontSp * 0.95f).sp, PlaceholderVerticalAlign.TextTop)) {
                         DisableSelection { CitationPill(pillText) { env.onCitationClick(run) } }
                     }
+                    // Compose `appendInlineContent` asserts `alternateText.isNotEmpty()`; use U+200B as minimal non-visual placeholder.
                     appendInlineContent(id, alternateText = "​")
                 }
                 is InlineRun.Mention -> {
@@ -835,7 +864,7 @@ private fun buildInlineText(
 
     return BuiltInlineText(
         annotated, inlineContent, solidUnderlines, dashedUnderlines,
-        codeChips, kbdSpans, mentionSpans, overlayHighlights, findLocalOffset,
+        kbdSpans, mentionSpans, overlayHighlights, findLocalOffset,
     )
 }
 

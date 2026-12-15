@@ -92,7 +92,7 @@ pub fn parse_document(markdown: &str, flags: u32) -> ProseDocument {
         blocks.push(DisplayBlock {
             id: 0,
             hash: 0,
-            width_class: WidthClass::Prose,
+            width_class: WidthClass::Wide,
             nesting: NestingMeta::default(),
             flags: 0,
             src_utf16_start: 0,
@@ -281,10 +281,11 @@ pub fn parse_fragment(
                     (depth + 1).min(2),
                 );
                 let summary_runs = parse_inline_only(&summary, child_flags);
+                let width_class = container_width_class(&child_blocks);
                 out.push(DisplayBlock {
                     id: 0,
                     hash: 0,
-                    width_class: WidthClass::Prose,
+                    width_class,
                     nesting: NestingMeta::default(),
                     flags: 0,
                     src_utf16_start: body_u16_base + src_utf16_start,
@@ -358,10 +359,11 @@ pub fn parse_fragment(
                     footnotes,
                     (depth + 1).min(2),
                 );
+                let width_class = container_width_class(&child_blocks);
                 out.push(DisplayBlock {
                     id: 0,
                     hash: 0,
-                    width_class: WidthClass::Prose,
+                    width_class,
                     nesting: NestingMeta::default(),
                     flags: 0,
                     src_utf16_start: body_u16_base + src_utf16_start,
@@ -417,6 +419,18 @@ fn parse_inline_only(text: &str, flags: u32) -> Vec<InlineRun> {
     }
 }
 
+fn container_width_class(children: &[DisplayBlock]) -> WidthClass {
+    let mut cls = WidthClass::Prose;
+    for child in children {
+        match child.width_class {
+            WidthClass::Full => return WidthClass::Full,
+            WidthClass::Wide => cls = WidthClass::Wide,
+            WidthClass::Prose => {}
+        }
+    }
+    cls
+}
+
 #[derive(Clone)]
 struct ListFrame {
     ordered: bool,
@@ -425,17 +439,53 @@ struct ListFrame {
     pending_task: Option<bool>,
 }
 
+struct LinkSegment {
+    text: String,
+    style: u8,
+    src_start: u32,
+    src_end: u32,
+}
+
 struct ActiveLink {
     href: String,
     title: String,
     start_u16: u32,
-    text: String,
-    style: u8,
+    base_style: u8,
+    segments: Vec<LinkSegment>,
+}
+
+impl ActiveLink {
+    fn push_segment(&mut self, text: &str, style: u8, src_start: u32, src_end: u32) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(last) = self.segments.last_mut() {
+            if last.style == style {
+                last.text.push_str(text);
+                last.src_end = last.src_end.max(src_end);
+                return;
+            }
+        }
+        self.segments.push(LinkSegment {
+            text: text.to_string(),
+            style,
+            src_start,
+            src_end,
+        });
+    }
+
+    fn full_label(&self) -> String {
+        let mut s = String::new();
+        for seg in &self.segments {
+            s.push_str(&seg.text);
+        }
+        s
+    }
 }
 
 struct ActiveImage {
     src: String,
-    _title: String,
+    title: String,
     start_u16: u32,
     alt: String,
 }
@@ -445,6 +495,210 @@ struct ActiveCallout {
     title: String,
     start_u16: u32,
     blocks: Vec<DisplayBlock>,
+}
+
+struct BlockEmitter {
+    out: Vec<DisplayBlock>,
+    callout_stack: Vec<ActiveCallout>,
+    /// One entry per active `Tag::BlockQuote(None)`: `true` once any block has been emitted in it.
+    quote_stack: Vec<bool>,
+    list_stack: Vec<ListFrame>,
+    pending_quote_group_start: bool,
+    pending_list_group_start: bool,
+    quote_inside_list: bool,
+}
+
+impl BlockEmitter {
+    fn new() -> Self {
+        Self {
+            out: Vec::new(),
+            callout_stack: Vec::new(),
+            quote_stack: Vec::new(),
+            list_stack: Vec::new(),
+            pending_quote_group_start: false,
+            pending_list_group_start: false,
+            quote_inside_list: false,
+        }
+    }
+
+    fn emit(&mut self, block: DisplayBlock) {
+        if let Some(co) = self.callout_stack.last_mut() {
+            co.blocks.push(block);
+        } else {
+            self.out.push(block);
+        }
+    }
+
+    fn enter_blockquote(&mut self) {
+        if self.quote_stack.is_empty() {
+            self.pending_quote_group_start = true;
+            self.quote_inside_list = !self.list_stack.is_empty();
+        }
+        self.quote_stack.push(false);
+    }
+
+    fn leave_blockquote(&mut self) {
+        self.quote_stack.pop();
+        if self.quote_stack.is_empty() {
+            self.pending_quote_group_start = false;
+            self.quote_inside_list = false;
+        }
+    }
+
+    fn can_trigger_alert_fallback(&self) -> bool {
+        self.callout_stack.is_empty() && self.quote_stack.last() == Some(&false)
+    }
+
+    fn convert_blockquote_to_callout(
+        &mut self,
+        tone: CalloutTone,
+        start_u16: u32,
+        co_blocks: Vec<DisplayBlock>,
+    ) {
+        self.leave_blockquote();
+        self.callout_stack.push(ActiveCallout {
+            tone,
+            title: default_callout_title(tone).to_string(),
+            start_u16,
+            blocks: co_blocks,
+        });
+    }
+
+    fn take_nesting(&mut self) -> (NestingMeta, u8) {
+        let mut block_flags = 0u8;
+        let q_depth = self.quote_stack.len().min(MAX_QUOTE_DEPTH as usize) as u8;
+        if q_depth > 0 {
+            self.quote_stack.fill(true);
+            if self.pending_quote_group_start {
+                self.pending_quote_group_start = false;
+                block_flags |= BLOCK_FLAG_QUOTE_GROUP_START;
+            }
+        }
+        let depth = self.list_stack.len().min(MAX_LIST_DEPTH as usize) as u8;
+        let (list_depth, marker_kind, list_order) = if let Some(top) = self.list_stack.last_mut() {
+            if self.pending_list_group_start {
+                self.pending_list_group_start = false;
+                block_flags |= BLOCK_FLAG_LIST_GROUP_START;
+            }
+            if !top.first_block_emitted {
+                top.first_block_emitted = true;
+                block_flags |= BLOCK_FLAG_FIRST_IN_LIST_ITEM;
+                let mk = if let Some(checked) = top.pending_task.take() {
+                    if checked {
+                        ListMarkerKind::TaskChecked
+                    } else {
+                        ListMarkerKind::TaskUnchecked
+                    }
+                } else if top.ordered {
+                    ListMarkerKind::Ordered
+                } else {
+                    ListMarkerKind::Bullet
+                };
+                let ord = if top.ordered { top.next_order } else { 0 };
+                (depth, mk, ord)
+            } else {
+                (depth, ListMarkerKind::None, 0)
+            }
+        } else {
+            (0, ListMarkerKind::None, 0)
+        };
+        if q_depth > 0 && list_depth > 0 && self.quote_inside_list {
+            block_flags |= BLOCK_FLAG_QUOTE_INSIDE_LIST;
+        }
+        (
+            NestingMeta {
+                quote_depth: q_depth,
+                list_depth,
+                list_marker_kind: marker_kind,
+                list_order,
+            },
+            block_flags,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flush_pending_runs(
+        &mut self,
+        safe_tag: &mut Option<(SafeInlineTag, String, u32)>,
+        cur_runs: &mut Vec<InlineRun>,
+        cur_block_start_u16: &mut Option<u32>,
+        cur_standalone_image_title: &mut Option<String>,
+        style: u8,
+        end_u16: u32,
+        in_paragraph: bool,
+        allow_in_paragraph: bool,
+        in_table: bool,
+    ) {
+        flush_safe_tag(safe_tag, cur_runs, style, end_u16);
+        if !cur_runs.is_empty() && (!in_paragraph || allow_in_paragraph) && !in_table {
+            let runs = extract_citations_from_runs(std::mem::take(cur_runs));
+            let start_u16 = cur_block_start_u16.take().unwrap_or(end_u16);
+            *cur_standalone_image_title = None;
+            let is_tight_list = !in_paragraph && !self.list_stack.is_empty();
+            let (nesting, mut bflags) = self.take_nesting();
+            if is_tight_list {
+                bflags |= BLOCK_FLAG_TIGHT_LIST_ITEM;
+            }
+            self.emit(DisplayBlock {
+                id: 0,
+                hash: 0,
+                width_class: WidthClass::Prose,
+                nesting,
+                flags: bflags,
+                src_utf16_start: start_u16,
+                src_utf16_end: end_u16,
+                vis_utf16_start: 0,
+                vis_utf16_end: 0,
+                payload: BlockPayload::Prose { runs },
+            });
+        }
+    }
+
+    fn emit_empty_outer_list_marker_if_needed(&mut self, s_u16: u32) {
+        if self
+            .list_stack
+            .last()
+            .is_some_and(|top| !top.first_block_emitted)
+        {
+            let (nesting, mut bflags) = self.take_nesting();
+            bflags |= BLOCK_FLAG_TIGHT_LIST_ITEM;
+            self.emit(DisplayBlock {
+                id: 0,
+                hash: 0,
+                width_class: WidthClass::Prose,
+                nesting,
+                flags: bflags,
+                src_utf16_start: s_u16,
+                src_utf16_end: s_u16,
+                vis_utf16_start: 0,
+                vis_utf16_end: 0,
+                payload: BlockPayload::Prose { runs: Vec::new() },
+            });
+        }
+    }
+
+    fn mark_prev_prose_tight_spacing(&mut self) {
+        let cur_list_depth = self.list_stack.len().min(MAX_LIST_DEPTH as usize) as u8;
+        let target_vec = if let Some(co) = self.callout_stack.last_mut() {
+            &mut co.blocks
+        } else {
+            &mut self.out
+        };
+        if let Some(prev) = target_vec.last_mut() {
+            if matches!(prev.payload, BlockPayload::Prose { .. })
+                && prev.nesting.list_depth == cur_list_depth
+            {
+                prev.flags |= BLOCK_FLAG_TIGHT_SPACING;
+            }
+        }
+    }
+}
+
+#[inline]
+fn record_inline_start(cur_block_start_u16: &mut Option<u32>, in_table: bool, s_u16: u32) {
+    if !in_table && cur_block_start_u16.is_none() {
+        *cur_block_start_u16 = Some(s_u16);
+    }
 }
 
 struct ActiveTable {
@@ -508,15 +762,13 @@ fn parse_markdown_segment(
         | Options::ENABLE_MATH
         | Options::ENABLE_GFM;
 
-    let mut out: Vec<DisplayBlock> = Vec::new();
-    let mut quote_depth: u8 = 0;
-    let mut list_stack: Vec<ListFrame> = Vec::new();
-    let mut callout_stack: Vec<ActiveCallout> = Vec::new();
+    let mut emitter = BlockEmitter::new();
     let mut table: Option<ActiveTable> = None;
 
     // Inline accumulation state
     let mut cur_runs: Vec<InlineRun> = Vec::new();
-    let mut cur_block_start_u16: u32 = src_u16_base;
+    let mut cur_block_start_u16: Option<u32> = None;
+    let mut cur_standalone_image_title: Option<String> = None;
     let mut in_paragraph = false;
     let mut active_heading: Option<u8> = None;
     let mut active_code: Option<(String, u32, String)> = None; // (info, start_u16, buf)
@@ -537,53 +789,6 @@ fn parse_markdown_segment(
         (if st > 0 { STYLE_STRONG } else { 0 })
             | (if em > 0 { STYLE_EMPHASIS } else { 0 })
             | (if del > 0 { STYLE_STRIKETHROUGH } else { 0 })
-    };
-
-    let emit_block = |block: DisplayBlock,
-                      callout_stack: &mut Vec<ActiveCallout>,
-                      out: &mut Vec<DisplayBlock>| {
-        if let Some(co) = callout_stack.last_mut() {
-            co.blocks.push(block);
-        } else {
-            out.push(block);
-        }
-    };
-
-    let take_nesting = |quote_depth: u8, list_stack: &mut Vec<ListFrame>| -> (NestingMeta, u8) {
-        let mut block_flags = 0u8;
-        let depth = list_stack.len().min(MAX_LIST_DEPTH as usize) as u8;
-        let (list_depth, marker_kind, list_order) = if let Some(top) = list_stack.last_mut() {
-            if !top.first_block_emitted {
-                top.first_block_emitted = true;
-                block_flags |= BLOCK_FLAG_FIRST_IN_LIST_ITEM;
-                let mk = if let Some(checked) = top.pending_task.take() {
-                    if checked {
-                        ListMarkerKind::TaskChecked
-                    } else {
-                        ListMarkerKind::TaskUnchecked
-                    }
-                } else if top.ordered {
-                    ListMarkerKind::Ordered
-                } else {
-                    ListMarkerKind::Bullet
-                };
-                let ord = if top.ordered { top.next_order } else { 0 };
-                (depth, mk, ord)
-            } else {
-                (depth, ListMarkerKind::None, 0)
-            }
-        } else {
-            (0, ListMarkerKind::None, 0)
-        };
-        (
-            NestingMeta {
-                quote_depth: quote_depth.min(MAX_QUOTE_DEPTH),
-                list_depth,
-                list_marker_kind: marker_kind,
-                list_order,
-            },
-            block_flags,
-        )
     };
 
     for (event, range) in Parser::new_ext(&prepared, opts).into_offset_iter() {
@@ -620,7 +825,7 @@ fn parse_markdown_segment(
                     let st_u16 = start_u16;
                     active_code = None;
 
-                    let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
+                    let (nesting, bflags) = emitter.take_nesting();
                     if let Some(block) = build_code_or_rich_block(
                         &info_owned,
                         code_owned,
@@ -630,7 +835,7 @@ fn parse_markdown_segment(
                         st_u16,
                         e_u16,
                     ) {
-                        emit_block(block, &mut callout_stack, &mut out);
+                        emitter.emit(block);
                     }
                 }
                 _ => {}
@@ -648,33 +853,29 @@ fn parse_markdown_segment(
                     active_html_block = None;
                     let trimmed = raw_html.trim_end_matches(['\r', '\n']);
                     if !trimmed.is_empty() {
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: st_u16,
-                                src_utf16_end: e_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Prose {
-                                    runs: vec![InlineRun {
-                                        style: 0,
-                                        src_utf16_start: st_u16,
-                                        src_utf16_end: e_u16,
-                                        vis_utf16_start: 0,
-                                        vis_utf16_end: 0,
-                                        text: trimmed.to_string(),
-                                        payload: InlinePayload::Text,
-                                    }],
-                                },
+                        let (nesting, bflags) = emitter.take_nesting();
+                        emitter.emit(DisplayBlock {
+                            id: 0,
+                            hash: 0,
+                            width_class: WidthClass::Prose,
+                            nesting,
+                            flags: bflags,
+                            src_utf16_start: st_u16,
+                            src_utf16_end: e_u16,
+                            vis_utf16_start: 0,
+                            vis_utf16_end: 0,
+                            payload: BlockPayload::Prose {
+                                runs: vec![InlineRun {
+                                    style: 0,
+                                    src_utf16_start: st_u16,
+                                    src_utf16_end: e_u16,
+                                    vis_utf16_start: 0,
+                                    vis_utf16_end: 0,
+                                    text: trimmed.to_string(),
+                                    payload: InlinePayload::Text,
+                                }],
                             },
-                            &mut callout_stack,
-                            &mut out,
-                        );
+                        });
                     }
                 }
                 _ => {}
@@ -685,11 +886,34 @@ fn parse_markdown_segment(
         match event {
             Event::Start(tag) => match tag {
                 Tag::Paragraph => {
+                    emitter.flush_pending_runs(
+                        &mut safe_tag,
+                        &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
+                        current_style(style_strong, style_em, style_del),
+                        s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
+                    );
                     in_paragraph = true;
                     cur_runs.clear();
-                    cur_block_start_u16 = s_u16;
+                    cur_block_start_u16 = Some(s_u16);
+                    cur_standalone_image_title = None;
                 }
                 Tag::Heading { level, .. } => {
+                    emitter.flush_pending_runs(
+                        &mut safe_tag,
+                        &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
+                        current_style(style_strong, style_em, style_del),
+                        s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
+                    );
                     let lv = match level {
                         HeadingLevel::H1 => 1,
                         HeadingLevel::H2 => 2,
@@ -700,9 +924,21 @@ fn parse_markdown_segment(
                     };
                     active_heading = Some(lv);
                     cur_runs.clear();
-                    cur_block_start_u16 = s_u16;
+                    cur_block_start_u16 = Some(s_u16);
+                    cur_standalone_image_title = None;
                 }
                 Tag::BlockQuote(kind_opt) => {
+                    emitter.flush_pending_runs(
+                        &mut safe_tag,
+                        &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
+                        current_style(style_strong, style_em, style_del),
+                        s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
+                    );
                     if let Some(bq_kind) = kind_opt {
                         let tone = match bq_kind {
                             BlockQuoteKind::Note => CalloutTone::Note,
@@ -711,57 +947,36 @@ fn parse_markdown_segment(
                             BlockQuoteKind::Warning => CalloutTone::Warning,
                             BlockQuoteKind::Caution => CalloutTone::Caution,
                         };
-                        callout_stack.push(ActiveCallout {
+                        emitter.callout_stack.push(ActiveCallout {
                             tone,
                             title: default_callout_title(tone).to_string(),
                             start_u16: s_u16,
                             blocks: Vec::new(),
                         });
                     } else {
-                        quote_depth = quote_depth.saturating_add(1).min(MAX_QUOTE_DEPTH);
+                        emitter.enter_blockquote();
                     }
                 }
                 Tag::List(start_opt) => {
-                    flush_safe_tag(
+                    emitter.flush_pending_runs(
                         &mut safe_tag,
                         &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
                         current_style(style_strong, style_em, style_del),
                         s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
                     );
-                    if !cur_runs.is_empty() && !in_paragraph && table.is_none() {
-                        let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: cur_block_start_u16,
-                                src_utf16_end: s_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Prose { runs },
-                            },
-                            &mut callout_stack,
-                            &mut out,
-                        );
-                    }
+                    // Preserve outer list marker when an item opens directly with a nested list (`- \n  - nested`).
+                    emitter.emit_empty_outer_list_marker_if_needed(s_u16);
                     // Mark immediately preceding prose paragraph as tight lead-in if applicable.
-                    let target_vec = if let Some(co) = callout_stack.last_mut() {
-                        &mut co.blocks
-                    } else {
-                        &mut out
-                    };
-                    if let Some(prev) = target_vec.last_mut() {
-                        if matches!(prev.payload, BlockPayload::Prose { .. })
-                            && prev.nesting.list_depth == list_stack.len() as u8
-                        {
-                            prev.flags |= BLOCK_FLAG_TIGHT_SPACING;
-                        }
+                    emitter.mark_prev_prose_tight_spacing();
+                    if emitter.list_stack.is_empty() {
+                        emitter.pending_list_group_start = true;
                     }
-                    list_stack.push(ListFrame {
+                    emitter.list_stack.push(ListFrame {
                         ordered: start_opt.is_some(),
                         next_order: start_opt.unwrap_or(1) as u32,
                         first_block_emitted: false,
@@ -769,38 +984,25 @@ fn parse_markdown_segment(
                     });
                 }
                 Tag::Item => {
-                    if let Some(top) = list_stack.last_mut() {
+                    cur_block_start_u16 = None;
+                    cur_standalone_image_title = None;
+                    if let Some(top) = emitter.list_stack.last_mut() {
                         top.first_block_emitted = false;
                         top.pending_task = None;
                     }
                 }
                 Tag::CodeBlock(kind) => {
-                    flush_safe_tag(
+                    emitter.flush_pending_runs(
                         &mut safe_tag,
                         &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
                         current_style(style_strong, style_em, style_del),
                         s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
                     );
-                    if !cur_runs.is_empty() && !in_paragraph && table.is_none() {
-                        let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: cur_block_start_u16,
-                                src_utf16_end: s_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Prose { runs },
-                            },
-                            &mut callout_stack,
-                            &mut out,
-                        );
-                    }
                     let info = match kind {
                         CodeBlockKind::Fenced(f) => f.to_string(),
                         CodeBlockKind::Indented => String::new(),
@@ -808,35 +1010,31 @@ fn parse_markdown_segment(
                     active_code = Some((info, s_u16, String::new()));
                 }
                 Tag::HtmlBlock => {
-                    flush_safe_tag(
+                    emitter.flush_pending_runs(
                         &mut safe_tag,
                         &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
                         current_style(style_strong, style_em, style_del),
                         s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
                     );
-                    if !cur_runs.is_empty() && !in_paragraph && table.is_none() {
-                        let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: cur_block_start_u16,
-                                src_utf16_end: s_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Prose { runs },
-                            },
-                            &mut callout_stack,
-                            &mut out,
-                        );
-                    }
                     active_html_block = Some((s_u16, String::new()));
                 }
                 Tag::Table(aligns) => {
+                    emitter.flush_pending_runs(
+                        &mut safe_tag,
+                        &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
+                        current_style(style_strong, style_em, style_del),
+                        s_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
+                    );
                     let alignments = aligns
                         .into_iter()
                         .map(|a| match a {
@@ -864,27 +1062,39 @@ fn parse_markdown_segment(
                         t.in_cell = true;
                     }
                     cur_runs.clear();
+                    cur_standalone_image_title = None;
                 }
-                Tag::Strong => style_strong = style_strong.saturating_add(1),
-                Tag::Emphasis => style_em = style_em.saturating_add(1),
-                Tag::Strikethrough => style_del = style_del.saturating_add(1),
+                Tag::Strong => {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    style_strong = style_strong.saturating_add(1);
+                }
+                Tag::Emphasis => {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    style_em = style_em.saturating_add(1);
+                }
+                Tag::Strikethrough => {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    style_del = style_del.saturating_add(1);
+                }
                 Tag::Link {
                     dest_url, title, ..
                 } => {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
                     active_link = Some(ActiveLink {
                         href: dest_url.to_string(),
                         title: title.to_string(),
                         start_u16: s_u16,
-                        text: String::new(),
-                        style: current_style(style_strong, style_em, style_del),
+                        base_style: current_style(style_strong, style_em, style_del),
+                        segments: Vec::new(),
                     });
                 }
                 Tag::Image {
                     dest_url, title, ..
                 } => {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
                     active_image = Some(ActiveImage {
                         src: dest_url.to_string(),
-                        _title: title.to_string(),
+                        title: title.to_string(),
                         start_u16: s_u16,
                         alt: String::new(),
                     });
@@ -905,6 +1115,8 @@ fn parse_markdown_segment(
                         e_u16,
                     );
                     let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
+                    let start_u16 = cur_block_start_u16.take().unwrap_or(e_u16);
+                    let standalone_img_title = cur_standalone_image_title.take();
                     if runs.is_empty() {
                         continue;
                     }
@@ -918,35 +1130,31 @@ fn parse_markdown_segment(
                             local_path,
                         } = runs[0].payload.clone()
                         {
-                            let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                            emit_block(
-                                DisplayBlock {
-                                    id: 0,
-                                    hash: 0,
-                                    width_class: WidthClass::Wide,
-                                    nesting,
-                                    flags: bflags,
-                                    src_utf16_start: cur_block_start_u16,
-                                    src_utf16_end: e_u16,
-                                    vis_utf16_start: 0,
-                                    vis_utf16_end: 0,
-                                    payload: BlockPayload::Image {
-                                        alt,
-                                        src,
-                                        title: String::new(),
-                                        is_local,
-                                        local_path,
-                                    },
+                            let (nesting, bflags) = emitter.take_nesting();
+                            emitter.emit(DisplayBlock {
+                                id: 0,
+                                hash: 0,
+                                width_class: WidthClass::Wide,
+                                nesting,
+                                flags: bflags,
+                                src_utf16_start: start_u16,
+                                src_utf16_end: e_u16,
+                                vis_utf16_start: 0,
+                                vis_utf16_end: 0,
+                                payload: BlockPayload::Image {
+                                    alt,
+                                    src,
+                                    title: standalone_img_title.unwrap_or_default(),
+                                    is_local,
+                                    local_path,
                                 },
-                                &mut callout_stack,
-                                &mut out,
-                            );
+                            });
                             continue;
                         }
                     }
 
-                    // Fallback GFM Alert detection when BlockQuote(None) begins with `[!NOTE]` etc.
-                    if quote_depth > 0 && callout_stack.is_empty() {
+                    // Fallback GFM Alert detection only on the FIRST paragraph of a BlockQuote(None).
+                    if emitter.can_trigger_alert_fallback() {
                         if let Some((tone, cleaned_runs)) = try_strip_alert_marker(runs.clone()) {
                             let mut co_blocks = Vec::new();
                             if !cleaned_runs.is_empty() {
@@ -956,41 +1164,31 @@ fn parse_markdown_segment(
                                     width_class: WidthClass::Prose,
                                     nesting: NestingMeta::default(),
                                     flags: 0,
-                                    src_utf16_start: cur_block_start_u16,
+                                    src_utf16_start: start_u16,
                                     src_utf16_end: e_u16,
                                     vis_utf16_start: 0,
                                     vis_utf16_end: 0,
                                     payload: BlockPayload::Prose { runs: cleaned_runs },
                                 });
                             }
-                            callout_stack.push(ActiveCallout {
-                                tone,
-                                title: default_callout_title(tone).to_string(),
-                                start_u16: cur_block_start_u16,
-                                blocks: co_blocks,
-                            });
-                            quote_depth = quote_depth.saturating_sub(1);
+                            emitter.convert_blockquote_to_callout(tone, start_u16, co_blocks);
                             continue;
                         }
                     }
 
-                    let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                    emit_block(
-                        DisplayBlock {
-                            id: 0,
-                            hash: 0,
-                            width_class: WidthClass::Prose,
-                            nesting,
-                            flags: bflags,
-                            src_utf16_start: cur_block_start_u16,
-                            src_utf16_end: e_u16,
-                            vis_utf16_start: 0,
-                            vis_utf16_end: 0,
-                            payload: BlockPayload::Prose { runs },
-                        },
-                        &mut callout_stack,
-                        &mut out,
-                    );
+                    let (nesting, bflags) = emitter.take_nesting();
+                    emitter.emit(DisplayBlock {
+                        id: 0,
+                        hash: 0,
+                        width_class: WidthClass::Prose,
+                        nesting,
+                        flags: bflags,
+                        src_utf16_start: start_u16,
+                        src_utf16_end: e_u16,
+                        vis_utf16_start: 0,
+                        vis_utf16_end: 0,
+                        payload: BlockPayload::Prose { runs },
+                    });
                 }
                 TagEnd::Heading(_) => {
                     let level = active_heading.take().unwrap_or(1);
@@ -1001,92 +1199,75 @@ fn parse_markdown_segment(
                         e_u16,
                     );
                     let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                    let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                    emit_block(
-                        DisplayBlock {
+                    let start_u16 = cur_block_start_u16.take().unwrap_or(e_u16);
+                    cur_standalone_image_title = None;
+                    let (nesting, bflags) = emitter.take_nesting();
+                    emitter.emit(DisplayBlock {
+                        id: 0,
+                        hash: 0,
+                        width_class: WidthClass::Prose,
+                        nesting,
+                        flags: bflags,
+                        src_utf16_start: start_u16,
+                        src_utf16_end: e_u16,
+                        vis_utf16_start: 0,
+                        vis_utf16_end: 0,
+                        payload: BlockPayload::Heading {
+                            level,
+                            ordinal: 0,
+                            slug: String::new(),
+                            runs,
+                        },
+                    });
+                }
+                TagEnd::BlockQuote(_) => {
+                    if let Some(co) = emitter.callout_stack.pop() {
+                        let (nesting, bflags) = emitter.take_nesting();
+                        let width_class = container_width_class(&co.blocks);
+                        emitter.emit(DisplayBlock {
                             id: 0,
                             hash: 0,
-                            width_class: WidthClass::Prose,
+                            width_class,
                             nesting,
                             flags: bflags,
-                            src_utf16_start: cur_block_start_u16,
+                            src_utf16_start: co.start_u16,
                             src_utf16_end: e_u16,
                             vis_utf16_start: 0,
                             vis_utf16_end: 0,
-                            payload: BlockPayload::Heading {
-                                level,
-                                ordinal: 0,
-                                slug: String::new(),
-                                runs,
+                            payload: BlockPayload::Callout {
+                                tone: co.tone,
+                                title: co.title,
+                                blocks: co.blocks,
                             },
-                        },
-                        &mut callout_stack,
-                        &mut out,
-                    );
-                }
-                TagEnd::BlockQuote(_) => {
-                    if let Some(co) = callout_stack.pop() {
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: co.start_u16,
-                                src_utf16_end: e_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Callout {
-                                    tone: co.tone,
-                                    title: co.title,
-                                    blocks: co.blocks,
-                                },
-                            },
-                            &mut callout_stack,
-                            &mut out,
-                        );
+                        });
                     } else {
-                        quote_depth = quote_depth.saturating_sub(1);
+                        emitter.leave_blockquote();
                     }
                 }
                 TagEnd::Item => {
-                    flush_safe_tag(
+                    // Tight list items emit text without a wrapping Paragraph tag.
+                    emitter.flush_pending_runs(
                         &mut safe_tag,
                         &mut cur_runs,
+                        &mut cur_block_start_u16,
+                        &mut cur_standalone_image_title,
                         current_style(style_strong, style_em, style_del),
                         e_u16,
+                        in_paragraph,
+                        false,
+                        table.is_some(),
                     );
-                    // Tight list items emit text without a wrapping Paragraph tag.
-                    if !cur_runs.is_empty() && !in_paragraph && table.is_none() {
-                        let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Prose,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: cur_block_start_u16,
-                                src_utf16_end: e_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Prose { runs },
-                            },
-                            &mut callout_stack,
-                            &mut out,
-                        );
-                    }
-                    if let Some(top) = list_stack.last_mut() {
+                    if let Some(top) = emitter.list_stack.last_mut() {
                         if top.ordered {
                             top.next_order = top.next_order.saturating_add(1);
                         }
                     }
                 }
                 TagEnd::List(_) => {
-                    list_stack.pop();
+                    emitter.list_stack.pop();
+                    if emitter.list_stack.is_empty() {
+                        emitter.pending_list_group_start = false;
+                    }
                 }
                 TagEnd::TableCell => {
                     flush_safe_tag(
@@ -1096,6 +1277,7 @@ fn parse_markdown_segment(
                         e_u16,
                     );
                     let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
+                    cur_standalone_image_title = None;
                     let cell = measure_cell(runs);
                     if let Some(ref mut t) = table {
                         t.in_cell = false;
@@ -1112,26 +1294,22 @@ fn parse_markdown_segment(
                 TagEnd::Table => {
                     if let Some(t) = table.take() {
                         let columns = compute_table_columns(&t.rows, &t.alignments);
-                        let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                        emit_block(
-                            DisplayBlock {
-                                id: 0,
-                                hash: 0,
-                                width_class: WidthClass::Wide,
-                                nesting,
-                                flags: bflags,
-                                src_utf16_start: t.start_u16,
-                                src_utf16_end: e_u16,
-                                vis_utf16_start: 0,
-                                vis_utf16_end: 0,
-                                payload: BlockPayload::Table {
-                                    columns,
-                                    rows: t.rows,
-                                },
+                        let (nesting, bflags) = emitter.take_nesting();
+                        emitter.emit(DisplayBlock {
+                            id: 0,
+                            hash: 0,
+                            width_class: WidthClass::Wide,
+                            nesting,
+                            flags: bflags,
+                            src_utf16_start: t.start_u16,
+                            src_utf16_end: e_u16,
+                            vis_utf16_start: 0,
+                            vis_utf16_end: 0,
+                            payload: BlockPayload::Table {
+                                columns,
+                                rows: t.rows,
                             },
-                            &mut callout_stack,
-                            &mut out,
-                        );
+                        });
                     }
                 }
                 TagEnd::Strong => style_strong = style_strong.saturating_sub(1),
@@ -1139,28 +1317,58 @@ fn parse_markdown_segment(
                 TagEnd::Strikethrough => style_del = style_del.saturating_sub(1),
                 TagEnd::Link => {
                     if let Some(link) = active_link.take() {
-                        let label = if link.text.is_empty() {
-                            link.href.clone()
+                        if link.segments.is_empty() {
+                            let label = link.href.clone();
+                            let (kind, file_path, file_line) =
+                                markdown_link_target(&link.href, Some(&label));
+                            cur_runs.push(InlineRun {
+                                style: link.base_style,
+                                src_utf16_start: link.start_u16,
+                                src_utf16_end: e_u16,
+                                vis_utf16_start: 0,
+                                vis_utf16_end: 0,
+                                text: label,
+                                payload: InlinePayload::Link {
+                                    href: link.href,
+                                    kind,
+                                    file_path,
+                                    file_line,
+                                    title: link.title,
+                                },
+                            });
                         } else {
-                            link.text
-                        };
-                        let (kind, file_path, file_line) =
-                            markdown_link_target(&link.href, Some(&label));
-                        cur_runs.push(InlineRun {
-                            style: link.style,
-                            src_utf16_start: link.start_u16,
-                            src_utf16_end: e_u16,
-                            vis_utf16_start: 0,
-                            vis_utf16_end: 0,
-                            text: label,
-                            payload: InlinePayload::Link {
-                                href: link.href,
-                                kind,
-                                file_path,
-                                file_line,
-                                title: link.title,
-                            },
-                        });
+                            let full_label = link.full_label();
+                            let (kind, file_path, file_line) =
+                                markdown_link_target(&link.href, Some(&full_label));
+                            let seg_count = link.segments.len();
+                            for (idx, seg) in link.segments.into_iter().enumerate() {
+                                let seg_start = if idx == 0 {
+                                    link.start_u16
+                                } else {
+                                    seg.src_start
+                                };
+                                let seg_end = if idx + 1 == seg_count {
+                                    e_u16
+                                } else {
+                                    seg.src_end
+                                };
+                                cur_runs.push(InlineRun {
+                                    style: seg.style,
+                                    src_utf16_start: seg_start,
+                                    src_utf16_end: seg_end,
+                                    vis_utf16_start: 0,
+                                    vis_utf16_end: 0,
+                                    text: seg.text,
+                                    payload: InlinePayload::Link {
+                                        href: link.href.clone(),
+                                        kind,
+                                        file_path: file_path.clone(),
+                                        file_line,
+                                        title: link.title.clone(),
+                                    },
+                                });
+                            }
+                        }
                     }
                 }
                 TagEnd::Image => {
@@ -1168,6 +1376,11 @@ fn parse_markdown_segment(
                         let local = local_image_path(&img.src);
                         let is_local = local.is_some();
                         let local_path = local.unwrap_or_default();
+                        if cur_runs.is_empty() {
+                            cur_standalone_image_title = Some(img.title);
+                        } else {
+                            cur_standalone_image_title = None;
+                        }
                         cur_runs.push(InlineRun {
                             style: 0,
                             src_utf16_start: img.start_u16,
@@ -1192,41 +1405,36 @@ fn parse_markdown_segment(
                 if clean.is_empty() {
                     continue;
                 }
+                let cur_style = current_style(style_strong, style_em, style_del);
                 if let Some(ref mut img) = active_image {
                     img.alt.push_str(&clean);
                 } else if let Some(ref mut link) = active_link {
-                    link.text.push_str(&clean);
+                    link.push_segment(&clean, cur_style, s_u16, e_u16);
                 } else if let Some((_, ref mut buf, _)) = safe_tag {
                     buf.push_str(&clean);
                 } else {
-                    if cur_runs.is_empty() && !in_paragraph && active_heading.is_none() {
-                        cur_block_start_u16 = s_u16;
-                    }
-                    push_text_runs(
-                        &mut cur_runs,
-                        &clean,
-                        current_style(style_strong, style_em, style_del),
-                        s_u16,
-                        e_u16,
-                    );
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    push_text_runs(&mut cur_runs, &clean, cur_style, s_u16, e_u16);
                 }
             }
 
             Event::Code(c) => {
                 let text = c.to_string();
+                let cur_style = current_style(style_strong, style_em, style_del);
                 if let Some(ref mut img) = active_image {
                     img.alt.push_str(&text);
                 } else if let Some(ref mut link) = active_link {
-                    link.text.push_str(&text);
+                    link.push_segment(&text, cur_style, s_u16, e_u16);
                 } else if let Some((_, ref mut buf, _)) = safe_tag {
                     buf.push_str(&text);
                 } else {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
                     let (file_path, file_line) = match code_file_mention(&text) {
                         Some((p, l)) => (Some(p), l),
                         None => (None, 0),
                     };
                     cur_runs.push(InlineRun {
-                        style: current_style(style_strong, style_em, style_del),
+                        style: cur_style,
                         src_utf16_start: s_u16,
                         src_utf16_end: e_u16,
                         vis_utf16_start: 0,
@@ -1242,28 +1450,43 @@ fn parse_markdown_segment(
 
             Event::InlineMath(tex) => {
                 let tex_s = tex.to_string();
-                let scene = if (flags & FLAG_MATH_LAYOUT) != 0 {
-                    Some(layout_math(&tex_s, false))
+                let cur_style = current_style(style_strong, style_em, style_del);
+                if let Some(ref mut img) = active_image {
+                    img.alt.push_str(&tex_s);
+                } else if let Some(ref mut link) = active_link {
+                    link.push_segment(&tex_s, cur_style, s_u16, e_u16);
+                } else if let Some((_, ref mut buf, _)) = safe_tag {
+                    buf.push_str(&tex_s);
                 } else {
-                    None
-                };
-                cur_runs.push(InlineRun {
-                    style: current_style(style_strong, style_em, style_del),
-                    src_utf16_start: s_u16,
-                    src_utf16_end: e_u16,
-                    vis_utf16_start: 0,
-                    vis_utf16_end: 0,
-                    text: tex_s.clone(),
-                    payload: InlinePayload::MathInline { tex: tex_s, scene },
-                });
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    let scene = if (flags & FLAG_MATH_LAYOUT) != 0 {
+                        Some(layout_math(&tex_s, false))
+                    } else {
+                        None
+                    };
+                    cur_runs.push(InlineRun {
+                        style: cur_style,
+                        src_utf16_start: s_u16,
+                        src_utf16_end: e_u16,
+                        vis_utf16_start: 0,
+                        vis_utf16_end: 0,
+                        text: tex_s.clone(),
+                        payload: InlinePayload::MathInline { tex: tex_s, scene },
+                    });
+                }
             }
 
             Event::DisplayMath(tex) => {
-                flush_safe_tag(
+                emitter.flush_pending_runs(
                     &mut safe_tag,
                     &mut cur_runs,
+                    &mut cur_block_start_u16,
+                    &mut cur_standalone_image_title,
                     current_style(style_strong, style_em, style_del),
                     s_u16,
+                    in_paragraph,
+                    true,
+                    table.is_some(),
                 );
                 let tex_s = tex.trim().to_string();
                 let scene = if (flags & FLAG_MATH_LAYOUT) != 0 {
@@ -1271,62 +1494,53 @@ fn parse_markdown_segment(
                 } else {
                     None
                 };
-                if !cur_runs.is_empty() && table.is_none() {
-                    let runs = extract_citations_from_runs(std::mem::take(&mut cur_runs));
-                    let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                    emit_block(
-                        DisplayBlock {
-                            id: 0,
-                            hash: 0,
-                            width_class: WidthClass::Prose,
-                            nesting,
-                            flags: bflags,
-                            src_utf16_start: cur_block_start_u16,
-                            src_utf16_end: s_u16,
-                            vis_utf16_start: 0,
-                            vis_utf16_end: 0,
-                            payload: BlockPayload::Prose { runs },
-                        },
-                        &mut callout_stack,
-                        &mut out,
-                    );
-                }
-                let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                emit_block(
-                    DisplayBlock {
-                        id: 0,
-                        hash: 0,
-                        width_class: WidthClass::Wide,
-                        nesting,
-                        flags: bflags,
-                        src_utf16_start: s_u16,
-                        src_utf16_end: e_u16,
-                        vis_utf16_start: 0,
-                        vis_utf16_end: 0,
-                        payload: BlockPayload::MathBlock { tex: tex_s, scene },
-                    },
-                    &mut callout_stack,
-                    &mut out,
-                );
+                let (nesting, bflags) = emitter.take_nesting();
+                emitter.emit(DisplayBlock {
+                    id: 0,
+                    hash: 0,
+                    width_class: WidthClass::Wide,
+                    nesting,
+                    flags: bflags,
+                    src_utf16_start: s_u16,
+                    src_utf16_end: e_u16,
+                    vis_utf16_start: 0,
+                    vis_utf16_end: 0,
+                    payload: BlockPayload::MathBlock { tex: tex_s, scene },
+                });
             }
 
             Event::InlineHtml(html) | Event::Html(html) => {
-                handle_safe_html(
-                    &html,
-                    current_style(style_strong, style_em, style_del),
-                    s_u16,
-                    e_u16,
-                    &mut safe_tag,
-                    &mut cur_runs,
-                );
+                let cur_style = current_style(style_strong, style_em, style_del);
+                if let Some(ref mut img) = active_image {
+                    let lower = html.trim().to_ascii_lowercase();
+                    img.alt.push_str(if is_only_br_tags(&lower) { " " } else { &html });
+                } else if let Some(ref mut link) = active_link {
+                    let lower = html.trim().to_ascii_lowercase();
+                    let piece = if is_only_br_tags(&lower) { " " } else { &html };
+                    link.push_segment(piece, cur_style, s_u16, e_u16);
+                } else {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    handle_safe_html(
+                        &html,
+                        cur_style,
+                        s_u16,
+                        e_u16,
+                        &mut safe_tag,
+                        &mut cur_runs,
+                    );
+                }
             }
 
             Event::SoftBreak => {
-                if let Some(ref mut link) = active_link {
-                    link.text.push(' ');
+                let cur_style = current_style(style_strong, style_em, style_del);
+                if let Some(ref mut img) = active_image {
+                    img.alt.push(' ');
+                } else if let Some(ref mut link) = active_link {
+                    link.push_segment(" ", cur_style, s_u16, e_u16);
                 } else if let Some((_, ref mut buf, _)) = safe_tag {
                     buf.push(' ');
                 } else {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
                     cur_runs.push(InlineRun {
                         style: 0,
                         src_utf16_start: s_u16,
@@ -1340,44 +1554,62 @@ fn parse_markdown_segment(
             }
 
             Event::HardBreak => {
-                cur_runs.push(InlineRun {
-                    style: 0,
-                    src_utf16_start: s_u16,
-                    src_utf16_end: e_u16,
-                    vis_utf16_start: 0,
-                    vis_utf16_end: 0,
-                    text: "\n".into(),
-                    payload: InlinePayload::Break { hard: true },
-                });
-            }
-
-            Event::Rule => {
-                let (nesting, bflags) = take_nesting(quote_depth, &mut list_stack);
-                emit_block(
-                    DisplayBlock {
-                        id: 0,
-                        hash: 0,
-                        width_class: WidthClass::Prose,
-                        nesting,
-                        flags: bflags,
+                let cur_style = current_style(style_strong, style_em, style_del);
+                if let Some(ref mut img) = active_image {
+                    img.alt.push(' ');
+                } else if let Some(ref mut link) = active_link {
+                    link.push_segment(" ", cur_style, s_u16, e_u16);
+                } else if let Some((_, ref mut buf, _)) = safe_tag {
+                    buf.push(' ');
+                } else {
+                    record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
+                    cur_runs.push(InlineRun {
+                        style: 0,
                         src_utf16_start: s_u16,
                         src_utf16_end: e_u16,
                         vis_utf16_start: 0,
                         vis_utf16_end: 0,
-                        payload: BlockPayload::Rule,
-                    },
-                    &mut callout_stack,
-                    &mut out,
+                        text: "\n".into(),
+                        payload: InlinePayload::Break { hard: true },
+                    });
+                }
+            }
+
+            Event::Rule => {
+                emitter.flush_pending_runs(
+                    &mut safe_tag,
+                    &mut cur_runs,
+                    &mut cur_block_start_u16,
+                    &mut cur_standalone_image_title,
+                    current_style(style_strong, style_em, style_del),
+                    s_u16,
+                    in_paragraph,
+                    false,
+                    table.is_some(),
                 );
+                let (nesting, bflags) = emitter.take_nesting();
+                emitter.emit(DisplayBlock {
+                    id: 0,
+                    hash: 0,
+                    width_class: WidthClass::Wide,
+                    nesting,
+                    flags: bflags,
+                    src_utf16_start: s_u16,
+                    src_utf16_end: e_u16,
+                    vis_utf16_start: 0,
+                    vis_utf16_end: 0,
+                    payload: BlockPayload::Rule,
+                });
             }
 
             Event::TaskListMarker(checked) => {
-                if let Some(top) = list_stack.last_mut() {
+                if let Some(top) = emitter.list_stack.last_mut() {
                     top.pending_task = Some(checked);
                 }
             }
 
             Event::FootnoteReference(label) => {
+                record_inline_start(&mut cur_block_start_u16, table.is_some(), s_u16);
                 let lbl = label.to_string();
                 let next_idx = (footnote_order.len() as u32) + 1;
                 let idx = *footnote_order.entry(lbl.clone()).or_insert(next_idx);
@@ -1396,6 +1628,8 @@ fn parse_markdown_segment(
             }
         }
     }
+
+    let mut out = emitter.out;
 
     // Mark trailing open code fence when streaming.
     if has_open_fence {
@@ -2604,8 +2838,24 @@ fn finalize_block(
                 if ri > 0 {
                     append_vis(vis_text, vis_u16, "\n");
                 }
+                let mut row_has_vis = false;
                 for cell in row.iter_mut() {
+                    let cell_has_vis = cell.runs.iter().any(|r| {
+                        (r.style & STYLE_NON_COPYABLE) == 0
+                            && match &r.payload {
+                                InlinePayload::Break { .. } => true,
+                                InlinePayload::ImageInline { .. } => false,
+                                _ => !r.text.is_empty(),
+                            }
+                    });
+                    if cell_has_vis && row_has_vis {
+                        append_vis(vis_text, vis_u16, " ");
+                    }
+                    let before = *vis_u16;
                     finalize_runs(&mut cell.runs, vis_text, vis_u16);
+                    if *vis_u16 > before {
+                        row_has_vis = true;
+                    }
                 }
             }
         }
@@ -3289,5 +3539,377 @@ mod tests {
         let joined = parts.join("\n\n");
         assert!(joined.contains("Quoted prompt"));
         assert!(joined.contains("Answer"));
+    }
+
+    fn assert_vis_invariants(doc: &ProseDocument) {
+        let total = utf16_len(&doc.visible_text);
+        fn check_runs(vis: &str, runs: &[InlineRun], total: u32) {
+            for r in runs {
+                assert!(r.vis_utf16_start <= r.vis_utf16_end);
+                assert!(r.vis_utf16_end <= total);
+                if (r.style & STYLE_NON_COPYABLE) != 0 {
+                    assert_eq!(r.vis_utf16_start, r.vis_utf16_end);
+                } else {
+                    let expected = match &r.payload {
+                        InlinePayload::Break { .. } => "\n",
+                        InlinePayload::ImageInline { .. } => "",
+                        _ => r.text.as_str(),
+                    };
+                    assert_eq!(
+                        slice_utf16(vis, r.vis_utf16_start, r.vis_utf16_end),
+                        expected
+                    );
+                }
+            }
+        }
+        fn check_blocks(vis: &str, blocks: &[DisplayBlock], total: u32) {
+            for b in blocks {
+                assert!(b.vis_utf16_start <= b.vis_utf16_end);
+                assert!(b.vis_utf16_end <= total);
+                match &b.payload {
+                    BlockPayload::Prose { runs }
+                    | BlockPayload::Heading { runs, .. }
+                    | BlockPayload::QuoteChip { runs, .. } => check_runs(vis, runs, total),
+                    BlockPayload::Table { rows, .. } => {
+                        for row in rows {
+                            for cell in row {
+                                check_runs(vis, &cell.runs, total);
+                            }
+                        }
+                    }
+                    BlockPayload::Callout { blocks: ch, .. } => check_blocks(vis, ch, total),
+                    BlockPayload::Details {
+                        summary,
+                        blocks: ch,
+                        ..
+                    } => {
+                        check_runs(vis, summary, total);
+                        check_blocks(vis, ch, total);
+                    }
+                    BlockPayload::Tabs { tabs } => {
+                        for t in tabs {
+                            check_blocks(vis, &t.blocks, total);
+                        }
+                    }
+                    BlockPayload::Steps { items } => {
+                        for it in items {
+                            check_runs(vis, &it.detail, total);
+                        }
+                    }
+                    BlockPayload::FootnoteSection { items } => {
+                        for it in items {
+                            check_runs(vis, &it.runs, total);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        check_blocks(&doc.visible_text, &doc.blocks, total);
+    }
+
+    #[test]
+    fn width_class_for_rule_footnotes_details_and_callouts() {
+        let md_rule = "Para\n\n---\n\nFoot[^1]\n\n[^1]: Note text";
+        let doc = parse_document(md_rule, DEFAULT_PARSE_FLAGS);
+        let rule = doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b.payload, BlockPayload::Rule))
+            .expect("rule block");
+        assert_eq!(rule.width_class, WidthClass::Wide);
+        let fn_sec = doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b.payload, BlockPayload::FootnoteSection { .. }))
+            .expect("footnote section");
+        assert_eq!(fn_sec.width_class, WidthClass::Wide);
+
+        // Details: Prose vs Wide vs Full
+        let det_prose = parse_document(
+            "<details><summary>S</summary>\n\nPlain prose.\n\n</details>",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(det_prose.blocks[0].width_class, WidthClass::Prose);
+
+        let det_wide = parse_document(
+            "<details><summary>S</summary>\n\n```rust\nlet x = 1;\n```\n\n</details>",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(det_wide.blocks[0].width_class, WidthClass::Wide);
+
+        let det_full = parse_document(
+            "<details><summary>S</summary>\n\n```riffet:artifact\n{\"path\":\"chart.html\",\"mode\":\"wide\"}\n```\n\n</details>",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(det_full.blocks[0].width_class, WidthClass::Full);
+
+        // Callout directive: Prose vs Wide vs Full
+        let co_prose = parse_document(":::callout[note]\nOnly prose.\n:::", DEFAULT_PARSE_FLAGS);
+        assert_eq!(co_prose.blocks[0].width_class, WidthClass::Prose);
+
+        let co_wide = parse_document(
+            ":::callout[tip]\n| A | B |\n| - | - |\n| 1 | 2 |\n:::",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(co_wide.blocks[0].width_class, WidthClass::Wide);
+
+        let co_full = parse_document(
+            ":::callout[warning]\n```riffet:artifact\n{\"path\":\"dash.html\",\"mode\":\"wide\"}\n```\n:::",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(co_full.blocks[0].width_class, WidthClass::Full);
+
+        // GFM Alert Callout: Prose vs Wide
+        let alert_prose = parse_document("> [!NOTE]\n> Plain note.", DEFAULT_PARSE_FLAGS);
+        assert_eq!(alert_prose.blocks[0].width_class, WidthClass::Prose);
+
+        let alert_wide = parse_document(
+            "> [!TIP]\n> ```rust\n> let a = 1;\n> ```",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_eq!(alert_wide.blocks[0].width_class, WidthClass::Wide);
+    }
+
+    #[test]
+    fn tight_list_items_flush_before_heading_table_quote_and_rule_without_dropping_or_reordering() {
+        let md = [
+            "- Before heading",
+            "  ## Nested Heading",
+            "- Before table",
+            "  | A | B |",
+            "  | - | - |",
+            "  | 1 | 2 |",
+            "- Before quote",
+            "  > Quoted line",
+            "- Before rule",
+            "  ***",
+            "- Final item",
+        ]
+        .join("\n");
+        let doc = parse_document(&md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&doc);
+
+        // Verify all blocks exist in exact source order with zero drops or reorders.
+        assert_eq!(doc.blocks.len(), 9);
+        assert!(matches!(&doc.blocks[0].payload, BlockPayload::Prose { runs } if runs[0].text == "Before heading"));
+        assert!(matches!(&doc.blocks[1].payload, BlockPayload::Heading { level: 2, .. }));
+        assert!(matches!(&doc.blocks[2].payload, BlockPayload::Prose { runs } if runs[0].text == "Before table"));
+        assert!(matches!(&doc.blocks[3].payload, BlockPayload::Table { .. }));
+        assert!(matches!(&doc.blocks[4].payload, BlockPayload::Prose { runs } if runs[0].text == "Before quote"));
+        assert!(matches!(&doc.blocks[5].payload, BlockPayload::Prose { runs } if runs[0].text == "Quoted line"));
+        assert!(matches!(&doc.blocks[6].payload, BlockPayload::Prose { runs } if runs[0].text == "Before rule"));
+        assert!(matches!(&doc.blocks[7].payload, BlockPayload::Rule));
+        assert!(matches!(&doc.blocks[8].payload, BlockPayload::Prose { runs } if runs[0].text == "Final item"));
+
+        // Tight list prose blocks carry BLOCK_FLAG_TIGHT_LIST_ITEM.
+        for idx in [0, 2, 4, 6, 8] {
+            assert_ne!(doc.blocks[idx].flags & BLOCK_FLAG_TIGHT_LIST_ITEM, 0);
+            assert_ne!(doc.blocks[idx].flags & BLOCK_FLAG_FIRST_IN_LIST_ITEM, 0);
+        }
+        // Quote inside list carries BLOCK_FLAG_QUOTE_INSIDE_LIST & BLOCK_FLAG_QUOTE_GROUP_START.
+        assert_eq!(doc.blocks[5].nesting.quote_depth, 1);
+        assert_eq!(doc.blocks[5].nesting.list_depth, 1);
+        assert_ne!(doc.blocks[5].flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+        assert_ne!(doc.blocks[5].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+    }
+
+    #[test]
+    fn tight_list_src_utf16_start_recorded_on_any_first_inline_event() {
+        let md = [
+            "- `code_first`",
+            "- [link_first](https://example.com)",
+            "- $x^2$ math",
+            "- [^1] ref",
+            "- <kbd>Esc</kbd> key",
+            "- ![img](https://example.com/a.png) tail",
+            "",
+            "[^1]: Footnote",
+        ]
+        .join("\n");
+        let doc = parse_document(&md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&doc);
+
+        // Each of the 6 list items must have strictly increasing, non-stale src_utf16_start.
+        assert!(doc.blocks.len() >= 6);
+        for i in 1..6 {
+            assert!(
+                doc.blocks[i].src_utf16_start > doc.blocks[i - 1].src_utf16_start,
+                "block {i} src_utf16_start={} should exceed prev={}",
+                doc.blocks[i].src_utf16_start,
+                doc.blocks[i - 1].src_utf16_start
+            );
+            assert!(doc.blocks[i].src_utf16_start <= doc.blocks[i].src_utf16_end);
+        }
+    }
+
+    #[test]
+    fn block_flags_for_tight_loose_lists_quote_groups_and_quote_inside_list() {
+        // Lead-in paragraph + tight list + separate loose list.
+        let md = "Lead-in:\n- a\n- b\n\n1. Loose one\n\n2. Loose two";
+        let doc = parse_document(md, DEFAULT_PARSE_FLAGS);
+        assert_eq!(doc.blocks.len(), 5);
+        // Lead-in gets BLOCK_FLAG_TIGHT_SPACING.
+        assert_ne!(doc.blocks[0].flags & BLOCK_FLAG_TIGHT_SPACING, 0);
+        // First tight item gets LIST_GROUP_START and TIGHT_LIST_ITEM.
+        assert_ne!(doc.blocks[1].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_ne!(doc.blocks[1].flags & BLOCK_FLAG_TIGHT_LIST_ITEM, 0);
+        // Second tight item gets TIGHT_LIST_ITEM, NOT LIST_GROUP_START.
+        assert_eq!(doc.blocks[2].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_ne!(doc.blocks[2].flags & BLOCK_FLAG_TIGHT_LIST_ITEM, 0);
+        // Loose list starts a new top-level list group and does NOT have TIGHT_LIST_ITEM.
+        assert_ne!(doc.blocks[3].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_eq!(doc.blocks[3].flags & BLOCK_FLAG_TIGHT_LIST_ITEM, 0);
+        assert_eq!(doc.blocks[4].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_eq!(doc.blocks[4].flags & BLOCK_FLAG_TIGHT_LIST_ITEM, 0);
+
+        // Two separate top-level blockquotes vs multi-paragraph single blockquote.
+        let q_md = "> Q1 para 1\n>\n> Q1 para 2\n\nPara\n\n> Q2 para 1";
+        let q_doc = parse_document(q_md, DEFAULT_PARSE_FLAGS);
+        assert_eq!(q_doc.blocks.len(), 4);
+        assert_ne!(q_doc.blocks[0].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_eq!(q_doc.blocks[1].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_eq!(q_doc.blocks[2].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_ne!(q_doc.blocks[3].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+
+        // List inside quote must NOT set BLOCK_FLAG_QUOTE_INSIDE_LIST.
+        let list_in_quote = parse_document("> - item 1\n> - item 2", DEFAULT_PARSE_FLAGS);
+        assert_eq!(list_in_quote.blocks.len(), 2);
+        assert_eq!(list_in_quote.blocks[0].nesting.quote_depth, 1);
+        assert_eq!(list_in_quote.blocks[0].nesting.list_depth, 1);
+        assert_ne!(list_in_quote.blocks[0].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_ne!(list_in_quote.blocks[0].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_eq!(list_in_quote.blocks[0].flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+        assert_eq!(list_in_quote.blocks[1].flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+
+        // Quote inside list MUST set BLOCK_FLAG_QUOTE_INSIDE_LIST.
+        let quote_in_list = parse_document("- > quoted in list\n- next", DEFAULT_PARSE_FLAGS);
+        assert_eq!(quote_in_list.blocks.len(), 2);
+        assert_eq!(quote_in_list.blocks[0].nesting.quote_depth, 1);
+        assert_eq!(quote_in_list.blocks[0].nesting.list_depth, 1);
+        assert_ne!(quote_in_list.blocks[0].flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+        assert_ne!(quote_in_list.blocks[0].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+        assert_ne!(quote_in_list.blocks[0].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+        assert_eq!(quote_in_list.blocks[1].flags & BLOCK_FLAG_QUOTE_INSIDE_LIST, 0);
+    }
+
+    #[test]
+    fn outer_list_marker_preserved_when_item_opens_with_nested_list() {
+        let md = "-\n  - nested 1\n  - nested 2\n\n  trailing outer para";
+        let doc = parse_document(md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&doc);
+        assert_eq!(doc.blocks.len(), 4);
+
+        // Block 0: outer depth-1 bullet placeholder preserves the outer marker and list group start.
+        assert_eq!(doc.blocks[0].nesting.list_depth, 1);
+        assert_eq!(doc.blocks[0].nesting.list_marker_kind, ListMarkerKind::Bullet);
+        assert_ne!(doc.blocks[0].flags & BLOCK_FLAG_FIRST_IN_LIST_ITEM, 0);
+        assert_ne!(doc.blocks[0].flags & BLOCK_FLAG_LIST_GROUP_START, 0);
+
+        // Blocks 1 & 2: nested depth-2 bullets.
+        assert_eq!(doc.blocks[1].nesting.list_depth, 2);
+        assert_eq!(doc.blocks[1].nesting.list_marker_kind, ListMarkerKind::Bullet);
+        assert_eq!(doc.blocks[2].nesting.list_depth, 2);
+        assert_eq!(doc.blocks[2].nesting.list_marker_kind, ListMarkerKind::Bullet);
+
+        // Block 3: trailing paragraph continues outer item at depth 1 WITHOUT stealing the marker.
+        assert_eq!(doc.blocks[3].nesting.list_depth, 1);
+        assert_eq!(doc.blocks[3].nesting.list_marker_kind, ListMarkerKind::None);
+        assert_eq!(doc.blocks[3].flags & BLOCK_FLAG_FIRST_IN_LIST_ITEM, 0);
+    }
+
+    #[test]
+    fn gfm_alert_fallback_only_triggers_on_first_paragraph_of_blockquote() {
+        let md = "> First normal paragraph.\n>\n> [!note]\n> Second paragraph must stay quoted.";
+        let doc = parse_document(md, DEFAULT_PARSE_FLAGS);
+        assert_eq!(doc.blocks.len(), 2);
+        assert!(matches!(doc.blocks[0].payload, BlockPayload::Prose { .. }));
+        assert!(matches!(doc.blocks[1].payload, BlockPayload::Prose { .. }));
+        assert_eq!(doc.blocks[0].nesting.quote_depth, 1);
+        assert_eq!(doc.blocks[1].nesting.quote_depth, 1);
+        assert!(doc.visible_text.contains("[!note]"));
+
+        // First paragraph alert still converts cleanly without leaking QUOTE_GROUP_START.
+        let alert_doc = parse_document("> [!note]\n> Alert body", DEFAULT_PARSE_FLAGS);
+        assert_eq!(alert_doc.blocks.len(), 1);
+        assert!(matches!(
+            alert_doc.blocks[0].payload,
+            BlockPayload::Callout {
+                tone: CalloutTone::Note,
+                ..
+            }
+        ));
+        assert_eq!(alert_doc.blocks[0].nesting.quote_depth, 0);
+        assert_eq!(alert_doc.blocks[0].flags & BLOCK_FLAG_QUOTE_GROUP_START, 0);
+    }
+
+    #[test]
+    fn standalone_image_preserves_title_and_inline_math_in_alt_and_links() {
+        let img_md = "![plot of $y=x^2$](https://example.com/plot.png \"Quadratic Plot\")";
+        let img_doc = parse_document(img_md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&img_doc);
+        assert_eq!(img_doc.blocks.len(), 1);
+        let BlockPayload::Image {
+            alt, src, title, ..
+        } = &img_doc.blocks[0].payload
+        else {
+            panic!("expected standalone Image block");
+        };
+        assert_eq!(alt, "plot of y=x^2");
+        assert_eq!(src, "https://example.com/plot.png");
+        assert_eq!(title, "Quadratic Plot");
+
+        // InlineMath inside link and safe tag must stay in reading order.
+        let link_math_md = "See [formula $x^2$ here](https://example.com) and <kbd>$a+b$</kbd>.";
+        let lm_doc = parse_document(link_math_md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&lm_doc);
+        assert_eq!(lm_doc.visible_text, "See formula x^2 here and a+b.");
+
+        // Mixed inline styles inside link preserve per-segment styles and single-run compatibility for uniform links.
+        let simple_link = parse_document("[Docs](https://example.com)", DEFAULT_PARSE_FLAGS);
+        let BlockPayload::Prose { runs: s_runs } = &simple_link.blocks[0].payload else {
+            panic!("expected prose");
+        };
+        assert_eq!(s_runs.len(), 1);
+        assert!(matches!(s_runs[0].payload, InlinePayload::Link { .. }));
+
+        let styled_link = parse_document(
+            "[a **bold** *italic* ~~strike~~ `code`](https://example.com \"T\")",
+            DEFAULT_PARSE_FLAGS,
+        );
+        assert_vis_invariants(&styled_link);
+        assert_eq!(styled_link.visible_text, "a bold italic strike code");
+        let BlockPayload::Prose { runs: m_runs } = &styled_link.blocks[0].payload else {
+            panic!("expected prose");
+        };
+        assert!(m_runs.len() >= 4);
+        assert!(m_runs.iter().all(|r| matches!(
+            &r.payload,
+            InlinePayload::Link { href, title, .. }
+            if href == "https://example.com" && title == "T"
+        )));
+        assert!(m_runs
+            .iter()
+            .any(|r| r.text == "bold" && (r.style & STYLE_STRONG) != 0));
+        assert!(m_runs
+            .iter()
+            .any(|r| r.text == "italic" && (r.style & STYLE_EMPHASIS) != 0));
+        assert!(m_runs
+            .iter()
+            .any(|r| r.text == "strike" && (r.style & STYLE_STRIKETHROUGH) != 0));
+    }
+
+    #[test]
+    fn table_visible_text_separates_non_empty_cells_and_keeps_vis_offsets_consistent() {
+        let md = "| ColA | ColB | ColC |\n| --- | --- | --- |\n| v1 |  | v3 |\n|  | mid |  |";
+        let doc = parse_document(md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&doc);
+        assert_eq!(doc.visible_text, "ColA ColB ColC\nv1 v3\nmid");
+
+        // Verify selection slicing across table produces spaced plain text and valid markdown quote.
+        let total = utf16_len(&doc.visible_text);
+        let sel = slice_selection(md, 0, total);
+        assert_eq!(sel.plain, "ColA ColB ColC\nv1 v3\nmid");
+        assert!(sel.markdown_quote.contains("| ColA | ColB | ColC |"));
     }
 }

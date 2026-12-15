@@ -176,8 +176,9 @@ internal fun ProseSmartTable(block: DisplayBlock.Table, env: ProseRenderEnv) {
     val prose = TimelineTheme.prose
     val surfaces = LocalRiffetSurfaces.current
     val designMetrics = LocalInterfaceStyle.current.metrics
+    val density = LocalDensity.current
     val tableStyle = prose.table.copy(fontFeatureSettings = "tnum")
-    val emDp = (if (tableStyle.fontSize.isSpecified) tableStyle.fontSize.value else 13f).dp
+    val emDp = with(density) { (if (tableStyle.fontSize.isSpecified) tableStyle.fontSize else 13.sp).toDp() }
     val padV = prose.tableCellVertical
     val padH = prose.tableCellHorizontal
 
@@ -372,7 +373,7 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
     val pieceCount = remember(rawLines.size) { ((rawLines.size - 1) / PROSE_CODE_PIECE_LINES) + 1 }
     val progressive = pieceCount > 3 && block.highlightLines.isNotEmpty()
     val visibleFlags = remember(pieceCount, progressive) { if (progressive) List(pieceCount) { mutableStateOf(it < 2) } else emptyList() }
-    val lineStyle = env.codeStyle.copy(lineHeight = 20.sp)
+    val lineStyle = if (env.codeStyle.lineHeight.isSpecified) env.codeStyle else env.codeStyle.copy(lineHeight = 20.sp)
 
     Column(Modifier.fillMaxWidth().clip(shape).background(LocalRiffetSurfaces.current.card)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp, end = 2.dp)) {
@@ -455,7 +456,8 @@ internal fun ProseDiffBlock(block: DisplayBlock.Diff, env: ProseRenderEnv) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val anchor = LocalFindAnchor.current
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
-    val lineStyle = env.codeStyle.copy(lineHeight = 20.sp, fontFeatureSettings = "tnum")
+    val baseCodeStyle = if (env.codeStyle.lineHeight.isSpecified) env.codeStyle else env.codeStyle.copy(lineHeight = 20.sp)
+    val lineStyle = baseCodeStyle.copy(fontFeatureSettings = "tnum")
     val lineVisStarts = remember(block.lines, block.visUtf16Start) {
         buildLineVisStarts(block.visUtf16Start, block.lines.size) { block.lines[it].text.length }
     }
@@ -557,8 +559,9 @@ internal fun ProseDiagramBlock(block: DisplayBlock.Diagram, codeStyle: TextStyle
         if (canPreview && preview) {
             ServerContentPreview("/mermaid", source = block.source, language = block.engine.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
         } else {
+            val diagramStyle = if (codeStyle.lineHeight.isSpecified) codeStyle else codeStyle.copy(lineHeight = 20.sp)
             Text(
-                block.source, style = codeStyle.copy(lineHeight = 20.sp), color = colors.fg, softWrap = false,
+                block.source, style = diagramStyle, color = colors.fg, softWrap = false,
                 modifier = Modifier.riffetHorizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
             )
         }
@@ -572,7 +575,7 @@ internal fun ProseCalloutBlock(block: DisplayBlock.Callout, env: ProseRenderEnv)
     val (accent, defaultTitle, icon) = when (block.tone) {
         CalloutTone.Note -> Triple(colors.accent, "Note", RiffetIcons.CircleAlert)
         CalloutTone.Tip -> Triple(colors.success, "Tip", RiffetIcons.CircleCheck)
-        CalloutTone.Important -> Triple(colors.chart4, "Important", RiffetIcons.CircleAlert)
+        CalloutTone.Important -> Triple(colors.accent, "Important", RiffetIcons.CircleAlert)
         CalloutTone.Warning -> Triple(colors.warning, "Warning", RiffetIcons.Warning)
         CalloutTone.Caution -> Triple(colors.danger, "Caution", RiffetIcons.Error)
     }

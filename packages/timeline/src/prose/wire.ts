@@ -36,6 +36,10 @@ export const BLOCK_FLAGS = {
   FIRST_IN_LIST_ITEM: 1 << 1,
   TIGHT_SPACING: 1 << 2,
   SETTLED: 1 << 3,
+  TIGHT_LIST_ITEM: 1 << 4,
+  QUOTE_GROUP_START: 1 << 5,
+  LIST_GROUP_START: 1 << 6,
+  QUOTE_INSIDE_LIST: 1 << 7,
 } as const;
 
 export const CODE_FLAGS = {

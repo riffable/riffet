@@ -46,7 +46,7 @@ Riffet 四端（Web、macOS、iOS、Android）坚持「KMP 共享业务逻辑 + 
 - **17 种 `DisplayBlock`**：`Prose (0)`、`Heading (1)`、`Code (2)`、`Diff (3)`、`Table (4)`、`MathBlock (5)`、`Diagram (6)`、`Image (7)`、`Callout (8)`、`Details (9)`、`Tabs (10)`、`Metrics (11)`、`Steps (12)`、`Artifact (13)`、`QuoteChip (14)`、`Rule (15)`、`FootnoteSection (16)`。
 - **12 种 `InlineRun`**：`Text (0)`、`Code (1)`（自动实体化本地 `file:line`）、`Link (2)`（区分 `Web`/`File`/`Text`/`Artifact`）、`MathInline (3)`、`ImageInline (4)`、`Kbd (5)`、`Sup (6)`、`Sub (7)`、`Break (8)`、`FootnoteRef (9)`、`Citation (10)`、`Mention (11)`。
 - **双坐标系**：每个块与行内运行同时携带 `src_utf16` 与全局唯一 `vis_utf16`。装饰性外部来源 `Citation`（`[[^cite:id|label|url]]`）携带 `STYLE_NON_COPYABLE` 且 `vis_utf16_start == vis_utf16_end`，不污染复制、搜索与 Marks 定位。
-- **正文与宽块行长分离**：每个块标注 `WidthClass`（`Prose` 舒适行长 / `Wide` 满阅读列宽 / `Full` 宽幅 Artifact）。
+- **块级宽度分级（`WidthClass`）**：每个块标注 `WidthClass`（`Prose` / `Wide` / `Full` 宽幅 Artifact）；Web 会话列与各容器由外层 `--content-width` 与阅读列统一决定正文阅读宽度，不再额外硬截断正文窄于用户所选列宽。
 - **表格阻尼列宽**：Rust 侧统一按 `MarkdownTable.tsx` 公式（`charUnits` 全角=2/半角=1、`maxLine <= 16` 判 `isShort`、开方阻尼 `3 + 1.1*sqrt(M)` 夹在 `[7, 18]` em + 边框内边距补偿）输出 `min_em_x10`，四端表格视觉与列宽完全一致。
 
 ### 3.3 14 角色语法高亮、词级 Diff 与离线矢量数学

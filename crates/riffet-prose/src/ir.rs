@@ -343,6 +343,10 @@ pub const BLOCK_FLAG_FENCE_OPEN: u8 = 1 << 0;
 pub const BLOCK_FLAG_FIRST_IN_LIST_ITEM: u8 = 1 << 1;
 pub const BLOCK_FLAG_TIGHT_SPACING: u8 = 1 << 2;
 pub const BLOCK_FLAG_SETTLED: u8 = 1 << 3;
+pub const BLOCK_FLAG_TIGHT_LIST_ITEM: u8 = 1 << 4;
+pub const BLOCK_FLAG_QUOTE_GROUP_START: u8 = 1 << 5;
+pub const BLOCK_FLAG_LIST_GROUP_START: u8 = 1 << 6;
+pub const BLOCK_FLAG_QUOTE_INSIDE_LIST: u8 = 1 << 7;
 
 // Code block flag bits.
 pub const CODE_FLAG_MARKDOWN_PREVIEWABLE: u8 = 1 << 0;

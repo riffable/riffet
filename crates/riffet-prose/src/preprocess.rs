@@ -56,18 +56,27 @@ pub fn closes_fence(line: &str, ch: char, size: usize) -> bool {
 }
 
 /// Converts `_`/`__`/`___` emphasis spans containing CJK characters into `*` runs
-/// while preserving code fences, inline code, link targets, ref link definitions
+/// while preserving code fences, inline code, math spans, link targets, ref link definitions
 /// (excluding `[^` footnotes), and bare URLs/paths.
 pub fn relax_underscore_emphasis(md: &str) -> String {
     if !md.contains('_') {
         return md.to_string();
     }
-    transform_lines(md, |line, code_mask| {
-        if !line.contains('_') || is_non_footnote_ref_def(line) || !line.chars().any(is_cjk) {
+    let mut display_math: Option<DisplayMathDelimiter> = None;
+    transform_lines_stateful(md, |line, code_mask| {
+        if update_display_math_fence_state(line, &mut display_math) {
+            return line.to_string();
+        }
+        if display_math.is_some()
+            || !line.contains('_')
+            || is_non_footnote_ref_def(line)
+            || !line.chars().any(is_cjk)
+        {
             return line.to_string();
         }
         let mut prot = code_mask.to_vec();
         mark_link_targets(line, code_mask, &mut prot);
+        mark_inline_math_spans(line, &prot.clone(), &mut prot);
         mark_bare_url_or_path_tokens(line, &mut prot);
 
         // Collect candidate unescaped `_` runs of length 1..=3 outside protected spans.
@@ -584,23 +593,37 @@ pub fn protect_single_tilde(md: &str) -> String {
 
 /// Inserts `\u{200B}` between a `*`/`~` delimiter run and adjacent punctuation when
 /// the opposite side is an alphanumeric word character and at least one side is CJK,
-/// fixing CommonMark flanking rules for cases like `**结论：**正文` and `~~旧值：~~新值`.
+/// fixing CommonMark flanking rules for cases like `**结论：**正文` and `~~旧值：~~新值`,
+/// while preserving code fences, inline code, link targets, angle spans, and math spans.
 pub fn cjk_friendly_emphasis(md: &str) -> String {
     if !md.contains('*') && !md.contains('~') {
         return md.to_string();
     }
-    transform_lines(md, |line, code_mask| {
-        if (!line.contains('*') && !line.contains('~')) || !line.chars().any(is_cjk) {
+    let mut display_math: Option<DisplayMathDelimiter> = None;
+    transform_lines_stateful(md, |line, code_mask| {
+        if update_display_math_fence_state(line, &mut display_math) {
             return line.to_string();
         }
+        if display_math.is_some()
+            || (!line.contains('*') && !line.contains('~'))
+            || is_non_footnote_ref_def(line)
+            || !line.chars().any(is_cjk)
+        {
+            return line.to_string();
+        }
+        let mut prot = code_mask.to_vec();
+        mark_link_targets(line, code_mask, &mut prot);
+        mark_angle_spans(line, code_mask, &mut prot);
+        mark_inline_math_spans(line, &prot.clone(), &mut prot);
+
         let bytes = line.as_bytes();
         let mut out = String::with_capacity(line.len() + 12);
         let mut i = 0;
         while i < bytes.len() {
             let b = bytes[i];
-            if (b == b'*' || b == b'~') && !code_mask[i] && !is_escaped(bytes, i) {
+            if (b == b'*' || b == b'~') && !prot[i] && !is_escaped(bytes, i) {
                 let run = byte_run(bytes, i, b);
-                if b == b'*' || run >= 2 {
+                if (b == b'*' || run >= 2) && !prot[i..i + run].iter().any(|&p| p) {
                     let before = line[..i].chars().next_back();
                     let after = line[i + run..].chars().next();
                     let insert_before = match (before, after) {
@@ -939,10 +962,6 @@ fn scan_code_mask(line: &str, backticks: &mut Option<usize>) -> Vec<bool> {
     mask
 }
 
-fn transform_lines(md: &str, mut f: impl FnMut(&str, &[bool]) -> String) -> String {
-    transform_lines_stateful(md, |line, mask| f(line, mask))
-}
-
 fn transform_lines_stateful(md: &str, mut f: impl FnMut(&str, &[bool]) -> String) -> String {
     let mut out = String::with_capacity(md.len());
     let mut fence: Option<(char, usize)> = None;
@@ -1096,11 +1115,30 @@ fn mark_angle_spans(line: &str, code_mask: &[bool], out: &mut [bool]) {
     }
 }
 
-/// Marks single-`$` Pandoc math spans and single-line `$$...$$` spans in `out`.
+/// Marks single-`$` Pandoc math spans, single-line `$$...$$`, `\(...\)`, and `\[...\]` spans in `out`.
 fn mark_inline_math_spans(line: &str, base_prot: &[bool], out: &mut [bool]) {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
+        if b[i] == b'\\' && !base_prot[i] && !is_escaped(b, i) {
+            if b.get(i + 1) == Some(&b'(') {
+                if let Some(close) = find_unescaped_seq(line, b"\\)", i + 2, base_prot) {
+                    for m in &mut out[i..close + 2] {
+                        *m = true;
+                    }
+                    i = close + 2;
+                    continue;
+                }
+            } else if b.get(i + 1) == Some(&b'[') {
+                if let Some(close) = find_unescaped_seq(line, b"\\]", i + 2, base_prot) {
+                    for m in &mut out[i..close + 2] {
+                        *m = true;
+                    }
+                    i = close + 2;
+                    continue;
+                }
+            }
+        }
         if b[i] == b'$' && !base_prot[i] && !is_escaped(b, i) {
             let run = byte_run(b, i, b'$');
             if run == 2 {
@@ -1170,6 +1208,48 @@ fn find_valid_dollar_close(line: &str, open: usize, prot: &[bool]) -> Option<usi
 fn is_display_math_fence_line(line: &str) -> bool {
     let rest = remove_container_prefix(line).trim();
     rest == "$$"
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisplayMathDelimiter {
+    Dollar,
+    Bracket,
+}
+
+fn update_display_math_fence_state(
+    line: &str,
+    state: &mut Option<DisplayMathDelimiter>,
+) -> bool {
+    let rest = remove_container_prefix(line).trim();
+    match *state {
+        None => {
+            if rest == "$$" {
+                *state = Some(DisplayMathDelimiter::Dollar);
+                true
+            } else if rest == r"\[" {
+                *state = Some(DisplayMathDelimiter::Bracket);
+                true
+            } else {
+                false
+            }
+        }
+        Some(DisplayMathDelimiter::Dollar) => {
+            if rest == "$$" {
+                *state = None;
+                true
+            } else {
+                false
+            }
+        }
+        Some(DisplayMathDelimiter::Bracket) => {
+            if rest == r"\]" {
+                *state = None;
+                true
+            } else {
+                false
+            }
+        }
+    }
 }
 
 /// Marks bare URL/path tokens (containing `http(s)://`, `file://`, `www.`, `/`, or `.ext`)
@@ -2495,6 +2575,52 @@ mod tests {
         assert!(
             elapsed.as_millis() < 500,
             "visible_text_fast took too long: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn cjk_emphasis_and_relax_underscore_protect_link_targets_and_math() {
+        // Link targets with `*`/`~` and CJK on the same line must never receive `\u{200B}`.
+        assert_eq!(
+            cjk_friendly_emphasis("[中文链接](https://example.com/中文:*a~~b) 与 **结论：**正文"),
+            "[中文链接](https://example.com/中文:*a~~b) 与 **结论：\u{200B}**正文"
+        );
+        assert_eq!(
+            cjk_friendly_emphasis("访问 <https://example.com/中文:*a> 与 **结论：**正文"),
+            "访问 <https://example.com/中文:*a> 与 **结论：\u{200B}**正文"
+        );
+        // Inline and display math spans must never receive `\u{200B}` or `_` -> `*` rewrites.
+        assert_eq!(
+            cjk_friendly_emphasis("公式 $a:*中文$ 与 $$b:*中文$$ 与 **结论：**正文"),
+            "公式 $a:*中文$ 与 $$b:*中文$$ 与 **结论：\u{200B}**正文"
+        );
+        assert_eq!(
+            cjk_friendly_emphasis("$$\na:*中文\n$$\n**结论：**正文"),
+            "$$\na:*中文\n$$\n**结论：\u{200B}**正文"
+        );
+        assert_eq!(
+            relax_underscore_emphasis("公式 $x + _中文_ + y$ 与 _正文_"),
+            "公式 $x + _中文_ + y$ 与 *正文*"
+        );
+        assert_eq!(
+            relax_underscore_emphasis(r"公式 \(x + _中文_ + y\) 与 _正文_"),
+            r"公式 \(x + _中文_ + y\) 与 *正文*"
+        );
+        assert_eq!(
+            relax_underscore_emphasis(r"\[ \text{甲}_{1} + \text{乙}_{2} \] 与 _正文_"),
+            r"\[ \text{甲}_{1} + \text{乙}_{2} \] 与 *正文*"
+        );
+        assert_eq!(
+            relax_underscore_emphasis("\\[\n\\text{甲}_{1} + \\text{乙}_{2}\n\\]\n_正文_"),
+            "\\[\n\\text{甲}_{1} + \\text{乙}_{2}\n\\]\n*正文*"
+        );
+        assert_eq!(
+            relax_underscore_emphasis("$$\n_中文_ + a\n$$\n_正文_"),
+            "$$\n_中文_ + a\n$$\n*正文*"
+        );
+        assert_eq!(
+            relax_underscore_emphasis("见 [链接](https://example.com/_中文_路径) 和 _正文_"),
+            "见 [链接](https://example.com/_中文_路径) 和 *正文*"
         );
     }
 }

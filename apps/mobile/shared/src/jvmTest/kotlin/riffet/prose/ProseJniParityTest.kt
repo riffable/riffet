@@ -31,6 +31,7 @@ import riffet.ui.timeline.PROSE_CODE_PIECE_LINES
 import riffet.ui.timeline.ProseMarkColor
 import riffet.ui.timeline.ProseMarkSpan
 import riffet.ui.timeline.ProseRichDocument
+import riffet.ui.timeline.ProseScale
 import riffet.ui.timeline.TimelineTheme
 import riffet.ui.timeline.applyBlockOverlays
 import riffet.ui.timeline.buildHighlightedCodePiece
@@ -39,7 +40,9 @@ import riffet.ui.timeline.displayCharUnits
 import riffet.ui.timeline.extractHeadings
 import riffet.ui.timeline.forEachLineSegment
 import riffet.ui.timeline.isSafeExternalUrl
+import riffet.ui.timeline.proseContinuedQuoteDepth
 import riffet.ui.timeline.proseFlagsFor
+import riffet.ui.timeline.proseGapBetween
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -899,5 +902,92 @@ class ProseJniParityTest {
             waitForIdle()
             assertNotNull(anchor.place, "Expected FindAnchor to attach for needle '$needle'")
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun phase3BlockFlagsSpacingQuoteContinuityAndSoftBreaksWorkInCompose() = runComposeUiTest {
+        assertEquals(1 shl 4, BlockFlags.TIGHT_LIST_ITEM)
+        assertEquals(1 shl 5, BlockFlags.QUOTE_GROUP_START)
+        assertEquals(1 shl 6, BlockFlags.LIST_GROUP_START)
+        assertEquals(1 shl 7, BlockFlags.QUOTE_INSIDE_LIST)
+
+        fun block(
+            id: Long,
+            quoteDepth: Int = 0,
+            listDepth: Int = 0,
+            marker: ListMarkerKind = ListMarkerKind.None,
+            flags: Int = 0,
+        ) = DisplayBlock.Prose(
+            meta = BlockMeta(
+                id = id, hash = id, widthClass = WidthClass.Prose,
+                quoteDepth = quoteDepth, listDepth = listDepth,
+                listMarkerKind = marker, listOrder = 0, flags = flags,
+                srcUtf16Start = 0, srcUtf16End = 0, visUtf16Start = 0, visUtf16End = 0,
+            ),
+            runs = emptyList(),
+        )
+
+        var capturedProse: ProseScale? = null
+        val softBreakMd = "Hard wrapped\nparagraph sentence.\n\n100. Wide ordered marker\n\n> Quote para one\n>\n> Quote para two"
+        val softDoc = assertNotNull(ProseEngine.parse(softBreakMd))
+        val constrainedDoc = assertNotNull(ProseEngine.parse("Constrained measure paragraph."))
+
+        setContent {
+            RiffetTheme(darkTheme = false) {
+                capturedProse = TimelineTheme.prose
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ProseRichDocument(
+                        doc = softDoc,
+                        color = TimelineTheme.colors.fg,
+                        style = TimelineTheme.prose.body,
+                        codeStyle = TimelineTheme.prose.code,
+                    )
+                    ProseRichDocument(
+                        doc = constrainedDoc,
+                        color = TimelineTheme.colors.fg,
+                        style = TimelineTheme.prose.body,
+                        codeStyle = TimelineTheme.prose.code,
+                        constrainProseMeasure = true,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+
+        // Soft break inside a hard-wrapped paragraph must render as a space, not a newline.
+        onNodeWithText("Hard wrapped paragraph sentence.").assertExists()
+        onNodeWithText("100.").assertExists()
+        onNodeWithText("Constrained measure paragraph.").assertExists()
+
+        val prose = assertNotNull(capturedProse)
+        val leadIn = block(1, flags = BlockFlags.TIGHT_SPACING)
+        val tightA = block(2, listDepth = 1, marker = ListMarkerKind.Bullet, flags = BlockFlags.TIGHT_LIST_ITEM)
+        val tightB = block(3, listDepth = 1, marker = ListMarkerKind.Bullet, flags = BlockFlags.TIGHT_LIST_ITEM)
+        val newList = block(4, listDepth = 1, marker = ListMarkerKind.Bullet, flags = BlockFlags.TIGHT_LIST_ITEM or BlockFlags.LIST_GROUP_START)
+        val looseA = block(5, listDepth = 1, marker = ListMarkerKind.Bullet)
+        val looseB = block(6, listDepth = 1, marker = ListMarkerKind.Bullet)
+        val cont = block(7, listDepth = 1, marker = ListMarkerKind.None)
+        val nested = block(8, listDepth = 2, marker = ListMarkerKind.Bullet)
+
+        assertEquals(prose.item * 2, proseGapBetween(leadIn, tightA, prose))
+        assertEquals(prose.item * 2, proseGapBetween(tightA, tightB, prose))
+        assertEquals(prose.paragraph, proseGapBetween(tightB, newList, prose))
+        assertEquals(prose.paragraph, proseGapBetween(looseA, looseB, prose))
+        assertEquals(prose.itemBlock, proseGapBetween(looseA, cont, prose))
+        assertEquals(prose.nestedList, proseGapBetween(looseA, nested, prose))
+
+        val q1 = block(10, quoteDepth = 1, flags = BlockFlags.QUOTE_GROUP_START)
+        val q2 = block(11, quoteDepth = 2)
+        val q3 = block(12, quoteDepth = 1, flags = BlockFlags.QUOTE_GROUP_START)
+        assertEquals(1, proseContinuedQuoteDepth(q1, q2))
+        assertEquals(0, proseContinuedQuoteDepth(q2, q3))
+        assertEquals(prose.paragraph, proseGapBetween(q2, q3, prose))
+
+        val qInList1 = block(20, quoteDepth = 1, listDepth = 1, marker = ListMarkerKind.Bullet, flags = BlockFlags.QUOTE_INSIDE_LIST)
+        val qInList2 = block(21, quoteDepth = 1, listDepth = 1, marker = ListMarkerKind.None, flags = BlockFlags.QUOTE_INSIDE_LIST)
+        val qInListNext = block(22, quoteDepth = 1, listDepth = 1, marker = ListMarkerKind.Bullet, flags = BlockFlags.QUOTE_INSIDE_LIST)
+        assertEquals(1, proseContinuedQuoteDepth(qInList1, qInList2))
+        assertEquals(0, proseContinuedQuoteDepth(qInList2, qInListNext))
     }
 }

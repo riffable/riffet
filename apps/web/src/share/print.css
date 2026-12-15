@@ -90,9 +90,20 @@ html[data-riffet-print] #root {
 
 .share-print .md-code,
 .share-print .md pre,
-.share-print .md .katex-display {
+.share-print .md .katex-display,
+.share-print .md-diff-scroll {
   max-height: none;
   overflow: visible;
+}
+
+.share-print .md-diff-scroll > div {
+  width: 100%;
+}
+
+.share-print .md-diff-scroll .whitespace-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .share-print .md-code pre,
@@ -107,9 +118,15 @@ html[data-riffet-print] #root {
 }
 
 .share-print .md-code-head button,
+.share-print .md .md-table-bar,
+.share-print .md .md-table-copy,
 .share-print [data-slot="message-meta"] button,
 .share-print [data-image-placeholder] {
   display: none;
+}
+
+.share-print .md .md-table-wrap {
+  width: 100%;
 }
 
 .share-print .md .md-table {
@@ -195,6 +212,8 @@ html[data-riffet-print] #root {
   .share-session [data-transcript-scroll] ~ nav,
   .share-session [data-transcript-scroll] ~ button,
   .share-session .md-code-head button,
+  .share-session .md-table-bar,
+  .share-session .md-table-copy,
   .share-session [data-slot="message-meta"] button {
     display: none !important;
   }

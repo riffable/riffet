@@ -1761,6 +1761,11 @@ msgstr ""
 msgid "提示"
 msgstr ""
 
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "提示"
+msgstr ""
+
 #. placeholder {0}: content.slice(0, answer)
 #: src/app/session/SessionReferences.tsx
 msgid "提问节选：{0}"
@@ -2445,6 +2450,16 @@ msgstr ""
 msgid "沿此分支继续"
 msgstr ""
 
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "注意"
+msgstr ""
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "注记"
+msgstr ""
+
 #: src/app/session/nativeRunCommands.ts
 msgid "消息可能已执行，无法恢复为新消息"
 msgstr ""
@@ -2764,6 +2779,10 @@ msgstr ""
 msgid "缩小 · {0}滚轮"
 msgstr ""
 
+#: src/app/session/ProseRichBlocks.tsx
+msgid "脚注"
+msgstr ""
+
 #: src/app/session/ApprovalPicker.tsx
 msgid "自主读写文件、执行命令"
 msgstr ""
@@ -2934,6 +2953,11 @@ msgstr ""
 
 #: src/app/session/ToolsPicker.tsx
 msgid "调用其他 Agent"
+msgstr ""
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "警告"
 msgstr ""
 
 #. placeholder {0}: usage.cost.currency
@@ -3213,6 +3237,11 @@ msgstr ""
 
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "重置"
+msgstr ""
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "重要"
 msgstr ""
 
 #: src/app/model-chat/ModelChatSession.tsx

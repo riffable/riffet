@@ -87,6 +87,7 @@ export interface ProseRenderContextValue {
   readonly mathModules?: MathModules;
   readonly chapters: boolean;
   readonly frozen: boolean;
+  readonly footnoteIdPrefix: string;
   readonly InlineRuns: ComponentType<{ runs: readonly InlineRun[] }>;
   readonly BlockList: ComponentType<{ blocks: readonly DisplayBlock[] }>;
   readonly MarkdownPreview: ComponentType<{ code: string; streaming: boolean; scopeKey: string }>;
@@ -98,6 +99,7 @@ export const ProseRenderContext = createContext<ProseRenderContextValue>({
   diagramFrame: defaultDiagramFrame,
   chapters: false,
   frozen: false,
+  footnoteIdPrefix: 'prose',
   InlineRuns: EmptyInlineRuns,
   BlockList: EmptyBlockList,
   MarkdownPreview: EmptyMarkdownPreview,
@@ -119,48 +121,38 @@ function isAscii(text: string): boolean {
   return true;
 }
 
-interface RoleStyleEntry {
-  readonly cls: string;
-  readonly style: CSSProperties;
-  readonly italicStyle: CSSProperties;
-}
+const ASCII_BOX_DRAWING_RE = /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬]/;
 
-function roleEntry(cls: string, color: string, baseStyle?: CSSProperties): RoleStyleEntry {
-  return { cls, style: baseStyle ? { color, ...baseStyle } : { color }, italicStyle: { color, fontStyle: 'italic' } };
-}
-
-/** Maps `SyntaxRole` discriminants (`0..=16`) to existing `.token.*` classes and `--code-*` tokens. */
-const ROLE_STYLES: readonly (RoleStyleEntry | null)[] = [
+/** Maps `SyntaxRole` discriminants (`0..=16`) to `.token.*` CSS classes so theme and share-card palettes apply cleanly. */
+const ROLE_CLASSES: readonly (string | null)[] = [
   null,
-  roleEntry('token comment', 'var(--code-comment)', { fontStyle: 'var(--code-comment-style, italic)' }),
-  roleEntry('token keyword', 'var(--code-keyword)'),
-  roleEntry('token string', 'var(--code-string)'),
-  roleEntry('token number', 'var(--code-number)'),
-  roleEntry('token constant', 'var(--code-constant)'),
-  roleEntry('token function', 'var(--code-declaration)'),
-  roleEntry('token class-name', 'var(--code-type)'),
-  roleEntry('token property', 'var(--code-property)'),
-  roleEntry('token namespace', 'var(--code-namespace)'),
-  roleEntry('token tag', 'var(--code-tag)'),
-  roleEntry('token attr-name', 'var(--code-attribute)'),
-  roleEntry('token annotation', 'var(--code-annotation)'),
-  roleEntry('token escape', 'var(--code-escape)'),
-  roleEntry('token title', 'var(--code-heading)'),
-  roleEntry('token punctuation', 'var(--code-punctuation, var(--code-fg))'),
-  roleEntry('token url', 'var(--code-link, var(--accent))'),
+  'token comment',
+  'token keyword',
+  'token string',
+  'token number',
+  'token constant',
+  'token function',
+  'token class-name',
+  'token property',
+  'token namespace',
+  'token tag',
+  'token attr-name',
+  'token annotation',
+  'token escape',
+  'token title',
+  'token punctuation',
+  'token url',
 ];
 
-const ITALIC_ONLY_STYLE: CSSProperties = { fontStyle: 'italic' };
-
 function pushHighlightToken(out: ReactNode[], key: number, seg: string, tok: HighlightToken): void {
-  const entry = ROLE_STYLES[tok.role];
-  if (!entry) {
-    out.push(tok.italic ? <span key={key} className="token italic" style={ITALIC_ONLY_STYLE}>{seg}</span> : seg);
+  const cls = ROLE_CLASSES[tok.role];
+  if (!cls) {
+    out.push(tok.italic ? <span key={key} className="token italic">{seg}</span> : seg);
     return;
   }
   const useItalic = tok.italic && tok.role !== 1;
   out.push(
-    <span key={key} className={useItalic ? `${entry.cls} italic` : entry.cls} style={useItalic ? entry.italicStyle : entry.style}>
+    <span key={key} className={useItalic ? `${cls} italic` : cls}>
       {seg}
     </span>,
   );
@@ -313,7 +305,9 @@ export function CodeBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
   const open = (block.flags & BLOCK_FLAGS.FENCE_OPEN) !== 0;
   const empty = !open && !block.code.trim();
   const place = `md-prose-code:${block.id.toString()}:${block.srcUtf16Start}`;
-  const [wrapped, setWrapped] = useRemembered(`${place}:wrap`, true);
+  const [wrapOverride, setWrapped] = useRemembered<boolean | undefined>(`${place}:wrap`, undefined);
+  const hasBoxDrawing = useMemo(() => ASCII_BOX_DRAWING_RE.test(block.code), [block.code]);
+  const wrapped = wrapOverride ?? !hasBoxDrawing;
   const [previewOverride, setPreview] = useRemembered<boolean | undefined>(`${place}:preview`, undefined);
 
   const fenceToken = (block.info || block.lang).trim().toLowerCase().split(/[\s:,]/, 1)[0] ?? '';
@@ -531,7 +525,7 @@ export function DiffBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
         </span>
         <CopyButton text={rawDiff} label={t`复制代码`} className="no-hover:size-11 no-hover:justify-center no-hover:px-0" />
       </div>
-      <div className="max-h-96 overflow-auto py-1 font-mono text-xs leading-[18px]">
+      <div className="md-diff-scroll max-h-96 overflow-auto py-1 font-mono text-xs leading-(--text-xs--line-height)">
         <div className="w-max min-w-full">
           {block.lines.map((line, index) => {
             if (line.kind === 'hunk') {
@@ -626,6 +620,13 @@ export function TableBlockView({ block }: { block: Extract<DisplayBlock, { kind:
   const headerRow = block.rows[0];
   const bodyRows = block.rows.slice(1);
 
+  const colStyle = (ci: number): CSSProperties | undefined => {
+    const col = block.columns[ci];
+    return col && col.minEmX10 > 0
+      ? ({ '--col-min': `${col.minEmX10 / 10}em` } as CSSProperties)
+      : undefined;
+  };
+
   return (
     <div className="md-table-wrap group/table">
       {markdownTable && (
@@ -647,11 +648,8 @@ export function TableBlockView({ block }: { block: Extract<DisplayBlock, { kind:
                 {headerRow.map((cell, ci) => {
                   const col = block.columns[ci];
                   const align = col && col.align !== 'none' ? col.align : undefined;
-                  const style: CSSProperties | undefined = col && col.minEmX10 > 0
-                    ? ({ '--col-min': `${col.minEmX10 / 10}em` } as CSSProperties)
-                    : undefined;
                   return (
-                    <th key={ci} align={align} data-short={cell.isShort || undefined} style={style}>
+                    <th key={ci} align={align} data-short={cell.isShort || undefined} style={colStyle(ci)}>
                       <InlineRuns runs={cell.runs} />
                     </th>
                   );
@@ -667,7 +665,7 @@ export function TableBlockView({ block }: { block: Extract<DisplayBlock, { kind:
                     const col = block.columns[ci];
                     const align = col && col.align !== 'none' ? col.align : undefined;
                     return (
-                      <td key={ci} align={align} data-short={cell.isShort || undefined}>
+                      <td key={ci} align={align} data-short={cell.isShort || undefined} style={colStyle(ci)}>
                         <InlineRuns runs={cell.runs} />
                       </td>
                     );
@@ -683,10 +681,23 @@ export function TableBlockView({ block }: { block: Extract<DisplayBlock, { kind:
 }
 
 export function CalloutBlockView({ block }: { block: Extract<DisplayBlock, { kind: 'callout' }> }) {
+  const { t } = useLingui();
   const { BlockList } = useContext(ProseRenderContext);
+  const title = useMemo(() => {
+    const raw = block.title.trim();
+    if (!raw) return '';
+    switch (raw.toLowerCase()) {
+      case 'note': return t({ message: '注记', context: 'prose-callout-title' });
+      case 'tip': return t({ message: '提示', context: 'prose-callout-title' });
+      case 'important': return t({ message: '重要', context: 'prose-callout-title' });
+      case 'warning': return t({ message: '警告', context: 'prose-callout-title' });
+      case 'caution': return t({ message: '注意', context: 'prose-callout-title' });
+      default: return block.title;
+    }
+  }, [block.title, t]);
   return (
     <div className="md-callout" data-tone={block.tone}>
-      {block.title && <strong className="md-callout-title">{block.title}</strong>}
+      {title && <strong className="md-callout-title">{title}</strong>}
       <div className="md-callout-body">
         <BlockList blocks={block.blocks} />
       </div>
@@ -878,14 +889,14 @@ export function QuoteChipBlockView({ block }: { block: Extract<DisplayBlock, { k
 }
 
 export function FootnoteSectionBlockView({ block }: { block: Extract<DisplayBlock, { kind: 'footnoteSection' }> }) {
-  const { InlineRuns } = useContext(ProseRenderContext);
+  const { InlineRuns, footnoteIdPrefix } = useContext(ProseRenderContext);
   if (block.items.length === 0) return null;
   return (
     <section data-footnotes>
-      <h2>Footnotes</h2>
+      <h2><Trans>脚注</Trans></h2>
       <ol>
         {block.items.map((item) => (
-          <li key={item.index} value={item.index} data-footnote-id={item.label}>
+          <li key={item.index} id={`${footnoteIdPrefix}-fn-${encodeURIComponent(item.label)}`} value={item.index} data-footnote-id={item.label}>
             <InlineRuns runs={item.runs} />
           </li>
         ))}

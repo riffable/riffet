@@ -81,7 +81,7 @@ enum ProseTypography {
     }
     static func heading(level: UInt8, bodySize: CGFloat) -> Font {
         let delta: CGFloat = switch level { case 1: 6; case 2: 3; case 3: 1; default: 0 }
-        let size = max(12, bodySize + delta); return Font.system(size: size, weight: .semibold)
+        let size = max(12, bodySize + delta); return Font.system(size: size, weight: .medium)
     }
     static func monoBody(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
         let size = max(11, bodySize - 1); return Font.system(size: size, weight: weight, design: .monospaced)
@@ -432,6 +432,7 @@ struct ProseInlineRunsView: View {
     var body: some View {
         buildFlowText()
             .font(baseFont ?? ProseTypography.body(ctx.bodyFontSize))
+            .lineSpacing(max(2, (ctx.bodyFontSize * 0.42).rounded()))
             .foregroundStyle(resolvedBaseColor)
             .environment(\.openURL, OpenURLAction(handler: handleOpenURL))
             .task(id: unsupportedMathTexs) {
@@ -556,11 +557,10 @@ struct ProseInlineRunsView: View {
             if let path = filePath, !path.isEmpty,
                let fileURL = FileLink.url(path: path, line: fileLine > 0 ? Int(fileLine) : nil) {
                 piece.foregroundColor = defaultInk
-                piece.underlineStyle = Text.LineStyle(pattern: .dot, color: palette.lineStrong)
+                piece.underlineStyle = Text.LineStyle(pattern: .dash, color: palette.lineStrong)
                 piece.link = fileURL
             } else {
                 piece.foregroundColor = palette.fg2
-                piece.backgroundColor = palette.bgSubtle
             }
         case let .link(href, kind, filePath, fileLine, _):
             switch kind {
@@ -576,7 +576,7 @@ struct ProseInlineRunsView: View {
                 let resolvedLine = fileLine > 0 ? Int(fileLine) : parsed?.line
                 if !resolvedPath.isEmpty, let fileURL = FileLink.url(path: resolvedPath, line: resolvedLine) {
                     piece.foregroundColor = palette.accent
-                    piece.underlineStyle = Text.LineStyle(pattern: .solid, color: palette.lineStrong)
+                    piece.underlineStyle = Text.LineStyle(pattern: .dash, color: palette.lineStrong)
                     piece.link = fileURL
                 }
             case .artifact:
@@ -601,7 +601,6 @@ struct ProseInlineRunsView: View {
         case .mathInline:
             piece.font = ProseTypography.monoCode(size)
             piece.foregroundColor = palette.fg2
-            piece.backgroundColor = palette.bgSubtle
         case .imageInline:
             piece.foregroundColor = palette.fg3
         case .sup:
@@ -682,41 +681,171 @@ enum ProseBlockFlattener {
     }
 }
 
+/// Stably keyed block wrapper combining wire `block.id` with a duplicate-occurrence disambiguator.
+struct ProseKeyedBlock: Identifiable {
+    let id: String
+    let index: Int
+    let block: ProseDisplayBlock
+}
+
+/// Per-block vertical rhythm and quote-bar continuity helpers shared across top-level and nested block lists.
+enum ProseBlockLayout {
+    static func keyed(_ blocks: [ProseDisplayBlock]) -> [ProseKeyedBlock] {
+        var counts: [UInt64: Int] = [:]
+        counts.reserveCapacity(blocks.count)
+        return blocks.enumerated().map { index, block in
+            let occ = counts[block.id, default: 0]
+            counts[block.id] = occ + 1
+            return ProseKeyedBlock(id: "\(block.id)-\(occ)", index: index, block: block)
+        }
+    }
+
+    static func gapBetween(_ prev: ProseDisplayBlock, _ cur: ProseDisplayBlock) -> CGFloat {
+        if case .heading = cur.payload { return ProseSpacing.xl }
+        if prev.quoteDepth > 0 && cur.quoteDepth > 0 && cur.flags.contains(.quoteGroupStart) { return ProseSpacing.md }
+        if case .heading = prev.payload { return ProseSpacing.sm }
+        if case .rule = cur.payload { return ProseSpacing.lg }
+        if case .rule = prev.payload { return ProseSpacing.lg }
+        if case .table = prev.payload { return ProseSpacing.md }
+        if prev.listDepth == 0 && cur.listDepth > 0 && prev.flags.contains(.tightSpacing) { return ProseSpacing.xs }
+        if prev.listDepth > 0 && cur.listDepth > 0 {
+            if cur.flags.contains(.listGroupStart) { return ProseSpacing.md }
+            if cur.listMarkerKind == .none && cur.listDepth == prev.listDepth { return ProseSpacing.sm }
+            if cur.listDepth > prev.listDepth { return ProseSpacing.xs }
+            if cur.flags.contains(.tightListItem) || (prev.listDepth == cur.listDepth && prev.flags.contains(.tightListItem)) { return ProseSpacing.xs }
+            return ProseSpacing.md
+        }
+        return ProseSpacing.md
+    }
+
+    static func continuedQuoteDepth(prev: ProseDisplayBlock, cur: ProseDisplayBlock) -> Int {
+        guard prev.quoteDepth > 0, cur.quoteDepth > 0, !cur.flags.contains(.quoteGroupStart) else { return 0 }
+        let prevInside = prev.flags.contains(.quoteInsideList) && prev.listDepth > 0
+        let curInside = cur.flags.contains(.quoteInsideList) && cur.listDepth > 0
+        if prevInside || curInside {
+            guard prevInside && curInside, prev.listDepth == cur.listDepth, cur.listMarkerKind == .none else { return 0 }
+        }
+        return Int(min(prev.quoteDepth, cur.quoteDepth))
+    }
+}
+
+/// Vertical quote bars that bridge gaps continuously across paragraphs in the same blockquote.
+struct ProseQuoteBarsView: View {
+    let depth: Int
+    let continuedDepth: Int
+    let topGap: CGFloat
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: ProseSpacing.xs) {
+            ForEach(0..<min(depth, 4), id: \.self) { level in
+                Rectangle()
+                    .fill(palette.lineStrong)
+                    .frame(width: ProseSpacing.quoteBarWidth)
+                    .padding(.top, level < continuedDepth ? 0 : topGap)
+            }
+        }
+    }
+}
+
 /// Shared flat quote-bar, list-marker, and list-continuation indentation prefix.
 struct ProseBlockLeadingChrome: View {
     let block: ProseDisplayBlock
     let bodyFontSize: CGFloat
+    var includeQuoteBars: Bool = true
+    var continuedQuoteDepth: Int = 0
+    var topGap: CGFloat = 0
     @Environment(\.palette) private var palette
+
+    private static let bulletGlyphs = ["•", "◦", "▪"]
 
     private var listMarkerText: String? {
         switch block.listMarkerKind {
         case .none, .taskUnchecked, .taskChecked: nil
-        case .bullet: "•"
-        case .ordered: "\(block.listOrder)."
+        case .bullet:
+            Self.bulletGlyphs[max(0, min(Int(block.listDepth) - 1, Self.bulletGlyphs.count - 1))]
+        case .ordered:
+            "\(block.listOrder)."
         }
     }
 
     var body: some View {
-        if block.quoteDepth > 0 {
-            HStack(spacing: ProseSpacing.xs) {
-                ForEach(0..<Int(min(block.quoteDepth, 4)), id: \.self) { _ in
-                    Rectangle().fill(palette.lineStrong).frame(width: ProseSpacing.quoteBarWidth)
-                }
-            }
+        if includeQuoteBars && block.quoteDepth > 0 {
+            ProseQuoteBarsView(depth: Int(block.quoteDepth), continuedDepth: continuedQuoteDepth, topGap: topGap)
         }
         if block.listMarkerKind == .taskChecked || block.listMarkerKind == .taskUnchecked {
             Image(systemName: block.listMarkerKind == .taskChecked ? "checkmark.square.fill" : "square")
                 .font(ProseTypography.subheadline(bodyFontSize))
                 .foregroundStyle(block.listMarkerKind == .taskChecked ? palette.fg2 : palette.fg3)
-                .frame(width: ProseSpacing.listMarkerWidth, alignment: .leading)
+                .frame(minWidth: ProseSpacing.listMarkerWidth, alignment: .leading)
         } else if let marker = listMarkerText {
             Text(verbatim: marker)
                 .font(ProseTypography.body(bodyFontSize).monospacedDigit())
                 .foregroundStyle(palette.fg3)
-                .frame(width: ProseSpacing.listMarkerWidth, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: ProseSpacing.listMarkerWidth, alignment: .trailing)
         } else if block.listDepth > 0 && block.listMarkerKind == .none {
             Spacer().frame(width: ProseSpacing.listMarkerWidth)
         }
+    }
+}
+
+/// Wraps one display block with proper quote/list nesting order (`quoteInsideList`) and continuous quote bars.
+struct ProseBlockRowView<Content: View>: View {
+    let block: ProseDisplayBlock
+    let bodyFontSize: CGFloat
+    let topGap: CGFloat
+    let continuedQuoteDepth: Int
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let hasList = block.listDepth > 0 || block.listMarkerKind != .none
+        let listIndent = CGFloat(max(0, Int(block.listDepth) - 1)) * ProseSpacing.listIndentStep
+        let quoteInsideList = block.flags.contains(.quoteInsideList) && block.listDepth > 0 && block.quoteDepth > 0
+        let outerTopPad: CGFloat = continuedQuoteDepth > 0 ? 0 : topGap
+        let innerTopGap: CGFloat = continuedQuoteDepth > 0 ? topGap : 0
+
+        Group {
+            if quoteInsideList {
+                HStack(alignment: .top, spacing: ProseSpacing.sm) {
+                    ProseBlockLeadingChrome(block: block, bodyFontSize: bodyFontSize, includeQuoteBars: false)
+                    HStack(alignment: .top, spacing: ProseSpacing.sm) {
+                        ProseQuoteBarsView(depth: Int(block.quoteDepth), continuedDepth: continuedQuoteDepth, topGap: innerTopGap)
+                        content()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, innerTopGap)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, listIndent)
+            } else if block.quoteDepth > 0 {
+                HStack(alignment: .top, spacing: ProseSpacing.sm) {
+                    ProseQuoteBarsView(depth: Int(block.quoteDepth), continuedDepth: continuedQuoteDepth, topGap: innerTopGap)
+                    Group {
+                        if hasList {
+                            HStack(alignment: .top, spacing: ProseSpacing.sm) {
+                                ProseBlockLeadingChrome(block: block, bodyFontSize: bodyFontSize, includeQuoteBars: false)
+                                content().frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.leading, listIndent)
+                        } else {
+                            content().frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.top, innerTopGap)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else if hasList {
+                HStack(alignment: .top, spacing: ProseSpacing.sm) {
+                    ProseBlockLeadingChrome(block: block, bodyFontSize: bodyFontSize, includeQuoteBars: false)
+                    content().frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, listIndent)
+            } else {
+                content().frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.top, outerTopPad)
     }
 }
 
@@ -726,16 +855,20 @@ struct ProseChildBlockListView: View {
     var ctx: ProseRenderContext = ProseRenderContext()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ProseSpacing.sm) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                HStack(alignment: .top, spacing: ProseSpacing.sm) {
-                    if block.quoteDepth > 0 || block.listDepth > 0 || block.listMarkerKind != .none {
-                        ProseBlockLeadingChrome(block: block, bodyFontSize: ctx.bodyFontSize)
-                    }
-                    ProseLeafBlockView(block: block, ctx: ctx).frame(maxWidth: .infinity, alignment: .leading)
+        let keyed = ProseBlockLayout.keyed(blocks)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(keyed) { entry in
+                let prev: ProseDisplayBlock? = entry.index > 0 ? blocks[entry.index - 1] : nil
+                let gap = prev.map { ProseBlockLayout.gapBetween($0, entry.block) } ?? 0
+                let continued = prev.map { ProseBlockLayout.continuedQuoteDepth(prev: $0, cur: entry.block) } ?? 0
+                ProseBlockRowView(
+                    block: entry.block,
+                    bodyFontSize: ctx.bodyFontSize,
+                    topGap: gap,
+                    continuedQuoteDepth: continued
+                ) {
+                    ProseLeafBlockView(block: entry.block, ctx: ctx)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, CGFloat(max(0, Int(block.listDepth) - 1)) * ProseSpacing.listIndentStep)
             }
         }
     }
@@ -744,11 +877,13 @@ struct ProseChildBlockListView: View {
 /// Top-level flat `ForEach` document block renderer (depth 1 -> depth 2 max).
 struct ProseDocumentBlocksView: View {
     let blocks: [ProseDisplayBlock]
+    var constrainProseMeasure: Bool = false
     var ctx: ProseRenderContext
 
     init(
         blocks: [ProseDisplayBlock],
         bodyFontSize: CGFloat = ProseWidthHelper.defaultBodyFontSize(),
+        constrainProseMeasure: Bool = false,
         selectionCoordinator: DocumentSelectionCoordinator? = nil,
         onOpenURL: ((URL) -> Void)? = nil,
         onOpenFile: ((String, Int?) -> Void)? = nil,
@@ -756,6 +891,7 @@ struct ProseDocumentBlocksView: View {
         onFallbackToServerMath: ((String) -> Void)? = nil
     ) {
         self.blocks = blocks
+        self.constrainProseMeasure = constrainProseMeasure
         self.ctx = ProseRenderContext(
             bodyFontSize: bodyFontSize, selectionCoordinator: selectionCoordinator,
             onOpenURL: onOpenURL, onOpenFile: onOpenFile,
@@ -764,17 +900,24 @@ struct ProseDocumentBlocksView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ProseSpacing.md) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                HStack(alignment: .top, spacing: ProseSpacing.sm) {
-                    if block.quoteDepth > 0 || block.listDepth > 0 || block.listMarkerKind != .none {
-                        ProseBlockLeadingChrome(block: block, bodyFontSize: ctx.bodyFontSize)
-                    }
-                    blockContent(for: block).frame(maxWidth: .infinity, alignment: .leading)
+        let keyed = ProseBlockLayout.keyed(blocks)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(keyed) { entry in
+                let prev: ProseDisplayBlock? = entry.index > 0 ? blocks[entry.index - 1] : nil
+                let gap = prev.map { ProseBlockLayout.gapBetween($0, entry.block) } ?? 0
+                let continued = prev.map { ProseBlockLayout.continuedQuoteDepth(prev: $0, cur: entry.block) } ?? 0
+                let maxWidth: CGFloat = constrainProseMeasure
+                    ? ProseWidthHelper.frameMaxWidth(for: entry.block.widthClass, fontSize: ctx.bodyFontSize)
+                    : .infinity
+                ProseBlockRowView(
+                    block: entry.block,
+                    bodyFontSize: ctx.bodyFontSize,
+                    topGap: gap,
+                    continuedQuoteDepth: continued
+                ) {
+                    blockContent(for: entry.block)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, CGFloat(max(0, Int(block.listDepth) - 1)) * ProseSpacing.listIndentStep)
-                .frame(maxWidth: ProseWidthHelper.frameMaxWidth(for: block.widthClass, fontSize: ctx.bodyFontSize), alignment: .leading)
+                .frame(maxWidth: maxWidth, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

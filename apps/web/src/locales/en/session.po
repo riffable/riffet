@@ -1761,6 +1761,11 @@ msgstr "Provider settings"
 msgid "提示"
 msgstr "Note"
 
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "提示"
+msgstr "Tip"
+
 #. placeholder {0}: content.slice(0, answer)
 #: src/app/session/SessionReferences.tsx
 msgid "提问节选：{0}"
@@ -2445,6 +2450,16 @@ msgstr "No output"
 msgid "沿此分支继续"
 msgstr "Continue on this branch"
 
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "注意"
+msgstr "Caution"
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "注记"
+msgstr "Note"
+
 #: src/app/session/nativeRunCommands.ts
 msgid "消息可能已执行，无法恢复为新消息"
 msgstr "The message may have run, so it can't be restored as a new message."
@@ -2764,6 +2779,10 @@ msgstr "Zoom out"
 msgid "缩小 · {0}滚轮"
 msgstr "Zoom out · {0}scroll"
 
+#: src/app/session/ProseRichBlocks.tsx
+msgid "脚注"
+msgstr "Footnotes"
+
 #: src/app/session/ApprovalPicker.tsx
 msgid "自主读写文件、执行命令"
 msgstr "Reads and writes files and runs commands on its own"
@@ -2935,6 +2954,11 @@ msgstr "Call an Agent"
 #: src/app/session/ToolsPicker.tsx
 msgid "调用其他 Agent"
 msgstr "Call other Agents"
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "警告"
+msgstr "Warning"
 
 #. placeholder {0}: usage.cost.currency
 #. placeholder {1}: usage.cost.amount.toFixed(2)
@@ -3214,6 +3238,11 @@ msgstr "Reload attachment"
 #: src/app/model-chat/ModelChatParamsTab.tsx
 msgid "重置"
 msgstr "Reset"
+
+#: src/app/session/ProseRichBlocks.tsx
+msgctxt "prose-callout-title"
+msgid "重要"
+msgstr "Important"
 
 #: src/app/model-chat/ModelChatSession.tsx
 #: src/app/session/Activities.tsx

@@ -39,6 +39,10 @@ struct ProseBlockFlags: OptionSet, Hashable, Sendable {
     static let firstInListItem  = ProseBlockFlags(rawValue: 1 << 1)
     static let tightSpacing     = ProseBlockFlags(rawValue: 1 << 2)
     static let settled          = ProseBlockFlags(rawValue: 1 << 3)
+    static let tightListItem    = ProseBlockFlags(rawValue: 1 << 4)
+    static let quoteGroupStart  = ProseBlockFlags(rawValue: 1 << 5)
+    static let listGroupStart   = ProseBlockFlags(rawValue: 1 << 6)
+    static let quoteInsideList  = ProseBlockFlags(rawValue: 1 << 7)
 }
 
 struct ProseCodeFlags: OptionSet, Hashable, Sendable {
