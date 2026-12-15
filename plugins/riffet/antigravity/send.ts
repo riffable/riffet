@@ -25,7 +25,7 @@ import {
 } from './composer.js';
 import { required } from './lifecycle.js';
 import { COMMANDS } from './metadata.js';
-import { blockOnTerminal, resync, schedule } from './poll.js';
+import { blockOnDraft, blockOnTerminal, markSubmitted, resync, schedule } from './poll.js';
 import { mcpReady } from './mcp-scope.js';
 import { cascadeIdle, changed, detach, foregroundIdle, nativeStatus, owned, userBoundary, type Hub, type Runtime } from './runtime.js';
 
@@ -143,6 +143,10 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
       terminalError = host.error('CLI_BUSY', 'Antigravity is applying its configuration', 409);
       return 'stop';
     }
+    if (runtime.composerDraft) {
+      terminalError = host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+      return 'stop';
+    }
     if (runtime.status.phase === 'idle') return runtime;
     if (runtime.status.phase === 'attention' && runtime.status.requiredAction) {
       terminalError = host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
@@ -217,11 +221,13 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
   if (slashMatch && BLOCKED_TERMINAL_COMMANDS.has(slashMatch[1]!.toLowerCase())) {
     throw host.error('AGY_TERMINAL_COMMAND', 'Run this command in the Antigravity terminal', 409);
   }
-  await host.terminals.interact(runtime.launch.terminalId, async control => {
-    await dispatch(hub, host, runtime, control, request, text, images);
+  await runtime.surface.withInteraction(async () => {
+    runtime.pushedSurfaceFrame = undefined;
+    const submitted = await host.terminals.interact(runtime.launch.terminalId, async control =>
+      await dispatch(hub, host, runtime, control, request, text, images),
+    );
+    markSubmitted(hub, runtime, submitted.users, submitted.conversationId);
   });
-  runtime.status = { ...runtime.status, phase: 'busy' };
-  changed(hub, runtime);
   return { state: 'submitted' as const };
 }
 
@@ -234,7 +240,7 @@ async function dispatch(
   request: AgentSendRequest,
   text: string,
   images: string[],
-): Promise<void> {
+): Promise<{ users: number; conversationId?: string }> {
   await owned(runtime);
   const id = host.view.session(request.context.session.id)?.nativeSessionId;
   const freshIdleSnapshot =
@@ -266,11 +272,18 @@ async function dispatch(
     return { ...surface, state };
   };
   const failNotReady = (reading: SurfaceReading, reason?: string): never => {
+    const draftOnly = editableComposer(reading)
+      && reading.draft === 'foreignDraft'
+      && !runtime.terminalBlocked
+      && reason !== 'password_input';
+    if (draftOnly) {
+      blockOnDraft(hub, runtime);
+      throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has a draft or an open dialog', 409);
+    }
     if (
       reason === 'foreign_draft'
       || reason === 'password_input'
       || reading.keyboard === 'dialog'
-      || (editableComposer(reading) && reading.draft === 'foreignDraft')
       || runtime.terminalBlocked
     ) {
       blockOnTerminal(hub, runtime);
@@ -490,7 +503,7 @@ async function dispatch(
   });
 
   if (pasteError !== undefined) throw pasteError;
-  if (result.status === 'submitted') return;
+  if (result.status === 'submitted') return { users, conversationId: id };
 
   if (result.status === 'blocked') {
     if (!fenceCommitted) failNotReady(result.reading, result.reason);
@@ -523,9 +536,9 @@ async function dispatch(
       && result.state?.choiceOpen
       && frameAfterEnter(result.frame)
     ) {
-      return;
+      return { users, conversationId: id };
     }
-    if (await inputTaken(runtime, users, expectedId) === true) return;
+    if (await inputTaken(runtime, users, expectedId) === true) return { users, conversationId: id };
     if (!runtime.stopped && !runtime.conflict) {
       const final = await read();
       if (
@@ -533,7 +546,7 @@ async function dispatch(
         && (final.state.choiceOpen
           || (emptyComposer(final.reading) && (!hasImages || final.state.imageMarks !== prepared.marks)))
       ) {
-        return;
+        return { users, conversationId: id };
       }
     }
   }

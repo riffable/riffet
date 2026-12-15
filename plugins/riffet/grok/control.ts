@@ -47,7 +47,9 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
   let latestSurface: GrokSurface | undefined;
   let terminalExited = false;
 
-  const tx = await host.terminals.interact(runtime.launch.terminalId, async control => {
+  const tx = await runtime.surface.withInteraction(() => {
+    runtime.pushedFrame = undefined;
+    return host.terminals.interact(runtime.launch.terminalId, async control => {
     const surfaceWake = runtime.surface.createWake(host.terminals, runtime.launch.terminalId, {
       mode: 'sync_or_quiet',
       quietMs: 30,
@@ -115,6 +117,7 @@ export async function interrupt(hub: Hub, host: AgentHost, context: AgentContext
         }
         return false;
       },
+    });
     });
   });
 

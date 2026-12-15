@@ -30,7 +30,9 @@ export interface Launch extends PreparedAgySession {
 
 export interface Runtime {
   configBlocked?: 'draft';
+  composerDraft?: boolean;
   terminalBlocked?: boolean;
+  pendingSubmit?: { at: number; users: number; conversationId?: string };
   surface: AgySurfaceReader;
   surfaceEscalationSince?: number;
   surfaceUnwatch?: () => void;
@@ -146,6 +148,8 @@ export function detach(hub: Hub, id: string): void {
   runtime.stopped = true;
   runtime.surfaceWakePending = false;
   runtime.pushedSurfaceFrame = undefined;
+  runtime.pendingSubmit = undefined;
+  runtime.composerDraft = false;
   runtime.steerInputs?.reject('当前连接已关闭，引导尚未发送');
   hub.steerHooks.unbind(id, runtime.launch.nonce);
   clearTimeout(runtime.timer);
@@ -198,7 +202,7 @@ export function changed(hub: Hub, runtime: Runtime): void {
           ...(stoppable ? { actions: [{ id: 'stop-current', label: STOP_LABEL }] } : {}),
         }
       : undefined;
-  const statusJson = JSON.stringify(runtime.status);
+  const statusJson = JSON.stringify([runtime.status, Boolean(runtime.composerDraft)]);
   if (statusJson !== runtime.lastStatusJson) {
     runtime.lastStatusJson = statusJson;
     runtime.host.emit(runtime.context.session.id, { type: 'status', status: runtime.status });

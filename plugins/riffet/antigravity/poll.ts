@@ -24,6 +24,7 @@ import {
   latestTurn,
   nativeStatus,
   owned,
+  userBoundary,
   waiting,
   type Hub,
   type Runtime,
@@ -35,27 +36,39 @@ type Surface = Awaited<ReturnType<Runtime['surface']['read']>>;
 
 const TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } as const;
 
-function resetTerminalSurface(runtime: Runtime): void {
+function resetTerminalSurface(runtime: Runtime, preserveBarrier = false): void {
+  const hadEscalation = Boolean(runtime.terminalBlocked || runtime.surfaceEscalationSince !== undefined);
   runtime.terminalBlocked = false;
+  runtime.composerDraft = false;
   runtime.surfaceEscalationSince = undefined;
-  runtime.surface.reset();
+  if (!preserveBarrier || hadEscalation) runtime.surface.reset();
 }
 
 /** Only a continuing unknown reading can produce a structural drift report. */
 function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<NativeStatus, 'phase' | 'requiredAction'> {
-  const knownBlocker = reading.keyboard === 'dialog' || (editableComposer(reading) && reading.draft === 'foreignDraft');
+  const dialogBlocker = reading.keyboard === 'dialog';
+  const draftBlocker = editableComposer(reading) && reading.draft === 'foreignDraft';
   const ready = readyComposer(reading);
-  if (ready) runtime.terminalBlocked = false;
-  else if (knownBlocker || reading.escalationReady) runtime.terminalBlocked = true;
+  if (ready) {
+    runtime.terminalBlocked = false;
+    runtime.composerDraft = false;
+  } else if (draftBlocker) {
+    runtime.terminalBlocked = false;
+    runtime.composerDraft = true;
+  } else if (dialogBlocker || reading.escalationReady) {
+    runtime.terminalBlocked = true;
+    runtime.composerDraft = false;
+  }
 
-  if (knownBlocker) runtime.surface.reset();
-  if (!reading.escalationReady || knownBlocker) runtime.surfaceEscalationSince = undefined;
+  if (dialogBlocker || draftBlocker) runtime.surface.reset();
+  if (!reading.escalationReady || dialogBlocker || draftBlocker) runtime.surfaceEscalationSince = undefined;
   else if (frame && runtime.surfaceEscalationSince !== reading.unknownSince) {
     runtime.surfaceEscalationSince = reading.unknownSince;
     runtime.host.reportSurfaceDrift?.(frame, reading);
   }
 
   if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
+  if (draftBlocker) return { phase: 'idle' };
   if (!frame && runtime.status.phase === 'idle') return { phase: 'idle' };
   return { phase: ready ? 'idle' : 'starting' };
 }
@@ -131,7 +144,7 @@ function takePushedSurfaceFrame(runtime: Runtime, explicit?: TerminalSurfaceFram
 }
 
 function wakeFromSurface(hub: Hub, runtime: Runtime): void {
-  if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+  if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling || runtime.surface.isInteracting) return;
   if (runtime.tick) {
     runtime.surfaceWakePending = true;
     return;
@@ -139,7 +152,7 @@ function wakeFromSurface(hub: Hub, runtime: Runtime): void {
   if (runtime.surfaceWake) return;
   runtime.surfaceWake = setTimeout(() => {
     runtime.surfaceWake = undefined;
-    if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling) return;
+    if (runtime.stopped || hub.closed || runtime.failure || runtime.cancelling || runtime.surface.isInteracting) return;
     if (runtime.tick) {
       runtime.surfaceWakePending = true;
       return;
@@ -160,7 +173,13 @@ function ensureSurfaceWatch(hub: Hub, runtime: Runtime): void {
         cachePushedSurfaceFrame(runtime, frame);
         wakeFromSurface(hub, runtime);
       },
-      { mode: 'sync_or_quiet', quietMs: 80, maxIntervalMs: 300, deltaOnly: true },
+      {
+        mode: 'sync_or_quiet',
+        quietMs: 80,
+        maxIntervalMs: 300,
+        deltaOnly: true,
+        onResume: () => wakeFromSurface(hub, runtime),
+      },
     );
   } catch {
     // Terminal unavailable or rejected watch; periodic timer remains active.
@@ -185,14 +204,35 @@ export function schedule(hub: Hub, runtime: Runtime): void {
   runtime.timer.unref();
 }
 
-/** Surfaces a non-empty or modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
+/** Surfaces a modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
 export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
   runtime.terminalBlocked = true;
+  runtime.composerDraft = false;
   runtime.status = {
     ...runtime.status,
     phase: 'attention',
     requiredAction: TERMINAL_ACTION,
   };
+  changed(hub, runtime);
+  schedule(hub, runtime);
+}
+
+/** Records a passive foreign composer draft without escalating the idle session itself to terminal attention. */
+export function blockOnDraft(hub: Hub, runtime: Runtime): void {
+  runtime.terminalBlocked = false;
+  runtime.composerDraft = true;
+  const { requiredAction: _cleared, ...rest } = runtime.status;
+  runtime.status = { ...rest, phase: 'idle' };
+  changed(hub, runtime);
+  schedule(hub, runtime);
+}
+
+/** Marks an input as freshly submitted so passive polls do not bounce back to idle before agy's status catches up. */
+export function markSubmitted(hub: Hub, runtime: Runtime, users: number, conversationId?: string): void {
+  runtime.pendingSubmit = { at: Date.now(), users, ...(conversationId ? { conversationId } : {}) };
+  resetTerminalSurface(runtime, true);
+  const { requiredAction: _cleared, ...rest } = runtime.status;
+  runtime.status = { ...rest, phase: 'busy' };
   changed(hub, runtime);
   schedule(hub, runtime);
 }
@@ -297,11 +337,19 @@ function readStream(hub: Hub, runtime: Runtime, id: string): void {
         runtime.frameAt = Date.now();
         runtime.snapshot = applyAgyUpdate(runtime.snapshot, update);
         const interaction = runtime.snapshot && interactionOf(runtime.snapshot)?.view;
+        const isWaiting = waiting(runtime.snapshot);
+        const isRunning = runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING';
+        if (isWaiting || isRunning) {
+          runtime.pendingSubmit = undefined;
+          resetTerminalSurface(runtime);
+        }
+        const { requiredAction: currentRequiredAction, ...restStatus } = runtime.status;
         runtime.status = {
-          ...runtime.status,
-          ...(waiting(runtime.snapshot)
+          ...restStatus,
+          ...(!isWaiting && !isRunning && currentRequiredAction ? { requiredAction: currentRequiredAction } : {}),
+          ...(isWaiting
             ? { phase: 'attention' as const }
-            : runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING'
+            : isRunning
             ? { phase: 'busy' as const }
             : {}),
           ...(interaction ? { interaction } : { interaction: undefined }),
@@ -334,9 +382,34 @@ export async function resync(hub: Hub, runtime: Runtime, id: string) {
 const STREAM_RETRY_MS = 5000;
 /** The stream has no keepalive. A run with no frame for this long gets one fresh read; a long tool call may just be quiet. */
 const STREAM_SILENT_MS = 30_000;
+/** Grace window after Enter before passive polls treat a trailing idle bridge record as ready again. */
+const PENDING_SUBMIT_MS = 3_000;
+
+function hasPendingSubmit(runtime: Runtime, status: AgyRecord): boolean {
+  const pending = runtime.pendingSubmit;
+  if (!pending) return false;
+  const movedConversation = Boolean(
+    status.conversation_id && pending.conversationId && status.conversation_id !== pending.conversationId,
+  );
+  if (
+    Date.now() - pending.at >= PENDING_SUBMIT_MS
+    || movedConversation
+    || userBoundary(runtime.snapshot).length > pending.users
+    || status.agent_state !== 'idle'
+    || status.tool_confirmation_pending
+    || waiting(runtime.snapshot)
+    || runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING'
+  ) {
+    runtime.pendingSubmit = undefined;
+    return false;
+  }
+  return true;
+}
 
 function derivePhase(runtime: Runtime, status: AgyRecord): NativeStatus['phase'] {
+  const pending = hasPendingSubmit(runtime, status);
   if (waiting(runtime.snapshot) || status.tool_confirmation_pending) return 'attention';
+  if (pending) return 'busy';
   if (foregroundIdle(runtime, status)) return 'idle';
   if (status.agent_state === 'working' || runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING') return 'busy';
   return 'starting';
@@ -445,7 +518,7 @@ function isCliBusy(error: unknown): boolean {
 }
 
 export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSurfaceFrame): Promise<void> {
-  if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed) return;
+  if (runtime.stopped || runtime.cancelling || runtime.failure || hub.closed || runtime.surface.isInteracting) return;
   let pendingPushed = takePushedSurfaceFrame(runtime, pushedFrame);
   const readObservedSurface = async (): Promise<Surface> => {
     if (pendingPushed) {
@@ -499,7 +572,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
       runtime.status = { phase: 'attention', interaction, connection: { state: 'connected' } };
     } else {
       const current = surface ?? await readObservedSurface();
-      if (runtime.stopped || hub.closed || runtime.cancelling) return;
+      if (runtime.stopped || hub.closed || runtime.cancelling || runtime.surface.isInteracting) return;
       if (awaitingSetup(hub, runtime, current)) return;
       const { requiredAction } = terminalWait(runtime, current);
       const previous = runtime.status;
@@ -560,7 +633,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
   let requiredAction: NativeStatus['requiredAction'];
   if (phase === 'idle') {
     const current = surface ?? await readObservedSurface();
-    if (runtime.stopped || hub.closed || runtime.cancelling) return;
+    if (runtime.stopped || hub.closed || runtime.cancelling || runtime.surface.isInteracting) return;
     if (awaitingSetup(hub, runtime, current)) return;
     ({ phase, requiredAction } = terminalWait(runtime, current));
   } else {
@@ -577,7 +650,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
     runtime.lastActiveTurn = { nativeSessionId: id, turnId: turn.id };
   }
   const fallback = await modeFallback(runtime, status, session);
-  if (runtime.stopped || hub.closed || runtime.cancelling) return;
+  if (runtime.stopped || hub.closed || runtime.cancelling || runtime.surface.isInteracting) return;
   runtime.status = {
     phase,
     ...(fallback ? { modeFallback: fallback } : {}),
@@ -593,7 +666,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
     ...(runtime.modelFallback ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const } : {}),
   };
   if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
-  if (idle(runtime, status)) {
+  if (phase === 'idle' && idle(runtime, status)) {
     if (session.configPending) await settleConfiguration(hub, runtime, session);
     else if (runtime.appearancePending) queueConfiguration(hub, runtime);
   }

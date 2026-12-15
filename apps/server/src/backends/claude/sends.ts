@@ -230,7 +230,7 @@ export class ClaudeSends {
           throw new AppError('CLI_BUSY', 'Claude Code already has a write in progress', 409);
         }
         this.pendingSend = pending;
-        return this.deps.host.terminal.withInteraction(terminalId, async control => {
+        return this.deps.surfaceReader.withInteraction(() => this.deps.host.terminal.withInteraction(terminalId, async control => {
           const info = await this.deps.host.terminal.get(terminalId);
           const capture = () => this.deps.surfaceReader.capture(info, { fresh: true }, control);
           let frame = await capture();
@@ -303,7 +303,7 @@ export class ClaudeSends {
           const pasteReceipt = await this.deps.composer.writePaste(control, text, frame);
           const entered = await this.deps.composer.submitPaste(control, info, pending, candidate => !check(candidate, info), pasteReceipt);
           return { epoch: terminal.epoch, entered, pasteReceipt };
-        });
+        }));
       });
       if (!entered && !pending.received && !pending.promptSeen) {
         checkSendInterrupt(pending);

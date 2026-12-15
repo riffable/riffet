@@ -278,6 +278,12 @@ export class AgySurfaceReader {
     });
   }
 
+  get isInteracting(): boolean { return this.session.isInteracting; }
+
+  withInteraction<T>(fn: () => Promise<T>): Promise<T> {
+    return this.session.withInteraction(fn);
+  }
+
   createWake(options?: SurfaceWatchOptions): ((notify: () => void) => () => void) | undefined {
     return this.session.createWake(this.terminalId, options);
   }

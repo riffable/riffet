@@ -228,7 +228,7 @@ export class AntigravityBackend implements AgentBackend {
     if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
     const { phase, interaction, requiredAction, connection } = runtime.status;
     const configPending = session.configPending && session.configRevision !== runtime.launch.configRevision;
-    if (phase === 'attention' || interaction || requiredAction || (configPending && runtime.configBlocked === 'draft')) {
+    if (phase === 'attention' || interaction || requiredAction || runtime.composerDraft || (configPending && runtime.configBlocked === 'draft')) {
       return 'attention';
     }
     if (phase === 'busy' || phase === 'starting' || runtime.cancelling || configPending || runtime.appearancePending || runtime.applying) {
@@ -247,7 +247,7 @@ export class AntigravityBackend implements AgentBackend {
     }
     const { phase, interaction, requiredAction, activity } = runtime.status;
     if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
-    if (runtime.configBlocked === 'draft') return { cause: 'composer_draft', needsTerminal: true };
+    if (runtime.configBlocked === 'draft' || runtime.composerDraft) return { cause: 'composer_draft', needsTerminal: true };
     if (interaction || requiredAction?.reason === 'setup') {
       return { cause: 'interaction', needsTerminal: requiredAction?.target === 'terminal' };
     }

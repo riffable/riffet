@@ -49,6 +49,7 @@ export interface Runtime {
   surfaceUnwatch?: () => void;
   surfaceWatchRoi?: number;
   pushedFrame?: TerminalSurfaceFrame;
+  composerDraft?: boolean;
   polling?: Promise<void>;
   pollAgain?: boolean;
   draining?: Promise<void>;
@@ -143,6 +144,7 @@ export function detach(hub: Hub, sessionId: string): void {
   runtime.surfaceUnwatch = undefined;
   runtime.surfaceWatchRoi = undefined;
   runtime.pushedFrame = undefined;
+  runtime.composerDraft = false;
   runtime.surface.dispose();
   hub.runtimes.delete(sessionId);
 }
@@ -173,7 +175,18 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
     };
   }
   if (screen.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
-  if (reading?.escalationReady || (reading && reading.keyboard === 'main_composer' && reading.draft === 'foreignDraft') || !idleScreen(screen)) {
+  const draftOnly = Boolean(
+    reading
+    && reading.keyboard === 'main_composer'
+    && reading.draft === 'foreignDraft'
+    && !reading.escalationReady
+    && screen.ready
+    && !screen.busy
+    && !screen.approval
+    && !screen.queued,
+  );
+  if (draftOnly) return { phase: 'idle', connection, ...base };
+  if (reading?.escalationReady || !idleScreen(screen)) {
     return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
   }
   return { phase: 'idle', connection, ...base };
@@ -182,7 +195,13 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
 function publish(hub: Hub, runtime: Runtime): void {
   const nativeSessionId = runtime.host.view.session(runtime.sessionId)?.nativeSessionId ?? runtime.launch.nativeSessionId;
   runtime.status = computeStatus(runtime, nativeSessionId);
-  const json = JSON.stringify(runtime.status);
+  const reading = runtime.lastSurface?.reading;
+  runtime.composerDraft = Boolean(
+    runtime.status.phase === 'idle'
+    && reading?.keyboard === 'main_composer'
+    && reading.draft === 'foreignDraft',
+  );
+  const json = JSON.stringify([runtime.status, runtime.composerDraft]);
   if (json !== runtime.lastStatus) {
     runtime.lastStatus = json;
     runtime.host.emit(runtime.sessionId, { type: 'status', status: runtime.status });
@@ -270,12 +289,13 @@ export async function exited(hub: Hub, runtime: Runtime): Promise<void> {
 }
 
 export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
-  if (runtime.stopped || hub.closed) return;
+  if (runtime.stopped || hub.closed || runtime.surface.isInteracting) return;
   const session = runtime.host.view.session(runtime.sessionId);
   if (!session || session.terminalId !== runtime.launch.terminalId) return detach(hub, runtime.sessionId);
   const terminal = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
   if (!terminal || terminal.state === 'exited') return await exited(hub, runtime);
   await drain(hub, runtime);
+  if (runtime.stopped || hub.closed || runtime.surface.isInteracting) return;
   const nativeSessionId = session.nativeSessionId ?? runtime.launch.nativeSessionId;
   const turnOpen = runtime.log.open().some(turn => turn.nativeSessionId === nativeSessionId);
   const pushed = runtime.pushedFrame;
@@ -293,11 +313,12 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
     frame = await runtime.surface.capture(runtime.host.terminals, terminal, { fresh: true }).catch(() => undefined);
     const checked = await runtime.host.terminals.get(runtime.launch.terminalId).catch(() => undefined);
     if (!checked || checked.state === 'exited') return await exited(hub, runtime);
-    if (checked.epoch !== terminal.epoch) return;
+    if (checked.epoch !== terminal.epoch || runtime.surface.isInteracting) return;
     surface = frame
       ? runtime.surface.inspect(frame, terminal, { observe: true, nativeTurnOpen: turnOpen })
       : await runtime.surface.observeMissing(terminal);
   }
+  if (runtime.stopped || hub.closed || runtime.surface.isInteracting) return;
   runtime.lastSurface = surface;
   runtime.screen = surface.state;
   runtime.retrying = surface.retrying;
@@ -364,7 +385,7 @@ export async function checkInputRelease(
 }
 
 function wakePoll(hub: Hub, runtime: Runtime): void {
-  if (runtime.stopped || hub.closed) return;
+  if (runtime.stopped || hub.closed || runtime.surface.isInteracting) return;
   if (runtime.polling) {
     runtime.pollAgain = true;
     return;
@@ -437,6 +458,7 @@ function attachSurfaceWatch(hub: Hub, runtime: Runtime): void {
         maxIntervalMs: 300,
         deltaOnly: true,
         ...(wantRoi !== undefined ? { watchRowsFromBottom: wantRoi } : {}),
+        onResume: () => wakePoll(hub, runtime),
       },
     );
     runtime.surfaceWatchRoi = wantRoi;

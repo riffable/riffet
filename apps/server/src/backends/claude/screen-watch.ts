@@ -155,7 +155,20 @@ export class ClaudeScreenWatch {
         return;
       }
       void this.refreshScreenState({ pushedFrame: frame }).catch(() => undefined);
-    }, { mode: 'sync_or_quiet', quietMs: 60, maxIntervalMs: 300, deltaOnly: true });
+    }, {
+      mode: 'sync_or_quiet',
+      quietMs: 60,
+      maxIntervalMs: 300,
+      deltaOnly: true,
+      onResume: () => {
+        if (!active || this.deps.disposed()) return;
+        this.watchRefreshPending = true;
+        this.pendingWatchFrame = undefined;
+        if (!this.screenDialogTask && !this.screenHeld()) {
+          void this.refreshScreenState({ fresh: true }).catch(() => undefined);
+        }
+      },
+    });
     this.surfaceWatch = {
       terminalId,
       unwatch: () => { active = false; unwatch(); },
@@ -393,6 +406,11 @@ export class ClaudeScreenWatch {
    */
   async refreshScreenState(options: { fresh?: boolean; pushedFrame?: TerminalSurfaceFrame; fallbackFresh?: boolean } = {}): Promise<void> {
     if (this.deps.disposed() || !this.deps.binding.terminalId || this.screenDialogTask || this.deps.state().process === 'exited') return;
+    if (this.deps.surfaceReader.isInteracting) {
+      this.watchRefreshPending = true;
+      this.pendingWatchFrame = undefined;
+      return;
+    }
     if (this.screenHeld()) {
       this.mainTurnScreen = undefined;
       return;
@@ -402,7 +420,7 @@ export class ClaudeScreenWatch {
     const terminalId = this.deps.binding.terminalId;
     const sessionId = this.deps.nativeSessionId;
     const current = () => !this.deps.disposed() && !this.deps.binding.terminalExited && terminalId === this.deps.binding.terminalId
-      && sessionId === this.deps.nativeSessionId && !this.screenHeld();
+      && sessionId === this.deps.nativeSessionId && !this.screenHeld() && !this.deps.surfaceReader.isInteracting;
     const task = (async () => {
       const terminal = await this.deps.host.terminal.get(terminalId).catch(() => undefined);
       if (!terminal || terminal.state === 'exited' || !current()) { this.mainTurnScreen = undefined; return; }

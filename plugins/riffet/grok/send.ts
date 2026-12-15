@@ -43,6 +43,10 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
       return 'stop';
     }
     const { phase } = runtime.status;
+    if (runtime.composerDraft) {
+      terminalError = host.error('CLI_INTERACTION_REQUIRED', 'The Grok Build terminal has a draft or an open dialog', 409);
+      return 'stop';
+    }
     if (phase === 'idle') return { runtime, stopSeq: initialStopSeq };
     if (phase === 'starting') return false;
     terminalError = host.error(phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
@@ -63,7 +67,9 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
     throw host.error('GROK_TERMINAL_COMMAND', 'Run this command in the Grok Build terminal', 409);
   }
   const sessionId = request.context.session.id;
-  await host.terminals.interact(runtime.launch.terminalId, async control => {
+  await runtime.surface.withInteraction(() => {
+    runtime.pushedFrame = undefined;
+    return host.terminals.interact(runtime.launch.terminalId, async control => {
     if (runtime.interruptSeq !== stopSeq) {
       throw host.error('CLI_BUSY', 'A stop request interrupted sending to Grok Build', 409);
     }
@@ -217,7 +223,8 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
     }
 
     throw host.error('GROK_INPUT_UNCONFIRMED', 'Grok Build did not confirm the submitted input', 409);
+    });
   });
   changed(hub, runtime);
-  return { state: 'submitted' };
+  return { state: 'submitted' as const };
 }

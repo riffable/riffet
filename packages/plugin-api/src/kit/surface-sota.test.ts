@@ -1614,4 +1614,56 @@ describe('stageAndSubmitComposer<TState> v2 and confirmSubmittedComposer', () =>
     expect(writePaste).toHaveBeenCalledWith('val', false, { requireBracketedPaste: true, expectSurfaceEpoch: 12 });
     expect(writeKeys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 12 });
   });
+
+  it('SurfaceSession.withInteraction suppresses passive watch frames, advances the barrier, and keeps transactional wakes live', async () => {
+    const watchers = new Set<(frame: TerminalSurfaceFrame, reason?: string) => void>();
+    const mk = (text: string, frameId: number): TerminalSurfaceFrame => surfaceFrameFromString(text, {
+      cols: 30, rows: 3, styleAvailable: false, terminalId: 't1', paneId: 'p1', epoch: 1, frameId, capturedAt: frameId * 100,
+    });
+    const session = new SurfaceSession(
+      {
+        watchSurface: (_id, listener) => {
+          watchers.add(listener);
+          return () => { watchers.delete(listener); };
+        },
+        surfaceFrame: async () => mk(`${RULE}\n> \n${RULE}`, 1),
+      },
+      profile,
+    );
+
+    const passiveFrames: number[] = [];
+    const resumed = vi.fn();
+    const stopWatch = session.watch('t1', frame => passiveFrames.push(frame.frameId), { onResume: resumed });
+    const wakeFired = vi.fn();
+    const stopWake = session.createWake('t1')!(wakeFired);
+
+    const binding = { id: 't1', epoch: 1 };
+    const preFrame = mk(`${RULE}\n> \n${RULE}`, 1);
+    for (const fn of watchers) fn(preFrame, 'quiet');
+    expect(passiveFrames).toEqual([1]);
+    expect(wakeFired).toHaveBeenCalledTimes(1);
+
+    const midFrame = mk(`${RULE}\n> pasted draft\n${RULE}`, 2);
+    await session.withInteraction(async () => {
+      expect(session.isInteracting).toBe(true);
+      for (const fn of watchers) fn(midFrame, 'sync');
+      expect(session.observePushed(midFrame, binding)).toBeUndefined();
+      expect(passiveFrames).toEqual([1]);
+      expect(wakeFired).toHaveBeenCalledTimes(2);
+    });
+
+    expect(session.isInteracting).toBe(false);
+    expect(resumed).toHaveBeenCalledTimes(1);
+    // Mid-interaction frame must never replay through observePushed after exiting withInteraction.
+    expect(session.observePushed(midFrame, binding)).toBeUndefined();
+
+    const postFrame = mk(`${RULE}\n> \n${RULE}`, 3);
+    for (const fn of watchers) fn(postFrame, 'quiet');
+    expect(passiveFrames).toEqual([1, 3]);
+    expect(session.observePushed(postFrame, binding)?.frame.frameId).toBe(3);
+
+    stopWake();
+    stopWatch();
+    session.dispose();
+  });
 });

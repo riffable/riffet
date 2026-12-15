@@ -441,6 +441,14 @@ export class GrokSurfaceReader {
     return { reading, retrying: false, state: MISSING_STATE };
   }
 
+  get isInteracting(): boolean {
+    return this.session.isInteracting;
+  }
+
+  withInteraction<T>(fn: () => Promise<T>): Promise<T> {
+    return this.session.withInteraction(fn);
+  }
+
   createWake(
     terminals: AgentTerminals,
     terminalId: string,

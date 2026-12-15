@@ -131,6 +131,7 @@ export async function interrupt(
     throw error;
   }
   // On the first send, the model can already be streaming before the status hook binds its cascade.
+  runtime.pendingSubmit = undefined;
   let id = host.view.session(sessionId)?.nativeSessionId;
   if (!id) {
     const pending = await host.runs.find(sessionId, { unfinished: true });
@@ -162,16 +163,19 @@ export async function interrupt(
               latestFrame = current.frame;
               return current.reading;
             };
-            const wiped = await wipeComposer(control, read, async () => {
-              const current = await nativeStatus(runtime).catch(() => undefined);
-              return Boolean(
-                runtime.stopped ||
-                host.view.session(sessionId)?.nativeSessionId ||
-                current?.conversation_id ||
-                !foregroundIdle(runtime, current) ||
-                runtime.snapshot,
-              );
-            }, eraseOwnedFirstTurnDraft(ownedTexts, allowImageOnly, () => latestFrame));
+            const wiped = await runtime.surface.withInteraction(async () => {
+              runtime.pushedSurfaceFrame = undefined;
+              return await wipeComposer(control, read, async () => {
+                const current = await nativeStatus(runtime).catch(() => undefined);
+                return Boolean(
+                  runtime.stopped ||
+                  host.view.session(sessionId)?.nativeSessionId ||
+                  current?.conversation_id ||
+                  !foregroundIdle(runtime, current) ||
+                  runtime.snapshot,
+                );
+              }, eraseOwnedFirstTurnDraft(ownedTexts, allowImageOnly, () => latestFrame));
+            });
             if (wiped.cleared) return confirm({ kind: 'input_retracted' });
           }
         }
@@ -189,49 +193,52 @@ export async function interrupt(
   runtime.cancelling = true;
   runtime.steerInputs?.reject('当前任务正在停止，引导尚未发送');
   try {
-    return await host.terminals.interact(runtime.launch.terminalId, async control => {
-      await verifyOwnership(host, runtime);
-      const status = await nativeStatus(runtime);
-      if (runtime.stopped || status?.conversation_id !== cascadeId
-        || host.view.session(sessionId)?.nativeSessionId !== cascadeId) {
-        throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
-      }
-      runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
-      const before = latestTurn(runtime.snapshot, sessionId);
-      const execution = before && !before.status && !foregroundIdle(runtime, status) ? before.id : undefined;
-      const outcomeFor = (turn: typeof before): AgentInterruptOutcome =>
-        execution && (turn?.status === 'cancelled' || turn?.status === 'interrupted')
-          ? { kind: 'interrupted', turnId: execution, nativeSessionId: cascadeId }
-          : alreadyEnded(cascadeId, turn ?? before);
-      runtime.stream?.abort();
-      await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId, killBackgroundTasks: true });
-      if (execution) options.onAccepted?.({ nativeSessionId: cascadeId, turnId: execution });
-      // An active execution can go idle before its durable end arrives. Keep the pane exclusive
-      // until its end or a successor appears. Without an execution, check that both native views are idle.
-      const deadline = Date.now() + SERVER_BUDGET.nativeSoftStopAcceptedMs;
-      while (Date.now() < deadline) {
-        await host.checkStopTarget(sessionId, true);
-        const snapshot = await runtime.rpc!.snapshot(cascadeId);
-        runtime.snapshot = snapshot;
-        const latest = latestTurn(snapshot, sessionId);
-        if (execution && latest && latest.id !== execution) {
-          // A successor proves the original execution ended. Read its own outcome if it is still in the snapshot.
-          const ended = mapLiveSnapshot(snapshot, sessionId).turns.find(turn => turn.id === execution);
-          return confirm(outcomeFor(ended));
+    return await runtime.surface.withInteraction(() => {
+      runtime.pushedSurfaceFrame = undefined;
+      return host.terminals.interact(runtime.launch.terminalId, async control => {
+        await verifyOwnership(host, runtime);
+        const status = await nativeStatus(runtime);
+        if (runtime.stopped || status?.conversation_id !== cascadeId
+          || host.view.session(sessionId)?.nativeSessionId !== cascadeId) {
+          throw host.error('AGY_IDENTITY_CONFLICT', 'The Antigravity terminal changed conversation', 409);
         }
-        const stopped = execution
-          ? latest?.id === execution && latest.status && snapshot.status === 'CASCADE_RUN_STATUS_IDLE'
-          : foregroundIdle(runtime, await nativeStatus(runtime));
-        if (stopped) {
-          const confirmedTurn = before?.status || latest?.id !== before?.id ? before : latest;
-          const outcome = confirm(outcomeFor(confirmedTurn));
-          const { frame, reading } = await runtime.surface.read({ control });
-          if (escapeClosesOverlay(frame, reading)) await control.keys(['Escape']);
-          return outcome;
+        runtime.snapshot = await runtime.rpc!.snapshot(cascadeId);
+        const before = latestTurn(runtime.snapshot, sessionId);
+        const execution = before && !before.status && !foregroundIdle(runtime, status) ? before.id : undefined;
+        const outcomeFor = (turn: typeof before): AgentInterruptOutcome =>
+          execution && (turn?.status === 'cancelled' || turn?.status === 'interrupted')
+            ? { kind: 'interrupted', turnId: execution, nativeSessionId: cascadeId }
+            : alreadyEnded(cascadeId, turn ?? before);
+        runtime.stream?.abort();
+        await runtime.rpc!.call('CancelCascadeInvocation', { cascadeId, killBackgroundTasks: true });
+        if (execution) options.onAccepted?.({ nativeSessionId: cascadeId, turnId: execution });
+        // An active execution can go idle before its durable end arrives. Keep the pane exclusive
+        // until its end or a successor appears. Without an execution, check that both native views are idle.
+        const deadline = Date.now() + SERVER_BUDGET.nativeSoftStopAcceptedMs;
+        while (Date.now() < deadline) {
+          await host.checkStopTarget(sessionId, true);
+          const snapshot = await runtime.rpc!.snapshot(cascadeId);
+          runtime.snapshot = snapshot;
+          const latest = latestTurn(snapshot, sessionId);
+          if (execution && latest && latest.id !== execution) {
+            // A successor proves the original execution ended. Read its own outcome if it is still in the snapshot.
+            const ended = mapLiveSnapshot(snapshot, sessionId).turns.find(turn => turn.id === execution);
+            return confirm(outcomeFor(ended));
+          }
+          const stopped = execution
+            ? latest?.id === execution && latest.status && snapshot.status === 'CASCADE_RUN_STATUS_IDLE'
+            : foregroundIdle(runtime, await nativeStatus(runtime));
+          if (stopped) {
+            const confirmedTurn = before?.status || latest?.id !== before?.id ? before : latest;
+            const outcome = confirm(outcomeFor(confirmedTurn));
+            const { frame, reading } = await runtime.surface.read({ control });
+            if (escapeClosesOverlay(frame, reading)) await control.keys(['Escape']);
+            return outcome;
+          }
+          await delay(200);
         }
-        await delay(200);
-      }
-      throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not confirmed that the task stopped', 409);
+        throw host.error('NATIVE_INTERRUPT_UNCONFIRMED', 'Antigravity has not confirmed that the task stopped', 409);
+      });
     });
   } finally {
     runtime.cancelling = false;

@@ -52,7 +52,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并运行 `npx vitest run plugins/riffet/antigravity`。
 - 首条消息卡在 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#verifyRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定原生会话且空闲可清空与真实未确认提交）及 `send.ts#dispatch`。
-- agy 的原生状态报 `idle` 时，反馈问卷、菜单或草稿仍可能占住终端。`poll.ts` 在这三种情况下提示打开终端。终端结构或焦点持续 8 秒无法判定时，也会发布 `phase: 'attention'` 和 `requiredAction: { reason: 'terminal', target: 'terminal' }`。输入框恢复空闲后，轮询撤回提示并唤醒派发器。
+- agy 的原生状态报 `idle` 时，反馈问卷或菜单弹窗仍可能占住终端，`poll.ts` 在这类弹窗及持续 8 秒无法判定的终端画面下发布 `phase: 'attention'` 与 `requiredAction: { reason: 'terminal', target: 'terminal' }`；空闲时的非己方输入框草稿（`foreignDraft`）只经 `dispatchHold` 报 `'attention'` 与 `configWait` 报 `composer_draft`，避免无排队消息时误亮「等待终端操作」；`send.ts` / `control.ts` 经 `SurfaceSession.withInteraction` 屏蔽发送/中断期推送帧并设提交后宽限窗口（`pendingSubmit`），杜绝粘贴中间帧回放导致的发送瞬间闪现「等待终端操作」。
 - Linux 等环境下 `$HOME` 或 `stateDir` 祖先目录为符号链接导致首次发送即报 `AGY_NOT_RUNNING`：`AntigravityBackend` 构造与插件激活时须先将 `stateDir` 规范化为物理路径，否则 `lifecycle.ts#readSavedLaunch` 经 `bridge.ts#safeDirectory` 校验祖先软链时会被拒绝并静默返回 `undefined`。
 - 空输入框无 placeholder 时（如 `accept-edits` 模式），`riffet-mux` 会裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度计算 `input.left`，否则 `SurfaceTracker` 会因 `cursorX !== input.left` 将空输入误判为 `foreignDraft` 并卡在「等待终端操作」。
 - 输入框内发送 `1. ...` 或 `[x] ...` 开头草稿、或正文引用首次引导文案时误报「等待终端操作」：`composer.ts#ANTIGRAVITY_SURFACE_PROFILE` 通过引擎强制分区的 `overlayRegions` 隔离各检测器切片——`fullscreen_absent` 仅在无输入框时检测首次引导页（`maxRows: 60`）与底部残留菜单（`maxRows: 16`），`composer_head` 结合 `context.footer` 仅将无页脚的复选框行判为弹窗并拒绝编号草稿，`below_composer` 仅扫描输入框下方；`locateComposer` 要求上下边框等宽且底部边框下方不含正文回合输出，并配合 `SurfaceTracker` 的 `rowId` 锚点阻止跨帧正文劫持。

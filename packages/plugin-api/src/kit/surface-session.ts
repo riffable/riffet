@@ -70,6 +70,8 @@ export type SurfaceReadOptions = SurfaceCaptureOptions & SurfaceResolveOptions;
 export interface SurfaceWatchSubscriptionOptions extends SurfaceWatchOptions {
   readonly fallbackPollMs?: number;
   readonly getBinding?: () => Promise<SurfaceBinding | undefined> | SurfaceBinding | undefined;
+  /** Invoked once after an owned `withInteraction` completes if passive frames were suppressed while it ran. */
+  readonly onResume?: () => void;
 }
 
 export interface SurfaceWatchResolvedEvent {
@@ -187,6 +189,8 @@ function sameObservedScope(mark: ObservedFrameMark, frame: TerminalSurfaceFrame)
 export class SurfaceSession {
   private readonly tracker: SurfaceTracker;
   private readonly watchers = new Set<() => void>();
+  private readonly passiveResumers = new Set<() => void>();
+  private interactionDepth = 0;
   private fallbackFrameId = 0;
   private lastObserved?: ObservedFrameMark;
 
@@ -196,6 +200,30 @@ export class SurfaceSession {
     private readonly options: SurfaceSessionOptions = {},
   ) {
     this.tracker = new SurfaceTracker(profile, options.unknownEscalationMs, options.clock);
+  }
+
+  /** True while an owned write transaction (`withInteraction`) is active on this session. */
+  get isInteracting(): boolean {
+    return this.interactionDepth > 0;
+  }
+
+  /**
+   * Runs an owned terminal write transaction while suppressing passive `watch()` callbacks and
+   * `observePushed()` consumption. Frames captured or pushed during the transaction advance the
+   * monotonic observation barrier so stale mid-interaction frames cannot replay after exit.
+   */
+  async withInteraction<T>(fn: () => Promise<T>): Promise<T> {
+    this.interactionDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      this.interactionDepth -= 1;
+      if (this.interactionDepth === 0 && this.passiveResumers.size > 0) {
+        const resumers = [...this.passiveResumers];
+        this.passiveResumers.clear();
+        for (const resume of resumers) resume();
+      }
+    }
   }
 
   private recordObserved(frame: TerminalSurfaceFrame): void {
@@ -250,6 +278,7 @@ export class SurfaceSession {
         if (throwOnStale) throw this.staleError(binding, frame);
         return undefined;
       }
+      if (this.interactionDepth > 0) this.recordObserved(frame);
       return frame;
     }
 
@@ -260,13 +289,17 @@ export class SurfaceSession {
         if (throwOnStale) throw this.staleError(binding, frame);
         return undefined;
       }
+      if (this.interactionDepth > 0) this.recordObserved(frame);
       return frame;
     }
 
     const raw = control
       ? await control.screen({ styled: true })
       : await this.port.screen?.(binding.id, { fresh, styled: true });
-    return raw === undefined ? undefined : this.fallbackFrame(raw, binding);
+    if (raw === undefined) return undefined;
+    const fallback = this.fallbackFrame(raw, binding);
+    if (this.interactionDepth > 0) this.recordObserved(fallback);
+    return fallback;
   }
 
   resolve(
@@ -286,19 +319,21 @@ export class SurfaceSession {
     const reading = options.observe
       ? this.tracker.observe(frame, context)
       : this.tracker.readCurrent(frame, context);
-    if (options.observe) this.recordObserved(frame);
+    if (options.observe || this.interactionDepth > 0) this.recordObserved(frame);
     return { frame, reading };
   }
 
   /**
    * Observe a host-pushed `TerminalSurfaceFrame` directly without re-capturing.
-   * Returns `undefined` when the binding mismatches or `frame.frameId` is not newer than the last observed frame.
+   * Returns `undefined` when an owned interaction is active, the binding mismatches,
+   * or `frame.frameId` is not newer than the last observed frame.
    */
   observePushed(
     frame: TerminalSurfaceFrame,
     binding: SurfaceBinding,
     options: SurfaceResolveOptions = {},
   ): { frame: TerminalSurfaceFrame; reading: SurfaceReading } | undefined {
+    if (this.interactionDepth > 0) return undefined;
     if (!matchesBinding(frame, binding)) return undefined;
     if (this.lastObserved && sameObservedScope(this.lastObserved, frame) && frame.frameId <= this.lastObserved.frameId) {
       return undefined;
@@ -347,12 +382,20 @@ export class SurfaceSession {
     });
     if (this.canPushWatch(terminalId)) {
       let active = true;
+      const resume = options.onResume ? () => { if (active) options.onResume!(); } : undefined;
       const unsubscribe = this.port.watchSurface!(terminalId, (frame, reason) => {
-        if (active) onFrame(frame, reason);
+        if (!active) return;
+        if (this.interactionDepth > 0) {
+          this.recordObserved(frame);
+          if (resume) this.passiveResumers.add(resume);
+          return;
+        }
+        onFrame(frame, reason);
       }, watchOpts);
       const stop = () => {
         if (!active) return;
         active = false;
+        if (resume) this.passiveResumers.delete(resume);
         this.watchers.delete(stop);
         unsubscribe();
       };
@@ -366,6 +409,7 @@ export class SurfaceSession {
     let active = true;
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const resume = options.onResume ? () => { if (active) options.onResume!(); } : undefined;
     const schedule = () => {
       if (!active) return;
       timer = setTimeout(() => {
@@ -376,16 +420,21 @@ export class SurfaceSession {
     };
     const tick = async () => {
       if (!active || inFlight) return;
+      if (this.interactionDepth > 0) {
+        if (resume) this.passiveResumers.add(resume);
+        schedule();
+        return;
+      }
       inFlight = true;
       try {
         const binding = await getBinding();
-        if (!active || !binding || binding.id !== terminalId) return;
+        if (!active || !binding || binding.id !== terminalId || this.interactionDepth > 0) return;
         const frame = await this.capture(binding, {
           fresh: true,
           overscanAbove: watchOpts?.overscanAbove,
           overscanBelow: watchOpts?.overscanBelow,
         });
-        if (active && frame) onFrame(frame, 'poll');
+        if (active && frame && this.interactionDepth === 0) onFrame(frame, 'poll');
       } catch {
         // Best-effort fallback poll; next tick retries unless disposed.
       } finally {
@@ -397,6 +446,7 @@ export class SurfaceSession {
     const stop = () => {
       if (!active) return;
       active = false;
+      if (resume) this.passiveResumers.delete(resume);
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
       this.watchers.delete(stop);
@@ -619,6 +669,7 @@ export class SurfaceSession {
 
   /** Unsubscribes all active `watch` / `createWake` registrations owned by this session. */
   dispose(): void {
+    this.passiveResumers.clear();
     for (const stop of [...this.watchers]) stop();
     this.watchers.clear();
   }

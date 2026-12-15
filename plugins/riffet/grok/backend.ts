@@ -149,7 +149,7 @@ export class GrokBackend implements AgentBackend {
     const runtime = this.hub.runtimes.get(context.session.id);
     if (!runtime || runtime.stopped) return undefined;
     const { phase, connection } = runtime.status;
-    if (phase === 'attention') return 'attention';
+    if (phase === 'attention' || runtime.composerDraft) return 'attention';
     if (phase === 'busy' || phase === 'starting') return 'turn_running';
     return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
   }

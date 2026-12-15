@@ -2,6 +2,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { NativeStatus } from '@contracts';
 import type { AgentContext, AgentHost, AgentInteractionReceipt, AgentRunRef, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
 import * as kit from '@riffet/plugin-api/kit';
 import { AntigravityBackend } from './backend.js';
@@ -1537,6 +1538,13 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
   await kit.waitFor(() => f.runtime.status.phase === 'idle', { timeoutMs: 500, intervalMs: 15 });
   expect(surfaceFrameSpy).not.toHaveBeenCalled();
 
+  const emittedDuringSend: NativeStatus[] = [];
+  const originalEmit = f.host.emit;
+  f.host.emit = vi.fn((sessionId, event) => {
+    if (event.type === 'status') emittedDuringSend.push(event.status);
+    originalEmit(sessionId, event);
+  });
+
   const paste = vi.fn(async (text: string) => {
     screen = `${rule}\n> ${text}\n${rule}`;
     for (const listener of listeners) listener(mkFrame(), 'sync');
@@ -1561,8 +1569,26 @@ it('wakes polling immediately via watchSurface and enforces Enter cooldown despi
   })).resolves.toEqual({ state: 'submitted' });
   expect(keys.mock.calls).toEqual([[['Enter']]]);
   expect(watchOpts.some(opt => opt?.watchRowsFromBottom === 18)).toBe(true);
+  // Mid-paste / pre-working watchSurface pushes must never flash attention/requiredAction:terminal.
+  await new Promise(resolve => setTimeout(resolve, 60));
+  expect(emittedDuringSend.some(s => s.requiredAction?.reason === 'terminal')).toBe(false);
+  expect(f.runtime.status.phase).toBe('busy');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
 
-  // 2. detach unsubscribes watchSurface and disposes surface watchers cleanly.
+  // 2. Passive foreignDraft holds dispatch via dispatchHold='attention' without raising requiredAction:terminal, and wakes on clear.
+  f.runtime.pendingSubmit = undefined;
+  screen = `${rule}\n> human draft\n${rule}`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.backend.dispatchHold(f.host, f.context) === 'attention', { timeoutMs: 500, intervalMs: 15 });
+  expect(f.runtime.status.phase).toBe('idle');
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+
+  screen = `${rule}\n> \n${rule}`;
+  for (const listener of listeners) listener(mkFrame(), 'quiet');
+  await kit.waitFor(() => f.backend.dispatchHold(f.host, f.context) === null, { timeoutMs: 500, intervalMs: 15 });
+  expect(f.runtime.status.phase).toBe('idle');
+
+  // 3. detach unsubscribes watchSurface and disposes surface watchers cleanly.
   f.backend.detach(f.host, f.session.id);
   expect(unwatchSpy).toHaveBeenCalled();
   expect(listeners.size).toBe(0);

@@ -44,6 +44,12 @@ export class ClaudeSurfaceReader {
     return this.session.observePushed(frame, binding, { nativeTurnOpen: this.nativeTurnOpen(), ...options });
   }
 
+  get isInteracting(): boolean { return this.session.isInteracting; }
+
+  withInteraction<T>(fn: () => Promise<T>): Promise<T> {
+    return this.session.withInteraction(fn);
+  }
+
   createWake(terminalId: string, options?: SurfaceWatchOptions) {
     return this.session.createWake(terminalId, options);
   }
