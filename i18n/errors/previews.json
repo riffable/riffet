@@ -26,5 +26,37 @@
   "INVALID_VISUALIZATION": {
     "zh": "{subject, select, file {交互预览必须是 HTML 文件} text {交互预览必须是 HTML 文本} other {交互预览必须是 HTML}}",
     "en": "{subject, select, file {A visualization preview must be an HTML file} text {A visualization preview must be an HTML text} other {A visualization preview must be HTML}}"
+  },
+  "OCR_BUSY": {
+    "zh": "文字识别繁忙，请稍后重试",
+    "en": "Text recognition is busy; try again shortly"
+  },
+  "OCR_FAILED": {
+    "zh": "无法识别图片中的文字，请重试或更换图片",
+    "en": "Could not recognize text in the image; try again or use another image"
+  },
+  "OCR_IMAGE_CHANGED": {
+    "zh": "图片已变化，请重新打开后再识别",
+    "en": "The image changed since it was opened; reopen it and try again"
+  },
+  "OCR_IMAGE_TOO_LARGE": {
+    "zh": "图片过大，无法识别文字，请缩小后重试",
+    "en": "The image is too large for text recognition; shrink it and try again"
+  },
+  "OCR_TIMEOUT": {
+    "zh": "文字识别超时，请重试或使用更小的图片",
+    "en": "Text recognition timed out; try again or use a smaller image"
+  },
+  "OCR_UNAVAILABLE": {
+    "zh": "文字识别暂不可用，请稍后重试",
+    "en": "Text recognition is unavailable; try again shortly"
+  },
+  "OCR_UNSUPPORTED_IMAGE": {
+    "zh": "无法识别这种图片格式，请换用 JPG、PNG 等受支持的格式",
+    "en": "This image format can't be recognized; use a supported format such as JPG or PNG"
+  },
+  "UNSUPPORTED_IMAGE_PREVIEW": {
+    "zh": "这不是受支持的图片，可下载后查看",
+    "en": "This file isn't a supported image; download it to view"
   }
 }

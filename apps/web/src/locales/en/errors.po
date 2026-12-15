@@ -8,6 +8,16 @@ msgstr ""
 "Language: en\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_GRANT_FAILED"
+msgstr "ADB grant failed: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_UNAVAILABLE"
+msgstr "The phone isn't reachable over ADB; connect it, enable USB debugging, and allow the prompt"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_BACKEND_CLOSED"
 msgstr "The agent shut down. Check that it is still enabled."
@@ -319,6 +329,11 @@ msgstr "{subject, select, skill {The skill has changed; reload it and try again}
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_EXISTS"
+msgstr "The config already exists; reload it before editing"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_NOT_DIRECTORY"
 msgstr "A parent of the skill settings file is not a directory."
 
@@ -329,13 +344,33 @@ msgstr "The configuration file is not a regular file."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_NOT_FOUND"
+msgstr "The config was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_READ_ONLY"
+msgstr "User-level Cursor config is read-only; edit the project config instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_SYMLINK_UNSUPPORTED"
 msgstr "The configuration file path contains a symbolic link and cannot be read or written safely."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_TOO_LARGE"
+msgstr "The config exceeds the 1 MB read limit"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {The model is switching; add your follow-up after it finishes} other {The model is switching; send after it finishes}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.COOKIE_SESSION_REQUIRED"
+msgstr "Sign in from a browser session to revoke all sessions"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -374,6 +409,21 @@ msgstr "It is too large to keep for undo"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_CLOSED"
+msgstr "This device call is already closed and can't accept another result"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_NOT_FOUND"
+msgstr "No such device call for this device"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CAPABILITY_MISSING"
+msgstr "This device doesn't offer that capability right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_BOUND"
 msgstr "This device is bound to another certificate. Pair it again"
 
@@ -381,6 +431,26 @@ msgstr "This device is bound to another certificate. Pair it again"
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_REQUIRED"
 msgstr "This device signs in with its own certificate over an encrypted connection. Update the app or pair it again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_ALLOWED"
+msgstr "This device isn't allowed to do this; turn on control in the Riffet app on it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_FOUND"
+msgstr "This paired device was not found; it may have been unpaired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_TOKEN_REQUIRED"
+msgstr "Only a paired device can do this; use the Riffet app on that device"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_UNREACHABLE"
+msgstr "The device is offline or didn't respond; open Riffet on it and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
@@ -444,8 +514,48 @@ msgstr "{subject, select, agent {This agent does not support this native action}
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_AUTH_URL_INVALID"
+msgstr "The extension returned an unsupported authorization URL"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_MISMATCH"
+msgstr "The extension backend does not match the active profile"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_UNSUPPORTED"
+msgstr "This backend does not support managing extensions"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_EXISTS"
+msgstr "The extension file already exists; reload it before editing"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_NOT_FOUND"
+msgstr "The extension file was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNREADABLE"
+msgstr "The extension file can't be read due to file permissions"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNWRITABLE"
+msgstr "The extension file can't be written due to file permissions; check the file permissions"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_NATIVE_EDITOR_REQUIRED"
 msgstr "Credentials in this file cannot be edited here; use an external editor."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_NOT_FILE"
+msgstr "The extension file is not a regular file"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -456,6 +566,11 @@ msgstr "{subject, select, skill {The skill is not in the current configuration} 
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_PROFILE_UNSUPPORTED"
 msgstr "Droid does not support a custom configuration directory; clear this setting before managing extensions."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_PROJECTION_INVALID"
+msgstr "The Claude MCP config is invalid; it must be a JSON object"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -476,6 +591,46 @@ msgstr "{subject, select, skill {The scope does not match where the skill comes 
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_SCOPE_UNSUPPORTED"
 msgstr "{subject, select, skill {A project-level skill action needs a valid project.} skillSettings {No native settings were found for the chosen scope.} dsh {DSH plugins belong to a backend profile and cannot be installed per project.} other {This CLI has no project-level option, and the action will not fall back to user level.}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_CROSS_DEVICE"
+msgstr "The Skill backup can't cross filesystems; the Skill was not removed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_UNSAFE"
+msgstr "Skill backups must stay outside the scanned skills tree"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_DIRECTORY_UNSAFE"
+msgstr "The Skill must be its own folder under a skills root; nesting and symlinks are not allowed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_STATE_UNCHANGED"
+msgstr "The Skill is already in the requested state; reload before managing it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SYMLINK_UNSUPPORTED"
+msgstr "The extension file path contains a symlink and can't be edited safely"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TARGET_NOT_FOUND"
+msgstr "There is no extension create target for this backend profile"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TOO_LARGE"
+msgstr "The extension file exceeds 1 MB and can't be edited safely"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSIONS_PROBE_FAILED"
+msgstr "Could not read the extensions for this backend; try again later"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -1021,6 +1176,21 @@ msgstr "The other server ended the link"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_SELF"
 msgstr "This link string was created on this server"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ACCESS_ONLY"
+msgstr "This action only accepts a direct connection from this machine"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ONLY"
+msgstr "Run riffet resume on the machine running Riffet"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOGIN_RATE_LIMIT"
+msgstr "Too many login attempts; try again later"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
@@ -1613,6 +1783,41 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "This project is not a worktree of another project"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_BUSY"
+msgstr "Text recognition is busy; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_FAILED"
+msgstr "Could not recognize text in the image; try again or use another image"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_CHANGED"
+msgstr "The image changed since it was opened; reopen it and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_TOO_LARGE"
+msgstr "The image is too large for text recognition; shrink it and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_TIMEOUT"
+msgstr "Text recognition timed out; try again or use a smaller image"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNAVAILABLE"
+msgstr "Text recognition is unavailable; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNSUPPORTED_IMAGE"
+msgstr "This image format can't be recognized; use a supported format such as JPG or PNG"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr "This capability pack is provided by a plugin; turn off or uninstall that plugin before changing it"
@@ -1626,6 +1831,11 @@ msgstr "Invalid member package: {message}"
 #: ../../i18n/errors/plugins.json
 msgid "error.PACKAGE_TOO_LARGE"
 msgstr "The member package exceeds the size or file-count limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.PAIRING_RATE_LIMIT"
+msgstr "Too many pairing attempts; try again later"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2663,14 +2873,34 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.TOO_MANY_DEVICE_FILES"
+msgstr "A device call can take at most 10 files"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr "Could not read the conversation; retrying shortly"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNAUTHENTICATED"
+msgstr "Sign in to continue"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNKNOWN_DEVICE"
+msgstr "The named device is not paired"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr "The reply is still being written; save it once it finishes"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.UNSUPPORTED_IMAGE_PREVIEW"
+msgstr "This file isn't a supported image; download it to view"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2701,6 +2931,46 @@ msgstr "The prestarted terminal expired. Start it again."
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "The terminal is not ready yet. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.WEAK_TOKEN"
+msgstr "The access token must be at least 24 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_CANCELLED"
+msgstr "This task is cancelled and cannot be started"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_DONE"
+msgstr "This task is done and cannot be started again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_AGENT"
+msgstr "This task is assigned to you and has no agent to start"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_PROJECT"
+msgstr "Choose a project for this task first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NOT_FOUND"
+msgstr "This task was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_STARTED"
+msgstr "This task has already started and cannot be started again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_UNSUPPORTED"
+msgstr "Quick chats and assistant conversations can't belong to a task"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json

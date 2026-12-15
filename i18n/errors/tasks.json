@@ -12,5 +12,12 @@
   "TASK_PROVIDER_STOPPING": { "zh": "插件正在等待运行中的任务结束后关闭，暂不接受新任务", "en": "The plugin is turning off once its running tasks end and accepts no new tasks" },
   "TASK_PROVIDER_UNAVAILABLE": { "zh": "提供这项任务的插件已关闭", "en": "The plugin that provides this task is off" },
   "TASK_REQUEST_CONFLICT": { "zh": "这个请求编号已用于另一项任务", "en": "This request id was already used for a different task" },
-  "TASKS_UNSUPPORTED": { "zh": "此系统不支持项目任务", "en": "Project tasks are not supported on this system" }
+  "TASKS_UNSUPPORTED": { "zh": "此系统不支持项目任务", "en": "Project tasks are not supported on this system" },
+  "WORK_ITEM_CANCELLED": { "zh": "任务已取消，不能开始", "en": "This task is cancelled and cannot be started" },
+  "WORK_ITEM_DONE": { "zh": "任务已完成，不能重复开始", "en": "This task is done and cannot be started again" },
+  "WORK_ITEM_NOT_FOUND": { "zh": "找不到这个任务", "en": "This task was not found" },
+  "WORK_ITEM_NO_AGENT": { "zh": "这个任务指派给了你，没有可启动的 Agent", "en": "This task is assigned to you and has no agent to start" },
+  "WORK_ITEM_NO_PROJECT": { "zh": "请先为这个任务选择项目", "en": "Choose a project for this task first" },
+  "WORK_ITEM_STARTED": { "zh": "这个任务已经开始，不能重复启动", "en": "This task has already started and cannot be started again" },
+  "WORK_ITEM_UNSUPPORTED": { "zh": "快速对话和助理会话不能关联到任务", "en": "Quick chats and assistant conversations can't belong to a task" }
 }

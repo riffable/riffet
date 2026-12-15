@@ -39,5 +39,89 @@
   "INVALID_SKILL_SETTINGS": { "zh": "无法安全读取全部原生设置；未修改任何配置。", "en": "Not every native setting could be read safely; no configuration was changed." },
   "SKILL_METADATA_UNSUPPORTED": { "zh": "无法安全读取 Skill 元数据。", "en": "The skill metadata could not be read safely." },
   "SKILL_SETTING_OVERRIDDEN": { "zh": "更高优先级的项目设置覆盖了此选择，请在对应设置中修改；未修改配置。", "en": "A higher-priority project setting overrides this choice; change it there. No configuration was changed." },
-  "SKILL_STILL_DISABLED": { "zh": "其他作用域的 disabledSkills 或 SKILL.md 的 enabled: false 仍在禁用此技能，请在来源处恢复；未修改配置。", "en": "disabledSkills in another scope, or enabled: false in SKILL.md, still disables this skill; re-enable it there. No configuration was changed." }
+  "SKILL_STILL_DISABLED": { "zh": "其他作用域的 disabledSkills 或 SKILL.md 的 enabled: false 仍在禁用此技能，请在来源处恢复；未修改配置。", "en": "disabledSkills in another scope, or enabled: false in SKILL.md, still disables this skill; re-enable it there. No configuration was changed." },
+  "CONFIG_EXISTS": {
+    "zh": "配置已存在，请重新载入后再编辑",
+    "en": "The config already exists; reload it before editing"
+  },
+  "CONFIG_NOT_FOUND": {
+    "zh": "找不到该配置",
+    "en": "The config was not found"
+  },
+  "CONFIG_READ_ONLY": {
+    "zh": "用户级 Cursor 配置为只读，请编辑项目级配置",
+    "en": "User-level Cursor config is read-only; edit the project config instead"
+  },
+  "CONFIG_TOO_LARGE": {
+    "zh": "配置超过 1 MB 读取上限",
+    "en": "The config exceeds the 1 MB read limit"
+  },
+  "EXTENSIONS_PROBE_FAILED": {
+    "zh": "无法读取该后端的扩展，请稍后重试",
+    "en": "Could not read the extensions for this backend; try again later"
+  },
+  "EXTENSION_AUTH_URL_INVALID": {
+    "zh": "扩展返回的授权链接不受支持",
+    "en": "The extension returned an unsupported authorization URL"
+  },
+  "EXTENSION_BACKEND_MISMATCH": {
+    "zh": "扩展的后端与当前配置不匹配",
+    "en": "The extension backend does not match the active profile"
+  },
+  "EXTENSION_BACKEND_UNSUPPORTED": {
+    "zh": "该后端不支持管理扩展",
+    "en": "This backend does not support managing extensions"
+  },
+  "EXTENSION_DOCUMENT_EXISTS": {
+    "zh": "扩展文件已存在，请重新载入后再编辑",
+    "en": "The extension file already exists; reload it before editing"
+  },
+  "EXTENSION_DOCUMENT_NOT_FOUND": {
+    "zh": "找不到该扩展文件",
+    "en": "The extension file was not found"
+  },
+  "EXTENSION_DOCUMENT_UNREADABLE": {
+    "zh": "扩展文件因权限不足无法读取",
+    "en": "The extension file can't be read due to file permissions"
+  },
+  "EXTENSION_DOCUMENT_UNWRITABLE": {
+    "zh": "扩展文件因权限不足无法写入，请检查文件权限",
+    "en": "The extension file can't be written due to file permissions; check the file permissions"
+  },
+  "EXTENSION_NOT_FILE": {
+    "zh": "扩展文件不是普通文件",
+    "en": "The extension file is not a regular file"
+  },
+  "EXTENSION_PROJECTION_INVALID": {
+    "zh": "Claude MCP 配置无效，必须是 JSON 对象",
+    "en": "The Claude MCP config is invalid; it must be a JSON object"
+  },
+  "EXTENSION_SKILL_BACKUP_CROSS_DEVICE": {
+    "zh": "Skill 备份无法跨文件系统完成，原 Skill 未被删除",
+    "en": "The Skill backup can't cross filesystems; the Skill was not removed"
+  },
+  "EXTENSION_SKILL_BACKUP_UNSAFE": {
+    "zh": "Skill 备份不能放在被扫描的 skills 目录内",
+    "en": "Skill backups must stay outside the scanned skills tree"
+  },
+  "EXTENSION_SKILL_DIRECTORY_UNSAFE": {
+    "zh": "Skill 目录必须是 skills 下的独立文件夹，不能嵌套或使用符号链接",
+    "en": "The Skill must be its own folder under a skills root; nesting and symlinks are not allowed"
+  },
+  "EXTENSION_SKILL_STATE_UNCHANGED": {
+    "zh": "Skill 已是目标状态，请刷新后再操作",
+    "en": "The Skill is already in the requested state; reload before managing it"
+  },
+  "EXTENSION_SYMLINK_UNSUPPORTED": {
+    "zh": "扩展文件路径包含符号链接，不能安全编辑",
+    "en": "The extension file path contains a symlink and can't be edited safely"
+  },
+  "EXTENSION_TARGET_NOT_FOUND": {
+    "zh": "当前后端配置下没有可创建扩展的位置",
+    "en": "There is no extension create target for this backend profile"
+  },
+  "EXTENSION_TOO_LARGE": {
+    "zh": "扩展文件超过 1 MB，无法安全编辑",
+    "en": "The extension file exceeds 1 MB and can't be edited safely"
+  }
 }

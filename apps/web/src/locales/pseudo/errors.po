@@ -8,6 +8,16 @@ msgstr ""
 "Language: pseudo\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_GRANT_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_BACKEND_CLOSED"
 msgstr ""
@@ -319,6 +329,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_NOT_DIRECTORY"
 msgstr ""
 
@@ -329,12 +344,32 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_READ_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_SYMLINK_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.COOKIE_SESSION_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -374,12 +409,47 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CAPABILITY_MISSING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_BOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_TOKEN_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_UNREACHABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -444,7 +514,47 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_AUTH_URL_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNREADABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNWRITABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_NATIVE_EDITOR_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_NOT_FILE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -455,6 +565,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_PROFILE_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_PROJECTION_INVALID"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -475,6 +590,46 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_SCOPE_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_CROSS_DEVICE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_UNSAFE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_DIRECTORY_UNSAFE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_STATE_UNCHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SYMLINK_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TARGET_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSIONS_PROBE_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1020,6 +1175,21 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_SELF"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ACCESS_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOGIN_RATE_LIMIT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1613,6 +1783,41 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNSUPPORTED_IMAGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr ""
@@ -1625,6 +1830,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACKAGE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.PAIRING_RATE_LIMIT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2663,13 +2873,33 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.TOO_MANY_DEVICE_FILES"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNAUTHENTICATED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNKNOWN_DEVICE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.UNSUPPORTED_IMAGE_PREVIEW"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2700,6 +2930,46 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.WEAK_TOKEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_CANCELLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_DONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_AGENT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_STARTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id

@@ -8,6 +8,16 @@ msgstr ""
 "Language: zh-Hans\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_GRANT_FAILED"
+msgstr "ADB 授权失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.ADB_UNAVAILABLE"
+msgstr "无法通过 ADB 连接手机，请确认已连接、开启 USB 调试并允许授权"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_BACKEND_CLOSED"
 msgstr "Agent 已关闭，请在设置中检查启用状态。"
@@ -319,6 +329,11 @@ msgstr "{subject, select, skill {Skill 已被修改，请刷新后重试} manife
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_EXISTS"
+msgstr "配置已存在，请重新载入后再编辑"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_NOT_DIRECTORY"
 msgstr "Skill 设置的父路径不是目录。"
 
@@ -329,13 +344,33 @@ msgstr "配置文件不是普通文件。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_NOT_FOUND"
+msgstr "找不到该配置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_READ_ONLY"
+msgstr "用户级 Cursor 配置为只读，请编辑项目级配置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_SYMLINK_UNSUPPORTED"
 msgstr "配置文件路径包含符号链接，不能安全读写。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.CONFIG_TOO_LARGE"
+msgstr "配置超过 1 MB 读取上限"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {模型正在切换，请稍后补充} other {模型正在切换，请稍后发送}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.COOKIE_SESSION_REQUIRED"
+msgstr "请在浏览器会话中登录后再吊销全部会话"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -374,6 +409,21 @@ msgstr "它太大，删除后无法撤销"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_CLOSED"
+msgstr "这个设备调用已结束，无法再提交结果"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CALL_NOT_FOUND"
+msgstr "找不到对应的设备调用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_CAPABILITY_MISSING"
+msgstr "这台设备当前不支持这项能力"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_BOUND"
 msgstr "这台设备已登记了另一张证书，请重新配对"
 
@@ -381,6 +431,26 @@ msgstr "这台设备已登记了另一张证书，请重新配对"
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CERTIFICATE_REQUIRED"
 msgstr "这台设备需要用自己的证书经加密连接登录，请更新 App 或重新配对"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_ALLOWED"
+msgstr "这台设备没有操作权限，请在 Riffet App 中开启控制"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_NOT_FOUND"
+msgstr "找不到这台设备，可能已解除配对"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_TOKEN_REQUIRED"
+msgstr "此操作仅限已配对设备，请在 Riffet App 中进行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.DEVICE_UNREACHABLE"
+msgstr "设备不在线或没有响应，请在该设备上打开 Riffet 后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
@@ -444,8 +514,48 @@ msgstr "{subject, select, agent {该 Agent 不支持此原生操作} resource {�
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_AUTH_URL_INVALID"
+msgstr "扩展返回的授权链接不受支持"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_MISMATCH"
+msgstr "扩展的后端与当前配置不匹配"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_BACKEND_UNSUPPORTED"
+msgstr "该后端不支持管理扩展"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_EXISTS"
+msgstr "扩展文件已存在，请重新载入后再编辑"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_NOT_FOUND"
+msgstr "找不到该扩展文件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNREADABLE"
+msgstr "扩展文件因权限不足无法读取"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_DOCUMENT_UNWRITABLE"
+msgstr "扩展文件因权限不足无法写入，请检查文件权限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_NATIVE_EDITOR_REQUIRED"
 msgstr "此文件的凭据格式无法在此编辑，请使用外部编辑器。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_NOT_FILE"
+msgstr "扩展文件不是普通文件"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -456,6 +566,11 @@ msgstr "{subject, select, skill {Skill 不在当前配置中} other {扩展不�
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_PROFILE_UNSUPPORTED"
 msgstr "Droid 不支持自定义配置目录，请清除此设置后再管理扩展。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_PROJECTION_INVALID"
+msgstr "Claude MCP 配置无效，必须是 JSON 对象"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -476,6 +591,46 @@ msgstr "{subject, select, skill {操作范围与 Skill 来源不一致} other {�
 #: ../../i18n/errors/extensions.json
 msgid "error.EXTENSION_SCOPE_UNSUPPORTED"
 msgstr "{subject, select, skill {请先选择项目，再管理项目的 Skill。} skillSettings {未找到所选范围的 Skill 设置。} dsh {DSH 插件随连接配置安装，不能按项目安装。} other {当前 CLI 不支持按项目管理扩展。}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_CROSS_DEVICE"
+msgstr "Skill 备份无法跨文件系统完成，原 Skill 未被删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_BACKUP_UNSAFE"
+msgstr "Skill 备份不能放在被扫描的 skills 目录内"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_DIRECTORY_UNSAFE"
+msgstr "Skill 目录必须是 skills 下的独立文件夹，不能嵌套或使用符号链接"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SKILL_STATE_UNCHANGED"
+msgstr "Skill 已是目标状态，请刷新后再操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_SYMLINK_UNSUPPORTED"
+msgstr "扩展文件路径包含符号链接，不能安全编辑"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TARGET_NOT_FOUND"
+msgstr "当前后端配置下没有可创建扩展的位置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSION_TOO_LARGE"
+msgstr "扩展文件超过 1 MB，无法安全编辑"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/extensions.json
+msgid "error.EXTENSIONS_PROBE_FAILED"
+msgstr "无法读取该后端的扩展，请稍后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -1021,6 +1176,21 @@ msgstr "对方已断开互联"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_SELF"
 msgstr "这个链接串是在这台服务器上生成的"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ACCESS_ONLY"
+msgstr "此操作只接受本机的直接连接"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOCAL_ONLY"
+msgstr "请在运行 Riffet 的电脑上运行 riffet resume"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.LOGIN_RATE_LIMIT"
+msgstr "登录尝试过于频繁，请稍后再试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
@@ -1613,6 +1783,41 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "这个项目不是由其他项目分出的工作树"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_BUSY"
+msgstr "文字识别繁忙，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_FAILED"
+msgstr "无法识别图片中的文字，请重试或更换图片"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_CHANGED"
+msgstr "图片已变化，请重新打开后再识别"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_IMAGE_TOO_LARGE"
+msgstr "图片过大，无法识别文字，请缩小后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_TIMEOUT"
+msgstr "文字识别超时，请重试或使用更小的图片"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNAVAILABLE"
+msgstr "文字识别暂不可用，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.OCR_UNSUPPORTED_IMAGE"
+msgstr "无法识别这种图片格式，请换用 JPG、PNG 等受支持的格式"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr "这个能力包由插件提供，需停用或卸载对应插件后才能更改"
@@ -1626,6 +1831,11 @@ msgstr "成员文件无效：{message}"
 #: ../../i18n/errors/plugins.json
 msgid "error.PACKAGE_TOO_LARGE"
 msgstr "成员文件过大或包含的文件过多，超出上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.PAIRING_RATE_LIMIT"
+msgstr "配对尝试过于频繁，请稍后再试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2663,14 +2873,34 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.TOO_MANY_DEVICE_FILES"
+msgstr "一次设备调用最多附带 10 个文件"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr "读取会话记录失败，稍后自动重试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNAUTHENTICATED"
+msgstr "请先登录后再操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.UNKNOWN_DEVICE"
+msgstr "指定的设备未配对或已移除"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr "回复还在生成，结束后再收藏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/previews.json
+msgid "error.UNSUPPORTED_IMAGE_PREVIEW"
+msgstr "这不是受支持的图片，可下载后查看"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2701,6 +2931,46 @@ msgstr "预启动的终端已过期，请重新启动。"
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "终端尚未就绪，请稍后再试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/access.json
+msgid "error.WEAK_TOKEN"
+msgstr "访问令牌至少需要 24 个字符"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_CANCELLED"
+msgstr "任务已取消，不能开始"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_DONE"
+msgstr "任务已完成，不能重复开始"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_AGENT"
+msgstr "这个任务指派给了你，没有可启动的 Agent"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NO_PROJECT"
+msgstr "请先为这个任务选择项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_NOT_FOUND"
+msgstr "找不到这个任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_STARTED"
+msgstr "这个任务已经开始，不能重复启动"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.WORK_ITEM_UNSUPPORTED"
+msgstr "快速对话和助理会话不能关联到任务"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
