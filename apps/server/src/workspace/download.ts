@@ -1,4 +1,4 @@
-import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
+import { TASK_WORKSPACE_MARKER } from '../task-workspace-identity.js';
 import { execFile } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { crc32, createDeflateRaw } from 'node:zlib';
 import { AppError } from '../errors.js';
-import { downloadOnlyPreview } from '../previews/formats.js';
+import { downloadOnlyPreview } from '../preview-formats.js';
 import { isWithin } from './scope.js';
 
 const MAX_ARCHIVE_ENTRIES = 20_000;

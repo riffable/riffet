@@ -5,7 +5,7 @@ import type { Project } from '../../../../packages/contracts/src/index.js';
 import { assertWithin, isWithin, projectDirectory, resolveScopedPath } from '../../../../packages/plugin-api/src/kit/workspace.js';
 import { canonicalPath, canonicalPathSync, isWithinCanonical, isWithinCanonicalSync, samePath, samePathSync } from '../../../../packages/plugin-api/src/kit/paths.js';
 import { AppError } from '../errors.js';
-import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
 
 export type ProjectRef = Project | string;
 

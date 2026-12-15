@@ -2,7 +2,7 @@ import { captureTranscriptFile } from '../shared/transcript-file.js';
 import type { NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { AppError } from '../../errors.js';
-import type { UsageTranscript } from '../../stats/types.js';
+import type { UsageTranscript } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeShareReadOptions } from '../types.js';
 import type { CodexFlavor } from './flavors.js';
 import { findCodexRollout, readRolloutUsage } from './rollout-usage.js';

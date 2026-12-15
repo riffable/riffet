@@ -8,7 +8,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import type { TraceRequests } from '../../../../packages/contracts/src/trace.js';
-import type { StatsSink, UsageTranscript } from '../stats/types.js';
+import type { StatsSink, UsageTranscript } from '../../../../packages/plugin-api/src/kit/stats.js';
 import type { Journal } from '../journal/journal.js';
 import type { LaneWriter, TranscriptSource, TurnEndStatus } from '../journal/ingest.js';
 import type { TerminalBehaviour, TerminalInteractionControl, TerminalLaunchEnv, TerminalObserver, TerminalService } from '../terminal/service.js';

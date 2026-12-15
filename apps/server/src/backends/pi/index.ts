@@ -11,7 +11,7 @@ import type {
 import { hasCompletedLaterRun } from '../input-release.js';
 import { AppError } from '../../errors.js';
 import type { TranscriptSource } from '../../journal/ingest.js';
-import type { UsageEntry, UsageTranscript } from '../../stats/types.js';
+import type { UsageEntry, UsageTranscript } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import type { CliVersionRange } from '../shared/cli-version.js';
 import type {
   NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost,

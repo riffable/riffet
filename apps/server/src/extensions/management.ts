@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { samePathSync } from '@riffet/plugin-api/kit';
 import type { ExtensionAction, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import { runProcess, type ProcessResult } from '../git/exec.js';
+import { runProcess, type ProcessResult } from '../../../../packages/plugin-api/src/kit/exec.js';
 import { redactConfigDocument } from '../settings/config-documents.js';
 import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';

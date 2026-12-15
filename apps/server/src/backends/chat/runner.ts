@@ -31,7 +31,7 @@ import type { AuxiliaryCallRecorder } from '../../auxiliary/telemetry.js';
 import { AppError } from '../../errors.js';
 import { estimatedTokens, estimateTokens } from '../../metrics/tokens.js';
 import { measuredWindow } from '../../metrics/turn-metrics.js';
-import { decodePreviewText } from '../../previews/formats.js';
+import { decodePreviewText } from '../../preview-formats.js';
 import { historyCompactionPrompt } from '../../prompts/index.js';
 import type { NativeBackendHost } from '../types.js';
 import { fastens, searches, type ChatModelRef } from './config.js';

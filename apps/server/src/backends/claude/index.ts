@@ -23,7 +23,7 @@ import { ClaudeHookBridge } from './hook-bridge.js';
 import { WarmPool, canonicalPathSync } from '@riffet/plugin-api/kit';
 import { warmTerminals } from '../shared/warm-terminals.js';
 import { claudeWarmKey, sessionClaudeWarmKey, startClaudeWarm, stopClaudeWarm, type ClaudeWarm } from './warm.js';
-import type { UsageTranscript } from '../../stats/types.js';
+import type { UsageTranscript } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import { ClaudeStepMetering, claudeHistoryMetrics, claudeUsageRecord, runForClaudeStep } from './metering.js';
 import { findClaudeTranscript, forkClaudeTranscript } from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';

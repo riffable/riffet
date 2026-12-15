@@ -85,7 +85,8 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
   });
   vi.stubGlobal('WebSocket', WorkbenchSocket);
   const { connectWorkbenchAppearance, needsWorkbenchDocumentReload, workbenchAppearanceConnection } = await import('./workbench-appearance');
-  const dispose = connectWorkbenchAppearance();
+  const listSettingsSections = () => [{ id: 'terminal', label: 'Terminal' }];
+  const dispose = connectWorkbenchAppearance(listSettingsSections);
   try {
     await Promise.resolve();
     expect(meta.remove).toHaveBeenCalledOnce();
@@ -168,7 +169,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(values.get('riffet.theme.id')).toBe('moss');
     dispose();
     expect(needsWorkbenchDocumentReload()).toBe(false);
-    const reconnect = connectWorkbenchAppearance();
+    const reconnect = connectWorkbenchAppearance(listSettingsSections);
     try {
       await Promise.resolve();
       const afterAuth = workbenchAppearanceConnection();

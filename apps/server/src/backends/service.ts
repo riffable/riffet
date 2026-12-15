@@ -1,5 +1,5 @@
 import type { NativeSteerSubmission } from './types.js';
-import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
 import { steerInputRejectReason } from '../../../../packages/contracts/src/index.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendId,
@@ -20,7 +20,7 @@ import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { TerminalDialogObserver } from './shared/terminal-dialogs.js';
 import { BackendCatalog } from './catalog.js';
 import { BackendAdmin } from './admin.js';
-import type { StatsSink, UsageTranscript } from '../stats/types.js';
+import type { StatsSink, UsageTranscript } from '../../../../packages/plugin-api/src/kit/stats.js';
 import { servingKey, type TranscriptSource, type TurnEndStatus } from '../journal/ingest.js';
 import { backendIdOf } from '../session-identity.js';
 import type { TranscriptIngest } from '../sync/ingest.js';

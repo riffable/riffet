@@ -1,6 +1,6 @@
 import type { CapabilityReport, CommandObservation, CommandResult, ConfigFile, NativeBackendId, Project } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
 import type { BackendCatalog } from './catalog.js';
 import { NativeBackendRegistry } from './registry.js';
 import type { NativeBackendDriver, NativeBackendHost, NativeBackendProfileConfig, NativePtyLaunchSpec } from './types.js';

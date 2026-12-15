@@ -2,7 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UPDATE_CHECK_BUDGET, type BuildInfo, type ReleaseNote, type ReleaseNotes, type UpdateCheck } from '../../../../packages/contracts/src/index.js';
-import { runProcess } from '../git/exec.js';
+import { runProcess } from '../../../../packages/plugin-api/src/kit/exec.js';
 import { checkForUpdates, compareReleaseTags, gitEnvironment, parseReleaseTag } from './git.js';
 import { checkNpmUpdate, isNpmInstall } from './npm.js';
 import { SERVER_BUILD, SOURCE_ROOT } from '../version.js';

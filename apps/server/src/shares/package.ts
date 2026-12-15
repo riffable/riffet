@@ -14,7 +14,7 @@ import { renderDiagramPage } from '../diagram-assets.js';
 import { contentPreviewPage } from '../previews/content.js';
 import { escapeHtml } from '../previews/document.js';
 import { renderFilePreview } from '../previews/index.js';
-import { previewKind } from '../previews/formats.js';
+import { previewKind } from '../preview-formats.js';
 import { canonicalPath, isWithin, samePath } from '../workspace/scope.js';
 import { previewImageData, previewImageMimeType, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES } from '../visualization.js';

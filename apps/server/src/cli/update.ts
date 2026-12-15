@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type { BuildInfo, ReleaseTag, UpdateCheck } from '../../../../packages/contracts/src/index.js';
-import { runProcess } from '../git/exec.js';
+import { runProcess } from '../../../../packages/plugin-api/src/kit/exec.js';
 import { xmlEscape, systemdValue } from '../service-files.js';
 import { COMPACTION_WAIT_MS, compactionRunning } from '../storage/compaction.js';
 import { checkForUpdates } from '../update/git.js';

@@ -11,7 +11,7 @@ import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 import { steerRun as isSteerRun } from '../store/runs.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
-import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
 import type { TerminalService } from '../terminal/service.js';
 import { BackendCatalog, curateModels, modelNormalizer, profileDefaultModel } from './catalog.js';
 import type { NativeBackendRegistry } from './registry.js';

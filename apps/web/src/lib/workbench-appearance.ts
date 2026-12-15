@@ -1,5 +1,4 @@
 import { ASSISTANT_QUERY_BUDGET, CODE_THEME_AUTO, isCustomCodeThemeId, isKnownCodeThemeId, WORKBENCH_APPEARANCE_BUDGET } from '@contracts';
-import { settingsSections } from '../app/settings/settingsSections';
 import { openWebSocket, workbenchAppearanceSocketUrl } from './api';
 import { BUILTIN_CODE_THEMES } from './code-themes.generated';
 import {
@@ -33,6 +32,10 @@ export function needsWorkbenchDocumentReload(): boolean {
 export function workbenchAppearanceConnection(): Promise<string | undefined> | undefined {
   return requestConnection?.();
 }
+
+/** The minimal settings-section shape the appearance channel reports; the shell supplies the labels. */
+export interface WorkbenchSettingsSectionRef { id: string; label: string; parent?: string }
+export type ListWorkbenchSettingsSections = () => readonly WorkbenchSettingsSectionRef[];
 
 const displayKeys: ReadonlySet<string> = new Set<keyof DisplaySettings>(['textSize', 'density', 'cornerStyle', 'terminalFontSize', 'terminalPaddingHorizontal', 'terminalPaddingVertical', 'codeTheme']);
 const fontSizes: readonly number[] = terminalFontSizes;
@@ -84,8 +87,8 @@ function displayChoices() {
 }
 
 /** Settings destinations only. Reading the directory does not activate plugins or expose their values. */
-function settingsPages() {
-  const result = settingsSections.map(({ id, label, parent }) => ({ id: String(id), label, ...(parent ? { parent: String(parent) } : {}) }));
+function settingsPages(listSections?: ListWorkbenchSettingsSections) {
+  const result = (listSections?.() ?? []).map(({ id, label, parent }) => ({ id: String(id), label, ...(parent ? { parent: String(parent) } : {}) }));
   for (const plugin of currentPlugins() ?? []) {
     if (plugin.rejected) continue;
     const { declared } = plugin;
@@ -101,7 +104,7 @@ function settingsPages() {
   return result.slice(0, ASSISTANT_QUERY_BUDGET.pageItems);
 }
 
-function resultFor(change: unknown, history: { undo?: () => boolean }) {
+function resultFor(change: unknown, history: { undo?: () => boolean }, listSections?: ListWorkbenchSettingsSections) {
   if (!isRecord(change)) return { error: 'unsupported' };
   const keys = Object.keys(change);
   const isUndo = keys.length === 1 && change.undo === true;
@@ -124,14 +127,14 @@ function resultFor(change: unknown, history: { undo?: () => boolean }) {
     }
     const themes = themeOptions().slice(0, WORKBENCH_APPEARANCE_BUDGET.themes).map(({ id, name }) => ({ id, name }));
     return { result: { ...currentWorkbenchAppearance(), themes, display: getDisplaySettings(), ...(isUndo ? { undone: true } : {}),
-      ...(!keys.length ? { displayOptions: displayChoices(), settingsPages: settingsPages() } : {}) } };
+      ...(!keys.length ? { displayOptions: displayChoices(), settingsPages: settingsPages(listSections) } : {}) } };
   } catch {
     return { error: 'unavailable' };
   }
 }
 
 /** The authenticated top-level workbench holds one command channel for its document. */
-export function connectWorkbenchAppearance(): () => void {
+export function connectWorkbenchAppearance(listSettingsSections?: ListWorkbenchSettingsSections): () => void {
   if (window.self !== window.top || import.meta.env.MODE === 'share') return () => {};
   const url = workbenchAppearanceSocketUrl();
   let proof: string | undefined;
@@ -184,7 +187,7 @@ export function connectWorkbenchAppearance(): () => void {
       const previous = receipts.get(callId);
       if (previous) return socket.send(previous);
       if (!(Date.parse(deadline) > Date.now())) return;
-      const receipt = JSON.stringify({ callId, ...resultFor(change, history) });
+      const receipt = JSON.stringify({ callId, ...resultFor(change, history, listSettingsSections) });
       receipts.set(callId, receipt);
       if (receipts.size > WORKBENCH_APPEARANCE_BUDGET.receiptsPerConnection) {
         const oldest = receipts.keys().next().value;

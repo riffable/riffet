@@ -13,7 +13,7 @@ import { activityOfEvent } from '../../journal/activity.js';
 import type {
   NativeBackendId, NativeInteractionResponse, NativeStatus, NativeStreamMessage, Project, Run, RunMetrics, Session,
 } from '../../../../../packages/contracts/src/index.js';
-import type { UsageRecord } from '../../stats/types.js';
+import type { UsageRecord } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import type {
   CodexAppServerClient, CodexAppServerFactory, CodexAppServerOptions, JsonRpcId, JsonRpcServerRequest,
 } from '../shared/codex-app-server.js';

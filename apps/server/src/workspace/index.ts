@@ -1,5 +1,5 @@
 import type { DiagramDeclaration } from '../../../../packages/contracts/src/plugins.js';
-import { TASK_WORKSPACE_MARKER } from '../task-workspaces/identity.js';
+import { TASK_WORKSPACE_MARKER } from '../task-workspace-identity.js';
 import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { AttachmentUploads, attachmentInfo } from './attachment-uploads.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
-import { decodePreviewText, downloadOnlyPreview, MAX_PREVIEW_FILE_BYTES, previewKind } from '../previews/formats.js';
+import { decodePreviewText, downloadOnlyPreview, MAX_PREVIEW_FILE_BYTES, previewKind } from '../preview-formats.js';
 import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';

@@ -2,7 +2,7 @@ import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js'
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { NativeContext } from '../../../../../packages/contracts/src/index.js';
-import type { UsageRecord } from '../../stats/types.js';
+import type { UsageRecord } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import { AppError } from '../../errors.js';
 import { projectTranscript } from '../shared/context-transcript.js';
 import { transcriptChunks, type TranscriptFileStamp } from '../shared/transcript-file.js';

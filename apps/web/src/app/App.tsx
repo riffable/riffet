@@ -19,6 +19,7 @@ import { clearCaches } from '@/lib/cache-registry';
 import { clearCachedLists, loadCachedLists } from '@/lib/list-cache';
 import { clearRecentSearches } from '@/lib/recent-searches';
 import { cn, errorMessage, reconnectDelay } from '@/lib/utils';
+import { settingsSections } from './settings/settingsSections';
 import { clearNavigationVisits } from './state/navStore';
 import { startOverlayNavigation } from '@/lib/overlay-navigation';
 import { connectWorkbenchAppearance, needsWorkbenchDocumentReload } from '@/lib/workbench-appearance';
@@ -258,7 +259,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (state === 'authenticated') return connectWorkbenchAppearance();
+    if (state === 'authenticated') return connectWorkbenchAppearance(() => settingsSections);
   }, [state]);
 
   /** One status check from the unreachable page: whatever answers decides where the page goes. */

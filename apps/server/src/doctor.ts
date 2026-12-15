@@ -17,7 +17,7 @@ import { DSH_CLI_VERSIONS } from './backends/dsh/settings.js';
 import { PI_CLI_VERSIONS } from './backends/pi/index.js';
 import { cliCheck } from './backends/shared/cli-check.js';
 import { parseVersion, versionAtLeast, type CliVersionRange } from './backends/shared/cli-version.js';
-import { runProcess } from './git/exec.js';
+import { runProcess } from '../../../packages/plugin-api/src/kit/exec.js';
 import { RESTORE_HINT, runIntegrityChecks, type IntegrityCheckId } from './storage/integrity.js';
 import { isMuxSourceCheckout, muxOriginLabel, probeMux, type MachineMuxInfo } from './terminal/mux-bin.js';
 import { isIndexSourceCheckout, probeIndex, type MachineIndexInfo } from './workspace/index-bin.js';

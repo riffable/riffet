@@ -44,5 +44,5 @@ verify:
 
 - 409 `FILE_CHANGED`：确认 `hash` 来自整份预览，排查外部格式化或监听编译持续改写。
 - 403 `PATH_DENIED` / `FILE_NOT_FOUND`：依次查 `allowOutsideRead`、`scope.ts#isSecretPath`、成员根（`scope.ts#memberProjectRoot`）与托管 worktree 两层结构（`scope.ts#worktreeProjectRoot`）；父会话跨项目预览 worktree 走 `WorkspaceService.worktreeFile`（只读，编辑需子项目 ID）。
-- 搜索缺文件：看 `file-index.ts#FileIndex` git index 或未跟踪刷新窗口；任务工作区不可用查 `scope.ts#projectRoot` → `apps/server/src/task-workspaces/identity.ts#assertTaskWorkspaceAvailable`；ZIP 缺文件对照 `git ls-files` 与 `.gitignore`。
+- 搜索缺文件：看 `file-index.ts#FileIndex` git index 或未跟踪刷新窗口；任务工作区不可用查 `scope.ts#projectRoot` → `apps/server/src/task-workspace-identity.ts#assertTaskWorkspaceAvailable`；ZIP 缺文件对照 `git ls-files` 与 `.gitignore`。
 - 符号搜索常空：查 `GET /api/projects/:id/code/index`（`building` 仅返进度；`failed` 常见无 git/ripgrep 或 dist 缺 worker/wasm）。

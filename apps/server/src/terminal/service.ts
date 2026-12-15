@@ -12,7 +12,7 @@ import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../pac
 import { AppError, requireString } from '../errors.js';
 import { snapshot, type ProcessRow } from '../process/index.js';
 import { stopInstances } from '../process/stop.js';
-import { assertTaskWorkspaceAvailable } from '../task-workspaces/identity.js';
+import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
 import { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { resolveTerminalAppearance, sameTerminalAppearance } from './appearance.js';

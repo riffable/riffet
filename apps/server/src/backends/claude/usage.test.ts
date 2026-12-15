@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Project, RunMetrics, Session } from '../../../../../packages/contracts/src/index.js';
-import type { UsageRecord } from '../../stats/types.js';
+import type { UsageRecord } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { ClaudeBackendAdapter } from './index.js';
 

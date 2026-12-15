@@ -1,7 +1,7 @@
 import type { NativeStreamMessage, Session } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { RunMetricsTracker, runTracker } from '../../metrics/turn-metrics.js';
-import type { UsageRecord } from '../../stats/types.js';
+import type { UsageRecord } from '../../../../../packages/plugin-api/src/kit/stats.js';
 import type { NativeBackendHost } from '../types.js';
 import type { ClaudeStepMeasurement } from './step-meter.js';
 

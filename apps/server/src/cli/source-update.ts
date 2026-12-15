@@ -3,7 +3,7 @@ import { cp } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { SERVER_BUDGET, type BuildInfo, type ReleaseTag } from '@contracts';
-import { runProcess } from '../git/exec.js';
+import { runProcess } from '../../../../packages/plugin-api/src/kit/exec.js';
 import { details, mapProcesses, nativeProcessAvailable, probe, snapshot, type ProcessRow } from '../process/index.js';
 import { satisfiesMinimum } from '../doctor.js';
 import { CliError, duration, err, hint, MARK, note, spinner, success, type Spinner } from './ui.js';

@@ -9,7 +9,7 @@ import { effortOption, fetchGatewayModels, gatewayBaseUrl, gatewayRootUrl } from
 import { localGatewayUrl, loopbackHosts, readBoundedResponseText } from '../backends/shared/local-gateway-catalog.js';
 import { getPinnedCatalog } from '../backends/shared/network-dial.js';
 import { AppError, pluginError } from '../errors.js';
-import { runProcess } from '../git/exec.js';
+import { runProcess } from '../../../../packages/plugin-api/src/kit/exec.js';
 import type { PluginStore } from './store.js';
 
 const SECRET_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
