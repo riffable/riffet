@@ -8,9 +8,144 @@ msgstr ""
 "Language: zh-Hans\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_BACKEND_CLOSED"
+msgstr "Agent 已关闭，请在设置中检查启用状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_DEFAULTS_UNAVAILABLE"
+msgstr "默认 Agent 或提供商不可用，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_HOST_REVOKED"
+msgstr "Agent 已停用，请在设置中检查启用状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PATCH_REFUSED"
+msgstr "Agent 无权修改这项会话信息。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PROFILE_FOREIGN"
+msgstr "该提供商配置属于其他 Agent，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_RUN_UNKNOWN"
+msgstr "Agent 找不到这次任务的记录。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_SESSION_FOREIGN"
+msgstr "该会话由其他 Agent 管理。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_UNAVAILABLE"
+msgstr "当前 Agent 不可用，请检查是否已启用并配置提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_IDENTITY_CONFLICT"
+msgstr "agy 终端已切换到另一个会话，请先核对终端中的会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_INPUT_UNCONFIRMED"
+msgstr "无法确认 agy 收到的内容，请先在终端核对消息和草稿。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_LAUNCH_UNKNOWN"
+msgstr "无法确认现有 agy 终端的状态，请先检查该终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MCP_UNAVAILABLE"
+msgstr "agy 无法启动 Riffet 工具，请检查 MCP 服务的启动错误。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MEDIA_UNSUPPORTED"
+msgstr "agy 不支持这个媒体格式，请移除该附件或换用 PNG、JPEG、WebP 或 GIF 图片。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_NOT_RUNNING"
+msgstr "agy 尚未运行，请先打开会话终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNAVAILABLE"
+msgstr "agy 的模型来源不可用，请检查提供商设置或切换提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNSUPPORTED"
+msgstr "请为 agy 配置固定的 Gemini API 密钥，并移除自定义请求头。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SESSION_NOT_FOUND"
+msgstr "当前提供商下找不到这个 agy 会话，请核对所选提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SETTINGS_UNWRITABLE"
+msgstr "agy 无法保存权限设置，请改用其他授权选项。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_COMMAND"
+msgstr "这条命令需要在 agy 终端中运行。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_UNVERIFIED"
+msgstr "无法确认会话终端中的 agy 进程，关闭该终端后再次发送会启动新终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_UPDATE_REQUIRED"
+msgstr "{versionKnown, select, yes {agy {currentVersion} 无法与另一个会话共用数据目录，请升级到 {minimumVersion} 或更高版本，或退出另一个 agy 会话后重发。} other {当前版本的 agy 无法与另一个会话共用数据目录，请升级到 1.5.25 或更高版本，或退出另一个 agy 会话后重发。}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ARCHIVED_PROJECT"
+msgstr "项目已归档，请先恢复项目。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.ARCHIVED_SESSION"
 msgstr "会话已归档"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
+msgstr "当前 Agent 或其版本不支持团队成员，请检查版本或更换 Agent。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_NOT_FOUND"
+msgstr "找不到附件，请重新添加。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_STORAGE_UNSAFE"
+msgstr "附件存储路径不安全，请检查服务器上的附件目录。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_TOO_LARGE"
+msgstr "附件超出大小限制，请压缩或换用较小的文件。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_UNAVAILABLE"
+msgstr "无法下载附件，请重新添加。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -21,6 +156,36 @@ msgstr "{message}"
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
 msgstr "这台设备没有权限做这项操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_ATTACHMENT_UNSUPPORTED"
+msgstr "当前模型无法读取这个附件，请移除附件或换用其他模型。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_MODEL_UNAVAILABLE"
+msgstr "没有可用的模型，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_RUNTIME_DISPOSED"
+msgstr "Claude Code 已关闭，请重新打开会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_SESSION_NOT_FOUND"
+msgstr "当前提供商下找不到这个 Claude Code 会话，请核对所选提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_UNAVAILABLE"
+msgstr "Claude Code 不可用，请检查安装路径。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLEAR_INPUT_UNSUPPORTED"
+msgstr "请在 Agent 终端中清空草稿。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -51,6 +216,11 @@ msgstr "尚未确认任务停止，请稍后重试"
 #: ../../i18n/errors/native.json
 msgid "error.CLI_NEEDS_ATTENTION"
 msgstr "CLI 需要你先在终端中处理当前操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLI_NOT_RUNNING"
+msgstr "CLI 尚未运行，请先打开会话终端。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -113,6 +283,36 @@ msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {模型正在切换，请稍后补充} other {模型正在切换，请稍后发送}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_API_KEY_UNAVAILABLE"
+msgstr "Cursor 的 API 密钥不可用，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_REPLACED"
+msgstr "当前路径启动的是 Grok Build，请在 Agent 设置中指定 Cursor CLI。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_SETTINGS_CORRUPT"
+msgstr "无法读取 Cursor CLI 的私有配置，请检查文件格式和权限。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CONFIG_UNAVAILABLE"
+msgstr "无法准备 Cursor 配置，请检查配置目录的写入权限。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_NOT_FOUND"
+msgstr "当前提供商下找不到这个 Cursor 会话，请核对所选提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_REQUIRED"
+msgstr "请从 Cursor 会话启动 CLI。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.DELETE_UNRECOVERABLE"
 msgstr "它太大，删除后无法撤销"
@@ -154,6 +354,11 @@ msgstr "服务器正在重启，请稍后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.DROID_SESSION_NOT_FOUND"
+msgstr "当前提供商下找不到这个 Droid 会话，请核对所选提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.DSH_HISTORY_UNAVAILABLE"
 msgstr "当前 DSH 安装缺少官方会话存储读取器"
 
@@ -161,6 +366,11 @@ msgstr "当前 DSH 安装缺少官方会话存储读取器"
 #: ../../i18n/errors/native.json
 msgid "error.DSH_PROFILE_BUSY"
 msgstr "此 DSH 配置仍有运行中或等待交互的会话；结束后再应用新的连接设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DSH_RUNTIME_UNAVAILABLE"
+msgstr "找不到 DSH 的启动文件，请检查安装目录和构建结果。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -263,6 +473,61 @@ msgid "error.GIT_OPERATION_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_IDENTITY_CONFLICT"
+msgstr "Grok Build 的终端已变化，请先核对会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_INPUT_UNCONFIRMED"
+msgstr "无法确认 Grok Build 收到的内容，请先在终端核对。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LAUNCH_UNKNOWN"
+msgstr "无法确认现有 Grok Build 终端的状态，请先检查该终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LOGIN_REQUIRED"
+msgstr "Grok Build 尚未登录，请登录或选择自定义提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MEDIA_UNSUPPORTED"
+msgstr "Grok Build 无法在这里接收媒体，请移除媒体附件。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MODEL_REQUIRED"
+msgstr "请为 Grok Build 的当前提供商选择模型。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_NOT_RUNNING"
+msgstr "Grok Build 尚未运行，请先打开会话终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNAVAILABLE"
+msgstr "Grok Build 的模型来源不可用，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNSUPPORTED"
+msgstr "请为 Grok Build 配置固定的 API 密钥，并移除自定义请求头。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_SHARED_DIR_CONFLICT"
+msgstr "Grok Build 的目录里已有独立数据，无法共享会话，请先检查冲突的目录。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_TERMINAL_COMMAND"
+msgstr "请在 Grok Build 终端中运行这条命令。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "连接未加密，只能查看。请用 App、本机网页或 HTTPS 地址操作"
@@ -274,8 +539,63 @@ msgstr "交互请求过多，请稍后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INTERACTION_REQUEST_CONFLICT"
+msgstr "这个请求已经用于另一份答复，请刷新后核对。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INTERACTION_REQUEST_REUSED"
 msgstr "此请求已用于另一份答案，请同步后重新提交"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTION_STALE"
+msgstr "待处理的操作已变更，请刷新后再确认。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTIVE_OPERATION_REQUIRED"
+msgstr "请在会话终端中完成此操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_AGENT_MENTIONS"
+msgstr "无法识别消息中提到的 Agent，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_APPROVAL_MODE"
+msgstr "当前 Agent 不支持所选审批模式，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND"
+msgstr "无法识别所选 Agent，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND_PROFILE"
+msgstr "Agent 配置无效，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLAUDE_PERMISSION"
+msgstr "Claude Code 不支持所选权限模式，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLI_COMMAND"
+msgstr "CLI 启动命令无效，请检查可执行文件路径和参数。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_COMMAND_ID"
+msgstr "消息的请求标识无效。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CONTEXT"
+msgstr "消息引用的上下文无效，请重新添加。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -294,6 +614,11 @@ msgstr "{subject, select, mcp {请从当前运行时选择 MCP 服务器} create
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_EXTENSIONS_OFF"
+msgstr "当前会话无法应用所选扩展设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION"
 msgstr "{reason, select, request {交互请求无效，请刷新后重试} selection {所选选项无效，请重新选择} otherText {其他答案必须是一行且不超过 2000 个字符} other {交互请求无效，请刷新后重试}}"
 
@@ -306,6 +631,11 @@ msgstr "当前交互不支持此操作"
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION_ANSWER"
 msgstr "答案无效，请重新选择"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_INTERACTION_REQUEST_ID"
+msgstr "交互请求标识无效，请核对当前待处理的请求。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -329,8 +659,53 @@ msgstr "备注超过 4 KiB"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_MODE"
+msgstr "当前 Agent 不支持所选模式，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL"
+msgstr "所选模型不可用，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL_PARAMETER"
+msgstr "模型参数与当前模型或 CLI 版本不兼容，请检查模型选项。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_APPROVAL"
+msgstr "审批设置无效，请重新选择审批方式。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_CONFIG"
+msgstr "会话设置无效，请检查工作模式、模型和权限。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INPUT"
+msgstr "消息内容或引用无效，请核对附件和上下文引用。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INTERACTION"
+msgstr "答复与当前请求不匹配，请刷新后重新确认。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_MODE"
+msgstr "工作模式无效，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_NATIVE_MODEL"
 msgstr "{reason, select, model {当前原生 CLI 没有模型「{model}」，请重新选择} fast {当前原生 CLI 不支持该模型的 Fast 模式，请关闭 Fast 后重试} context {TRAE CLI 不支持上下文模式「{context}」，请选择 Standard 或 Max} other {所选模型不可用，请重新选择}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_SESSION_ID"
+msgstr "Agent 会话标识无效，请重新选择会话。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -388,6 +763,11 @@ msgid "error.INVALID_SKILL_SETTINGS"
 msgstr "无法安全读取全部原生设置；未修改任何配置。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_SUBMISSION"
+msgstr "消息内容无效，请检查正文和附件。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_SYNC_GENERATION"
 msgstr "同步参数无效，请刷新"
@@ -406,6 +786,11 @@ msgstr "无法使用此位置，请选择可写入的目录"
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_TIMELINE_POSITION"
 msgstr "同步参数无效，请刷新"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_TOOL_GROUPS"
+msgstr "当前会话无法使用所选工具组，请重新选择。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
@@ -509,13 +894,208 @@ msgstr "暂时无法获取模型列表，请稍后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.MODEL_NOT_FOUND"
+msgstr "当前提供商没有这个模型，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_PROVIDER_NOT_CONFIGURED"
+msgstr "模型的提供商尚未配置，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_SOURCE_UNAVAILABLE"
+msgstr "模型来源不可用，请检查当前提供商的连接和凭据。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_FAILED"
+msgstr "无法连接终端服务，请检查终端状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_TIMEOUT"
+msgstr "连接终端服务超时，请先核对终端状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_DISCONNECTED"
+msgstr "终端服务连接已断开，请先核对终端状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_EXIT_UNCONFIRMED"
+msgstr "暂时无法确认终端进程是否已退出。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_MISSING"
+msgstr "找不到终端进程，请检查会话终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_PROTOCOL_ERROR"
+msgstr "终端服务返回了无法识别的响应。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_MISSING"
+msgstr "找不到终端服务的连接文件，请检查服务状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_PATH_TOO_LONG"
+msgstr "终端服务的连接路径过长，请缩短服务器数据目录路径。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_STATUS_UNKNOWN"
+msgstr "暂时无法确认终端状态，请稍后核对。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TARGET_CHANGED"
+msgstr "终端进程已更换，请核对当前终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TIMEOUT"
+msgstr "终端服务响应超时，请先检查终端状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_UNAVAILABLE"
+msgstr "终端服务暂时不可用，请稍后再试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_APPROVAL_UNSUPPORTED"
+msgstr "当前 Agent 不支持更改审批方式。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_AUTH_REQUIRED"
+msgstr "Agent 身份验证失败，请重新登录或检查提供商的 API 密钥。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_CHANGED"
+msgstr "会话的 Agent 已切换，请核对当前 Agent 后再发送。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_MISMATCH"
+msgstr "当前会话使用了其他 Agent 或提供商，请核对会话设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_SEND_UNAVAILABLE"
+msgstr "当前 Agent 无法接收消息，请检查 Agent 配置或改用其他 Agent。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_UNAVAILABLE"
+msgstr "Agent 暂时不可用，请稍后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKENDS_CLOSED"
+msgstr "Agent 服务正在关闭，请稍后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_ARGUMENTS"
+msgstr "命令参数不符合要求，请检查参数、附件和上下文引用。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_CONFIG_UNVERIFIED"
+msgstr "无法确认命令设置是否生效，请先核对当前设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_UNSUPPORTED"
+msgstr "这条命令或技能在当前会话中不可用，请检查命令名称或选择已启用的技能。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_CONFIG_CHANGED"
 msgstr "会话配置已改变，请重新提交"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_CONTEXT_BUDGET_UNCONFIRMED"
+msgstr "Agent 未确认上下文长度，请检查模型设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_DELIVERY_UNCERTAIN"
 msgstr "上一条消息的状态尚未确认，请先检查状态"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_DELIVERY_UNCONFIRMED"
+msgstr "暂时无法确认是否已送达，请先检查消息状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_ENDPOINT_CONFLICT"
+msgstr "Agent 连接正在变化，请等待连接稳定后再操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_CHANGED"
+msgstr "会话历史已变化，请重新加载。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_READ_TIMEOUT"
+msgstr "读取会话历史超时，请稍后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_TOO_LARGE"
+msgstr "会话历史过大，无法完整读取。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_UNAVAILABLE"
+msgstr "无法读取会话历史，请检查会话是否仍然可用。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_NOT_TAKEN"
+msgstr "Agent 未收到完整消息，请核对内容后重发。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_PARTIAL"
+msgstr "终端可能只收到部分内容，请先核对消息和草稿，避免重复发送。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_RELEASE_CHANGED"
+msgstr "会话状态已变化，请重新检查可用操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_TOO_LARGE"
+msgstr "消息和附件的总大小超出限制，请缩短消息或移除部分附件。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_GONE"
+msgstr "这项请求已经结束，请检查最新的待处理操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_NOT_EXTENDABLE"
+msgstr "当前请求无法延长等待时间。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_REQUEST_CONFLICT"
+msgstr "这次请求已用于其他答复，请刷新后核对。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -529,6 +1109,11 @@ msgstr "CLI 未确认选项变化，请同步状态"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_UNSUPPORTED"
+msgstr "当前 Agent 无法在这里接收答复，请检查 Agent 终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_INTERRUPT_IN_PROGRESS"
 msgstr "正在停止当前任务，请稍后重试"
 
@@ -539,8 +1124,133 @@ msgstr "停止已确认，但后续操作未能完成，请重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERRUPT_UNCONFIRMED"
+msgstr "尚未确认任务停止，请检查会话状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ABORTED"
+msgstr "Agent 启动已中断，请检查会话后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_CWD_INVALID"
+msgstr "终端启动目录与会话的工作目录不一致，请检查项目路径。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ENV_INVALID"
+msgstr "Agent 的启动环境无效，请检查环境变量设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_INVALID"
+msgstr "Agent 的启动命令无效，请检查可执行文件路径和启动参数。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_REQUIRED"
+msgstr "缺少启动终端所需的会话信息或命令，请检查 Agent 配置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LOGIN_UNSUPPORTED"
+msgstr "当前 Agent 不支持在终端登录，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODE_UNSUPPORTED"
+msgstr "当前 Agent 不支持这个工作模式，请切换模式。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_CATALOG_UNAVAILABLE"
+msgstr "无法核对模型信息，请检查提供商连接后刷新。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_INVALID"
+msgstr "请重新选择提供商和模型。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_MODEL_PROBE_FAILED"
 msgstr "{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_SOURCE_UNAVAILABLE"
+msgstr "当前模型来源不可用，请检查提供商设置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_UNSUPPORTED"
+msgstr "当前 Agent 无法选择模型。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OFFLINE"
+msgstr "Agent 已断开连接，请重新连接。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OPERATION_UNSUPPORTED"
+msgstr "当前 Agent 不支持这项操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PERMISSION_UNSUPPORTED"
+msgstr "当前 Agent 不支持所选权限模式，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_CHANGED"
+msgstr "提供商配置已变化，请重新加载后再操作。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_EXISTS"
+msgstr "提供商标识已被使用，请换一个标识。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_LIMIT"
+msgstr "提供商配置超出存储限制，请精简后再保存。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_NOT_FOUND"
+msgstr "找不到所选提供商，请重新选择。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SETTINGS_CORRUPT"
+msgstr "提供商配置无效，请检查并重新保存。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_FAILED"
+msgstr "切换提供商失败，请先核对当前会话使用的提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_MODEL"
+msgstr "新提供商使用了不同系列的模型，请通过移交继续。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_UNSUPPORTED"
+msgstr "当前会话无法直接切换到该提供商，请通过移交继续。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_UNAVAILABLE"
+msgstr "当前 Agent 尚未配置提供商，请先在设置中添加。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROJECT_CHANGED"
+msgstr "会话已移到其他项目，请重新加载。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -574,6 +1284,16 @@ msgstr "这条消息已离开队列，请刷新后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_RUNTIME_CLOSED"
+msgstr "Agent 进程已关闭，请重新打开会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SEND_UNCONFIRMED"
+msgstr "Agent 尚未确认收到消息，请先检查会话状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_SESSION_BUSY"
 msgstr "这个会话正在启动中，请稍候"
 
@@ -583,9 +1303,59 @@ msgid "error.NATIVE_SESSION_HELD_EXTERNALLY"
 msgstr "这个会话正在 Riffet 之外的终端里运行，先在那里退出"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_IN_USE"
+msgstr "另一个会话正在使用这个 Agent 会话，请回到原会话继续。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INUSE"
+msgstr "其他会话或工作区正在使用这个会话，请先核对会话归属。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INVALID"
+msgstr "Agent 无法识别这个会话标识，请重新选择会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_CONNECTED"
+msgstr "Agent 尚未连接到当前会话，请先核对连接状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_FOUND"
+msgstr "Agent 找不到这段会话，请核对提供商和会话记录。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_OPEN"
+msgstr "请先打开该会话，再更改模型或审批方式。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.NATIVE_SESSION_NOT_STARTED"
 msgstr "会话还没有开始，先发一条消息"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_SCOPE_MISMATCH"
+msgstr "会话与当前工作区或 Agent 不匹配，请核对会话归属。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SETTINGS_UNCONFIRMED"
+msgstr "Agent 未确认新设置，请核对当前配置。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SKILL_CATALOG_UNAVAILABLE"
+msgstr "无法核对技能，请刷新技能列表后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_START_FAILED"
+msgstr "Agent 启动失败，请检查安装和提供商配置。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -594,8 +1364,33 @@ msgstr "暂时无法读取会话状态"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_FALLBACK_UNPROVEN"
+msgstr "尚未确认补充消息是否送达，请先核对原任务。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_INPUT_TOO_LARGE"
+msgstr "补充内容过长，请缩短内容或作为新消息发送。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_TARGET_GONE"
+msgstr "原任务已经结束或发生变化，请核对后作为新消息发送。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_UNSUPPORTED_INPUT"
+msgstr "当前任务无法接收这类补充内容，请作为新消息发送。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_STOP_CONFLICT"
 msgstr "停止请求与原任务不一致，请刷新状态"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_SHUTDOWN_UNCONFIRMED"
+msgstr "无法确认 Agent 进程是否已退出，请先检查运行状态。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -613,9 +1408,44 @@ msgid "error.NATIVE_STOP_UNCONFIRMED"
 msgstr "暂时无法确认任务是否已停止，请检查状态"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_UNSUPPORTED"
+msgstr "当前 Agent 无法在这里停止任务，请检查 Agent 终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_TERMINAL_SCOPE_MISMATCH"
+msgstr "终端属于另一个会话，请核对当前会话。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_UNAVAILABLE"
+msgstr "Agent 不可用，请检查安装和启用状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NO_TERMINAL_HOLD"
+msgstr "该会话已解除终端接管。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr "工作台不能读取或修改这个位置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PI_SESSION_NOT_FOUND"
+msgstr "当前提供商下找不到这个 pi 会话，请核对所选提供商。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_ABORTED"
+msgstr "等待 Agent 结果的操作已取消，请核对会话状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_TIMEOUT"
+msgstr "等待 Agent 结果超时，请先核对任务状态。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -673,6 +1503,26 @@ msgid "error.PREVIEW_TOO_LARGE"
 msgstr "文件超过 {limit} 预览上限，可下载原文件查看"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROCESS_UNVERIFIED"
+msgstr "无法确认 CLI 进程，请检查会话终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_ARCHIVED"
+msgstr "项目已归档，请先恢复项目。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_BUSY"
+msgstr "项目正在使用中，请等待当前任务或文件操作结束。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_NOT_FOUND"
+msgstr "找不到项目，请检查项目是否仍然存在。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PATH_UNAVAILABLE"
 msgstr "找不到项目目录，可能已被移动或删除。恢复目录后重试。"
@@ -681,6 +1531,11 @@ msgstr "找不到项目目录，可能已被移动或删除。恢复目录后重
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
 msgstr "该任务已用其他名称保存为项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_SESSION_MISMATCH"
+msgstr "会话不属于这个项目，请核对所选项目。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -798,6 +1653,21 @@ msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
 msgstr "暂时无法执行，请稍后重试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_CLOSED"
+msgstr "服务器正在重启，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_STARTING"
+msgstr "服务器正在启动，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ARCHIVED"
+msgstr "会话已归档，请先恢复会话。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_BUSY"
 msgstr "等当前回合结束后再试"
@@ -823,9 +1693,34 @@ msgid "error.SESSION_DELETING"
 msgstr "会话正在删除"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ID_CONFLICT"
+msgstr "此请求已用于创建其他会话，请先核对会话列表。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_IN_TERMINAL"
 msgstr "这个会话正在终端中进行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_LIMIT"
+msgstr "本轮会话间消息数已达上限，收到用户的新消息后才能继续。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_NOT_ALLOWED"
+msgstr "当前会话没有向目标会话发送消息的权限。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_ACTIVE"
+msgstr "会话已归档或已移交，请检查当前会话状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_FOUND"
+msgstr "找不到会话，请检查会话是否仍然存在。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
@@ -846,6 +1741,11 @@ msgstr "会话引用暂时无法读取"
 #: ../../i18n/errors/session-references.json
 msgid "error.SESSION_REFERENCES_UNSUPPORTED"
 msgstr "当前客户端或 Agent 不支持会话引用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_TERMINAL_EXISTS"
+msgstr "会话已有运行中的终端。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1049,6 +1949,11 @@ msgstr "补充消息沿用当前任务的配置"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.STEER_FAILED"
+msgstr "未能补充到当前任务，请先检查任务状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.STEER_REJECTED"
 msgstr "补充消息未能发送，请检查内容后重试"
 
@@ -1066,6 +1971,11 @@ msgstr "当前 Agent 不支持补充消息"
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "会话记录已重建，请重新载入"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TARGETED_STOP_UNSUPPORTED"
+msgstr "当前 Agent 无法单独停止指定任务，请检查正在运行的任务。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
@@ -1153,6 +2063,16 @@ msgid "error.TASKS_UNSUPPORTED"
 msgstr "此系统不支持项目任务"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TEAM_MEMBER_ARCHIVED"
+msgstr "团队成员已归档，请先恢复该成员。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CALL_ABORTED"
+msgstr "终端操作已取消。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_CONTROL_STALE"
 msgstr "终端控制权已变更，请重新获取"
@@ -1163,9 +2083,24 @@ msgid "error.TERMINAL_CONTROLLED"
 msgstr "另一台设备正在控制这个终端"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CREATE_FAILED"
+msgstr "无法创建终端，请检查终端配置和工作目录。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_DETACHED"
 msgstr "终端正在重连，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HELD"
+msgstr "终端正在接管会话，请先将会话交还给 Riffet。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HOLD_MISMATCH"
+msgstr "终端接管状态已改变，请核对当前终端。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
@@ -1173,14 +2108,34 @@ msgid "error.TERMINAL_INTERACTION_BUSY"
 msgstr "终端正在执行另一项操作，请稍后再试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_INTERACTION_STALE"
+msgstr "终端已变化，请先核对当前终端。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_LEASE_REQUIRED"
 msgstr "获取控制权后才能输入"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_FOUND"
+msgstr "找不到终端，请检查终端是否已关闭。"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_NOT_RUNNING"
 msgstr "CLI 未在运行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_WRITABLE"
+msgstr "Agent 没有此终端的写入权限。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_PROFILE_NOT_FOUND"
+msgstr "找不到所选终端配置，请重新选择。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
@@ -1191,6 +2146,11 @@ msgstr "会话已切换到另一个终端，请重新提交消息"
 #: ../../i18n/errors/sessions.json
 msgid "error.TERMINAL_RESUME_UNSUPPORTED"
 msgstr "这个 Agent 不支持在终端恢复"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_SERVICE_CLOSED"
+msgstr "终端服务正在关闭，请稍后重试。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -1226,3 +2186,18 @@ msgstr "此格式可下载后查看"
 #: ../../i18n/errors/previews.json
 msgid "error.VISUALIZATION_TOO_LARGE"
 msgstr "交互预览超过 {limit}，请打开源码查看"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CLAIM_STALE"
+msgstr "预留的终端已失效，请重新启动会话终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_EXPIRED"
+msgstr "预启动的终端已过期，请重新启动。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_READY"
+msgstr "终端尚未就绪，请稍后再试。"

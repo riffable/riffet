@@ -10,8 +10,6 @@ import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetPageMotion
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -103,6 +101,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import riffet.shared.RiffetHttpException
+import riffet.ui.timeline.FailureDisplay
+import riffet.ui.timeline.FailureNotice
+import riffet.ui.timeline.presentCreationFailure
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -664,7 +665,6 @@ private fun HomeContent(
     newSession: Boolean = false,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val dictation = rememberComposerDictation(store)
@@ -815,11 +815,11 @@ private fun HomeContent(
         val prompt = text.trim()
         if (prompt.isEmpty() || creating || uploading || serverUnavailableReason != null) return
         if (config.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
-            creationError = inlineLimit
+            creationError = FailureDisplay(inlineLimit)
             return
         }
         if (slashSubmission(prompt, config.slashFor(project?.id, activeServerId), config.capabilities) == SlashSubmission.REJECT) {
-            creationError = L10n.errorText("COMMAND_UNAVAILABLE")
+            creationError = L10n.errorText("COMMAND_UNAVAILABLE")?.let { FailureDisplay(it) }
             return
         }
         creating = true
@@ -893,7 +893,8 @@ private fun HomeContent(
             } catch (failure: Throwable) {
                 if (stillHere()) prewarm.sendFailed()
                 if (unchanged() || stillHere()) {
-                    creationError = failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed)
+                    creationError = (failure as? RiffetHttpException)?.let(::presentCreationFailure)
+                        ?: FailureDisplay(failure.message?.takeIf { it.isNotBlank() } ?: getString(Res.string.session_create_session_failed))
                 }
             } finally {
                 creating = false
@@ -908,7 +909,8 @@ private fun HomeContent(
     val roster = riffet.ui.agents.LocalAgentRoster.current
     val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
     val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
-    val composerError = error ?: creationError
+    val creationFailure = creationError?.takeIf { error == null && (it.code != null || it.detail != null) }
+    val composerError = error ?: creationError?.message
     val noticeText = composerError
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
         ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
@@ -930,16 +932,8 @@ private fun HomeContent(
     val toolsSlot: @Composable () -> Unit = {
                 Column {
                     Spacer(Modifier.height(10.dp))
-                    // Keep the last message during its exit animation.
-                    val shownError = remember { arrayOfNulls<String>(1) }
-                    if (noticeText != null) shownError[0] = noticeText
-                    val shownText = shownError[0].orEmpty()
-                    AnimatedVisibility(visible = noticeText != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                        Column {
-                            Text(text = shownText, style = typography.caption, color = noticeColor, modifier = Modifier.padding(horizontal = 4.dp))
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
+                    HomeCreationNotice(creationFailure, noticeText, noticeColor,
+                        messageModifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp))
                     if (assistant != null) {
                         Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { assistant.cards(this) }
                     }
@@ -1007,12 +1001,8 @@ private fun HomeContent(
     if (newSession) {
         // The 新会话 tab: the page docks this column above the tab bar; the scene above it is the page's.
         Column(Modifier.fillMaxWidth()) {
-            val shownError = remember { arrayOfNulls<String>(1) }
-            if (noticeText != null) shownError[0] = noticeText
-            AnimatedVisibility(visible = noticeText != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-                Text(text = shownError[0].orEmpty(), style = typography.caption, color = noticeColor,
-                    modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
-            }
+            HomeCreationNotice(creationFailure, noticeText, noticeColor,
+                modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
             formSlot()
         }
     } else if (docked != null) {
@@ -1025,7 +1015,8 @@ private fun HomeContent(
                     // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
                     .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),
             ) {
-                if (composerError != null) Text(text = composerError, style = typography.caption, color = colors.danger,
+                if (creationFailure != null) FailureNotice(creationFailure)
+                else if (composerError != null) Text(text = composerError, style = typography.caption, color = colors.danger,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                 formSlot()
             }

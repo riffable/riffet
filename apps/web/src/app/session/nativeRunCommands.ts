@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { msg } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
 import type { Attachment, NativeBackendCapabilities, NativeStatus, NativeTurnTarget, NativeStopRequest, NativeRunStopRequest, NativeRunRecovery, Run, Session, SessionControlSnapshot } from '@contracts';
-import { api, HttpError, messageContext, restoreContext, listNativeSendRequests, removeNativeSendRequest, saveNativeSendRequest, submitNativeSendRequest, type NativeMessageInput, type NativeSendOutboxEntry, type PromptContextReference } from '@/lib/api';
+import { api, HttpError, messageContext, restoreContext, listNativeSendRequests, nativeOutboxFailure, nativeSubmissionFailure, removeNativeSendRequest, saveNativeSendRequest, submitNativeSendRequest, type NativeMessageInput, type NativeSendOutboxEntry, type PromptContextReference } from '@/lib/api';
 import { onSessionCommand } from '@/lib/session-commands';
 import { errorMessage, newId } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -204,6 +204,12 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     updateRuns(store, tracking, (current) => mergeRun(current, run));
   }, [session.id, store, tracking]);
 
+  const rejectSubmission = useCallback((entry: NativeSendOutboxEntry, error: unknown) => {
+    const rejected = { ...entry, failure: nativeSubmissionFailure(error) };
+    try { saveNativeSendRequest(rejected, true); } catch { /* The original submission stays recoverable if storage is blocked. */ }
+    updateRun(optimisticRun(session, rejected.body, rejected.createdAt, false, rejected));
+  }, [session, updateRun]);
+
   const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision = session.configRevision ?? 0) => {
     const prompt = text.trim();
     if (!prompt || tracking.sendInFlight || stopInProgress() || store.get().runs.some((run) => runAllows(run, 'retry')) || tracking.sessionId !== session.id) return false;
@@ -214,7 +220,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     }
     const { connected, status } = store.get();
     if (steerTarget && (!connected || status.connection?.state && status.connection.state !== 'connected' || status.phase !== 'busy' || status.interaction || store.get().runs.some(holdsUnconfirmed))) { latest.current.onError(i18n._(msg`暂时无法补充当前任务，输入已保留`)); return false; }
-    if (sourceRun && (!inQueue(sourceRun, control.current) || listNativeSendRequests(session.id).some(entry => entry.sourceRunId === sourceRun.id && !entry.invalidReason))) return false;
+    if (sourceRun && (!inQueue(sourceRun, control.current) || listNativeSendRequests(session.id).some(entry => entry.sourceRunId === sourceRun.id && !nativeOutboxFailure(entry)))) return false;
     const body: NativeMessageInput = {
       commandId: newId(),
       text: prompt,
@@ -237,11 +243,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       const accepted = await submitNativeSendRequest(entry, connection);
       removeNativeSendRequest(session.id, body.commandId);
       if (tracking.sessionId === session.id) updateRuns(store, tracking, (current) => mergeRun(settleQueuedSource(current, sourceRun?.id), accepted));
-      if (steerTarget && runFailed(accepted)) {
-        const unsent = canRestoreUnsentRun(accepted);
-        if (tracking.sessionId === session.id) latest.current.onError(accepted.error ?? (unsent ? i18n._(msg`补充未发送，输入已保留`) : i18n._(msg`任务失败`)));
-        return !unsent;
-      }
+      if (steerTarget && runFailed(accepted)) return !canRestoreUnsentRun(accepted);
       if (steerTarget && steerQueuedInstead(accepted) && tracking.sessionId === session.id) latest.current.onError(steerQueuedNotice());
       return true;
     } catch (error) {
@@ -253,21 +255,12 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         // It is already accepted; keep that receipt and clear the submitted draft normally.
         removeNativeSendRequest(session.id, body.commandId);
         if (sourceRun) updateRuns(store, tracking, current => settleQueuedSource(current, sourceRun.id));
-        if (steerTarget && runFailed(received)) {
-          const unsent = canRestoreUnsentRun(received);
-          latest.current.onError(received.error ?? (unsent ? i18n._(msg`补充未发送，输入已保留`) : i18n._(msg`任务失败`)));
-          return !unsent;
-        }
+        if (steerTarget && runFailed(received)) return !canRestoreUnsentRun(received);
         if (steerTarget && steerQueuedInstead(received)) latest.current.onError(steerQueuedNotice());
         return true;
       }
       if (!isUncertainRequest(error)) {
-        const rejected = { ...entry, invalidReason: errorMessage(error, i18n._(msg`发送失败，可恢复内容后重试`)) };
-        try { saveNativeSendRequest(rejected); } catch { /* The original durable submission remains recoverable. */ }
-        if (tracking.sessionId === session.id) {
-          updateRuns(store, tracking, current => mergeRun(current, optimisticRun(session, body, entry.createdAt, false, rejected)));
-          latest.current.onError(rejected.invalidReason);
-        }
+        rejectSubmission(entry, error);
         return true;
       }
       if (tracking.sessionId === session.id) updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, body, entry.createdAt, true, entry)));
@@ -278,13 +271,13 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       tracking.inFlightCommandId = undefined;
       if (tracking.sessionId === session.id) store.set({ sending: false });
     }
-  }, [session, store, tracking, latest, isOfflineNow]);
+  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission]);
 
   useEffect(() => {
     let active = true;
     // Look up saved identities exactly. A missing recent-list row never authorizes a resend.
     for (const entry of listNativeSendRequests(session.id)) {
-      if (entry.invalidReason) continue;
+      if (nativeOutboxFailure(entry)) continue;
       void api.runs(session.id, entry.body.commandId).then(matches => {
         const match = matches.find(item => item.sessionId === session.id && item.commandId === entry.body.commandId);
         if (!active || tracking.sessionId !== session.id || !match) return;
@@ -298,7 +291,11 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         markLocalStopsDirty();
       }
       if (!event.key?.startsWith('riffet.outbox.v1.')) return;
-      for (const entry of listNativeSendRequests(session.id)) updateRuns(store, tracking, current => mergeRun(current, optimisticRun(session, entry.body, entry.createdAt, true, entry)));
+      const entries = listNativeSendRequests(session.id);
+      const commands = new Set(entries.map(entry => entry.body.commandId));
+      updateRuns(store, tracking, current => entries.reduce((runs, entry) => mergeRun(runs,
+        optimisticRun(session, entry.body, entry.createdAt, entry.body.commandId !== tracking.inFlightCommandId, entry)),
+      current.filter(run => run.native?.fingerprint !== 'client-pending' || !runStatusIn(run, 'send_failed') || commands.has(run.commandId))));
     };
     window.addEventListener('storage', changed);
     return () => { active = false; window.removeEventListener('storage', changed); };
@@ -318,7 +315,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     if (!current || !target) return Promise.resolve(false);
     return submitPrompt(current.native?.input.text ?? current.prompt, [], [], target, current);
   }, [store, submitPrompt]);
-  const hasPendingQueuedSteer = useCallback((runId: string) => listNativeSendRequests(session.id).some(entry => entry.sourceRunId === runId && !entry.invalidReason), [session.id]);
+  const hasPendingQueuedSteer = useCallback((runId: string) => listNativeSendRequests(session.id).some(entry => entry.sourceRunId === runId && !nativeOutboxFailure(entry)), [session.id]);
 
   const sendQueuedNow = useCallback(async (run: Run) => {
     const current = store.get().runs.find((item) => item.id === run.id);
@@ -350,7 +347,10 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     const entry = listNativeSendRequests(session.id).find((item) => item.body.commandId === run.commandId);
     if (!entry) { latest.current.onError(i18n._(msg`原消息不可用，无法重试`)); return; }
-    if (entry.invalidReason) { latest.current.onError(entry.invalidReason); return; }
+    if (nativeOutboxFailure(entry)) {
+      updateRun(optimisticRun(session, entry.body, entry.createdAt, false, entry));
+      return;
+    }
     setRunActionPending(store, run.id, true);
     const streamedStop = entry.mode === 'interrupt' && control.current?.stops !== undefined ? entry.body.stop : undefined;
     if (streamedStop) {
@@ -368,8 +368,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       if (streamedStop) return;
       if (tracking.sessionId === session.id) {
         updateRuns(store, tracking, current => mergeRun(settleQueuedSource(current, entry.sourceRunId), accepted));
-        if (entry.steerTarget && runFailed(accepted)) latest.current.onError(accepted.error ?? (canRestoreUnsentRun(accepted) ? i18n._(msg`补充未发送，可恢复内容后重试`) : i18n._(msg`任务失败`)));
-        else if (entry.steerTarget && steerQueuedInstead(accepted)) latest.current.onError(steerQueuedNotice());
+        if (entry.steerTarget && steerQueuedInstead(accepted)) latest.current.onError(steerQueuedNotice());
       }
     } catch (error) {
       if (streamedStop && !control.current?.stops?.some(item => item.requestId === streamedStop.requestId)) clearLocalStop(streamedStop.requestId, false);
@@ -379,23 +378,18 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       if (received) {
         removeNativeSendRequest(session.id, entry.body.commandId);
         if (entry.sourceRunId) updateRuns(store, tracking, current => settleQueuedSource(current, entry.sourceRunId));
-        if (entry.steerTarget && runFailed(received)) latest.current.onError(received.error ?? (canRestoreUnsentRun(received) ? i18n._(msg`补充未发送，可恢复内容后重试`) : i18n._(msg`任务失败`)));
-        else if (entry.steerTarget && steerQueuedInstead(received)) latest.current.onError(steerQueuedNotice());
+        if (entry.steerTarget && steerQueuedInstead(received)) latest.current.onError(steerQueuedNotice());
         return;
       }
       if (!isUncertainRequest(error)) {
-        // A rejected retry must retain content after the original submitted draft was cleared.
-        const rejected = { ...entry, invalidReason: errorMessage(error, i18n._(msg`发送失败，可恢复内容后重试`)) };
-        try { saveNativeSendRequest(rejected); } catch { /* Preserve the in-memory recovery row. */ }
-        if (tracking.sessionId === session.id) updateRuns(store, tracking, current => mergeRun(current, optimisticRun(session, rejected.body, rejected.createdAt, false, rejected)));
-        if (tracking.sessionId === session.id) latest.current.onError(errorMessage(error, i18n._(msg`发送失败，可恢复内容后重试`)));
+        rejectSubmission(entry, error);
       } else if (tracking.sessionId === session.id) {
         updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, entry.body, entry.createdAt, true, entry)));
       }
     } finally {
       if (!streamedStop && tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session, store, tracking, latest, isOfflineNow]);
+  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission, updateRun]);
 
   const cancelNativeRun = useCallback(async (run: Run, stream = true): Promise<boolean> => {
     if (hasPendingQueuedSteer(run.id) || stopInProgress() || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return false;
@@ -434,14 +428,15 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
 
   const recoverNativeRun = useCallback(async (run: Run) => {
     if (run.sessionId !== session.id || !run.native || !canRestoreUnsentRun(run) || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return;
-    const offline = isOfflineNow();
-    if (offline) { latest.current.onError(offlineActionMessage(offline)); return; }
     setRunActionPending(store, run.id, true);
     try {
       const entry = listNativeSendRequests(session.id).find(item => item.body.commandId === run.commandId);
-      if (entry && !entry.invalidReason) throw new Error(i18n._(msg`暂时无法确认是否已发送，请先检查状态`));
-      const attachments = await Promise.all(run.native.input.attachmentIds.map(id => api.attachmentMetadata(id)));
+      if (entry && !nativeOutboxFailure(entry)) throw new Error(i18n._(msg`暂时无法确认是否已发送，请先检查状态`));
       const sourceRunId = run.native.sourceRunId ?? entry?.sourceRunId;
+      const offline = isOfflineNow();
+      if (offline && (sourceRunId || run.native.input.attachmentIds.length)) { latest.current.onError(offlineActionMessage(offline)); return; }
+      const attachments = await Promise.all(run.native.input.attachmentIds.map(id => api.attachmentMetadata(id)));
+      if (tracking.sessionId !== session.id) return;
       if (sourceRunId) {
         // A refused conversion leaves its original queue entry intact. Re-read it before
         // restoring a second sendable copy; a stale local row is not proof of cancellation.
@@ -465,6 +460,8 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         }
       }
       if (tracking.sessionId !== session.id) return;
+      const current = store.get().runs.find(item => item.commandId === run.commandId);
+      if (current && !canRestoreUnsentRun(current)) return;
       return { text: run.native.input.text, attachments, context: restoreContext({ context: run.native.input.context, references: run.native.input.references, agents: run.native.input.agents }, run), onPersisted: () => {
         removeNativeSendRequest(session.id, run.commandId);
         if (tracking.sessionId === session.id && run.native?.fingerprint === 'client-pending') updateRuns(store, tracking, current => current.filter(item => item.id !== run.id));

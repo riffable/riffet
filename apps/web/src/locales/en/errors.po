@@ -8,9 +8,144 @@ msgstr ""
 "Language: en\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_BACKEND_CLOSED"
+msgstr "The agent shut down. Check that it is still enabled."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_DEFAULTS_UNAVAILABLE"
+msgstr "The default agent or provider is unavailable. Choose another one."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_HOST_REVOKED"
+msgstr "This agent has been disabled. Check its status in Settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PATCH_REFUSED"
+msgstr "The agent cannot change this conversation field."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PROFILE_FOREIGN"
+msgstr "This provider profile belongs to another agent. Choose another profile."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_RUN_UNKNOWN"
+msgstr "The agent could not find this run."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_SESSION_FOREIGN"
+msgstr "This conversation belongs to another agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_UNAVAILABLE"
+msgstr "This agent is unavailable. Check that it is enabled and has a provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_IDENTITY_CONFLICT"
+msgstr "The agy terminal switched to another conversation. Check which conversation is open there."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_INPUT_UNCONFIRMED"
+msgstr "Riffet could not verify what agy received. Check the messages and draft in the terminal first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_LAUNCH_UNKNOWN"
+msgstr "Riffet could not verify the existing agy terminal. Check the terminal first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MCP_UNAVAILABLE"
+msgstr "agy could not start the Riffet tools. Check the MCP server startup error."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MEDIA_UNSUPPORTED"
+msgstr "agy does not support this media format. Remove the attachment or use a PNG, JPEG, WebP or GIF image."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_NOT_RUNNING"
+msgstr "agy is not running. Open the conversation terminal first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNAVAILABLE"
+msgstr "The model source for agy is unavailable. Check the provider settings or switch providers."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNSUPPORTED"
+msgstr "Use a static Gemini API key for agy and remove custom request headers."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SESSION_NOT_FOUND"
+msgstr "This agy conversation was not found under the selected provider. Check which provider you selected."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SETTINGS_UNWRITABLE"
+msgstr "agy could not save the permission setting. Choose another permission option."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_COMMAND"
+msgstr "Run this command in the agy terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_UNVERIFIED"
+msgstr "Riffet could not verify the agy process. Close the conversation terminal to start a new one on the next send."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_UPDATE_REQUIRED"
+msgstr "{versionKnown, select, yes {agy {currentVersion} cannot share its data directory with another running conversation. Upgrade to {minimumVersion} or later, or exit the other agy session before sending again.} other {This version of agy cannot share its data directory with another running conversation. Upgrade to 1.5.25 or later, or exit the other agy session before sending again.}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ARCHIVED_PROJECT"
+msgstr "Restore the archived project first."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.ARCHIVED_SESSION"
 msgstr "This conversation is archived"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
+msgstr "This agent or version cannot run team members. Check its version or choose another agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_NOT_FOUND"
+msgstr "The attachment is missing. Attach it again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_STORAGE_UNSAFE"
+msgstr "Check the attachment directory on the server. Its path is unsafe."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_TOO_LARGE"
+msgstr "The attachment exceeds the size limit. Compress it or choose a smaller file."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_UNAVAILABLE"
+msgstr "The attachment could not be downloaded. Attach it again."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -21,6 +156,36 @@ msgstr "{message}"
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
 msgstr "This device isn't allowed to do this"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_ATTACHMENT_UNSUPPORTED"
+msgstr "This model cannot read the attachment. Remove it or switch models."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_MODEL_UNAVAILABLE"
+msgstr "No models are available. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_RUNTIME_DISPOSED"
+msgstr "Claude Code closed. Reopen the conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_SESSION_NOT_FOUND"
+msgstr "This Claude Code conversation was not found under the selected provider. Check which provider you selected."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_UNAVAILABLE"
+msgstr "Claude Code is unavailable. Check its installation path."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLEAR_INPUT_UNSUPPORTED"
+msgstr "Clear the draft in the agent terminal."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -51,6 +216,11 @@ msgstr "Could not confirm that the turn stopped; try again shortly"
 #: ../../i18n/errors/native.json
 msgid "error.CLI_NEEDS_ATTENTION"
 msgstr "The CLI needs you to handle something in the terminal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLI_NOT_RUNNING"
+msgstr "The CLI is not running. Open the conversation terminal first."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -113,6 +283,36 @@ msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {The model is switching; add your follow-up after it finishes} other {The model is switching; send after it finishes}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_API_KEY_UNAVAILABLE"
+msgstr "The Cursor API key is unavailable. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_REPLACED"
+msgstr "This path starts Grok Build. Set the Cursor CLI path in Agent settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_SETTINGS_CORRUPT"
+msgstr "Check the format and permissions of the private Cursor CLI settings file."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CONFIG_UNAVAILABLE"
+msgstr "Could not prepare the Cursor configuration. Check write access to its directory."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_NOT_FOUND"
+msgstr "This Cursor conversation was not found under the selected provider. Check which provider you selected."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_REQUIRED"
+msgstr "Start the CLI from a Cursor conversation."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.DELETE_UNRECOVERABLE"
 msgstr "It is too large to keep for undo"
@@ -154,6 +354,11 @@ msgstr "The server is restarting; try again shortly"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.DROID_SESSION_NOT_FOUND"
+msgstr "This Droid conversation was not found under the selected provider. Check which provider you selected."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.DSH_HISTORY_UNAVAILABLE"
 msgstr "This DSH installation lacks the official session store reader"
 
@@ -161,6 +366,11 @@ msgstr "This DSH installation lacks the official session store reader"
 #: ../../i18n/errors/native.json
 msgid "error.DSH_PROFILE_BUSY"
 msgstr "Conversations are still running or waiting for input on this DSH profile; apply the new connection settings after they finish."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DSH_RUNTIME_UNAVAILABLE"
+msgstr "The DSH executable is missing. Check the installation directory and build output."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -263,6 +473,61 @@ msgid "error.GIT_OPERATION_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_IDENTITY_CONFLICT"
+msgstr "The Grok Build terminal changed. Check the active conversation first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_INPUT_UNCONFIRMED"
+msgstr "Check the Grok Build terminal to see what it received before sending again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LAUNCH_UNKNOWN"
+msgstr "Could not verify the existing Grok Build terminal. Check it first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LOGIN_REQUIRED"
+msgstr "Sign in to Grok Build or choose a custom provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MEDIA_UNSUPPORTED"
+msgstr "Grok Build cannot receive media here. Remove the media attachments."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MODEL_REQUIRED"
+msgstr "Choose a model for this Grok Build provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_NOT_RUNNING"
+msgstr "Grok Build is not running. Open the conversation terminal first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNAVAILABLE"
+msgstr "The Grok Build model source is unavailable. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNSUPPORTED"
+msgstr "Use a static API key for Grok Build and remove custom request headers."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_SHARED_DIR_CONFLICT"
+msgstr "Existing Grok Build data prevents conversation sharing. Check the conflicting directories first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_TERMINAL_COMMAND"
+msgstr "Run this command in the Grok Build terminal."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "This connection isn't encrypted, so it can only read. Use the app, this computer's own page, or an HTTPS address"
@@ -274,8 +539,63 @@ msgstr "Too many interaction requests; try again shortly"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INTERACTION_REQUEST_CONFLICT"
+msgstr "This request was used for another answer. Refresh to check its status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INTERACTION_REQUEST_REUSED"
 msgstr "This request was already used for a different answer; sync and submit again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTION_STALE"
+msgstr "The pending action changed. Refresh before responding."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTIVE_OPERATION_REQUIRED"
+msgstr "Complete this action in the conversation terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_AGENT_MENTIONS"
+msgstr "Choose the mentioned agents again. The current mentions are invalid."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_APPROVAL_MODE"
+msgstr "Choose an approval mode supported by this agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND"
+msgstr "Choose another agent. The selected agent is unavailable."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND_PROFILE"
+msgstr "Check the provider settings for this agent. Its profile is invalid."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLAUDE_PERMISSION"
+msgstr "Choose a permission mode supported by Claude Code."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLI_COMMAND"
+msgstr "Check the CLI executable path and launch arguments."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_COMMAND_ID"
+msgstr "The message request ID is invalid."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CONTEXT"
+msgstr "The message context is invalid. Add it again."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -294,6 +614,11 @@ msgstr "{subject, select, mcp {Choose an MCP server from the current runtime} cr
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_EXTENSIONS_OFF"
+msgstr "The selected extension settings cannot be applied to this conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION"
 msgstr "{reason, select, request {The interaction request is invalid; refresh and try again} selection {The selected options are invalid; choose again} otherText {The other answer must be one line of at most 2000 characters} other {The interaction request is invalid; refresh and try again}}"
 
@@ -306,6 +631,11 @@ msgstr "The current interaction does not support this action"
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION_ANSWER"
 msgstr "The answer is invalid; choose again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_INTERACTION_REQUEST_ID"
+msgstr "The interaction ID is invalid. Check the current request."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -329,8 +659,53 @@ msgstr "The note exceeds 4 KiB"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_MODE"
+msgstr "Choose a mode supported by this agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL"
+msgstr "The selected model is unavailable. Choose another model."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL_PARAMETER"
+msgstr "Check the model options. A parameter is incompatible with the model or CLI version."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_APPROVAL"
+msgstr "The approval setting is invalid. Choose an approval mode again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_CONFIG"
+msgstr "Check the conversation mode, model and permissions."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INPUT"
+msgstr "Check the message, attachments and context references."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INTERACTION"
+msgstr "The response does not match the pending request. Refresh before responding."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_MODE"
+msgstr "The selected mode is invalid. Choose a mode again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_NATIVE_MODEL"
 msgstr "{reason, select, model {The native CLI does not offer the model \"{model}\"; choose another} fast {The native CLI does not support Fast for this model; turn Fast off and try again} context {The TRAE CLI does not support context mode \"{context}\"; choose Standard or Max} other {That model is not available; choose another}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_SESSION_ID"
+msgstr "The agent session ID is invalid. Select the conversation again."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -388,6 +763,11 @@ msgid "error.INVALID_SKILL_SETTINGS"
 msgstr "Not every native setting could be read safely; no configuration was changed."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_SUBMISSION"
+msgstr "Check the message text and attachments."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_SYNC_GENERATION"
 msgstr "Invalid sync request; refresh"
@@ -406,6 +786,11 @@ msgstr "Choose a writable directory for task files"
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_TIMELINE_POSITION"
 msgstr "Invalid sync request; refresh"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_TOOL_GROUPS"
+msgstr "Choose tool groups available to this conversation."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
@@ -509,13 +894,208 @@ msgstr "The model list is unavailable right now; try again shortly"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.MODEL_NOT_FOUND"
+msgstr "Choose a model offered by this provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_PROVIDER_NOT_CONFIGURED"
+msgstr "The model provider is not configured. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_SOURCE_UNAVAILABLE"
+msgstr "The model source is unavailable. Check the connection and credentials for this provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_FAILED"
+msgstr "Could not connect to the terminal service. Check the terminal status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_TIMEOUT"
+msgstr "The connection to the terminal service timed out. Check the terminal status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_DISCONNECTED"
+msgstr "The terminal service disconnected. Check the terminal status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_EXIT_UNCONFIRMED"
+msgstr "The terminal process may still be running."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_MISSING"
+msgstr "The terminal process could not be found. Check the conversation terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_PROTOCOL_ERROR"
+msgstr "The terminal service returned an invalid response."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_MISSING"
+msgstr "The terminal socket is missing. Check the terminal service."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_PATH_TOO_LONG"
+msgstr "The terminal socket path is too long. Use a shorter server data path."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_STATUS_UNKNOWN"
+msgstr "The terminal status is unknown. Check again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TARGET_CHANGED"
+msgstr "The terminal process changed. Check the current terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TIMEOUT"
+msgstr "The terminal service timed out. Check the terminal status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_UNAVAILABLE"
+msgstr "The terminal service is unavailable. Try again later."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_APPROVAL_UNSUPPORTED"
+msgstr "This agent does not support changing approval settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_AUTH_REQUIRED"
+msgstr "Agent authentication failed. Sign in again or check the provider API key."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_CHANGED"
+msgstr "The agent for this conversation changed. Check the selected agent before sending again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_MISMATCH"
+msgstr "This conversation uses a different agent or provider. Check the conversation settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_SEND_UNAVAILABLE"
+msgstr "This agent cannot receive messages. Check its settings or use another agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_UNAVAILABLE"
+msgstr "The agent is unavailable. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKENDS_CLOSED"
+msgstr "The agent service is shutting down. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_ARGUMENTS"
+msgstr "Check the command arguments, attachments and context references."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_CONFIG_UNVERIFIED"
+msgstr "Could not confirm whether the command took effect. Check the current settings first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_UNSUPPORTED"
+msgstr "This command or skill is unavailable in this conversation. Check the command name or choose an enabled skill."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_CONFIG_CHANGED"
 msgstr "The conversation settings changed; submit again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_CONTEXT_BUDGET_UNCONFIRMED"
+msgstr "The agent did not confirm its context limit. Check the model settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_DELIVERY_UNCERTAIN"
 msgstr "The previous message is still unconfirmed; check its status first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_DELIVERY_UNCONFIRMED"
+msgstr "Delivery is unconfirmed. Check the message status first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_ENDPOINT_CONFLICT"
+msgstr "The agent connection is changing. Wait for it to settle before continuing."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_CHANGED"
+msgstr "The conversation history changed. Reload it."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_READ_TIMEOUT"
+msgstr "Reading the conversation history timed out. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_TOO_LARGE"
+msgstr "The conversation history is too large to read in full."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_UNAVAILABLE"
+msgstr "Could not read the history. Check that the conversation is still available."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_NOT_TAKEN"
+msgstr "The agent did not receive the full message. Review it before sending again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_PARTIAL"
+msgstr "The terminal may have received only part of the message. Check the conversation and draft before sending again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_RELEASE_CHANGED"
+msgstr "The conversation changed. Check the available actions again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_TOO_LARGE"
+msgstr "The message and attachments exceed the size limit. Shorten the message or remove some attachments."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_GONE"
+msgstr "This request ended. Check the latest pending action."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_NOT_EXTENDABLE"
+msgstr "The waiting period for this request cannot be extended."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_REQUEST_CONFLICT"
+msgstr "This request was already used for another response. Refresh to check its status."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -529,6 +1109,11 @@ msgstr "The CLI did not confirm the selection change; sync the status"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_UNSUPPORTED"
+msgstr "This agent cannot take a response here. Check its terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_INTERRUPT_IN_PROGRESS"
 msgstr "The current turn is stopping; try again shortly"
 
@@ -539,8 +1124,133 @@ msgstr "The turn stopped, but the follow-up did not complete; try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERRUPT_UNCONFIRMED"
+msgstr "The task has not been confirmed stopped. Check the conversation status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ABORTED"
+msgstr "Agent startup was interrupted. Check the conversation before trying again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_CWD_INVALID"
+msgstr "The terminal launch directory does not match the conversation workspace. Check the project path."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ENV_INVALID"
+msgstr "The agent launch environment is invalid. Check the environment variables."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_INVALID"
+msgstr "The agent launch command is invalid. Check the executable path and arguments."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_REQUIRED"
+msgstr "The terminal is missing its conversation or launch command. Check the agent settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LOGIN_UNSUPPORTED"
+msgstr "This agent does not support terminal sign-in. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODE_UNSUPPORTED"
+msgstr "This agent does not support the selected mode. Switch modes."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_CATALOG_UNAVAILABLE"
+msgstr "Could not verify model information. Check the provider connection and refresh."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_INVALID"
+msgstr "Choose a provider and model again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_MODEL_PROBE_FAILED"
 msgstr "{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_SOURCE_UNAVAILABLE"
+msgstr "The model source is unavailable. Check the provider settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_UNSUPPORTED"
+msgstr "Model selection is unavailable for this agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OFFLINE"
+msgstr "The agent is offline. Reconnect to continue."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OPERATION_UNSUPPORTED"
+msgstr "This agent does not support this operation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PERMISSION_UNSUPPORTED"
+msgstr "This agent does not support the selected permission mode. Choose a different one."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_CHANGED"
+msgstr "The provider settings changed. Reload them before continuing."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_EXISTS"
+msgstr "This provider ID is taken. Choose another ID."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_LIMIT"
+msgstr "The provider configuration exceeds the storage limit. Reduce it before saving."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_NOT_FOUND"
+msgstr "The selected provider could not be found. Choose another provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SETTINGS_CORRUPT"
+msgstr "The provider configuration is invalid. Check it and save it again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_FAILED"
+msgstr "The provider switch failed. Check which provider the conversation is using."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_MODEL"
+msgstr "The new provider uses a different model family. Use a handoff to continue."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_UNSUPPORTED"
+msgstr "This conversation cannot switch directly to that provider. Use a handoff to continue."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_UNAVAILABLE"
+msgstr "This agent has no provider. Add one in Settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROJECT_CHANGED"
+msgstr "This conversation moved to a different project. Reload it."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -574,6 +1284,16 @@ msgstr "This message is no longer queued; refresh and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_RUNTIME_CLOSED"
+msgstr "The agent runtime closed. Reopen the conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SEND_UNCONFIRMED"
+msgstr "The agent has not acknowledged the message. Check the conversation first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_SESSION_BUSY"
 msgstr "This conversation is starting; try again shortly"
 
@@ -583,9 +1303,59 @@ msgid "error.NATIVE_SESSION_HELD_EXTERNALLY"
 msgstr "This conversation is running in a terminal outside Riffet; exit it there first"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_IN_USE"
+msgstr "Another conversation owns this agent session. Continue in the original conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INUSE"
+msgstr "Another conversation or workspace is using this session. Check which one owns it."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INVALID"
+msgstr "The agent cannot use this session ID. Select the conversation again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_CONNECTED"
+msgstr "The agent is not connected to this conversation. Check the connection first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_FOUND"
+msgstr "The agent could not find this conversation. Check the provider and conversation history."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_OPEN"
+msgstr "Open the conversation before changing the model or approval settings."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.NATIVE_SESSION_NOT_STARTED"
 msgstr "This conversation has not started yet; send a message first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_SCOPE_MISMATCH"
+msgstr "The conversation does not match the workspace or agent. Check which one owns it."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SETTINGS_UNCONFIRMED"
+msgstr "The agent did not confirm the new settings. Check the current configuration."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SKILL_CATALOG_UNAVAILABLE"
+msgstr "Could not verify skills. Refresh the skill list and try again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_START_FAILED"
+msgstr "The agent could not start. Check its installation and provider settings."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -594,8 +1364,33 @@ msgstr "The conversation status is unavailable for now"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_FALLBACK_UNPROVEN"
+msgstr "The follow-up is unconfirmed. Check the original task before sending again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_INPUT_TOO_LARGE"
+msgstr "This follow-up is too long. Shorten it or send it as a new message."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_TARGET_GONE"
+msgstr "The original task ended or changed. Check it before sending a new message."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_UNSUPPORTED_INPUT"
+msgstr "This task cannot accept this type of follow-up. Send it as a new message."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_STOP_CONFLICT"
 msgstr "This stop request does not match the original task; refresh its status"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_SHUTDOWN_UNCONFIRMED"
+msgstr "Could not confirm that the agent exited. Check its status first."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -613,9 +1408,44 @@ msgid "error.NATIVE_STOP_UNCONFIRMED"
 msgstr "The stop has not been confirmed; check the task status"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_UNSUPPORTED"
+msgstr "This agent cannot stop a task here. Check its terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_TERMINAL_SCOPE_MISMATCH"
+msgstr "The terminal belongs to another conversation. Check the active conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_UNAVAILABLE"
+msgstr "This agent is unavailable. Check that it is installed and enabled."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NO_TERMINAL_HOLD"
+msgstr "The terminal no longer controls this conversation."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr "The workbench can’t read or change this location"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PI_SESSION_NOT_FOUND"
+msgstr "This pi conversation was not found under the selected provider. Check which provider you selected."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_ABORTED"
+msgstr "Waiting for the agent was cancelled. Check the conversation status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_TIMEOUT"
+msgstr "Timed out waiting for the agent. Check the task status first."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -673,6 +1503,26 @@ msgid "error.PREVIEW_TOO_LARGE"
 msgstr "The file exceeds the {limit} preview limit; download the original instead"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROCESS_UNVERIFIED"
+msgstr "The CLI process could not be verified. Check the conversation terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_ARCHIVED"
+msgstr "Restore the archived project first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_BUSY"
+msgstr "Wait for active tasks or file operations in this project to finish."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_NOT_FOUND"
+msgstr "Project not found. Check whether it still exists."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PATH_UNAVAILABLE"
 msgstr "The project directory can't be found; it may have been moved or deleted. Restore it and try again."
@@ -681,6 +1531,11 @@ msgstr "The project directory can't be found; it may have been moved or deleted.
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
 msgstr "This task was already saved as a project under another name"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_SESSION_MISMATCH"
+msgstr "This conversation belongs to a different project. Check the selected project."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -798,6 +1653,21 @@ msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
 msgstr "This can't run right now; try again shortly"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_CLOSED"
+msgstr "The server is restarting. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_STARTING"
+msgstr "The server is starting. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ARCHIVED"
+msgstr "Restore the archived conversation first."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_BUSY"
 msgstr "Wait for the current turn to finish"
@@ -823,9 +1693,34 @@ msgid "error.SESSION_DELETING"
 msgstr "This conversation is being deleted"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ID_CONFLICT"
+msgstr "This request was used to create a different conversation. Check the conversation list first."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_IN_TERMINAL"
 msgstr "This conversation is open in a terminal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_LIMIT"
+msgstr "The limit for messages between conversations has been reached. Wait for the next user message."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_NOT_ALLOWED"
+msgstr "This conversation does not have permission to message the other conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_ACTIVE"
+msgstr "This conversation has been archived or handed off. Check its current status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_FOUND"
+msgstr "Conversation not found. Check whether it still exists."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
@@ -846,6 +1741,11 @@ msgstr "This session reference is unavailable"
 #: ../../i18n/errors/session-references.json
 msgid "error.SESSION_REFERENCES_UNSUPPORTED"
 msgstr "This client or agent does not support session references"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_TERMINAL_EXISTS"
+msgstr "This conversation already has a running terminal."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1049,6 +1949,11 @@ msgstr "A follow-up message uses the current task settings"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.STEER_FAILED"
+msgstr "Could not add the follow-up to the current task. Check its status first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.STEER_REJECTED"
 msgstr "The follow-up message was not sent; check it and try again"
 
@@ -1066,6 +1971,11 @@ msgstr "This agent does not support follow-up messages during a task"
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "The conversation was rebuilt; reload it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TARGETED_STOP_UNSUPPORTED"
+msgstr "This agent cannot stop the specified task individually. Check the running task."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
@@ -1153,6 +2063,16 @@ msgid "error.TASKS_UNSUPPORTED"
 msgstr "Project tasks are not supported on this system"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TEAM_MEMBER_ARCHIVED"
+msgstr "Restore the archived team member first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CALL_ABORTED"
+msgstr "The terminal operation was cancelled."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_CONTROL_STALE"
 msgstr "Terminal control changed; take control again"
@@ -1163,9 +2083,24 @@ msgid "error.TERMINAL_CONTROLLED"
 msgstr "Another device is controlling this terminal"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CREATE_FAILED"
+msgstr "Could not create the terminal. Check the terminal settings and working directory."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_DETACHED"
 msgstr "The terminal is reconnecting; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HELD"
+msgstr "The terminal controls this conversation. Return it to Riffet first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HOLD_MISMATCH"
+msgstr "Control of this conversation changed. Check the current terminal."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
@@ -1173,14 +2108,34 @@ msgid "error.TERMINAL_INTERACTION_BUSY"
 msgstr "The terminal is busy with another operation; try again shortly"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_INTERACTION_STALE"
+msgstr "The terminal changed. Check the current terminal first."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_LEASE_REQUIRED"
 msgstr "Take control of the terminal before typing"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_FOUND"
+msgstr "Terminal not found. Check whether it has been closed."
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_NOT_RUNNING"
 msgstr "The CLI is not running"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_WRITABLE"
+msgstr "The agent does not have write access to this terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_PROFILE_NOT_FOUND"
+msgstr "The terminal profile is missing. Choose a different profile."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
@@ -1191,6 +2146,11 @@ msgstr "The conversation moved to another terminal; send the message again"
 #: ../../i18n/errors/sessions.json
 msgid "error.TERMINAL_RESUME_UNSUPPORTED"
 msgstr "This agent cannot be resumed in a terminal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_SERVICE_CLOSED"
+msgstr "The terminal service is shutting down. Try again shortly."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -1226,3 +2186,18 @@ msgstr "Download this format to view it"
 #: ../../i18n/errors/previews.json
 msgid "error.VISUALIZATION_TOO_LARGE"
 msgstr "The preview exceeds {limit}; open the source instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CLAIM_STALE"
+msgstr "The reserved terminal is no longer available. Start the conversation terminal again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_EXPIRED"
+msgstr "The prestarted terminal expired. Start it again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_READY"
+msgstr "The terminal is not ready yet. Try again shortly."

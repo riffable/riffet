@@ -4,7 +4,8 @@ import {
   IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
   IconDownload, IconListTodo, IconRefreshCw, IconFolder, IconX,
 } from '@/components/icons';
-import type { ActiveTurnState, OutputRate, RunMetrics } from '@contracts';
+import type { ActiveTurnState, ErrorRecoveryTarget, OutputRate, Run, RunMetrics } from '@contracts';
+import { runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { ShimmerText, StatusDot } from '@/components/ui/controls';
@@ -19,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { CODE_PADDING, CODE_TEXT } from './codeSurface';
 import { previewOnPlainClick, useFileAccess } from './fileAccess';
 import { FailureDetails } from './FailureDetails';
-import { presentFailure } from './failurePresentation';
+import { presentFailure, presentSendFailure, providerTarget, type FailureNavigation } from './failurePresentation';
 import { ZoomableImage } from './ImageViewer';
 import { fileDiffLines } from './lineDiff';
 import type { FileDiff } from '../../../../../packages/timeline/src/lineDiff';
@@ -374,6 +375,8 @@ export const StatusRow = memo(function StatusRow({
   retryBlockedReason,
   onOpenProviderSettings,
   providerSettingsRequired,
+  failedRun,
+  navigation,
 }: {
   tone: 'danger' | 'muted';
   text: string;
@@ -385,12 +388,11 @@ export const StatusRow = memo(function StatusRow({
   retryBlockedReason?: string;
   onOpenProviderSettings?: () => void;
   providerSettingsRequired?: 'local' | 'remote';
+  failedRun?: Run;
+  navigation?: FailureNavigation;
 }) {
   const { t } = useLingui();
-  const [detailOpen, setDetailOpen] = useRemembered(`failure:${detail ?? text}`, false);
   const [retrying, setRetrying] = useState(false);
-  const detailId = useId();
-  useEffect(() => { if (reveal !== undefined) setDetailOpen(true); }, [reveal, setDetailOpen]);
 
   if (tone !== 'danger') {
     return (
@@ -405,11 +407,12 @@ export const StatusRow = memo(function StatusRow({
   }
 
   const presented = presentFailure(text, detail);
-  const showProviderSettings = Boolean(
-    onOpenProviderSettings
-    && (providerSettingsRequired || presented.kind === 'auth' || presented.kind === 'endpoint_not_found'),
-  );
-  const hint = providerSettingsRequired === 'remote' ? t`请在会话所属服务器的 Web 设置中继续。` : presented.hint;
+  // A failed delivery can have a generic RUN_NOT_SENT plus a more specific launch diagnostic.
+  const failedSend = failedRun && runStatusIn(failedRun, 'send_failed');
+  const rejection = failedSend ? presentSendFailure(failedRun)
+    : failedRun?.errorRef ? presentSendFailure({ errorRef: failedRun.errorRef, error: detail || text }) : undefined;
+  const target = providerSettingsRequired ? 'provider' : rejection?.target ?? providerTarget(presented.kind);
+  const links = navigation ?? { provider: onOpenProviderSettings, remote: providerSettingsRequired === 'remote' };
   const handleRetry = () => {
     if (!onRetry || retrying || retryDisabled || retryBlockedReason) return;
     const result = onRetry();
@@ -435,36 +438,59 @@ export const StatusRow = memo(function StatusRow({
     ? <Tip label={retryBlockedReason}><span className="inline-flex">{rawRetryButton}</span></Tip>
     : rawRetryButton;
 
-  const actions = (showProviderSettings || retryButton) ? (
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-      {showProviderSettings && (
-        <Button size="xs" variant="quiet" onClick={onOpenProviderSettings} className="shrink-0">
-          <Trans>提供商设置</Trans>
-        </Button>
-      )}
-      {retryButton}
-    </div>
-  ) : undefined;
-
   return (
     <div className="group/message flex min-w-0 flex-col gap-2">
-      <Notice
-        tone="danger"
-        icon={<IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" />}
-        action={actions}
-        className="flex-wrap items-start gap-x-2.5 gap-y-2"
-      >
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="min-w-0 select-text break-words text-sm font-medium text-fg [overflow-wrap:anywhere]">
-            {presented.title}
+      <FailureNotice
+        title={failedSend ? t`发送失败` : rejection ? t`任务失败` : presented.title}
+        hint={rejection?.hint ?? presented.hint}
+        detail={rejection?.detail ?? presented.detail}
+        code={rejection?.code}
+        target={target}
+        navigation={links}
+        reveal={reveal}
+        actions={retryButton}
+      />
+      {footer}
+    </div>
+  );
+});
+
+/** A send rejection and a failed turn share one disclosure for the original diagnostic. */
+export function FailureNotice({ title, hint, code, detail, reveal, actions, target, navigation }: {
+  title: string; hint?: string; code?: string; detail?: string; reveal?: number; actions?: ReactNode;
+  target?: ErrorRecoveryTarget; navigation?: FailureNavigation;
+}) {
+  const { t } = useLingui();
+  const [detailOpen, setDetailOpen] = useRemembered(`failure:${detail ?? title}`, false);
+  const remoteSettings = navigation?.remote && (target === 'provider' || target === 'settings');
+  const navigate = target && !remoteSettings ? navigation?.[target] : undefined;
+  const detailId = useId();
+  useEffect(() => { if (reveal !== undefined) setDetailOpen(true); }, [reveal, setDetailOpen]);
+
+  return (
+    <Notice
+      tone="danger"
+      icon={<IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" />}
+      action={actions}
+      className="flex-wrap items-start gap-x-2.5 gap-y-2"
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="min-w-0 select-text break-words text-sm font-medium text-fg [overflow-wrap:anywhere]">
+          {title}
+        </p>
+        {hint && (
+          <p className="min-w-0 select-text break-words text-xs text-fg-2 [overflow-wrap:anywhere]">
+            {hint}
           </p>
-          {hint && (
-            <p className="min-w-0 select-text break-words text-xs text-fg-2 [overflow-wrap:anywhere]">
-              {hint}
-            </p>
-          )}
-          {presented.detail && (
-            <div className="min-w-0 pt-0.5">
+        )}
+        {remoteSettings && <p className="select-text text-xs text-fg-2"><Trans>请在会话所属服务器的 Web 设置中继续。</Trans></p>}
+        {(detail || code || navigate) && (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 pt-0.5">
+            {navigate && <Button size="xs" variant="secondary" className="no-hover:min-h-11" onClick={navigate}>
+              {target === 'terminal' ? t`打开终端` : target === 'provider' ? t`提供商设置` : t`Agent 设置`}
+            </Button>}
+            {code && <code className="min-w-0 select-text text-2xs text-fg-3 [overflow-wrap:anywhere]">{code}</code>}
+            {detail && <>
               <button
                 type="button"
                 aria-expanded={detailOpen}
@@ -475,20 +501,19 @@ export const StatusRow = memo(function StatusRow({
                 <IconChevronRight aria-hidden className={cn('size-3 transition-transform duration-[var(--duration-fast)]', detailOpen && 'rotate-90')} />
                 <span>{detailOpen ? t`隐藏原始错误` : t`查看原始错误`}</span>
               </button>
-              <Collapse open={detailOpen}>
+              <Collapse open={detailOpen} className="w-full min-w-0">
                 <div id={detailId} className="relative mt-1.5 rounded-container bg-bg/75 text-xs text-fg-3">
-                  <pre className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words p-2.5 pr-10 font-mono no-hover:pr-12">{presented.detail}</pre>
-                  <CopyButton text={presented.detail} className="absolute right-1 top-1 no-hover:right-0 no-hover:top-0" />
+                  <pre className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words p-2.5 pr-10 font-mono no-hover:pr-12">{detail}</pre>
+                  <CopyButton text={detail} className="absolute right-1 top-1 no-hover:right-0 no-hover:top-0" />
                 </div>
               </Collapse>
-            </div>
-          )}
-        </div>
-      </Notice>
-      {footer}
-    </div>
+            </>}
+          </div>
+        )}
+      </div>
+    </Notice>
   );
-});
+}
 
 export const ImageBlock = memo(function ImageBlock({ src }: { src: string }) {
   const { t } = useLingui();

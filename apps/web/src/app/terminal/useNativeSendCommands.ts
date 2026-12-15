@@ -8,7 +8,7 @@ import { referenceLabel } from '../session/agentMentions';
 import { nativeSlashRoutes } from '../session/slashRouting';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { useSessionSync } from '../session/useSessionSync';
-import { isSteerRun, runFailed } from '../../../../../packages/timeline/src/standing';
+import { isSteerRun, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 type NativeSync = ReturnType<typeof useSessionSync>;
 
@@ -66,8 +66,16 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
 }) {
   const { t } = useLingui();
   const provider = useMemo(() => nativeSlashRoutes(slashCatalog, capabilities), [slashCatalog, capabilities]);
-  const latest = useRef({ session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError });
-  latest.current = { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError };
+  const retryableFailedRunId = useMemo(() => {
+    if (retryBlocked) return undefined;
+    const latestRun = [...native.runs]
+      .filter((run) => run.native && !isSteerRun(run))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .at(-1);
+    return latestRun && runStatusIn(latestRun, 'task_failed') && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
+  }, [retryBlocked, native.runs]);
+  const latest = useRef({ session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError, retryableFailedRunId });
+  latest.current = { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError, retryableFailedRunId };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -121,21 +129,14 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
     if (ok && destination === 'terminal' && recipientAlive.current && latest.current.sessionId === sessionId) setDrawer(true);
     return ok;
   }, [recipientAlive, t]);
-  const retryableFailedRunId = useMemo(() => {
-    if (retryBlocked) return undefined;
-    const latestRun = [...native.runs]
-      .filter((run) => run.native && !isSteerRun(run))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .at(-1);
-    return latestRun && runFailed(latestRun) && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
-  }, [retryBlocked, native.runs]);
   const retryFailedTurn = useCallback(async (runId: string) => {
     const run = latest.current.native.runs.find((item) => item.id === runId);
-    if (!run?.native?.input.text.trim() || latest.current.native.sending || latest.current.native.interrupting) return;
+    if (runId !== latest.current.retryableFailedRunId || !run?.native?.input.text.trim()) return;
     if (serverOffline) { onError(sendDisabledReason); return; }
     try {
       const attachments = await Promise.all((run.native.input.attachmentIds ?? []).map((id) => api.attachmentMetadata(id)));
-      if (!recipientAlive.current) return;
+      // Loading the original files can outlive this conversation or a corrected outcome.
+      if (!recipientAlive.current || latest.current.sessionId !== run.sessionId || latest.current.retryableFailedRunId !== runId) return;
       const context = restoreContext({
         context: run.native.input.context,
         references: run.native.input.references,
@@ -143,9 +144,9 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
       }, run);
       await submit(run.native.input.text, attachments, context);
     } catch (error) {
-      if (recipientAlive.current) onError(errorMessage(error, t`无法重新发送消息`));
+      if (recipientAlive.current && latest.current.sessionId === run.sessionId) onError(errorMessage(error, t`无法重新发送消息`));
     }
-  }, [serverOffline, sendDisabledReason, submit, onError, t]);
+  }, [serverOffline, sendDisabledReason, submit, onError, t, recipientAlive]);
   const compactContext = useCallback(async () => {
     const { native, provider: { compact: compactCommand }, assistantMain } = latest.current;
     if (!compactCommand) return false;

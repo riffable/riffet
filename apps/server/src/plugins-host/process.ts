@@ -1,8 +1,9 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
-import { AppError } from '../errors.js';
+import { AppError, isNativeOperationDeferred } from '../errors.js';
+import { safeDiagnostic, safeErrorParams } from '../../../../packages/plugin-api/src/kit/error-diagnostics.js';
 import type { HostToChild, RpcError } from '../../../../packages/plugin-api/src/runtime/protocol.js';
-import { PLUGIN_EGRESS_BUDGET, PLUGIN_SANDBOX_BUDGET } from '@riffet/contracts';
+import { errorRecoveryTarget, isCataloguedErrorCode, PLUGIN_EGRESS_BUDGET, PLUGIN_SANDBOX_BUDGET } from '@riffet/contracts';
 import { LINUX_EGRESS_SOCKET, SYSTEMD_SCOPE_STARTED, sandboxCommand, type Isolation, type SandboxCommand } from './sandbox.js';
 import type { PluginEgress } from './egress.js';
 
@@ -30,6 +31,7 @@ export interface PluginProcessOptions {
   /** The process ended or broke the protocol without being asked to stop. Called once. */
   onFailure(reason: string): void;
   onLog?(message: string): void;
+  redact?(text: string): string;
   maxMemoryMb?: number;
   /** Whether the package has the network capability. Node 25+ enforces it as well as the OS sandbox. */
   network?: boolean;
@@ -38,7 +40,7 @@ export interface PluginProcessOptions {
   egress?: PluginEgress;
 }
 
-interface Waiting { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; detach?: () => void; request?: string }
+interface Waiting { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; detach?: () => void; redact?: (text: string) => string; request?: string }
 type PluginChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
 /**
@@ -64,10 +66,19 @@ export function permissionArguments(options: Pick<PluginProcessOptions, 'runtime
 const CHILD_STATUSES: ReadonlySet<number> = new Set([400, 404, 409, 422]);
 const CHILD_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
-function childError(body: RpcError): AppError {
-  const message = (typeof body.message === 'string' && body.message ? body.message : 'the plugin reported an error').slice(0, 2000);
-  const code = typeof body.code === 'string' && CHILD_CODE.test(body.code) ? body.code : 'INTEGRATION_ACTION_FAILED';
-  return new AppError(code, message, typeof body.statusCode === 'number' && CHILD_STATUSES.has(body.statusCode) ? body.statusCode : 502);
+function childError(body: RpcError, redact?: (text: string) => string): AppError {
+  const message = typeof body.message === 'string' && body.message ? body.message : 'the plugin reported an error';
+  const code = typeof body.code === 'string' && CHILD_CODE.test(body.code) ? body.code : undefined;
+  // A model source can fail during dispatch. Only the host can declare a write unsubmitted,
+  // defer a send, change authentication state or suggest navigation to privileged settings.
+  const reserved = code && (isNativeOperationDeferred(code) || errorRecoveryTarget(code)
+    || code === 'UNAUTHENTICATED' || code === 'LINK_OFFLINE' || code === 'COMMAND_ID_CONFLICT'
+    || /^(NATIVE|STEER|RUN|SERVICE|TERMINAL)_/.test(code));
+  const pluginCode = reserved ? undefined : code;
+  const status = typeof body.statusCode === 'number' && CHILD_STATUSES.has(body.statusCode) ? body.statusCode : 502;
+  const params = pluginCode && !isCataloguedErrorCode(pluginCode) ? safeErrorParams(body.params, redact) : undefined;
+  return new AppError(pluginCode ?? 'INTEGRATION_ACTION_FAILED', safeDiagnostic(redact?.(message) ?? message, 2000),
+    code && !pluginCode ? 502 : status, undefined, params);
 }
 
 function toRpcError(error: unknown): RpcError {
@@ -202,6 +213,9 @@ export class PluginProcess {
       const request = JSON.stringify({ id, method, params });
       const timer = setTimeout(() => this.fail(`${method} did not answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
       const entry: Waiting = { resolve: resolve as (value: unknown) => void, reject, timer };
+      // Model-source RPCs can carry a profile key that differs from the plugin's stored secrets.
+      const key = 'overrides' in params ? params.overrides.apiKey : undefined;
+      if (key) entry.redact = text => text.replaceAll(key, '[REDACTED]');
       if (querySignal) {
         // Keep the original RPC until the child answers; a non-cooperative child still has a hard deadline.
         const cancel = () => { void this.call('query.cancel', { requestId: id }, timeoutMs).catch(() => undefined); };
@@ -274,8 +288,13 @@ export class PluginProcess {
       this.waiting.delete(id);
       clearTimeout(entry.timer);
       entry.detach?.();
-      if (error && typeof error === 'object') entry.reject(childError(error as RpcError));
-      else entry.resolve(result ?? null);
+      if (error && typeof error === 'object') {
+        const redact = (text: string) => {
+          const safe = entry.redact?.(text) ?? text;
+          return this.options.redact?.(safe) ?? safe;
+        };
+        entry.reject(childError(error as RpcError, redact));
+      } else entry.resolve(result ?? null);
       return;
     }
     if (typeof method !== 'string') return this.fail('protocol error: a request without a method');

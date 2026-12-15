@@ -562,14 +562,6 @@ msgstr "显示"
 msgid "暖象牙底与黏土橙。"
 msgstr "暖象牙底与黏土橙。"
 
-#: src/lib/errors.ts
-msgid "服务器正在启动，请稍后重试"
-msgstr "服务器正在启动，请稍后重试"
-
-#: src/lib/errors.ts
-msgid "服务器正在重启，请稍后重试"
-msgstr "服务器正在重启，请稍后重试"
-
 #: src/lib/api.ts
 msgid "服务器版本过旧，请更新后重试"
 msgstr "服务器版本过旧，请更新后重试"

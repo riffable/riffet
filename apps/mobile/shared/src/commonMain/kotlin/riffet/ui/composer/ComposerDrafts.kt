@@ -14,6 +14,7 @@ import riffet.contracts.Attachment
 import riffet.contracts.RiffetJson
 import riffet.shared.AppPreferences
 import riffet.shared.PromptContextReference
+import riffet.ui.timeline.FailureDisplay
 
 @Serializable
 private data class SavedComposerDraft(
@@ -25,7 +26,7 @@ private data class SavedComposerDraft(
 internal class ComposerDraft {
     // A recreated editor must see the in-flight submission and keep the retry affordance.
     val creating = mutableStateOf(false)
-    val creationError = mutableStateOf<String?>(null)
+    val creationError = mutableStateOf<FailureDisplay?>(null)
     private var textRevision = 0L
     private val textValue = mutableStateOf("")
     val text: MutableState<String> = object : MutableState<String> by textValue {

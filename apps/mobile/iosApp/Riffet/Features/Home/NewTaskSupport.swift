@@ -1,6 +1,21 @@
 import SwiftUI
 import RiffetKit
 
+extension MessageDraft {
+    func handleCreationFailure(_ error: Error, store: SessionStore) {
+        guard let response = (error as NSError).userInfo["KotlinException"] as? RiffetHttpException,
+              let failure = TimelineFormatKt.presentCreationFailure(error: response), let id = pendingCreationID else {
+            self.error = error.riffetMessage
+            return
+        }
+        do {
+            try store.discardPreparedCreation(id: id)
+            pendingCreationID = nil
+        } catch { /* Keep the durable request if it could not be removed. */ }
+        showRejectedCreation(failure)
+    }
+}
+
 /// Chip representing a staged/failed projectless attachment with retry and remove actions.
 struct ProjectlessFileChip: View {
     let file: ImportedAttachment

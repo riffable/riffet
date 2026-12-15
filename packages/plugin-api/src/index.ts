@@ -10,7 +10,7 @@
 
 import type {
   AccountUsageSummary, UsageWindow, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
-  CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams,
+  CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams,
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
@@ -505,8 +505,8 @@ export interface PluginHost {
    * packages only (built-in, development, explicitly trusted installs); absent for isolated installs and older hosts.
    */
   links?: PluginLinksHost;
-  /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
-  error(code: string, message: string, statusCode?: number): Error;
+  /** A failure with optional interpolation values. Isolated packages can report their own codes. */
+  error(code: string, message: string, statusCode?: number, params?: TextParams): Error;
 }
 
 export interface PluginLinkStream {

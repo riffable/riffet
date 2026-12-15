@@ -2426,7 +2426,6 @@ msgid "暂无会话"
 msgstr ""
 
 #: src/app/ProjectHome.tsx
-#: src/app/use-session-actions.ts
 msgid "暂时无法确认是否已发送"
 msgstr ""
 

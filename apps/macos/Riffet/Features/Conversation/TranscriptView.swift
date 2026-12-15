@@ -39,9 +39,15 @@ struct TranscriptView: View {
             retryHistory: { [workbench] in workbench.store.retryHistory() },
             openSubagent: openSubagent,
             quote: quote,
-            restoreInput: restoreInput,
+            restoreInput: session.archivedAt == nil ? restoreInput : nil,
             checkRun: { [workbench] run in Task { await workbench.checkRun(run) } },
             retryRun: { [workbench] run in Task { await workbench.retryRun(run) } },
+            openFailureRecovery: { [workbench] sessionId, target in
+                guard let current = workbench.selected, current.id == sessionId,
+                      TranscriptHost.failureActions(workbench, session: current).contains(target) else { return }
+                if target == "terminal" { workbench.terminalDock.showAgentTerminal(current) }
+                else { WebHandoff.open(.settings(section: target == "provider" ? "providers" : "backends"), in: workbench) }
+            },
             openVisualization: { [workbench] path, title, wide in
                 NotificationCenter.default.post(name: .riffetOpenVisualization, object: workbench, userInfo: ["path": path, "title": title, "wide": wide])
             },
@@ -202,6 +208,22 @@ struct TranscriptHost: NSViewControllerRepresentable {
     }
 
     @MainActor
+    static func failureActions(_ workbench: Workbench, session: Session) -> Set<String> {
+        guard session.archivedAt == nil else { return [] }
+        var actions: Set<String> = ["restore"]
+        if !workbench.isRemoteSession(session), WebHandoff.isAvailable(workbench) {
+            actions.formUnion(["settings", "provider"])
+        }
+        let capabilities = workbench.catalogs.cached(for: session)?.capabilities
+        let supportsTerminal = capabilities.map { $0.supportsTerminal?.boolValue ?? ($0.interactionTransport == .terminal || $0.interactionTransport == .both) } ?? (session.terminalId != nil)
+        if supportsTerminal, session.terminalId != nil, workbench.connection is RiffetConnectionStateLive,
+           workbench.status?.phase != .offline {
+            actions.insert("terminal")
+        }
+        return actions
+    }
+
+    @MainActor
     static func feed(_ workbench: Workbench, sessionId: String, projectId: String) -> TranscriptFeed? {
         guard let presentation = loadedPresentation(workbench, sessionId: sessionId) else { return nil }
         let older: TranscriptFeed.Older?
@@ -272,6 +294,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
             lineage: lineage(workbench, sessionId: sessionId),
             handedOff: handedOff(workbench, sessionId: sessionId),
             supportsRecovery: workbench.list.sessions.first(where: { $0.id == sessionId }).flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
+            failureActions: workbench.selected.flatMap { $0.id == sessionId ? failureActions(workbench, session: $0) : nil } ?? [],
             blockageNoticeRunId: noticeRunId,
             messageCheckRunId: messageCheckRunId,
             messageCheckLabel: messageCheckLabel,

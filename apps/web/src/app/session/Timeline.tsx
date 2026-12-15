@@ -23,6 +23,7 @@ import { MessageWithMentions, unwrittenMentions } from './agentMentions';
 import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase, type NativeDeliveryStatus } from './delivery';
 import { canContinueFrom, hasDeliveryError, isInFlight, isSteerRun, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { FailureDetails } from './FailureDetails';
+import { presentSendFailure, type FailureNavigation } from './failurePresentation';
 import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
 import { Markdown } from './Markdown';
 import { MarkedIndicator, MarkMenuItem, markBodies, type MarkTarget } from './marks';
@@ -34,7 +35,7 @@ import { useRemembered } from './rememberedState';
 import { revealOnOwnHover, useRestReveal } from './sessionLayout';
 import { MentionedAgents, SessionReferences } from './SessionReferences';
 import { tokensPerSecond, formatTokensPerSecond } from './speed';
-import { Disclosure, TurnTokens } from './TimelineBlocks';
+import { Disclosure, FailureNotice, TurnTokens } from './TimelineBlocks';
 import { useSessionViewShows } from './sessionViewPrefs';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
@@ -179,7 +180,7 @@ function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot
   return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
 }
 
-export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, failureNavigation, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
   stopShown?: boolean;
   /** The notice above the composer states this run's unknown outcome and offers the check. */
@@ -211,6 +212,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   failureShown?: boolean;
   runActionPending?: boolean;
   onOpenTerminal?: () => void;
+  failureNavigation?: FailureNavigation;
   onRetryNativeRun?: (run: Run) => void;
   onCancelNativeRun?: (run: Run) => void;
   onCheckNativeRun?: (run: Run) => void;
@@ -237,7 +239,20 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
     && !(status === 'steer_fallback' && runStatusIn(run, 'received', 'running', 'completed')));
   const recovery = run ? nativeRecoveries?.[run.id] : undefined;
   const diagnostic = run?.native?.diagnostic;
-  const deliveryError = !failureShown && run && hasDeliveryError(run) ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error : undefined;
+  const sendFailure = delivery && status === 'send_failed' && run ? presentSendFailure(run) : undefined;
+  const failedTask = !failureShown && taskOutcome === 'failed' && run
+    ? presentSendFailure(run.error || run.errorRef ? { error: run.error, errorRef: run.errorRef } : run) : undefined;
+  const deliveryError = !sendFailure && !failedTask && !failureShown && run && hasDeliveryError(run)
+    ? diagnostic ? [diagnostic.message, diagnostic.code, diagnostic.stage, diagnostic.at].filter(Boolean).join('\n') : (run.errorRef && textOf(run.errorRef, run.error)) ?? run.error
+    : undefined;
+  const recoveryButton = sendFailure ? { variant: 'secondary', className: statusAction } as const
+    : { variant: 'link', className: cn(statusAction, 'p-0 text-2xs font-normal text-fg-3 underline underline-offset-2 hover:text-fg') } as const;
+  const retry = run && runAllows(run, 'retry') && onRetryNativeRun && (
+    <Button size="xs" {...recoveryButton} disabled={runActionPending} onClick={() => onRetryNativeRun(run)}><Trans>重试发送</Trans></Button>
+  );
+  const restore = run && canRestoreUnsentRun(run) && onRestoreNativeRun && (
+    <Button size="xs" {...recoveryButton} disabled={runActionPending} onClick={() => onRestoreNativeRun(run)}><Trans>恢复到输入框</Trans></Button>
+  );
   const needsCheck = runAllows(run, 'check');
   const openTerminal = needsCheck && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
   const continueAction = run && recovery && canContinueFrom(recovery.canContinue, run) && onContinueNativeRun
@@ -293,24 +308,35 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           {branch && <span className="font-mono text-fg-4">{branch}</span>}
           {!peerSender && from && <span className="inline-flex items-center gap-1"><IconBot aria-hidden className="size-3" />{from === 'coordinator' ? <Trans>主对话</Trans> : <Trans>另一个 Agent</Trans>}</span>}
           {isSteerRun(run) && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
-          {delivery && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
+          {delivery && !sendFailure && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
           {!taskOutcome && openTerminal}
-          {run && runAllows(run, 'retry') && onRetryNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRetryNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>重试发送</Trans></button>}
+          {!sendFailure && retry}
           {!taskOutcome && needsCheck && run && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {!taskOutcome && continueAction}
           {run && runAllows(run, 'cancel') && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
-          {run && canRestoreUnsentRun(run) && onRestoreNativeRun && <button type="button" disabled={runActionPending} onClick={() => onRestoreNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>恢复到输入框</Trans></button>}
+          {!sendFailure && restore}
           {metaSlot}
           {time && !sending && <time dateTime={time} className="shrink-0 tabular-nums">{formatDateTime(time)}</time>}
           {text && <CopyButton text={text} label={t`复制消息`} />}
         </div>
       )}
+      {sendFailure && (
+        <div className="@container w-full max-w-[min(82%,560px)] max-md:max-w-full">
+          <FailureNotice navigation={failureNavigation} title={delivery} {...sendFailure} actions={(retry || restore) && (
+            <div className="flex w-full flex-wrap justify-end gap-1.5 @sm:w-auto">
+              {retry}
+              {restore}
+            </div>
+          )} />
+        </div>
+      )}
       {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
-      {taskOutcome && run && (outcomeInNotice && taskOutcome === 'unknown' ? Boolean(continueAction || deliveryError) : !failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
+      {failedTask && <div className="w-full"><FailureNotice title={t`任务失败`} {...failedTask} navigation={failureNavigation} /></div>}
+      {taskOutcome === 'unknown' && run && (outcomeInNotice ? Boolean(continueAction || deliveryError) : !failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
         <div className="flex flex-wrap items-center gap-3">
-          {!failureShown && !(outcomeInNotice && taskOutcome === 'unknown') && <span role="status">{taskOutcome === 'failed' ? <Trans>任务失败</Trans> : <Trans>暂时无法获取任务状态</Trans>}</span>}
-          {taskOutcome === 'unknown' && !outcomeInNotice && openTerminal}
-          {taskOutcome === 'unknown' && !outcomeInNotice && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
+          {!failureShown && !outcomeInNotice && <span role="status"><Trans>暂时无法获取任务状态</Trans></span>}
+          {!outcomeInNotice && openTerminal}
+          {!outcomeInNotice && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {continueAction}
           {deliveryError && <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'underline underline-offset-2 hover:text-fg')}><Trans>查看详情</Trans></button>}
         </div>

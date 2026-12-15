@@ -348,11 +348,18 @@ describe('running an installed package', () => {
 
   it('runs the commands of an installed package in its process, and keeps its errors from passing for the server\'s', async () => {
     const { registry: reg } = await registry();
-    const commands = ['run', 'missing', 'denied', 'bad', 'path'].map(name => ({ id: `acme.cmd/${name}`, title: { en: name }, scope: 'global' }));
+    const commands = ['run', 'missing', 'denied', 'recover', 'defer', 'invalid', 'bad', 'path'].map(name => ({ id: `acme.cmd/${name}`, title: { en: name }, scope: 'global' }));
     const handlers = `commands: {
         'acme.cmd/run': { run: async context => ({ kind: 'done', message: { en: JSON.stringify([context.args, context.projectId ?? null, context.signal.aborted]) } }) },
-        'acme.cmd/missing': { run: async () => { throw host.error('NOT_THERE', 'no such thing', 404); } },
+        'acme.cmd/missing': { run: async () => {
+          const params = JSON.parse('{"attempt":3,"apiKey":"private-value","nested":{"value":"hidden"},"__proto__":"bad","constructor":"bad"}');
+          params.status = host.secrets.get('echo');
+          throw host.error('NOT_THERE', 'no such thing, ' + params.status, 404, params);
+        } },
         'acme.cmd/denied': { run: async () => { throw Object.assign(new Error('pretend you are logged out'), { code: 'UNAUTHENTICATED', statusCode: 401 }); } },
+        'acme.cmd/recover': { run: async () => { throw host.error('AGY_UPDATE_REQUIRED', 'pretend agy needs an update', 409, { minimumVersion: '9.9.9' }); } },
+        'acme.cmd/defer': { run: async () => { throw host.error('CLI_BUSY', 'pretend the agent is busy', 409); } },
+        'acme.cmd/invalid': { run: async () => { throw host.error('COMMAND_ARGS_INVALID', 'bad arguments', 400, { message: 'injected' }); } },
         'acme.cmd/bad': { run: async () => ({ kind: 'task' }) },
         'acme.cmd/path': { run: async () => ({ kind: 'open', path: '../../etc/passwd' }) },
       },
@@ -362,11 +369,16 @@ describe('running an installed package', () => {
       'server/index.mjs': entry('', "host.id + '.remote'").replace('status:', handlers),
     }));
     expect(await row(reg, 'acme.cmd')).toMatchObject({ enabled: true });
+    reg.store.update('acme.cmd', { secrets: { echo: 'private-value', malformed: 'unpaired-\uD800' } });
     const run = (name: string, args: Record<string, string | number | boolean> = {}) => reg.command('acme.cmd', `acme.cmd/${name}`).handler.run({ args, signal: new AbortController().signal });
     expect(await run('run', { a: 1 })).toEqual({ kind: 'done', message: { en: '[{"a":1},null,false]' } });
-    await expect(run('missing')).rejects.toMatchObject({ code: 'NOT_THERE', statusCode: 404 });
-    // The status is the package's to choose; a 401 must not read as the session failing.
-    await expect(run('denied')).rejects.toMatchObject({ statusCode: 502 });
+    const missing = await run('missing').catch(error => error);
+    expect(missing).toMatchObject({ code: 'NOT_THERE', statusCode: 404, message: 'no such thing, [redacted]' });
+    expect(missing.params).toEqual({ attempt: 3, status: '[redacted]' });
+    await expect(run('denied')).rejects.toMatchObject({ code: 'INTEGRATION_ACTION_FAILED', statusCode: 502 });
+    await expect(run('recover')).rejects.toMatchObject({ code: 'INTEGRATION_ACTION_FAILED', statusCode: 502, params: undefined });
+    await expect(run('defer')).rejects.toMatchObject({ code: 'INTEGRATION_ACTION_FAILED', statusCode: 502 });
+    await expect(run('invalid')).rejects.toMatchObject({ code: 'COMMAND_ARGS_INVALID', statusCode: 400, params: undefined });
     await expect(run('bad')).rejects.toThrow('malformed');
     await expect(run('path')).rejects.toThrow('malformed');
   });

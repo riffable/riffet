@@ -57,11 +57,18 @@ const runningQueries = new Map();
 const gatewayCalls = new AsyncLocalStorage();
 
 const describe = error => (error instanceof Error && error.message ? error.message : String(error));
-const failure = error => ({
-  message: describe(error),
-  ...(error && typeof error.code === 'string' ? { code: error.code } : {}),
-  ...(error && Number.isInteger(error.statusCode) ? { statusCode: error.statusCode } : {}),
-});
+const failure = error => {
+  const params = error?.params;
+  return {
+    message: describe(error),
+    ...(typeof error?.code === 'string' ? { code: error.code } : {}),
+    ...(Number.isInteger(error?.statusCode) ? { statusCode: error.statusCode } : {}),
+    // Copy scalars so an unexpected object can neither break JSON serialization nor add protocol fields.
+    ...(params && typeof params === 'object' && !Array.isArray(params) ? {
+      params: Object.fromEntries(Object.entries(params).filter(([, value]) => typeof value === 'string' || Number.isFinite(value))),
+    } : {}),
+  };
+};
 
 /** A request to the server. It stops waiting after a while, so a plugin never hangs on a server that no longer answers. */
 function call(method, params = {}) {
@@ -141,7 +148,7 @@ const host = {
   get tasks() {
     return state.granted.includes('tasks.run') ? { start: (projectId, actionId, params, options) => call('host.tasks.start', { projectId, actionId, ...(params ? { params } : {}), ...(options?.providerId ? { providerId: options.providerId } : {}), ...(options?.confirm ? { confirm: options.confirm } : {}) }) } : undefined;
   },
-  error: (code, message, statusCode) => Object.assign(new Error(message), { code, ...(statusCode !== undefined ? { statusCode } : {}) }),
+  error: (code, message, statusCode, params) => Object.assign(new Error(message), { code, statusCode, params }),
 };
 
 /** A page context as the plugin reads it: no `path` on the page itself. */

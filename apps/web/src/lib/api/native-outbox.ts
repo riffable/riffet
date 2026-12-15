@@ -1,7 +1,9 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import type { ModelChatConfigPatch, NativeBackendId, NativeStopRequest, NativeTurnTarget, ToolGroupId } from '@contracts';
-import { readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from '../native-outbox-storage';
+import type { ModelChatConfigPatch, NativeBackendId, NativeStopRequest, NativeTurnTarget, TextRef, ToolGroupId } from '@contracts';
+import { safeDiagnostic, safeErrorParams } from '../../../../../packages/plugin-api/src/kit/error-diagnostics';
+import { HttpError } from '../errors';
+import { nativeOutboxPayload, readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from '../native-outbox-storage';
 import type { MessageContextInput } from './context-references';
 
 export interface NativeMessageInput extends MessageContextInput {
@@ -14,11 +16,37 @@ export interface NativeMessageInput extends MessageContextInput {
 
 export interface NativeSteerInput extends Omit<NativeMessageInput, 'expectedConfigRevision' | 'stop'> { target: NativeTurnTarget; }
 
-export interface NativeSessionCreateInput {
-  /** Local acknowledgement only; omitted from the create protocol. */
+interface NativeOutboxFailure {
+  error: string;
+  errorRef?: TextRef;
+}
+
+interface NativeOutboxRecovery {
+  failure?: NativeOutboxFailure;
+  invalidReason?: string;
+}
+
+/** Store diagnostics for presentation in the active language. HTTP details are not an outbox field. */
+function safeFailure(message: unknown, ref?: Pick<HttpError, 'code' | 'params'>): NativeOutboxFailure {
+  const error = typeof message === 'string' ? safeDiagnostic(message) : '';
+  if (typeof ref?.code !== 'string' || !/^[A-Z][A-Z0-9_]{0,127}$/.test(ref.code)) return { error };
+  const params = safeErrorParams(ref.params);
+  return { error, errorRef: { code: ref.code, ...(params ? { params } : {}) } };
+}
+
+export function nativeSubmissionFailure(error: unknown): NativeOutboxFailure {
+  return safeFailure(error instanceof Error ? error.message : '', error instanceof HttpError ? error : undefined);
+}
+
+export function nativeOutboxFailure(record: NativeOutboxRecovery): NativeOutboxFailure | undefined {
+  if (record.invalidReason) return safeFailure(record.invalidReason);
+  if (record.failure) return safeFailure(record.failure.error, record.failure.errorRef);
+}
+
+export interface NativeSessionCreateInput extends NativeOutboxRecovery {
+  /** Local acknowledgements, omitted from the create protocol. */
   draftCleared?: boolean;
   rejected?: boolean;
-  invalidReason?: string;
   backendId?: NativeBackendId;
   backendProfileId?: string;
   clientSessionId: string;
@@ -41,15 +69,15 @@ export interface NativeSessionCreateInput {
   initialMessage: NativeMessageInput;
 }
 
-export interface NativeSendOutboxEntry { sessionId: string; body: NativeMessageInput; createdAt: string; mode?: 'interrupt'; steerTarget?: NativeTurnTarget; sourceRunId?: string; ownerRunId?: string; version?: 2; invalidReason?: string; }
+export interface NativeSendOutboxEntry extends NativeOutboxRecovery { sessionId: string; body: NativeMessageInput; createdAt: string; mode?: 'interrupt'; steerTarget?: NativeTurnTarget; sourceRunId?: string; ownerRunId?: string; version?: 2; }
 
 const nativeCreateOutboxPrefix = 'riffet.native-create.';
 const nativeSendOutboxPrefix = 'riffet.native-send.';
 const nativeSteerOutboxPrefix = 'riffet.native-steer.v2.';
 
 /** Persist before POST so an uncertain HTTP result can be retried with the same idempotency keys. */
-export function saveNativeCreateRequest(body: NativeSessionCreateInput): void {
-  writeNativeOutbox(`${nativeCreateOutboxPrefix}${body.clientSessionId}`, JSON.stringify(body));
+export function saveNativeCreateRequest(body: NativeSessionCreateInput, updateOnly = false): void {
+  writeNativeOutbox(`${nativeCreateOutboxPrefix}${body.clientSessionId}`, JSON.stringify(body), updateOnly);
 }
 
 export function removeNativeCreateRequest(clientSessionId: string): void {
@@ -63,9 +91,11 @@ export function listNativeCreateRequests(): NativeSessionCreateInput[] {
       const parsed = JSON.parse(value) as NativeSessionCreateInput | null;
       if (!parsed?.clientSessionId || !parsed.initialMessage?.commandId || !(parsed.projectId || parsed.projectless === true)) continue;
       const prior = result.get(parsed.clientSessionId);
-      const input = ({ draftCleared: _draft, rejected: _rejected, invalidReason: _reason, ...body }: NativeSessionCreateInput) => JSON.stringify(body);
-      if (prior && input(prior) !== input(parsed)) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
-      else result.set(parsed.clientSessionId, { ...parsed, ...(prior?.draftCleared ? { draftCleared: true } : {}), ...(prior?.rejected ? { rejected: true, invalidReason: prior.invalidReason } : {}) });
+      if (prior && JSON.stringify(nativeOutboxPayload(prior)) !== JSON.stringify(nativeOutboxPayload(parsed))) {
+        prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
+        prior.rejected = undefined;
+      }
+      else result.set(parsed.clientSessionId, { ...parsed, ...prior, ...(parsed.draftCleared ? { draftCleared: true } : {}), ...(parsed.rejected ? { rejected: true } : {}) });
     } catch { /* Retain unreadable recovery records. */ }
   }
   return [...result.values()];
@@ -89,10 +119,10 @@ export function nativeSteerInput(entry: NativeSendOutboxEntry): NativeSteerInput
   return { commandId, text, ...(attachments ? { attachments } : {}), ...(context ? { context } : {}), ...(references ? { references } : {}), ...(agents ? { agents } : {}), target: { nativeSessionId: entry.steerTarget!.nativeSessionId, turnId: entry.steerTarget!.turnId } };
 }
 
-export function saveNativeSendRequest(entry: NativeSendOutboxEntry): void {
+export function saveNativeSendRequest(entry: NativeSendOutboxEntry, updateOnly = false): void {
   const steer = isSteerEntry(entry);
   if (!entry.invalidReason && steer) nativeSteerInput(entry);
-  writeNativeOutbox(nativeSendOutboxKey(entry.sessionId, entry.body.commandId, steer), JSON.stringify(entry));
+  writeNativeOutbox(nativeSendOutboxKey(entry.sessionId, entry.body.commandId, steer), JSON.stringify(entry), updateOnly);
 }
 
 export function removeNativeSendRequest(sessionId: string, commandId: string): void {
@@ -115,8 +145,8 @@ export function listNativeSendRequests(sessionId: string): NativeSendOutboxEntry
         parsed.invalidReason = i18n._(msg`无法读取补充草稿，请恢复后重试`);
       }
       const prior = result.get(parsed.body.commandId);
-      if (prior && JSON.stringify(prior) !== JSON.stringify(parsed)) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
-      else result.set(parsed.body.commandId, parsed);
+      if (prior && JSON.stringify(nativeOutboxPayload(prior)) !== JSON.stringify(nativeOutboxPayload(parsed))) prior.invalidReason = i18n._(msg`保存的消息存在冲突，无法重试`);
+      else result.set(parsed.body.commandId, { ...parsed, ...prior });
     } catch {
       // Retain unreadable records for recovery; never turn them into ordinary sends.
     }

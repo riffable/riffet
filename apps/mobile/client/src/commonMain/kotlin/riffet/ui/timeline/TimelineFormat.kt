@@ -6,8 +6,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import riffet.contracts.Run
+import riffet.contracts.RunState
 import riffet.contracts.RunStatus
 import riffet.core.hasInputReceipt
+import riffet.core.TimelineItem
 import riffet.core.isCancelled
 import riffet.core.isFailed
 import riffet.core.isFailedRun
@@ -17,6 +19,8 @@ import riffet.core.standing
 import riffet.core.steerFellBack
 import riffet.i18n.L10n
 import riffet.i18n.localizedError
+import riffet.shared.RiffetHttpException
+import riffet.shared.safeErrorDiagnostic
 
 /*
  * ============================================================================================
@@ -267,6 +271,61 @@ fun deliveryLabel(run: Run?, stopShown: Boolean, hasTurnOutput: Boolean): String
 
 /** 已停止 / Stopped, said once by whatever row ends a stopped turn. */
 fun stoppedLabel(): String = L10n.uiText("delivery.stopped")
+
+/** The localized summary and separately disclosed evidence used by the native clients. */
+data class FailureDisplay(val message: String, val code: String? = null, val detail: String? = null, val recoveryTarget: String? = null)
+
+/** Only a confirmed failed task can be submitted again as a new task. */
+fun canRerunFailedTask(run: Run): Boolean =
+    (if (run.native != null) run.standing()?.status == RunStatus.TASK_FAILED else run.state == RunState.FAILED) &&
+        (run.prompt.isNotBlank() || !run.native?.input?.attachmentIds.isNullOrEmpty())
+
+/** Send failures whose matching timeline event is absent use the prompt as their error location. */
+fun presentSendFailure(run: Run?): FailureDisplay? {
+    if (run?.standing()?.status != RunStatus.SEND_FAILED) return null
+    val diagnostic = run.native?.diagnostic
+    val ref = run.errorRef
+    val diagnosticCode = diagnostic?.code?.takeIf(String::isNotBlank)
+    val raw = safeErrorDiagnostic(diagnostic?.message?.takeIf(String::isNotBlank) ?: run.error.orEmpty())
+    val diagnosticMessage = diagnosticCode?.takeIf { it != ref?.code }?.let { L10n.errorText(it, message = raw) }
+    val storedMessage = ref?.let { L10n.errorText(it.code, it.params.orEmpty().mapValues { param -> param.value.content }, raw) }
+    val code = diagnosticCode ?: ref?.code
+    val message = diagnosticMessage ?: storedMessage ?: readableFailureLine(raw)
+        ?: L10n.uiText("composer.error.sendIncomplete")
+    val detail = diagnosticDetail(raw, code, diagnostic?.stage, diagnostic?.at)
+        ?.takeUnless { it == message }
+    return FailureDisplay(message, code, detail, L10n.errorRecoveryTarget(code) ?: L10n.errorRecoveryTarget(ref?.code))
+}
+
+fun presentCreationFailure(error: RiffetHttpException): FailureDisplay? {
+    if (!error.creationRejectedBeforeAcceptance) return null
+    val code = error.code?.takeIf(String::isNotBlank)
+    val raw = safeErrorDiagnostic(error.serverMessage)
+    val message = code?.let { L10n.errorText(it, error.params, raw) }
+        ?: readableFailureLine(raw) ?: L10n.uiText("composer.error.sendIncomplete")
+    val detail = diagnosticDetail(raw, code)
+        ?.takeUnless { it == message }
+    return FailureDisplay(message, code, detail, L10n.errorRecoveryTarget(code))
+}
+
+fun presentRecordedFailure(item: TimelineItem.Status): FailureDisplay? {
+    if (item.event.type != "run_failed") return null
+    presentSendFailure(item.failedRun)?.let { return it }
+    val ref = item.failedRun?.errorRef
+    val raw = safeErrorDiagnostic(item.detail ?: jsonText(item.event.data["error"]) ?: item.text)
+    val message = ref?.let { L10n.storedText(it, raw).takeUnless { localized -> localized == raw } } ?: safeErrorDiagnostic(item.text)
+    val detail = diagnosticDetail(raw, ref?.code)?.takeUnless { it == message }
+    return FailureDisplay(message, ref?.code, detail, L10n.errorRecoveryTarget(ref?.code))
+}
+
+private fun diagnosticDetail(vararg parts: String?): String? =
+    parts.filterNotNull().filter(String::isNotBlank).joinToString("\n").takeIf(String::isNotBlank)
+
+// Same first-line limit as packages/timeline/src/failures.ts.
+private fun readableFailureLine(text: String): String? {
+    val line = text.trim().lineSequence().first().trim().takeIf(String::isNotBlank) ?: return null
+    return if (line.length > 180) line.take(179).trimEnd() + "…" else line
+}
 
 /** Raw diagnostic evidence is available only in an explicitly expanded message detail. */
 fun deliveryErrorDetails(run: Run?): String? {

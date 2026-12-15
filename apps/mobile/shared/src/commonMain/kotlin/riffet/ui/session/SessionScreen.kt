@@ -955,13 +955,13 @@ fun SessionScreen(
             store.list.value.sessions.firstOrNull { it.id == id }?.let(open)
         } },
         LocalRunRecoveryStore provides store.takeIf { capabilities?.supportsRecovery == true },
-        LocalRestoreNativeRun provides { run -> restoreRun = run },
+        LocalRestoreNativeRun provides if (current.archivedAt == null) ({ run -> if (run.sessionId == current.id) restoreRun = run }) else null,
         riffet.ui.timeline.LocalRetryFailedRun provides if (current.archivedAt == null && current.terminalHold == null && !remoteOffline && connection is RiffetConnectionState.Live) ({ failedRun ->
             val retryPrompt = failedRun.prompt.trim()
             val retryAttachments = failedRun.native?.input?.attachmentIds.orEmpty().map {
                 riffet.contracts.Attachment(id = it, name = it, mimeType = "application/octet-stream", size = 0L, path = "")
             }
-            if (retryPrompt.isNotEmpty() || retryAttachments.isNotEmpty()) {
+            if (failedRun.sessionId == current.id && (retryPrompt.isNotEmpty() || retryAttachments.isNotEmpty())) {
                 val retryFiles = failedRun.native?.input?.context?.map { riffet.shared.PromptContextReference(it.path, it.line) }.orEmpty()
                 val retryRefs = failedRun.native?.input?.references?.map {
                     riffet.shared.PromptContextReference(kind = "session", sessionId = it.sessionId, fromRunId = it.fromRunId)
@@ -976,6 +976,13 @@ fun SessionScreen(
             }
         }) else null,
         LocalTerminalOpen provides openSessionTerminal,
+        riffet.ui.timeline.LocalFailureRecovery provides if (current.archivedAt == null && !remoteOffline) ({ target ->
+            when (target) {
+                "terminal" -> openSessionTerminal.takeIf { current.terminalId != null && connection is RiffetConnectionState.Live }
+                "provider", "settings" -> onOpenAgentSettings?.let { open -> { open(target == "settings") } }
+                else -> null
+            }
+        }) else null,
         LocalMarkActions provides markActions,
     ) {
         Box(

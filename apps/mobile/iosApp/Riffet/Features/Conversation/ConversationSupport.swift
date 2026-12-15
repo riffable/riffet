@@ -64,6 +64,20 @@ struct ConversationOutlineSheet: View {
 
 /// Builds the workbench-local `/` command list and failed-run retry payload for `ConversationView`.
 enum ConversationWorkbenchCommands {
+    @MainActor
+    static func retryFailedRunHandler(for session: Session, workbench: Workbench, beforeSend: @escaping () -> Void) -> ((Run) -> Void)? {
+        guard session.archivedAt == nil, session.terminalHold == nil,
+              workbench.serverBadge(for: session.id)?.offline != true,
+              workbench.isConnected else { return nil }
+        return { failedRun in
+            guard failedRun.sessionId == session.id, workbench.visibleSessionID == session.id,
+                  TimelineFormatKt.canRerunFailedTask(run: failedRun),
+                  let payload = retryPayload(for: failedRun) else { return }
+            beforeSend()
+            Task { _ = await workbench.send(payload.prompt, attachments: payload.attachments, context: payload.context) }
+        }
+    }
+
     static func slashItems(
         supportsPlan: Bool,
         hasContext: Bool,

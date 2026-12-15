@@ -5,11 +5,11 @@
 
 import type { ActionOutcome, AvatarStyleRequest, GatewayProtocol, GatewayTextRequest, GatewayTextResponse, ModelSourceBackend, ResolvedSource, SourceOverrides, TaskActionSpec, TaskDiagnostic, TaskPlan } from '../index.js';
 import type { DoctorCheck, GatewayModelsRequest, PluginStatus } from '../index.js';
-import type { CommandMessage, CommandSelection, ModelInfo, NativeBackendUsage, PluginCommandResult, Task, TaskParams } from '@riffet/contracts';
+import type { CommandMessage, CommandSelection, ModelInfo, NativeBackendUsage, PluginCommandResult, Task, TaskParams, TextParams } from '@riffet/contracts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
 
-export interface RpcError { code?: string; message: string; statusCode?: number }
+export interface RpcError { code?: string; message: string; statusCode?: number; params?: TextParams }
 /** A request has `method`; a response has `result` or `error` under the id of the request it answers. Both sides send both. */
 export interface RpcRequest { id: number; method: string; params?: unknown }
 export interface RpcResponse { id: number; result?: unknown; error?: RpcError }

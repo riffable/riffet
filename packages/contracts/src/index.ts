@@ -1,4 +1,5 @@
 export * from './extensions.js';
+export * from './error-codes.generated.js';
 export * from './update.js';
 export * from './theme.js';
 export * from './theme-builtins.generated.js';

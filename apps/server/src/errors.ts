@@ -1,8 +1,24 @@
 import type { z } from 'zod/v4';
 import type { TextParams, TextRef } from '../../../packages/contracts/src/index.js';
 import { AppError } from '../../../packages/plugin-api/src/kit/errors.js';
+import { safeDiagnostic, safeErrorParams } from '../../../packages/plugin-api/src/kit/error-diagnostics.js';
 
 export { AppError, requireString } from '../../../packages/plugin-api/src/kit/errors.js';
+
+/** The in-process PluginHost and AgentHost use the same representation as an API error. */
+export function pluginError(code: string, message: string, statusCode?: number, params?: TextParams): AppError {
+  return new AppError(code, safeDiagnostic(message), statusCode, undefined, safeErrorParams(params));
+}
+
+/** Redact at a boundary that knows additional credentials, retaining the client text reference. */
+export function redactError(error: unknown, redact: (text: string) => string): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  const safe = safeDiagnostic(redact(message));
+  if (error instanceof AppError && (safe !== message || error.params)) {
+    return new AppError(error.code, safe, error.statusCode, safe === message ? error.details : undefined, safeErrorParams(error.params, redact));
+  }
+  return safe === message ? error : new Error(safe);
+}
 
 /** The current provider or terminal boundary can change without a startup failure. */
 export function isNativeOperationDeferred(code: string): boolean {
@@ -46,7 +62,9 @@ export function runFailure<Code extends keyof typeof RUN_FAILURES>(code: Code, .
 
 /** The ref a thrown [error] stores beside its message: an `AppError` is worded by its code, as its API answer is. */
 export function errorRefOf(error: unknown): TextRef | undefined {
-  return error instanceof AppError ? { code: error.code, ...(error.params ? { params: error.params } : {}) } : undefined;
+  if (!(error instanceof AppError)) return;
+  const params = safeErrorParams(error.params);
+  return { code: error.code, ...(params ? { params } : {}) };
 }
 
 /**

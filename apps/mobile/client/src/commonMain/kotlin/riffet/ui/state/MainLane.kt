@@ -89,7 +89,7 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
                 continue
             }
             val previous = items[row.key]
-            val shown = failureShown(run)
+            val shown = body is TimelineRow.Body.User && failureShown(run)
             val item = if (previous != null && previous.row === row && previous.run == run &&
                 ((previous.item as? TimelineItem.User)?.failureShown ?: false) == shown) previous.item
             else timelineItem(row, sessionId, run, shown)

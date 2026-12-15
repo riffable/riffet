@@ -266,16 +266,14 @@ struct ConversationView: View {
            let required = workbench.status?.requiredAction,
            blockage == nil || required.reason != "terminal",
            let title = L10n.shared.requiredActionTitle(reason: required.reason, target: required.target, agent: catalog?.label ?? workbench.agentLabel(current.agentID, serverID: workbench.serverOf(current.id))) {
-            let canOpenTerminal = required.target == "terminal" && supportsTerminal && current.terminalId != nil && workbench.status?.phase != .offline
-            let canOpenSettings = (required.target == "settings" || required.target == "provider")
-                && workbench.serverOf(current.id).isEmpty && AgentID.builtin(current.agentID).map(availableManagementBackends(workbench).contains) == true
+            let recovery = failureRecovery(required.target, for: current)
             let queued = workbench.status?.phase == .attention
                 && (workbench.status?.queue?.next != nil || workbench.control?.inbox.contains { $0.placement == "queued" } == true)
-            let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: canOpenTerminal || canOpenSettings, hasQueuedMessages: queued)
+            let detail = L10n.shared.requiredActionDetail(target: required.target, canOpen: recovery != nil, hasQueuedMessages: queued)
             result.append(.init(id: "requiredAction", severity: 85, kind: .warning, title: detail == nil ? nil : title,
                                 message: detail ?? title,
-                                actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : canOpenSettings ? L10n.shared.requiredSettingsLabel(agentSettings: required.target == "settings") : nil,
-                                action: canOpenTerminal ? { terminal = true } : canOpenSettings ? { requiredSettings = required.target } : nil))
+                                actionTitle: recovery.map { _ in required.target == "terminal" ? L10n.shared.openTerminalLabel() : L10n.shared.requiredSettingsLabel(agentSettings: required.target == "settings") },
+                                action: recovery))
         } else if blockage == nil, let current = session, current.archivedAt == nil, workbench.status?.phase == .starting,
                   workbench.status?.noticeLevel == "info", let notice = workbench.status?.notice, !notice.isEmpty {
             let canOpenTerminal = supportsTerminal && current.terminalId != nil
@@ -442,7 +440,8 @@ struct ConversationView: View {
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
                 .environment(\.conversationQuote, { quote($0, into: draft) })
-                .environment(\.conversationRetryFailedRun, retryFailedRunHandler(for: session))
+                .environment(\.conversationRetryFailedRun, ConversationWorkbenchCommands.retryFailedRunHandler(for: session, workbench: workbench, beforeSend: jumpToLatest))
+                .environment(\.conversationFailureRecovery, { target in failureRecovery(target, for: session) })
                 .environment(\.conversationFeedbackActive, feedbackVisible)
                 .environment(\.conversationFindProbe, probe)
                 .environment(\.openInlineSubagent, PadLayout.canDockInspector(padLayout.width) ? { route in
@@ -1193,15 +1192,10 @@ struct ConversationView: View {
         )
     }
 
-    private func retryFailedRunHandler(for session: Session) -> ((Run) -> Void)? {
-        guard session.archivedAt == nil, session.terminalHold == nil,
-              workbench.serverBadge(for: session.id)?.offline != true,
-              workbench.isConnected else { return nil }
-        return { failedRun in
-            guard let payload = ConversationWorkbenchCommands.retryPayload(for: failedRun) else { return }
-            jumpToLatest()
-            Task { _ = await workbench.send(payload.prompt, attachments: payload.attachments, context: payload.context) }
-        }
+    private func failureRecovery(_ target: String, for session: Session) -> (() -> Void)? {
+        conversationFailureRecovery(target, session: session, workbench: workbench,
+                                    openTerminal: supportsTerminal ? { terminal = true } : nil,
+                                    openSettings: { requiredSettings = $0 })
     }
     private func restore() {
         guard ready, !restored, workbench.visibleSessionID == sessionID else { return }

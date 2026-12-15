@@ -11,6 +11,7 @@ import type { LaneFind, NativeRunRecovery, DiscussionSource, Run, RunMetrics, Tu
 import type { NativeHistoryLoadState } from './transcriptLoad';
 import { transcriptLoadView } from './transcriptLoad';
 import type { TimelineItem } from './model';
+import type { FailureNavigation } from './failurePresentation';
 import type { CallSenderInfo, TurnAction } from './Timeline';
 import { COLUMN_GUTTER_TOTAL, ContentWidthHandle, WIDTH_HANDLE_GAP, WIDTH_HANDLE_WIDTH } from './ContentWidthHandle';
 import { showsRunningCompaction, TaskLaunchContext, type TaskLaunch, type TaskLaunches } from './Activities';
@@ -114,7 +115,7 @@ interface Props {
   retryableFailedRunId?: string;
   retryFailedTurnBlockedReason?: string;
   onRetryFailedTurn?: (runId: string) => Promise<void> | void;
-  onOpenProviderSettings?: () => void;
+  failureNavigation?: FailureNavigation;
   /** Rewinding the code to before a turn, or forking a conversation from it. */
   onTurnAction?: (action: TurnAction, runId: string) => void;
   onDiscuss?: (source: DiscussionSource) => void;
@@ -139,7 +140,7 @@ interface Props {
   progress?: ReactNode;
 }
 
-export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
+export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, failureNavigation, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
@@ -792,8 +793,8 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
 
   // Callers pass fresh closures on every render; the rows reach the latest one through this ref, so
   // a parent render alone never invalidates a memoized turn. Presence still decides what renders.
-  const handlers = useRef({ onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow });
-  useLayoutEffect(() => { handlers.current = { onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onOpenProviderSettings, onTurnAction, onExpandRow }; });
+  const handlers = useRef({ onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onTurnAction, onExpandRow });
+  useLayoutEffect(() => { handlers.current = { onOpenPath, onRevealPath, onOpenTerminal, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, onRetryFailedTurn, onTurnAction, onExpandRow }; });
   const stable = useMemo(() => ({
     openPath: (path: string, line?: number) => handlers.current.onOpenPath?.(path, line),
     revealPath: (path: string) => handlers.current.onRevealPath?.(path),
@@ -804,7 +805,6 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     continue: (run: Run) => handlers.current.onContinueNativeRun?.(run),
     restore: (run: Run) => handlers.current.onRestoreNativeRun?.(run),
     retryFailedTurn: (runId: string) => handlers.current.onRetryFailedTurn?.(runId),
-    openProviderSettings: () => handlers.current.onOpenProviderSettings?.(),
     turnAction: (action: TurnAction, runId: string) => handlers.current.onTurnAction?.(action, runId),
     expand: (key: string) => handlers.current.onExpandRow?.(key) ?? Promise.resolve(false),
   }), []);
@@ -829,10 +829,10 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     ...(retryableFailedRunId ? { retryableFailedRunId } : {}),
     ...(retryFailedTurnBlockedReason ? { retryFailedTurnBlockedReason } : {}),
     ...(onRetryFailedTurn ? { onRetryFailedTurn: stable.retryFailedTurn } : {}),
-    ...(onOpenProviderSettings ? { onOpenProviderSettings: stable.openProviderSettings } : {}),
+    failureNavigation,
     ...(onTurnAction ? { onTurnAction: stable.turnAction } : {}),
     ...(onExpandRow ? { onExpandRow: stable.expand } : {}),
-  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onRevealPath), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), Boolean(onOpenProviderSettings), Boolean(onTurnAction), Boolean(onExpandRow)]);
+  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onRevealPath), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), failureNavigation, Boolean(onTurnAction), Boolean(onExpandRow)]);
 
   // The working line holds the turn's footer unless a later inline activity has taken its place.
   const heldFooter = heldFooterRow(rowsAll);

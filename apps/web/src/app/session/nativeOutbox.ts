@@ -1,6 +1,6 @@
 import { PENDING_ROW_POS, type Run, type RunStanding, type Session, type TimelineRow } from '@contracts';
 import { isSteerRun, runFailed, runOpen, runStatusIn } from '../../../../../packages/timeline/src/standing';
-import { HttpError, listNativeSendRequests, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
+import { HttpError, listNativeSendRequests, nativeOutboxFailure, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
 import { updateRuns, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
 
 /*
@@ -21,14 +21,15 @@ function localStanding(status: 'submitting' | 'unconfirmed' | 'send_failed', kin
 
 export function optimisticRun(session: Session, body: NativeMessageInput, at: string, uncertain: boolean, entry?: NativeSendOutboxEntry): Run {
   const steer = Boolean(entry?.steerTarget || entry?.version !== undefined || entry?.sourceRunId !== undefined);
-  const standing = localStanding(entry?.invalidReason ? 'send_failed' : uncertain ? 'unconfirmed' : 'submitting', steer ? 'steer' : 'message');
+  const failure = entry && nativeOutboxFailure(entry);
+  const standing = localStanding(failure ? 'send_failed' : uncertain ? 'unconfirmed' : 'submitting', steer ? 'steer' : 'message');
   return {
     id: body.commandId,
     sessionId: session.id,
     commandId: body.commandId,
     prompt: body.text,
-    state: entry?.invalidReason ? 'failed' : uncertain ? 'interrupted' : 'queued',
-    ...(entry?.invalidReason ? { error: entry.invalidReason } : {}),
+    state: failure ? 'failed' : uncertain ? 'interrupted' : 'queued',
+    ...failure,
     createdAt: at,
     updatedAt: at,
     native: {
@@ -44,9 +45,9 @@ export function optimisticRun(session: Session, body: NativeMessageInput, at: st
       },
       config: { ...(session.model ? { model: session.model } : {}), mode: session.mode, ...(session.approval ? { approval: session.approval } : {}) },
       fingerprint: 'client-pending',
-      delivery: entry?.invalidReason ? 'failed' : uncertain ? 'uncertain' : 'queued',
+      delivery: failure ? 'failed' : uncertain ? 'uncertain' : 'queued',
       attempt: 0,
-      stage: entry?.invalidReason ? 'outbox_failure' : uncertain ? 'http_unknown' : 'http_pending',
+      stage: failure ? 'outbox_failure' : uncertain ? 'http_unknown' : 'http_pending',
       configRevision: body.expectedConfigRevision ?? session.configRevision ?? 0,
     },
   };
@@ -57,7 +58,8 @@ const UNCLAIMED_GRACE_MS = 20_000;
 
 /** A copy this tab made before the server answered; the server's own run replaces it by command id. */
 export function isLocalCopy(run: Run): boolean {
-  return run.native?.fingerprint === 'client-pending' && !isSteerRun(run) && runStatusIn(run, 'submitting', 'unconfirmed', 'send_failed');
+  return run.native?.fingerprint === 'client-pending'
+    && (runStatusIn(run, 'unconfirmed', 'send_failed') || (!isSteerRun(run) && runStatusIn(run, 'submitting')));
 }
 
 const TERMINAL_RUN_STATES: ReadonlySet<Run['state']> = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -164,9 +166,12 @@ export function mergeRun(current: Run[], incoming: Run): Run[] {
   const incomingAt = Date.parse(incoming.updatedAt);
   const existingLocal = existing.native?.fingerprint === 'client-pending';
   const incomingLocal = incoming.native?.fingerprint === 'client-pending';
+  const existingRejected = existingLocal && runStatusIn(existing, 'send_failed');
+  const incomingRejected = incomingLocal && runStatusIn(incoming, 'send_failed');
   // Server receipts outrank local placeholders regardless of the client's clock. A lost POST
   // response must also never downgrade a receipt that already arrived on the stream.
   const latest = existingLocal !== incomingLocal ? existingLocal ? incoming : existing
+    : existingRejected !== incomingRejected ? existingRejected ? existing : incoming
     : Number.isFinite(existingAt) && Number.isFinite(incomingAt) && existingAt > incomingAt ? existing : incoming;
   const next = current.slice();
   next[index] = latest;
@@ -209,10 +214,10 @@ export function snapshotWithLocalOutbox(session: Session, snapshot: Run[], seed?
 
 export function isUncertainRequest(error: unknown): boolean {
   if (error instanceof HttpError && error.code && SERVER_UNAVAILABLE_CODES.has(error.code)) return false;
-  return !(error instanceof HttpError) || error.status === 0 || error.status >= 500
+  return !(error instanceof HttpError) || error.status === 0 || error.status === 408 || error.status >= 500
     // Interrupt-and-send can await the original stop before there is a Run to return. This 409
     // does not reject the message: its original command and stop target still own the submission.
-    || error.code === 'NATIVE_STOP_UNCONFIRMED';
+    || error.code === 'NATIVE_STOP_UNCONFIRMED' || error.code === 'NATIVE_STOP_CONFLICT' || error.code === 'COMMAND_ID_CONFLICT';
 }
 
 /**

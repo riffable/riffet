@@ -8,7 +8,7 @@ import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { effortOption, fetchGatewayModels, gatewayBaseUrl, gatewayRootUrl } from '../backends/shared/gateway-models.js';
 import { localGatewayUrl, loopbackHosts, readBoundedResponseText } from '../backends/shared/local-gateway-catalog.js';
 import { getPinnedCatalog } from '../backends/shared/network-dial.js';
-import { AppError } from '../errors.js';
+import { AppError, pluginError } from '../errors.js';
 import { runProcess } from '../git/exec.js';
 import type { PluginStore } from './store.js';
 
@@ -148,6 +148,6 @@ export function createPluginHost(id: PluginManifest['id'], options: {
     ...(options.agents ? { agents: options.agents(id) } : {}),
     ...(options.links ? { links: options.links } : {}),
     ...(options.invalidateViews ? { views: { invalidate: topic => options.invalidateViews!(topic) } } : {}),
-    error: (code, message, statusCode) => new AppError(code, message, statusCode),
+    error: pluginError,
   };
 }

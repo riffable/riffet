@@ -36,6 +36,7 @@ co-change:
 
 ## 外部行为
 
+- `PluginHost.error` 和 `AgentHost.error` 的第四个参数可提供用于文案插值的字符串和数字。隔离插件只可为自己的错码提供参数。诊断消息和参数中的凭据会在宿主侧脱敏。
 - 进程组控制传入以 detached 启动的直属 ChildProcess。组长回收后只允许观察组是否消失。runProcess 收到显式中止时立即强停仍持有的组，超时和输出超限先发 TERM，宽限期结束后重新检查组长。
 
 - `AgentTerminals.loopbackPorts` 接收与 `inspect` 相同的启动记录，只有唯一匹配时才返回该进程的 PID 和 127.0.0.1 监听端口。读取不完整时返回 `undefined`。

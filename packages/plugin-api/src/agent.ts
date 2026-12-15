@@ -25,7 +25,7 @@ import type {
   ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities,
   NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig,
   NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project,
-  RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo,
+  RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo, TextParams,
 } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
@@ -1064,8 +1064,8 @@ export interface AgentRiffetMcpServer { name: string; command: string; args: str
  * await, and the reports and observers that return at once.
  */
 export interface AgentHost {
-  /** An error whose message reaches the client unchanged when `statusCode` is below 500. */
-  error(code: string, message: string, statusCode?: number): Error;
+  /** A failure with an optional set of interpolation values for the text named by `code`. */
+  error(code: string, message: string, statusCode?: number, params?: TextParams): Error;
 
   session(sessionId: string): Promise<AgentSessionView>;
   project(projectId: string): Promise<AgentProjectView>;

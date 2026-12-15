@@ -52,6 +52,9 @@ import riffet.shared.sessionReferences
 import riffet.shared.UploadAttachmentRequest
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
+import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.safeErrorDiagnostic
+import riffet.shared.safeErrorRef
 import riffet.ui.composer.NativeSendOutbox
 import riffet.ui.composer.OutboxEntry
 import riffet.ui.composer.UploadableAttachment
@@ -302,7 +305,7 @@ internal class SessionComposer(
                 log("send cancelled after ${platformNowMillis() - started}ms")
                 throw cancellation
             } catch (error: Throwable) {
-                log("send failed after ${platformNowMillis() - started}ms ${error::class.simpleName}: ${error.message}")
+                log("send failed after ${platformNowMillis() - started}ms ${error::class.simpleName}: ${safeErrorDiagnostic(error.message.orEmpty())}")
                 val uncertain = isUncertain(error)
                 val settled = if (uncertain) reconcileAcceptedEntry(epoch, entry, sourceTransferred = onStored != null) else null
                 if (settled != null) {
@@ -313,7 +316,7 @@ internal class SessionComposer(
                     true
                 } else {
                     if (target != null || onStored != null) {
-                        val rejected = entry.copy(failure = errorText(error, L10n.uiText("composer.error.sendIncomplete")))
+                        val rejected = entry.rejected(error, L10n.uiText("composer.error.sendIncomplete"))
                         outbox.access { persist(rejected) }
                         core.reduce(epoch) { it.upsertRun(optimisticRun(session, rejected, uncertain = false)) }
                     } else outbox.access { remove(session.id, body.commandId) }
@@ -480,7 +483,7 @@ internal class SessionComposer(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
-            log("interrupt failed ${error::class.simpleName}: ${error.message}")
+            log("interrupt failed ${error::class.simpleName}: ${safeErrorDiagnostic(error.message.orEmpty())}")
             if (!isUncertain(error) && stop != null) outbox.access { removeStop(session.id, stop) }
             core.updateSend(epoch) { it.copy(error = errorText(error, L10n.uiText("composer.error.stop"))) }
             return false
@@ -769,7 +772,7 @@ internal class SessionComposer(
         } catch (error: Throwable) {
             if (isUncertain(error)) reconcileAcceptedEntry(epoch, entry)?.let { return it }
             if (!isUncertain(error)) {
-                val rejected = entry.copy(failure = errorText(error, L10n.uiText("composer.error.originalRejected")))
+                val rejected = entry.rejected(error, L10n.uiText("composer.error.originalRejected"))
                 outbox.access { persist(rejected) }
                 core.reduce(epoch) { it.upsertRun(optimisticRun(session, rejected, uncertain = false)) }
             } else core.reduce(epoch) { it.upsertRun(optimisticRun(session, entry, uncertain = true)) }
@@ -949,9 +952,16 @@ internal class SessionComposer(
         }
     }
 
-    /** A stop that lacks completion evidence remains unknown even when its HTTP status is 409. */
-    private fun isUncertain(error: Throwable): Boolean =
-        error !is RiffetHttpException || error.status == 0 || error.status >= 500 || error.code == "NATIVE_STOP_UNCONFIRMED"
+    /** Mirrors the Web outbox. Stop and command conflicts retain the original request identity. */
+    private fun isUncertain(error: Throwable): Boolean = when (error) {
+        is RiffetUnauthenticatedException -> false
+        is RiffetHttpException -> when (error.code) {
+            "DISPATCH_STOPPED", "SERVICE_STARTING", "SERVICE_CLOSED", "TERMINAL_SERVICE_CLOSED", "LINK_OFFLINE" -> false
+            "NATIVE_STOP_UNCONFIRMED", "NATIVE_STOP_CONFLICT", "COMMAND_ID_CONFLICT" -> true
+            else -> error.status == 0 || error.status == 408 || error.status >= 500
+        }
+        else -> true
+    }
 
     private suspend fun requireInterrupt(sessionId: String) {
         check(api.sessionCatalog(sessionId).capabilities.supportsInterrupt) {
@@ -967,6 +977,12 @@ internal class SessionComposer(
 
     private fun errorText(error: Throwable, fallback: String): String =
         error.message?.takeIf { it.isNotBlank() } ?: fallback
+
+    private fun OutboxEntry.rejected(error: Throwable, fallback: String): OutboxEntry {
+        val response = error as? RiffetHttpException
+        val diagnostic = response?.serverMessage?.takeIf(String::isNotBlank) ?: errorText(error, fallback)
+        return copy(failure = safeErrorDiagnostic(diagnostic), failureRef = response?.safeErrorRef())
+    }
 }
 
 /** The foreground input may still belong to a local Run, before the provider names its turn. */
@@ -1011,6 +1027,7 @@ internal fun optimisticRun(session: Session, entry: OutboxEntry, uncertain: Bool
         // older fields: removed with the contract fields
         state = if (failure != null) RunState.FAILED else if (uncertain) RunState.INTERRUPTED else RunState.QUEUED,
         error = failure,
+        errorRef = entry.failureRef,
         native = NativeRunDetails(
             standing = if (failure != null) rejectedStanding(steer) else if (uncertain) unansweredStanding(steer) else submittingStanding(steer),
             // older fields: removed with the contract fields

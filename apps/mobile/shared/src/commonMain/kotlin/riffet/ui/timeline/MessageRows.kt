@@ -130,7 +130,8 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
     // A turn stopped after the prompt arrived says so where it ends; only a prompt left with no output says it here.
     val delivery = if (messageCheckBlockage != null) riffet.i18n.L10n.blockageTitle(messageCheckBlockage)
         else if (item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryLabel(item.run, stopShown, hasTurnOutput)
-    val deliveryError = if (messageCheckBlockage != null || item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryErrorDetails(item.run)
+    val sendFailure = if (delivery != null && messageCheckBlockage == null) presentSendFailure(messageRun) else null
+    val deliveryError = if (sendFailure != null || messageCheckBlockage != null || item.failureShown || noticeOwnsCheck && messageRecovery(item.run!!).needsCheck) null else deliveryErrorDetails(item.run)
     // While it is on its way the status says enough; the time returns once it has arrived or settled.
     val sending = messageCheckBlockage == null && delivery != null && item.run?.let { run -> run.isInFlight() && !messageRecovery(run).needsCheck } == true
     var errorOpen by rememberSaveable(item.key, deliveryError) { mutableStateOf(false) }
@@ -202,7 +203,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             horizontalArrangement = Arrangement.End,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         ) {
-            if (recoverableRun != null && restore != null) {
+            if (sendFailure == null && recoverableRun != null && restore != null) {
                 MessageMenuButton(shownText, onRestore = { restore(recoverableRun) })
             } else {
                 CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message))
@@ -225,7 +226,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                     Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
                     Spacer(Modifier.width(4.dp))
                 }
-                if (delivery != null) {
+                if (delivery != null && sendFailure == null) {
                     if (deliveryError != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -265,13 +266,21 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                 }
             }
         }
+        if (sendFailure != null) {
+            FailureNotice(
+                failure = sendFailure, title = delivery,
+                modifier = Modifier.widthIn(max = 300.dp).padding(top = designMetrics.controlInset / 2),
+            ) {
+                if (recoverableRun != null && restore != null) {
+                    TextButton(onClick = { restore(recoverableRun) }) {
+                        Text(stringResource(Res.string.timeline_restore_unsent), style = type.caption)
+                    }
+                }
+                FailureRecoveryButton(sendFailure.recoveryTarget)
+            }
+        }
         val run = item.run
         val retryFailed = LocalRetryFailedRun.current
-        val failedRetryable = run != null && retryFailed != null &&
-            (run.prompt.isNotBlank() || !run.native?.input?.attachmentIds.isNullOrEmpty()) &&
-            (run.state == riffet.contracts.RunState.FAILED ||
-                run.native?.standing?.status == riffet.contracts.RunStatus.TASK_FAILED ||
-                run.native?.standing?.status == riffet.contracts.RunStatus.SEND_FAILED)
         if (messageCheckBlockage != null && controlStore != null) {
             TextButton(enabled = !blockagePending && controlConnection is riffet.ui.state.RiffetConnectionState.Live, onClick = {
                 scope.launch {
@@ -298,7 +307,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                     }
                 }
             }
-        } else if (failedRetryable) {
+        } else if (run != null && retryFailed != null && canRerunFailedTask(run)) {
             TextButton(onClick = { retryFailed(run) }) {
                 Text(stringResource(Res.string.session_retry_turn), style = type.caption)
             }

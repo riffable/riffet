@@ -1,4 +1,155 @@
 {
+  "AGENT_BACKEND_CLOSED": {
+    "zh": "Agent 已关闭，请在设置中检查启用状态。",
+    "en": "The agent shut down. Check that it is still enabled.",
+    "target": "settings"
+  },
+  "AGENT_DEFAULTS_UNAVAILABLE": {
+    "zh": "默认 Agent 或提供商不可用，请重新选择。",
+    "en": "The default agent or provider is unavailable. Choose another one.",
+    "target": "settings"
+  },
+  "AGENT_HOST_REVOKED": {
+    "zh": "Agent 已停用，请在设置中检查启用状态。",
+    "en": "This agent has been disabled. Check its status in Settings.",
+    "target": "settings"
+  },
+  "AGENT_PATCH_REFUSED": {
+    "zh": "Agent 无权修改这项会话信息。",
+    "en": "The agent cannot change this conversation field."
+  },
+  "AGENT_PROFILE_FOREIGN": {
+    "zh": "该提供商配置属于其他 Agent，请重新选择。",
+    "en": "This provider profile belongs to another agent. Choose another profile.",
+    "target": "provider"
+  },
+  "AGENT_RUN_UNKNOWN": {
+    "zh": "Agent 找不到这次任务的记录。",
+    "en": "The agent could not find this run."
+  },
+  "AGENT_SESSION_FOREIGN": {
+    "zh": "该会话由其他 Agent 管理。",
+    "en": "This conversation belongs to another agent."
+  },
+  "AGENT_UNAVAILABLE": {
+    "zh": "当前 Agent 不可用，请检查是否已启用并配置提供商。",
+    "en": "This agent is unavailable. Check that it is enabled and has a provider.",
+    "target": "settings"
+  },
+  "AGY_IDENTITY_CONFLICT": {
+    "zh": "agy 终端已切换到另一个会话，请先核对终端中的会话。",
+    "en": "The agy terminal switched to another conversation. Check which conversation is open there.",
+    "target": "terminal"
+  },
+  "AGY_INPUT_UNCONFIRMED": {
+    "zh": "无法确认 agy 收到的内容，请先在终端核对消息和草稿。",
+    "en": "Riffet could not verify what agy received. Check the messages and draft in the terminal first.",
+    "target": "terminal"
+  },
+  "AGY_LAUNCH_UNKNOWN": {
+    "zh": "无法确认现有 agy 终端的状态，请先检查该终端。",
+    "en": "Riffet could not verify the existing agy terminal. Check the terminal first.",
+    "target": "terminal"
+  },
+  "AGY_MCP_UNAVAILABLE": {
+    "zh": "agy 无法启动 Riffet 工具，请检查 MCP 服务的启动错误。",
+    "en": "agy could not start the Riffet tools. Check the MCP server startup error."
+  },
+  "AGY_MEDIA_UNSUPPORTED": {
+    "zh": "agy 不支持这个媒体格式，请移除该附件或换用 PNG、JPEG、WebP 或 GIF 图片。",
+    "en": "agy does not support this media format. Remove the attachment or use a PNG, JPEG, WebP or GIF image."
+  },
+  "AGY_NOT_RUNNING": {
+    "zh": "agy 尚未运行，请先打开会话终端。",
+    "en": "agy is not running. Open the conversation terminal first."
+  },
+  "AGY_PROVIDER_UNAVAILABLE": {
+    "zh": "agy 的模型来源不可用，请检查提供商设置或切换提供商。",
+    "en": "The model source for agy is unavailable. Check the provider settings or switch providers.",
+    "target": "provider"
+  },
+  "AGY_PROVIDER_UNSUPPORTED": {
+    "zh": "请为 agy 配置固定的 Gemini API 密钥，并移除自定义请求头。",
+    "en": "Use a static Gemini API key for agy and remove custom request headers.",
+    "target": "provider"
+  },
+  "AGY_SESSION_NOT_FOUND": {
+    "zh": "当前提供商下找不到这个 agy 会话，请核对所选提供商。",
+    "en": "This agy conversation was not found under the selected provider. Check which provider you selected.",
+    "target": "provider"
+  },
+  "AGY_SETTINGS_UNWRITABLE": {
+    "zh": "agy 无法保存权限设置，请改用其他授权选项。",
+    "en": "agy could not save the permission setting. Choose another permission option."
+  },
+  "AGY_TERMINAL_COMMAND": {
+    "zh": "这条命令需要在 agy 终端中运行。",
+    "en": "Run this command in the agy terminal.",
+    "target": "terminal"
+  },
+  "AGY_TERMINAL_UNVERIFIED": {
+    "zh": "无法确认会话终端中的 agy 进程，关闭该终端后再次发送会启动新终端。",
+    "en": "Riffet could not verify the agy process. Close the conversation terminal to start a new one on the next send.",
+    "target": "terminal"
+  },
+  "AGY_UPDATE_REQUIRED": {
+    "zh": "{versionKnown, select, yes {agy {currentVersion} 无法与另一个会话共用数据目录，请升级到 {minimumVersion} 或更高版本，或退出另一个 agy 会话后重发。} other {当前版本的 agy 无法与另一个会话共用数据目录，请升级到 1.5.25 或更高版本，或退出另一个 agy 会话后重发。}}",
+    "en": "{versionKnown, select, yes {agy {currentVersion} cannot share its data directory with another running conversation. Upgrade to {minimumVersion} or later, or exit the other agy session before sending again.} other {This version of agy cannot share its data directory with another running conversation. Upgrade to 1.5.25 or later, or exit the other agy session before sending again.}}",
+    "target": "settings"
+  },
+  "ARCHIVED_PROJECT": {
+    "zh": "项目已归档，请先恢复项目。",
+    "en": "Restore the archived project first."
+  },
+  "ASSISTANT_BACKEND_UNSUPPORTED": {
+    "zh": "当前 Agent 或其版本不支持团队成员，请检查版本或更换 Agent。",
+    "en": "This agent or version cannot run team members. Check its version or choose another agent.",
+    "target": "settings"
+  },
+  "ATTACHMENT_NOT_FOUND": {
+    "zh": "找不到附件，请重新添加。",
+    "en": "The attachment is missing. Attach it again."
+  },
+  "ATTACHMENT_STORAGE_UNSAFE": {
+    "zh": "附件存储路径不安全，请检查服务器上的附件目录。",
+    "en": "Check the attachment directory on the server. Its path is unsafe."
+  },
+  "ATTACHMENT_TOO_LARGE": {
+    "zh": "附件超出大小限制，请压缩或换用较小的文件。",
+    "en": "The attachment exceeds the size limit. Compress it or choose a smaller file."
+  },
+  "ATTACHMENT_UNAVAILABLE": {
+    "zh": "无法下载附件，请重新添加。",
+    "en": "The attachment could not be downloaded. Attach it again."
+  },
+  "CHAT_ATTACHMENT_UNSUPPORTED": {
+    "zh": "当前模型无法读取这个附件，请移除附件或换用其他模型。",
+    "en": "This model cannot read the attachment. Remove it or switch models."
+  },
+  "CHAT_MODEL_UNAVAILABLE": {
+    "zh": "没有可用的模型，请检查提供商设置。",
+    "en": "No models are available. Check the provider settings.",
+    "target": "provider"
+  },
+  "CLAUDE_RUNTIME_DISPOSED": {
+    "zh": "Claude Code 已关闭，请重新打开会话。",
+    "en": "Claude Code closed. Reopen the conversation."
+  },
+  "CLAUDE_SESSION_NOT_FOUND": {
+    "zh": "当前提供商下找不到这个 Claude Code 会话，请核对所选提供商。",
+    "en": "This Claude Code conversation was not found under the selected provider. Check which provider you selected.",
+    "target": "provider"
+  },
+  "CLAUDE_UNAVAILABLE": {
+    "zh": "Claude Code 不可用，请检查安装路径。",
+    "en": "Claude Code is unavailable. Check its installation path.",
+    "target": "settings"
+  },
+  "CLEAR_INPUT_UNSUPPORTED": {
+    "zh": "请在 Agent 终端中清空草稿。",
+    "en": "Clear the draft in the agent terminal.",
+    "target": "terminal"
+  },
   "CLI_ALREADY_RUNNING": {
     "zh": "CLI 已就绪",
     "en": "The CLI is already running"
@@ -9,7 +160,8 @@
   },
   "CLI_INTERACTION_REQUIRED": {
     "zh": "请先完成当前选择",
-    "en": "Finish the current selection first"
+    "en": "Finish the current selection first",
+    "target": "terminal"
   },
   "CLI_INTERRUPT_TIMEOUT": {
     "zh": "尚未确认任务停止，请稍后重试",
@@ -17,11 +169,50 @@
   },
   "CLI_NEEDS_ATTENTION": {
     "zh": "CLI 需要你先在终端中处理当前操作",
-    "en": "The CLI needs you to handle something in the terminal"
+    "en": "The CLI needs you to handle something in the terminal",
+    "target": "terminal"
+  },
+  "CLI_NOT_RUNNING": {
+    "zh": "CLI 尚未运行，请先打开会话终端。",
+    "en": "The CLI is not running. Open the conversation terminal first.",
+    "target": "terminal"
+  },
+  "CURSOR_API_KEY_UNAVAILABLE": {
+    "zh": "Cursor 的 API 密钥不可用，请检查提供商设置。",
+    "en": "The Cursor API key is unavailable. Check the provider settings.",
+    "target": "provider"
+  },
+  "CURSOR_CLI_REPLACED": {
+    "zh": "当前路径启动的是 Grok Build，请在 Agent 设置中指定 Cursor CLI。",
+    "en": "This path starts Grok Build. Set the Cursor CLI path in Agent settings.",
+    "target": "settings"
+  },
+  "CURSOR_CLI_SETTINGS_CORRUPT": {
+    "zh": "无法读取 Cursor CLI 的私有配置，请检查文件格式和权限。",
+    "en": "Check the format and permissions of the private Cursor CLI settings file."
+  },
+  "CURSOR_CONFIG_UNAVAILABLE": {
+    "zh": "无法准备 Cursor 配置，请检查配置目录的写入权限。",
+    "en": "Could not prepare the Cursor configuration. Check write access to its directory.",
+    "target": "settings"
+  },
+  "CURSOR_SESSION_NOT_FOUND": {
+    "zh": "当前提供商下找不到这个 Cursor 会话，请核对所选提供商。",
+    "en": "This Cursor conversation was not found under the selected provider. Check which provider you selected.",
+    "target": "provider"
+  },
+  "CURSOR_SESSION_REQUIRED": {
+    "zh": "请从 Cursor 会话启动 CLI。",
+    "en": "Start the CLI from a Cursor conversation."
   },
   "DISPATCH_STOPPED": {
     "zh": "服务器正在重启，请稍后重试",
     "en": "The server is restarting; try again shortly"
+  },
+  "DROID_SESSION_NOT_FOUND": {
+    "zh": "当前提供商下找不到这个 Droid 会话，请核对所选提供商。",
+    "en": "This Droid conversation was not found under the selected provider. Check which provider you selected.",
+    "target": "provider"
   },
   "DSH_HISTORY_UNAVAILABLE": {
     "zh": "当前 DSH 安装缺少官方会话存储读取器",
@@ -31,17 +222,127 @@
     "zh": "此 DSH 配置仍有运行中或等待交互的会话；结束后再应用新的连接设置。",
     "en": "Conversations are still running or waiting for input on this DSH profile; apply the new connection settings after they finish."
   },
+  "DSH_RUNTIME_UNAVAILABLE": {
+    "zh": "找不到 DSH 的启动文件，请检查安装目录和构建结果。",
+    "en": "The DSH executable is missing. Check the installation directory and build output.",
+    "target": "settings"
+  },
   "EXTENSION_RUNTIME_REQUIRED": {
     "zh": "先打开使用此 MCP 的会话，再开始授权。",
     "en": "Open a conversation that uses this MCP server before authorizing."
+  },
+  "GROK_IDENTITY_CONFLICT": {
+    "zh": "Grok Build 的终端已变化，请先核对会话。",
+    "en": "The Grok Build terminal changed. Check the active conversation first.",
+    "target": "terminal"
+  },
+  "GROK_INPUT_UNCONFIRMED": {
+    "zh": "无法确认 Grok Build 收到的内容，请先在终端核对。",
+    "en": "Check the Grok Build terminal to see what it received before sending again.",
+    "target": "terminal"
+  },
+  "GROK_LAUNCH_UNKNOWN": {
+    "zh": "无法确认现有 Grok Build 终端的状态，请先检查该终端。",
+    "en": "Could not verify the existing Grok Build terminal. Check it first.",
+    "target": "terminal"
+  },
+  "GROK_LOGIN_REQUIRED": {
+    "zh": "Grok Build 尚未登录，请登录或选择自定义提供商。",
+    "en": "Sign in to Grok Build or choose a custom provider.",
+    "target": "provider"
+  },
+  "GROK_MEDIA_UNSUPPORTED": {
+    "zh": "Grok Build 无法在这里接收媒体，请移除媒体附件。",
+    "en": "Grok Build cannot receive media here. Remove the media attachments."
+  },
+  "GROK_MODEL_REQUIRED": {
+    "zh": "请为 Grok Build 的当前提供商选择模型。",
+    "en": "Choose a model for this Grok Build provider.",
+    "target": "provider"
+  },
+  "GROK_NOT_RUNNING": {
+    "zh": "Grok Build 尚未运行，请先打开会话终端。",
+    "en": "Grok Build is not running. Open the conversation terminal first.",
+    "target": "terminal"
+  },
+  "GROK_PROVIDER_UNAVAILABLE": {
+    "zh": "Grok Build 的模型来源不可用，请检查提供商设置。",
+    "en": "The Grok Build model source is unavailable. Check the provider settings.",
+    "target": "provider"
+  },
+  "GROK_PROVIDER_UNSUPPORTED": {
+    "zh": "请为 Grok Build 配置固定的 API 密钥，并移除自定义请求头。",
+    "en": "Use a static API key for Grok Build and remove custom request headers.",
+    "target": "provider"
+  },
+  "GROK_SHARED_DIR_CONFLICT": {
+    "zh": "Grok Build 的目录里已有独立数据，无法共享会话，请先检查冲突的目录。",
+    "en": "Existing Grok Build data prevents conversation sharing. Check the conflicting directories first."
+  },
+  "GROK_TERMINAL_COMMAND": {
+    "zh": "请在 Grok Build 终端中运行这条命令。",
+    "en": "Run this command in the Grok Build terminal.",
+    "target": "terminal"
   },
   "INTERACTION_BUSY": {
     "zh": "交互请求过多，请稍后重试",
     "en": "Too many interaction requests; try again shortly"
   },
+  "INTERACTION_REQUEST_CONFLICT": {
+    "zh": "这个请求已经用于另一份答复，请刷新后核对。",
+    "en": "This request was used for another answer. Refresh to check its status."
+  },
   "INTERACTION_REQUEST_REUSED": {
     "zh": "此请求已用于另一份答案，请同步后重新提交",
     "en": "This request was already used for a different answer; sync and submit again"
+  },
+  "INTERACTION_STALE": {
+    "zh": "待处理的操作已变更，请刷新后再确认。",
+    "en": "The pending action changed. Refresh before responding."
+  },
+  "INTERACTIVE_OPERATION_REQUIRED": {
+    "zh": "请在会话终端中完成此操作。",
+    "en": "Complete this action in the conversation terminal.",
+    "target": "terminal"
+  },
+  "INVALID_AGENT_MENTIONS": {
+    "zh": "无法识别消息中提到的 Agent，请重新选择。",
+    "en": "Choose the mentioned agents again. The current mentions are invalid."
+  },
+  "INVALID_APPROVAL_MODE": {
+    "zh": "当前 Agent 不支持所选审批模式，请重新选择。",
+    "en": "Choose an approval mode supported by this agent."
+  },
+  "INVALID_BACKEND": {
+    "zh": "无法识别所选 Agent，请重新选择。",
+    "en": "Choose another agent. The selected agent is unavailable.",
+    "target": "settings"
+  },
+  "INVALID_BACKEND_PROFILE": {
+    "zh": "Agent 配置无效，请检查提供商设置。",
+    "en": "Check the provider settings for this agent. Its profile is invalid.",
+    "target": "provider"
+  },
+  "INVALID_CLAUDE_PERMISSION": {
+    "zh": "Claude Code 不支持所选权限模式，请重新选择。",
+    "en": "Choose a permission mode supported by Claude Code."
+  },
+  "INVALID_CLI_COMMAND": {
+    "zh": "CLI 启动命令无效，请检查可执行文件路径和参数。",
+    "en": "Check the CLI executable path and launch arguments.",
+    "target": "settings"
+  },
+  "INVALID_COMMAND_ID": {
+    "zh": "消息的请求标识无效。",
+    "en": "The message request ID is invalid."
+  },
+  "INVALID_CONTEXT": {
+    "zh": "消息引用的上下文无效，请重新添加。",
+    "en": "The message context is invalid. Add it again."
+  },
+  "INVALID_EXTENSIONS_OFF": {
+    "zh": "当前会话无法应用所选扩展设置。",
+    "en": "The selected extension settings cannot be applied to this conversation."
   },
   "INVALID_INTERACTION": {
     "zh": "{reason, select, request {交互请求无效，请刷新后重试} selection {所选选项无效，请重新选择} otherText {其他答案必须是一行且不超过 2000 个字符} other {交互请求无效，请刷新后重试}}",
@@ -55,25 +356,243 @@
     "zh": "答案无效，请重新选择",
     "en": "The answer is invalid; choose again"
   },
+  "INVALID_INTERACTION_REQUEST_ID": {
+    "zh": "交互请求标识无效，请核对当前待处理的请求。",
+    "en": "The interaction ID is invalid. Check the current request."
+  },
+  "INVALID_MODE": {
+    "zh": "当前 Agent 不支持所选模式，请重新选择。",
+    "en": "Choose a mode supported by this agent."
+  },
+  "INVALID_MODEL": {
+    "zh": "所选模型不可用，请重新选择。",
+    "en": "The selected model is unavailable. Choose another model."
+  },
+  "INVALID_MODEL_PARAMETER": {
+    "zh": "模型参数与当前模型或 CLI 版本不兼容，请检查模型选项。",
+    "en": "Check the model options. A parameter is incompatible with the model or CLI version."
+  },
+  "INVALID_NATIVE_APPROVAL": {
+    "zh": "审批设置无效，请重新选择审批方式。",
+    "en": "The approval setting is invalid. Choose an approval mode again."
+  },
+  "INVALID_NATIVE_CONFIG": {
+    "zh": "会话设置无效，请检查工作模式、模型和权限。",
+    "en": "Check the conversation mode, model and permissions."
+  },
+  "INVALID_NATIVE_INPUT": {
+    "zh": "消息内容或引用无效，请核对附件和上下文引用。",
+    "en": "Check the message, attachments and context references."
+  },
+  "INVALID_NATIVE_INTERACTION": {
+    "zh": "答复与当前请求不匹配，请刷新后重新确认。",
+    "en": "The response does not match the pending request. Refresh before responding."
+  },
+  "INVALID_NATIVE_MODE": {
+    "zh": "工作模式无效，请重新选择。",
+    "en": "The selected mode is invalid. Choose a mode again."
+  },
   "INVALID_NATIVE_MODEL": {
     "zh": "{reason, select, model {当前原生 CLI 没有模型「{model}」，请重新选择} fast {当前原生 CLI 不支持该模型的 Fast 模式，请关闭 Fast 后重试} context {TRAE CLI 不支持上下文模式「{context}」，请选择 Standard 或 Max} other {所选模型不可用，请重新选择}}",
     "en": "{reason, select, model {The native CLI does not offer the model \"{model}\"; choose another} fast {The native CLI does not support Fast for this model; turn Fast off and try again} context {The TRAE CLI does not support context mode \"{context}\"; choose Standard or Max} other {That model is not available; choose another}}"
+  },
+  "INVALID_NATIVE_SESSION_ID": {
+    "zh": "Agent 会话标识无效，请重新选择会话。",
+    "en": "The agent session ID is invalid. Select the conversation again."
   },
   "INVALID_RUNTIME_CONTROL": {
     "zh": "无法执行该操作",
     "en": "This action can't run"
   },
+  "INVALID_SUBMISSION": {
+    "zh": "消息内容无效，请检查正文和附件。",
+    "en": "Check the message text and attachments."
+  },
+  "INVALID_TOOL_GROUPS": {
+    "zh": "当前会话无法使用所选工具组，请重新选择。",
+    "en": "Choose tool groups available to this conversation."
+  },
   "MODEL_CATALOG_UNAVAILABLE": {
     "zh": "暂时无法获取模型列表，请稍后重试",
     "en": "The model list is unavailable right now; try again shortly"
+  },
+  "MODEL_NOT_FOUND": {
+    "zh": "当前提供商没有这个模型，请重新选择。",
+    "en": "Choose a model offered by this provider."
+  },
+  "MODEL_PROVIDER_NOT_CONFIGURED": {
+    "zh": "模型的提供商尚未配置，请检查提供商设置。",
+    "en": "The model provider is not configured. Check the provider settings.",
+    "target": "provider"
+  },
+  "MODEL_SOURCE_UNAVAILABLE": {
+    "zh": "模型来源不可用，请检查当前提供商的连接和凭据。",
+    "en": "The model source is unavailable. Check the connection and credentials for this provider.",
+    "target": "provider"
+  },
+  "MUX_CONNECT_FAILED": {
+    "zh": "无法连接终端服务，请检查终端状态。",
+    "en": "Could not connect to the terminal service. Check the terminal status.",
+    "target": "terminal"
+  },
+  "MUX_CONNECT_TIMEOUT": {
+    "zh": "连接终端服务超时，请先核对终端状态。",
+    "en": "The connection to the terminal service timed out. Check the terminal status.",
+    "target": "terminal"
+  },
+  "MUX_DISCONNECTED": {
+    "zh": "终端服务连接已断开，请先核对终端状态。",
+    "en": "The terminal service disconnected. Check the terminal status.",
+    "target": "terminal"
+  },
+  "MUX_EXIT_UNCONFIRMED": {
+    "zh": "暂时无法确认终端进程是否已退出。",
+    "en": "The terminal process may still be running.",
+    "target": "terminal"
+  },
+  "MUX_MISSING": {
+    "zh": "找不到终端进程，请检查会话终端。",
+    "en": "The terminal process could not be found. Check the conversation terminal.",
+    "target": "terminal"
+  },
+  "MUX_PROTOCOL_ERROR": {
+    "zh": "终端服务返回了无法识别的响应。",
+    "en": "The terminal service returned an invalid response."
+  },
+  "MUX_SOCKET_MISSING": {
+    "zh": "找不到终端服务的连接文件，请检查服务状态。",
+    "en": "The terminal socket is missing. Check the terminal service."
+  },
+  "MUX_SOCKET_PATH_TOO_LONG": {
+    "zh": "终端服务的连接路径过长，请缩短服务器数据目录路径。",
+    "en": "The terminal socket path is too long. Use a shorter server data path."
+  },
+  "MUX_STATUS_UNKNOWN": {
+    "zh": "暂时无法确认终端状态，请稍后核对。",
+    "en": "The terminal status is unknown. Check again shortly.",
+    "target": "terminal"
+  },
+  "MUX_TARGET_CHANGED": {
+    "zh": "终端进程已更换，请核对当前终端。",
+    "en": "The terminal process changed. Check the current terminal.",
+    "target": "terminal"
+  },
+  "MUX_TIMEOUT": {
+    "zh": "终端服务响应超时，请先检查终端状态。",
+    "en": "The terminal service timed out. Check the terminal status.",
+    "target": "terminal"
+  },
+  "MUX_UNAVAILABLE": {
+    "zh": "终端服务暂时不可用，请稍后再试。",
+    "en": "The terminal service is unavailable. Try again later."
+  },
+  "NATIVE_APPROVAL_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持更改审批方式。",
+    "en": "This agent does not support changing approval settings."
+  },
+  "NATIVE_AUTH_REQUIRED": {
+    "zh": "Agent 身份验证失败，请重新登录或检查提供商的 API 密钥。",
+    "en": "Agent authentication failed. Sign in again or check the provider API key.",
+    "target": "provider"
+  },
+  "NATIVE_BACKEND_CHANGED": {
+    "zh": "会话的 Agent 已切换，请核对当前 Agent 后再发送。",
+    "en": "The agent for this conversation changed. Check the selected agent before sending again."
+  },
+  "NATIVE_BACKEND_MISMATCH": {
+    "zh": "当前会话使用了其他 Agent 或提供商，请核对会话设置。",
+    "en": "This conversation uses a different agent or provider. Check the conversation settings."
+  },
+  "NATIVE_BACKEND_SEND_UNAVAILABLE": {
+    "zh": "当前 Agent 无法接收消息，请检查 Agent 配置或改用其他 Agent。",
+    "en": "This agent cannot receive messages. Check its settings or use another agent.",
+    "target": "settings"
+  },
+  "NATIVE_BACKEND_UNAVAILABLE": {
+    "zh": "Agent 暂时不可用，请稍后重试。",
+    "en": "The agent is unavailable. Try again shortly."
+  },
+  "NATIVE_BACKENDS_CLOSED": {
+    "zh": "Agent 服务正在关闭，请稍后重试。",
+    "en": "The agent service is shutting down. Try again shortly."
+  },
+  "NATIVE_COMMAND_ARGUMENTS": {
+    "zh": "命令参数不符合要求，请检查参数、附件和上下文引用。",
+    "en": "Check the command arguments, attachments and context references."
+  },
+  "NATIVE_COMMAND_CONFIG_UNVERIFIED": {
+    "zh": "无法确认命令设置是否生效，请先核对当前设置。",
+    "en": "Could not confirm whether the command took effect. Check the current settings first."
+  },
+  "NATIVE_COMMAND_UNSUPPORTED": {
+    "zh": "这条命令或技能在当前会话中不可用，请检查命令名称或选择已启用的技能。",
+    "en": "This command or skill is unavailable in this conversation. Check the command name or choose an enabled skill."
   },
   "NATIVE_CONFIG_CHANGED": {
     "zh": "会话配置已改变，请重新提交",
     "en": "The conversation settings changed; submit again"
   },
+  "NATIVE_CONTEXT_BUDGET_UNCONFIRMED": {
+    "zh": "Agent 未确认上下文长度，请检查模型设置。",
+    "en": "The agent did not confirm its context limit. Check the model settings.",
+    "target": "provider"
+  },
   "NATIVE_DELIVERY_UNCERTAIN": {
     "zh": "上一条消息的状态尚未确认，请先检查状态",
     "en": "The previous message is still unconfirmed; check its status first"
+  },
+  "NATIVE_DELIVERY_UNCONFIRMED": {
+    "zh": "暂时无法确认是否已送达，请先检查消息状态。",
+    "en": "Delivery is unconfirmed. Check the message status first."
+  },
+  "NATIVE_ENDPOINT_CONFLICT": {
+    "zh": "Agent 连接正在变化，请等待连接稳定后再操作。",
+    "en": "The agent connection is changing. Wait for it to settle before continuing."
+  },
+  "NATIVE_HISTORY_CHANGED": {
+    "zh": "会话历史已变化，请重新加载。",
+    "en": "The conversation history changed. Reload it."
+  },
+  "NATIVE_HISTORY_READ_TIMEOUT": {
+    "zh": "读取会话历史超时，请稍后重试。",
+    "en": "Reading the conversation history timed out. Try again shortly."
+  },
+  "NATIVE_HISTORY_TOO_LARGE": {
+    "zh": "会话历史过大，无法完整读取。",
+    "en": "The conversation history is too large to read in full."
+  },
+  "NATIVE_HISTORY_UNAVAILABLE": {
+    "zh": "无法读取会话历史，请检查会话是否仍然可用。",
+    "en": "Could not read the history. Check that the conversation is still available."
+  },
+  "NATIVE_INPUT_NOT_TAKEN": {
+    "zh": "Agent 未收到完整消息，请核对内容后重发。",
+    "en": "The agent did not receive the full message. Review it before sending again."
+  },
+  "NATIVE_INPUT_PARTIAL": {
+    "zh": "终端可能只收到部分内容，请先核对消息和草稿，避免重复发送。",
+    "en": "The terminal may have received only part of the message. Check the conversation and draft before sending again.",
+    "target": "terminal"
+  },
+  "NATIVE_INPUT_RELEASE_CHANGED": {
+    "zh": "会话状态已变化，请重新检查可用操作。",
+    "en": "The conversation changed. Check the available actions again."
+  },
+  "NATIVE_INPUT_TOO_LARGE": {
+    "zh": "消息和附件的总大小超出限制，请缩短消息或移除部分附件。",
+    "en": "The message and attachments exceed the size limit. Shorten the message or remove some attachments."
+  },
+  "NATIVE_INTERACTION_GONE": {
+    "zh": "这项请求已经结束，请检查最新的待处理操作。",
+    "en": "This request ended. Check the latest pending action."
+  },
+  "NATIVE_INTERACTION_NOT_EXTENDABLE": {
+    "zh": "当前请求无法延长等待时间。",
+    "en": "The waiting period for this request cannot be extended."
+  },
+  "NATIVE_INTERACTION_REQUEST_CONFLICT": {
+    "zh": "这次请求已用于其他答复，请刷新后核对。",
+    "en": "This request was already used for another response. Refresh to check its status."
   },
   "NATIVE_INTERACTION_STALE": {
     "zh": "CLI 中的问题或选项已经变化，请同步后再操作",
@@ -83,6 +602,11 @@
     "zh": "CLI 未确认选项变化，请同步状态",
     "en": "The CLI did not confirm the selection change; sync the status"
   },
+  "NATIVE_INTERACTION_UNSUPPORTED": {
+    "zh": "当前 Agent 无法在这里接收答复，请检查 Agent 终端。",
+    "en": "This agent cannot take a response here. Check its terminal.",
+    "target": "terminal"
+  },
   "NATIVE_INTERRUPT_IN_PROGRESS": {
     "zh": "正在停止当前任务，请稍后重试",
     "en": "The current turn is stopping; try again shortly"
@@ -91,9 +615,121 @@
     "zh": "停止已确认，但后续操作未能完成，请重试",
     "en": "The turn stopped, but the follow-up did not complete; try again"
   },
+  "NATIVE_INTERRUPT_UNCONFIRMED": {
+    "zh": "尚未确认任务停止，请检查会话状态。",
+    "en": "The task has not been confirmed stopped. Check the conversation status."
+  },
+  "NATIVE_LAUNCH_ABORTED": {
+    "zh": "Agent 启动已中断，请检查会话后重试。",
+    "en": "Agent startup was interrupted. Check the conversation before trying again."
+  },
+  "NATIVE_LAUNCH_CWD_INVALID": {
+    "zh": "终端启动目录与会话的工作目录不一致，请检查项目路径。",
+    "en": "The terminal launch directory does not match the conversation workspace. Check the project path."
+  },
+  "NATIVE_LAUNCH_ENV_INVALID": {
+    "zh": "Agent 的启动环境无效，请检查环境变量设置。",
+    "en": "The agent launch environment is invalid. Check the environment variables.",
+    "target": "settings"
+  },
+  "NATIVE_LAUNCH_INVALID": {
+    "zh": "Agent 的启动命令无效，请检查可执行文件路径和启动参数。",
+    "en": "The agent launch command is invalid. Check the executable path and arguments.",
+    "target": "settings"
+  },
+  "NATIVE_LAUNCH_REQUIRED": {
+    "zh": "缺少启动终端所需的会话信息或命令，请检查 Agent 配置。",
+    "en": "The terminal is missing its conversation or launch command. Check the agent settings.",
+    "target": "settings"
+  },
+  "NATIVE_LOGIN_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持在终端登录，请检查提供商设置。",
+    "en": "This agent does not support terminal sign-in. Check the provider settings.",
+    "target": "provider"
+  },
+  "NATIVE_MODE_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持这个工作模式，请切换模式。",
+    "en": "This agent does not support the selected mode. Switch modes."
+  },
+  "NATIVE_MODEL_CATALOG_UNAVAILABLE": {
+    "zh": "无法核对模型信息，请检查提供商连接后刷新。",
+    "en": "Could not verify model information. Check the provider connection and refresh.",
+    "target": "provider"
+  },
+  "NATIVE_MODEL_INVALID": {
+    "zh": "请重新选择提供商和模型。",
+    "en": "Choose a provider and model again.",
+    "target": "provider"
+  },
   "NATIVE_MODEL_PROBE_FAILED": {
     "zh": "{message}",
     "en": "{message}"
+  },
+  "NATIVE_MODEL_SOURCE_UNAVAILABLE": {
+    "zh": "当前模型来源不可用，请检查提供商设置。",
+    "en": "The model source is unavailable. Check the provider settings.",
+    "target": "provider"
+  },
+  "NATIVE_MODEL_UNSUPPORTED": {
+    "zh": "当前 Agent 无法选择模型。",
+    "en": "Model selection is unavailable for this agent."
+  },
+  "NATIVE_OFFLINE": {
+    "zh": "Agent 已断开连接，请重新连接。",
+    "en": "The agent is offline. Reconnect to continue."
+  },
+  "NATIVE_OPERATION_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持这项操作。",
+    "en": "This agent does not support this operation."
+  },
+  "NATIVE_PERMISSION_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持所选权限模式，请重新选择。",
+    "en": "This agent does not support the selected permission mode. Choose a different one."
+  },
+  "NATIVE_PROFILE_CHANGED": {
+    "zh": "提供商配置已变化，请重新加载后再操作。",
+    "en": "The provider settings changed. Reload them before continuing.",
+    "target": "provider"
+  },
+  "NATIVE_PROFILE_EXISTS": {
+    "zh": "提供商标识已被使用，请换一个标识。",
+    "en": "This provider ID is taken. Choose another ID."
+  },
+  "NATIVE_PROFILE_LIMIT": {
+    "zh": "提供商配置超出存储限制，请精简后再保存。",
+    "en": "The provider configuration exceeds the storage limit. Reduce it before saving."
+  },
+  "NATIVE_PROFILE_NOT_FOUND": {
+    "zh": "找不到所选提供商，请重新选择。",
+    "en": "The selected provider could not be found. Choose another provider.",
+    "target": "provider"
+  },
+  "NATIVE_PROFILE_SETTINGS_CORRUPT": {
+    "zh": "提供商配置无效，请检查并重新保存。",
+    "en": "The provider configuration is invalid. Check it and save it again.",
+    "target": "provider"
+  },
+  "NATIVE_PROFILE_SWITCH_FAILED": {
+    "zh": "切换提供商失败，请先核对当前会话使用的提供商。",
+    "en": "The provider switch failed. Check which provider the conversation is using.",
+    "target": "provider"
+  },
+  "NATIVE_PROFILE_SWITCH_MODEL": {
+    "zh": "新提供商使用了不同系列的模型，请通过移交继续。",
+    "en": "The new provider uses a different model family. Use a handoff to continue."
+  },
+  "NATIVE_PROFILE_SWITCH_UNSUPPORTED": {
+    "zh": "当前会话无法直接切换到该提供商，请通过移交继续。",
+    "en": "This conversation cannot switch directly to that provider. Use a handoff to continue."
+  },
+  "NATIVE_PROFILE_UNAVAILABLE": {
+    "zh": "当前 Agent 尚未配置提供商，请先在设置中添加。",
+    "en": "This agent has no provider. Add one in Settings.",
+    "target": "provider"
+  },
+  "NATIVE_PROJECT_CHANGED": {
+    "zh": "会话已移到其他项目，请重新加载。",
+    "en": "This conversation moved to a different project. Reload it."
   },
   "NATIVE_QUEUE_CHANGED": {
     "zh": "排队消息已改变，请重新确认",
@@ -115,13 +751,82 @@
     "zh": "这条消息已离开队列，请刷新后重试",
     "en": "This message is no longer queued; refresh and try again"
   },
+  "NATIVE_RUNTIME_CLOSED": {
+    "zh": "Agent 进程已关闭，请重新打开会话。",
+    "en": "The agent runtime closed. Reopen the conversation."
+  },
+  "NATIVE_SEND_UNCONFIRMED": {
+    "zh": "Agent 尚未确认收到消息，请先检查会话状态。",
+    "en": "The agent has not acknowledged the message. Check the conversation first."
+  },
   "NATIVE_SESSION_BUSY": {
     "zh": "这个会话正在启动中，请稍候",
     "en": "This conversation is starting; try again shortly"
   },
+  "NATIVE_SESSION_ID_IN_USE": {
+    "zh": "另一个会话正在使用这个 Agent 会话，请回到原会话继续。",
+    "en": "Another conversation owns this agent session. Continue in the original conversation."
+  },
+  "NATIVE_SESSION_ID_INUSE": {
+    "zh": "其他会话或工作区正在使用这个会话，请先核对会话归属。",
+    "en": "Another conversation or workspace is using this session. Check which one owns it."
+  },
+  "NATIVE_SESSION_ID_INVALID": {
+    "zh": "Agent 无法识别这个会话标识，请重新选择会话。",
+    "en": "The agent cannot use this session ID. Select the conversation again."
+  },
+  "NATIVE_SESSION_NOT_CONNECTED": {
+    "zh": "Agent 尚未连接到当前会话，请先核对连接状态。",
+    "en": "The agent is not connected to this conversation. Check the connection first."
+  },
+  "NATIVE_SESSION_NOT_FOUND": {
+    "zh": "Agent 找不到这段会话，请核对提供商和会话记录。",
+    "en": "The agent could not find this conversation. Check the provider and conversation history."
+  },
+  "NATIVE_SESSION_NOT_OPEN": {
+    "zh": "请先打开该会话，再更改模型或审批方式。",
+    "en": "Open the conversation before changing the model or approval settings."
+  },
+  "NATIVE_SESSION_SCOPE_MISMATCH": {
+    "zh": "会话与当前工作区或 Agent 不匹配，请核对会话归属。",
+    "en": "The conversation does not match the workspace or agent. Check which one owns it."
+  },
+  "NATIVE_SETTINGS_UNCONFIRMED": {
+    "zh": "Agent 未确认新设置，请核对当前配置。",
+    "en": "The agent did not confirm the new settings. Check the current configuration."
+  },
+  "NATIVE_SKILL_CATALOG_UNAVAILABLE": {
+    "zh": "无法核对技能，请刷新技能列表后重试。",
+    "en": "Could not verify skills. Refresh the skill list and try again."
+  },
+  "NATIVE_START_FAILED": {
+    "zh": "Agent 启动失败，请检查安装和提供商配置。",
+    "en": "The agent could not start. Check its installation and provider settings.",
+    "target": "settings"
+  },
+  "NATIVE_STEER_FALLBACK_UNPROVEN": {
+    "zh": "尚未确认补充消息是否送达，请先核对原任务。",
+    "en": "The follow-up is unconfirmed. Check the original task before sending again."
+  },
+  "NATIVE_STEER_INPUT_TOO_LARGE": {
+    "zh": "补充内容过长，请缩短内容或作为新消息发送。",
+    "en": "This follow-up is too long. Shorten it or send it as a new message."
+  },
+  "NATIVE_STEER_TARGET_GONE": {
+    "zh": "原任务已经结束或发生变化，请核对后作为新消息发送。",
+    "en": "The original task ended or changed. Check it before sending a new message."
+  },
+  "NATIVE_STEER_UNSUPPORTED_INPUT": {
+    "zh": "当前任务无法接收这类补充内容，请作为新消息发送。",
+    "en": "This task cannot accept this type of follow-up. Send it as a new message."
+  },
   "NATIVE_STOP_CONFLICT": {
     "zh": "停止请求与原任务不一致，请刷新状态",
     "en": "This stop request does not match the original task; refresh its status"
+  },
+  "NATIVE_STOP_SHUTDOWN_UNCONFIRMED": {
+    "zh": "无法确认 Agent 进程是否已退出，请先检查运行状态。",
+    "en": "Could not confirm that the agent exited. Check its status first."
   },
   "NATIVE_STOP_TARGET_CHANGED": {
     "zh": "没能停止，请再试一次",
@@ -135,13 +840,57 @@
     "zh": "暂时无法确认任务是否已停止，请检查状态",
     "en": "The stop has not been confirmed; check the task status"
   },
-  "RUNTIME_CONTROL_CHANGED": {
-    "zh": "状态已变化，请重试",
-    "en": "The state changed; try again"
+  "NATIVE_STOP_UNSUPPORTED": {
+    "zh": "当前 Agent 无法在这里停止任务，请检查 Agent 终端。",
+    "en": "This agent cannot stop a task here. Check its terminal.",
+    "target": "terminal"
   },
-  "RUNTIME_CONTROL_UNAVAILABLE": {
-    "zh": "暂时无法执行，请稍后重试",
-    "en": "This can't run right now; try again shortly"
+  "NATIVE_TERMINAL_SCOPE_MISMATCH": {
+    "zh": "终端属于另一个会话，请核对当前会话。",
+    "en": "The terminal belongs to another conversation. Check the active conversation."
+  },
+  "NATIVE_UNAVAILABLE": {
+    "zh": "Agent 不可用，请检查安装和启用状态。",
+    "en": "This agent is unavailable. Check that it is installed and enabled.",
+    "target": "settings"
+  },
+  "NO_TERMINAL_HOLD": {
+    "zh": "该会话已解除终端接管。",
+    "en": "The terminal no longer controls this conversation."
+  },
+  "PI_SESSION_NOT_FOUND": {
+    "zh": "当前提供商下找不到这个 pi 会话，请核对所选提供商。",
+    "en": "This pi conversation was not found under the selected provider. Check which provider you selected.",
+    "target": "provider"
+  },
+  "PLUGIN_AGENT_ABORTED": {
+    "zh": "等待 Agent 结果的操作已取消，请核对会话状态。",
+    "en": "Waiting for the agent was cancelled. Check the conversation status."
+  },
+  "PLUGIN_AGENT_TIMEOUT": {
+    "zh": "等待 Agent 结果超时，请先核对任务状态。",
+    "en": "Timed out waiting for the agent. Check the task status first."
+  },
+  "PROCESS_UNVERIFIED": {
+    "zh": "无法确认 CLI 进程，请检查会话终端。",
+    "en": "The CLI process could not be verified. Check the conversation terminal.",
+    "target": "terminal"
+  },
+  "PROJECT_ARCHIVED": {
+    "zh": "项目已归档，请先恢复项目。",
+    "en": "Restore the archived project first."
+  },
+  "PROJECT_BUSY": {
+    "zh": "项目正在使用中，请等待当前任务或文件操作结束。",
+    "en": "Wait for active tasks or file operations in this project to finish."
+  },
+  "PROJECT_NOT_FOUND": {
+    "zh": "找不到项目，请检查项目是否仍然存在。",
+    "en": "Project not found. Check whether it still exists."
+  },
+  "PROJECT_SESSION_MISMATCH": {
+    "zh": "会话不属于这个项目，请核对所选项目。",
+    "en": "This conversation belongs to a different project. Check the selected project."
   },
   "RUN_ALREADY_DISPATCHED": {
     "zh": "消息可能已经执行，请使用停止操作",
@@ -183,6 +932,51 @@
     "zh": "任务已停止，补充消息是否收到仍无法确认。",
     "en": "The task was stopped; whether the follow-up message was received is still unknown."
   },
+  "RUNTIME_CONTROL_CHANGED": {
+    "zh": "状态已变化，请重试",
+    "en": "The state changed; try again"
+  },
+  "RUNTIME_CONTROL_UNAVAILABLE": {
+    "zh": "暂时无法执行，请稍后重试",
+    "en": "This can't run right now; try again shortly"
+  },
+  "SERVICE_CLOSED": {
+    "zh": "服务器正在重启，请稍后重试",
+    "en": "The server is restarting. Try again shortly."
+  },
+  "SERVICE_STARTING": {
+    "zh": "服务器正在启动，请稍后重试",
+    "en": "The server is starting. Try again shortly."
+  },
+  "SESSION_ARCHIVED": {
+    "zh": "会话已归档，请先恢复会话。",
+    "en": "Restore the archived conversation first."
+  },
+  "SESSION_ID_CONFLICT": {
+    "zh": "此请求已用于创建其他会话，请先核对会话列表。",
+    "en": "This request was used to create a different conversation. Check the conversation list first."
+  },
+  "SESSION_MESSAGE_LIMIT": {
+    "zh": "本轮会话间消息数已达上限，收到用户的新消息后才能继续。",
+    "en": "The limit for messages between conversations has been reached. Wait for the next user message."
+  },
+  "SESSION_MESSAGE_NOT_ALLOWED": {
+    "zh": "当前会话没有向目标会话发送消息的权限。",
+    "en": "This conversation does not have permission to message the other conversation."
+  },
+  "SESSION_NOT_ACTIVE": {
+    "zh": "会话已归档或已移交，请检查当前会话状态。",
+    "en": "This conversation has been archived or handed off. Check its current status."
+  },
+  "SESSION_NOT_FOUND": {
+    "zh": "找不到会话，请检查会话是否仍然存在。",
+    "en": "Conversation not found. Check whether it still exists."
+  },
+  "SESSION_TERMINAL_EXISTS": {
+    "zh": "会话已有运行中的终端。",
+    "en": "This conversation already has a running terminal.",
+    "target": "terminal"
+  },
   "SHARE_HISTORY_CHANGED": {
     "zh": "会话历史已变化，请重新生成预览",
     "en": "The conversation history changed; generate the preview again"
@@ -215,6 +1009,10 @@
     "zh": "补充消息沿用当前任务的配置",
     "en": "A follow-up message uses the current task settings"
   },
+  "STEER_FAILED": {
+    "zh": "未能补充到当前任务，请先检查任务状态。",
+    "en": "Could not add the follow-up to the current task. Check its status first."
+  },
   "STEER_REJECTED": {
     "zh": "补充消息未能发送，请检查内容后重试",
     "en": "The follow-up message was not sent; check it and try again"
@@ -223,8 +1021,66 @@
     "zh": "当前 Agent 不支持补充消息",
     "en": "This agent does not support follow-up messages during a task"
   },
+  "TARGETED_STOP_UNSUPPORTED": {
+    "zh": "当前 Agent 无法单独停止指定任务，请检查正在运行的任务。",
+    "en": "This agent cannot stop the specified task individually. Check the running task."
+  },
+  "TEAM_MEMBER_ARCHIVED": {
+    "zh": "团队成员已归档，请先恢复该成员。",
+    "en": "Restore the archived team member first."
+  },
+  "TERMINAL_CALL_ABORTED": {
+    "zh": "终端操作已取消。",
+    "en": "The terminal operation was cancelled."
+  },
+  "TERMINAL_CREATE_FAILED": {
+    "zh": "无法创建终端，请检查终端配置和工作目录。",
+    "en": "Could not create the terminal. Check the terminal settings and working directory."
+  },
+  "TERMINAL_HELD": {
+    "zh": "终端正在接管会话，请先将会话交还给 Riffet。",
+    "en": "The terminal controls this conversation. Return it to Riffet first."
+  },
+  "TERMINAL_HOLD_MISMATCH": {
+    "zh": "终端接管状态已改变，请核对当前终端。",
+    "en": "Control of this conversation changed. Check the current terminal.",
+    "target": "terminal"
+  },
+  "TERMINAL_INTERACTION_STALE": {
+    "zh": "终端已变化，请先核对当前终端。",
+    "en": "The terminal changed. Check the current terminal first.",
+    "target": "terminal"
+  },
+  "TERMINAL_NOT_FOUND": {
+    "zh": "找不到终端，请检查终端是否已关闭。",
+    "en": "Terminal not found. Check whether it has been closed."
+  },
+  "TERMINAL_NOT_WRITABLE": {
+    "zh": "Agent 没有此终端的写入权限。",
+    "en": "The agent does not have write access to this terminal."
+  },
+  "TERMINAL_PROFILE_NOT_FOUND": {
+    "zh": "找不到所选终端配置，请重新选择。",
+    "en": "The terminal profile is missing. Choose a different profile."
+  },
+  "TERMINAL_SERVICE_CLOSED": {
+    "zh": "终端服务正在关闭，请稍后重试。",
+    "en": "The terminal service is shutting down. Try again shortly."
+  },
   "UNSUPPORTED_OTHER_DESELECT": {
     "zh": "当前 CLI 无法取消已经选中的多选 Other；请保留或修改其他答案，或跳过整组问题",
     "en": "The CLI cannot deselect a selected Other option; keep or change it, or skip the question"
+  },
+  "WARMUP_CLAIM_STALE": {
+    "zh": "预留的终端已失效，请重新启动会话终端。",
+    "en": "The reserved terminal is no longer available. Start the conversation terminal again."
+  },
+  "WARMUP_EXPIRED": {
+    "zh": "预启动的终端已过期，请重新启动。",
+    "en": "The prestarted terminal expired. Start it again."
+  },
+  "WARMUP_NOT_READY": {
+    "zh": "终端尚未就绪，请稍后再试。",
+    "en": "The terminal is not ready yet. Try again shortly."
   }
 }

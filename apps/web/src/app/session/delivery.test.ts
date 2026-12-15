@@ -3,7 +3,7 @@ import type { InboxEntry, Run, RunStatus, Session, SessionControlSnapshot } from
 import { removeNativeSendRequest, saveNativeSendRequest } from '@/lib/api';
 import type { TimelineItem } from './model';
 import { inQueue, queuedRowKeys, resolveQueuedRuns } from './delivery';
-import { snapshotWithLocalOutbox } from './nativeOutbox';
+import { isLocalCopy, mergeRun, snapshotWithLocalOutbox } from './nativeOutbox';
 import { standingAt } from './standingSamples';
 
 const at = '2026-12-14T10:06:54.708Z';
@@ -223,5 +223,29 @@ describe('snapshotWithLocalOutbox', () => {
       ['cmd-other', 'unconfirmed'],
       ['cmd-inflight', 'unconfirmed'],
     ]);
+  });
+
+  it('keeps a rejected retry on its original steering row until an authoritative receipt arrives', () => {
+    const body = { commandId: 'cmd-other', text: 'retain this response', attachments: [{ id: 'file-id' }] };
+    const entry = { sessionId: session.id, body, createdAt: at, version: 2 as const, steerTarget: { nativeSessionId: 'thread', turnId: 'turn' } };
+    vi.stubGlobal('localStorage', {
+      get length() { return storage.size; },
+      key: (index: number) => [...storage.keys()][index] ?? null,
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    saveNativeSendRequest(entry);
+    const [pending] = snapshotWithLocalOutbox(session, []);
+    const checked = { ...pending!, updatedAt: '2026-12-14T10:07:00.000Z' };
+    const failure = { error: 'The turn changed', errorRef: { code: 'STEER_TARGET_CHANGED' } };
+    saveNativeSendRequest({ ...entry, failure }, true);
+    const [rejected] = snapshotWithLocalOutbox(session, []);
+    expect(isLocalCopy(rejected!)).toBe(true);
+    expect(mergeRun([checked], rejected!)).toEqual([expect.objectContaining({ id: body.commandId, ...failure, native: expect.objectContaining({ input: expect.objectContaining({ attachmentIds: ['file-id'] }), standing: expect.objectContaining({ status: 'send_failed', actions: ['restore'] }) }) })]);
+    expect(mergeRun([rejected!], checked)).toEqual([rejected]);
+    const accepted = { ...makeRun('server-run', body.commandId, 'running', { intent: 'steer' }), sessionId: session.id };
+    expect(snapshotWithLocalOutbox(session, [accepted])).toEqual([accepted]);
+    expect(snapshotWithLocalOutbox(session, [])).toEqual([]);
   });
 });

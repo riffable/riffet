@@ -58,6 +58,7 @@ export interface RemoteOptions {
   granted: readonly string[];
   settings(): Readonly<Record<string, string>>;
   secrets(): Readonly<Record<string, string>>;
+  redact(text: string): string;
   /** Riffet’s configured and bound service ports, checked before connecting. */
   serverPorts?(): readonly number[];
   /** The process failed while this activation was the live one. */
@@ -462,6 +463,7 @@ export function remotePlugin(options: RemoteOptions): Plugin {
         serve: (method, params) => service.serve(method, params),
         onFailure: fail,
         onLog: message => host.logger?.info(message),
+        redact: options.redact,
       });
 
       let sent = '';

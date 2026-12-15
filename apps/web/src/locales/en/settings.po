@@ -2926,6 +2926,10 @@ msgstr "On next message"
 msgid "发送到当前服务器。发送后记录仍会保留。"
 msgstr "Sent to the current server. The record is kept after sending."
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "发送失败"
+msgstr "Send failed"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "发送失败，可恢复内容后重试"
 msgstr "Send failed. Restore the content and try again."

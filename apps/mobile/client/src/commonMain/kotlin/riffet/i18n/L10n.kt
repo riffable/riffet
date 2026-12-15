@@ -155,6 +155,8 @@ object L10n {
         return IcuMessage(pattern, params + ("message" to message), locale).render()
     }
 
+    fun errorRecoveryTarget(code: String?): String? = code?.let(ErrorText.recoveryTarget::get)
+
     /**
      * What to show for a server error: the text [code] names, else [message] as the server sent it.
      * A message the server still words in Chinese predates the catalogs and is shown as it is, until

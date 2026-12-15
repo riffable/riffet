@@ -104,7 +104,13 @@ final class MessageDraft {
     private(set) var progress = AttachmentProgress()
     @ObservationIgnored private var activeTask: Task<Attachment, Error>?
     private var uploadRevision = 0
-    var error: String?
+    var error: String? { didSet { rejectedCreation = nil } }
+    private(set) var rejectedCreation: FailureDisplay?
+
+    func showRejectedCreation(_ failure: FailureDisplay) {
+        error = failure.message
+        rejectedCreation = failure
+    }
     /// The Agents and members `@`-named in the text; kept for this run of the app, not saved.
     var mentions: [AgentMention] = []
     private let key: String

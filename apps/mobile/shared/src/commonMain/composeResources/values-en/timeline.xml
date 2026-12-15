@@ -8,6 +8,7 @@
     <string name="timeline_copy">Copy</string>
     <string name="timeline_copy_path">Copy path</string>
     <string name="timeline_copy_code">Copy code</string>
+    <string name="timeline_raw_error">Show original error</string>
     <string name="timeline_download_file">Download file</string>
     <string name="timeline_more_actions">More actions</string>
     <string name="timeline_quote">Quote</string>

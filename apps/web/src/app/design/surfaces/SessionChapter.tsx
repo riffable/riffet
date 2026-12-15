@@ -231,6 +231,15 @@ function Messages() {
       fingerprint: 'design', delivery: 'preparing', stage: 'resuming', attempt: 1, configRevision: 0, // older fields: removed with the contract fields
       standing: standingAt('resuming') },
   };
+  const failed: Run = {
+    ...resuming, id: 'send-failed', commandId: 'send-failed', state: 'failed',
+    errorRef: { code: 'AGY_UPDATE_REQUIRED', params: { versionKnown: 'yes', currentVersion: '1.5.22', minimumVersion: '1.5.25' } },
+    native: {
+      ...resuming.native!, delivery: 'failed', stage: 'prepare',
+      diagnostic: { code: 'AGY_UPDATE_REQUIRED', message: 'Antigravity CLI 1.5.22 can take over another running conversation. Update agy to 1.5.25 or later to run more than one at a time.', stage: 'runtime', at: ISO },
+      standing: standingAt('send_failed', 'message', { input: 'unwritten', actions: ['restore'] }),
+    },
+  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
       <Frame className="flex flex-col gap-[var(--timeline-gap-turn)] p-8 max-md:p-5">
@@ -258,6 +267,9 @@ function Messages() {
         { label: t`显示时机`, cells: [<Value key="a">{t`指针停留 150 ms，触屏常显`}</Value>, <Value key="b">{t`悬停区宽 ≥ 352，接到下一回合`}</Value>] },
         { label: t`插件结果`, cells: [<Value key="a">rounded-card · bg-subtle · px 16 · py 12</Value>, <Value key="b">{t`回答页脚下方；运行中图标换为转圈`}</Value>] },
       ]} />
+      <Specimen name={t`发送失败`} prop="UserMessage · send_failed">
+        <div className="w-full"><UserMessage text={failed.prompt} attachments={[]} time={ISO} run={failed} failureNavigation={{ settings: () => {} }} onRestoreNativeRun={() => {}} /></div>
+      </Specimen>
       <div className="lg:col-span-2"><SteerDelivery /></div>
     </div>
   );

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment, AttemptGroup, MarkLocation, NativeBackendId, Session, TerminalInfo, ToolGroupId } from '@contracts';
 import { DEFAULT_AGENT_MEMBER_ID } from '@contracts';
-import { api, apiFor, HttpError, messageContext, restoreNewSessionContext, listNativeCreateRequests, removeNativeCreateRequest, saveNativeCreateRequest, type ForkSessionResult, type MessageSearchHit, type NativeSessionCreateInput, type NativeSessionCreateResult, type ProjectRecord, type PromptContextReference, type Bootstrap } from '@/lib/api';
+import { api, apiFor, HttpError, messageContext, restoreNewSessionContext, listNativeCreateRequests, nativeOutboxFailure, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, SERVER_UNAVAILABLE_CODES, type ForkSessionResult, type MessageSearchHit, type NativeSessionCreateInput, type NativeSessionCreateResult, type ProjectRecord, type PromptContextReference, type Bootstrap } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
 import { serverOfObject } from '@/lib/server-routing';
 import { promptDialog } from '@/lib/dialogs';
@@ -23,11 +23,14 @@ import type { UiState, UiStore } from './state/uiStore';
 
 function nativeCreatePayloadKey(input: NativeSessionCreateInput): string {
   const { commandId: _commandId, ...initialMessage } = input.initialMessage;
-  return JSON.stringify({ projectId: input.projectId, projectless: input.projectless === true, backendId: input.backendId ?? LEGACY_DEFAULT_BACKEND_ID, backendProfileId: input.backendProfileId ?? 'default', title: input.title, model: input.model, mode: input.mode, approval: input.approval, toolGroups: input.toolGroups, extensionsOff: input.extensionsOff, agentMemberId: input.agentMemberId, initialMessage });
+  return JSON.stringify({ projectId: input.projectId, projectless: input.projectless === true, backendId: input.backendId ?? LEGACY_DEFAULT_BACKEND_ID, backendProfileId: input.backendProfileId ?? 'default', title: input.title, model: input.model, mode: input.mode, approval: input.approval, toolGroups: input.toolGroups, extensionsOff: input.extensionsOff, agentMemberId: input.agentMemberId, workItemId: input.workItemId, chatConfig: input.chatConfig, initialMessage });
 }
 
 function creationWasRejected(error: unknown, body: NativeSessionCreateInput): boolean {
-  return error instanceof HttpError && error.status >= 400 && error.status < 500
+  if (!(error instanceof HttpError)) return false;
+  if (isRecord(error.details) && error.details.accepted === true) return false;
+  if (error.code && SERVER_UNAVAILABLE_CODES.has(error.code)) return true;
+  return error.status >= 400 && error.status < 500 && error.status !== 408
     && ((isRecord(error.details) && error.details.accepted === false)
       || (!body.projectless && error.status !== 409));
 }
@@ -66,7 +69,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const pendingCreation = useRef<NativeSessionCreateInput | undefined>(undefined);
   const [creationRestore, setCreationRestore] = useState<{ projectId?: string; draft: NonNullable<ComposerProps['restoreDraft']> }>();
   const [pendingCreations, setPendingCreations] = useState<NativeSessionCreateInput[]>([]);
-  const nativeCreateRecovery = useRef<Promise<{ results: NativeSessionCreateResult[]; error?: string; navigationRevision: number }> | undefined>(undefined);
+  const nativeCreateRecovery = useRef<Promise<NativeSessionCreateResult[]> | undefined>(undefined);
 
   const newSession = useCallback(() => {
     return nav.navigate(() => {
@@ -95,40 +98,40 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     // idempotent recovery work, but let the second setup attach its own live UI handler.
     if (!nativeCreateRecovery.current) {
       nativeCreateRecovery.current = (async () => {
-        const navigationRevision = nav.getNavigationRevision();
         const results: NativeSessionCreateResult[] = [];
         for (const body of listNativeCreateRequests()) {
-          if (body.invalidReason) continue;
+          if (body.rejected || nativeOutboxFailure(body)) continue;
           try {
             const found = (await apiFor(serverOfObject(body.projectId)).sessions()).find(item => item.id === body.clientSessionId);
             if (!found) continue;
             const run = (await api.runs(found.id, body.initialMessage.commandId)).find(item => item.sessionId === found.id && item.commandId === body.initialMessage.commandId);
             if (!run) continue;
-            const result = { session: found, run };
-            if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) throw new Error(t`草稿无法保存到浏览器，刷新后会丢失`);
+            if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) continue;
             removeNativeCreateRequest(body.clientSessionId);
-            results.push(result);
-          } catch (error) {
-            return { results, navigationRevision, error: t`暂时无法确认是否已发送` };
-          }
+            results.push({ session: found, run });
+          } catch { /* Keep this request visible for an explicit check. */ }
         }
-        return { results, navigationRevision };
+        return results;
       })();
     }
-    void nativeCreateRecovery.current.then(({ results, error, navigationRevision }) => {
+    void nativeCreateRecovery.current.then(results => {
       if (!active) return;
       for (const result of results) {
-        if (result.project) lists.upsertProject(result.project);
         upsertSession(result.session);
         ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
       }
       setPendingCreations(listNativeCreateRequests());
-      const destination = results.at(-1)?.session;
-
-      if (error) toast.error(error);
     });
     return () => { active = false; };
-  }, [loaded, upsertSession, ui, handlers, lists, nav, t]);
+  }, [loaded, upsertSession, ui]);
+
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith('riffet.outbox.v1.riffet.native-create.')) setPendingCreations(listNativeCreateRequests());
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, []);
 
   // Native creation returns before the dispatcher has materialized its PTY. Resolve the exact
   // terminal id as soon as the session reports it so the first accepted run appears live without
@@ -279,9 +282,9 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
    * `mode` absent takes the backend's saved default. `workItemId` starts that 任务; `follow: false`
    * keeps the reader where they are (the board) instead of opening the new conversation.
    */
-  const createNative = async ({ projectId, projectless, title, prompt, attachments, context, mode, model, approval, toolGroups, extensionsOff, backendId, backendProfileId, workItemId, agentMemberId, chatConfig, follow = true, onAccepted }: { projectId?: string; projectless?: boolean; title?: string; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode?: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; workItemId?: string; agentMemberId?: string; chatConfig?: import('@contracts').ModelChatConfigPatch; follow?: boolean; onAccepted?: (session: Session) => void }) => {
+  const createNative = async ({ projectId, projectless, title, prompt, attachments, context, mode, model, approval, toolGroups, extensionsOff, backendId, backendProfileId, workItemId, agentMemberId, chatConfig, follow = true, onAccepted, onStored }: { projectId?: string; projectless?: boolean; title?: string; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode?: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; workItemId?: string; agentMemberId?: string; chatConfig?: import('@contracts').ModelChatConfigPatch; follow?: boolean; onAccepted?: (session: Session) => void; onStored?: () => boolean }) => {
     const targetProjectId = projectless ? undefined : projectId ?? project?.id;
-    if (!targetProjectId && !projectless) return false;
+    if ((!targetProjectId && !projectless) || ui.get().creating) return false;
     const targetBackendId = backendId ?? homeBackendId;
     // An explicit null starts without a profile, which is how the quick-chat backend runs.
     const targetProfileId = backendProfileId === null ? undefined : backendProfileId ?? (backendId ? undefined : homeProfileId);
@@ -308,8 +311,10 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           ...messageContext(context),
         },
       };
-      const prior = listNativeCreateRequests();
+      const prior = listNativeCreateRequests().filter(item => !item.rejected
+        && item.projectId === candidate.projectId && item.agentMemberId === candidate.agentMemberId && item.workItemId === candidate.workItemId);
       const matching = prior.find((item) => nativeCreatePayloadKey(item) === nativeCreatePayloadKey(candidate));
+      if (matching && nativeOutboxFailure(matching)) return false;
       if (prior.length && !matching) {
         toast.error(t`上一条消息尚未确认，请先检查状态`);
         return false;
@@ -343,10 +348,18 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         }
       } catch (error) {
         if (creationWasRejected(error, body)) {
-          if (!body.draftCleared) removeNativeCreateRequest(body.clientSessionId);
-          else saveNativeCreateRequest({ ...body, rejected: true, invalidReason: errorMessage(error, t`无法创建会话`) });
+          if (onStored || body.draftCleared) {
+            const rejected = { ...body, rejected: true, failure: nativeSubmissionFailure(error) };
+            saveNativeCreateRequest(rejected, true);
+            if (onStored) {
+              pendingCreation.current = rejected;
+              if (!onStored()) pendingCreation.current = undefined;
+            }
+          } else {
+            removeNativeCreateRequest(body.clientSessionId);
+            toast.error(errorMessage(error, t`无法创建会话`));
+          }
           setPendingCreations(listNativeCreateRequests());
-          toast.error(errorMessage(error, t`无法创建会话`));
           return false;
         }
         pendingCreation.current = body;
@@ -360,8 +373,12 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     } finally { ui.set({ creating: false }); }
   };
 
-  const recoverCreation = async (body: NativeSessionCreateInput, retry: boolean | 'restore' = false) => {
+  const recoverCreation = async (requested: NativeSessionCreateInput, retry: boolean | 'restore' = false) => {
     if (ui.get().creating) return;
+    const pending = listNativeCreateRequests();
+    const body = pending.find(item => item.clientSessionId === requested.clientSessionId);
+    if (!body) { setPendingCreations(pending); return; }
+    const navigationRevision = nav.getNavigationRevision();
     ui.set({ creating: true });
     try {
       if (retry === 'restore') {
@@ -370,13 +387,14 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           try { return { attachment: await api.attachmentMetadata(id) }; }
           catch (error) { return { missing: { key: `missing:${id}`, attachmentId: id, name: t`附件`, size: 0, image: false, error: error instanceof HttpError && error.status === 404 ? t`请重新选择文件` : t`无法读取附件` } }; }
         }));
+        if (navigationRevision !== nav.getNavigationRevision()) return;
         void nav.navigate(() => {
           const available = lists.get().projects.filter(item => !item.archivedAt);
           const original = available.find(item => item.id === body.projectId);
           const current = available.find(item => item.id === nav.get().projectId);
           const projectId = original?.id ?? current?.id ?? '';
           if (nav.get().projectId !== projectId) clearContext(ui);
-          nav.set({ projectId, sessionId: '', ...NO_PAGE });
+          nav.set({ projectId, memberId: body.agentMemberId ?? '', sessionId: '', ...NO_PAGE });
           setCreationRestore({ projectId: projectId || undefined, draft: {
             text: body.initialMessage.text,
             attachments: files.flatMap(item => item.attachment ? [item.attachment] : []),
@@ -392,7 +410,8 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         });
         return;
       }
-      if (body.invalidReason) throw new Error(body.invalidReason);
+      const blocked = nativeOutboxFailure(body);
+      if (body.rejected || (retry && blocked)) return;
       let result: NativeSessionCreateResult | undefined;
       if (retry) result = await api.createNativeSession(body, await assistantCreationConnection(body));
       else {
@@ -401,16 +420,24 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         if (found && run) result = { session: found, run };
       }
       if (!result) return;
+      if (blocked) {
+        // This id has multiple saved payloads. A read can show the server's receipt, but it
+        // cannot decide which copy of the input the browser should release.
+        upsertSession(result.session);
+        if (navigationRevision === nav.getNavigationRevision()) handlers.selectSession(result.session);
+        return;
+      }
       if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) throw new Error(t`草稿无法保存到浏览器，刷新后会丢失`);
       removeNativeCreateRequest(body.clientSessionId);
       if (result.project) lists.upsertProject(result.project);
       upsertSession(result.session);
       ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
-      if (retry) handlers.selectSession(result.session);
+      if (retry && navigationRevision === nav.getNavigationRevision()) handlers.selectSession(result.session);
     } catch (error) {
-      if (retry === true && error instanceof HttpError && error.status >= 400 && error.status < 500 && isRecord(error.details) && error.details.accepted === false) {
-        try { saveNativeCreateRequest({ ...body, rejected: true, invalidReason: errorMessage(error, t`无法创建会话`) }); }
+      if (retry === true && creationWasRejected(error, body)) {
+        try { saveNativeCreateRequest({ ...body, rejected: true, failure: nativeSubmissionFailure(error) }, true); }
         catch (storageError) { toast.error(errorMessage(storageError, t`无法保存待发送消息，请检查浏览器存储空间`)); return; }
+        return;
       }
       toast.error(errorMessage(error, t`无法检查状态，请稍后重试`));
     }
@@ -496,7 +523,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     if (pendingCreation.current) {
       const pending = pendingCreation.current;
       if (recover && !acknowledgeRecoveredCreationDraft(pending)) return;
-      saveNativeCreateRequest({ ...pending, draftCleared: true });
+      saveNativeCreateRequest({ ...pending, draftCleared: true }, true);
       pendingCreation.current = undefined;
       setPendingCreations(listNativeCreateRequests());
       return;

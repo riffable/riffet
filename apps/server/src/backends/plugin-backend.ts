@@ -7,7 +7,7 @@ import { basename } from 'node:path';
 import { sourceProtocols, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { NativeBackendId, NativeInteractionResult, NativeStatus, Project, Run, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { NativeInteractions } from '../agent-host/interactions.js';
-import { AppError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
+import { AppError, pluginError, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { TranscriptSource } from '../journal/ingest.js';
 import { recordSurfaceUnknown } from '../compat-signals.js';
 import { isSuspectComposerDraft } from '../surface-drift.js';
@@ -15,7 +15,7 @@ import { loopbackPorts } from '../process/index.js';
 import { backendIdOf } from '../session-identity.js';
 import { bucketOfRun } from '../store/run-lifecycle.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { safeBackendReason } from './catalog.js';
+import { redactBackendError, safeBackendReason } from './catalog.js';
 import { hasCompletedLaterRun } from './input-release.js';
 import { PluginLaneSource, PluginTranscriptSource, stamped, writeBatch } from './plugin-transcript.js';
 import { launchSource, modelSourceOf, modelSourceProvider, sourceCatalog, sourceEndpoint } from './shared/model-source.js';
@@ -425,6 +425,8 @@ export class PluginBackendDriver implements NativeBackendDriver {
       });
       if (opened.status) this.statuses.set(session.id, opened.status);
       return opened;
+    } catch (error) {
+      throw redactBackendError(error, profile);
     } finally { this.spawnGuards.delete(session.id); }
   }
 
@@ -575,6 +577,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
     this.deliveringAttachments.set(request.runId, request.input.attachmentIds);
     let delivery: AgentDelivery | { deferred: true } | void;
     try { delivery = await run(); }
+    catch (error) { throw redactBackendError(error, request.profile); }
     finally { this.fences.delete(request.runId); this.deliveringAttachments.delete(request.runId); }
     if (delivery && 'deferred' in delivery) {
       this.deferredFences.set(request.runId, request.commitDispatchFence);
@@ -692,7 +695,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
       return options?.detached && native.withDetachedSessionLock ? native.withDetachedSessionLock(sessionId, operation) : native.withSessionLock(sessionId, operation);
     };
     return {
-      error: (code, message, statusCode) => new AppError(code, message, statusCode),
+      error: pluginError,
       session: async id => view(id),
       project: async id => projectView(native.getProject(id)),
       profile: async id => {

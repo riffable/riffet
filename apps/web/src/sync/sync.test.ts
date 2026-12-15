@@ -1431,6 +1431,21 @@ describe('sync v3 outbox', () => {
     expect(handoff2.reconcile([scrolledOld], newerPlaced, { hasBefore: true, hasAfter: false, generation: 'g1' })).toEqual([]);
   });
 
+  it('moves failure ownership with the loaded window and applies a late error reference only to its own run', () => {
+    const prompt = { ...row('user:cmd', 1024, 1), kind: 'user', text: 'hello', attachments: [], runId: 'r' } as TimelineRow;
+    const status = row('failure', 2048, 2);
+    const failure = { ...status, kind: 'status', tone: 'danger', text: 'failed', event: { ...status.event, type: 'run_failed', runId: 'r' } } as TimelineRow;
+    const errorRef = { code: 'RUN_NOT_SENT', params: { reason: 'launch' } };
+    const diagnostic = { code: 'NATIVE_LAUNCH_CWD_INVALID', message: 'invalid directory', at: '2026-01-01T00:00:00Z' };
+    const run = { ...nativeRun('r', 'cmd', 'failed', 'send_failed', { diagnostic }), errorRef };
+    const cached = timelineItems([prompt, failure], 's1', [{ ...run, id: 'another', commandId: 'other' }]);
+    expect(cached[1]).not.toHaveProperty('failedRun');
+    const loaded = timelineItems([prompt, failure], 's1', [run], cached);
+    expect(loaded[0]).toMatchObject({ failureShown: true });
+    expect(loaded[1]).toMatchObject({ failedRun: { errorRef, native: { diagnostic } } });
+    expect(timelineItems([prompt], 's1', [run], loaded)[0]).not.toHaveProperty('failureShown');
+  });
+
   it('hides orphan pending=queued rows before hello and links user rows by commandId when server runId arrives first', () => {
     const base = row('a', 1024, 1);
     const pendingQueued: TimelineRow = {

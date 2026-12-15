@@ -24,6 +24,7 @@ verify:
 
 ## 外部行为
 
+- 插件错误的参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限。隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
 - 插件更新由 Web 打开工作台时请求 `GET /api/integrations/updates`，`apps/server/src/plugins/update-check.ts` 按安装来源保存 24 小时的检查结果。插件清单会被定期读取，勿将检查挂到 `GET /api/integrations`。
 - 修改提供商连接时，`settings/index.ts#saveNativeBackendProfile` 用合并后的地址和 Key 校验适配器，等候期间同一档案变更则返回 409，其他档案的变更保留。读取标准目录时仍由宿主直接访问显式配置的网关。
 - 账号页由 `app.ts` 显式绑定内置插件与驱动。只有对应的内置插件在本次激活期间持有只读入口。写操作仅注入管理员请求的按钮回调，关闭插件会撤销未提交的操作。插件摘要不决定跳转目的地，宿主按读数的提供商生成路径。

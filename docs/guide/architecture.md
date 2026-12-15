@@ -229,6 +229,8 @@ Web 界面用 [Lingui](https://lingui.dev)：源码里的中文就是消息（�
 服务端的错误不带界面文字：响应是 `{ error: { code, message, params?, details? } }`，`message` 是给开发者和日志的英文，客户端按 `code` 查目录、用 `params` 填空。持久化或推送的提示字段（`Run.error` 等）旁边的 `TextRef`（`{ code, params? }`）同理：客户端有该 code 的目录文字就显示目录文字，否则显示原字符串；原字符串字段留作英文后备，旧记录里的中文照旧显示。写入原字符串而不带 `TextRef` 时，存储层清掉旧的 `TextRef`（`apps/server/src/store/runs.ts#updateRun`）。宿主自己措辞的 Run 失败原因统一由 `apps/server/src/errors.ts#runFailure` 产出；其中迁移前是中文的，`error` 保持原文不改成英文，因为聊天通道在服务端直接发送这个字段，通道的其余文字也都是中文。
 
 - 文字只写在 `i18n/errors/<领域>.json`：`"CODE": { "zh": "…", "en": "…" }`，ICU 语法限 `{name}`、`select`、`plural`（`=N`/`one`/`other`）。`pnpm gen:i18n` 生成 Web 的 `errors` 目录（消息 `error.<CODE>`）和 Kotlin 的 `riffet/i18n/ErrorText.kt`；`pnpm gen:i18n:check`（CI 运行）检查产物是最新的、每个 code 在 `apps/server/src` 或 `plugins/` 里确有抛出。
+- 错误码还可声明 `target`，取 `provider`、`settings` 或 `terminal`。生成器产出 TypeScript 和 Kotlin 的导航对照表。客户端只提供该会话能打开的入口。详见[错误与恢复](../DELIVERY.md#31-错误与恢复)。
+- `pnpm gen:i18n:check` 解析服务端和插件里 `new AppError`、`host.error`、`parseInput` 和 `runFailure` 调用中的静态错误码。新增的错误码必须登记中英文，历史缺项保存在 `scripts/error-codes-baseline.json`。补译或移除后运行 `pnpm gen:i18n` 自动缩减基线。外部动态错误沿用脱敏原文。
 - 一个 code 对应一段文字：同一失败的不同说法用 `select` 参数区分（如 `{ subject: 'skill' }`），原因不同就换新 code（先确认客户端没有按旧 code 分支）。把 code 写进目录前，看清它所有抛出点都配得上这段文字。
 - 新增或迁移：`throw new AppError(code, '英文', status, details, params)`，在 json 里写中文（迁移时逐字照搬原文）和英文，再 `pnpm gen:i18n`。外部工具原样输出的 code（如 `GIT_OPERATION_FAILED`）文字写 `{message}`。
 - Web 的 `errorMessage(error, fallback?)` 依次取：服务端自己写的中文（未迁移，扣除参数值后仍含汉字）原样显示 → 目录文字 → 服务端原文（code 尚未进目录时，保留具体原因） → 调用方的后备 → 「操作失败」。Kotlin 的 `RiffetHttpException.message` 走同一套（`L10n.serverError`，最后退回服务端原文），语言取自 `L10n.locale`：Apple 平台读 App 的首选本地化，Android 暂为 `zh-Hans`。

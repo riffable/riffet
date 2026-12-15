@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILE_BUDGET } from '@contracts';
-import { api, apiFor, attachmentPath, CLIENT_FEATURES, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
+import { api, apiFor, attachmentPath, CLIENT_FEATURES, HttpError, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
 import { acknowledgeRecoveredCreationDraft } from '../app/session/composerDraft';
 
 beforeEach(() => {
@@ -55,6 +55,26 @@ describe('projectless request contract', () => {
     const edited = { clientSessionId: 'new-creation', projectless: true, initialMessage: { ...body.initialMessage, commandId: 'new-command', text: 'edited task' } };
     saveNativeCreateRequest(edited);
     expect(listNativeCreateRequests()).toEqual([edited]);
+  });
+
+  it('annotates the saved request with safe diagnostics and prevents a stale draft acknowledgement from clearing them', async () => {
+    const body = { clientSessionId: 'creation-id', projectless: true, initialMessage: { commandId: 'command-id', text: 'submitted task' } };
+    saveNativeCreateRequest(body);
+    const failure = nativeSubmissionFailure(new HttpError(409, 'Model refused the request. Bearer example-token\nSet-Cookie: a=test; b=hidden', 'MODEL_UNAVAILABLE', { accepted: false, discarded: 'test payload' }, { model: 'example-model', apiKey: 'test sensitive value', signature: 'private', cookie: 'private' }));
+    saveNativeCreateRequest({ ...body, rejected: true, failure }, true);
+    sessionStorage.setItem('riffet.native-create.creation-id', JSON.stringify(body));
+    saveNativeCreateRequest({ ...body, draftCleared: true }, true);
+    const saved = listNativeCreateRequests();
+    expect(saved).toEqual([{ ...body, draftCleared: true, rejected: true, failure: {
+      error: 'Model refused the request. Bearer [REDACTED]\nSet-Cookie: [REDACTED]', errorRef: { code: 'MODEL_UNAVAILABLE', params: { model: 'example-model' } },
+    } }]);
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    await expect(api.createNativeSession(saved[0]!)).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    removeNativeCreateRequest(body.clientSessionId);
+    saveNativeCreateRequest({ ...body, rejected: true, failure }, true);
+    expect(listNativeCreateRequests()).toEqual([]);
   });
 
   it('does not choose or submit one of two conflicting migrated first messages', async () => {

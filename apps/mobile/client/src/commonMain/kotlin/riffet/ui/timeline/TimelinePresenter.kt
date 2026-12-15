@@ -20,14 +20,15 @@ import riffet.contracts.NativeJob
 import riffet.contracts.NativeJobStatus
 import riffet.contracts.NativeRunDiagnostic
 import riffet.contracts.OutputRate
+import riffet.contracts.Run
 import riffet.contracts.RunState
 import riffet.contracts.RunMetrics
 import riffet.contracts.RunMetricsTokenSource
 import riffet.contracts.SessionGoal
 import riffet.contracts.SessionOutputsSummary
 import riffet.contracts.TurnOutlineV3
+import riffet.contracts.TextRef
 import riffet.i18n.L10n
-import riffet.i18n.localizedError
 import riffet.core.isProblem
 import riffet.core.isSteer
 import riffet.core.SubagentEntry
@@ -327,11 +328,12 @@ private data class PromptRefresh(
     /** A native run's standing; the state of one that is not. */
     val standing: Any,
     val error: String?,
+    val errorRef: TextRef?,
     val diagnostic: NativeRunDiagnostic?,
     val failureShown: Boolean,
 )
 
-private data class StatusRefresh(val type: String, val tone: StatusTone, val text: String, val detail: String?)
+private data class StatusRefresh(val type: String, val tone: StatusTone, val text: String, val detail: String?, val failedRun: Run?)
 
 /** The part of a row whose arrival or change is worth updating the list during a scroll. */
 private fun criticalRowValue(item: TimelineItem): Any? = when (item) {
@@ -342,13 +344,13 @@ private fun criticalRowValue(item: TimelineItem): Any? = when (item) {
             val problem = run.isProblem()
             // A receipt can gain details after its failure has already been drawn.
             PromptRefresh(
-                native?.standing ?: run.state, run.localizedError().takeIf { problem },
+                native?.standing ?: run.state, run.error.takeIf { problem }, run.errorRef.takeIf { problem },
                 native?.diagnostic?.takeIf { problem }, item.failureShown,
             )
         }
     }
     is TimelineItem.Status -> if (item.tone == StatusTone.DANGER || item.event.type in problemEvents) {
-        StatusRefresh(item.event.type, item.tone, item.text, item.detail)
+        StatusRefresh(item.event.type, item.tone, item.text, item.detail, item.failedRun)
     } else null
     is TimelineItem.Tool -> item.takeIf { it.isCritical() }
     is TimelineItem.Activity -> item.takeIf { activityFailed(it.activity) || it.activity.status.wire in problemStatuses }

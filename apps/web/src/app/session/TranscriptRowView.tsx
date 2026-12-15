@@ -15,6 +15,7 @@ import { parseRoomEnvelope, roomTurnOf } from './roomTimeline';
 import { RoomContextDisclosure, RoomTurnMessage } from './RoomTurnView';
 import { MarkSourceContext } from './marks';
 import { timelineItemTime, type TimelineItem } from './model';
+import type { FailureNavigation } from './failurePresentation';
 import { RememberedScope, RememberedValues, useRemembered } from './rememberedState';
 import { AnswerActions, AssistantMessage, ImageBlock, MergedToolRow, MessageFooter, PlanBlock, StatusRow, TaskNotificationRow, ThoughtRow, toolIcons, ToolRow, TopicDivider, TurnTriggerBlock, useItemsDiffStats, UserMessage, type CallSenderInfo, type TurnAction } from './Timeline';
 import { groupAdjacentToolRunEntries, toolKind, toolRunSummary } from './toolView';
@@ -245,7 +246,7 @@ export interface RowContext {
   retryableFailedRunId?: string;
   retryFailedTurnBlockedReason?: string;
   onRetryFailedTurn?: (runId: string) => Promise<void> | void;
-  onOpenProviderSettings?: () => void;
+  failureNavigation?: FailureNavigation;
   onTurnAction?: (action: TurnAction, runId: string) => void;
   /** Fetches the whole of a row sent cut to a preview (sync v3). */
   onExpandRow?: (key: string) => Promise<boolean>;
@@ -586,7 +587,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         : context.callSender
           ? (isCallerTurn ? context.callSender : { kind: 'owner' as const, owner: context.owner })
           : undefined;
-      const message = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      const message = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} failureNavigation={context.failureNavigation} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
       content = roomEnvelope?.sections.length
         ? <div className="flex flex-col items-end gap-2"><RoomContextDisclosure sections={roomEnvelope.sections} />{message}</div>
         : message;
@@ -633,7 +634,8 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     onRetry={item.tone === 'danger' && latestTurn && settled && row.runId && row.runId === context.retryableFailedRunId && context.onRetryFailedTurn ? () => context.onRetryFailedTurn!(row.runId!) : undefined}
     retryDisabled={actionPending}
     retryBlockedReason={context.retryFailedTurnBlockedReason}
-    onOpenProviderSettings={item.tone === 'danger' ? context.onOpenProviderSettings : undefined}
+    navigation={context.failureNavigation}
+    failedRun={item.failedRun}
     footer={<MessageFooter text={row.answerText} showActions={settled} time={settled ? timelineItemTime(item) || undefined : undefined} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} {...footerProgress} />}
   />;
   return (

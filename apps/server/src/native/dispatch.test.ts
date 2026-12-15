@@ -1017,12 +1017,17 @@ describe('NativeDispatcher durable delivery', () => {
     store.updateSession(session.id, { terminalId, state: 'running' });
     saveNativeTerminal(store, store.getSession(session.id));
     const native = new FakeNative(store), runtime = makeRuntime(), send = dispatcher(store, native, runtime, workspace);
-    native.failBeforeWrite = new AppError('TERMINAL_NOT_RUNNING', 'terminal is unavailable', 409);
+    native.failBeforeWrite = new AppError('AGY_UPDATE_REQUIRED', 'Antigravity needs an update. Bearer private-value', 409, undefined,
+      { currentVersion: '1.5.18', minimumVersion: '1.5.25', versionKnown: 'yes' });
     cleanups.push(() => store.close(), () => send.close());
 
     send.kick();
     await until(() => store.getRun(run.id).state === 'failed', 'pre-write failure');
-    expect(store.getRun(run.id).native?.delivery).toBe('failed');
+    expect(store.getRun(run.id)).toMatchObject({
+      error: 'Antigravity needs an update. Bearer [REDACTED]',
+      errorRef: { code: 'AGY_UPDATE_REQUIRED', params: { currentVersion: '1.5.18', minimumVersion: '1.5.25', versionKnown: 'yes' } },
+      native: { delivery: 'failed' },
+    });
     expect(native.deliverCalls).toEqual([session.id]);
     expect(native.writes).toEqual([]);
     send.kick();

@@ -24,16 +24,30 @@ export function migrateNativeOutbox(): void {
   }
 }
 
-export function writeNativeOutbox(key: string, value: string): void {
+interface RecoveryAnnotations {
+  invalidReason?: string;
+  draftCleared?: boolean;
+  rejected?: boolean;
+  failure?: unknown;
+}
+
+export function nativeOutboxPayload<T extends RecoveryAnnotations>(record: T) {
+  const { invalidReason: _reason, draftCleared: _draft, rejected: _rejected, failure: _failure, ...input } = record;
+  return input;
+}
+
+export function writeNativeOutbox(key: string, value: string, updateOnly = false): void {
   const destination = prefix + key;
   const prior = localStorage.getItem(destination);
+  if (prior === null && updateOnly) return;
   if (prior !== null && prior !== value) {
     const old = JSON.parse(prior);
     const next = JSON.parse(value);
     // Recovery annotations may change; the submitted body, action and target may never change.
-    const { invalidReason: _oldReason, draftCleared: _oldDraft, rejected: _oldRejected, ...oldInput } = old;
-    const { invalidReason: _nextReason, draftCleared: _nextDraft, rejected: _nextRejected, ...nextInput } = next;
-    if (JSON.stringify(oldInput) !== JSON.stringify(nextInput)) throw new Error(i18n._(msg`保存的消息存在冲突，无法重试`));
+    if (JSON.stringify(nativeOutboxPayload(old)) !== JSON.stringify(nativeOutboxPayload(next))) throw new Error(i18n._(msg`保存的消息存在冲突，无法重试`));
+    value = JSON.stringify({ ...next, ...(old.draftCleared ? { draftCleared: true } : {}),
+      ...(old.rejected ? { rejected: true } : {}), ...(old.failure && !next.failure ? { failure: old.failure } : {}),
+      ...(old.invalidReason ? { invalidReason: old.invalidReason } : {}) });
   }
   localStorage.setItem(destination, value);
   if (localStorage.getItem(destination) !== value) throw new Error(i18n._(msg`无法保存待发送消息，请检查浏览器存储空间`));

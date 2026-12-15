@@ -3799,6 +3799,16 @@
         }
       }
     },
+    "查看原始错误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show original error"
+          }
+        }
+      }
+    },
     "主对话" : {
       "localizations" : {
         "en" : {

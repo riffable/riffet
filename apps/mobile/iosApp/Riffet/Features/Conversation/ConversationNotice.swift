@@ -1,6 +1,20 @@
 import SwiftUI
 import RiffetKit
 
+@MainActor
+func conversationFailureRecovery(_ target: String, session: Session, workbench: Workbench,
+                                 openTerminal: (() -> Void)?, openSettings: @escaping (String) -> Void) -> (() -> Void)? {
+    guard session.archivedAt == nil, workbench.visibleSessionID == session.id else { return nil }
+    if target == "terminal", session.terminalId != nil, workbench.status?.phase != .offline {
+        return openTerminal
+    }
+    if target == "settings" || target == "provider", workbench.serverOf(session.id).isEmpty,
+       AgentID.builtin(session.agentID).map(availableManagementBackends(workbench).contains) == true {
+        return { openSettings(target) }
+    }
+    return nil
+}
+
 /// The snapshot owns the reason and exits; this view only confirms destructive exits and opens the terminal.
 struct ConversationBlockageNotice: View {
     let workbench: Workbench

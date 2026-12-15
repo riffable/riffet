@@ -5,7 +5,7 @@ import type { NativeQueue, NativeRunRecovery, NativeRunStopRequest, NativeStatus
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
 import { AppError, isNativeOperationDeferred, errorRefOf, runFailure } from '../errors.js';
-import { redactSensitiveText } from '../settings/config-documents.js';
+import { safeDiagnostic } from '../../../../packages/plugin-api/src/kit/error-diagnostics.js';
 import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, steerTurnEnded, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import { ExecutionAdapter, type TurnDeliveryResult } from './execution-adapter.js';
@@ -698,7 +698,7 @@ export class SessionActor {
     const run = this.store.getRun(runId);
     const delivery = inputStep(run, 'native/session-actor.recoverDelivery');
     if (delivery === 'other') return;
-    const message = error instanceof Error ? error.message : '无法执行消息';
+    const message = safeDiagnostic(error instanceof Error ? error.message : '无法执行消息');
     const code = error instanceof AppError ? error.code : '';
     if (delivery === 'writing' && (LAUNCH_REFUSED.has(code) || code === INPUT_NOT_TAKEN)) {
       // The fence went down, but either the terminal service refused the launch before any process existed or
@@ -707,13 +707,13 @@ export class SessionActor {
       const { dispatchAt: _dispatchAt, ...timings } = run.native?.timings ?? {};
       this.store.applyRunEvent(runId, { type: 'not_sent', restorable: true }, {
         delivery: 'failed', stage: 'prepare', timings,
-        diagnostic: { code, message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
+        diagnostic: { code, message, stage: run.native?.stage, at: new Date().toISOString() },
       }, { state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: code === INPUT_NOT_TAKEN ? 'input' : 'launch' }) });
     } else if (delivery === 'writing' || delivery === 'awaiting_echo') {
       this.store.applyRunEvent(runId, { type: 'unconfirmed', cause: 'no_receipt' }, {
         delivery: 'uncertain', stage: 'confirmation',
         diagnostic: { ...(error instanceof AppError ? { code: error.code } : {}),
-          message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() },
+          message, stage: run.native?.stage, at: new Date().toISOString() },
       }, { state: 'interrupted', ...runFailure('RUN_DELIVERY_UNCONFIRMED') });
     } else if (delivery === 'preparing') {
       if (code === 'NATIVE_STEER_FALLBACK_UNPROVEN' && run.native?.inputReleaseProofRequired) {
@@ -736,7 +736,7 @@ export class SessionActor {
         const blockedAt = (code === 'CLI_BUSY' || code === 'CLI_INTERACTION_REQUIRED') && !softWait ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
         // Why the backend turned the message back. Without it a run that waited for minutes leaves no trace of which check held it.
-        const diagnostic = { code, message: redactSensitiveText(message).slice(0, 1000), stage: 'waiting', at: new Date().toISOString() };
+        const diagnostic = { code, message, stage: 'waiting', at: new Date().toISOString() };
         if (blockedAt !== undefined && this.clock.elapsedSince(blockedAt) >= limit) {
           this.store.applyRunEvent(runId, { type: 'not_sent', restorable: true }, { delivery: 'failed', stage: 'prepare', timings, diagnostic }, {
             state: 'failed', ...runFailure('RUN_NOT_SENT', { reason: 'terminal' }),
@@ -751,7 +751,7 @@ export class SessionActor {
         this.store.applyRunEvent(run.id, refusal, { delivery: 'queued', stage: initial.stage === 'interrupt_followup' ? 'interrupt_followup' : code === 'CLI_INTERACTION_REQUIRED' ? 'interaction' : 'waiting', timings: blockedAt === undefined ? timings : { ...timings, blockedAt }, diagnostic }, { state: 'queued', error: undefined });
       } else {
         this.store.applyRunEvent(runId, { type: 'not_sent', restorable: true }, { delivery: 'failed', stage: 'prepare',
-          diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(message).slice(0, 1000), stage: run.native?.stage, at: new Date().toISOString() } },
+          diagnostic: { ...(code ? { code } : {}), message, stage: run.native?.stage, at: new Date().toISOString() } },
         { state: 'failed', error: message, errorRef: errorRefOf(error) });
       }
     }
@@ -824,6 +824,7 @@ export class SessionActor {
         const failed = this.store.getRun(runId);
         const delivery = inputStep(failed, 'native/session-actor.steer.failed');
         const code = error instanceof AppError ? error.code : undefined;
+        const message = safeDiagnostic(error instanceof Error ? error.message : String(error));
         if (delivery === 'queued' || delivery === 'preparing') {
           if (code === 'STEER_TARGET_CHANGED' || code === 'NATIVE_STEER_TARGET_GONE' || code === 'NATIVE_INTERRUPT_IN_PROGRESS' || code === 'DISPATCH_STOPPED') {
             this.requeueSteer(runId);
@@ -831,9 +832,9 @@ export class SessionActor {
             this.pendingSteerOutcomes.delete(runId);
             this.store.applyRunEvent(runId, { type: 'not_sent', restorable: true }, {
               delivery: 'failed', stage: 'steer_rejected',
-              diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 1000), stage: failed.native?.stage, at: new Date().toISOString() },
+              diagnostic: { ...(code ? { code } : {}), message, stage: failed.native?.stage, at: new Date().toISOString() },
             }, {
-              state: 'failed', ...(error instanceof Error ? { error: error.message, errorRef: errorRefOf(error) } : runFailure('RUN_NOT_SENT', { reason: 'steer' })),
+              state: 'failed', ...(error instanceof Error ? { error: message, errorRef: errorRefOf(error) } : runFailure('RUN_NOT_SENT', { reason: 'steer' })),
             });
           }
         } else if (agree('native/session-actor.steer.unsettled', !['observed', 'failed', 'cancelled'].includes(failed.native!.delivery),
@@ -841,9 +842,9 @@ export class SessionActor {
           const definite = !failed.native!.inputReleaseProofRequired && code !== undefined && ['STEER_TARGET_CHANGED', 'STEER_REJECTED', 'STEER_UNSUPPORTED', 'RUN_CANCELLED'].includes(code);
           if (definite) this.pendingSteerOutcomes.delete(runId);
           this.store.applyRunEvent(runId, definite ? { type: 'rejected' } : { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: definite ? 'failed' : 'uncertain', stage: definite ? 'steer_rejected' : 'steer_confirmation',
-            diagnostic: { ...(code ? { code } : {}), message: redactSensitiveText(error instanceof Error ? error.message : String(error)).slice(0, 1000), stage: failed.native?.stage, at: new Date().toISOString() },
+            diagnostic: { ...(code ? { code } : {}), message, stage: failed.native?.stage, at: new Date().toISOString() },
           }, {
-            state: definite ? 'failed' : 'interrupted', ...(definite && error instanceof Error ? { error: error.message, errorRef: errorRefOf(error) } : runFailure('RUN_DELIVERY_UNCONFIRMED')),
+            state: definite ? 'failed' : 'interrupted', ...(definite && error instanceof Error ? { error: message, errorRef: errorRefOf(error) } : runFailure('RUN_DELIVERY_UNCONFIRMED')),
           });
         }
       }

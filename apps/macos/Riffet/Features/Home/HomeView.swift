@@ -425,12 +425,26 @@ struct HomeView: View {
 
     @ViewBuilder
     private var status: some View {
-        if let catalog = currentCatalog, !catalog.available {
+        if let failure = workbench.homeCreationError, failure.detail != nil || failure.code != nil {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: failure.message) { EmptyView() }
+                if let detail = failure.detail {
+                    let label = String(localized: "查看原始错误")
+                    DisclosureGroup(failure.code.map { label + " · " + $0 } ?? label) {
+                        Text(detail).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .foregroundStyle(palette.fg3)
+                } else if let code = failure.code {
+                    Text(code).foregroundStyle(palette.fg3).textSelection(.enabled)
+                }
+            }
+        } else if let catalog = currentCatalog, !catalog.available {
             HStack(spacing: Space.sm) {
                 Label(catalog.reason ?? String(localized: "\(catalog.label) 当前不可用"), icon: "exclamationmark.triangle").foregroundStyle(palette.danger)
                 Button("重新检测") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
             }
-        } else if let error = error ?? workbench.homeCreationError {
+        } else if let error = error ?? workbench.homeCreationError?.message {
             HStack(spacing: Space.sm) {
                 Label(error, icon: "xmark.octagon").foregroundStyle(palette.danger)
                 if pendingCreation != nil { Button("重试") { create() }.buttonStyle(ChipButtonStyle()).disabled(creating) }
@@ -802,8 +816,9 @@ struct HomeView: View {
                 try workbench.store.acknowledgePreparedCreation(id: request.id)
                 pendingCreation = nil
             } catch {
-                if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true,
-                   let request = pendingCreation {
+                let rejection = ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)
+                    .flatMap { TimelineFormatKt.presentCreationFailure(error: $0) }
+                if rejection != nil, let request = pendingCreation {
                     do {
                         try workbench.store.discardPreparedCreation(id: request.id)
                         UserDefaults.standard.removeObject(forKey: pendingKey)
@@ -811,7 +826,7 @@ struct HomeView: View {
                     } catch { /* Keep the request if clearing its durable record fails. */ }
                 }
                 prewarm.sendFailed()
-                workbench.homeCreationError = error.riffetMessage
+                workbench.homeCreationError = rejection ?? FailureDisplay(message: error.riffetMessage, code: nil, detail: nil, recoveryTarget: nil)
             }
             creating = false
         }

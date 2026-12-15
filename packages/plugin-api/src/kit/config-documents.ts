@@ -5,9 +5,10 @@ import { AppError } from './errors.js';
 import { pathKey } from './paths.js';
 import { assertWithin } from './workspace.js';
 
-const REDACTED = '[REDACTED]';
+import { hasUnsupportedConfigSecrets, redactSensitiveText, REDACTED, SECRET_KEY } from './error-diagnostics.js';
+export { hasUnsupportedConfigSecrets, redactSensitiveText } from './error-diagnostics.js';
+
 export const MAX_CONFIG_DOCUMENT_BYTES = 1024 * 1024;
-const SECRET_KEY = /(?:secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key)/i;
 const fileWriteLocks = new Map<string, Promise<void>>();
 
 export async function withConfigFileLock<T>(filePath: string, operation: () => Promise<T>): Promise<T> {
@@ -30,32 +31,6 @@ export function hashConfigContent(data: Buffer | string): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
-function redactText(content: string): string {
-  if (hasUnsupportedConfigSecrets(content)) return '[REDACTED: multiline credentials require the native editor]';
-  return content
-    .replace(/((?:["'][^"']*(?:secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key)[^"']*["']|(?:secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key))\s*[:=]\s*)(["'])(.*?)(\2)/gi, `$1$2${REDACTED}$4`)
-    .replace(/((?:["'][^"']*(?:secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key)[^"']*["']|(?:secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key))\s*[:=][ \t]*)([^\s,"';}][^\s,;}]*)/gi, `$1${REDACTED}`)
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, `$1${REDACTED}`)
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,})\b/g, REDACTED);
-}
-
-/** Raw formats cannot safely round-trip multiline secret values without a native parser. */
-export function hasUnsupportedConfigSecrets(content: string): boolean {
-  try { JSON.parse(content); return false; } catch { /* JSON uses the recursive projection. */ }
-  if (/-----BEGIN[^\r\n]*PRIVATE KEY-----/.test(content)) return true;
-  return content.split(/\r?\n/).some(line => {
-    const field = line.match(/^\s*(?:-\s*)?([\w.\-"']+)\s*[:=][ \t]*(.*)$/);
-    if (!field || !SECRET_KEY.test(field[1])) return false;
-    const value = field[2].trim();
-    if (!value || /^(?:[|>][+\-\d]*\s*(?:#.*)?$|"""|'''|\[|\{)/.test(value)) return true;
-    if (value.startsWith('"')) return !/^"(?:[^"\\]|\\.)*"/.test(value);
-    if (value.startsWith("'")) return !/^'[^']*'/.test(value);
-    return /\s/.test(value.split(/\s+#/)[0].trim());
-  });
-}
-
-export function redactSensitiveText(content: string): string { return redactText(content); }
-
 function redactJson(value: unknown, key = ''): unknown {
   if (SECRET_KEY.test(key)) {
     if (typeof value === 'string' && value.length) return REDACTED;
@@ -66,7 +41,7 @@ function redactJson(value: unknown, key = ''): unknown {
       return result;
     }
   }
-  if (typeof value === 'string') return redactText(value);
+  if (typeof value === 'string') return redactSensitiveText(value);
   if (Array.isArray(value)) return value.map(item => redactJson(item));
   if (value && typeof value === 'object') {
     const result: Record<string, unknown> = {};
@@ -79,7 +54,7 @@ function redactJson(value: unknown, key = ''): unknown {
 /** Preserve the existing settings editor's redaction format. Other text formats use conservative token redaction. */
 export function redactConfigDocument(content: string): string {
   try { return JSON.stringify(redactJson(JSON.parse(content)), null, 2); }
-  catch { return redactText(content); }
+  catch { return redactSensitiveText(content); }
 }
 
 function restoreJsonSecrets(original: unknown, submitted: unknown, key = ''): unknown {

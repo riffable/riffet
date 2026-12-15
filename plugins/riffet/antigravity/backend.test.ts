@@ -716,6 +716,26 @@ it('writes a 330-second tool timeout for the session Riffet MCP server before la
   expect(f.backend.traits.mcpToolTimeoutSeconds).toBe(330);
 });
 
+it('reports the detected and minimum versions when a launch would share an unsafe data root', async () => {
+  const f = await fixture();
+  delete f.context.session.terminalId;
+  delete f.context.session.nativeSessionId;
+  const sourceDir = join(f.cwd, 'profile');
+  f.context.profile.config.sourceDir = sourceDir;
+  f.host.view.sessions = () => [{ ...f.context.session, id: otherId, terminalId: 'other-terminal' }];
+  f.host.error = (code, message, statusCode, params) => new kit.AppError(code, message, statusCode, undefined, params);
+  f.host.terminals.launch = vi.fn();
+  await writeJson(join(hub(f.backend).stateDir, 'sessions', otherId, 'initialized.json'), { version: 2, geminiDir: sourceDir });
+  const stdout = 'agy v1.5.24-beta.3';
+  vi.spyOn(kit, 'runProcess').mockResolvedValue({ code: 0, stdout, stderr: '', stdoutData: Buffer.from(stdout), stderrData: Buffer.alloc(0), timedOut: false, truncated: false });
+
+  await expect(f.backend.open(f.host, f.context)).rejects.toMatchObject({
+    code: 'AGY_UPDATE_REQUIRED', statusCode: 409,
+    params: { currentVersion: '1.5.24-beta.3', minimumVersion: '1.5.25', versionKnown: 'yes' },
+  });
+  expect(f.host.terminals.launch).not.toHaveBeenCalled();
+});
+
 it('opens a side chat in a private scope, refuses an unexpected native agent and removes its files', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-agy-side-test-'));
   directories.push(stateDir);

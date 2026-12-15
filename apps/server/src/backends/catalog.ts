@@ -5,7 +5,7 @@ import type {
   AccountUsageSummary, GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
   NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
-import { AppError } from '../errors.js';
+import { AppError, redactError } from '../errors.js';
 import type { TerminalLaunchEnv } from '../terminal/service.js';
 import { invalidateMuxProbe, probeMux } from '../terminal/mux-bin.js';
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
@@ -85,6 +85,11 @@ export function safeBackendReason(reason: string, profile: Pick<NativeBackendPro
     .replace(/(\b(?:secret|token|password|credential|api[_-]?key|authorization)\b\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?[^\s,;}]+/gi, '$1[REDACTED]')
     .replace(/\bBearer\s+[^\s,;}]+/gi, 'Bearer [REDACTED]')
     .slice(0, 1000);
+}
+
+/** A driver's profile can carry credentials that only its call site knows. */
+export function redactBackendError(error: unknown, profile: Pick<NativeBackendProfileConfig, 'config'>): unknown {
+  return error instanceof Error ? redactError(error, text => safeBackendReason(text, profile)) : error;
 }
 
 /**
@@ -325,9 +330,7 @@ export class BackendCatalog {
       try { await run(request); }
       catch (error) {
         request.signal.throwIfAborted();
-        const reason = safeBackendReason(error instanceof Error ? error.message : 'The agent could not answer', profile);
-        if (error instanceof AppError) throw new AppError(error.code, reason, error.statusCode);
-        throw new Error(reason);
+        throw redactBackendError(error instanceof Error ? error : new Error('The agent could not answer'), profile);
       }
     };
   }

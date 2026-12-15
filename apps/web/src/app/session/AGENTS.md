@@ -41,22 +41,15 @@ co-change:
 - 输入框高亮层（`agentMentions.tsx#ComposerMentionLayer`）排在 textarea 之前，按 textarea 元素本身（`Composer.tsx#Composer` 的回调 ref 存成 state）测量，不读 ref：它的 layout effect 先于 textarea 挂 ref 执行，草稿一挂载就带标记时（切回会话）读 ref 只会拿到 `null`，之后不再测量。
 
 ## 外部行为
-
+- `Timeline.tsx#UserMessage` 在确认发送失败且没有对应失败记录时展示原因和恢复操作。有 `native.diagnostic` 时也要优先按错误码查文案，原始诊断只折叠一层。恢复动作读 `RunStanding`，目录中的 `target` 只用于导航。
 - `useComposerUploads.ts` 在同一次上传中固定目标服务器，普通文件按服务端确认的偏移分块上传，重试换上传 ID。进度只在附件芯片订阅，草稿只保留元数据。首页任务和快速聊天共享草稿，切到直连模型发送前还要检查已有附件是否超出内联上限。
-
 - `slashRouting.ts` 只将完整的首个斜杠标记交给命令分发。无参查询的菜单、提交和定时发送共用一份归属判定。选区引用拼成 Markdown 前先核对命令，避免误发为普通消息。目录未完整加载时保留本地写操作的草稿，避免抢占尚未发现的同名技能。
-
 - `toolView.ts#groupAdjacentToolRunEntries` 在调用执行中就按相邻的 `mergeKey` 合并。回合结束后，仍缺结果的调用单独保留「未完成」。
 - `ComposerDock` 在排队区域说明消息等待新设置生效；等待期间只提供队列编辑和移除，派发由服务端按当前生效设置恢复。
-
 - 会话右栏和会话信息里的子 Agent 按最近一轮开始时间倒序排列，缺少回合时间时用父调用的开始时间。折叠时仍显示所有运行中的子 Agent。
-
 - 收到 Agent 的待操作原因后，按会话的终端能力或所在服务器给出处理入口。由读者决定何时打开终端。结构化审批仍在原有卡片处理，模型直连失败的配置入口放在该分支的失败行。
-
 - 正文宽度手柄的命中区贯穿正文高度。「双击恢复默认宽度」的提示放在手柄侧面，与静止时居中的短线对齐。
-
 - 展开会话中的 Claude `Read` 图片时，`TimelineTools.tsx#ToolImage` 通过原会话读取当次工具返回的图片。子 Agent 转录沿用原会话的图片来源，分享页使用分享包中的图片。
-
 - 同服务器的调用交付消息在来源会话与 worktree 归属都已确认时，正文相对文件链接、磁盘图片和交互预览都以被调用会话的 worktree 根为准。已报告分支但缺少来源 worktree 时，相对引用保持为文字。产出 Diff 优先读记录变更的会话快照，工作区比较读取文件所在 worktree 的 Git 状态。
 
 - 工作台返回会话时，`TranscriptView.tsx#TranscriptView` 按本次访问的行 ID 和视口偏移恢复阅读位置，从调用行离开时优先恢复那一行。复用 `useTranscriptScroll.ts#useTranscriptScroll` 和已有的分页定位。过程分组可按已挂载的行或虚拟列表位置定位。恢复后的目标继续作为阅读锚点，直到用户接管滚动，避免延迟展开的过程块移动调用行。访问记录只保留可序列化的坐标。

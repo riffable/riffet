@@ -45,14 +45,15 @@ function eventOf(row: TimelineRow, sessionId: string): ProjectedEvent {
   return { ...base, projectionKey: row.key, sourceEvents };
 }
 
-/** The item for one row, or nothing for a kind this client does not render. [run] is the Run a prompt row stands for. */
+/** The item for one row, or nothing for a kind this client does not render. [run] is the Run associated with a prompt or its failure. */
 export function timelineItem(row: TimelineRow, sessionId: string, run?: Run, failureShown = false): TimelineItem | undefined {
   if (!KINDS.has(row.kind)) return undefined;
   const held = items.get(row);
   if (held && held.sessionId === sessionId && held.run === run && (held.item.kind !== 'user' || Boolean(held.item.failureShown) === failureShown)) return held.item;
   const { pos: _pos, turn: _turn, seq: _seq, rev: _rev, runId: _runId, event: _event, truncated, pending: _pending, ...fields } = row as TimelineRow & { pending?: unknown; subagent?: unknown };
   const event = held?.sessionId === sessionId ? held.item.event : eventOf(row, sessionId);
-  const item = { ...fields, turn: row.turn, event, ...(row.kind === 'user' && run ? { run, ...(failureShown ? { failureShown } : {}) } : {}) } as TimelineItem;
+  const failedRun = row.kind === 'status' && row.event.type === 'run_failed' && run && runFailed(run) ? run : undefined;
+  const item = { ...fields, turn: row.turn, event, ...(failedRun ? { failedRun } : {}), ...(row.kind === 'user' && run ? { run, ...(failureShown ? { failureShown } : {}) } : {}) } as TimelineItem;
   if (truncated) truncations.set(item, truncated);
   items.set(row, { sessionId, run, item });
   return item;
@@ -91,7 +92,8 @@ export function timelineItems(rows: readonly TimelineRow[], sessionId: string, r
     const outcome = run ? nativeTaskOutcome(run) : undefined;
     const failureShown = Boolean(run && runFailed(run) && outcome !== 'unknown'
       && (failedRuns.has(run.id) || outcome === 'failed' && run.native?.nativeTurnId && failedTurns.has(run.native.nativeTurnId)));
-    const item = timelineItem(row, sessionId, run, failureShown);
+    const failureId = row.kind === 'status' && row.event.type === 'run_failed' ? row.runId ?? row.event.runId : undefined;
+    const item = timelineItem(row, sessionId, failureId ? byId.get(failureId) : run, failureShown);
     if (item) next.push(item);
   }
   if (previous && previous.length === next.length && next.every((item, index) => item === previous[index])) return previous as TimelineItem[];

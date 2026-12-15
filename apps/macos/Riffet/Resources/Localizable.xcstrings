@@ -8663,6 +8663,16 @@
         }
       }
     },
+    "查看原始错误": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show original error"
+          }
+        }
+      }
+    },
     "发送审阅": {
       "localizations": {
         "en": {

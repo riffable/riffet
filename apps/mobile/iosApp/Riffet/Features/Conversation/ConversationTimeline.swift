@@ -67,6 +67,7 @@ private struct ConversationDisclosureStateKey: EnvironmentKey { static let defau
 private struct ConversationSelectTextKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
 private struct ConversationQuoteKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
 private struct ConversationRetryFailedRunKey: EnvironmentKey { static let defaultValue: ((Run) -> Void)? = nil }
+private struct ConversationFailureRecoveryKey: EnvironmentKey { static let defaultValue: ((String) -> (() -> Void)?)? = nil }
 
 /// Keep explicit reading choices for this conversation while native cells are reused.
 /// This contains only small flags; content, rendered views and persistent data live elsewhere.
@@ -115,6 +116,10 @@ extension EnvironmentValues {
     var conversationRetryFailedRun: ((Run) -> Void)? {
         get { self[ConversationRetryFailedRunKey.self] }
         set { self[ConversationRetryFailedRunKey.self] = newValue }
+    }
+    var conversationFailureRecovery: ((String) -> (() -> Void)?)? {
+        get { self[ConversationFailureRecoveryKey.self] }
+        set { self[ConversationFailureRecoveryKey.self] = newValue }
     }
     var conversationReadAction: () -> Void {
         get { self[ConversationReadActionKey.self] }
@@ -261,6 +266,7 @@ struct ConversationTimelineItem: View {
     @Environment(\.conversationSelectText) private var selectText
     @Environment(\.conversationQuote) private var quote
     @Environment(\.conversationRetryFailedRun) private var retryFailedRun
+    @Environment(\.conversationFailureRecovery) private var failureRecovery
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
     @State private var statusExpanded = false
@@ -286,6 +292,7 @@ struct ConversationTimelineItem: View {
                 && blockage?.target?.runId == user.run?.id && blockage?.deadline == nil && blockage?.actions.isEmpty == false
                 && blockage?.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) == true
             let blockageCheck = messageOwnsCheck ? blockage?.actions.first : nil
+            let sendFailure = user.failureShown || noticeOwnsRecovery || messageOwnsCheck ? nil : TimelineFormatKt.presentSendFailure(run: user.run)
             let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(Array(user.attachments.enumerated()), id: \.offset) { _, attachment in
@@ -322,7 +329,9 @@ struct ConversationTimelineItem: View {
                         }
                     }
                 }
-                if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
+                if let sendFailure, let run = user.run {
+                    sendFailureNotice(sendFailure, run: run, key: user.key)
+                } else if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
                    case let label = messageOwnsCheck ? (blockage.map({ L10n.shared.blockageTitle(blockage: $0) }) ?? "") : nativeDeliveryLabel(run, stopShown: stopShown && !(blockage?.reason == "stop_release_unconfirmed" && blockage?.target?.runId == run.id), hasTurnOutput: hasTurnOutput), !label.isEmpty {
                     let status = Label { Text(label) } icon: {
                         if run.isSteer() { Image(systemName: "arrow.turn.up.right") }
@@ -360,8 +369,8 @@ struct ConversationTimelineItem: View {
                             Button(recovery.queuedRunIds.isEmpty ? String(localized: "继续对话", bundle: .riffet) : String(localized: "继续发送 \(recovery.queuedRunIds.count) 条消息", bundle: .riffet)) { confirmContinue = true }
                         }
                     }.riffetFont(.caption).disabled(checking || (blockageCheck != nil && workbench.blockageActionPending) || workbench.sendState.pendingRunIds.contains(run.id))
-                } else if let run = user.run, run.isFailedRun(), !needsCheck, let retryFailedRun {
-                    Button(String(localized: "重试发送", bundle: .riffet)) { retryFailedRun(run) }
+                } else if let run = user.run, TimelineFormatKt.canRerunFailedTask(run: run), !needsCheck, let retryFailedRun {
+                    Button(String(localized: "重试", bundle: .riffet)) { retryFailedRun(run) }
                         .riffetFont(.caption).foregroundStyle(palette.accent)
                         .disabled(workbench.sendState.pendingRunIds.contains(run.id))
                 }
@@ -385,18 +394,8 @@ struct ConversationTimelineItem: View {
                         if let selectText { Button("选择文字", systemImage: "selection.pin.in.out") { selectText(user.text) } }
                         if let quote { Button("引用", systemImage: "text.quote") { quote(user.text) } }
                     }
-                    if let run = user.run, workbench.selected?.id == run.sessionId, SessionComposerKt.canRestoreUnsentMessage(run: run) {
-                        Button("恢复未发送内容", systemImage: "arrow.uturn.backward") { Task { await workbench.perform {
-                            guard let taken = try await workbench.store.takeBackQueued(run: run) else { return }
-                            let draft = workbench.drafts.draft("session.\(run.sessionId)")
-                            if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.text = taken.text }
-                            else if draft.text != taken.text { draft.text += "\n\n" + taken.text }
-                            let ids = Set(draft.attachments.map(\.id)); draft.attachments.append(contentsOf: taken.attachments.filter { !ids.contains($0.id) })
-                            for reference in taken.context {
-                                if !draft.references.contains(reference) { draft.references.append(reference) }
-                            }
-                            draft.save()
-                        } } }
+                    if sendFailure == nil, let run = user.run, canRestore(run) {
+                        Button("恢复未发送内容", systemImage: "arrow.uturn.backward") { restore(run) }
                     }
                 }
                 .accessibilityAction(named: "复制消息") { UIPasteboard.general.string = user.text }
@@ -415,7 +414,10 @@ struct ConversationTimelineItem: View {
         case let .image(image): ConversationImage(workbench: workbench, projectID: projectID, source: image.src)
         case let .status(status):
             Group {
-                if let detail = status.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let failure = TimelineFormatKt.presentRecordedFailure(item: status) {
+                    ConversationFailureNotice(failure: failure, stateID: "status." + status.key, actions: recoveryActions(for: failure))
+                        .riffetTypeBoundary()
+                } else if let detail = status.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     DisclosureGroup(isExpanded: Binding(
                         get: { disclosureState?["status." + status.key] ?? statusExpanded },
                         set: { expanded in
@@ -435,6 +437,80 @@ struct ConversationTimelineItem: View {
         case let .taskNotification(notice): ConversationTaskNotice(notice: notice, root: workbench.projectRoot(projectID))
         case let .activity(item): ConversationActivityRow(item: item, workbench: workbench)
         }
+    }
+
+    private func canRestore(_ run: Run) -> Bool {
+        workbench.selected?.id == run.sessionId && workbench.selected?.archivedAt == nil
+            && SessionComposerKt.canRestoreUnsentMessage(run: run)
+            && !workbench.sendState.pendingRunIds.contains(run.id)
+    }
+
+    private func restore(_ run: Run) {
+        guard canRestore(run) else { return }
+        Task { await workbench.perform {
+            guard let taken = try await workbench.store.takeBackQueued(run: run) else { return }
+            let draft = workbench.drafts.draft("session.\(run.sessionId)")
+            if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft.text = taken.text }
+            else if draft.text != taken.text { draft.text += "\n\n" + taken.text }
+            let ids = Set(draft.attachments.map(\.id))
+            draft.attachments.append(contentsOf: taken.attachments.filter { !ids.contains($0.id) })
+            for reference in taken.context {
+                if !draft.references.contains(reference) { draft.references.append(reference) }
+            }
+            draft.save()
+        } }
+    }
+
+    private func sendFailureNotice(_ failure: FailureDisplay, run: Run, key: String) -> some View {
+        var actions: [RiffetNoticeAction] = []
+        if canRestore(run) {
+            actions.append(.init(id: "restore", title: String(localized: "恢复未发送内容", bundle: .riffet), action: { restore(run) }))
+        }
+        return ConversationFailureNotice(failure: failure, title: String(localized: "发送失败", bundle: .riffet), stateID: "send-failure." + key,
+                                         actions: actions + recoveryActions(for: failure))
+            .riffetTypeBoundary()
+    }
+
+    private func recoveryActions(for failure: FailureDisplay) -> [RiffetNoticeAction] {
+        guard let target = failure.recoveryTarget, let open = failureRecovery?(target) else { return [] }
+        let title = target == "terminal" ? L10n.shared.openTerminalLabel() : L10n.shared.requiredSettingsLabel(agentSettings: target == "settings")
+        return [.init(id: target, title: title, action: open)]
+    }
+}
+
+struct ConversationFailureNotice: View {
+    let failure: FailureDisplay
+    var title: String? = nil
+    let stateID: String
+    var actions: [RiffetNoticeAction] = []
+    @State private var open = false
+    @Environment(\.conversationDisclosureState) private var disclosureState
+    @Environment(\.conversationReadAction) private var readAction
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: RiffetMetrics.groupInset) {
+            RiffetNotice(kind: .error, title: title, message: failure.message, boxed: true, additionalActions: actions)
+            if let detail = failure.detail {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { disclosureState?[stateID] ?? open },
+                    set: { value in
+                        readAction()
+                        if let disclosureState { disclosureState[stateID] = value }
+                        else { open = value }
+                    }
+                )) {
+                    ConversationCode(text: detail, language: "output", output: true, stateID: stateID)
+                } label: {
+                    let label = String(localized: "查看原始错误", bundle: .riffet)
+                    Text(failure.code.map { "\(label) · \($0)" } ?? label)
+                }
+            } else if let code = failure.code {
+                Text(code).textSelection(.enabled)
+            }
+        }
+        .riffetFont(.caption)
+        .foregroundStyle(palette.fg3)
     }
 }
 

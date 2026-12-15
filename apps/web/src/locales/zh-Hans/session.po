@@ -196,6 +196,10 @@ msgid "「{title}」需要你处理"
 msgstr "「{title}」需要你处理"
 
 #: src/app/session/TimelineBlocks.tsx
+msgid "Agent 设置"
+msgstr "Agent 设置"
+
+#: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
 msgstr "Agent 附加的图片"
 
@@ -526,8 +530,8 @@ msgstr "任务 ID：{0}"
 msgid "任务信息"
 msgstr "任务信息"
 
-#: src/app/session/nativeRunCommands.ts
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "任务失败"
 msgstr "任务失败"
 
@@ -860,12 +864,9 @@ msgid "发送中"
 msgstr "发送中"
 
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "发送失败"
 msgstr "发送失败"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "发送失败，可恢复内容后重试"
-msgstr "发送失败，可恢复内容后重试"
 
 #: src/app/session/Composer.tsx
 #: src/app/session/ComposerPickers.tsx
@@ -1671,6 +1672,7 @@ msgid "打开原会话"
 msgstr "打开原会话"
 
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "打开终端"
 msgstr "打开终端"
 
@@ -2811,14 +2813,6 @@ msgstr "补充"
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "补充到当前任务"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "补充未发送，可恢复内容后重试"
-msgstr "补充未发送，可恢复内容后重试"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "补充未发送，输入已保留"
-msgstr "补充未发送，输入已保留"
 
 #: src/app/session/speed.ts
 msgid "观测到的模型响应时间（含首字延迟）"

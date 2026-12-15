@@ -24,6 +24,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 - 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
+- 明确拒绝的待发消息保留服务端错误码和参数，已存在的失败记录负责显示该次错误。恢复权限取 `RunStanding`，错误目录只提供可用的导航建议。
 - 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
 - 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
 - `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。

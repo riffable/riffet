@@ -14,6 +14,8 @@ enum TranscriptAction {
     case retryHistory
     case checkRun(Run)
     case retryRun(Run)
+    case restoreFailedInput(Run)
+    case openFailureRecovery(sessionId: String, target: String)
     case openFile(path: String, line: Int?)
     case openURL(URL)
     case openImage(ImageViewer.Item)

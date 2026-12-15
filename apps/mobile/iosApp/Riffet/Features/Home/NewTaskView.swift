@@ -873,8 +873,11 @@ struct NewTaskView: View {
                 RiffetNotice(kind: .warning, message: activeServer.map { "\($0.name) · \(reason)" } ?? reason, boxed: true)
             }
             if let reason = catalog?.reason, catalog?.available == false { RiffetNotice(kind: .warning, message: reason, boxed: true) }
-            if let error = draft.error { RiffetNotice(kind: .error, message: error, boxed: true) }
-            if draft.pendingCreationID != nil {
+            if let failure = draft.rejectedCreation {
+                ConversationFailureNotice(failure: failure, stateID: "creation-failure")
+                    .riffetTypeBoundary()
+            } else if let error = draft.error { RiffetNotice(kind: .error, message: error, boxed: true) }
+            if draft.pendingCreationID != nil, draft.rejectedCreation == nil {
                 RiffetNotice(kind: .info, message: String(localized: "上次提交尚未取得确认。重试会使用同一个请求，不会重新创建任务。", bundle: .riffet),
                              actionTitle: String(localized: "停止跟踪这次提交", bundle: .riffet), action: { if !sending { discardPending = true } }, boxed: true)
             }
@@ -1073,7 +1076,7 @@ struct NewTaskView: View {
                 }
             }
             onStart(session)
-        } catch { draft.error = error.riffetMessage }
+        } catch { draft.handleCreationFailure(error, store: workbench.store) }
     }
 }
 

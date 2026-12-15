@@ -196,6 +196,10 @@ msgid "「{title}」需要你处理"
 msgstr "“{title}” needs your attention"
 
 #: src/app/session/TimelineBlocks.tsx
+msgid "Agent 设置"
+msgstr "Agent settings"
+
+#: src/app/session/TimelineBlocks.tsx
 msgid "Agent 附加的图片"
 msgstr "Images attached by the agent"
 
@@ -526,8 +530,8 @@ msgstr "Task ID: {0}"
 msgid "任务信息"
 msgstr "Task info"
 
-#: src/app/session/nativeRunCommands.ts
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "任务失败"
 msgstr "Task failed"
 
@@ -860,12 +864,9 @@ msgid "发送中"
 msgstr "Sending"
 
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "发送失败"
 msgstr "Send failed"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "发送失败，可恢复内容后重试"
-msgstr "Send failed. Restore the content and try again."
 
 #: src/app/session/Composer.tsx
 #: src/app/session/ComposerPickers.tsx
@@ -1671,6 +1672,7 @@ msgid "打开原会话"
 msgstr "Open original session"
 
 #: src/app/session/Timeline.tsx
+#: src/app/session/TimelineBlocks.tsx
 msgid "打开终端"
 msgstr "Open terminal"
 
@@ -2811,14 +2813,6 @@ msgstr "Follow-up"
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "Add to current task"
-
-#: src/app/session/nativeRunCommands.ts
-msgid "补充未发送，可恢复内容后重试"
-msgstr "The follow-up wasn't sent. Restore the content and try again."
-
-#: src/app/session/nativeRunCommands.ts
-msgid "补充未发送，输入已保留"
-msgstr "The follow-up wasn't sent. Your input was kept."
 
 #: src/app/session/speed.ts
 msgid "观测到的模型响应时间（含首字延迟）"

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import riffet.contracts.ANDROID_INDICATOR_STEP_MS
+import riffet.ui.focus.SelectableText
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
@@ -66,6 +67,7 @@ internal fun Notice(
     background: Color = LocalRiffetSurfaces.current.card,
     maxLines: Int = Int.MAX_VALUE,
     onOverflow: ((Boolean) -> Unit)? = null,
+    selectable: Boolean = false,
     actions: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -96,8 +98,11 @@ internal fun Notice(
         }
         Column(Modifier.weight(1f).then(if (actionable) Modifier.padding(vertical = metrics.controlInset) else Modifier)) {
             if (title != null) Text(title, style = type.label, color = colors.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(message, style = type.bodySmall, color = if (title != null) colors.fg2 else colors.fg,
-                maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow?.invoke(it.hasVisualOverflow) })
+            val messageContent: @Composable () -> Unit = {
+                Text(message, style = type.bodySmall, color = if (title != null) colors.fg2 else colors.fg,
+                    maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow?.invoke(it.hasVisualOverflow) })
+            }
+            if (selectable) SelectableText(content = messageContent) else messageContent()
             if (actions != null) actions()
         }
         if (actionable) RiffetTextButton(onClick = onAction!!) { Text(action!!) }

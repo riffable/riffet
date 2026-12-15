@@ -3,6 +3,7 @@ package riffet.shared
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import riffet.contracts.TextRef
 import riffet.i18n.L10n
 
 /**
@@ -51,6 +52,49 @@ class RiffetHttpException(
 
     override val message: String
         get() = L10n.serverError(code, params, serverMessage)
+}
+
+// The server and Web outbox sanitize through packages/plugin-api/src/kit/error-diagnostics.ts.
+// Native also accepts older or unstructured responses, so check the text before persisting it.
+private const val REDACTED = "[REDACTED]"
+private const val SECRET_NAME = "(?:secret|token|password|passwd|credential|authorization|cookie|signature|api[_-]?key|access[_-]?key|private[_-]?key)"
+private val secretName = Regex(SECRET_NAME, RegexOption.IGNORE_CASE)
+private val errorCode = Regex("[A-Z][A-Z0-9_]{0,127}")
+private val parameterName = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
+private val privateKey = Regex("""-----BEGIN[^\r\n]*PRIVATE KEY-----""")
+private val credentialField = Regex(
+    """((?<![?&\w-])(?:"[^"\r\n]*$SECRET_NAME[^"\r\n]*"|'[^'\r\n]*$SECRET_NAME[^'\r\n]*'|[\w.-]*$SECRET_NAME[\w.-]*)[ \t]*[:=][ \t]*)([^\r\n]*)""",
+    RegexOption.IGNORE_CASE,
+)
+private val quotedValue = Regex("""(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')""")
+private val urlCredentials = Regex("""(https?://)[^/@\s]+@""", RegexOption.IGNORE_CASE)
+private val urlSecret = Regex("""([?&](?:api[-_]?key|access[-_]?token|auth[-_]?token|token|key|secret|password|passwd|sig|signature|jwt)=)[^&\s#'"]+""", RegexOption.IGNORE_CASE)
+private val authHeader = Regex("""\b(Bearer\s+[^\s,;'"`]+|Basic\s+[A-Za-z0-9+/=]{8,})""", RegexOption.IGNORE_CASE)
+private val secretToken = Regex("""\b(?:sk-[A-Za-z0-9_-]{4,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b""")
+
+internal fun safeErrorDiagnostic(text: String): String {
+    if (privateKey.containsMatchIn(text)) return REDACTED
+    if (credentialField.findAll(text).any { match ->
+            val value = match.groupValues[2].trimStart()
+            value.isEmpty() || (value[0] in "[{|>" && !value.startsWith(REDACTED)) ||
+                value.startsWith("\"\"\"") || value.startsWith("'''") ||
+                (value[0] in "\"'" && quotedValue.matchAt(value, 0) == null)
+        }) return REDACTED
+    return credentialField.replace(text) { it.groupValues[1] + REDACTED }
+        .replace(urlCredentials) { it.groupValues[1] + REDACTED + "@" }
+        .replace(urlSecret) { it.groupValues[1] + REDACTED }
+        .replace(authHeader, REDACTED)
+        .replace(secretToken, REDACTED)
+        .take(1000)
+}
+
+internal fun RiffetHttpException.safeErrorRef(): TextRef? {
+    val code = code?.takeIf(errorCode::matches) ?: return null
+    val safeParams = params.asSequence()
+        .filter { (key) -> parameterName.matches(key) && !secretName.containsMatchIn(key) }
+        .take(16)
+        .associate { (key, value) -> key to JsonPrimitive(safeErrorDiagnostic(value)) }
+    return TextRef(code, safeParams.ifEmpty { null })
 }
 
 /** The request never reached a response: DNS, TCP, TLS or a timeout. */

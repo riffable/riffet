@@ -104,6 +104,22 @@ async function build(plugin: Plugin, workspace: object = {}) {
 }
 
 describe('an Agent backend from a plugin', () => {
+  it('keeps typed parameters on a launch refusal while redacting the profile key', async () => {
+    const plugin = memoryPlugin();
+    plugin.backend.profiles = () => [{ id: 'default', name: 'Memory', isDefault: true, config: { apiKey: 'private-profile-value' } }];
+    plugin.backend.open = async (host, { profile }) => {
+      throw host.error('AGY_UPDATE_REQUIRED', `Launch failed (${profile.config.apiKey})`, 409,
+        { currentVersion: '1.5.18', minimumVersion: '1.5.25', versionKnown: 'yes', provider: String(profile.config.apiKey) });
+    };
+    const { plugins, service, session, store } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    await expect(service.ensure(session)).rejects.toMatchObject({
+      code: 'AGY_UPDATE_REQUIRED', statusCode: 409, message: 'Launch failed ([REDACTED])',
+      params: { currentVersion: '1.5.18', minimumVersion: '1.5.25', versionKnown: 'yes', provider: '[REDACTED]' },
+    });
+    expect(JSON.stringify(store.getSession(session.id))).not.toContain('private-profile-value');
+  });
+
   it('queries one session without granting extension toggles or disclosing private MCP data', async () => {
     const plugin = memoryPlugin();
     const read = vi.fn<NonNullable<AgentBackend['sessionMcp']>>();

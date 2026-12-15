@@ -249,6 +249,7 @@ struct RowBuilder {
     let stale: Bool
     let suppressesHeldFooter: Bool
     let supportsRecovery: Bool
+    let failureActions: Set<String>
     let blockageNoticeRunId: String?
     let messageCheckRunId: String?
     let messageCheckLabel: String?
@@ -281,7 +282,7 @@ struct RowBuilder {
     private var growing = false
     private var markdownDepth = 0
 
-    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil) {
+    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil) {
         self.style = style
         self.width = width
         self.ui = ui
@@ -290,6 +291,7 @@ struct RowBuilder {
         self.stale = stale
         self.suppressesHeldFooter = suppressesHeldFooter
         self.supportsRecovery = supportsRecovery
+        self.failureActions = failureActions
         self.blockageNoticeRunId = blockageNoticeRunId
         self.messageCheckRunId = messageCheckRunId
         self.messageCheckLabel = messageCheckLabel
@@ -564,13 +566,16 @@ struct RowBuilder {
         // does not fit wraps leftwards beneath, and an opened error reads under the line.
         let noticeOwnsRecovery = item.run.map { $0.id == blockageNoticeRunId && SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
         var footerStatus = noticeOwnsRecovery ? nil : userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
+        let sendFailure = !noticeOwnsRecovery && !item.failureShown && item.run?.id != messageCheckRunId
+            ? TimelineFormatKt.presentSendFailure(run: item.run) : nil
+        if sendFailure != nil { footerStatus = nil }
         if item.run?.id == messageCheckRunId, let messageCheckLabel {
             footerStatus = (messageCheckLabel, style.color(\.warning))
         }
         var actions: [(CGSize, Fragment.Kind)] = []
         var error: (id: String, text: String)?
         let metaFont = style.font(11)
-        if !noticeOwnsRecovery, let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
+        if sendFailure == nil, !noticeOwnsRecovery, let run = item.run, !item.failureShown, let details = TimelineFormatKt.deliveryErrorDetails(run: run) {
             let id = "delivery-error:\(item.key)"
             let title = footerStatus?.0 ?? String(localized: "发送失败")
             let spec = DisclosureSpec(
@@ -624,6 +629,58 @@ struct RowBuilder {
             cursor += 4
             cursor += textBlock(text.plain(error.text, size: 12, color: style.color(\.fg3), lineHeight: 18), x: x + width - detailWidth, y: cursor, width: detailWidth) + 6
         }
+        if let sendFailure, let run = item.run {
+            let detailWidth = min(limit, 480)
+            cursor += Space.xs
+            cursor += failureBlock(sendFailure, title: String(localized: "发送失败"), run: run, sessionId: run.sessionId,
+                                   id: "delivery-error:\(item.key)", font: metaFont, x: x + width - detailWidth, y: cursor, width: detailWidth)
+        }
+        return cursor - y
+    }
+
+    private mutating func failureBlock(_ failure: FailureDisplay, title: String? = nil, run: Run? = nil, sessionId: String,
+                                       id: String, font: NSFont, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        let background = fragments.count
+        fragments.append(Fragment(frame: .zero, kind: .box(style.blockBox(radius: style.radii.container))))
+        let inset = Space.md
+        let contentX = x + inset
+        let contentWidth = max(1, width - 2 * inset)
+        var cursor = y + inset
+        let heading = NSMutableAttributedString(attributedString: text.symbol("exclamationmark.circle", size: 12, color: style.color(\.danger)))
+        heading.append(text.plain("  " + (title ?? failure.message), size: 13, weight: .medium, color: style.color(\.fg)))
+        cursor += textBlock(heading, x: contentX, y: cursor, width: contentWidth, selectable: title == nil)
+        if title != nil {
+            cursor += Space.xs
+            cursor += textBlock(text.plain(failure.message, size: 12, color: style.color(\.fg2), lineHeight: 18), x: contentX, y: cursor, width: contentWidth)
+        }
+        if let detail = failure.detail {
+            let open = ui.isOpen(id)
+            let label = String(localized: "查看原始错误")
+            let header = DisclosureSpec(icon: .symbol("doc.text", size: 11, color: style.color(\.fg3)),
+                                        title: failure.code.map { label + " · " + $0 } ?? label,
+                                        titleFont: font, chevron: .always(open: open), action: .toggle(id))
+            fragments.append(Fragment(frame: CGRect(x: contentX, y: cursor, width: contentWidth, height: style.row), kind: .disclosure(header)))
+            cursor += style.row
+            if open {
+                cursor += codeBlock(detail, language: "output", prefix: nil, maxHeight: 320, syntax: nil, x: contentX, y: cursor, width: contentWidth)
+            }
+        } else if let code = failure.code {
+            cursor += textBlock(text.plain(code, size: 11, color: style.color(\.fg3)), x: contentX, y: cursor + Space.xs, width: contentWidth) + Space.xs
+        }
+        var controls: [ButtonSpec] = []
+        if let run, failureActions.contains("restore"), SessionComposerKt.canRestoreUnsentMessage(run: run) {
+            controls.append(ButtonSpec(title: String(localized: "恢复到输入框"), action: .restoreFailedInput(run), loading: false, compact: true))
+        }
+        if let target = failure.recoveryTarget, failureActions.contains(target) {
+            let title = target == "terminal" ? L10n.shared.openTerminalLabel() : L10n.shared.requiredSettingsLabel(agentSettings: target == "settings")
+            controls.append(ButtonSpec(title: title, action: .openFailureRecovery(sessionId: sessionId, target: target), loading: false, compact: true))
+        }
+        if !controls.isEmpty {
+            cursor += Space.xs
+            cursor += flow(controls.map { (buttonSize($0), Fragment.Kind.button($0)) }, left: contentX, width: contentWidth, y: cursor, spacing: Space.sm)
+        }
+        cursor += inset
+        fragments[background].frame = CGRect(x: x, y: y, width: width, height: cursor - y)
         return cursor - y
     }
 
@@ -889,13 +946,18 @@ struct RowBuilder {
             return size.height + 8
         case let .status(status):
             let danger = status.tone == .danger
+            let font = style.font(13)
+            if let failure = TimelineFormatKt.presentRecordedFailure(item: status) {
+                return failureBlock(failure, sessionId: status.event.sessionId, id: "status:\(status.key)",
+                                    font: font, x: x, y: y, width: width)
+            }
             if let detail = status.detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let id = "status:\(status.key)"
                 let open = ui.isOpen(id)
                 fragments.append(Fragment(frame: CGRect(x: x, y: y, width: width, height: style.row), kind: .disclosure(DisclosureSpec(
                     icon: .symbol(danger ? "exclamationmark.circle" : "info.circle", size: 12, color: danger ? style.color(\.danger) : style.color(\.fg4)),
                     title: status.text,
-                    titleFont: style.font(13),
+                    titleFont: font,
                     danger: danger,
                     chevron: .always(open: open),
                     action: .toggle(id)

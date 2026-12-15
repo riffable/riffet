@@ -1,5 +1,6 @@
 package riffet.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -53,13 +54,38 @@ import riffet.ui.design.StyleTopBar
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
+import riffet.ui.timeline.FailureDisplay
+import riffet.ui.timeline.FailureNotice
 import riffet.ui.timeline.StatusDot
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.home_open_terminal
 import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.session_projects_running
 import riffet_mobile.shared.generated.resources.session_switch_project
+
+@Composable
+internal fun HomeCreationNotice(
+    failure: FailureDisplay?,
+    message: String?,
+    color: Color,
+    modifier: Modifier = Modifier,
+    messageModifier: Modifier = Modifier,
+) {
+    if (failure != null) {
+        FailureNotice(failure, modifier = modifier)
+    } else {
+        val motion = LocalRiffetMotion.current
+        // Keep the last message during its exit animation.
+        val shown = remember { arrayOfNulls<String>(1) }
+        if (message != null) shown[0] = message
+        AnimatedVisibility(visible = message != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+            Text(shown[0].orEmpty(), style = LocalRiffetTypography.current.caption, color = color,
+                modifier = modifier.then(messageModifier))
+        }
+    }
+}
 
 /*
  * The new-session page (docs/design/system/mobile.md §9.13) places the mist scene between the top bar and the

@@ -238,7 +238,7 @@ final class Workbench {
     }
     var pendingHomeCreation: PendingSessionCreation?
     var creatingHomeSession = false
-    var homeCreationError: String?
+    var homeCreationError: FailureDisplay?
     private(set) var supportsProjectlessTasks = false
     /// The server saves project text files (`PUT /api/projects/:id/file`).
     private(set) var supportsFileWrite = false

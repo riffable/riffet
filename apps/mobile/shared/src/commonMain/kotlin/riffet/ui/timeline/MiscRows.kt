@@ -2,6 +2,9 @@ package riffet.ui.timeline
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.Notice
+import riffet.ui.design.NoticeKind
+import riffet.ui.design.RiffetTextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -138,6 +141,11 @@ private fun PlanProgress(fraction: Float) {
 /** A run that failed or was stopped: a warning for a failure, a cross for a stop. */
 @Composable
 internal fun StatusRow(item: TimelineItem.Status) {
+    val failure = presentRecordedFailure(item)
+    if (failure != null) {
+        FailureNotice(failure) { FailureRecoveryButton(failure.recoveryTarget) }
+        return
+    }
     val colors = TimelineTheme.colors
     val type = TimelineTheme.type
     val danger = item.tone == StatusTone.DANGER
@@ -168,6 +176,45 @@ internal fun StatusRow(item: TimelineItem.Status) {
             }
         }
     }
+}
+
+@Composable
+internal fun FailureRecoveryButton(target: String?) {
+    val navigate = LocalFailureRecovery.current
+    val open = target?.let { navigate?.invoke(it) }
+    if (target != null && open != null) {
+        RiffetTextButton(onClick = open) {
+            Text(if (target == "terminal") L10n.openTerminalLabel() else L10n.requiredSettingsLabel(target == "settings"),
+                style = TimelineTheme.type.caption)
+        }
+    }
+}
+
+@Composable
+internal fun FailureNotice(
+    failure: FailureDisplay,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    actions: (@Composable () -> Unit)? = null,
+) {
+    val type = TimelineTheme.type
+    val colors = TimelineTheme.colors
+    Notice(message = failure.message, kind = NoticeKind.ERROR, title = title, modifier = modifier, selectable = true, actions = {
+        val detail = failure.detail
+        if (detail != null) {
+            var open by rememberSaveable(detail) { mutableStateOf(false) }
+            val label = stringResource(Res.string.timeline_raw_error)
+            TimelineDisclosure(open = open, onToggle = { open = !open }, title = {
+                Text(listOfNotNull(label, failure.code).joinToString(" · "), style = type.caption, color = colors.fg3)
+            }) {
+                CopyTextButton(detail, label = stringResource(Res.string.timeline_copy))
+                CodeBlock(detail)
+            }
+        } else if (failure.code != null) {
+            SelectableText { Text(failure.code.orEmpty(), style = type.codeSmall, color = colors.fg3) }
+        }
+        if (actions != null) actions()
+    })
 }
 
 /** Each notification already owns its title, state and disclosure. */

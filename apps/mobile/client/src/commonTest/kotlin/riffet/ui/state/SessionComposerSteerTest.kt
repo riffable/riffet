@@ -633,33 +633,60 @@ class SessionComposerSteerTest {
     }
 
     @Test fun `an unknown ordinary message rejected on exact retry keeps all content recoverable`() = runTest {
-        var posts = 0
+        val requests = mutableListOf<String>()
+        val inconclusive = listOf(
+            HttpStatusCode.RequestTimeout to null,
+            HttpStatusCode.Conflict to "COMMAND_ID_CONFLICT",
+            HttpStatusCode.Conflict to "NATIVE_STOP_CONFLICT",
+        )
         val attachment = Attachment("file", "note.txt", "text/plain", 1, "/file")
         val core = openCore(session(), emptyList())
         val outbox = NativeSendOutbox(InMemoryOutboxStore())
         val client = HttpClient(MockEngine { request ->
             if (request.method == HttpMethod.Get) return@MockEngine respond(RiffetJson.instance.encodeToString(attachment), headers = headersOf(HttpHeaders.ContentType, "application/json"))
-            posts++
-            if (posts == 1) error("response lost")
-            respond("""{"error":{"code":"INVALID_NATIVE_INPUT","message":"input rejected"}}""", HttpStatusCode.BadRequest, headersOf(HttpHeaders.ContentType, "application/json"))
+            requests += (request.body as TextContent).text
+            val attempt = requests.lastIndex
+            if (attempt < inconclusive.size) {
+                val (status, code) = inconclusive[attempt]
+                val body = code?.let { """{"error":{"code":"$it","message":"unknown outcome"}}""" }.orEmpty()
+                respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                val rejection = """{"error":{"code":"SERVICE_STARTING","message":"server starting\nAuthorization: Bearer opaque-header\nSet-Cookie: session=opaque-cookie","params":{"field":"context","accessToken":"sensitive-param","url":"https://example.org/?signature=sensitive-url"}}}"""
+                respond(rejection, HttpStatusCode.ServiceUnavailable, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
         }) { installRiffetClient() }
         try {
             val api = RiffetApi(client, "http://localhost")
             val composer = SessionComposer(api, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), outbox, core, MutableStateFlow(SessionListState()), SessionInteractions(api, core))
             assertTrue(composer.send("keep me", listOf(attachment), listOf(PromptContextReference("source.kt", 5)), false))
-            assertFalse(composer.retryRun(core.value.runs.single()))
+            repeat(inconclusive.size) { attempt ->
+                val unknown = core.value.runs.single()
+                assertEquals(RunStatus.UNCONFIRMED, unknown.native?.standing?.status, "response ${inconclusive[attempt]}")
+                assertFalse(canRestoreUnsentMessage(unknown))
+                assertNull(outbox.entries("s").single().failure)
+                assertFalse(composer.retryRun(unknown))
+            }
             val rejected = core.value.runs.single()
             assertTrue(canRestoreUnsentMessage(rejected))
             assertFailsWith<IllegalStateException> {
                 composer.takeBackQueued(rejected) { error("draft write failed") }
             }
-            assertEquals(rejected.commandId, outbox.entries("s").single().body.commandId)
+            val saved = outbox.entries("s").single()
+            assertEquals(rejected.commandId, saved.body.commandId)
+            val encoded = OutboxJson.encode(saved)
+            assertTrue(listOf("opaque-header", "opaque-cookie", "sensitive-param", "sensitive-url").none { it in encoded })
+            val reloaded = assertNotNull(OutboxJson.decode(encoded))
+            val replayed = optimisticRun(session(), reloaded, uncertain = false)
+            assertEquals(TextRef("SERVICE_STARTING", mapOf("field" to JsonPrimitive("context"),
+                "url" to JsonPrimitive("https://example.org/?signature=[REDACTED]"))), replayed.errorRef)
+            assertEquals("server starting\nAuthorization: [REDACTED]\nSet-Cookie: [REDACTED]", replayed.error)
             val draft = assertNotNull(composer.takeBackQueued(rejected))
             assertEquals("keep me", draft.text)
             assertEquals(listOf(attachment), draft.attachments)
             assertEquals(listOf(PromptContextReference("source.kt", 5)), draft.context)
             assertTrue(outbox.entries("s").isEmpty())
-            assertEquals(2, posts, "restoring rejected content must not send a third request")
+            assertEquals(inconclusive.size + 1, requests.size, "restoring rejected content must not send a new request")
+            assertEquals(1, requests.distinct().size, "every retry uses the original request")
         } finally { client.close() }
     }
 

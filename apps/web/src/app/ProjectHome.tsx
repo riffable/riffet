@@ -12,7 +12,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
-import { api, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
+import { api, nativeOutboxFailure, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
 import { backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
@@ -30,6 +30,8 @@ import { useAgentModels } from './session/agentModels';
 import { DirectoryMenu } from './session/DirectoryMenu';
 import { AttemptsDialog, AttemptsHistory } from './session/Attempts';
 import { Composer, type ComposerProps } from './session/Composer';
+import { failureSettings, presentSendFailure } from './session/failurePresentation';
+import { FailureNotice } from './session/TimelineBlocks';
 import { useServerAvailability } from './state/serverAvailability';
 import type { ModelProviderChoices } from './session/ModelPicker';
 import { modelUsageAliases, type Choice } from './session/model';
@@ -138,7 +140,7 @@ export interface NewSessionComposerProps {
   referenceSessions?: Session[];
   onOpenReferenceSession?: (id: string) => void;
   onReferencesChange: (references: PromptContextReference[]) => void;
-  onCreate: (input: { projectId?: string; projectless?: boolean; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; agentMemberId?: string; chatConfig?: ModelChatConfigPatch }) => Promise<boolean>;
+  onCreate: (input: { projectId?: string; projectless?: boolean; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; agentMemberId?: string; chatConfig?: ModelChatConfigPatch; onStored?: () => boolean }) => Promise<boolean>;
   onError: (message: string) => void;
   /** Called when the user picks a model here, so the choice can be remembered globally. */
   onRememberModel?: (model: string) => void;
@@ -278,7 +280,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   const extensionsOff = extensionsOffPick.scope === extensionScope ? extensionsOffPick.off : NO_EXTENSIONS_OFF;
   const extensionPick = extensionToggles && project ? { backendId, ...(activeProfileId ? { profileId: activeProfileId } : {}), projectId: project.id, toggles: extensionToggles, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }) } : undefined;
   const extensionsOffered = useExtensionsOffered(extensionPick);
-  const { nav } = useStores();
+  const { nav, ui } = useStores();
   const projectList = useLists((state) => state.projects);
   const ruleContext = useMemo(() => {
     const originProject = project?.worktree ? projectList.find((item) => item.id === project.worktree?.originProjectId) : undefined;
@@ -556,6 +558,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
   if (selectionHeld) creationNotices.push({ id: 'selection', text: t`模型选择已保留，目录恢复前暂不能发送。`, tone: 'neutral' });
   if (needsRemoteDirectory) creationNotices.push({ id: 'remote-directory', text: t`先在 ${activeServer?.name ?? ''} 选择一个目录`, tone: 'neutral' });
+  const localCreations = useMemo(() => pendingCreations?.filter(body => body.projectId === project?.id && body.agentMemberId === member?.id),
+    [pendingCreations, project?.id, member?.id]);
 
   return (
     <div className="relative flex flex-col">
@@ -798,13 +802,43 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         }}
         references={references}
         onReferencesChange={onReferencesChange}
-        feedback={pendingCreations?.length ? <div className="flex flex-col gap-2 text-xs text-fg-3" role="status">{pendingCreations.map(body => <div key={body.clientSessionId} className="rounded-container bg-subtle px-3 py-2">
-          <p className="line-clamp-2 break-words text-fg-2">{body.initialMessage.text}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-3"><span>{body.rejected ? <Trans>发送失败</Trans> : <Trans>暂时无法确认是否已发送</Trans>}</span>{body.rejected ? <button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, 'restore')} className="underline underline-offset-2 disabled:opacity-50"><Trans>恢复到输入框</Trans></button> : <><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body)} className="underline underline-offset-2 disabled:opacity-50"><Trans>检查状态</Trans></button><button type="button" disabled={busy} onClick={() => onRecoverCreation?.(body, true)} className="underline underline-offset-2 disabled:opacity-50"><Trans>重试发送</Trans></button></>}{busy && <Spinner className="size-3" />}</div>
-        </div>)}</div> : undefined}
+        feedback={localCreations?.length ? (
+          <div className="flex flex-col gap-2" role="status">
+            {localCreations.map(body => {
+              const failure = nativeOutboxFailure(body);
+              const title = body.rejected ? t`发送失败` : t`暂时无法确认是否已发送`;
+              const prompt = <p className="line-clamp-2 break-words text-xs text-fg-2">{body.initialMessage.text}</p>;
+              if (body.rejected || failure) return (
+                <div key={body.clientSessionId} className="flex flex-col gap-1.5">
+                  <div className="px-3">{prompt}</div>
+                  <FailureNotice title={title} {...(failure && presentSendFailure(failure))}
+                    navigation={serverOfObject(body.projectId) ? { remote: true } : failureSettings({ nav, ui }, body.backendId, body.backendProfileId)}
+                    actions={onRecoverCreation && (body.rejected ? (
+                    <Button size="xs" variant="secondary" className="no-hover:min-h-11" disabled={busy} onClick={() => onRecoverCreation(body, 'restore')}><Trans>恢复到输入框</Trans></Button>
+                  ) : (
+                    <Button size="xs" variant="quiet" className="no-hover:min-h-11" disabled={busy} onClick={() => onRecoverCreation(body)}><Trans>检查状态</Trans></Button>
+                  ))} />
+                </div>
+              );
+              return (
+                <div key={body.clientSessionId} className="rounded-container bg-subtle px-3 py-2 text-xs text-fg-3">
+                  {prompt}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span>{title}</span>
+                    {onRecoverCreation && <>
+                      <Button size="xs" variant="quiet" className="no-hover:min-h-11" disabled={busy} onClick={() => onRecoverCreation(body)}><Trans>检查状态</Trans></Button>
+                      <Button size="xs" variant="quiet" className="no-hover:min-h-11" disabled={busy} onClick={() => onRecoverCreation(body, true)}><Trans>重试发送</Trans></Button>
+                    </>}
+                    {busy && <Spinner className="size-3" />}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : undefined}
         restoreDraft={creationRestore && creationRestore.projectId === project?.id ? creationRestore.draft : undefined}
         onSubmitPersisted={onCreationPersisted}
-        onSubmit={(prompt, attachments, context) => {
+        onSubmit={(prompt, attachments, context, onStored) => {
           const command = leadingSlashCommand(prompt);
           if (command && routes.rejects(command.name)) {
             const { name } = command;
@@ -836,7 +870,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             : submitSelection;
           const sendToolGroups = toolsOffered && (!member || memberToolGroupsEdited);
           const sendExtensionsOff = !quickChat ? extensionsOff.filter((item) => Boolean(extensionPick) || item.startsWith(RULE_OFF_PREFIX)) : [];
-          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(sendExtensionsOff.length ? { extensionsOff: sendExtensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
+          return submit({ ...(project?.id ? { projectId: project.id } : { projectless: true }), prompt, attachments, context, onStored, mode: quickChat ? 'agent' : mode, ...(effectiveModel ? { model: effectiveModel } : {}), ...(quickChat ? { backendId: 'chat', backendProfileId: null, ...(chatPatch ? { chatConfig: chatPatch } : {}) } : { approval }), ...(sendToolGroups ? { toolGroups: pickedToolGroups } : {}), ...(sendExtensionsOff.length ? { extensionsOff: sendExtensionsOff } : {}), ...(member ? { agentMemberId: member.id } : {}) });
         }}
         onError={onError}
       />

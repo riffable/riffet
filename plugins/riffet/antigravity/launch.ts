@@ -77,6 +77,7 @@ async function assertSharedRootSafe(hub: Hub, host: AgentHost, context: AgentCon
     'AGY_UPDATE_REQUIRED',
     `Antigravity CLI ${version.text} can take over another running conversation. Update agy to ${AGY_SHARED_ROOT_MIN_VERSION} or later to run more than one at a time.`,
     409,
+    { currentVersion: version.text, minimumVersion: AGY_SHARED_ROOT_MIN_VERSION, versionKnown: 'yes' },
   );
 }
 

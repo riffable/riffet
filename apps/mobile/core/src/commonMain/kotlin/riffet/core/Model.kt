@@ -303,6 +303,7 @@ sealed interface TimelineItem {
         val text: String,
         override val event: ProjectedEvent,
         val detail: String? = null,
+        val failedRun: Run? = null,
     ) : TimelineItem
 
     data class TaskNotification(

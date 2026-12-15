@@ -12,6 +12,7 @@ import riffet.shared.NativeStopRequest
 import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSteerInput
 import riffet.contracts.NativeTurnTarget
+import riffet.contracts.TextRef
 import riffet.i18n.L10n
 
 /**
@@ -63,10 +64,12 @@ data class OutboxEntry(
     val runStop: NativeRunStopRequest? = null,
     /** Empty is the entry server. Missing on records written before explicit routing. */
     val targetServerId: String? = null,
+    /** The server's code and sanitized parameters for a durable rejection. */
+    val failureRef: TextRef? = null,
 ) {
     /** Replay selects only the original payload; it never reads current session configuration. */
     fun steerInput(): NativeSteerInput {
-        require(failure == null) { failure ?: L10n.uiText("composer.error.steerRejected") }
+        require(failure == null) { L10n.storedText(failureRef, failure ?: L10n.uiText("composer.error.steerRejected")) }
         require(sourceRunId == null || sourceRunId.isNotBlank()) { L10n.uiText("composer.error.steerRecordInvalid") }
         require(version == 2 && !interrupt && body.expectedConfigRevision == null) { L10n.uiText("composer.error.steerRecordInvalid") }
         val target = requireNotNull(steerTarget) { L10n.uiText("composer.error.originalRequestMissing") }
@@ -134,7 +137,7 @@ class NativeSendOutbox(private val store: OutboxStore) {
         store.list(sessionId).filterNot(::isStopOperation).groupBy { it.body.commandId }.values.map { matches ->
             val unique = matches.distinct()
             // Never choose one endpoint arbitrarily when old/new locations disagree on identity.
-            if (unique.size == 1) unique.single() else unique.first().copy(version = -1, failure = L10n.uiText("composer.error.outboxConflict"))
+            if (unique.size == 1) unique.single() else unique.first().copy(version = -1, failure = L10n.uiText("composer.error.outboxConflict"), failureRef = null)
         }.sortedBy { it.createdAt }
 
     private fun isStopOperation(entry: OutboxEntry): Boolean =

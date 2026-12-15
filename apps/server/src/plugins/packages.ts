@@ -46,6 +46,7 @@ function installedPlugin(ctx: RegistryContext, loaded: LoadedVersion): Plugin {
     manifest: loaded.manifest, root: loaded.root, granted: loaded.granted, ...(loaded.server ? { entry: loaded.server } : {}),
     settings: () => { try { return ctx.store.item(id).settings; } catch { return {}; } },
     secrets: () => { try { return ctx.store.item(id).secrets; } catch { return {}; } },
+    redact: text => ctx.journal.redact(id, text),
     serverPorts: ctx.serverPorts,
     onFailure: (generation, reason) => processFailed(ctx, id, generation, reason),
   });

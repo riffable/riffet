@@ -41,6 +41,7 @@ struct TranscriptFeed {
     /// The successor line, shown as the last row when this conversation was handed off.
     var handedOff: HandedOffSpec?
     var supportsRecovery = false
+    var failureActions: Set<String> = []
     var blockageNoticeRunId: String?
     var messageCheckRunId: String?
     var messageCheckLabel: String?
@@ -52,7 +53,7 @@ struct TranscriptFeed {
 
     func same(as other: TranscriptFeed) -> Bool {
         unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
-            && suppressesHeldFooter == other.suppressesHeldFooter
+            && failureActions == other.failureActions && suppressesHeldFooter == other.suppressesHeldFooter
             && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
             && working?.speed?.label == other.working?.speed?.label && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
             && working?.background == other.working?.background && (working == nil) == (other.working == nil) && lineage == other.lineage && handedOff == other.handedOff
@@ -75,6 +76,7 @@ struct TranscriptActions {
     var restoreInput: ((Run) -> Void)?
     var checkRun: ((Run) -> Void)?
     var retryRun: ((Run) -> Void)?
+    var openFailureRecovery: ((String, String) -> Void)?
     var openVisualization: (String, String, Bool) -> Void = { _, _, _ in }
     /// A click on a path or a file link (path, line): previews it in the window the transcript is in.
     var openFile: (String, Int?) -> Void = { _, _ in }
@@ -191,6 +193,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let stale: Bool
         let resources: Int
         let supportsRecovery: Bool
+        let failureActions: Set<String>
         let blockageNoticeRunId: String?
         let messageCheckRunId: String?
         let messageCheckLabel: String?
@@ -739,10 +742,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         sources.append(("§bottom", .bottom, nil))
 
         func layoutKey(_ item: (key: String, source: RowSource, identity: AnyObject?)) -> LayoutKey {
-            Self.layoutKey(key: item.key, source: item.source, identity: item.identity, width: input.width, style: input.style, ui: input.ui, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, refresh: input.refresh)
+            Self.layoutKey(key: item.key, source: item.source, identity: item.identity, width: input.width, style: input.style, ui: input.ui, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, refresh: input.refresh)
         }
 
-        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget)
+        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget)
         var result = [Entry?](repeating: nil, count: sources.count)
         var todo: [Int] = []
         for (index, item) in sources.enumerated() {
@@ -782,7 +785,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         return BuildOutput(entries: result.compactMap { $0 }, turns: data.turns, flags: data.flags, held: held, complete: complete, input: input)
     }
 
-    nonisolated private static func layoutKey(key: String, source: RowSource, identity: AnyObject?, width: CGFloat, style: TranscriptStyle, ui: TranscriptUIStore, stale: Bool, suppressesHeldFooter: Bool, supportsRecovery: Bool, blockageNoticeRunId: String?, messageCheckRunId: String?, messageCheckLabel: String?, unconfirmedStopTarget: SessionBlockageTarget?, refresh: [String: Int]) -> LayoutKey {
+    nonisolated private static func layoutKey(key: String, source: RowSource, identity: AnyObject?, width: CGFloat, style: TranscriptStyle, ui: TranscriptUIStore, stale: Bool, suppressesHeldFooter: Bool, supportsRecovery: Bool, failureActions: Set<String>, blockageNoticeRunId: String?, messageCheckRunId: String?, messageCheckLabel: String?, unconfirmedStopTarget: SessionBlockageTarget?, refresh: [String: Int]) -> LayoutKey {
         var gap: RowGap?, speed: String?
         // Only a lone tool row reads whether the session is running (a pending call shows as stopped
         // once it is not); every other row keeps its layout when a turn starts or ends. Process blocks
@@ -820,12 +823,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         }
         return LayoutKey(
             source: identity.map(ObjectIdentifier.init), width: width, style: style.key, version: ui.version(key),
-            gap: gap, suppressesHeldFooter: hidesFooter, speed: speed, stale: readsStale && stale, resources: refresh[key] ?? 0, supportsRecovery: supportsRecovery, blockageNoticeRunId: noticeRunId, messageCheckRunId: checkRunId, messageCheckLabel: checkRunId == nil ? nil : messageCheckLabel, unconfirmedStop: unconfirmedStop
+            gap: gap, suppressesHeldFooter: hidesFooter, speed: speed, stale: readsStale && stale, resources: refresh[key] ?? 0, supportsRecovery: supportsRecovery, failureActions: failureActions, blockageNoticeRunId: noticeRunId, messageCheckRunId: checkRunId, messageCheckLabel: checkRunId == nil ? nil : messageCheckLabel, unconfirmedStop: unconfirmedStop
         )
     }
 
     private func currentKey(_ entry: Entry) -> LayoutKey {
-        Self.layoutKey(key: entry.key, source: entry.source, identity: entry.identity, width: column, style: style, ui: ui, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, refresh: refresh)
+        Self.layoutKey(key: entry.key, source: entry.source, identity: entry.identity, width: column, style: style, ui: ui, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, refresh: refresh)
     }
 
     // MARK: Applying
@@ -1011,7 +1014,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         var entry = entries[row]
         if entry.layout == nil {
             // Scrolled to a row the background has not reached: lay it out now.
-            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
+            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
             let layout = Perf.measure("transcript.layoutSync") { builder.build(entry.source, key: entry.key) }
             let estimated = entry.height
             entry = Entry(key: entry.key, source: entry.source, identity: entry.identity, layout: layout, layoutKey: currentKey(entry), height: layout.height)
@@ -1242,7 +1245,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
               let entry = entries.first(where: { $0.key == key }),
               case let .timeline(row, _, _) = entry.source,
               let single = row as? TimelineRowSingle, let user = single.item as? TimelineItemUser,
-              let run = user.run, SessionComposerKt.canRestoreUnsentMessage(run: run) else { return nil }
+              let run = user.run, SessionComposerKt.canRestoreUnsentMessage(run: run),
+              user.failureShown || TimelineFormatKt.presentSendFailure(run: run) == nil else { return nil }
         return { restore(run) }
     }
 
@@ -1329,6 +1333,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             actions.checkRun?(run)
         case let .retryRun(run):
             actions.retryRun?(run)
+        case let .restoreFailedInput(run):
+            if SessionComposerKt.canRestoreUnsentMessage(run: run) { actions.restoreInput?(run) }
+        case let .openFailureRecovery(sessionId, target):
+            actions.openFailureRecovery?(sessionId, target)
         case let .openFile(path, line):
             actions.openFile(path, line)
         case let .openURL(url):
@@ -1396,7 +1404,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private func relayout(_ index: Int) {
         let entry = entries[index]
         if building { dirty = true }
-        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
+        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
         let layout = Perf.measure("transcript.toggle") { builder.build(entry.source, key: entry.key) }
         let clip = scrollView.contentView.bounds
         let offset = table.rect(ofRow: index).minY - clip.minY

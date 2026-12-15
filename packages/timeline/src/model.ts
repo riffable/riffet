@@ -21,7 +21,7 @@ export type TimelineItem = { turn?: string } & (
   | { kind: 'tool'; key: string; event: ProjectedEvent; job?: NativeJob; activity?: NativeActivity; subagent?: Extract<TimelineRow, { kind: 'tool' }>['subagent'] }
   | { kind: 'plan'; key: string; entries: Record<string, unknown>[]; event: ProjectedEvent }
   | { kind: 'image'; key: string; src: string; event: ProjectedEvent }
-  | { kind: 'status'; key: string; tone: 'danger' | 'muted'; text: string; detail?: string; event: ProjectedEvent }
+  | { kind: 'status'; key: string; tone: 'danger' | 'muted'; text: string; detail?: string; failedRun?: Run; event: ProjectedEvent }
   | { kind: 'task_notification'; key: string; taskId?: string; taskKind: string; status: TaskNotificationStatus; sourceStatus?: string; title: string; command?: string; detail?: string; jobResult?: TaskNotificationResult; subagentToolCallId?: string; tokens?: number; durationMs?: number; event: ProjectedEvent }
   /** Something the CLI did on its own (compaction, background task, local command); later states of the same id replace it in place. */
   | { kind: 'activity'; key: string; activity: NativeActivity; event: ProjectedEvent });

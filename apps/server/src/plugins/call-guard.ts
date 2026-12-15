@@ -1,6 +1,6 @@
 import type { Contributions, ResolvedSource, SourceOverrides } from '@riffet/plugin-api';
 import type { PluginLogEntry } from '../../../../packages/contracts/src/plugin-management.js';
-import { AppError } from '../errors.js';
+import { AppError, redactError } from '../errors.js';
 import { TIMEOUTS } from '../plugins-host/remote.js';
 import type { Activation, Entry } from './entry.js';
 
@@ -119,12 +119,7 @@ export class CallGuard {
         const key = overrides.apiKey;
         return this.port.redact(entry, key ? message.replaceAll(key, '[REDACTED]') : message);
       };
-      const failure = (error: unknown, overrides: SourceOverrides) => {
-        const message = error instanceof Error ? error.message : String(error);
-        const safe = redact(message, overrides);
-        if (safe === message) return error;
-        return error instanceof AppError ? new AppError(error.code, safe, error.statusCode) : new Error(safe);
-      };
+      const failure = (error: unknown, overrides: SourceOverrides) => redactError(error, text => redact(text, overrides));
       const read = (operation: 'modelSource.prepare' | 'modelSource.catalog' | 'modelSource.usage') => (original: Method) =>
         timed(operation)(async (...args) => {
           try { return await original(...args); }

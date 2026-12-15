@@ -66,6 +66,7 @@ fun timelineItem(row: TimelineRow, sessionId: String, run: Run? = null, failureS
             text = body.text,
             event = event,
             detail = body.detail,
+            failedRun = run?.takeIf { event.type == "run_failed" && it.isFailedRun() },
         )
         is TimelineRow.Body.TaskNotification -> TimelineItem.TaskNotification(
             key = row.key,
@@ -105,9 +106,12 @@ fun timelineItem(row: TimelineRow, sessionId: String, run: Run? = null, failureS
 
 /**
  * The Run a user row stands for: the row's own `runId`, else its key for a pending row
- * (`user:<commandId>`). Only user rows carry one.
+ * (`user:<commandId>`). Failure records use the run named by the row or its source event.
  */
 fun rowRun(row: TimelineRow, runsById: Map<String, Run>, runsByCommand: Map<String, Run>): Run? {
+    if (row.body is TimelineRow.Body.Status && row.event.type == "run_failed") {
+        return (row.runId ?: row.event.runId)?.let(runsById::get)
+    }
     if (row.body !is TimelineRow.Body.User) return null
     row.runId?.let(runsById::get)?.let { return it }
     return if (row.key.startsWith(USER_KEY_PREFIX)) runsByCommand[row.key.removePrefix(USER_KEY_PREFIX)] else null

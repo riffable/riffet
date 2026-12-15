@@ -17,7 +17,11 @@ export class PluginLogs {
     let result = value;
     for (const secret of this.secrets(id).filter(Boolean).sort((a, b) => b.length - a.length)) {
       if (secret.length < 3) result = result.replace(new RegExp(`(?<![A-Za-z0-9])${secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'g'), '[redacted]');
-      else result = result.split(secret).join('[redacted]').split(encodeURIComponent(secret)).join('[redacted]');
+      else {
+        result = result.split(secret).join('[redacted]');
+        try { result = result.split(encodeURIComponent(secret)).join('[redacted]'); }
+        catch { /* Unpaired surrogates have no URL-encoded form. */ }
+      }
     }
     return result.replace(/(\b(?:Bearer|Basic)\s+)\S+/gi, '$1[redacted]').replace(/((?:api[_-]?key|token|secret|password)\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]');
   }

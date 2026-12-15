@@ -2926,6 +2926,10 @@ msgstr "发送下一条时"
 msgid "发送到当前服务器。发送后记录仍会保留。"
 msgstr "发送到当前服务器。发送后记录仍会保留。"
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "发送失败"
+msgstr "发送失败"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "发送失败，可恢复内容后重试"
 msgstr "发送失败，可恢复内容后重试"

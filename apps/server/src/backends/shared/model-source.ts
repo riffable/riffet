@@ -9,6 +9,7 @@
 import { type GatewayProtocol, type ModelSourceBackend, type ModelSourceProvider, type ResolvedSource, type SourceCredential, type SourceOverrides } from '@riffet/plugin-api';
 import { protocolBackend, sourceEndpoint, sourceProtocols } from '@riffet/plugin-api/kit';
 import type { ModelInfo, NativeBackendId, NativeBackendUsage, NativeModelSource, PluginDeclarations } from '../../../../../packages/contracts/src/index.js';
+import { redactError } from '../../errors.js';
 import type { NativeBackendDriver, NativeBackendProfileConfig } from '../types.js';
 import { configuredGatewayUrl, loopbackHosts } from './configured-gateway.js';
 import { gatewayRootUrl } from './gateway-models.js';
@@ -182,9 +183,8 @@ async function readSource<T>(source: string, overrides: SourceOverrides, read: (
     return await read(provider);
   } catch (error) {
     // The saved key may be newer than the key in a session's profile snapshot.
-    if (error instanceof Error && overrides.apiKey && error.message.includes(overrides.apiKey)) {
-      throw new Error(error.message.replaceAll(overrides.apiKey, '[REDACTED]'));
-    }
+    const key = overrides.apiKey;
+    if (error instanceof Error && key) throw redactError(error, text => text.replaceAll(key, '[REDACTED]'));
     throw error;
   }
 }

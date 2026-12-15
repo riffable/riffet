@@ -321,6 +321,7 @@
 | 持续存在的状态 | `Notice`（行内） | 留在所属内容里，状态解除才消失 |
 | 已受理、延后生效的操作 | `Notice`（行内） | 按[会话阻塞契约](../../TURN-LIFECYCLE.md#11-阻塞)在操作位置说明生效条件，可用动作放同一条内 |
 | 输入框里的提示 | `FeedbackNotices`（`components/ui/feedback-notice.tsx`） | 输入框上方；出现后至少可见 1500 ms |
+| 发送被明确拒绝 | 消息下方或新会话输入框旁的失败卡片 | 原因与处理建议常显，错误码在详情入口旁。操作取自[投递状态](../../DELIVERY.md)，送达未确认时保留原请求核对入口 |
 | 会话中的失败 | `StatusRow` / `FailureDetails`（`session/TimelineBlocks.tsx`、`session/FailureDetails.tsx`） | 在时间线的失败记录里以 `Notice tone="danger"` 卡片呈现可读结论、排查提示与就地「重试」；原始上游诊断折叠在 `Collapse` 里可复制 |
 
 - **同一次失败只显示一处**（DECISIONS 2026-11-12）：已加载的失败记录负责展示，消息下方不重复。

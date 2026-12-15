@@ -8,8 +8,143 @@ msgstr ""
 "Language: pseudo\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_BACKEND_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_DEFAULTS_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_HOST_REVOKED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PATCH_REFUSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_PROFILE_FOREIGN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_RUN_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_SESSION_FOREIGN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_IDENTITY_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_INPUT_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_LAUNCH_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MCP_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_MEDIA_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_NOT_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_PROVIDER_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_SETTINGS_UNWRITABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_COMMAND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_TERMINAL_UNVERIFIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGY_UPDATE_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ARCHIVED_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.ARCHIVED_SESSION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_STORAGE_UNSAFE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.ATTACHMENT_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -20,6 +155,36 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_ATTACHMENT_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CHAT_MODEL_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_RUNTIME_DISPOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLAUDE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLEAR_INPUT_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -50,6 +215,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CLI_NEEDS_ATTENTION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CLI_NOT_RUNNING"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -113,6 +283,36 @@ msgid "error.CONFIGURATION_CHANGING"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_API_KEY_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_REPLACED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CLI_SETTINGS_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_CONFIG_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.CURSOR_SESSION_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.DELETE_UNRECOVERABLE"
 msgstr ""
@@ -154,12 +354,22 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.DROID_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.DSH_HISTORY_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.DSH_PROFILE_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DSH_RUNTIME_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -263,6 +473,61 @@ msgid "error.GIT_OPERATION_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_IDENTITY_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_INPUT_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LAUNCH_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_LOGIN_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MEDIA_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_MODEL_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_NOT_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_PROVIDER_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_SHARED_DIR_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.GROK_TERMINAL_COMMAND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr ""
@@ -274,7 +539,62 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INTERACTION_REQUEST_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INTERACTION_REQUEST_REUSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTION_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INTERACTIVE_OPERATION_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_AGENT_MENTIONS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_APPROVAL_MODE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_BACKEND_PROFILE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLAUDE_PERMISSION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CLI_COMMAND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_COMMAND_ID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_CONTEXT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -294,6 +614,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_EXTENSIONS_OFF"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION"
 msgstr ""
 
@@ -305,6 +630,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_INTERACTION_ANSWER"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_INTERACTION_REQUEST_ID"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -329,7 +659,52 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.INVALID_MODE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_MODEL_PARAMETER"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_APPROVAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_CONFIG"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INPUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_INTERACTION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_MODE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.INVALID_NATIVE_MODEL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_NATIVE_SESSION_ID"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -388,6 +763,11 @@ msgid "error.INVALID_SKILL_SETTINGS"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_SUBMISSION"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_SYNC_GENERATION"
 msgstr ""
@@ -405,6 +785,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.INVALID_TIMELINE_POSITION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INVALID_TOOL_GROUPS"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -509,12 +894,207 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.MODEL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_PROVIDER_NOT_CONFIGURED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_SOURCE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_CONNECT_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_DISCONNECTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_EXIT_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_MISSING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_PROTOCOL_ERROR"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_MISSING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_SOCKET_PATH_TOO_LONG"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_STATUS_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TARGET_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MUX_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_APPROVAL_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_AUTH_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_SEND_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKEND_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_BACKENDS_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_ARGUMENTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_CONFIG_UNVERIFIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_COMMAND_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_CONFIG_CHANGED"
 msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_CONTEXT_BUDGET_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_DELIVERY_UNCERTAIN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_DELIVERY_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_ENDPOINT_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_READ_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_HISTORY_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_NOT_TAKEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_PARTIAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_RELEASE_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INPUT_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_GONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_NOT_EXTENDABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_REQUEST_CONFLICT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -529,6 +1109,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERACTION_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_INTERRUPT_IN_PROGRESS"
 msgstr ""
 
@@ -539,7 +1124,132 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_INTERRUPT_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_CWD_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_ENV_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LAUNCH_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_LOGIN_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODE_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_CATALOG_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_MODEL_PROBE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_SOURCE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_MODEL_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OFFLINE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_OPERATION_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PERMISSION_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SETTINGS_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_MODEL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_SWITCH_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROFILE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_PROJECT_CHANGED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -574,6 +1284,16 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_RUNTIME_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SEND_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_SESSION_BUSY"
 msgstr ""
 
@@ -583,8 +1303,58 @@ msgid "error.NATIVE_SESSION_HELD_EXTERNALLY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_IN_USE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INUSE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_ID_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_CONNECTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_NOT_OPEN"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.NATIVE_SESSION_NOT_STARTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SESSION_SCOPE_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SETTINGS_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_SKILL_CATALOG_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_START_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -594,7 +1364,32 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_FALLBACK_UNPROVEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_INPUT_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_TARGET_GONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STEER_UNSUPPORTED_INPUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.NATIVE_STOP_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_SHUTDOWN_UNCONFIRMED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -613,8 +1408,43 @@ msgid "error.NATIVE_STOP_UNCONFIRMED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_STOP_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_TERMINAL_SCOPE_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NATIVE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.NO_TERMINAL_HOLD"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PI_SESSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PLUGIN_AGENT_TIMEOUT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -673,6 +1503,26 @@ msgid "error.PREVIEW_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROCESS_UNVERIFIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_ARCHIVED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PATH_UNAVAILABLE"
 msgstr ""
@@ -680,6 +1530,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.PROJECT_PROMOTION_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PROJECT_SESSION_MISMATCH"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -798,6 +1653,21 @@ msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SERVICE_STARTING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ARCHIVED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_BUSY"
 msgstr ""
@@ -823,8 +1693,33 @@ msgid "error.SESSION_DELETING"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_ID_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.SESSION_IN_TERMINAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_MESSAGE_NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_ACTIVE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -845,6 +1740,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
 msgid "error.SESSION_REFERENCES_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SESSION_TERMINAL_EXISTS"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1049,6 +1949,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.STEER_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.STEER_REJECTED"
 msgstr ""
 
@@ -1065,6 +1970,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1153,6 +2063,16 @@ msgid "error.TASKS_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TEAM_MEMBER_ARCHIVED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CALL_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_CONTROL_STALE"
 msgstr ""
@@ -1163,8 +2083,23 @@ msgid "error.TERMINAL_CONTROLLED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_CREATE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_DETACHED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HELD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_HOLD_MISMATCH"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1173,13 +2108,33 @@ msgid "error.TERMINAL_INTERACTION_BUSY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_INTERACTION_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_LEASE_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.TERMINAL_NOT_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_NOT_WRITABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_PROFILE_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1190,6 +2145,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TERMINAL_RESUME_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TERMINAL_SERVICE_CLOSED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1225,4 +2185,19 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
 msgid "error.VISUALIZATION_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CLAIM_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_EXPIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_READY"
 msgstr ""

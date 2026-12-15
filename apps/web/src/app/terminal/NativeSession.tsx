@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
+import { failureSettings } from '../session/failurePresentation';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
@@ -546,17 +547,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
     roomSend: roomEnabled && !archived && !held ? room.send : undefined,
   });
-  const openProviderSettings = useCallback(() => {
-    void stores.nav.navigate(() => {
-      if (session.backendProfileId) {
-        stores.ui.setProviderTarget({ kind: 'edit', backendId, profileId: session.backendProfileId });
-      } else {
-        stores.ui.clearProviderTarget();
-      }
-      stores.nav.openSettings('providers');
-      stores.ui.setMobileSidebar(false);
-    }, { keepUnderlying: true, history: 'push' });
-  }, [stores.nav, stores.ui, backendId, session.backendProfileId]);
   const compactDisabled = archived || held || starting || sendingInitial || switchingConfig || switchingModel
     || working || compacting || Boolean(interaction)
     || !native.connected || Boolean(connectionState && connectionState !== 'connected')
@@ -587,12 +577,19 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     recipientAlive, openPicker, changeModel, changeMode, fork: note => turnAction('fork', undefined, note || undefined),
     discuss: source => { changeView('chat'); discuss(source); }, openDiscussion, onSessionChanged, onError, send: native.send, submit, sendLater,
   });
+  const settingsLinks = useMemo(() => remoteSession ? undefined : failureSettings(stores, backendId, session.backendProfileId),
+    [remoteSession, stores, backendId, session.backendProfileId]);
+  const inspectTerminal = !blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined;
+  const failureNavigation = useMemo(() => ({
+    terminal: inspectTerminal,
+    ...settingsLinks, remote: remoteSession,
+  }), [inspectTerminal, settingsLinks, remoteSession]);
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }
-    : requiredSettings && !remoteSession
+    : requiredSettings && settingsLinks
       ? knownRequiredAction.target === 'provider'
-        ? { label: t`提供商设置`, run: openProviderSettings }
-        : { label: t`Agent 设置`, run: () => void stores.nav.navigate(() => { stores.nav.openSettings('backends'); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }) }
+        ? { label: t`提供商设置`, run: settingsLinks.provider }
+        : { label: t`Agent 设置`, run: settingsLinks.settings }
       : undefined;
   const requiredActionDetail = requiredSettings && remoteSession ? t`请在会话所属服务器的 Web 设置中继续。`
     : knownRequiredAction?.target === 'terminal' && !supportsTerminal ? t`请在运行 Agent 的电脑上继续。`
@@ -823,7 +820,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           onFind={native.findInLane}
           onLoadPlace={native.loadPlace}
           onExpandRow={native.expandRow}
-          onOpenTerminal={!blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined}
+          onOpenTerminal={inspectTerminal}
           onRetryNativeRun={run => native.retryNativeRun(run, assistantMain ? workbenchAppearanceConnection : undefined)}
           onCheckNativeRun={backendCapabilities?.supportsRecovery ? checkRunWithFeedback : undefined}
           nativeRecoveries={native.recoveries}
@@ -838,7 +835,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           retryableFailedRunId={retryableFailedRunId}
           retryFailedTurnBlockedReason={serverOffline ? serverAvailability.sendDisabledReason : undefined}
           onRetryFailedTurn={retryFailedTurn}
-          onOpenProviderSettings={!remoteSession ? openProviderSettings : undefined}
+          failureNavigation={failureNavigation}
           onTurnAction={archived || assistant ? undefined : turnAction}
           onDiscuss={discussionAllowed && !archived ? discuss : undefined}
           onQuote={archived || held ? undefined : quote}

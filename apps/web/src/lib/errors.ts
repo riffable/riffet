@@ -42,8 +42,6 @@ export function errorMessage(error: unknown, fallback?: string): string {
     if (HAN.test(own)) return error.message;
     const translated = error.code ? textOf({ code: error.code, ...(error.params ? { params: error.params } : {}) }, error.message) : undefined;
     if (translated) return translated;
-    if (error.code === 'SERVICE_STARTING') return t`服务器正在启动，请稍后重试`;
-    if (error.code === 'SERVICE_CLOSED' || error.code === 'TERMINAL_SERVICE_CLOSED') return t`服务器正在重启，请稍后重试`;
     if (!error.code && (error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504)) return t`服务器离线，请稍后重试`;
     return error.message || (fallback ?? t({ message: '操作失败', context: 'common-error-fallback' }));
   }
