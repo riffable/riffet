@@ -123,6 +123,11 @@ msgid "error.AGY_UPDATE_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.ARCHIVE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.ARCHIVED_PROJECT"
 msgstr ""
@@ -159,6 +164,41 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_ADOPTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_DISCARDED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_GROUP_ADOPTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_GROUP_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.AUTOMATION_ID_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.AUTOMATION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.AUXILIARY_MODEL_FAILED"
 msgstr ""
 
@@ -170,6 +210,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.BACKUP_CORRUPTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.BLOB_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.BLOB_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -315,6 +365,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.CHECKPOINT_UNSUPPORTED_FILE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.CHECKSUM_MISMATCH"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -558,6 +613,16 @@ msgid "error.DATABASE_VERSION_NEWER"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.DELEGATION_ENDED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.DELEGATION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.DELETE_UNRECOVERABLE"
 msgstr ""
@@ -608,6 +673,21 @@ msgid "error.DEVICE_UNREACHABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DIRECTORY_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DIRECTORY_UNREADABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DISCARD_UNRECOVERABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
 msgid "error.DISCUSSION_CONTEXT_UNAVAILABLE"
 msgstr ""
@@ -650,6 +730,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.DSH_RUNTIME_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.EDITOR_OPEN_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.EXPECTED_HASH_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -825,6 +915,31 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.FILE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FILE_TRANSFER_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FINDER_OPEN_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FOLDER_FAVORITE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.FOLLOW_UP_READONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.FOLLOW_UP_SETTLED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1968,6 +2083,16 @@ msgid "error.NO_TERMINAL_HOLD"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.NOT_A_DIRECTORY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.NOT_A_FILE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NOT_A_GIT_REPOSITORY"
 msgstr ""
@@ -2058,8 +2183,28 @@ msgid "error.PAIRING_RATE_LIMIT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PASSWORD_INPUT_ACTIVE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PASTE_MODE_INACTIVE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_ESCAPE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2428,6 +2573,26 @@ msgid "error.PREVIEW_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_CHECK_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_PROTECTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PROCESS_UNVERIFIED"
 msgstr ""
@@ -2443,8 +2608,38 @@ msgid "error.PROJECT_BUSY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_SESSIONS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_TERMINALS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_WORKTREES"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PROJECT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_ORIGIN_CYCLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_ORIGIN_INVALID"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2493,8 +2688,53 @@ msgid "error.QUERY_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_CAPABILITY_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.REMOTE_EXEC_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_JOB_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_JOB_NOT_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_MANAGER_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_NOT_TTY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_PTY_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SPAWN_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_STDIN_CLOSED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2968,6 +3208,11 @@ msgid "error.SYNC_GENERATION_CHANGED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.SYSTEM_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr ""
@@ -3063,6 +3308,16 @@ msgid "error.TEAM_MEMBER_ARCHIVED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TEAM_MEMBER_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TEAM_MEMBER_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TERMINAL_CALL_ABORTED"
 msgstr ""
@@ -3138,6 +3393,16 @@ msgid "error.TERMINAL_REBOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_RECORDING_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_RECORDING_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TERMINAL_RESUME_UNSUPPORTED"
 msgstr ""
@@ -3145,6 +3410,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TERMINAL_SERVICE_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_SNAPSHOT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_SNAPSHOT_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3213,6 +3488,11 @@ msgid "error.UNSAFE_BACKUP_FILE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.UNSAFE_DIRECTORY_PATH"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr ""
@@ -3238,6 +3518,16 @@ msgid "error.VISUALIZATION_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WAKEUP_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WAKEUP_SETTLED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_CLAIM_STALE"
 msgstr ""
@@ -3255,6 +3545,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.WEAK_TOKEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WEBHOOK_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3290,6 +3585,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.WORKSPACE_DISABLED"
 msgstr ""
 
 #. js-lingui-explicit-id

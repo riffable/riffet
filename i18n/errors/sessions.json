@@ -123,5 +123,97 @@
   "EXTERNAL_SESSION_DIRECTORY_MISSING": {
     "zh": "会话所在的目录已不存在",
     "en": "The directory this conversation ran in no longer exists"
+  },
+  "ATTEMPT_ADOPTED": {
+    "zh": "已采用的尝试不能丢弃",
+    "en": "The adopted attempt can't be discarded"
+  },
+  "ATTEMPT_DISCARDED": {
+    "zh": "这个尝试已丢弃",
+    "en": "This attempt was already discarded"
+  },
+  "ATTEMPT_GROUP_ADOPTED": {
+    "zh": "这组并行尝试已经采用过结果",
+    "en": "This attempt group already has an adopted result"
+  },
+  "ATTEMPT_GROUP_NOT_FOUND": {
+    "zh": "找不到这组并行尝试",
+    "en": "No such attempt group"
+  },
+  "ATTEMPT_NOT_FOUND": {
+    "zh": "这个会话不属于这组并行尝试",
+    "en": "This conversation isn't part of the attempt group"
+  },
+  "AUTOMATION_ID_CONFLICT": {
+    "zh": "这个标识已用于另一条稍后发送",
+    "en": "This id was already used for another follow-up"
+  },
+  "AUTOMATION_NOT_FOUND": {
+    "zh": "找不到这个自动化",
+    "en": "No such automation"
+  },
+  "DELEGATION_ENDED": {
+    "zh": "这项委托已结束，请新建委托",
+    "en": "This delegation has ended; create a new one"
+  },
+  "DELEGATION_NOT_FOUND": {
+    "zh": "找不到这项委托",
+    "en": "No such delegation"
+  },
+  "FOLLOW_UP_READONLY": {
+    "zh": "这条稍后发送不能编辑或手动运行，请取消后重新设置",
+    "en": "A scheduled follow-up can't be edited or run manually; cancel it and set a new one"
+  },
+  "FOLLOW_UP_SETTLED": {
+    "zh": "这条稍后发送已经执行或已取消",
+    "en": "This follow-up has already run or was cancelled"
+  },
+  "PROJECT_HAS_SESSIONS": {
+    "zh": "这个项目下还有会话，请归档项目以保留历史",
+    "en": "This project still has conversations; archive it to keep its history"
+  },
+  "PROJECT_HAS_TERMINALS": {
+    "zh": "这个项目还有运行中的终端，请先停止，或改为归档项目",
+    "en": "This project has running terminals; stop them or archive the project instead"
+  },
+  "PROJECT_HAS_WORKTREES": {
+    "zh": "其他项目是这个项目的 Worktree，请归档项目以保留它们",
+    "en": "Other projects are worktrees of this one; archive the project to keep them"
+  },
+  "PROJECT_MISMATCH": {
+    "zh": "项目目录已变化，请重新创建终端",
+    "en": "The project directory changed; create the terminal again"
+  },
+  "PROJECT_ORIGIN_CYCLE": {
+    "zh": "该项目是这个 Worktree 的来源，反向关联会形成循环",
+    "en": "This project is an origin of that worktree; linking it back would form a loop"
+  },
+  "PROJECT_ORIGIN_INVALID": {
+    "zh": "Worktree 的来源项目无效，或来源关系已形成循环",
+    "en": "The project's worktree origin is invalid or the origins form a loop"
+  },
+  "SYSTEM_PROJECT": {
+    "zh": "这是 Riffet 自行管理的系统项目，不能执行此操作",
+    "en": "This is a system project kept by Riffet itself; this action isn't allowed"
+  },
+  "TEAM_MEMBER_LIMIT": {
+    "zh": "活跃团队成员最多 24 个",
+    "en": "At most 24 active team members are allowed"
+  },
+  "TEAM_MEMBER_NOT_FOUND": {
+    "zh": "找不到这个团队成员，或它已归档、不可用",
+    "en": "No such team member; it may be archived or unavailable"
+  },
+  "WAKEUP_NOT_FOUND": {
+    "zh": "找不到这条定时唤醒",
+    "en": "No such wake-up"
+  },
+  "WAKEUP_SETTLED": {
+    "zh": "这条定时唤醒已经触发或已取消",
+    "en": "This wake-up has already run or was cancelled"
+  },
+  "WEBHOOK_NOT_FOUND": {
+    "zh": "找不到这个 Webhook",
+    "en": "No such webhook endpoint"
   }
 }

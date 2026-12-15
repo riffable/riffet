@@ -123,6 +123,11 @@ msgid "error.AGY_UPDATE_REQUIRED"
 msgstr "{versionKnown, select, yes {agy {currentVersion} 无法与另一个会话共用数据目录，请升级到 {minimumVersion} 或更高版本，或退出另一个 agy 会话后重发。} other {当前版本的 agy 无法与另一个会话共用数据目录，请升级到 1.5.25 或更高版本，或退出另一个 agy 会话后重发。}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.ARCHIVE_TOO_LARGE"
+msgstr "文件夹超过下载上限（最多 20,000 个条目或 2 GiB），请缩小范围后重试"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.ARCHIVED_PROJECT"
 msgstr "项目已归档，请先恢复项目。"
@@ -159,6 +164,41 @@ msgstr "无法下载附件，请重新添加。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_ADOPTED"
+msgstr "已采用的尝试不能丢弃"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_DISCARDED"
+msgstr "这个尝试已丢弃"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_GROUP_ADOPTED"
+msgstr "这组并行尝试已经采用过结果"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_GROUP_NOT_FOUND"
+msgstr "找不到这组并行尝试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ATTEMPT_NOT_FOUND"
+msgstr "这个会话不属于这组并行尝试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.AUTOMATION_ID_CONFLICT"
+msgstr "这个标识已用于另一条稍后发送"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.AUTOMATION_NOT_FOUND"
+msgstr "找不到这个自动化"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.AUXILIARY_MODEL_FAILED"
 msgstr "{message}"
 
@@ -171,6 +211,16 @@ msgstr "备份缺少所需的数据文件，无法完成，请检查磁盘后重
 #: ../../i18n/errors/settings.json
 msgid "error.BACKUP_CORRUPTED"
 msgstr "备份校验未通过，文件可能已损坏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.BLOB_NOT_FOUND"
+msgstr "这段内容已不存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.BLOB_TOO_LARGE"
+msgstr "这段内容超过 16 MiB，无法加载"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
@@ -316,6 +366,11 @@ msgstr "索引中还有未解决的合并冲突，请先处理后再创建检查
 #: ../../i18n/errors/git.json
 msgid "error.CHECKPOINT_UNSUPPORTED_FILE"
 msgstr "检查点只支持普通文件和符号链接"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.CHECKSUM_MISMATCH"
+msgstr "文件校验和不一致，传输可能已损坏，请重新上传"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -558,6 +613,16 @@ msgid "error.DATABASE_VERSION_NEWER"
 msgstr "这个数据库由更新版本的 Riffet 创建，请先升级 Riffet"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.DELEGATION_ENDED"
+msgstr "这项委托已结束，请新建委托"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.DELEGATION_NOT_FOUND"
+msgstr "找不到这项委托"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.DELETE_UNRECOVERABLE"
 msgstr "它太大，删除后无法撤销"
@@ -608,6 +673,21 @@ msgid "error.DEVICE_UNREACHABLE"
 msgstr "设备不在线或没有响应，请在该设备上打开 Riffet 后重试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DIRECTORY_TOO_LARGE"
+msgstr ".gitignore 之外的文件超过 20,000 个或 512 MB，请先添加 .gitignore 或初始化为 Git 仓库"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DIRECTORY_UNREADABLE"
+msgstr "无法读取这个目录，请检查权限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.DISCARD_UNRECOVERABLE"
+msgstr "部分文件无法先备份，丢弃后无法恢复"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
 msgid "error.DISCUSSION_CONTEXT_UNAVAILABLE"
 msgstr "侧边聊天的上下文快照已不可用"
@@ -651,6 +731,16 @@ msgstr "此 DSH 配置仍有运行中或等待交互的会话；结束后再应�
 #: ../../i18n/errors/native.json
 msgid "error.DSH_RUNTIME_UNAVAILABLE"
 msgstr "找不到 DSH 的启动文件，请检查安装目录和构建结果。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.EDITOR_OPEN_FAILED"
+msgstr "无法启动外部编辑器，请检查编辑器设置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.EXPECTED_HASH_REQUIRED"
+msgstr "缺少文件的 SHA-256 校验值"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -826,6 +916,31 @@ msgstr "文件不存在"
 #: ../../i18n/errors/files.json
 msgid "error.FILE_TOO_LARGE"
 msgstr "文件超过了大小上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FILE_TRANSFER_FAILED"
+msgstr "文件传输失败，请检查连接后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FINDER_OPEN_FAILED"
+msgstr "无法在访达中定位文件，该操作需要 macOS 服务器"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.FOLDER_FAVORITE_NOT_FOUND"
+msgstr "找不到这个收藏的文件夹"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.FOLLOW_UP_READONLY"
+msgstr "这条稍后发送不能编辑或手动运行，请取消后重新设置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.FOLLOW_UP_SETTLED"
+msgstr "这条稍后发送已经执行或已取消"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
@@ -1968,6 +2083,16 @@ msgid "error.NO_TERMINAL_HOLD"
 msgstr "该会话已解除终端接管。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.NOT_A_DIRECTORY"
+msgstr "该路径不是文件夹"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.NOT_A_FILE"
+msgstr "该路径不是文件"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NOT_A_GIT_REPOSITORY"
 msgstr "项目目录不在 Git 仓库中"
@@ -2058,9 +2183,29 @@ msgid "error.PAIRING_RATE_LIMIT"
 msgstr "配对尝试过于频繁，请稍后再试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PASSWORD_INPUT_ACTIVE"
+msgstr "终端正在等待输入密码，请在终端中完成输入"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PASTE_MODE_INACTIVE"
+msgstr "多行命令需要终端开启括号粘贴，请改用单行命令"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr "工作台不能读取或修改这个位置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_ESCAPE"
+msgstr "路径超出同步目录范围，已拒绝"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_NOT_FOUND"
+msgstr "目录不存在"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2428,6 +2573,26 @@ msgid "error.PREVIEW_TOO_LARGE"
 msgstr "文件超过 {limit} 预览上限，可下载原文件查看"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_CHANGED"
+msgstr "进程信息已变化，请刷新进程列表后再停止"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_CHECK_FAILED"
+msgstr "无法确认终端进程的状态，请重试；若要收回会话，请先在终端中退出 CLI"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_NOT_FOUND"
+msgstr "找不到这个进程，它不是本服务启动的"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.PROCESS_PROTECTED"
+msgstr "这个进程受保护，不能从这里停止"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PROCESS_UNVERIFIED"
 msgstr "无法确认 CLI 进程，请检查会话终端。"
@@ -2443,9 +2608,39 @@ msgid "error.PROJECT_BUSY"
 msgstr "项目正在使用中，请等待当前任务或文件操作结束。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_SESSIONS"
+msgstr "这个项目下还有会话，请归档项目以保留历史"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_TERMINALS"
+msgstr "这个项目还有运行中的终端，请先停止，或改为归档项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_HAS_WORKTREES"
+msgstr "其他项目是这个项目的 Worktree，请归档项目以保留它们"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_MISMATCH"
+msgstr "项目目录已变化，请重新创建终端"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PROJECT_NOT_FOUND"
 msgstr "找不到项目，请检查项目是否仍然存在。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_ORIGIN_CYCLE"
+msgstr "该项目是这个 Worktree 的来源，反向关联会形成循环"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.PROJECT_ORIGIN_INVALID"
+msgstr "Worktree 的来源项目无效，或来源关系已形成循环"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -2493,9 +2688,54 @@ msgid "error.QUERY_UNAVAILABLE"
 msgstr "这个插件查询当前不可用"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_CAPABILITY_UNSUPPORTED"
+msgstr "对方服务器不支持这项远端能力，请升级后重试"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.REMOTE_EXEC_BUSY"
 msgstr "目标服务器正在执行的远端命令已达上限，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_JOB_NOT_FOUND"
+msgstr "找不到这条远端命令"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_JOB_NOT_RUNNING"
+msgstr "这条远端命令已不在运行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_MANAGER_CLOSED"
+msgstr "远端命令管理已关闭，请重新连接后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_NOT_ALLOWED"
+msgstr "该远端服务器未授权给当前会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_NOT_TTY"
+msgstr "这条远端命令不是交互式终端，无法发送输入"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_PTY_UNAVAILABLE"
+msgstr "远端交互式终端不可用，需要 Unix 上的 riffet-mux"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_SPAWN_FAILED"
+msgstr "远端命令启动失败，请检查远端服务器后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.REMOTE_STDIN_CLOSED"
+msgstr "这条远端命令的输入通道已关闭"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2968,6 +3208,11 @@ msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "会话记录已重建，请重新载入"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.SYSTEM_PROJECT"
+msgstr "这是 Riffet 自行管理的系统项目，不能执行此操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr "当前 Agent 无法单独停止指定任务，请检查正在运行的任务。"
@@ -3063,6 +3308,16 @@ msgid "error.TEAM_MEMBER_ARCHIVED"
 msgstr "团队成员已归档，请先恢复该成员。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TEAM_MEMBER_LIMIT"
+msgstr "活跃团队成员最多 24 个"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TEAM_MEMBER_NOT_FOUND"
+msgstr "找不到这个团队成员，或它已归档、不可用"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TERMINAL_CALL_ABORTED"
 msgstr "终端操作已取消。"
@@ -3138,6 +3393,16 @@ msgid "error.TERMINAL_REBOUND"
 msgstr "会话已切换到另一个终端，请重新提交消息"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_RECORDING_LIMIT"
+msgstr "终端录制已达 24 个上限，请先停止其他终端的录制"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_RECORDING_NOT_FOUND"
+msgstr "找不到这个终端录制"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TERMINAL_RESUME_UNSUPPORTED"
 msgstr "这个 Agent 不支持在终端恢复"
@@ -3146,6 +3411,16 @@ msgstr "这个 Agent 不支持在终端恢复"
 #: ../../i18n/errors/native.json
 msgid "error.TERMINAL_SERVICE_CLOSED"
 msgstr "终端服务正在关闭，请稍后重试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_SNAPSHOT_NOT_FOUND"
+msgstr "找不到这个终端快照"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/terminal.json
+msgid "error.TERMINAL_SNAPSHOT_UNAVAILABLE"
+msgstr "只能在非密码输入状态的活动 Shell 中保存快照"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -3213,6 +3488,11 @@ msgid "error.UNSAFE_BACKUP_FILE"
 msgstr "工作台数据中包含符号链接，备份已停止，请先移除后重试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.UNSAFE_DIRECTORY_PATH"
+msgstr "目录路径不安全，已停止操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr "回复还在生成，结束后再收藏"
@@ -3238,6 +3518,16 @@ msgid "error.VISUALIZATION_TOO_LARGE"
 msgstr "交互预览超过 {limit}，请打开源码查看"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WAKEUP_NOT_FOUND"
+msgstr "找不到这条定时唤醒"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WAKEUP_SETTLED"
+msgstr "这条定时唤醒已经触发或已取消"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.WARMUP_CLAIM_STALE"
 msgstr "预留的终端已失效，请重新启动会话终端。"
@@ -3256,6 +3546,11 @@ msgstr "终端尚未就绪，请稍后再试。"
 #: ../../i18n/errors/access.json
 msgid "error.WEAK_TOKEN"
 msgstr "访问令牌至少需要 24 个字符"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WEBHOOK_NOT_FOUND"
+msgstr "找不到这个 Webhook"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
@@ -3291,6 +3586,11 @@ msgstr "这个任务已经开始，不能重复启动"
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
 msgstr "快速对话和助理会话不能关联到任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.WORKSPACE_DISABLED"
+msgstr "该团队成员没有读写代码目录的权限，请改用咨询模式"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json

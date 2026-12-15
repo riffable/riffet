@@ -30,5 +30,77 @@
   "RESTORE_EXPIRED": {
     "zh": "这次删除已无法撤销",
     "en": "This deletion can no longer be undone"
+  },
+  "ARCHIVE_TOO_LARGE": {
+    "zh": "文件夹超过下载上限（最多 20,000 个条目或 2 GiB），请缩小范围后重试",
+    "en": "The folder exceeds the download limit (20,000 entries or 2 GiB); narrow the selection and try again"
+  },
+  "BLOB_NOT_FOUND": {
+    "zh": "这段内容已不存在",
+    "en": "This content no longer exists"
+  },
+  "BLOB_TOO_LARGE": {
+    "zh": "这段内容超过 16 MiB，无法加载",
+    "en": "This content is larger than 16 MiB and can't be loaded"
+  },
+  "CHECKSUM_MISMATCH": {
+    "zh": "文件校验和不一致，传输可能已损坏，请重新上传",
+    "en": "The checksum doesn't match; the transfer may be corrupt; upload it again"
+  },
+  "DIRECTORY_TOO_LARGE": {
+    "zh": ".gitignore 之外的文件超过 20,000 个或 512 MB，请先添加 .gitignore 或初始化为 Git 仓库",
+    "en": "The directory has more than 20,000 files or 512 MB outside .gitignore; add a .gitignore or make it a Git repository first"
+  },
+  "DIRECTORY_UNREADABLE": {
+    "zh": "无法读取这个目录，请检查权限",
+    "en": "The directory can't be read; check its permissions"
+  },
+  "DISCARD_UNRECOVERABLE": {
+    "zh": "部分文件无法先备份，丢弃后无法恢复",
+    "en": "Some files can't be saved first, so discarding them can't be undone"
+  },
+  "EDITOR_OPEN_FAILED": {
+    "zh": "无法启动外部编辑器，请检查编辑器设置",
+    "en": "Couldn't start the external editor; check the editor settings"
+  },
+  "EXPECTED_HASH_REQUIRED": {
+    "zh": "缺少文件的 SHA-256 校验值",
+    "en": "A SHA-256 checksum is required"
+  },
+  "FILE_TRANSFER_FAILED": {
+    "zh": "文件传输失败，请检查连接后重试",
+    "en": "The file transfer failed; check the connection and try again"
+  },
+  "FINDER_OPEN_FAILED": {
+    "zh": "无法在访达中定位文件，该操作需要 macOS 服务器",
+    "en": "Couldn't reveal the file in Finder; this requires a macOS server"
+  },
+  "FOLDER_FAVORITE_NOT_FOUND": {
+    "zh": "找不到这个收藏的文件夹",
+    "en": "No such folder favorite"
+  },
+  "NOT_A_DIRECTORY": {
+    "zh": "该路径不是文件夹",
+    "en": "The path is not a directory"
+  },
+  "NOT_A_FILE": {
+    "zh": "该路径不是文件",
+    "en": "The path is not a file"
+  },
+  "PATH_ESCAPE": {
+    "zh": "路径超出同步目录范围，已拒绝",
+    "en": "The path escapes the sync root and was rejected"
+  },
+  "PATH_NOT_FOUND": {
+    "zh": "目录不存在",
+    "en": "The directory does not exist"
+  },
+  "UNSAFE_DIRECTORY_PATH": {
+    "zh": "目录路径不安全，已停止操作",
+    "en": "The directory path is unsafe; the operation was stopped"
+  },
+  "WORKSPACE_DISABLED": {
+    "zh": "该团队成员没有读写代码目录的权限，请改用咨询模式",
+    "en": "This team member doesn't have permission to read and write the code directory; use consult mode"
   }
 }
