@@ -13,12 +13,21 @@ import SwiftUI
 enum ProseSyntaxPalette {
     static func roleKeyPath(for role: ProseSyntaxRole) -> (KeyPath<RiffetCodePaletteValues, RiffetRGBA> & Sendable)? {
         switch role {
-        case .comment: \.comment; case .keyword: \.keyword; case .string: \.string
-        case .number: \.number; case .constant: \.constant; case .declaration: \.declaration
-        case .type: \.type; case .property: \.property; case .namespace: \.namespace
-        case .tag: \.tag; case .attribute: \.attribute; case .annotation: \.annotation
-        case .escape: \.escape; case .heading: \.heading
-        case .plain, .punctuation, .link: nil
+        case .comment: return \RiffetCodePaletteValues.comment
+        case .keyword: return \RiffetCodePaletteValues.keyword
+        case .string: return \RiffetCodePaletteValues.string
+        case .number: return \RiffetCodePaletteValues.number
+        case .constant: return \RiffetCodePaletteValues.constant
+        case .declaration: return \RiffetCodePaletteValues.declaration
+        case .type: return \RiffetCodePaletteValues.type
+        case .property: return \RiffetCodePaletteValues.property
+        case .namespace: return \RiffetCodePaletteValues.namespace
+        case .tag: return \RiffetCodePaletteValues.tag
+        case .attribute: return \RiffetCodePaletteValues.attribute
+        case .annotation: return \RiffetCodePaletteValues.annotation
+        case .escape: return \RiffetCodePaletteValues.escape
+        case .heading: return \RiffetCodePaletteValues.heading
+        case .plain, .punctuation, .link: return nil
         }
     }
 
