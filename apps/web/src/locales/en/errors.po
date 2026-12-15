@@ -163,9 +163,99 @@ msgid "error.AUXILIARY_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_BLOB_MISSING"
+msgstr "A required data file is missing, so the backup can't finish; check the disk and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_CORRUPTED"
+msgstr "The backup checksum doesn't match; the file may be corrupt"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BLOCKED_SITE"
+msgstr "This site is blocked in the Browser plugin settings; allow it there"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_CONFIRM_TIMEOUT"
+msgstr "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_DENIED"
+msgstr "You declined this browser action"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_REQUIRED"
+msgstr "This step looks like a payment; complete it yourself in the Riffet browser"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NO_TAB"
+msgstr "No browser tab is open; open a page first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NOT_INSTALLED"
+msgstr "No browser is available; download one in the Browser plugin settings or choose Chrome on this machine"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_STALE_REF"
+msgstr "The page changed; take a fresh snapshot before acting"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
 msgstr "This device isn't allowed to do this"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
+msgstr "No such channel account"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_BIND_CANDIDATE_NOT_FOUND"
+msgstr "This binding request expired or was already handled"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_CHAT_NOT_FOUND"
+msgstr "No such chat"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_GRANT_NOT_FOUND"
+msgstr "No such grant"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_IDENTITY_NOT_FOUND"
+msgstr "No such bound account"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_FAILED"
+msgstr "Channel registration failed; get a new QR code and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_NOT_FOUND"
+msgstr "No such registration; start a new one"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REQUEST_NOT_FOUND"
+msgstr "This request was already decided or has expired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_TRIGGER_CONFLICT"
+msgstr "Another bot already replies to every message in this group; adjust its trigger first"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -373,6 +463,66 @@ msgid "error.COOKIE_SESSION_REQUIRED"
 msgstr "Sign in from a browser session to revoke all sessions"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_AGENT_UNAVAILABLE"
+msgstr "The selected Agent is unavailable; choose another"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_BUSY"
+msgstr "The discussion is running; stop it before continuing"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_DONE"
+msgstr "The discussion has ended and can't continue"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_EDIT_LOCKED"
+msgstr "The revision is being generated or is done; it can't be edited now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_NOT_FOUND"
+msgstr "No such discussion"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_NOT_NEEDED"
+msgstr "This speech has no missing notes to regenerate"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_STALE"
+msgstr "The seat has spoken again since; its notes for this speech can't be requested again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_UNAVAILABLE"
+msgstr "The notes for this speech can't be requested again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_FAILED"
+msgstr "The seat's first response failed; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_GONE"
+msgstr "The conversation behind this seat is gone"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SPEECH_NOT_FOUND"
+msgstr "No such speech"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SUPPLEMENT_UNSUPPORTED"
+msgstr "Review discussions don't take supplements"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_API_KEY_UNAVAILABLE"
 msgstr "The Cursor API key is unavailable. Check the provider settings."
@@ -401,6 +551,11 @@ msgstr "This Cursor conversation was not found under the selected provider. Chec
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_SESSION_REQUIRED"
 msgstr "Start the CLI from a Cursor conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.DATABASE_VERSION_NEWER"
+msgstr "This database was created by a newer Riffet version; upgrade Riffet first"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -833,6 +988,11 @@ msgid "error.GROK_TERMINAL_COMMAND"
 msgstr "Run this command in the Grok Build terminal."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.ICON_NOT_PORTABLE"
+msgstr "The icon can't be converted to drawable paths on this client"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "This connection isn't encrypted, so it can only read. Use the app, this computer's own page, or an HTTPS address"
@@ -1114,6 +1274,26 @@ msgstr "Alias {alias} is already used by another linked server"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_FAILED"
+msgstr "The link control request failed; check the connection and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_INVALID"
+msgstr "The link control data is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_TOO_LARGE"
+msgstr "The link control request exceeds the size limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_UNKNOWN"
+msgstr "This link control request isn't supported by this version"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_EXISTS"
 msgstr "Already linked with {name}"
 
@@ -1139,8 +1319,18 @@ msgstr "The other server doesn't let this one operate it"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_INCOMPATIBLE"
+msgstr "The other server runs an incompatible Riffet version; upgrade before linking"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INSECURE_TRANSPORT"
 msgstr "This connection isn't encrypted, so the link string could be intercepted. Use this computer's own page, an HTTPS address, or the command line"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_FAILED"
+msgstr "Couldn't reach the peer's local service through the link; make sure it's running"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -1171,6 +1361,11 @@ msgstr "The link string doesn't match the other server; create a new one"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_REMOVED"
 msgstr "The other server ended the link"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_RESPONSE_TOO_LARGE"
+msgstr "The linked server's response exceeds the size limit"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -1818,6 +2013,31 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr "This image format can't be recognized; use a supported format such as JPG or PNG"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NEEDS_NAME"
+msgstr "This style draws a name into the avatar; set a name first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NOT_FOUND"
+msgstr "No such avatar"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_FAILED"
+msgstr "The avatar style failed to render; try again or choose another style"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_NOT_FOUND"
+msgstr "No such avatar style"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_TOO_LARGE"
+msgstr "The avatar must be at most 1 MiB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr "This capability pack is provided by a plugin; turn off or uninstall that plugin before changing it"
@@ -2283,6 +2503,46 @@ msgid "error.RESTORE_EXPIRED"
 msgstr "This deletion can no longer be undone"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_NOT_EMPTY"
+msgstr "Restore needs an empty destination directory; choose an empty one"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_TARGET_DIRECTORY"
+msgstr "The target is a directory; restore can't replace or remove it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_NOT_ALLOWED"
+msgstr "Nested conversations can't host participants"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_BUSY"
+msgstr "The participant is still answering an earlier message; wait for it to finish"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_LIMIT"
+msgstr "A conversation can host at most 8 additional participants"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_SEND_FAILED"
+msgstr "The participant couldn't accept the message; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TARGET_LIMIT"
+msgstr "Mention at most 4 participants at a time"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TURN_NOT_FOUND"
+msgstr "No such turn; choose another"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUN_ALREADY_DISPATCHED"
 msgstr "The message may already be running; use Stop instead"
@@ -2356,6 +2616,11 @@ msgstr "The state changed; try again"
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
 msgstr "This can't run right now; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SECRET_NOT_SET"
+msgstr "No secret is saved here"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2451,6 +2716,31 @@ msgstr "This client or agent does not support session references"
 #: ../../i18n/errors/native.json
 msgid "error.SESSION_TERMINAL_EXISTS"
 msgstr "This conversation already has a running terminal."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_EXPIRED"
+msgstr "The confirmation expired; request the change again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_REQUIRED"
+msgstr "Send the exact confirmation text as its own message"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CONFLICT"
+msgstr "The settings changed since they were read; read them again before editing"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CORRUPT"
+msgstr "The settings file is invalid and can't be parsed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_WRITE_FAILED"
+msgstr "The settings couldn't be saved; check file permissions and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -2868,6 +3158,31 @@ msgid "error.TERMINAL_WRITE_INCOMPLETE"
 msgstr "Terminal input was incomplete. Restart this terminal before sending again."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_CONFLICT"
+msgstr "The theme library changed elsewhere; reload it before saving"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_NOT_FOUND"
+msgstr "No such shared theme"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_CORRUPT"
+msgstr "The theme library file is invalid and can't be read"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_UNAVAILABLE"
+msgstr "The theme library can't be read; check file permissions"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_WRITE_FAILED"
+msgstr "The theme library couldn't be saved; check disk space and permissions"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
@@ -2891,6 +3206,11 @@ msgstr "Sign in to continue"
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
 msgstr "The named device is not paired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.UNSAFE_BACKUP_FILE"
+msgstr "The workbench state contains a symbolic link; backup stopped; remove it and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json

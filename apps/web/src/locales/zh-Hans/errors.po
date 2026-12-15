@@ -163,9 +163,99 @@ msgid "error.AUXILIARY_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_BLOB_MISSING"
+msgstr "备份缺少所需的数据文件，无法完成，请检查磁盘后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_CORRUPTED"
+msgstr "备份校验未通过，文件可能已损坏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BLOCKED_SITE"
+msgstr "该网站已被浏览器插件阻止，可在插件设置中放行"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_CONFIRM_TIMEOUT"
+msgstr "等待确认超时（2 分钟），请在浏览器面板中允许后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_DENIED"
+msgstr "你已拒绝这项浏览器操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_REQUIRED"
+msgstr "该步骤疑似支付，需要你在 Riffet 浏览器中亲自完成"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NO_TAB"
+msgstr "没有打开的浏览器标签页，请先打开网页"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NOT_INSTALLED"
+msgstr "未检测到可用的浏览器，请在浏览器插件设置中下载，或选择本机 Chrome"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_STALE_REF"
+msgstr "页面已变化，请重新读取页面后再操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
 msgstr "这台设备没有权限做这项操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
+msgstr "找不到这个机器人账号"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_BIND_CANDIDATE_NOT_FOUND"
+msgstr "这个绑定请求已过期或已处理"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_CHAT_NOT_FOUND"
+msgstr "找不到这个聊天"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_GRANT_NOT_FOUND"
+msgstr "找不到这条授权"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_IDENTITY_NOT_FOUND"
+msgstr "找不到这个已绑定的账号"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_FAILED"
+msgstr "机器人注册失败，请重新获取二维码后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_NOT_FOUND"
+msgstr "找不到这个注册流程，请重新生成二维码"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REQUEST_NOT_FOUND"
+msgstr "这个请求已经处理过或已过期"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_TRIGGER_CONFLICT"
+msgstr "该群已有其他机器人响应全部消息，请先调整它的触发范围"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -373,6 +463,66 @@ msgid "error.COOKIE_SESSION_REQUIRED"
 msgstr "请在浏览器会话中登录后再吊销全部会话"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_AGENT_UNAVAILABLE"
+msgstr "选中的 Agent 当前不可用，请重新选择"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_BUSY"
+msgstr "协作正在运行，请先停止再操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_DONE"
+msgstr "协作已经结束，无法继续"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_EDIT_LOCKED"
+msgstr "修订正在生成或已经完成，暂时不能修改"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_NOT_FOUND"
+msgstr "找不到这场协作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_NOT_NEEDED"
+msgstr "这条发言没有缺失的记录，无需重新生成"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_STALE"
+msgstr "该席位之后已有新发言，无法补取这条记录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_UNAVAILABLE"
+msgstr "这条发言的记录已无法重新生成"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_FAILED"
+msgstr "席位的首次发言未能完成，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_GONE"
+msgstr "该席位对应的会话已不存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SPEECH_NOT_FOUND"
+msgstr "找不到这条发言"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SUPPLEMENT_UNSUPPORTED"
+msgstr "审阅模式不支持补充看法"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_API_KEY_UNAVAILABLE"
 msgstr "Cursor 的 API 密钥不可用，请检查提供商设置。"
@@ -401,6 +551,11 @@ msgstr "当前提供商下找不到这个 Cursor 会话，请核对所选提供�
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_SESSION_REQUIRED"
 msgstr "请从 Cursor 会话启动 CLI。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.DATABASE_VERSION_NEWER"
+msgstr "这个数据库由更新版本的 Riffet 创建，请先升级 Riffet"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -833,6 +988,11 @@ msgid "error.GROK_TERMINAL_COMMAND"
 msgstr "请在 Grok Build 终端中运行这条命令。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.ICON_NOT_PORTABLE"
+msgstr "该图标无法转换为矢量路径，当前端不能绘制"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "连接未加密，只能查看。请用 App、本机网页或 HTTPS 地址操作"
@@ -1114,6 +1274,26 @@ msgstr "短别名 {alias} 已被另一台服务器使用"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_FAILED"
+msgstr "互联控制请求失败，请检查连接后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_INVALID"
+msgstr "收到的互联控制数据无效"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_TOO_LARGE"
+msgstr "互联控制请求超出大小上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_UNKNOWN"
+msgstr "当前版本不支持这个互联控制请求"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_EXISTS"
 msgstr "已经和 {name} 互联"
 
@@ -1139,8 +1319,18 @@ msgstr "对方未允许这台服务器操作它"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_INCOMPATIBLE"
+msgstr "对方运行的 Riffet 协议版本不兼容，请升级后再互联"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INSECURE_TRANSPORT"
 msgstr "连接未加密，链接串可能被截获。请在本机网页、HTTPS 地址或命令行里操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_FAILED"
+msgstr "经互联连接对方的本地服务失败，请确认该服务正在运行"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -1171,6 +1361,11 @@ msgstr "链接串和对方不匹配，请重新生成"
 #: ../../i18n/errors/links.json
 msgid "error.LINK_REMOVED"
 msgstr "对方已断开互联"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_RESPONSE_TOO_LARGE"
+msgstr "互联返回的内容超出大小上限"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -1818,6 +2013,31 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr "无法识别这种图片格式，请换用 JPG、PNG 等受支持的格式"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NEEDS_NAME"
+msgstr "这个风格会把名字画进头像，请先设置名字"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NOT_FOUND"
+msgstr "找不到这个头像"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_FAILED"
+msgstr "头像风格生成失败，请重试或换一个风格"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_NOT_FOUND"
+msgstr "找不到这个头像风格"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_TOO_LARGE"
+msgstr "头像不能超过 1 MiB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr "这个能力包由插件提供，需停用或卸载对应插件后才能更改"
@@ -2283,6 +2503,46 @@ msgid "error.RESTORE_EXPIRED"
 msgstr "这次删除已无法撤销"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_NOT_EMPTY"
+msgstr "恢复需要一个空的目标目录，请选择空目录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_TARGET_DIRECTORY"
+msgstr "目标位置是文件夹，恢复时不能覆盖或删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_NOT_ALLOWED"
+msgstr "嵌套会话不能添加参与者"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_BUSY"
+msgstr "该参与者还在回复上一条消息，请等它完成"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_LIMIT"
+msgstr "一个会话最多添加 8 个参与者"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_SEND_FAILED"
+msgstr "参与者未能接收这条消息，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TARGET_LIMIT"
+msgstr "一次最多提及 4 个参与者"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TURN_NOT_FOUND"
+msgstr "没有这个轮次，请重新选择"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUN_ALREADY_DISPATCHED"
 msgstr "消息可能已经执行，请使用停止操作"
@@ -2356,6 +2616,11 @@ msgstr "状态已变化，请重试"
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
 msgstr "暂时无法执行，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SECRET_NOT_SET"
+msgstr "这里还没有保存密钥"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2451,6 +2716,31 @@ msgstr "当前客户端或 Agent 不支持会话引用"
 #: ../../i18n/errors/native.json
 msgid "error.SESSION_TERMINAL_EXISTS"
 msgstr "会话已有运行中的终端。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_EXPIRED"
+msgstr "确认已过期，请重新发起变更"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_REQUIRED"
+msgstr "请把确认文本作为单独一条消息发送"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CONFLICT"
+msgstr "设置已在别处修改，请重新读取后再编辑"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CORRUPT"
+msgstr "设置文件无法解析，可能已损坏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_WRITE_FAILED"
+msgstr "设置未能写入，请检查文件权限后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -2868,6 +3158,31 @@ msgid "error.TERMINAL_WRITE_INCOMPLETE"
 msgstr "终端输入未写完，请重启该终端后再发送。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_CONFLICT"
+msgstr "主题库已在其他位置更新，请刷新后再保存"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_NOT_FOUND"
+msgstr "找不到这个共享主题"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_CORRUPT"
+msgstr "主题库文件已损坏，无法读取"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_UNAVAILABLE"
+msgstr "主题库暂时无法读取，请检查文件权限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_WRITE_FAILED"
+msgstr "主题库保存失败，请检查磁盘空间和权限"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
@@ -2891,6 +3206,11 @@ msgstr "请先登录后再操作"
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
 msgstr "指定的设备未配对或已移除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.UNSAFE_BACKUP_FILE"
+msgstr "工作台数据中包含符号链接，备份已停止，请先移除后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json

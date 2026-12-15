@@ -163,8 +163,98 @@ msgid "error.AUXILIARY_MODEL_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_BLOB_MISSING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.BACKUP_CORRUPTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BLOCKED_SITE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_CONFIRM_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_DENIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NO_TAB"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NOT_INSTALLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_STALE_REF"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_BIND_CANDIDATE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_CHAT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_GRANT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_IDENTITY_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REGISTRATION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_REQUEST_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.CHANNEL_TRIGGER_CONFLICT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -373,6 +463,66 @@ msgid "error.COOKIE_SESSION_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_AGENT_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_DONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_EDIT_LOCKED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_NOT_NEEDED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_RECORD_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SEAT_GONE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SPEECH_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.COUNCIL_SUPPLEMENT_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_API_KEY_UNAVAILABLE"
 msgstr ""
@@ -400,6 +550,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.CURSOR_SESSION_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.DATABASE_VERSION_NEWER"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -833,6 +988,11 @@ msgid "error.GROK_TERMINAL_COMMAND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.ICON_NOT_PORTABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr ""
@@ -1114,6 +1274,26 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_CONTROL_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_EXISTS"
 msgstr ""
 
@@ -1139,7 +1319,17 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_INCOMPATIBLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_INSECURE_TRANSPORT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_LOOPBACK_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1170,6 +1360,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_REMOVED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
+msgid "error.LINK_RESPONSE_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1818,6 +2013,31 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NEEDS_NAME"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_STYLE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.OWNER_AVATAR_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PACK_PROVIDED_BY_PLUGIN"
 msgstr ""
@@ -2283,6 +2503,46 @@ msgid "error.RESTORE_EXPIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_NOT_EMPTY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.RESTORE_TARGET_DIRECTORY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_PARTICIPANT_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_SEND_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TARGET_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/discussions.json
+msgid "error.ROOM_TURN_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUN_ALREADY_DISPATCHED"
 msgstr ""
@@ -2355,6 +2615,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_CONTROL_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SECRET_NOT_SET"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2450,6 +2715,31 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.SESSION_TERMINAL_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_EXPIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTING_CONFIRMATION_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.SETTINGS_WRITE_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2868,6 +3158,31 @@ msgid "error.TERMINAL_WRITE_INCOMPLETE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_STORAGE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.THEME_WRITE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
 msgstr ""
@@ -2890,6 +3205,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/settings.json
+msgid "error.UNSAFE_BACKUP_FILE"
 msgstr ""
 
 #. js-lingui-explicit-id

@@ -17,5 +17,12 @@
   "LINK_PROOF_INVALID": { "zh": "链接串和对方不匹配，请重新生成", "en": "The link string doesn't match the other server; create a new one" },
   "LINK_REMOVED": { "zh": "对方已断开互联", "en": "The other server ended the link" },
   "LINK_SELF": { "zh": "这个链接串是在这台服务器上生成的", "en": "This link string was created on this server" },
-  "REMOTE_EXEC_BUSY": { "zh": "目标服务器正在执行的远端命令已达上限，请稍后再试", "en": "The target server is already running the maximum number of remote commands; try again shortly" }
+  "REMOTE_EXEC_BUSY": { "zh": "目标服务器正在执行的远端命令已达上限，请稍后再试", "en": "The target server is already running the maximum number of remote commands; try again shortly" },
+  "LINK_CONTROL_FAILED": { "zh": "互联控制请求失败，请检查连接后重试", "en": "The link control request failed; check the connection and try again" },
+  "LINK_CONTROL_INVALID": { "zh": "收到的互联控制数据无效", "en": "The link control data is invalid" },
+  "LINK_CONTROL_TOO_LARGE": { "zh": "互联控制请求超出大小上限", "en": "The link control request exceeds the size limit" },
+  "LINK_CONTROL_UNKNOWN": { "zh": "当前版本不支持这个互联控制请求", "en": "This link control request isn't supported by this version" },
+  "LINK_INCOMPATIBLE": { "zh": "对方运行的 Riffet 协议版本不兼容，请升级后再互联", "en": "The other server runs an incompatible Riffet version; upgrade before linking" },
+  "LINK_LOOPBACK_FAILED": { "zh": "经互联连接对方的本地服务失败，请确认该服务正在运行", "en": "Couldn't reach the peer's local service through the link; make sure it's running" },
+  "LINK_RESPONSE_TOO_LARGE": { "zh": "互联返回的内容超出大小上限", "en": "The linked server's response exceeds the size limit" }
 }

@@ -1,0 +1,18 @@
+{
+  "CHANNEL_ACCOUNT_NOT_FOUND": { "zh": "找不到这个机器人账号", "en": "No such channel account" },
+  "CHANNEL_BIND_CANDIDATE_NOT_FOUND": { "zh": "这个绑定请求已过期或已处理", "en": "This binding request expired or was already handled" },
+  "CHANNEL_CHAT_NOT_FOUND": { "zh": "找不到这个聊天", "en": "No such chat" },
+  "CHANNEL_GRANT_NOT_FOUND": { "zh": "找不到这条授权", "en": "No such grant" },
+  "CHANNEL_IDENTITY_NOT_FOUND": { "zh": "找不到这个已绑定的账号", "en": "No such bound account" },
+  "CHANNEL_REGISTRATION_FAILED": { "zh": "机器人注册失败，请重新获取二维码后重试", "en": "Channel registration failed; get a new QR code and try again" },
+  "CHANNEL_REGISTRATION_NOT_FOUND": { "zh": "找不到这个注册流程，请重新生成二维码", "en": "No such registration; start a new one" },
+  "CHANNEL_REQUEST_NOT_FOUND": { "zh": "这个请求已经处理过或已过期", "en": "This request was already decided or has expired" },
+  "CHANNEL_TRIGGER_CONFLICT": { "zh": "该群已有其他机器人响应全部消息，请先调整它的触发范围", "en": "Another bot already replies to every message in this group; adjust its trigger first" },
+  "BROWSER_BLOCKED_SITE": { "zh": "该网站已被浏览器插件阻止，可在插件设置中放行", "en": "This site is blocked in the Browser plugin settings; allow it there" },
+  "BROWSER_CONFIRM_TIMEOUT": { "zh": "等待确认超时（2 分钟），请在浏览器面板中允许后重试", "en": "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry" },
+  "BROWSER_DENIED": { "zh": "你已拒绝这项浏览器操作", "en": "You declined this browser action" },
+  "BROWSER_HANDOFF_REQUIRED": { "zh": "该步骤疑似支付，需要你在 Riffet 浏览器中亲自完成", "en": "This step looks like a payment; complete it yourself in the Riffet browser" },
+  "BROWSER_NOT_INSTALLED": { "zh": "未检测到可用的浏览器，请在浏览器插件设置中下载，或选择本机 Chrome", "en": "No browser is available; download one in the Browser plugin settings or choose Chrome on this machine" },
+  "BROWSER_NO_TAB": { "zh": "没有打开的浏览器标签页，请先打开网页", "en": "No browser tab is open; open a page first" },
+  "BROWSER_STALE_REF": { "zh": "页面已变化，请重新读取页面后再操作", "en": "The page changed; take a fresh snapshot before acting" }
+}
