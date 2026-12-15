@@ -1613,6 +1613,21 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACK_PROVIDED_BY_PLUGIN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr ""
@@ -1623,8 +1638,28 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ADDRESS_REFUSED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PLUGIN_AGENT_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_AGENT_STOP_UNCONFIRMED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1634,7 +1669,157 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVALS_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNDECLARED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CALL_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CAPABILITY_DENIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_CONFIG_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_BACKUP_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_NEWER"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_PROTECTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEPENDENCY_CYCLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_LOCAL_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_NOT_LINKED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_ENV_REFUSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_OWN_FILE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_UNDECLARED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_GRANT_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HANDLE_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ID_TAKEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ISOLATION_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_AMBIGUOUS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1664,7 +1849,132 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_INSTALLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_RESPONDING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PACKAGE_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PATH_INSTALL_LOCAL_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SERVICE_NOT_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_BUILTIN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_DISABLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_UNREADABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TARGET_AMBIGUOUS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TASK_PROVIDER_FOREIGN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TASKS_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_LOCAL_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_UNKNOWN_HOST_CALL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_SELECTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_STATE_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_WRITE_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id

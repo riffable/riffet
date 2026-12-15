@@ -1613,6 +1613,21 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "这个项目不是由其他项目分出的工作树"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACK_PROVIDED_BY_PLUGIN"
+msgstr "这个能力包由插件提供，需停用或卸载对应插件后才能更改"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_INVALID"
+msgstr "成员文件无效：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_TOO_LARGE"
+msgstr "成员文件过大或包含的文件过多，超出上限"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr "工作台不能读取或修改这个位置"
@@ -1623,9 +1638,29 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr "当前提供商下找不到这个 pi 会话，请核对所选提供商。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_FAILED"
+msgstr "插件激活失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_UNSUPPORTED"
+msgstr "该插件未声明在此类操作时激活"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ADDRESS_REFUSED"
+msgstr "插件请求的地址被安全策略拒绝，请检查配置的网关地址"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PLUGIN_AGENT_ABORTED"
 msgstr "等待 Agent 结果的操作已取消，请核对会话状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_AGENT_STOP_UNCONFIRMED"
+msgstr "停止操作尚未确认生效，请先查看原会话再重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1634,8 +1669,158 @@ msgstr "等待 Agent 结果超时，请先核对任务状态。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_BUSY"
+msgstr "这条审批正在处理中，请稍候"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_LIMIT"
+msgstr "该插件待处理的审批已达上限，请先处理或撤回部分审批"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_NOT_FOUND"
+msgstr "这条审批已结束或不存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVALS_UNAVAILABLE"
+msgstr "这个插件当前无法处理审批"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNAVAILABLE"
+msgstr "插件已停用，发出的助理事件不会被处理"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNDECLARED"
+msgstr "插件只能发送清单中声明过的助理事件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CALL_TIMEOUT"
+msgstr "插件调用超时，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CAPABILITY_DENIED"
+msgstr "插件未获得所需权限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_CONFIG_CONFLICT"
 msgstr "插件配置已被修改，请重新读取后保存"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_NOT_FOUND"
+msgstr "找不到该插件声明的这项功能或入口"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_UNAVAILABLE"
+msgstr "这个模型来源当前不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_BACKUP_FAILED"
+msgstr "更新前备份插件数据失败，未改动任何内容"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_NEWER"
+msgstr "插件数据由更新版本写入，当前版本无法读取；请选择更新版本、恢复旧备份或删除该插件数据"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_PROTECTED"
+msgstr "只能删除已安装插件的数据，开发包的数据受保护"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEPENDENCY_CYCLE"
+msgstr "插件依赖形成循环，请调整依赖声明"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_LOCAL_ONLY"
+msgstr "开发链接只能在运行 Riffet 的设备上管理"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_NOT_LINKED"
+msgstr "这个插件没有保存的开发链接"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_ENV_REFUSED"
+msgstr "插件不能设置受保护的环境变量"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_NOT_FOUND"
+msgstr "插件需要的命令未安装在本机"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_OWN_FILE"
+msgstr "插件不能运行包内自带的文件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_UNDECLARED"
+msgstr "该命令不在插件声明的可执行文件列表中"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_GRANT_REQUIRED"
+msgstr "安装前需要授权该插件申请的全部权限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HANDLE_INVALID"
+msgstr "项目上下文已失效，请重新打开项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_BUSY"
+msgstr "插件宿主正忙，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_UNSUPPORTED"
+msgstr "当前宿主不支持启动插件任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ID_TAKEN"
+msgstr "该插件 ID 已被内置插件、已安装版本或其他开发目录占用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ISOLATION_UNAVAILABLE"
+msgstr "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务端设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_AMBIGUOUS"
+msgstr "多个插件源都提供该插件，请指定要使用的插件源"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_MISMATCH"
+msgstr "下载的插件与插件目录记录不一致，已停止安装"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_NOT_FOUND"
+msgstr "插件目录中找不到该插件或可安装的版本"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_UNAVAILABLE"
+msgstr "插件目录暂时无法读取，请检查插件源地址后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -1664,8 +1849,133 @@ msgstr "所选模型的提供商当前不可用"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_FOUND"
+msgstr "找不到这个插件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_INSTALLED"
+msgstr "这个插件未安装"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_RESPONDING"
+msgstr "插件暂时无响应，已暂停调用并将稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PACKAGE_INVALID"
+msgstr "插件包无效：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PATH_INSTALL_LOCAL_ONLY"
+msgstr "从本地路径安装只能在运行 Riffet 的设备上操作，请改为上传插件包"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SERVICE_NOT_REQUIRED"
+msgstr "使用其他插件的服务前，需要在 requires 中声明对它的依赖"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_BUILTIN"
+msgstr "内置插件源不能删除，只能停用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_CONFLICT"
+msgstr "该插件已从其他来源安装，请先卸载；设置和数据会保留"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_DISABLED"
+msgstr "这个插件源已停用，请先启用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_EXISTS"
+msgstr "这个插件源已经添加"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_LIMIT"
+msgstr "插件源数量已达上限，请先移除一个"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_NOT_FOUND"
+msgstr "找不到这个插件源"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_UNREADABLE"
+msgstr "插件源无法读取：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TARGET_AMBIGUOUS"
+msgstr "这个插件 ID 对应多个来源，请指定插件源或开发路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TASK_PROVIDER_FOREIGN"
+msgstr "插件只能启动自身声明的任务提供方"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TASKS_RUNNING"
 msgstr "请等待运行中的任务结束后再重载插件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_CONFLICT"
+msgstr "该版本已按不同的信任状态安装，请先卸载该版本再更改信任"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_LOCAL_ONLY"
+msgstr "信任安装只能在运行 Riffet 的设备上直接操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_REQUIRED"
+msgstr "该插件需要在运行 Riffet 的设备上显式信任后才能安装"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_UNKNOWN_HOST_CALL"
+msgstr "插件调用了未知的宿主接口"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_CONFLICT"
+msgstr "该版本已安装但内容不同，改动后的插件需要使用新版本号"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_INVALID"
+msgstr "插件版本不可用：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_NOT_FOUND"
+msgstr "找不到这个已安装的插件版本"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_SELECTED"
+msgstr "这是当前使用中的版本，请先切换到其他版本再删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_STATE_CORRUPT"
+msgstr "插件安装记录已损坏或无法读取，请修复或删除该记录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_WRITE_FAILED"
+msgstr "插件安装记录写入失败，请重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json

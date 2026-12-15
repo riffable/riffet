@@ -1613,6 +1613,21 @@ msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "This project is not a worktree of another project"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACK_PROVIDED_BY_PLUGIN"
+msgstr "This capability pack is provided by a plugin; turn off or uninstall that plugin before changing it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_INVALID"
+msgstr "Invalid member package: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PACKAGE_TOO_LARGE"
+msgstr "The member package exceeds the size or file-count limit"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_DENIED"
 msgstr "The workbench can’t read or change this location"
@@ -1623,9 +1638,29 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr "This pi conversation was not found under the selected provider. Check which provider you selected."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_FAILED"
+msgstr "The plugin failed to activate: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ACTIVATION_UNSUPPORTED"
+msgstr "This plugin does not activate for that kind of operation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ADDRESS_REFUSED"
+msgstr "The address the plugin requested was refused by policy; check the configured gateway URL"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.PLUGIN_AGENT_ABORTED"
 msgstr "Waiting for the agent was cancelled. Check the conversation status."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_AGENT_STOP_UNCONFIRMED"
+msgstr "The stop was not confirmed; check the original conversation before retrying"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1634,8 +1669,158 @@ msgstr "Timed out waiting for the agent. Check the task status first."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_BUSY"
+msgstr "This approval is already being decided; wait a moment"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_LIMIT"
+msgstr "This plugin has too many open approvals; decide or withdraw some first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVAL_NOT_FOUND"
+msgstr "This approval is no longer open"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_APPROVALS_UNAVAILABLE"
+msgstr "This plugin cannot decide approvals right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNAVAILABLE"
+msgstr "The plugin is off, so its assistant events are not delivered"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ASSISTANT_EVENT_UNDECLARED"
+msgstr "The plugin can only emit assistant events declared in its manifest"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CALL_TIMEOUT"
+msgstr "The plugin call timed out; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CAPABILITY_DENIED"
+msgstr "This plugin was not granted the required capability"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_CONFIG_CONFLICT"
 msgstr "Plugin configuration changed; reload it before saving"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_NOT_FOUND"
+msgstr "The plugin contribution was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_CONTRIBUTION_UNAVAILABLE"
+msgstr "This model source is unavailable right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_BACKUP_FAILED"
+msgstr "The plugin data could not be backed up before updating; nothing was changed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_NEWER"
+msgstr "The plugin data was written by a newer version; choose a newer version, restore an older backup, or delete the plugin data"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DATA_PROTECTED"
+msgstr "Only an installed package's data can be deleted here"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEPENDENCY_CYCLE"
+msgstr "The plugin requirements would form a dependency cycle"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_LOCAL_ONLY"
+msgstr "Development links can only be managed from the server device"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_DEVELOPMENT_NOT_LINKED"
+msgstr "This plugin has no saved development link"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_ENV_REFUSED"
+msgstr "The plugin may not set that environment variable"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_NOT_FOUND"
+msgstr "The command is not installed on this machine"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_OWN_FILE"
+msgstr "The command resolves to a file bundled with the package itself"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_EXEC_UNDECLARED"
+msgstr "That command is not among the package's declared executables"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_GRANT_REQUIRED"
+msgstr "Grant all capabilities this plugin requests to install it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HANDLE_INVALID"
+msgstr "That project handle is no longer valid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_BUSY"
+msgstr "The plugin host is busy; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_HOST_UNSUPPORTED"
+msgstr "This host has no task providers to start tasks with"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ID_TAKEN"
+msgstr "This plugin id is already taken by a built-in plugin, an installed version, or another development directory"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_ISOLATION_UNAVAILABLE"
+msgstr "Installed plugins require operating-system isolation, which this environment lacks; set RIFFET_UNSAFE_PLUGIN_PROCESS=1 on the server to use only Node's permission model, which does not restrict network or signals"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_AMBIGUOUS"
+msgstr "Multiple plugin sources list this plugin; choose one source"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_MISMATCH"
+msgstr "The downloaded package does not match the plugin index; installation stopped"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_NOT_FOUND"
+msgstr "That plugin or an installable version was not found in the plugin index"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_MARKET_UNAVAILABLE"
+msgstr "The plugin index is unavailable; check the source address and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -1664,8 +1849,133 @@ msgstr "The chosen model's provider is unavailable"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_FOUND"
+msgstr "No plugin with this id was found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_INSTALLED"
+msgstr "This plugin is not installed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_NOT_RESPONDING"
+msgstr "The plugin is not responding; calls are refused and will be retried shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PACKAGE_INVALID"
+msgstr "Invalid plugin package: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_PATH_INSTALL_LOCAL_ONLY"
+msgstr "Installing from a path is only available on the server device; upload the package instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SERVICE_NOT_REQUIRED"
+msgstr "The plugin must list the provider in requires to use its services"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_BUILTIN"
+msgstr "The built-in source cannot be removed; turn it off instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_CONFLICT"
+msgstr "This plugin is installed from another source; uninstall it first. Its settings and data are kept"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_DISABLED"
+msgstr "That plugin source is turned off; enable it first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_EXISTS"
+msgstr "This plugin source is already added"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_LIMIT"
+msgstr "The maximum number of plugin sources is reached; remove one first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_NOT_FOUND"
+msgstr "There is no plugin source with that id"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_SOURCE_UNREADABLE"
+msgstr "The plugin source could not be read: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TARGET_AMBIGUOUS"
+msgstr "Several sources have this id; specify the source and the development path"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TASK_PROVIDER_FOREIGN"
+msgstr "A plugin can only start tasks from its own providers"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TASKS_RUNNING"
 msgstr "Wait for running tasks before reloading this plugin"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_CONFLICT"
+msgstr "This version is installed with a different trust setting; uninstall that version before changing trust"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_LOCAL_ONLY"
+msgstr "Trusted installation is only available directly on the server device"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_TRUST_REQUIRED"
+msgstr "This plugin requires explicit trust on the server device before it can be installed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_UNKNOWN_HOST_CALL"
+msgstr "Unknown plugin host call"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_CONFLICT"
+msgstr "This version is already installed with different content; a changed package needs a new version"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_INVALID"
+msgstr "This plugin version cannot be used: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_NOT_FOUND"
+msgstr "That plugin version is not installed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGIN_VERSION_SELECTED"
+msgstr "Select another version before removing this one"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_STATE_CORRUPT"
+msgstr "The plugin install record is unreadable; fix or remove it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.PLUGINS_WRITE_FAILED"
+msgstr "The installed plugins could not be recorded; try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json

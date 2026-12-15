@@ -70,5 +70,253 @@
   "QUERY_UNAVAILABLE": {
     "zh": "这个插件查询当前不可用",
     "en": "This plugin query is currently unavailable"
+  },
+  "PACKAGE_INVALID": {
+    "zh": "成员文件无效：{message}",
+    "en": "Invalid member package: {message}"
+  },
+  "PACKAGE_TOO_LARGE": {
+    "zh": "成员文件过大或包含的文件过多，超出上限",
+    "en": "The member package exceeds the size or file-count limit"
+  },
+  "PACK_PROVIDED_BY_PLUGIN": {
+    "zh": "这个能力包由插件提供，需停用或卸载对应插件后才能更改",
+    "en": "This capability pack is provided by a plugin; turn off or uninstall that plugin before changing it"
+  },
+  "PLUGINS_STATE_CORRUPT": {
+    "zh": "插件安装记录已损坏或无法读取，请修复或删除该记录",
+    "en": "The plugin install record is unreadable; fix or remove it"
+  },
+  "PLUGINS_WRITE_FAILED": {
+    "zh": "插件安装记录写入失败，请重试",
+    "en": "The installed plugins could not be recorded; try again"
+  },
+  "PLUGIN_ACTIVATION_FAILED": {
+    "zh": "插件激活失败：{message}",
+    "en": "The plugin failed to activate: {message}"
+  },
+  "PLUGIN_ACTIVATION_UNSUPPORTED": {
+    "zh": "该插件未声明在此类操作时激活",
+    "en": "This plugin does not activate for that kind of operation"
+  },
+  "PLUGIN_ADDRESS_REFUSED": {
+    "zh": "插件请求的地址被安全策略拒绝，请检查配置的网关地址",
+    "en": "The address the plugin requested was refused by policy; check the configured gateway URL"
+  },
+  "PLUGIN_AGENT_STOP_UNCONFIRMED": {
+    "zh": "停止操作尚未确认生效，请先查看原会话再重试",
+    "en": "The stop was not confirmed; check the original conversation before retrying"
+  },
+  "PLUGIN_APPROVALS_UNAVAILABLE": {
+    "zh": "这个插件当前无法处理审批",
+    "en": "This plugin cannot decide approvals right now"
+  },
+  "PLUGIN_APPROVAL_BUSY": {
+    "zh": "这条审批正在处理中，请稍候",
+    "en": "This approval is already being decided; wait a moment"
+  },
+  "PLUGIN_APPROVAL_LIMIT": {
+    "zh": "该插件待处理的审批已达上限，请先处理或撤回部分审批",
+    "en": "This plugin has too many open approvals; decide or withdraw some first"
+  },
+  "PLUGIN_APPROVAL_NOT_FOUND": {
+    "zh": "这条审批已结束或不存在",
+    "en": "This approval is no longer open"
+  },
+  "PLUGIN_ASSISTANT_EVENT_UNAVAILABLE": {
+    "zh": "插件已停用，发出的助理事件不会被处理",
+    "en": "The plugin is off, so its assistant events are not delivered"
+  },
+  "PLUGIN_ASSISTANT_EVENT_UNDECLARED": {
+    "zh": "插件只能发送清单中声明过的助理事件",
+    "en": "The plugin can only emit assistant events declared in its manifest"
+  },
+  "PLUGIN_CALL_TIMEOUT": {
+    "zh": "插件调用超时，请重试",
+    "en": "The plugin call timed out; try again"
+  },
+  "PLUGIN_CAPABILITY_DENIED": {
+    "zh": "插件未获得所需权限",
+    "en": "This plugin was not granted the required capability"
+  },
+  "PLUGIN_CONTRIBUTION_NOT_FOUND": {
+    "zh": "找不到该插件声明的这项功能或入口",
+    "en": "The plugin contribution was not found"
+  },
+  "PLUGIN_CONTRIBUTION_UNAVAILABLE": {
+    "zh": "这个模型来源当前不可用",
+    "en": "This model source is unavailable right now"
+  },
+  "PLUGIN_DATA_BACKUP_FAILED": {
+    "zh": "更新前备份插件数据失败，未改动任何内容",
+    "en": "The plugin data could not be backed up before updating; nothing was changed"
+  },
+  "PLUGIN_DATA_NEWER": {
+    "zh": "插件数据由更新版本写入，当前版本无法读取；请选择更新版本、恢复旧备份或删除该插件数据",
+    "en": "The plugin data was written by a newer version; choose a newer version, restore an older backup, or delete the plugin data"
+  },
+  "PLUGIN_DATA_PROTECTED": {
+    "zh": "只能删除已安装插件的数据，开发包的数据受保护",
+    "en": "Only an installed package's data can be deleted here"
+  },
+  "PLUGIN_DEPENDENCY_CYCLE": {
+    "zh": "插件依赖形成循环，请调整依赖声明",
+    "en": "The plugin requirements would form a dependency cycle"
+  },
+  "PLUGIN_DEVELOPMENT_LOCAL_ONLY": {
+    "zh": "开发链接只能在运行 Riffet 的设备上管理",
+    "en": "Development links can only be managed from the server device"
+  },
+  "PLUGIN_DEVELOPMENT_NOT_LINKED": {
+    "zh": "这个插件没有保存的开发链接",
+    "en": "This plugin has no saved development link"
+  },
+  "PLUGIN_EXEC_ENV_REFUSED": {
+    "zh": "插件不能设置受保护的环境变量",
+    "en": "The plugin may not set that environment variable"
+  },
+  "PLUGIN_EXEC_NOT_FOUND": {
+    "zh": "插件需要的命令未安装在本机",
+    "en": "The command is not installed on this machine"
+  },
+  "PLUGIN_EXEC_OWN_FILE": {
+    "zh": "插件不能运行包内自带的文件",
+    "en": "The command resolves to a file bundled with the package itself"
+  },
+  "PLUGIN_EXEC_UNDECLARED": {
+    "zh": "该命令不在插件声明的可执行文件列表中",
+    "en": "That command is not among the package's declared executables"
+  },
+  "PLUGIN_GRANT_REQUIRED": {
+    "zh": "安装前需要授权该插件申请的全部权限",
+    "en": "Grant all capabilities this plugin requests to install it"
+  },
+  "PLUGIN_HANDLE_INVALID": {
+    "zh": "项目上下文已失效，请重新打开项目",
+    "en": "That project handle is no longer valid"
+  },
+  "PLUGIN_HOST_BUSY": {
+    "zh": "插件宿主正忙，请稍后重试",
+    "en": "The plugin host is busy; try again shortly"
+  },
+  "PLUGIN_HOST_UNSUPPORTED": {
+    "zh": "当前宿主不支持启动插件任务",
+    "en": "This host has no task providers to start tasks with"
+  },
+  "PLUGIN_ID_TAKEN": {
+    "zh": "该插件 ID 已被内置插件、已安装版本或其他开发目录占用",
+    "en": "This plugin id is already taken by a built-in plugin, an installed version, or another development directory"
+  },
+  "PLUGIN_ISOLATION_UNAVAILABLE": {
+    "zh": "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务端设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号",
+    "en": "Installed plugins require operating-system isolation, which this environment lacks; set RIFFET_UNSAFE_PLUGIN_PROCESS=1 on the server to use only Node's permission model, which does not restrict network or signals"
+  },
+  "PLUGIN_MARKET_AMBIGUOUS": {
+    "zh": "多个插件源都提供该插件，请指定要使用的插件源",
+    "en": "Multiple plugin sources list this plugin; choose one source"
+  },
+  "PLUGIN_MARKET_MISMATCH": {
+    "zh": "下载的插件与插件目录记录不一致，已停止安装",
+    "en": "The downloaded package does not match the plugin index; installation stopped"
+  },
+  "PLUGIN_MARKET_NOT_FOUND": {
+    "zh": "插件目录中找不到该插件或可安装的版本",
+    "en": "That plugin or an installable version was not found in the plugin index"
+  },
+  "PLUGIN_MARKET_UNAVAILABLE": {
+    "zh": "插件目录暂时无法读取，请检查插件源地址后重试",
+    "en": "The plugin index is unavailable; check the source address and try again"
+  },
+  "PLUGIN_NOT_FOUND": {
+    "zh": "找不到这个插件",
+    "en": "No plugin with this id was found"
+  },
+  "PLUGIN_NOT_INSTALLED": {
+    "zh": "这个插件未安装",
+    "en": "This plugin is not installed"
+  },
+  "PLUGIN_NOT_RESPONDING": {
+    "zh": "插件暂时无响应，已暂停调用并将稍后重试",
+    "en": "The plugin is not responding; calls are refused and will be retried shortly"
+  },
+  "PLUGIN_PACKAGE_INVALID": {
+    "zh": "插件包无效：{message}",
+    "en": "Invalid plugin package: {message}"
+  },
+  "PLUGIN_PATH_INSTALL_LOCAL_ONLY": {
+    "zh": "从本地路径安装只能在运行 Riffet 的设备上操作，请改为上传插件包",
+    "en": "Installing from a path is only available on the server device; upload the package instead"
+  },
+  "PLUGIN_SERVICE_NOT_REQUIRED": {
+    "zh": "使用其他插件的服务前，需要在 requires 中声明对它的依赖",
+    "en": "The plugin must list the provider in requires to use its services"
+  },
+  "PLUGIN_SOURCE_BUILTIN": {
+    "zh": "内置插件源不能删除，只能停用",
+    "en": "The built-in source cannot be removed; turn it off instead"
+  },
+  "PLUGIN_SOURCE_CONFLICT": {
+    "zh": "该插件已从其他来源安装，请先卸载；设置和数据会保留",
+    "en": "This plugin is installed from another source; uninstall it first. Its settings and data are kept"
+  },
+  "PLUGIN_SOURCE_DISABLED": {
+    "zh": "这个插件源已停用，请先启用",
+    "en": "That plugin source is turned off; enable it first"
+  },
+  "PLUGIN_SOURCE_EXISTS": {
+    "zh": "这个插件源已经添加",
+    "en": "This plugin source is already added"
+  },
+  "PLUGIN_SOURCE_LIMIT": {
+    "zh": "插件源数量已达上限，请先移除一个",
+    "en": "The maximum number of plugin sources is reached; remove one first"
+  },
+  "PLUGIN_SOURCE_NOT_FOUND": {
+    "zh": "找不到这个插件源",
+    "en": "There is no plugin source with that id"
+  },
+  "PLUGIN_SOURCE_UNREADABLE": {
+    "zh": "插件源无法读取：{message}",
+    "en": "The plugin source could not be read: {message}"
+  },
+  "PLUGIN_TARGET_AMBIGUOUS": {
+    "zh": "这个插件 ID 对应多个来源，请指定插件源或开发路径",
+    "en": "Several sources have this id; specify the source and the development path"
+  },
+  "PLUGIN_TASK_PROVIDER_FOREIGN": {
+    "zh": "插件只能启动自身声明的任务提供方",
+    "en": "A plugin can only start tasks from its own providers"
+  },
+  "PLUGIN_TRUST_CONFLICT": {
+    "zh": "该版本已按不同的信任状态安装，请先卸载该版本再更改信任",
+    "en": "This version is installed with a different trust setting; uninstall that version before changing trust"
+  },
+  "PLUGIN_TRUST_LOCAL_ONLY": {
+    "zh": "信任安装只能在运行 Riffet 的设备上直接操作",
+    "en": "Trusted installation is only available directly on the server device"
+  },
+  "PLUGIN_TRUST_REQUIRED": {
+    "zh": "该插件需要在运行 Riffet 的设备上显式信任后才能安装",
+    "en": "This plugin requires explicit trust on the server device before it can be installed"
+  },
+  "PLUGIN_UNKNOWN_HOST_CALL": {
+    "zh": "插件调用了未知的宿主接口",
+    "en": "Unknown plugin host call"
+  },
+  "PLUGIN_VERSION_CONFLICT": {
+    "zh": "该版本已安装但内容不同，改动后的插件需要使用新版本号",
+    "en": "This version is already installed with different content; a changed package needs a new version"
+  },
+  "PLUGIN_VERSION_INVALID": {
+    "zh": "插件版本不可用：{message}",
+    "en": "This plugin version cannot be used: {message}"
+  },
+  "PLUGIN_VERSION_NOT_FOUND": {
+    "zh": "找不到这个已安装的插件版本",
+    "en": "That plugin version is not installed"
+  },
+  "PLUGIN_VERSION_SELECTED": {
+    "zh": "这是当前使用中的版本，请先切换到其他版本再删除",
+    "en": "Select another version before removing this one"
   }
 }
