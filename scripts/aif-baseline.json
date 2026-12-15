@@ -48,12 +48,11 @@
     }
   },
   "docTokens": {
-    "apps/server/src/AGENTS.md": 4181,
-    "apps/server/src/backends/AGENTS.md": 3659,
+    "apps/server/src/AGENTS.md": 4070,
+    "apps/server/src/backends/AGENTS.md": 3517,
     "apps/server/src/backends/shared/AGENTS.md": 2556,
-    "apps/server/src/routes/AGENTS.md": 2589,
     "apps/server/src/terminal/AGENTS.md": 3525,
-    "apps/web/src/app/session/AGENTS.md": 3444,
-    "plugins/riffet/antigravity/AGENTS.md": 2877
+    "apps/web/src/app/session/AGENTS.md": 3337,
+    "plugins/riffet/antigravity/AGENTS.md": 2762
   }
 }
