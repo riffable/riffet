@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { decodeSurfaceGrid, navigateSurface, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { writePrompt } from './input-delivery.js';
 import { cursorIdleComposer, inspectCursorSurface } from './screen.js';
 import { cursorSteerComposerReady, cursorSteerDraftRemainder, cursorSteerTextReadable, cursorSteerWithdrawalGraph, cursorTerminalSteerIdle, dryRunCursorSteer } from './steer-surface.js';
 
@@ -10,8 +11,8 @@ type RecordedFrame = Omit<TerminalSurfaceFrame, 'terminalId' | 'paneId' | 'epoch
 };
 type Input = { after: number } & ({ key: string } | { paste: string });
 
-function recording(path: string) {
-  return JSON.parse(readFileSync(new URL(`../fixtures/frames/${build}/${path}.json`, import.meta.url), 'utf8')) as {
+function recording(path: string, version = build) {
+  return JSON.parse(readFileSync(new URL(`../fixtures/frames/${version}/${path}.json`, import.meta.url), 'utf8')) as {
     cliVersion: string; scenario: string; frames: RecordedFrame[]; inputs?: Input[];
   };
 }
@@ -40,6 +41,25 @@ const itemText = (frame: TerminalSurfaceFrame) => {
   if (tray.kind !== 'present' || !tray.items[0]) throw new Error('Fixture has no follow-up item');
   return tray.items[0].text;
 };
+
+test('submits exactly once below a clipped /summarize result', async () => {
+  const record = recording('after-summarize', '2026.10.01-e373342');
+  const writes: string[] = [];
+  let frame = replay(record, 0);
+  await writePrompt({
+    screen: async () => undefined,
+    paste: async (text, submit) => {
+      writes.push(text);
+      if (submit) writes.push('Enter');
+      frame = replay(record, 0, lines => lines.map(line =>
+        line.replace('\x1b[2m→ Plan, search, build anything\x1b[22m', '→ ' + text.padEnd(28))));
+    },
+    keys: async keys => { writes.push(...keys); },
+  }, async () => ({ frame, surface: inspectCursorSurface(frame) }), 'follow up', {
+    current: () => true, commitFence: () => { writes.push('fence'); },
+  });
+  expect(writes).toEqual(['fence', 'follow up', 'Enter']);
+});
 
 test.each(['long-paste-80', 'paste-blank-rows'])('identifies occupied idle input in %s', name => {
   const surface = inspectCursorSurface(replay(recording(name), 0));

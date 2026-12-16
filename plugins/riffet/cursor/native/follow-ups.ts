@@ -8,15 +8,21 @@ export interface FollowUps {
 
 const TOP = /^\s*┌─ follow-ups\b/;
 const BOTTOM = /^\s*└/;
+const ITEM = /^[○›] /;
+const HIDDEN = /^\+([1-9]\d*) more lines? · /;
 const LEGACY_HINT = /^(?:enter (steer|interrupt and send|send now)\b|↑ to edit|editing · enter done)/;
 const STEERING = / · steering$/;
+
+function boxLabel(line: string): string {
+  return line.replace(/^\s*│/, '').replace(/│\s*$/, '').trim();
+}
 
 export function summarizeCursorFollowUps(lines: readonly string[]): FollowUps | undefined {
   const top = lines.findLastIndex(line => TOP.test(line));
   if (top < 0) return undefined;
   const bottom = lines.findIndex((line, index) => index > top && BOTTOM.test(line));
   if (bottom < 0 || lines.length - bottom > 5) return undefined;
-  const inner = lines.slice(top + 1, bottom).map(line => line.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
+  const inner = lines.slice(top + 1, bottom).map(boxLabel);
   const hint = inner.find(line => LEGACY_HINT.test(line));
   const action = hint?.match(LEGACY_HINT)?.[1];
   const text = inner.filter(line => line !== hint).join(' ').replace(/^[○›]\s*/, '').trim();
@@ -48,12 +54,19 @@ const ACTIONS: ReadonlyMap<string, CursorFollowUpAction> = new Map([
 ]);
 
 /** Read the queue next to the composer. Unknown chrome or clipping never establishes an empty tray. */
-export function readCursorFollowUpTray(lines: readonly string[]): CursorFollowUpTray {
+export function readCursorFollowUpTray(lines: readonly string[], distanceToPrompt: number): CursorFollowUpTray {
   const top = lines.findLastIndex(line => TOP.test(line));
   if (top < 0) {
-    const nearComposer = lines.slice(-6);
-    return { kind: nearComposer.some(line => /^\s*│/.test(line)) && nearComposer.some(line => BOTTOM.test(line))
-      ? 'unknown' : 'absent' };
+    // tailRows omits blanks. Preserve ambiguity right beside the prompt, even
+    // when the action row is clipped. Beyond the tray area, transcript panels
+    // such as /summarize share the borders but lack queue controls.
+    const bottom = lines.findLastIndex(line => BOTTOM.test(line));
+    if (bottom < 0 || lines.length - bottom > 5) return { kind: 'absent' };
+    for (let i = bottom - 1; i >= 0 && /^\s*│/.test(lines[i]!); i--) {
+      const label = boxLabel(lines[i]!);
+      if (distanceToPrompt <= 5 || ITEM.test(label) || HIDDEN.test(label) || LEGACY_HINT.test(label)) return { kind: 'unknown' };
+    }
+    return { kind: 'absent' };
   }
   const bottom = lines.findIndex((line, index) => index > top && BOTTOM.test(line));
   if (bottom < 0 || lines.length - bottom > 5 || !/^\s*┌─ follow-ups ─*┐\s*$/.test(lines[top]!)
@@ -63,7 +76,7 @@ export function readCursorFollowUpTray(lines: readonly string[]): CursorFollowUp
   const footer = boxContent(lines[bottom - 1]!);
   const inner = lines.slice(top + 1, bottom - 1);
   if (footer === undefined || inner.length === 0) return { kind: 'unknown' };
-  const hidden = /^\+([1-9]\d*) more lines? · /.exec(footer);
+  const hidden = HIDDEN.exec(footer);
   const hiddenLines = hidden ? Number(hidden[1]) : 0;
   const hint = ACTIONS.get(footer.slice(hidden?.[0].length ?? 0)) ?? 'unknown';
   const rows: { lines: string[]; focused: boolean }[] = [];
@@ -74,7 +87,7 @@ export function readCursorFollowUpTray(lines: readonly string[]): CursorFollowUp
       // Cursor's text input can wrap the editor without drawing the vertical border.
       if (hint !== 'edit' || !previous?.focused || !/^\s{5}\S/.test(raw)) return { kind: 'unknown' };
       previous.lines.push(raw.trim());
-    } else if (/^[○›] /.test(line)) {
+    } else if (ITEM.test(line)) {
       rows.push({ lines: [line.slice(2)], focused: line.startsWith('›') });
     } else if (line.startsWith('  ') && previous) {
       previous.lines.push(line.slice(2));

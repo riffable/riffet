@@ -146,7 +146,15 @@ export async function writePrompt(
     if (result.reason === 'reset_unconfirmed') {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not confirm that the composer was cleared. Check the terminal before sending again.', 409);
     }
-    if (!fenced) throw new AppError('CLI_BUSY', 'The CLI input is not ready yet; the message stays queued', 409);
+    if (!fenced) {
+      if (result.frame?.modes?.bracketedPaste === false) {
+        throw new AppError('CLI_BUSY', 'Cursor has not enabled bracketed paste', 409);
+      }
+      if (result.reading.keyboard === 'main_composer' && result.state?.followUpTray.kind === 'unknown') {
+        throw new AppError('CLI_BUSY', 'Cursor could not confirm that the follow-up tray was empty', 409);
+      }
+      throw new AppError('CLI_BUSY', 'The Cursor input box is not ready', 409);
+    }
     console.warn(`[riffet] Cursor delivery blocked after fence: ${diagnostic()}`);
     // Exclusive mode only returns a post-fence block on a proven zero-byte refusal.
     throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor refused the paste before writing it', 409);

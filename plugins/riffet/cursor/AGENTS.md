@@ -52,4 +52,5 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 启动报 `unexpected argument '--endpoint'` 或 `CURSOR_CLI_REPLACED`：`cli-driver.ts#resolveCursorExecutable` 避开 Grok 并加 `--disable-auto-update`；软链目录会话空白查 `native/chat-store.ts#workspaceChatsDir` 的 `realpathSync`。
 - 终端新回合后旧 `uncertain` 不放行查 `assets/live-tap.cjs` 留 `prompt` 与 `backend/transcript-source.ts#canReleaseInput`；手动回车发出旧 `uncertain` 仍锁队列查 `backend/live-receipts.ts#CursorLiveReceipts` 无状态 `reconcile`。
 - 冷 `--resume` 查 `native/input-delivery.ts#writePrompt`。历史重绘和页脚延迟在锁内等，每段回显最多等 3 s。发送时只有本会话的 `Watch.surfaceSession` 暂停被动读屏，停止仍可撤销提交。
+- 空闲时持续 `CLI_BUSY`：压缩后查 `native/follow-ups.ts` 是否误认摘要框。回答 Other 后查 `assets/live-tap.cjs#keepEditorPasteMode`，内层编辑器退出时主输入框仍需要 `?2004`。
 - `2026.12.10-bbb5732` 适配：`native/screen.ts#BELOW_COMPOSER` 识别 `Plan/Ask (shift+tab to cycle)`；多分段粘贴后等满 50 ms 再回车避开 CLI 的 35 ms 三连击换行判定（`native/input-delivery.ts`）；刚启动后台任务在 `native/task-stop.ts` 最多等 1.2 s 待底栏 `N tasks` 刷出。

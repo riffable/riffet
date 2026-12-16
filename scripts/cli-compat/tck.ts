@@ -1630,11 +1630,15 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   {
     id: 'question-answer',
     category: 'tools-approval',
-    title: 'AskUserQuestion interaction card echoes selected option back to model',
+    title: 'Question answers reach the model and the next message is delivered once',
     requires: { mockLlm: true, capabilities: ['interactionTransport'] },
     async run(ctx) {
       if (!ctx.spec.toolMap.askUser) return { ok: true, status: 'not-applicable', note: 'Isolated CLI has no model-facing question tool', checks: [] };
-      const { session } = await ctx.createSession({ title: 'TCK question-answer' });
+      const { session } = await ctx.createSession({
+        title: 'TCK question-answer',
+        // DSH's reviewer sends the question tag to a separate model without question tools.
+        ...(!ctx.live && ctx.spec.id === 'dsh' ? { approval: ctx.spec.approvalModes?.auto } : {}),
+      });
       const run = await ctx.sendMessage(session.id, '[TCK:question-answer]');
       if (!ctx.live && ctx.spec.id === 'antigravity') {
         try {
@@ -1645,15 +1649,14 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
         } finally { ctx.mockHub.gates.release('question:tool'); }
       }
       const interaction = await ctx.waitForInteraction(session.id);
-      const reply = chooseQuestionAction(interaction);
-
-      await ctx.server.call('POST', `/api/sessions/${encodeURIComponent(session.id)}/native/interaction`, {
-        interactionId: interaction.id,
-        revision: interaction.revision,
+      const respond = (question: NativeInteraction, otherText?: string) => ctx.server.call('POST', `/api/sessions/${encodeURIComponent(session.id)}/native/interaction`, {
+        interactionId: question.id,
+        revision: question.revision,
         requestId: randomUUID(),
-        ...reply,
+        ...chooseQuestionAction(question),
+        ...(otherText ? { selectedIds: [], otherText } : {}),
       });
-
+      await respond(interaction);
       const finished = await ctx.waitForRun(run.id);
       await waitForSettle();
       const answer = await ctx.latestAssistantText(session.id);
@@ -1667,6 +1670,24 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
           detail: answer.slice(0, 160),
         },
       ];
+      if (!ctx.live && finished.state === 'completed') {
+        if (interaction.allowOther) {
+          const other = await ctx.sendMessage(session.id, '[TCK:question-answer] free text');
+          const question = await ctx.waitForInteraction(session.id);
+          const value = 'custom-staging';
+          await respond(question, value);
+          const answered = await ctx.waitForRun(other.id);
+          await waitForSettle();
+          const echo = await ctx.latestAssistantText(session.id);
+          checks.push({ name: 'model echoed the free-text answer', ok: answered.state === 'completed' && echo.includes(value) });
+        }
+        const prompt = '[TCK:basic-turn] after question\nsecond line';
+        const after = ctx.mockHub.requests().at(-1)?.id ?? 0;
+        const next = await ctx.sendAndWait(session.id, prompt);
+        const count = ctx.mockHub.requests(req => req.id > after && req.lastUserText.includes(prompt)).length;
+        checks.push({ name: 'next message arrived intact once', ok: next.state === 'completed' && count === 1,
+          detail: { state: next.state, count } });
+      }
       return { ok: checks.every(c => c.ok), checks };
     },
   },

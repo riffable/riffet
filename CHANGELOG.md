@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Fixed Cursor messages timing out after `/summarize` or a free-text answer to a question.
+
 - Fixed the first message getting stuck or failing to send while Cursor restored a conversation’s history.
 
 - On the web and Mac, you can browse folders outside the project in read-only mode and return to the project. A project can now open notes and files from its team members when outside previews are enabled.

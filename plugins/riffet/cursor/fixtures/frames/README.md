@@ -1,4 +1,8 @@
-# Cursor steer 帧
+# Cursor 终端帧
+
+`2026.10.01-e373342/after-summarize` 来自 mux。保留长摘要的末几行边框、空行和输入框样式，替换摘要正文、模型和路径。用于验证被裁切的摘要框不会阻止下一次发送。
+
+## Steer
 
 实录来自隔离 tmux、网关提供商 HTTP/1 和 Cursor CLI `2026.12.02-5c6ebdc`。去掉了无关转录，保留行位置、边框、SGR、光标和与动作有关的样本。样本是 `detached` 采集，连续流 revision 未记录。
 

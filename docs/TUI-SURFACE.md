@@ -76,7 +76,8 @@ Cursor 每个会话的 `Watch` 持有一个 `SurfaceSession`。发送期间只�
 轮询按物理行定位 `→` 输入栏、工作区页脚和输入栏上方的状态区。发送、切换设置和停止在终端交互锁内重新读帧。子视图、登录、反馈、审批和 follow-ups 各有自己的按键含义。命令菜单替换页脚时，选中项和草稿行定位输入区。
 
 - 看到 spinner 可以判定前台忙碌。只有当前输入栏明确显示 `ctrl+c to stop` 才能用 Ctrl+C 中断。看到 `Press Ctrl+C again to exit` 时保留终端进程。
-- follow-ups 框里的 `enter steer`、`interrupt and send` 和 `send now` 属于队列操作。审批内容被截断时，响应仍由宿主在有界回滚区内核对。停止结果沿用 `AgentInterruptOutcome`，投递仍通过 `dispatchHold`。
+- follow-ups 框里的 `enter steer`、`interrupt and send` 和 `send now` 属于队列操作。标题被裁切时，队列项标记、隐藏行提示或操作提示仍会阻止发送。普通摘要框的边线可以出现在空闲输入框上方。审批内容被截断时，响应仍由宿主在有界回滚区内核对。停止结果沿用 `AgentInterruptOutcome`，投递仍通过 `dispatchHold`。
+- Cursor 的主输入框和 Other 回答框分别开关括号粘贴。启动时加载的 `live-tap.cjs` 记录这两种编辑器发出的独立模式切换，最后一个编辑器关闭时才关闭粘贴模式。宿主写入时继续核验 `?2004`。
 - 终端连续 8 秒无法辨认时，会话提示打开终端。已知的配置重启沿用原有启动宽限。重新识别到可用输入栏后撤回提示并重新检查队列。未知画面的日志只记录判定原因、尺寸和区域坐标。
 
 ## Antigravity 的输入与选择面板

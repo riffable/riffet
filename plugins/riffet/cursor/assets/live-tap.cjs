@@ -503,6 +503,23 @@ function install(dir, usageDir) {
   });
 }
 
+// Cursor's main editor and the nested Other answer each enable bracketed paste.
+// Its terminal has just one mode bit. Closing Other must leave the main editor enabled.
+function keepEditorPasteMode(stdout) {
+  if (!stdout.isTTY) return;
+  const write = stdout.write;
+  let editors = 0;
+  stdout.write = function (chunk, ...args) {
+    // Editor mount and cleanup write standalone strings. Leave rendering and buffers alone.
+    if (chunk === '\x1b[?2004h') editors++;
+    if (chunk === '\x1b[?2004l' && editors > 0) {
+      editors--;
+      if (editors > 0) chunk = '';
+    }
+    return write.call(this, chunk, ...args);
+  };
+}
+
 // Cursor converts each stdin Buffer to text on its own. A PTY read can end mid-character.
 // Keep the stream's Buffer interface while only delivering complete UTF-8 characters.
 function keepStdinPasteTogether(stdin) {
@@ -562,6 +579,7 @@ function keepStdinPasteTogether(stdin) {
   else delete process.env.NODE_OPTIONS;
   try {
     keepStdinPasteTogether(process.stdin);
+    keepEditorPasteMode(process.stdout);
     install(dir, usageDir);
   } catch { /* the CLI runs as it would without this module */ }
 })();

@@ -628,9 +628,12 @@ export function inspectCursorSurface(
   const exitArmed = below ? below.exitArmed : EXIT_HINT.test(tailRows(grid, grid.rows, 1)[0]?.text ?? '');
   const footer = below?.footer;
   const selectedCommand = below?.selectedCommand;
-  const abovePrompt = composer ? tailRows(grid, composer.top, 40).map(row => row.text) : undefined;
+  const above = composer && tailRows(grid, composer.top, 40);
+  const abovePrompt = above?.map(row => row.text);
   const queue = atComposer && abovePrompt ? summarizeCursorFollowUps(abovePrompt) : undefined;
-  const followUpTray = abovePrompt ? readCursorFollowUpTray(abovePrompt) : { kind: 'unknown' } as const;
+  const followUpTray = composer && above && abovePrompt
+    ? readCursorFollowUpTray(abovePrompt, composer.input.top - (above.at(-1)?.y ?? -1))
+    : { kind: 'unknown' } as const;
   const controls: TurnControls = {
     exitArmed,
     stoppable: !exitArmed && atComposer && hintOffset(promptText) !== undefined,
