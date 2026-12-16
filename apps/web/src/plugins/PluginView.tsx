@@ -27,7 +27,7 @@ export interface PluginViewProps {
   composer?: ComponentType<ComposerSlotProps> | undefined;
   /** For a main view: draws into the page header after the title. Its identity must be stable. */
   header?: ComponentType<{ children: ReactNode }> | undefined;
-  /** For a main view: draws into the page header's right actions area before the plugin management button. Its identity must be stable. */
+  /** For a main view: draws into the page header's right actions area. Its identity must be stable. */
   headerActions?: ComponentType<{ children: ReactNode }> | undefined;
 }
 

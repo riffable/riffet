@@ -106,7 +106,6 @@ export function PluginProjectTaskBar({ projectId, visible = true, onOpenView, ac
           </Button>
         </Tip>
       ))}
-      <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line-strong" />
     </div>
   );
 }

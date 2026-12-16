@@ -13,15 +13,14 @@ import type { UiStore } from './state/uiStore';
 import { useLists, useNav, useStores, useUi } from './state/stores';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useSidebarViews } from './panels/useSidebarViews';
-import { terminalOfTab } from './panels/panelTabs';
+import { START_TAB, terminalOfTab } from './panels/panelTabs';
 import { useDeletionLoading } from './SessionDeletion';
 import { canToggleCallListed } from './useSidebarSessions';
 
 /**
  * The panel toggles the header, the session info and the palette share. With [tab] (变更, 文件):
- * asking for the tab already showing closes the panel. Without: the panel button, which stands for
- * everything but the shells (those have the terminal button) — it closes a panel showing a view or
- * the start page, and otherwise shows the last of those.
+ * asking for the tab already showing closes the panel. Without: the header's panel button toggles
+ * the panel itself, closing whatever tab is showing and reopening on the tab last selected.
  */
 export function togglePanelTab(ui: UiStore, tab?: string) {
   const { panelOpen, panelTab, panelTabs } = ui.get();
@@ -30,8 +29,9 @@ export function togglePanelTab(ui: UiStore, tab?: string) {
     else ui.openPanelTab(tab);
     return;
   }
-  if (panelOpen && !terminalOfTab(panelTab)) { ui.setPanelOpen(false); return; }
-  const last = panelTab && !terminalOfTab(panelTab) ? panelTab : [...panelTabs].reverse().find((key) => !terminalOfTab(key));
+  if (panelOpen) { ui.setPanelOpen(false); return; }
+  if (panelTab && panelTabs.includes(panelTab)) { ui.setPanelOpen(true); return; }
+  const last = panelTabs[panelTabs.length - 1];
   if (last) ui.openPanelTab(last); else ui.openStartTab();
 }
 
@@ -97,7 +97,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       sidebarCollapsed={desktop && sidebarCollapsed}
       onExpandSidebar={() => ui.setSidebarCollapsed(false)}
       onOpenMobileSidebar={() => ui.setMobileSidebar(true)}
-      panelTab={panelOpen && !terminalShown ? (quickChat ? 'model-chat' : panelTab) : undefined}
+      panelTab={panelOpen ? (quickChat ? 'model-chat' : panelTab || START_TAB) : undefined}
       panelOffered={!hidePanelToggle && (quickChat ? Boolean(session || center) : (project?.system !== 'assistant' || sidebarViews.length > 0))}
       onTogglePanel={(tab) => {
         if (quickChat) { ui.setPanelOpen(!ui.get().panelOpen); return; }

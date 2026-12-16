@@ -1020,9 +1020,9 @@ export default function CodeStudio({ context, header: Header, headerActions: Hea
     >
       {scopeBar}
       {HeaderActions && ui.ProjectTaskBar && (
-        <HeaderActions>
+        <HeaderActions><div className="md:-mr-2.5">
           <ui.ProjectTaskBar projectId={project.id} visible={shown} activeViewId={shownView && !maximized ? shownView.slice('view:'.length) : undefined} onOpenView={(id) => openWindow(`view:${id}`)} />
-        </HeaderActions>
+        </div></HeaderActions>
       )}
       <SearchDialog
         api={api} projectId={project.id} messages={m} open={searchOpen && shown} onOpenChange={setSearchOpen} tab={searchTab} onTabChange={setSearchTab} focusToken={searchFocus}

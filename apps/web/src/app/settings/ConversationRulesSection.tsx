@@ -11,6 +11,8 @@ import {
   type ConversationRuleContext,
   type ConversationRuleOrigin,
   type ConversationRuleScope,
+  type NativeBackendCatalogEntry,
+  type NativeBackendId,
   type Session,
 } from '@contracts';
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconCopy, IconEllipsis, IconListChecks, IconPlus, IconSparkles, IconTrash2 } from '@/components/icons';
@@ -343,6 +345,32 @@ function ruleOf(id: string, draft: Draft): ConversationRule {
   };
 }
 
+export interface RuleModelTarget {
+  backendId: NativeBackendId;
+  profileIds: string[];
+}
+
+export function ruleModelTargets(
+  backends: readonly Pick<NativeBackendCatalogEntry, 'backendId' | 'available' | 'profiles'>[],
+  selectedAgents: readonly string[],
+  selectedProfiles: readonly string[],
+): RuleModelTarget[] {
+  const eligible = backends.filter((item) => item.backendId !== 'chat');
+  const filtered = selectedAgents.length
+    ? eligible.filter((item) => selectedAgents.includes(item.backendId))
+    : selectedProfiles.length
+      ? eligible.filter((item) => item.profiles.some((profile) => selectedProfiles.includes(profile.id)))
+      : eligible.filter((item) => item.available || item.profiles.length > 1);
+  return filtered.flatMap((item) => {
+    const matching = selectedProfiles.length
+      ? item.profiles.filter((profile) => selectedProfiles.includes(profile.id))
+      : item.profiles;
+    if (selectedProfiles.length && !matching.length) return [];
+    const ordered = [...matching].sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)));
+    return [{ backendId: item.backendId, profileIds: ordered.map((profile) => profile.id) }];
+  });
+}
+
 function ConversationRuleEditor({ rule, seed, busy, onClose, onSave }: {
   rule?: ConversationRule;
   seed?: RuleSettingsTarget;
@@ -370,25 +398,39 @@ function ConversationRuleEditor({ rule, seed, busy, onClose, onSave }: {
   useEffect(() => {
     if (!modelOpen) return;
     const controller = new AbortController();
-    const targets = draft.agents.length
-      ? backends.filter((item) => draft.agents.includes(item.backendId))
-      : backends.filter((item) => item.available && item.backendId !== 'chat');
-    Promise.all(targets.slice(0, 4).map((item) => {
-      const profileId = item.profiles.find((p) => draft.profiles.includes(p.id))?.id
-        ?? item.profiles.find((p) => p.isDefault)?.id
-        ?? item.profiles[0]?.id;
-      return api.backendCatalog(item.backendId, profileId, undefined, controller.signal).catch(() => undefined);
-    })).then((entries) => {
+    const targets = ruleModelTargets(backends, draft.agents, draft.profiles);
+    const found = new Set<string>();
+    const merge = (values: Iterable<string | undefined>) => {
       if (controller.signal.aborted) return;
-      const found = new Set<string>();
-      for (const entry of entries) {
-        for (const model of entry?.models ?? []) {
-          const base = stripModelParams(model.value);
-          if (base) found.add(base);
+      let changed = false;
+      for (const value of values) {
+        const base = value ? stripModelParams(value) : '';
+        if (base && !found.has(base)) {
+          found.add(base);
+          changed = true;
         }
       }
-      if (found.size) setExtraModels([...found]);
-    });
+      if (changed) setExtraModels([...found]);
+    };
+    setExtraModels([]);
+    for (const target of targets) {
+      const selectedSet = draft.profiles.length ? new Set(target.profileIds) : undefined;
+      void api.backendProfiles(target.backendId, controller.signal).then((response) => {
+        const values: (string | undefined)[] = [];
+        for (const profile of response.profiles) {
+          if (selectedSet && !selectedSet.has(profile.id)) continue;
+          values.push(profile.defaultModel, ...(profile.enabledModels ?? []));
+        }
+        merge(values);
+      }).catch(() => undefined);
+
+      const profileIds: Array<string | undefined> = target.profileIds.length ? target.profileIds : [undefined];
+      for (const profileId of profileIds) {
+        void api.backendCatalog(target.backendId, profileId, undefined, controller.signal).then((entry) => {
+          merge([entry.defaultModel, ...(entry.models ?? []).map((model) => model.value)]);
+        }).catch(() => undefined);
+      }
+    }
     return () => controller.abort();
   }, [modelOpen, backends, draft.agents, draft.profiles]);
 
@@ -399,6 +441,7 @@ function ConversationRuleEditor({ rule, seed, busy, onClose, onSave }: {
         const base = stripModelParams(model.value);
         if (base) values.add(base);
       }
+      if (backend.defaultModel) values.add(stripModelParams(backend.defaultModel));
       const fallback = nativeBackendDefaults?.[backend.backendId]?.model;
       if (fallback) values.add(stripModelParams(fallback));
     }
@@ -541,16 +584,16 @@ function ConversationRuleEditor({ rule, seed, busy, onClose, onSave }: {
                 <p className="text-xs text-warning"><Trans>规则较长，将在首轮与规则变更时占用较多上下文。</Trans></p>
               )}
             </div>
-            <div className="flex flex-col gap-2 edge-t pt-4">
+            <div className="flex min-w-0 flex-col gap-2 edge-t pt-4">
               <span className="text-sm font-medium text-fg">
                 {preview.count > 0 ? t`当前匹配 ${preview.count} 个活跃会话` : <Trans>当前暂无匹配的活跃会话</Trans>}
               </span>
               {preview.examples.length > 0 && (
-                <ul className="flex flex-col gap-1.5">
+                <ul className="flex min-w-0 flex-col gap-1.5">
                   {preview.examples.map((example) => (
-                    <li key={example.id} className="flex min-w-0 items-baseline justify-between gap-3 text-xs">
+                    <li key={example.id} className="flex min-w-0 items-baseline justify-between gap-3 overflow-hidden text-xs">
                       <span className="min-w-0 flex-1 truncate text-fg-2">{example.title}</span>
-                      <span className="shrink-0 truncate font-mono text-fg-4">{example.detail}</span>
+                      <span className="min-w-0 max-w-[55%] truncate font-mono text-fg-4">{example.detail}</span>
                     </li>
                   ))}
                 </ul>

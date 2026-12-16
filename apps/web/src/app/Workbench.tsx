@@ -7,9 +7,9 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { EmptyState, UnderlineTabs } from '@/components/ui/controls';
-import { Tip } from '@/components/ui/tooltip';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { IconPuzzle } from '@/components/icons';
+import { IconSettings2 } from '@/components/icons';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery, useMobileViewport } from '@/lib/use-media-query';
 import { BrandMark, LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -1011,29 +1011,26 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <PageScaffold
         column="none"
         divided
-        title={activeMainView?.title ?? mainViewId}
+        title={activeMainView?.pluginId ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="quiet" className="min-w-0 max-w-full px-1.5 text-fg focus-visible:ring-inset">
+                <span className="truncate">{activeMainView.title}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!), { history: 'push' }); }}>
+                <IconSettings2 /><Trans>管理插件</Trans>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (activeMainView?.title ?? mainViewId)}
         meta={<div ref={setMainViewHeader} className="flex min-w-0 items-center gap-1" />}
         sidebarCollapsed={desktop && sidebarCollapsed}
         onClose={() => nav.back(() => nav.set({ mainViewId: '' }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
-        actions={
-          <>
-            <div ref={setMainViewHeaderActions} className="contents" />
-            {activeMainView?.pluginId && (
-              <Tip label={t`管理插件`}>
-                <Button
-                  size="icon-sm"
-                  variant="quiet"
-                  aria-label={t`管理插件`}
-                  onClick={() => { void nav.navigate(() => nav.openPlugins(activeMainView.pluginId!), { history: 'push' }); }}
-                >
-                  <IconPuzzle />
-                </Button>
-              </Tip>
-            )}
-          </>
-        }
+        actions={<div ref={setMainViewHeaderActions} className="contents" />}
       >
         <div className="flex h-full min-h-0 flex-col">
           {activeMainView ? <PluginView entry={activeMainView} header={MainViewHeader} headerActions={MainViewHeaderActions} /> : <EmptyState title={t`这个插件视图当前不可用`} />}
