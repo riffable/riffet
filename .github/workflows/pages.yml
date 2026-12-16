@@ -6,7 +6,7 @@ on:
     # The plugin index is built from the registry records, the example packages and the built-in manifests,
     # packed and checked by the plugin tooling and the server's package reader.
     # The features page is generated from the READMEs and their recordings.
-    paths: ['site/**', 'README.md', 'README.zh-CN.md', 'docs/assets/reel-*', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/site-features.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
+    paths: ['site/**', 'README.md', 'README.zh-CN.md', 'docs/assets/reel-*', 'examples/plugins/**', 'plugins/**', 'packages/plugin-api/**', 'packages/contracts/**', 'apps/server/src/plugins-host/**', 'scripts/build-site.ts', 'scripts/site-features.ts', 'scripts/build-appcast.ts', '.github/workflows/pages.yml']
   # Redeploy after publication so Android and Mac see the new release.
   workflow_call:
   # riffable/riffet-plugins dispatches this after it releases a plugin, so the new version joins the index.
@@ -30,6 +30,7 @@ jobs:
     # job is skipped instead of failing on every push.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

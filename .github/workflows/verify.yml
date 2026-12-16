@@ -21,6 +21,12 @@ permissions:
 jobs:
   verify:
     runs-on: ${{ inputs.os }}
+    # The whole-repo program needs more than the ~2 GB heap Node picks on the 7 GB macOS runner.
+    # Job-level so typecheck, the full test suite and the production build all inherit it.
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    # The macOS job builds the same native tree on costlier runners and needs more headroom.
+    timeout-minutes: ${{ inputs.os == 'macos-latest' && 180 || 120 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -44,9 +50,6 @@ jobs:
           fi
       - name: Typecheck
         run: pnpm typecheck
-        # The whole-repo program needs more than the ~2 GB heap Node picks on the 7 GB macOS runner.
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
       - name: Generated files are current
         env:
           RELEASE_REF: ${{ inputs.ref }}
@@ -145,7 +148,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: crates/riffet-mux/.cache
-          key: riffet-mux-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/riffet-mux/Cargo.lock', 'crates/riffet-mux/Cargo.toml', 'crates/riffet-mux/scripts/build-libghostty-vt.sh', 'crates/riffet-mux/patches/**') }}
+          key: riffet-mux-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/riffet-mux/Cargo.lock', 'crates/riffet-mux/Cargo.toml', 'crates/riffet-mux/scripts/build-libghostty-vt.sh', 'crates/riffet-mux/patches/**', 'scripts/native-build-lib.mjs', 'scripts/build-mux.mjs') }}
           restore-keys: |
             riffet-mux-cache-${{ runner.os }}-${{ runner.arch }}-
       - name: Native mux host and Rust tests
@@ -167,6 +170,12 @@ jobs:
             brew install ripgrep
           fi
           rg --version | head -1
+      - name: Build riffet-prose addon and wasm
+        # apps/server/src/prose/index.test.ts hard-requires both bin/prose/riffet-prose-*.node and
+        # bin/prose/riffet_prose.wasm; the clean runner has neither (bin/ is gitignored).
+        run: |
+          rustup target add wasm32-unknown-unknown
+          pnpm build:prose
       - name: Tests
         run: pnpm test
       - name: Production build
@@ -181,6 +190,7 @@ jobs:
   node-22-compat:
     # Guards the minimum supported runtime floor (`engines.node >= 22.21.0`) while `.node-version` stays on Node 24 LTS.
     runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

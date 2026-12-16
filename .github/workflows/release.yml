@@ -73,6 +73,7 @@ jobs:
   npm-package:
     needs: [meta, verify, mux, index]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -123,6 +124,7 @@ jobs:
   android:
     needs: [meta, verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     # Signing material is only handed to jobs in this environment, restricted to v* tags. A private
     # repository on the Free plan has no environments, so until the repository is public the job runs
     # without one and reads the repository secrets.
@@ -170,6 +172,7 @@ jobs:
     if: ${{ vars.RIFFET_MACOS_RELEASE == 'true' }}
     needs: [meta, verify, mux, index]
     runs-on: macos-26
+    timeout-minutes: 180
     environment: ${{ !github.event.repository.private && 'signing' || '' }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -267,6 +270,7 @@ jobs:
     if: ${{ !cancelled() && needs.mux.result == 'success' && needs.index.result == 'success' && needs.npm-package.result == 'success' && needs.android.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos.result) }}
     needs: [meta, mux, index, npm-package, android, macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write
@@ -337,6 +341,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
@@ -375,6 +380,7 @@ jobs:
     if: ${{ !cancelled() && needs.smoke.result == 'success' }}
     needs: [meta, smoke, macos]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # `release` requires a maintainer's approval; `beta` has no protection rules. While the repository
     # is private nothing here is public (npm and the appcast are skipped), and the Free plan offers no
     # environments, so there is nothing to approve.

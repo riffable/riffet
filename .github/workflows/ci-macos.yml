@@ -16,10 +16,13 @@ on:
       - 'crates/riffet-proc-core/**'
       - 'crates/riffet-process/**'
       - 'crates/riffet-index/**'
+      - 'crates/riffet-prose/**'
       - 'packages/plugin-api/src/kit/cli-resolve.ts'
       - 'scripts/native-build-lib.mjs'
       - 'scripts/build-process.mjs'
       - 'scripts/build-index.mjs'
+      - 'scripts/build-prose.mjs'
+      - 'scripts/build-info.mjs'
       - 'scripts/check-generated.mjs'
       - 'scripts/environment-smoke.test.mjs'
       - 'scripts/gen-macos-icons.ts'
@@ -56,6 +59,7 @@ jobs:
     # Swift app on top of it. Kotlin/Native silently skips Apple targets on other hosts, so this has
     # to run on macOS to mean anything.
     runs-on: macos-26
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The Debug build's "Bundle server payload" phase runs `pnpm build` in this checkout.

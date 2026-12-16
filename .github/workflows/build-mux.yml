@@ -72,6 +72,7 @@ jobs:
             zig_host_key: aarch64-linux
             expected_arch: aarch64
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -271,7 +272,7 @@ jobs:
           "$bin" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
           "$task_bin" version --json | jq -e '.buildHash | test("^[0-9a-f]{64}$")' >/dev/null
           python3 - "$bin" <<'PY'
-          import json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+          import json, os, queue, shutil, socket, struct, subprocess, sys, tempfile, threading, time
           bin_path = sys.argv[1]
           tmp = tempfile.mkdtemp(prefix="mux-rss-ci-")
           sock_path = os.path.join(tmp, "t.sock")
@@ -279,8 +280,31 @@ jobs:
               [bin_path, "serve", "--socket", sock_path, "--state-dir", tmp, "--terminal-id", "ci-rss", "--no-detach"],
               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
           )
+          # The handshake read must not block forever if the server hangs (a wedged child otherwise
+          # stalls the whole matrix job until the job timeout). A pump thread plus a bounded queue
+          # gives the READY line an explicit deadline.
+          ready_q = queue.Queue()
+          def _read_ready_line():
+              try:
+                  ready_q.put(p.stdout.readline())
+              except Exception as exc:  # surface pipe errors on the same queue
+                  ready_q.put(exc)
+          threading.Thread(target=_read_ready_line, daemon=True).start()
           try:
-              ready = p.stdout.readline().strip()
+              try:
+                  first_line = ready_q.get(timeout=30)
+              except queue.Empty:
+                  p.kill()
+                  try:
+                      stderr_tail = p.stderr.read()
+                  except Exception:
+                      stderr_tail = ""
+                  raise AssertionError(
+                      "riffet-mux did not print READY within 30s; stderr tail: " + (stderr_tail or "")[-4000:]
+                  )
+              if isinstance(first_line, Exception):
+                  raise first_line
+              ready = first_line.strip()
               assert ready.startswith("READY "), f"bad handshake: {ready}"
               s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
               s.connect(sock_path)
@@ -358,6 +382,7 @@ jobs:
     name: SHA256SUMS
     needs: [build]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

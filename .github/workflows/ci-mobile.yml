@@ -6,10 +6,12 @@ on:
     paths: &mobile-paths
       - 'apps/mobile/**'
       - 'packages/contracts/**'
+      - 'crates/riffet-prose/**'
       - 'package.json' # Android reads the application version during Gradle configuration.
       - 'scripts/gen-contracts.ts'
       - 'scripts/gen-timeline-fixtures.ts'
       - 'scripts/check-android-profiles.mjs'
+      - 'scripts/build-prose.mjs'
       # Swift sources and resources shared by the iPhone and Mac targets.
       - 'apps/macos/Riffet/Bridge/**'
       - 'apps/macos/Riffet/Features/Transcript/**'
@@ -34,13 +36,24 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-26]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      # ProseJniParityTest loads <repoRoot>/bin/prose/libriffet_prose.so; bin/ is gitignored and the
+      # clean runner has none. --jni builds the host JNI cdylib (plus the N-API addon) and needs no
+      # wasm32 target.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: runner.os == 'Linux'
+        with:
+          node-version-file: .node-version
+      - name: Build riffet-prose host JNI library
+        if: runner.os == 'Linux'
+        run: node scripts/build-prose.mjs --jni
       - name: Android unit tests, debug and benchmark APKs
         if: runner.os == 'Linux'
         working-directory: apps/mobile
@@ -54,16 +67,43 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: apps/mobile/iosApp
         # SwiftTerm uses a build-tool plugin. Xcode otherwise requires interactive approval.
+        timeout-minutes: 60
         run: |
+          set -euo pipefail
           xcodegen generate
-          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")
-          if [ -n "$SIM_ID" ]; then
-            xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
-              -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath "$RUNNER_TEMP/iphone" \
-              -skipPackagePluginValidation -skipMacroValidation \
-              CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
-          else
-            xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
-              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/iphone" \
-              -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build
-          fi
+          # Pick the newest available iPhone by iOS runtime version, not the random order of
+          # simctl's JSON. A missing simulator is a hard failure with diagnostics: silently falling
+          # back to a generic build-only run would fake a green test result.
+          SIM_ID="$(python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          listed = subprocess.run(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"],
+              capture_output=True, text=True, check=True,
+          ).stdout
+          candidates = []
+          for runtime, devices in json.loads(listed).get("devices", {}).items():
+              match = re.search(r"iOS-(\d+)(?:-(\d+))?", runtime)
+              if not match:
+                  continue
+              version = (int(match.group(1)), int(match.group(2) or 0))
+              for device in devices:
+                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
+                      candidates.append((version, device.get("name", ""), device["udid"]))
+          if not candidates:
+              print("No available iPhone simulator on an iOS runtime.", file=sys.stderr)
+              subprocess.run(["xcrun", "simctl", "list", "runtimes"])
+              subprocess.run(["xcrun", "simctl", "list", "devices"])
+              sys.exit(1)
+          candidates.sort(key=lambda item: item[0], reverse=True)
+          print(candidates[0][2])
+          PY
+          )"
+          echo "Using iPhone simulator ${SIM_ID}"
+          xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIM_ID" -derivedDataPath "$RUNNER_TEMP/iphone" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- test
