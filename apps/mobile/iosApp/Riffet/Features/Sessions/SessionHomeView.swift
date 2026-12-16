@@ -282,6 +282,7 @@ struct SessionHomeView: View {
             serverScope: effectiveServerScope.name,
             serverPeerID: effectiveServerPeerID,
             approvalKeys: shownApprovals.map { "\($0.serverId)|\($0.approval.key)|\($0.approval.title)" },
+            agentIconsVersion: workbench.plugins.agentIconsVersion,
             locale: L10n.shared.locale,
             paletteID: palette.id,
             dark: colorScheme == .dark,
@@ -301,7 +302,7 @@ struct SessionHomeView: View {
                 } else if filter == .waiting {
                     ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle")
                 } else {
-                    ContentUnavailableView("没有会话", systemImage: "bubble.left")
+                    ContentUnavailableView(String(localized: "还没有会话", bundle: .riffet), systemImage: "bubble.left")
                 }
             }
             .frame(maxWidth: .infinity).padding(.top, RiffetMetrics.groupGap * 4)

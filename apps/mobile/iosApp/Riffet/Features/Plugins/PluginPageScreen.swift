@@ -163,7 +163,13 @@ struct PluginPageScreen: View {
     @ViewBuilder private var content: some View {
         if isTop && mainView == nil {
             statusSection
-            if current.enabled, let view = current.mainPageView {
+            if current.enabled, let webView = current.mainWebView {
+                Section {
+                    NavigationLink { PluginWebScreen(workbench: workbench, plugin: current, view: webView) } label: {
+                        SettingsRowLabel(title: String(localized: "打开\(localizedText(webView.title, fallback: current.shownTitle))", bundle: .riffet))
+                    }
+                }
+            } else if current.enabled, let view = current.mainPageView {
                 Section {
                     NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: current.mainPageRoot, mainView: view) } label: {
                         SettingsRowLabel(title: String(localized: "打开\(localizedText(view.title, fallback: current.shownTitle))", bundle: .riffet))

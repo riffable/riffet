@@ -53,6 +53,8 @@ targets:
       - ../../macos/Riffet/Features/Transcript/MathSceneView.swift
       - ../../macos/Riffet/Features/Transcript/ProseRichViews.swift
       - ../../macos/Riffet/Features/Transcript/ProseRichBlocks.swift
+      - ../../macos/Riffet/Features/Inspector/PluginSchemeHandler.swift
+      - ../../macos/Riffet/Features/Inspector/PluginPageDocument.swift
       - path: ../../macos/Riffet/Resources/highlight.js
         type: file
         buildPhase: resources

@@ -528,7 +528,13 @@ struct ConversationParagraph: UIViewRepresentable {
         func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let quote, range.length > 0 else { return nil }
             let text = ConversationFormulaText.copyText(textView.attributedText, range: range)
-            let action = UIAction(title: String(localized: "引用", bundle: .riffet), image: UIImage(systemName: "text.quote")) { _ in quote(text) }
+            let action = UIAction(title: String(localized: "引用", bundle: .riffet), image: UIImage(systemName: "text.quote")) { [weak textView] _ in
+                quote(text)
+                if let tv = textView {
+                    tv.selectedTextRange = nil
+                    if tv.isFirstResponder { tv.resignFirstResponder() }
+                }
+            }
             // Beside 拷贝, rather than behind the overflow arrow.
             var items = suggestedActions; items.insert(action, at: min(1, items.count))
             return UIMenu(children: items)
@@ -557,13 +563,25 @@ final class ConversationParagraphTextView: UITextView {
     private static let purgeOnWarning: Void = CacheRegistry.shared.register("conversation.paragraphViews", limit: 0) {
         DispatchQueue.main.async { MainActor.assumeIsolated { pool.removeAll() } }
     }
+    /// Called when selection should end (copy completed, first responder resigned, or unselected tap).
+    var onSelectionEnded: (() -> Void)?
+
+    @MainActor func dismissEditMenu() {
+        for interaction in interactions {
+            if let menu = interaction as? UIEditMenuInteraction { menu.dismissMenu() }
+        }
+    }
+
     @MainActor func recycle() {
         _ = Self.purgeOnWarning
-        guard Self.pool.count < Self.pooled else { return }
+        onSelectionEnded = nil
+        dismissEditMenu()
+        selectedTextRange = nil
         if isFirstResponder { resignFirstResponder() }
         delegate = nil; widthChanged = nil; previousWidth = -1
         attributedText = NSAttributedString()
         removeFromSuperview()
+        guard Self.pool.count < Self.pooled else { return }
         Self.pool.append(self)
     }
     /// The text view does not own a storage it was handed; this keeps it alive.
@@ -578,9 +596,21 @@ final class ConversationParagraphTextView: UITextView {
         previousWidth = width
         widthChanged?(CGFloat(width))
     }
+    override func resignFirstResponder() -> Bool {
+        let ended = super.resignFirstResponder()
+        if ended {
+            dismissEditMenu()
+            selectedTextRange = nil
+            onSelectionEnded?()
+        }
+        return ended
+    }
     override func copy(_ sender: Any?) {
         guard selectedRange.location != NSNotFound, selectedRange.length > 0 else { super.copy(sender); return }
         UIPasteboard.general.string = ConversationFormulaText.copyText(attributedText, range: selectedRange)
+        dismissEditMenu()
+        selectedTextRange = nil
+        if isFirstResponder { _ = resignFirstResponder() } else { onSelectionEnded?() }
     }
 }
 

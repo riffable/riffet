@@ -130,7 +130,20 @@ struct SessionRowMenu: View {
     let workbench: Workbench
     let actions: SessionRowActions
     var body: some View {
+        let task = session.workItemId.flatMap { workbench.homeListPresentation.workItemOf(workItemId: $0) }
         Section {
+            if let task, workbench.api != nil {
+                Menu {
+                    Section {
+                        ForEach(TaskStatusIcon.primaryStatuses, id: \.self) { status in statusButton(task: task, status: status) }
+                    }
+                    Section {
+                        ForEach(TaskStatusIcon.secondaryStatuses, id: \.self) { status in statusButton(task: task, status: status) }
+                    }
+                } label: {
+                    Label(String(localized: "任务状态", bundle: .riffet), systemImage: "checklist")
+                }
+            }
             Button("重命名", systemImage: "pencil") { actions.rename(session) }
             Button("编辑标签", systemImage: "tag") { actions.tag(session) }
             Button(session.pinnedAt == nil ? "置顶" : "取消置顶", systemImage: session.pinnedAt == nil ? "pin" : "pin.slash") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
@@ -140,6 +153,22 @@ struct SessionRowMenu: View {
         if workbench.homeList.canDeleteSessions {
             Section {
                 Button("删除…", systemImage: "trash", role: .destructive) { Task { await workbench.requestDeletion(session) } }.disabled(workbench.deletionLoading != nil)
+            }
+        }
+    }
+
+    private func statusButton(task: WorkItemSummary, status: String) -> some View {
+        Button {
+            guard task.status != status else { return }
+            Task {
+                do { _ = try await workbench.updateWorkItemStatus(id: task.id, status: status) }
+                catch { RiffetToastCenter.shared.error(error.riffetMessage) }
+            }
+        } label: {
+            if task.status == status {
+                Label(TaskStatusIcon.label(status), systemImage: "checkmark")
+            } else {
+                Text(TaskStatusIcon.label(status))
             }
         }
     }

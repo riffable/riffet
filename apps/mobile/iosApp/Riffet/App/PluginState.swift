@@ -44,6 +44,7 @@ final class PluginState {
     private var approvalStates: [String: PluginApprovalsState] = [:]
     @ObservationIgnored private var approvalServers: Set<String> = []
     private var agentIcons: [String: IconPaths] = [:]
+    private(set) var agentIconsVersion = 0
     private var viewIcons: [String: IconPaths] = [:]
     @ObservationIgnored private var requested: Set<String> = []
 
@@ -69,7 +70,7 @@ final class PluginState {
         serverSubscriptions.observe(server.plugins.state) { [weak self] state in
             guard let self else { return }
             // A changed directory may come with changed icons; the shared cache already dropped them.
-            if self.directory.plugins != state.plugins { self.agentIcons = [:]; self.viewIcons = [:]; self.requested = [] }
+            if self.directory.plugins != state.plugins { self.agentIcons = [:]; self.viewIcons = [:]; self.requested = []; self.agentIconsVersion &+= 1 }
             self.directory = state
         }
         serverSubscriptions.observe(hub.allApprovals) { [weak self] in self?.allApprovals = $0 }
@@ -116,7 +117,10 @@ final class PluginState {
         let key = serverID + "|" + id
         guard let hub, AgentID.isPlugin(id), agentIcons[key] == nil, requested.insert("agent:" + key).inserted else { return }
         watch(serverID)
-        if let icon = try? await hub.server(serverId: serverID).icons.agentIcon(id: id) { agentIcons[key] = icon }
+        if let icon = try? await hub.server(serverId: serverID).icons.agentIcon(id: id) {
+            agentIcons[key] = icon
+            agentIconsVersion &+= 1
+        }
     }
     func loadViewIcon(_ id: String) async {
         guard let server, viewIcons[id] == nil, requested.insert("view:" + id).inserted else { return }

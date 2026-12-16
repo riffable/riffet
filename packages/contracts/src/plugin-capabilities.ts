@@ -67,8 +67,8 @@ const MACOS_BRIDGE = bridge([
   'sessions.timeline', 'navigation.openSession', 'navigation.openPath', 'navigation.openExternal', 'notify.info', 'notify.error', 'commands.execute',
 ]);
 
-/** The bridge methods Android's isolated WebView host serves (`PluginBridgeDispatcher` in `apps/mobile/client`). */
-const ANDROID_BRIDGE = bridge([
+/** The bridge methods Android and iOS isolated WebView hosts serve (`PluginBridgeDispatcher` in `apps/mobile/client`). */
+const MOBILE_BRIDGE = bridge([
   'host.info', 'context.get', 'theme.get', 'commands.execute', 'plugin.query',
   'navigation.openExternal', 'notify.info', 'notify.error',
 ]);
@@ -110,8 +110,8 @@ const MACOS: readonly string[] = [
 
 /**
  * What Android and iPhone draw (plugin-clients.md §11 phases 3–4): plugin Agents' icons, approvals, the plugin
- * page with every item kind and its subpages, and a `main` view drawn as a plugin page. Android also hosts
- * responsive (`layout: 'responsive'`) `main` web code views in an isolated WebView backed by `ANDROID_BRIDGE`.
+ * page with every item kind and its subpages, a `main` view drawn as a plugin page, and responsive
+ * (`layout: 'responsive'`) `main` web code views in an isolated WebView backed by `MOBILE_BRIDGE`.
  */
 const PHONE: readonly string[] = [
   pluginCapability.renderer('page'),
@@ -126,9 +126,15 @@ const ANDROID: readonly string[] = [
   pluginCapability.client('android'),
   pluginCapability.client('web'),
   PLUGIN_CAPABILITY_VIEWPORT_COMPACT,
-  ...ANDROID_BRIDGE,
+  ...MOBILE_BRIDGE,
 ];
-const IOS: readonly string[] = [...PHONE, pluginCapability.client('ios')];
+const IOS: readonly string[] = [
+  ...PHONE,
+  pluginCapability.client('ios'),
+  pluginCapability.client('web'),
+  PLUGIN_CAPABILITY_VIEWPORT_COMPACT,
+  ...MOBILE_BRIDGE,
+];
 
 export const PLUGIN_CLIENT_CAPABILITIES: Record<PluginClientName, readonly string[]> = { web: WEB, macos: MACOS, android: ANDROID, ios: IOS };
 

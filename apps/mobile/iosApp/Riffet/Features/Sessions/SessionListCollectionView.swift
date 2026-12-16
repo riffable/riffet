@@ -19,6 +19,7 @@ final class SessionListProjectionCache {
         let serverScope: String
         let serverPeerID: String?
         let approvalKeys: [String]
+        let agentIconsVersion: Int
         let locale: String
         let paletteID: String
         let dark: Bool
@@ -52,49 +53,6 @@ final class SessionListProjectionCache {
         itemsByID = nextMap
         token &+= 1
         return token
-    }
-}
-
-/// Renders built-in Agent vector marks (`AgentMarkGlyphs`) once per `(agent, size, palette, style, scale)` into a
-/// bounded `NSCache` of `UIImage`s so pure UIKit `SessionItemCell`s reuse marks in ~0.001 ms during 120 Hz scroll.
-@MainActor
-private enum AgentMarkImageCache {
-    private static let cache: NSCache<NSString, UIImage> = CacheRegistry.cache("session.agentMarks", count: 128)
-
-    static func image(for agent: String, size: CGFloat, color: UIColor, paletteID: String, traits: UITraitCollection) -> UIImage? {
-        let style = traits.userInterfaceStyle.rawValue
-        let scale = max(1, traits.displayScale)
-        let key = "\(agent.lowercased())|\(Int(size * 10))|\(paletteID)|\(style)|\(Int(scale))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        let resolvedColor = color.resolvedColor(with: traits)
-        let paths = AgentMarkGlyphs.paths(for: agent)
-        guard !paths.isEmpty else {
-            let cfg = UIImage.SymbolConfiguration(pointSize: size * 0.8, weight: .regular)
-            return UIImage(systemName: AgentGlyph.genericSymbol, withConfiguration: cfg)?.withTintColor(resolvedColor, renderingMode: .alwaysOriginal)
-        }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
-        let img = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let factor = size / 24.0
-            cg.scaleBy(x: factor, y: factor)
-            let colors = AgentMarkGlyphs.colors(for: agent)
-            for (i, swiftPath) in paths.enumerated() {
-                let fillColor: UIColor
-                if let colors, i < colors.count {
-                    fillColor = UIColor(colors[i]).resolvedColor(with: traits)
-                } else {
-                    fillColor = resolvedColor
-                }
-                cg.setFillColor(fillColor.cgColor)
-                cg.addPath(swiftPath.cgPath)
-                cg.fillPath(using: .evenOdd)
-            }
-        }
-        cache.setObject(img, forKey: key)
-        return img
     }
 }
 
@@ -168,6 +126,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
 
         override func viewDidLoad() {
             super.viewDidLoad()
+            attachToNavigationScroll()
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) { (controller: Controller, _: UITraitCollection) in
                 guard controller.isViewLoaded, let ds = controller.dataSource else { return }
                 var snap = ds.snapshot()
@@ -176,6 +135,38 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     snap.reconfigureItems(ids)
                     ds.apply(snap, animatingDifferences: false)
                 }
+            }
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            attachToNavigationScroll()
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            attachToNavigationScroll()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            attachToNavigationScroll()
+        }
+
+        /// Binds `collectionView` as the navigation page's content scroll view so UIKit collapses and reveals
+        /// `.searchable`'s search bar and scroll-edge glass smoothly as the list scrolls.
+        private func attachToNavigationScroll() {
+            guard let cv = collectionView else { return }
+            setContentScrollView(cv, for: .all)
+            guard !config.sidebar else { return }
+            var ancestor = parent
+            while let current = ancestor {
+                if current.navigationItem.searchController != nil || current.parent is UINavigationController {
+                    current.setContentScrollView(cv, for: .all)
+                    current.navigationItem.hidesSearchBarWhenScrolling = true
+                    break
+                }
+                ancestor = current.parent
             }
         }
 
@@ -437,21 +428,47 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     ])
                 }
             case let .session(session, _):
+                let task = session.workItemId.flatMap { config.presentation.workItemOf(workItemId: $0) }
+                let palette = config.palette
+                let traits = collectionView.traitCollection
                 return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-                    var children: [UIMenuElement] = [
-                        UIMenu(options: .displayInline, children: [
-                            UIAction(title: String(localized: "重命名", bundle: .riffet), image: UIImage(systemName: "pencil")) { _ in actions.rename(session) },
-                            UIAction(title: String(localized: "编辑标签", bundle: .riffet), image: UIImage(systemName: "tag")) { _ in actions.tag(session) },
-                            UIAction(
-                                title: session.pinnedAt == nil ? String(localized: "置顶", bundle: .riffet) : String(localized: "取消置顶", bundle: .riffet),
-                                image: UIImage(systemName: session.pinnedAt == nil ? "pin" : "pin.slash")
-                            ) { _ in Task { @MainActor in await workbench.update(session, pinned: session.pinnedAt == nil) } },
-                            UIAction(
-                                title: session.archivedAt == nil ? String(localized: "归档", bundle: .riffet) : String(localized: "恢复", bundle: .riffet),
-                                image: UIImage(systemName: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward")
-                            ) { _ in Task { @MainActor in await workbench.update(session, archived: session.archivedAt == nil) } },
-                        ])
-                    ]
+                    var primaryItems: [UIMenuElement] = []
+                    if let task, workbench.api != nil {
+                        let statusAction: (String) -> UIAction = { status in
+                            let icon = TaskStatusIcon.uiImage(status: status, cutoutColor: palette.uiColor(\.bgPopover), palette: palette, traits: traits, size: 16)
+                            return UIAction(title: TaskStatusIcon.label(status), image: icon, state: task.status == status ? .on : .off) { _ in
+                                guard task.status != status else { return }
+                                Task { @MainActor in
+                                    do { _ = try await workbench.updateWorkItemStatus(id: task.id, status: status) }
+                                    catch { RiffetToastCenter.shared.error(error.riffetMessage) }
+                                }
+                            }
+                        }
+                        let currentIcon = TaskStatusIcon.uiImage(status: task.status, cutoutColor: palette.uiColor(\.bgPopover), palette: palette, traits: traits, size: 16)
+                        let statusMenu = UIMenu(
+                            title: String(localized: "任务状态", bundle: .riffet),
+                            subtitle: TaskStatusIcon.label(task.status),
+                            image: currentIcon,
+                            children: [
+                                UIMenu(options: .displayInline, children: TaskStatusIcon.primaryStatuses.map(statusAction)),
+                                UIMenu(options: .displayInline, children: TaskStatusIcon.secondaryStatuses.map(statusAction)),
+                            ]
+                        )
+                        primaryItems.append(statusMenu)
+                    }
+                    primaryItems.append(contentsOf: [
+                        UIAction(title: String(localized: "重命名", bundle: .riffet), image: UIImage(systemName: "pencil")) { _ in actions.rename(session) },
+                        UIAction(title: String(localized: "编辑标签", bundle: .riffet), image: UIImage(systemName: "tag")) { _ in actions.tag(session) },
+                        UIAction(
+                            title: session.pinnedAt == nil ? String(localized: "置顶", bundle: .riffet) : String(localized: "取消置顶", bundle: .riffet),
+                            image: UIImage(systemName: session.pinnedAt == nil ? "pin" : "pin.slash")
+                        ) { _ in Task { @MainActor in await workbench.update(session, pinned: session.pinnedAt == nil) } },
+                        UIAction(
+                            title: session.archivedAt == nil ? String(localized: "归档", bundle: .riffet) : String(localized: "恢复", bundle: .riffet),
+                            image: UIImage(systemName: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward")
+                        ) { _ in Task { @MainActor in await workbench.update(session, archived: session.archivedAt == nil) } },
+                    ])
+                    var children: [UIMenuElement] = [UIMenu(options: .displayInline, children: primaryItems)]
                     if workbench.homeList.canDeleteSessions {
                         let del = UIAction(title: String(localized: "删除…", bundle: .riffet), image: UIImage(systemName: "trash"), attributes: workbench.deletionLoading != nil ? [.destructive, .disabled] : [.destructive]) { _ in
                             Task { @MainActor in await workbench.requestDeletion(session) }
@@ -636,6 +653,8 @@ private final class SessionItemCell: UICollectionViewCell {
     private let markContainer = UIView()
     private let markImageView = UIImageView()
     private let ringLayer = CAShapeLayer()
+    private let taskBadgeCutout = UIView()
+    private let taskBadgeImageView = UIImageView()
     private let titleLabel = UILabel()
     private let serverBadgeLabel = UILabel()
     private let unreadDot = UIView()
@@ -645,6 +664,8 @@ private final class SessionItemCell: UICollectionViewCell {
     private var sidebar = false
     private var running = false
     private var ringColor: UIColor?
+    private var iconTask: Task<Void, Never>?
+    private var iconRequestKey = ""
     private var cachedHeight: CGFloat = RiffetMetrics.sessionRowHeight
 
     override init(frame: CGRect) {
@@ -672,6 +693,11 @@ private final class SessionItemCell: UICollectionViewCell {
         markContainer.layer.addSublayer(ringLayer)
         pillView.addSubview(markContainer)
 
+        taskBadgeCutout.isHidden = true
+        taskBadgeImageView.contentMode = .scaleAspectFit
+        taskBadgeCutout.addSubview(taskBadgeImageView)
+        pillView.addSubview(taskBadgeCutout)
+
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
         serverBadgeLabel.numberOfLines = 1
@@ -690,9 +716,14 @@ private final class SessionItemCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        iconTask?.cancel()
+        iconTask = nil
+        iconRequestKey = ""
         ringLayer.removeAllAnimations()
         ringLayer.isHidden = true
         running = false
+        taskBadgeCutout.isHidden = true
+        taskBadgeImageView.image = nil
     }
 
     override func didMoveToWindow() {
@@ -745,12 +776,55 @@ private final class SessionItemCell: UICollectionViewCell {
             ? max(RiffetMetrics.hitTarget, ceil(titleFont.lineHeight + 20))
             : max(RiffetMetrics.sessionRowHeight, ceil(titleFont.lineHeight + detailFont.lineHeight + 22))
 
-        // Mark / glyph
-        let markSize: CGFloat = sidebar ? RiffetMetrics.pageInset : 18
-        let glyphColor = palette.uiColor(\.fg2)
-        markContainer.backgroundColor = sidebar ? .clear : palette.uiColor(\.bgSubtle)
-        markImageView.image = AgentMarkImageCache.image(for: session.agentID, size: markSize, color: glyphColor, paletteID: palette.id, traits: traitCollection)
-        updateRunningRing(active: isRunning, color: palette.uiColor(\.accent))
+        // Mark / glyph + optional task status badge (matches SwiftUI `SessionMark`: bare 28pt brand mark, ring outside)
+        let markSize: CGFloat = sidebar ? RiffetMetrics.pageInset : SessionMark.size
+        let serverID = workbench.serverOf(session.id)
+        let nextIconKey = "\(session.id)|\(session.agentID)|\(serverID)|\(palette.id)"
+        markContainer.backgroundColor = .clear
+        markImageView.image = AgentMarkImageCache.image(
+            for: session.agentID,
+            size: markSize,
+            palette: palette,
+            traits: traitCollection,
+            plugins: workbench.plugins,
+            serverID: serverID
+        )
+        if !AgentGlyph.hasMark(session.agentID), workbench.plugins.agentIcon(session.agentID, serverID: serverID) == nil {
+            if iconRequestKey != nextIconKey {
+                iconTask?.cancel()
+                iconRequestKey = nextIconKey
+                let plugins = workbench.plugins
+                let agentID = session.agentID
+                iconTask = Task { @MainActor [weak self] in
+                    await plugins.loadAgentIcon(agentID, serverID: serverID)
+                    guard let self, !Task.isCancelled, self.iconRequestKey == nextIconKey else { return }
+                    self.markImageView.image = AgentMarkImageCache.image(
+                        for: agentID,
+                        size: markSize,
+                        palette: palette,
+                        traits: self.traitCollection,
+                        plugins: plugins,
+                        serverID: serverID
+                    )
+                }
+            }
+        } else {
+            iconTask?.cancel()
+            iconTask = nil
+            iconRequestKey = nextIconKey
+        }
+        updateRunningRing(active: isRunning, color: palette.uiColor(\.fg3))
+
+        let task = session.workItemId.flatMap { presentation.workItemOf(workItemId: $0) }
+        if !sidebar, let task {
+            let cutout = isOpen ? palette.uiColor(\.bgActive) : palette.uiColor(\.bg)
+            taskBadgeCutout.isHidden = false
+            taskBadgeCutout.backgroundColor = cutout
+            taskBadgeImageView.image = TaskStatusIcon.uiImage(status: task.status, cutoutColor: cutout, palette: palette, traits: traitCollection, size: 14)
+        } else {
+            taskBadgeCutout.isHidden = true
+            taskBadgeImageView.image = nil
+        }
 
         // Title
         let name = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
@@ -791,7 +865,6 @@ private final class SessionItemCell: UICollectionViewCell {
         // Subtitle (phone list only)
         subtitleLabel.isHidden = sidebar
         if !sidebar {
-            let task = session.workItemId.flatMap { presentation.workItemOf(workItemId: $0) }
             let failedUnseen = session.state == .failed && !isOpen && unseen
             let statusInfo: (String, UIColor?)? = {
                 if session.state == .waiting { return (String(localized: "等待你", bundle: .riffet), palette.uiColor(\.warning)) }
@@ -861,19 +934,36 @@ private final class SessionItemCell: UICollectionViewCell {
         let ph = pillView.bounds.height
         let padX = RiffetMetrics.floatingGap
 
-        let slotSide: CGFloat = sidebar ? RiffetMetrics.pageInset : RiffetMetrics.iconSlot
+        let slotSide: CGFloat = sidebar ? RiffetMetrics.pageInset : SessionMark.size
         markContainer.frame = CGRect(x: padX, y: (ph - slotSide) / 2, width: slotSide, height: slotSide)
         markContainer.layer.cornerRadius = slotSide / 2
-        let imgSide: CGFloat = sidebar ? slotSide : 18
-        markImageView.frame = CGRect(x: (slotSide - imgSide) / 2, y: (slotSide - imgSide) / 2, width: imgSide, height: imgSide)
+        markImageView.frame = markContainer.bounds
 
         if !ringLayer.isHidden {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            ringLayer.frame = markContainer.bounds
-            let r = slotSide / 2 - 1
-            ringLayer.path = UIBezierPath(arcCenter: CGPoint(x: slotSide / 2, y: slotSide / 2), radius: r, startAngle: -.pi / 2, endAngle: -.pi / 2 + .pi * 1.4, clockwise: true).cgPath
+            let ringInset: CGFloat = sidebar ? -2 : -4
+            ringLayer.frame = markContainer.bounds.insetBy(dx: ringInset, dy: ringInset)
+            let r = ringLayer.bounds.width / 2 - 1
+            ringLayer.path = UIBezierPath(arcCenter: CGPoint(x: ringLayer.bounds.midX, y: ringLayer.bounds.midY), radius: r, startAngle: -.pi / 2, endAngle: -.pi / 2 + .pi * 1.4, clockwise: true).cgPath
             CATransaction.commit()
+        }
+        if !taskBadgeCutout.isHidden {
+            let badgeOuter: CGFloat = 18
+            let badgeInner: CGFloat = 14
+            taskBadgeCutout.layer.cornerRadius = badgeOuter / 2
+            taskBadgeCutout.frame = CGRect(
+                x: markContainer.frame.maxX - badgeOuter + 5,
+                y: markContainer.frame.maxY - badgeOuter + 5,
+                width: badgeOuter,
+                height: badgeOuter
+            )
+            taskBadgeImageView.frame = CGRect(
+                x: (badgeOuter - badgeInner) / 2,
+                y: (badgeOuter - badgeInner) / 2,
+                width: badgeInner,
+                height: badgeInner
+            )
         }
 
         let textX = markContainer.frame.maxX + RiffetMetrics.groupGap

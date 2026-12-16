@@ -363,7 +363,7 @@ struct InteractionCardView: View {
         if let error = card.error { return error.message ?? String(localized: "发送失败", bundle: .riffet) }
         if expired { return String(localized: "此请求已过期，请同步最新状态。", bundle: .riffet) }
         if let submission, let message = submissionMessage(submission) { return message }
-        if card.notice == .draftStale { return String(localized: "题目已更新，旧草稿未提交。", bundle: .riffet) }
+        if card.notice == .draftStale { return String(localized: "问题已更新，旧回答未提交", bundle: .riffet) }
         return String(localized: "暂时无法确认回答是否已提交", bundle: .riffet)
     }
 
@@ -576,7 +576,7 @@ struct InteractionCardView: View {
     @ViewBuilder
     private var notices: some View {
         if let notice = card.notice {
-            RiffetNotice(kind: .warning, message: notice == .unconfirmed ? String(localized: "暂时无法确认回答是否已提交", bundle: .riffet) : String(localized: "题目已更新，旧草稿未提交。", bundle: .riffet))
+            RiffetNotice(kind: .warning, message: notice == .unconfirmed ? String(localized: "暂时无法确认回答是否已提交", bundle: .riffet) : String(localized: "问题已更新，旧回答未提交", bundle: .riffet))
         }
         if let localNotice { RiffetNotice(kind: .warning, message: localNotice) }
         if let submission, let message = submissionMessage(submission) {
@@ -591,7 +591,7 @@ struct InteractionCardView: View {
     private func submissionMessage(_ submission: InteractionSubmission) -> String? {
         switch submission.phase {
         case .unknown: String(localized: "暂时无法确认回答是否已提交", bundle: .riffet)
-        case .stale: String(localized: "题目已变化，请同步后继续。", bundle: .riffet)
+        case .stale: String(localized: "问题已变化，请刷新后继续", bundle: .riffet)
         case .uncertain: [String(localized: "暂时无法确认回答是否已提交", bundle: .riffet), submission.message].compactMap { $0 }.joined(separator: " ")
         case .success: submission.message
         default: nil
@@ -718,11 +718,11 @@ struct InteractionCardView: View {
                   (workbench.interaction?.id == asked.id && workbench.interaction?.revision == asked.revision
                    || retrying && workbench.interaction == nil),
                   workbench.connection is RiffetConnectionStateLive else {
-                localNotice = String(localized: "会话或请求已变化，操作尚未提交。请同步当前请求。", bundle: .riffet)
+                localNotice = String(localized: "会话或请求已变化，操作未提交。请确认卡片上的最新内容后重试", bundle: .riffet)
                 return
             }
             if !retrying, let expires = ServerTime.date(asked.expiresAt), expires <= Date() {
-                localNotice = String(localized: "请求已过期，操作尚未提交。请同步当前请求。", bundle: .riffet)
+                localNotice = String(localized: "请求已过期，操作未提交。请刷新当前请求后重试", bundle: .riffet)
                 return
             }
             var sent: InteractionSubmission?
@@ -733,7 +733,7 @@ struct InteractionCardView: View {
                 return next
             }
             guard let sent else {
-                localNotice = String(localized: "会话或请求已变化，操作尚未提交。请同步当前请求。", bundle: .riffet)
+                localNotice = String(localized: "会话或请求已变化，操作未提交。请确认卡片上的最新内容后重试", bundle: .riffet)
                 return
             }
             authenticating = false

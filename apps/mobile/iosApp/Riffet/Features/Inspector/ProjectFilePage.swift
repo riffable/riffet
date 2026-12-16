@@ -26,9 +26,11 @@ struct ProjectFilePage: View {
     @State private var siteReload = 0
     @State private var editing = false
     @State private var writable = false
+    @State private var imageLightbox = false
     /// A PDF or Office document downloaded for Quick Look; the folder goes with the page.
     @State private var nativeCopy: ProjectTempCopy?
     private static let nativeKinds: Set<String> = ["pdf", "document", "presentation", "spreadsheet"]
+    private var isMedia: Bool { preview?.render?.kind == "media" }
     private var isSiteFile: Bool { !isMarkdown && ["html", "htm"].contains((effectivePath as NSString).pathExtension.lowercased()) }
     private var shownPath: String { (isSiteFile && renderHTML ? sitePage : nil) ?? effectivePath }
     private var effectivePath: String { preview?.path ?? path }
@@ -50,14 +52,19 @@ struct ProjectFilePage: View {
             } else if let preview {
                 if let nativeCopy {
                     FilePreview(url: nativeCopy.url, title: (path as NSString).lastPathComponent).ignoresSafeArea(edges: .bottom)
+                } else if isMedia {
+                    ProjectMediaPreview(workbench: workbench, projectID: project.id, path: effectivePath) { error = $0 }
+                        .ignoresSafeArea(edges: .bottom)
                 } else if isSiteFile, renderHTML, !preview.binary {
                     ProjectHTMLSite(workbench: workbench, projectID: project.id, entry: effectivePath, reload: siteReload,
                                     onPage: { sitePage = $0 }, failed: { error = $0 })
                 } else if !isMarkdown, preview.render != nil, renderHTML, let url = previewURL {
                     ConversationWebPage(workbench: workbench, url: url)
                 } else if preview.image != nil {
-                    if let image { ProjectImagePreview(image: image).accessibilityLabel((path as NSString).lastPathComponent) }
-                    else { ProgressView() }
+                    if let image {
+                        ProjectImagePreview(image: image, background: palette.uiColor(\.bg), onSingleTap: { imageLightbox = true })
+                            .accessibilityLabel((path as NSString).lastPathComponent)
+                    } else { ProgressView() }
                 } else if preview.binary {
                     ContentUnavailableView {
                         Label("二进制文件", systemImage: "doc")
@@ -117,6 +124,25 @@ struct ProjectFilePage: View {
         }
         .sheet(item: $exported) { NativeShareSheet(items: [$0.url]) }
         .sheet(item: $quickLook) { item in FilePreview(url: item.url, title: (shownPath as NSString).lastPathComponent) }
+        .fullScreenCover(isPresented: $imageLightbox) {
+            if let image {
+                NavigationStack {
+                    ProjectImagePreview(image: image, background: palette.uiColor(\.bg))
+                        .ignoresSafeArea(edges: .bottom)
+                        .navigationTitle((shownPath as NSString).lastPathComponent)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                let picture = Image(uiImage: image)
+                                ShareLink(item: picture, preview: SharePreview((shownPath as NSString).lastPathComponent, image: picture))
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button(String(localized: "完成", bundle: .riffet)) { imageLightbox = false }
+                            }
+                        }
+                }
+            }
+        }
     }
 
     /// The plain source of an editable text file is what the page shows.
@@ -136,9 +162,9 @@ struct ProjectFilePage: View {
         }
     }
 
-    /// What can be shown as a rendered page: Markdown and HTML, never an image or a binary.
+    /// What can be shown as a rendered page: Markdown and HTML, never an image, media player or binary.
     private var previewable: Bool {
-        guard let preview, !preview.binary, preview.image == nil, error == nil, nativeCopy == nil else { return false }
+        guard let preview, !preview.binary, preview.image == nil, !isMedia, error == nil, nativeCopy == nil else { return false }
         if isMarkdown { return true }
         return preview.render != nil || ["html", "htm"].contains((effectivePath as NSString).pathExtension.lowercased())
     }
@@ -231,8 +257,10 @@ struct ProjectFilePage: View {
             guard !Task.isCancelled else { return }
             preview = result
             let site = !isMarkdown && ["html", "htm"].contains((result.path as NSString).pathExtension.lowercased()) && !result.binary
-            renderHTML = !isMarkdown && ((result.render != nil && result.render?.kind != "pdf") || site) && targetLine == nil
-            if let kind = result.render?.kind, Self.nativeKinds.contains(kind), targetLine == nil,
+            renderHTML = !isMarkdown && result.render?.kind != "media" && ((result.render != nil && result.render?.kind != "pdf") || site) && targetLine == nil
+            if result.render?.kind == "media" {
+                renderHTML = false
+            } else if let kind = result.render?.kind, Self.nativeKinds.contains(kind), targetLine == nil,
                let url = workbench.resources.fileURL(projectID: project.id, path: result.path),
                let file = try? await workbench.resources.file(for: url, name: (result.path as NSString).lastPathComponent) {
                 let copy = ProjectTempCopy(url: file)
@@ -374,18 +402,35 @@ private struct ProjectFileChunk: Sendable {
 /// the full raster. The display image is already downsampled by ConversationImageDecoder.
 struct ProjectImagePreview: UIViewRepresentable {
     let image: UIImage
-    func makeUIView(context: Context) -> Canvas { let view = Canvas(); view.show(image); return view }
-    func updateUIView(_ view: Canvas, context: Context) { view.show(image) }
+    var background: UIColor? = nil
+    var onSingleTap: (() -> Void)? = nil
+    func makeUIView(context: Context) -> Canvas {
+        let view = Canvas()
+        view.backgroundColor = background ?? .systemBackground
+        view.onSingleTap = onSingleTap
+        view.show(image)
+        return view
+    }
+    func updateUIView(_ view: Canvas, context: Context) {
+        view.backgroundColor = background ?? .systemBackground
+        view.onSingleTap = onSingleTap
+        view.show(image)
+    }
     final class Canvas: UIScrollView, UIScrollViewDelegate {
         private let picture = UIImageView()
         private var previousSize = CGSize.zero
+        var onSingleTap: (() -> Void)?
         override init(frame: CGRect) {
             super.init(frame: frame)
-            delegate = self; minimumZoomScale = 1; maximumZoomScale = 5
+            delegate = self; minimumZoomScale = 1; maximumZoomScale = 6
             picture.contentMode = .scaleAspectFit; addSubview(picture)
             backgroundColor = .systemBackground
             let doubleTap = UITapGestureRecognizer(target: self, action: #selector(zoom(_:)))
             doubleTap.numberOfTapsRequired = 2; addGestureRecognizer(doubleTap)
+            let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
+            singleTap.numberOfTapsRequired = 1
+            singleTap.require(toFail: doubleTap)
+            addGestureRecognizer(singleTap)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         func show(_ image: UIImage) {
@@ -400,9 +445,15 @@ struct ProjectImagePreview: UIViewRepresentable {
             }
         }
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+        @objc private func handleSingleTap() {
+            guard zoomScale <= 1.01 else { return }
+            onSingleTap?()
+        }
         @objc private func zoom(_ recognizer: UITapGestureRecognizer) {
-            if zoomScale > 1 { setZoomScale(1, animated: true); return }
-            let point = recognizer.location(in: picture), size = CGSize(width: bounds.width / 3, height: bounds.height / 3)
+            if zoomScale > 1.01 { setZoomScale(1, animated: true); return }
+            let targetScale: CGFloat = 2.5
+            let point = recognizer.location(in: picture)
+            let size = CGSize(width: bounds.width / targetScale, height: bounds.height / targetScale)
             zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
         }
     }

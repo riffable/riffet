@@ -466,6 +466,10 @@ enum ConversationServerPath {
         guard source.hasPrefix("/api/"), !source.hasPrefix("//") else { return nil }
         return URL(string: source, relativeTo: base)?.absoluteURL
     }
+    @MainActor static func url(_ source: String, resources: ResourceClient) -> URL? {
+        guard source.hasPrefix("/api/"), !source.hasPrefix("//") else { return nil }
+        return resources.serverURL(for: source)
+    }
 }
 
 struct ConversationServerTarget: Identifiable { let id = UUID(); let url: URL }
@@ -488,7 +492,7 @@ enum ConversationLinkTarget: Identifiable {
     /// nil: not a link this app opens.
     @MainActor static func route(_ url: URL, workbench: Workbench, projectID: String, filePath: ((String) -> String?)? = nil) -> Route? {
         // A server path (`/api/…`) is not a project file: open it against the server, authenticated.
-        if url.scheme == nil, url.path.hasPrefix("/api/"), let resolved = ConversationServerPath.url(url.absoluteString, base: workbench.resources.baseURL) {
+        if url.scheme == nil, url.path.hasPrefix("/api/"), let resolved = ConversationServerPath.url(url.absoluteString, resources: workbench.resources) {
             return .page(.server(.init(url: resolved)))
         }
         if let target = FileLink.parse(url) {
@@ -564,7 +568,7 @@ struct ConversationImage: View {
     private var vectorURL: URL? {
         guard attachmentID == nil, ((URL(string: source)?.path ?? source) as NSString).pathExtension.lowercased() == "svg", URL(string: source)?.scheme == nil else { return nil }
         // A server path is served as is; a project file goes through the themed preview renderer.
-        if let server = ConversationServerPath.url(source, base: workbench.resources.baseURL) { return server }
+        if let server = ConversationServerPath.url(source, resources: workbench.resources) { return server }
         guard let raw = workbench.resources.fileURL(projectID: projectID, path: source) else { return nil }
         return ConversationPreviewDocument.previewURL(raw, dark: scheme == .dark)
     }
@@ -614,7 +618,7 @@ struct ConversationImage: View {
         let url: URL?
         if let attachmentID { url = workbench.resources.attachmentURL(attachmentID) }
         else if let candidate = URL(string: source), candidate.scheme != nil { url = candidate }
-        else if let server = ConversationServerPath.url(source, base: workbench.resources.baseURL) { url = server }
+        else if let server = ConversationServerPath.url(source, resources: workbench.resources) { url = server }
         else { url = workbench.resources.fileURL(projectID: projectID, path: source, image: true) }
         guard let url else { throw URLError(.badURL) }
         return try await workbench.resources.data(for: url)

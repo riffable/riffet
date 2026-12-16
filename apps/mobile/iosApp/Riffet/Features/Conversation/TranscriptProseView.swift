@@ -62,7 +62,7 @@ final class TranscriptProseCell: UICollectionViewCell {
 /// Places a prose layout's pieces, building views only for those near the visible part of the row
 /// (`updateVisible`): however long a reply is, a frame costs what is on screen (ios-performance.md §2.16).
 @MainActor
-final class TranscriptProseView: UIView, UITextViewDelegate {
+final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizerDelegate {
     private(set) var layout: TranscriptProseLayout?
     private(set) var rowID: String?
     var actions: TranscriptProseActions?
@@ -93,6 +93,10 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
     private var codePool: [TranscriptCodeBlockView] = []
     private var footer: TranscriptProseFooterView?
     private var selecting: (view: ConversationParagraphTextView, drawn: UIView)?
+    private weak var dismissHost: UIView?
+    private var dismissTap: UITapGestureRecognizer?
+    private var insideTap: UITapGestureRecognizer?
+    private weak static var activeSelection: TranscriptProseView?
     private let flash = CALayer()
     private var flashedRequest: Int64?
     /// Margin around the visible part of the row in which pieces get views ahead of scrolling.
@@ -107,6 +111,11 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
         isAccessibilityElement = false
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endSelection() }
+    }
 
     func prepareForReuse() {
         endSelection()
@@ -364,6 +373,7 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
     /// `drawn` is the view that draws `text` at `frame` in its superview; `point` is in `drawn`.
     func beginSelection(_ text: NSAttributedString, drawn: UIView, frame: CGRect, at point: CGPoint) {
         guard let container = drawn.superview else { return }
+        if let active = Self.activeSelection, active !== self { active.endSelection() }
         endSelection()
         let view = ConversationParagraphTextView.reused() ?? ConversationParagraphTextView.make()
         view.backgroundColor = .clear; view.isEditable = false; view.isSelectable = true; view.isScrollEnabled = false
@@ -371,10 +381,15 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
         view.linkTextAttributes = [:]
         view.attributedText = text
         view.delegate = self
+        view.onSelectionEnded = { [weak self] in
+            DispatchQueue.main.async { self?.endSelection() }
+        }
         view.frame = frame
         container.addSubview(view)
         drawn.isHidden = true
         selecting = (view, drawn)
+        Self.activeSelection = self
+
         let inText = view.convert(point, from: drawn)
         if let position = view.closestPosition(to: inText),
            let range = view.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .storage(.forward)) ?? view.tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .storage(.backward)) {
@@ -384,11 +399,99 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
         if let menu = view.interactions.lazy.compactMap({ $0 as? UIEditMenuInteraction }).first {
             menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: inText))
         }
+        installDismissRecognizers(for: view)
+    }
+
+    private func installDismissRecognizers(for textView: ConversationParagraphTextView) {
+        removeDismissRecognizers()
+        let tapInside = UITapGestureRecognizer(target: self, action: #selector(handleInsideTap(_:)))
+        tapInside.cancelsTouchesInView = false
+        tapInside.delaysTouchesBegan = false
+        tapInside.delaysTouchesEnded = false
+        tapInside.delegate = self
+        textView.addGestureRecognizer(tapInside)
+        insideTap = tapInside
+
+        if let host = dismissContainer() {
+            let tapOutside = UITapGestureRecognizer(target: self, action: #selector(handleOutsideTap(_:)))
+            tapOutside.cancelsTouchesInView = false
+            tapOutside.delaysTouchesBegan = false
+            tapOutside.delaysTouchesEnded = false
+            tapOutside.delegate = self
+            host.addGestureRecognizer(tapOutside)
+            dismissHost = host
+            dismissTap = tapOutside
+        }
+    }
+
+    /// Enclosing transcript page view (below UIWindow's edit-menu overlay layer so system Copy/Quote menus are never intercepted).
+    private func dismissContainer() -> UIView? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let vc = current as? UIViewController, let root = vc.view, root.window != nil {
+                return root
+            }
+            responder = current.next
+        }
+        var ancestor = superview
+        while let current = ancestor {
+            if current is UICollectionView { return current }
+            ancestor = current.superview
+        }
+        return superview
+    }
+
+    private func removeDismissRecognizers() {
+        if let tap = dismissTap, let host = dismissHost { host.removeGestureRecognizer(tap) }
+        dismissTap = nil
+        dismissHost = nil
+        if let tap = insideTap, let view = selecting?.view { view.removeGestureRecognizer(tap) }
+        insideTap = nil
+    }
+
+    @objc private func handleOutsideTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        endSelection()
+    }
+
+    @objc private func handleInsideTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, let view = selecting?.view else { return }
+        let pt = gesture.location(in: view)
+        guard let range = view.selectedTextRange, !range.isEmpty else {
+            endSelection()
+            return
+        }
+        // Keep selection when tapping on the selected text itself or near either selection grabber handle.
+        let rects = view.selectionRects(for: range).map(\.rect).filter { !$0.isEmpty }
+        if rects.contains(where: { $0.insetBy(dx: -8, dy: -6).contains(pt) }) { return }
+        let startHandle = view.caretRect(for: range.start).insetBy(dx: -24, dy: -24)
+        let endHandle = view.caretRect(for: range.end).insetBy(dx: -24, dy: -24)
+        if startHandle.contains(pt) || endHandle.contains(pt) { return }
+        endSelection()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === dismissTap, let view = selecting?.view else { return true }
+        guard let hit = touch.view else { return true }
+        if hit.isDescendant(of: view) { return false }
+        if let hitWindow = hit.window, let viewWindow = view.window, hitWindow !== viewWindow { return false }
+        var cursor: UIView? = hit
+        while let current = cursor {
+            if NSStringFromClass(type(of: current)).contains("EditMenu") { return false }
+            cursor = current.superview
+        }
+        return true
     }
 
     private func endSelection() {
+        removeDismissRecognizers()
         guard let (view, drawn) = selecting else { return }
         selecting = nil
+        if Self.activeSelection === self { Self.activeSelection = nil }
         drawn.isHidden = false
         view.recycle()
     }
@@ -402,12 +505,18 @@ final class TranscriptProseView: UIView, UITextViewDelegate {
     }
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         guard case let .link(url) = textItem.content else { return defaultAction }
-        return UIAction { [weak self] _ in self?.actions?.open(url) }
+        return UIAction { [weak self] _ in
+            self?.endSelection()
+            self?.actions?.open(url)
+        }
     }
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let quote = actions?.quote, range.length > 0 else { return nil }
         let text = ConversationFormulaText.copyText(textView.attributedText, range: range)
-        let action = UIAction(title: String(localized: "引用", bundle: .riffet), image: UIImage(systemName: "text.quote")) { _ in quote(text) }
+        let action = UIAction(title: String(localized: "引用", bundle: .riffet), image: UIImage(systemName: "text.quote")) { [weak self] _ in
+            quote(text)
+            self?.endSelection()
+        }
         var items = suggestedActions; items.insert(action, at: min(1, items.count))
         return UIMenu(children: items)
     }

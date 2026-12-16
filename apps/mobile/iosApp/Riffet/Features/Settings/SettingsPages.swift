@@ -161,7 +161,7 @@ struct InteractionSettingsView: View {
                     if !enabled { biometric = false; return }
                     Task {
                         do {
-                            let allowed = try await AppModel.shared.host.authenticate(reason: String(localized: "开启操作确认前的身份验证", bundle: .riffet))
+                            let allowed = try await AppModel.shared.host.authenticate(reason: String(localized: "验证身份后才能开启操作确认", bundle: .riffet))
                             biometric = allowed.boolValue
                             if !biometric { error = String(localized: "没有完成身份验证，设置未开启", bundle: .riffet) }
                         } catch { self.error = error.riffetMessage }

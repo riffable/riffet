@@ -52,6 +52,17 @@ struct TerminalPage: View {
                 IOSTerminalSurface(controller: controller, terminalID: id).id(id)
                     // The terminal's own background runs on under the home indicator, so no band of the page shows.
                     .background { if let background = controller.background { Color(uiColor: background).ignoresSafeArea(edges: .bottom) } }
+                    .overlay(alignment: .bottomTrailing) {
+                        if !controller.atBottom {
+                            JumpToLatestButton(label: String(localized: "回到最新输出", bundle: .riffet)) {
+                                controller.scrollToLatest()
+                            }
+                            .padding(.trailing, RiffetMetrics.floatingGap)
+                            .padding(.bottom, RiffetMetrics.terminalInset)
+                            .transition(.opacity)
+                        }
+                    }
+                    .animation(RiffetMotion.effects, value: controller.atBottom)
             } else if busy { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if let sessionID {
                 ContentUnavailableView {
@@ -216,9 +227,15 @@ struct TerminalPage: View {
         }
     }
 
+    private func terminalAPI() throws -> RiffetApi {
+        let serverID = workbench.serverOf(projectID)
+        guard let api = workbench.apiForServer(serverID) ?? workbench.api else { throw InspectorFailure.disconnected }
+        return api
+    }
+
     private func load(boundID: String? = nil) async {
         do {
-            guard let api = workbench.api else { throw InspectorFailure.disconnected }
+            let api = try terminalAPI()
             let binding = boundID ?? terminalID
             let list: [TerminalInfo]
             if sessionID != nil {
@@ -228,7 +245,10 @@ struct TerminalPage: View {
             }
             try Task.checkCancellation()
             terminals = Self.liveTerminals(list, projectID: projectID, sessionID: sessionID, boundID: binding)
-            selectedID = sessionID == nil ? (selectedID ?? terminalID ?? terminals.first?.id) : terminals.first?.id
+            let preferred = selectedID ?? terminalID
+            selectedID = sessionID == nil
+                ? (preferred.flatMap { id in terminals.contains(where: { $0.id == id }) ? id : nil } ?? terminals.first?.id)
+                : terminals.first?.id
             error = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -254,7 +274,7 @@ struct TerminalPage: View {
         busy = true
         defer { busy = false }
         do {
-            guard let api = workbench.api else { throw InspectorFailure.disconnected }
+            let api = try terminalAPI()
             let shell = try await api.createShellTerminal(projectId: projectID, title: nil)
             terminals.append(shell)
             selectedID = shell.id
@@ -266,7 +286,7 @@ struct TerminalPage: View {
         busy = true
         defer { busy = false }
         do {
-            guard let api = workbench.api else { throw InspectorFailure.disconnected }
+            let api = try terminalAPI()
             _ = try await api.closeTerminal(id: selectedID)
             controller.stop()
             terminals.removeAll { $0.id == selectedID }
@@ -276,7 +296,8 @@ struct TerminalPage: View {
     }
     private func sendInterrupt() async {
         do {
-            guard let selectedID, let api = workbench.api else { throw InspectorFailure.disconnected }
+            guard let selectedID else { throw InspectorFailure.disconnected }
+            let api = try terminalAPI()
             _ = try await api.interruptTerminal(id: selectedID)
             error = nil
         } catch { self.error = error.riffetMessage }
@@ -299,6 +320,7 @@ final class IOSTerminalController {
     /// No link is trying on its own: paused, or the service was unreachable.
     private(set) var reconnectable = false
     private(set) var pasting = false
+    private(set) var atBottom = true
     struct ClipboardRequest {
         let write: TerminalClipboardWrite
         let generation: Int
@@ -480,6 +502,7 @@ final class IOSTerminalController {
         clipboardRequest = nil
         originalOutput = ""
         originalBytes = 0
+        atBottom = true
     }
 
     func output(_ data: String, fresh: Bool, cols: Int, rows: Int) {
@@ -494,6 +517,7 @@ final class IOSTerminalController {
             originalBytes = 0
             view.resetToInitialState()
             tint?.reset()
+            atBottom = true
         }
         if originalOutput != nil {
             originalBytes += data.utf8.count
@@ -560,6 +584,15 @@ final class IOSTerminalController {
     func toggleKeyboard() {
         guard let view else { return }
         if view.isFirstResponder { _ = view.resignFirstResponder() } else { _ = view.becomeFirstResponder() }
+    }
+    func noteScrolled(atBottom value: Bool) {
+        if atBottom != value { atBottom = value }
+    }
+    func scrollToLatest() {
+        guard let view else { return }
+        let maxY = max(-view.adjustedContentInset.top, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
+        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: maxY), animated: false)
+        atBottom = true
     }
 }
 
@@ -699,7 +732,10 @@ private struct IOSTerminalSurface: UIViewRepresentable {
         }
         func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
         func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
-        func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
+        func scrolled(source: SwiftTerm.TerminalView, position: Double) {
+            let maxOffset = max(0, source.contentSize.height - source.bounds.height + source.adjustedContentInset.bottom)
+            controller.noteScrolled(atBottom: maxOffset <= 8 || source.contentOffset.y >= maxOffset - 8)
+        }
         func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
             guard let url = URL(string: link), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return }
             UIApplication.shared.open(url)

@@ -402,6 +402,11 @@ final class Workbench {
             showLatestHomeList()
         }
     }
+    func updateWorkItemStatus(id: String, status: String) async throws -> WorkItemSummary {
+        let updated = try await store.updateWorkItemStatus(id: id, status: status)
+        showLatestHomeList()
+        return updated
+    }
     func requestDeletion(_ session: Session) async {
         guard deletionLoading == nil else { return }
         deletionLoading = session.id

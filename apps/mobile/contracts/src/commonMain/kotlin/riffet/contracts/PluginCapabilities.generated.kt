@@ -38,6 +38,16 @@ object PluginCapabilities {
         "approval",
         "icon.paths",
         "client.ios",
+        "client.web",
+        "viewport.compact",
+        "bridge.host.info",
+        "bridge.context.get",
+        "bridge.theme.get",
+        "bridge.commands.execute",
+        "bridge.plugin.query",
+        "bridge.navigation.openExternal",
+        "bridge.notify.info",
+        "bridge.notify.error",
     )
 
     val MACOS: List<String> = listOf(

@@ -41,9 +41,12 @@ describe('what a client says it draws', () => {
     const desktopDash = view('desktop', { locations: ['main'], clients: ['web'], requires: ['bridge.plugin.query'] });
     const mobileDash = view('responsive', { locations: ['main'], clients: ['web'], layout: 'responsive', requires: ['bridge.plugin.query', 'bridge.commands.execute'] });
     const androidCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.android);
+    const iosCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.ios);
     const webCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.web);
     expect(viewDrawable(desktopDash, androidCaps)).toBe(false);
     expect(viewDrawable(mobileDash, androidCaps)).toBe(true);
+    expect(viewDrawable(desktopDash, iosCaps)).toBe(false);
+    expect(viewDrawable(mobileDash, iosCaps)).toBe(true);
     expect(viewDrawable(desktopDash, webCaps)).toBe(true);
     expect(viewDrawable(mobileDash, webCaps)).toBe(true);
   });
@@ -157,6 +160,7 @@ describe('the routes', () => {
     expect(await views()).toEqual(['acme.cap/list', 'acme.cap/code', 'acme.cap/mobile']);
     expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: 'renderer.list,location.sidebar,client.ios' })).toEqual(['acme.cap/list']);
     expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue('android') })).toEqual(['acme.cap/mobile']);
+    expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: pluginCapabilitiesValue('ios') })).toEqual(['acme.cap/mobile']);
     expect(await views({ [PLUGIN_CAPABILITIES_HEADER]: 'client.ios' })).toEqual([]);
 
     const project = store.createProject(directory, 'caps');

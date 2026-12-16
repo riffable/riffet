@@ -4,6 +4,25 @@ import RiffetKit
 enum MobileRoute: Hashable { case session(String, Bool), member(String), approval(String, String) } // approval: server id, `pluginId/id`
 
 /// The tabs, in the bar's order. A launch opens the one chosen in 设置 → 交互与输入; 新会话 until then.
+/// Pushes or pops a called session on the active tab's root `NavigationStack` so phone back-swipe,
+/// iPad sidebar highlight, iPad back button, and session-deletion pruning stay in sync.
+struct SessionNavigator {
+    var open: (String) -> Void = { _ in }
+    var canGoBack = false
+    var goBack: () -> Void = {}
+}
+
+private struct SessionNavigatorKey: EnvironmentKey {
+    static let defaultValue = SessionNavigator()
+}
+
+extension EnvironmentValues {
+    var sessionNavigator: SessionNavigator {
+        get { self[SessionNavigatorKey.self] }
+        set { self[SessionNavigatorKey.self] = newValue }
+    }
+}
+
 enum RootTab: String, CaseIterable {
     case newTask, assistant, tasks, settings
     /// The title with the server's team in mind: the second tab is 团队 once the server has members, else 助理.
@@ -305,6 +324,7 @@ struct RiffetRootView: View {
             if workbench == nil || model.landOnNewTask { tabRaw = RootTab.newTask.rawValue; model.landOnNewTask = false }
         }
         .environment(\.connectServer, { tabRaw = RootTab.newTask.rawValue })
+        .environment(\.sessionNavigator, sessionNavigator)
         .modifier(RootWorkbenchObservers(
             workbench: workbench,
             stackTop: stackTop,
@@ -365,6 +385,36 @@ struct RiffetRootView: View {
         case .tasks: taskPath.last
         case .settings: nil
         }
+    }
+    private var sessionNavigator: SessionNavigator {
+        let canBack: Bool = switch currentTab {
+        case .newTask: newPath.count > 1
+        case .assistant: assistantPath.count > 1
+        case .tasks: taskPath.count > 1
+        case .settings: false
+        }
+        return SessionNavigator(
+            open: { id in
+                let route = MobileRoute.session(id, false)
+                pad.inspectorOpen = false
+                switch currentTab {
+                case .newTask: newPath.append(route)
+                case .assistant: assistantPath.append(route)
+                case .tasks: taskPath.append(route)
+                case .settings: tabRaw = RootTab.tasks.rawValue; taskPath = [route]
+                }
+            },
+            canGoBack: canBack,
+            goBack: {
+                pad.inspectorOpen = false
+                switch currentTab {
+                case .newTask: if newPath.count > 1 { newPath.removeLast() }
+                case .assistant: if assistantPath.count > 1 { assistantPath.removeLast() }
+                case .tasks: if taskPath.count > 1 { taskPath.removeLast() }
+                case .settings: break
+                }
+            }
+        )
     }
     private func consumeNavigation() {
         guard let workbench else { return }

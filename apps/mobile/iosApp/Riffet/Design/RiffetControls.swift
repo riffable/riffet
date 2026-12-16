@@ -427,3 +427,33 @@ struct RiffetDeferredMenu: UIViewRepresentable {
         button.accessibilityLabel = accessibilityLabel
     }
 }
+
+/// Circular floating glass button that returns a conversation or terminal back to its latest output
+/// (shared parity with Android `JumpToLatest` in `design/Navigation.kt`).
+struct JumpToLatestButton: View {
+    var label: String = String(localized: "回到最新", bundle: .riffet)
+    var unread: Bool = false
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Button { action() } label: {
+            Image(systemName: "arrow.down")
+                .riffetFont(.label, weight: .semibold)
+                .foregroundStyle(palette.fg)
+                .frame(width: 40, height: 40)
+                .riffetGlass(in: Circle(), interactive: true)
+                .overlay(alignment: .topTrailing) {
+                    if unread {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: RiffetMetrics.floatingGap, height: RiffetMetrics.floatingGap)
+                    }
+                }
+                .frame(minWidth: RiffetMetrics.hitTarget, minHeight: RiffetMetrics.hitTarget)
+                .contentShape(Circle())
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .accessibilityLabel(label)
+    }
+}

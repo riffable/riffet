@@ -1,18 +1,15 @@
 import SwiftUI
 
-/// The new-session composer's `+` (mobile.md §9.13): what goes with the message (photos, files), then the other ways to
-/// start in this project, the terminal entries the page no longer shows. Headed by the project they all act in. Each
-/// entry acts first and the sheet then slides away; one that opens another sheet (a picker) runs once this one is gone.
-/// Android's is `ui/home/HomePlusSheet.kt`.
+/// The new-session composer's `+` (mobile.md §9.13): what goes with the message (photos, files), then importing a
+/// running terminal CLI session. Headed by the project they all act in. Each entry acts first and the sheet then
+/// slides away; one that opens another sheet (a picker) runs once this one is gone. Android's is `ui/home/HomePlusSheet.kt`.
 struct HomePlusSheet: View {
-    enum Pick { case photos, files, terminal, importTerminal }
+    enum Pick { case photos, files, importTerminal }
 
     let title: String
     var uploading = false
-    /// Which entries this page can offer: no project, no attachments or shell; a linked server, no import.
+    /// Which entries this page can offer: no project, no attachments; a linked server, no import.
     let offered: Set<Pick>
-    /// Where the shell runs, under 打开终端.
-    let terminalServer: String?
     let pick: (Pick) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
@@ -29,17 +26,11 @@ struct HomePlusSheet: View {
                             ].compactMap { $0 })
                         }
                     }
-                    if offered.contains(.terminal) || offered.contains(.importTerminal) {
+                    if offered.contains(.importTerminal) {
                         card {
                             VStack(spacing: 0) {
-                                if offered.contains(.terminal) {
-                                    row(String(localized: "打开终端", bundle: .riffet), symbol: "terminal",
-                                        detail: terminalServer.map { String(localized: "\($0) 上的 Shell", bundle: .riffet) }) { act(.terminal) }
-                                }
-                                if offered.contains(.importTerminal) {
-                                    row(String(localized: "继续终端会话", bundle: .riffet), symbol: "clock.arrow.circlepath",
-                                        detail: String(localized: "接过终端里正在运行的 Agent CLI", bundle: .riffet)) { act(.importTerminal) }
-                                }
+                                row(String(localized: "继续终端会话", bundle: .riffet), symbol: "clock.arrow.circlepath",
+                                    detail: String(localized: "接过终端里正在运行的 Agent CLI", bundle: .riffet)) { act(.importTerminal) }
                             }
                         }
                     }

@@ -137,5 +137,38 @@ struct ProjectHTMLSite: UIViewRepresentable {
                 decisionHandler(.allow)
             }
         }
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            guard isPairedProtectionSpace(challenge.protectionSpace) else {
+                completionHandler(.performDefaultHandling, nil)
+                return
+            }
+            let (disposition, credential) = pairedServerTrust(challenge)
+            completionHandler(disposition, credential)
+        }
+
+        /// Only answer TLS pinning / mTLS client-certificate challenges for the paired server's own host and port.
+        private func isPairedProtectionSpace(_ space: URLProtectionSpace) -> Bool {
+            guard let base = workbench?.baseURL, let baseHost = base.host?.lowercased() else { return false }
+            let defaultPort = base.scheme?.lowercased() == "https" ? 443 : 80
+            let expectedPort = base.port ?? defaultPort
+            let spacePort = space.port > 0 ? space.port : (space.`protocol`?.lowercased() == "https" ? 443 : 80)
+            return space.host.lowercased() == baseHost && spacePort == expectedPort
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            reportLoadError(error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            reportLoadError(error)
+        }
+
+        private func reportLoadError(_ error: Error) {
+            let nsError = error as NSError
+            if (nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled)
+                || (nsError.domain == "WebKitErrorDomain" && nsError.code == 102) { return }
+            failed(error.localizedDescription)
+        }
     }
 }

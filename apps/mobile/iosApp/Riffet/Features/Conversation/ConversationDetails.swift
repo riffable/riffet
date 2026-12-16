@@ -20,6 +20,11 @@ struct ConversationDetails: View {
     let rename: () -> Void
     /// Opens 在终端恢复 for the conversation.
     let resumeInTerminal: () -> Void
+    /// Manual CLI resume for an inactive conversation (moved from the conversation top bar).
+    var canResumeSession = false
+    var resumeSession: () -> Void = {}
+    /// Opens a called Agent session while preserving the caller conversation on the navigation stack.
+    var openSession: (String) -> Void = { _ in }
     /// Holds an action for the conversation to run when this sheet has been dismissed.
     let afterClose: (@escaping () -> Void) -> Void
     var embedded = false
@@ -45,9 +50,11 @@ struct ConversationDetails: View {
     @State private var marksSnapshot: (watch: MarksWatch, items: [RiffetKit.Mark])?
     @State private var showingContext = false
     @State private var compacting = false
+    @State private var editingTaskStatus = false
+    @State private var taskStatusBusy = false
     @Environment(\.teamNavigator) private var navigator
 
-    private enum Destination: Hashable { case files, file(String), changes, subagents, tasks }
+    private enum Destination: Hashable { case files, file(String), changes, subagents, tasks, calls }
     private struct SubagentTarget: Hashable { let id: String; let name: String }
     private struct MarksWatch: Hashable { let sessionID: String; let source: ObjectIdentifier? }
 
@@ -69,6 +76,8 @@ struct ConversationDetails: View {
     /// Anything in the assistant's directory is not code work.
     private var inAssistant: Bool { assistant != nil || project?.isAssistant == true }
     private var quickChat: Bool { current.agentID == AgentID.chat }
+    private var linkedTask: WorkItemSummary? { current.workItemId.flatMap { workbench.homeListPresentation.workItemOf(workItemId: $0) } }
+    private var calledSessions: [Session] { workbench.homeListPresentation.calledSessionsOf(callerId: current.id) }
     private var context: NativeContext? { !quickChat && workbench.selected?.id == session.id ? workbench.context : nil }
     private var marksWatch: MarksWatch { .init(sessionID: session.id, source: workbench.marks.map(ObjectIdentifier.init)) }
     /// The member's setup: the page's own when it passed one, else read for this panel.
@@ -203,6 +212,13 @@ struct ConversationDetails: View {
         // Pages opened in here (变更, 文件) raise toasts the conversation's host would show under the sheet.
         .riffetToastHost()
         .sheet(isPresented: $showingContext) { contextSheet.riffetTypeBoundary() }
+        .sheet(isPresented: $editingTaskStatus) {
+            if let task = linkedTask {
+                TaskStatusSheet(task: task) { nextStatus in
+                    Task { await updateTaskStatus(task: task, status: nextStatus) }
+                }
+            }
+        }
         .task(id: marksWatch) {
             let watch = marksWatch
             guard let marks = workbench.marks else { return }
@@ -251,9 +267,13 @@ struct ConversationDetails: View {
             }
             if !subagents.isEmpty { work(subagents, title: String(localized: "子 Agent", bundle: .riffet), all: .subagents) }
             if !tasks.isEmpty { work(tasks, title: String(localized: "后台任务", bundle: .riffet), all: .tasks) }
+            if !calledSessions.isEmpty { callsSection(calledSessions) }
             outputRows
             markRows
             if let member {
+                if let task = linkedTask {
+                    Section { taskStatusRow(task, last: true) }
+                }
                 MemberFactRows(workbench: workbench, member: member, setup: memberSetup, permission: permission(current)) { memberRoute = $0 }
                 if let context {
                     Section { contextRow(context, first: true, last: true) }
@@ -307,6 +327,10 @@ struct ConversationDetails: View {
                 if let extras = menuExtras, let member {
                     teamRootMenu(extras, member: member)
                 } else {
+                if linkedTask != nil, workbench.api != nil {
+                    Button(String(localized: "任务状态", bundle: .riffet), systemImage: "checklist") { editingTaskStatus = true }
+                        .disabled(!online || taskStatusBusy)
+                }
                 if !inAssistant {
                     Button(pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
                         Task { await workbench.update(current, pinned: !pinned) }
@@ -320,6 +344,10 @@ struct ConversationDetails: View {
                     Task { await workbench.update(current, archived: !archived) }
                 }
                 .disabled(!online)
+                if canResumeSession {
+                    Button(String(localized: "恢复", bundle: .riffet), systemImage: "arrow.clockwise") { close(resumeSession) }
+                        .disabled(!online)
+                }
                 if canResume {
                     Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
                         .disabled(!online)
@@ -382,6 +410,10 @@ struct ConversationDetails: View {
         }
         .disabled(!online)
         Menu("更多", systemImage: "ellipsis.circle") {
+            if linkedTask != nil, workbench.api != nil {
+                Button(String(localized: "任务状态", bundle: .riffet), systemImage: "checklist") { editingTaskStatus = true }
+                    .disabled(!online || taskStatusBusy)
+            }
             if !inAssistant {
                 Button(pinned ? String(localized: "取消置顶", bundle: .riffet) : String(localized: "置顶", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
                     Task { await workbench.update(current, pinned: !pinned) }
@@ -391,6 +423,10 @@ struct ConversationDetails: View {
                     .disabled(!editable)
             }
             ConversationOptionsLink(workbench: workbench, session: current)
+            if canResumeSession {
+                Button(String(localized: "恢复", bundle: .riffet), systemImage: "arrow.clockwise") { close(resumeSession) }
+                    .disabled(!online)
+            }
             if resumable {
                 Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
                     .disabled(!online)
@@ -444,6 +480,7 @@ struct ConversationDetails: View {
         case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
         case .subagents: allItems(subagents, title: String(localized: "子 Agent", bundle: .riffet))
         case .tasks: allItems(tasks, title: String(localized: "后台任务", bundle: .riffet))
+        case .calls: allCalls(calledSessions)
         }
     }
 
@@ -552,6 +589,118 @@ struct ConversationDetails: View {
         Task { await workbench.stop(activity: task.id) }
     }
 
+    // MARK: Agent calls
+
+    private var callUnavailableReason: String? {
+        if workbench.api == nil { return String(localized: "未连接服务器", bundle: .riffet) }
+        if !workbench.serverReachable || workbench.list.unreachable || workbench.serverBadge(for: current.id)?.offline == true {
+            return String(localized: "离线", bundle: .riffet)
+        }
+        return nil
+    }
+
+    @ViewBuilder private func callsSection(_ calls: [Session]) -> some View {
+        let running = calls.count(where: { $0.state.isActive })
+        let unavailable = callUnavailableReason
+        let figure = unavailable ?? (running > 0
+            ? String(localized: "\(Int32(running)) 个运行中 · 共 \(Int32(calls.count))", bundle: .riffet)
+            : "\(calls.count)")
+        Section {
+            ForEach(calls.prefix(3), id: \.id) { call in
+                calledSessionRow(
+                    call,
+                    disabled: unavailable != nil,
+                    first: call.id == calls.first?.id,
+                    last: calls.count <= 3 && call.id == calls.last?.id
+                )
+            }
+            if calls.count > 3 {
+                Button { destination = .calls } label: {
+                    HStack(spacing: RiffetMetrics.floatingGap) {
+                        Text(String(localized: "全部 \(calls.count) 个", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
+                        Spacer(minLength: RiffetMetrics.floatingGap)
+                        Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
+                    }.contentShape(Rectangle())
+                }.riffetGroupedPress(first: false, last: true)
+            }
+        } header: {
+            RiffetSectionTitle(String(localized: "调用", bundle: .riffet), figure: figure)
+        }
+    }
+
+    private func allCalls(_ calls: [Session]) -> some View {
+        let disabled = callUnavailableReason != nil
+        return RiffetList {
+            Section {
+                ForEach(calls, id: \.id) { call in
+                    calledSessionRow(call, disabled: disabled, first: call.id == calls.first?.id, last: call.id == calls.last?.id)
+                }
+            }
+        }
+        .navigationTitle(String(localized: "调用", bundle: .riffet))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func calledSessionRow(_ call: Session, disabled: Bool, first: Bool, last: Bool) -> some View {
+        let serverID = workbench.serverOf(call.id)
+        let rowDisabled = disabled || workbench.serverBadge(for: call.id)?.offline == true
+        let localMember = serverID.isEmpty ? call.agentMemberId.flatMap { workbench.member($0) } : nil
+        let targetName = localMember?.name ?? workbench.agentLabel(call.agentID, serverID: serverID)
+        let title = call.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : call.shownTitle
+        let trailing: (text: String, color: Color)? = rowDisabled ? nil : {
+            if call.state == .waiting { return (String(localized: "等待你", bundle: .riffet), palette.warning) }
+            if call.state.isActive { return (String(localized: "运行中", bundle: .riffet), palette.fg3) }
+            if call.state == .failed { return (String(localized: "失败", bundle: .riffet), palette.danger) }
+            return nil
+        }()
+        return Button {
+            close { openSession(call.id) }
+        } label: {
+            HStack(spacing: RiffetMetrics.groupGap) {
+                calledSessionMark(call, member: localMember, serverID: serverID)
+                    .frame(width: RiffetMetrics.iconSlot, height: RiffetMetrics.iconSlot)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(2)
+                    Text(targetName).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
+                Spacer(minLength: RiffetMetrics.floatingGap)
+                if let trailing {
+                    Text(trailing.text).riffetFont(.caption).foregroundStyle(trailing.color).lineLimit(1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .riffetGroupedPress(first: first, last: last)
+        .disabled(rowDisabled)
+        .opacity(rowDisabled ? 0.5 : 1)
+    }
+
+    @ViewBuilder private func calledSessionMark(_ call: Session, member: AgentMember?, serverID: String) -> some View {
+        if call.state == .waiting {
+            RiffetStatusDot(state: .waiting, size: RiffetMetrics.floatingGap)
+        } else if call.state.isActive {
+            RunningArc(color: palette.accent).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap)
+        } else if call.state == .failed {
+            Image(systemName: "exclamationmark.circle.fill").riffetFont(.label).foregroundStyle(palette.danger)
+        } else if let member {
+            MemberAvatarView(workbench: workbench, member: member, size: RiffetMetrics.iconSlot - 4)
+        } else {
+            AgentGlyph(agent: call.agentID, size: 18, color: palette.fg2)
+                .environment(\.agentServer, serverID)
+        }
+    }
+
+    private func updateTaskStatus(task: WorkItemSummary, status: String) async {
+        guard !taskStatusBusy, task.status != status else { return }
+        taskStatusBusy = true
+        defer { taskStatusBusy = false }
+        do {
+            _ = try await workbench.updateWorkItemStatus(id: task.id, status: status)
+        } catch {
+            RiffetToastCenter.shared.error(error.riffetMessage)
+        }
+    }
+
     // MARK: Outputs and marks
 
     @ViewBuilder private var outputRows: some View {
@@ -641,12 +790,16 @@ struct ConversationDetails: View {
 
     /// The workspace (its name, then the branch and path in monospace) and the permission mode; the model is in the head.
     @ViewBuilder private func facts(_ current: Session) -> some View {
+        let task = linkedTask
         let workspace = quickChat || inAssistant ? nil : project
         let permission = permission(current)
         let tags = inAssistant ? [] : current.tags
         let context = context
-        if workspace != nil || permission != nil || !tags.isEmpty || context != nil {
+        if task != nil || workspace != nil || permission != nil || !tags.isEmpty || context != nil {
             Section {
+                if let task {
+                    taskStatusRow(task, last: workspace == nil && context == nil && permission == nil && tags.isEmpty)
+                }
                 if let workspace {
                     let branch = workspace.worktree.map { $0.branch.hasPrefix("refs/heads/") ? String($0.branch.dropFirst("refs/heads/".count)) : $0.branch }
                     HStack(spacing: RiffetMetrics.groupGap) {
@@ -665,12 +818,43 @@ struct ConversationDetails: View {
                     }
                 }
                 if let context {
-                    contextRow(context, first: workspace == nil, last: permission == nil && tags.isEmpty)
+                    contextRow(context, first: task == nil && workspace == nil, last: permission == nil && tags.isEmpty)
                 }
                 if let permission { RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: permission) }
                 if !tags.isEmpty { RiffetValueRow(label: String(localized: "标签", bundle: .riffet), value: tags.map { "#" + $0 }.joined(separator: " ")) }
             } header: { RiffetSectionTitle(String(localized: "详情", bundle: .riffet)) }
         }
+    }
+
+    private func taskStatusRow(_ task: WorkItemSummary, last: Bool) -> some View {
+        let canEdit = workbench.api != nil && workbench.serverReachable && !taskStatusBusy
+        return Button { editingTaskStatus = true } label: {
+            HStack(spacing: RiffetMetrics.groupGap) {
+                TaskStatusIcon(status: task.status, background: palette.groupedRow)
+                    .frame(width: 16, height: 16)
+                Text(verbatim: "#\(task.number)")
+                    .riffetFont(.body).foregroundStyle(palette.fg).monospacedDigit()
+                Spacer(minLength: RiffetMetrics.floatingGap)
+                if taskStatusBusy {
+                    TurningArc(color: palette.fg3).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap)
+                } else {
+                    Text(TaskStatusIcon.label(task.status))
+                        .riffetFont(.caption)
+                        .foregroundStyle(task.status == "review" ? palette.warning : palette.fg3)
+                        .lineLimit(1)
+                    if canEdit {
+                        Image(systemName: "chevron.right")
+                            .riffetFont(.caption).foregroundStyle(palette.fg4)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .riffetGroupedPress(first: true, last: last)
+        .disabled(!canEdit)
+        .accessibilityLabel(String(localized: "任务状态", bundle: .riffet))
+        .accessibilityValue("#\(task.number)，\(TaskStatusIcon.label(task.status))")
     }
 
     private func contextRow(_ usage: NativeContext, first: Bool, last: Bool) -> some View {

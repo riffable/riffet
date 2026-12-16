@@ -111,7 +111,10 @@ private struct TeamBarName: View {
                         HStack(spacing: 2) {
                             Text(topic.label).riffetFont(.caption).foregroundStyle(palette.fg2).lineLimit(1)
                             if topic.pickable {
-                                Image(systemName: "chevron.down").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg2)
+                                Image(systemName: "chevron.down")
+                                    .riffetFont(.meta, weight: .semibold)
+                                    .imageScale(.small)
+                                    .foregroundStyle(palette.fg2)
                                     .accessibilityHidden(true)
                             }
                         }

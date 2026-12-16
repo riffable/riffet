@@ -347,7 +347,7 @@ struct MemberFilesView: View {
     let workbench: Workbench
     let member: AgentMember
     let setup: AssistantSetup
-    @State private var preview: URL?
+    @State private var preview: ProjectTempCopy?
     @State private var loading: String?
     @Environment(\.palette) private var palette
 
@@ -367,14 +367,16 @@ struct MemberFilesView: View {
             }
         }
         .navigationTitle(String(localized: "文件", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) { if let preview { FilePreview(url: preview) } }
+        .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
+            if let preview { FilePreview(url: preview.url, title: preview.url.lastPathComponent) }
+        }
     }
 
     private func show(_ file: AgentMemberFile) async {
         guard loading == nil, let api = workbench.api, let url = URL(string: api.memberFileUrl(id: member.id, path: file.path)) else { return }
         loading = file.path
         defer { loading = nil }
-        do { preview = try await workbench.resources.file(for: url, name: (file.path as NSString).lastPathComponent) }
+        do { preview = ProjectTempCopy(url: try await workbench.resources.file(for: url, name: (file.path as NSString).lastPathComponent)) }
         catch { RiffetToastCenter.shared.error(error.riffetMessage) }
     }
 }

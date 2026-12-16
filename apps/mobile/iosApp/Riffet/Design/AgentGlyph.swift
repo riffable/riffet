@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import RiffetKit
 
 /// An Agent's mark by its wire id (docs/design/plugin-clients.md §4.3): a built-in Agent's generated mark,
@@ -100,5 +101,131 @@ extension EnvironmentValues {
     var agentServer: String {
         get { self[AgentServerKey.self] }
         set { self[AgentServerKey.self] = newValue }
+    }
+}
+
+/// Renders Agent logos once per `(agent, size, palette, style, scale, iconDigest)` into a bounded `NSCache`
+/// so pure-UIKit `SessionItemCell`s match `SessionMark` / `AgentMarkView` brand colours at 120 Hz.
+@MainActor
+enum AgentMarkImageCache {
+    private static let cache: NSCache<NSString, UIImage> = CacheRegistry.cache("session.agentMarks", count: 128)
+
+    static func image(
+        for agent: String,
+        size: CGFloat,
+        palette: Palette,
+        traits: UITraitCollection,
+        plugins: PluginState? = nil,
+        serverID: String = ""
+    ) -> UIImage? {
+        let lower = agent.lowercased()
+        let style = traits.userInterfaceStyle.rawValue
+        let scale = max(1, traits.displayScale)
+        let pluginIcon = AgentGlyph.hasMark(agent) ? nil : plugins?.agentIcon(agent, serverID: serverID)
+        let fallbackSymbol = pluginIcon == nil && !AgentGlyph.hasMark(agent) ? (plugins?.agentSymbol(agent) ?? AgentGlyph.genericSymbol) : ""
+        let key = "\(lower)|\(Int(size * 10))|\(palette.id)|\(style)|\(Int(scale))|\(pluginIcon?.digest ?? fallbackSymbol)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+
+        let rendered: UIImage?
+        if lower == "antigravity", let asset = UIImage(named: "AgentAntigravity") {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            format.opaque = false
+            rendered = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { _ in
+                asset.draw(in: CGRect(origin: .zero, size: CGSize(width: size, height: size)))
+            }.withRenderingMode(.alwaysOriginal)
+        } else if !AgentMarkGlyphs.paths(for: agent).isEmpty {
+            rendered = renderBuiltinMark(backend: lower, size: size, palette: palette, traits: traits, scale: scale)
+        } else if let pluginIcon {
+            rendered = renderPluginPaths(pluginIcon, size: size, color: palette.uiColor(\.fg2).resolvedColor(with: traits), scale: scale)
+        } else {
+            let color = palette.uiColor(\.fg2).resolvedColor(with: traits)
+            let cfg = UIImage.SymbolConfiguration(pointSize: size * 0.8, weight: .regular)
+            rendered = UIImage(systemName: fallbackSymbol.isEmpty ? AgentGlyph.genericSymbol : fallbackSymbol, withConfiguration: cfg)?
+                .withTintColor(color, renderingMode: .alwaysOriginal)
+        }
+        if let rendered { cache.setObject(rendered, forKey: key) }
+        return rendered
+    }
+
+    private static func brandUIColor(for lower: String, palette: Palette, traits: UITraitCollection) -> UIColor {
+        if let role = agentMarkColor(lower, palette) {
+            return UIColor(role).resolvedColor(with: traits)
+        }
+        switch lower {
+        case "deepseek": return palette.uiColor(\.agentDsh).resolvedColor(with: traits)
+        case "traex", "trae": return UIColor(AgentMarkView.fallbackColor(for: lower)).resolvedColor(with: traits)
+        case "droid": return palette.uiColor(\.fg).resolvedColor(with: traits)
+        default: return palette.uiColor(\.fg2).resolvedColor(with: traits)
+        }
+    }
+
+    private static func renderBuiltinMark(backend: String, size: CGFloat, palette: Palette, traits: UITraitCollection, scale: CGFloat) -> UIImage {
+        let paths = AgentMarkGlyphs.paths(for: backend)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let factor = size / 24.0
+            cg.scaleBy(x: factor, y: factor)
+            if AgentMarkGlyphs.isGradient(for: backend), let cloud = paths.first {
+                cg.saveGState()
+                cg.addPath(cloud.cgPath)
+                cg.clip(using: .evenOdd)
+                let colors = [
+                    UIColor(red: 0.6941176470588235, green: 0.6549019607843137, blue: 1, alpha: 1).cgColor,
+                    UIColor(red: 0.47843137254901963, green: 0.615686274509804, blue: 1, alpha: 1).cgColor,
+                    UIColor(red: 0.2235294117647059, green: 0.2549019607843137, blue: 1, alpha: 1).cgColor,
+                ] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.5, 1]) {
+                    cg.drawLinearGradient(gradient, start: CGPoint(x: 12, y: 1), end: CGPoint(x: 12, y: 23), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+                cg.restoreGState()
+                return
+            }
+            let eoFill = ["dsh", "traex", "trae", "deepseek"].contains(backend)
+            let rule: CGPathFillRule = eoFill ? .evenOdd : .winding
+            if let colors = AgentMarkGlyphs.colors(for: backend) {
+                for (path, color) in zip(paths, colors) {
+                    cg.setFillColor(UIColor(color).resolvedColor(with: traits).cgColor)
+                    cg.addPath(path.cgPath)
+                    cg.fillPath(using: rule)
+                }
+                return
+            }
+            let ink = brandUIColor(for: backend, palette: palette, traits: traits).cgColor
+            cg.setFillColor(ink)
+            for path in paths {
+                cg.addPath(path.cgPath)
+                cg.fillPath(using: rule)
+            }
+        }.withRenderingMode(.alwaysOriginal)
+    }
+
+    private static func renderPluginPaths(_ icon: IconPaths, size: CGFloat, color: UIColor, scale: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            let box = IconPathsView.viewBox(icon.viewBox)
+            let factor = min(size / box.width, size / box.height)
+            cg.translateBy(x: (size - box.width * factor) / 2, y: (size - box.height * factor) / 2)
+            cg.scaleBy(x: factor, y: factor)
+            cg.translateBy(x: -box.minX, y: -box.minY)
+            cg.setFillColor(color.cgColor)
+            cg.setStrokeColor(color.cgColor)
+            cg.setLineWidth(IconPathsView.stroke / factor)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            for part in icon.paths {
+                let path = IconPathGeometry.path(part).cgPath
+                cg.addPath(path)
+                if part.isFill { cg.fillPath() } else { cg.strokePath() }
+            }
+        }.withRenderingMode(.alwaysOriginal)
     }
 }

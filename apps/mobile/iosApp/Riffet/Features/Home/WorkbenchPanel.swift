@@ -7,7 +7,7 @@ import RiffetKit
  * (ios.md §3.1). Android's is `ui/app/WorkbenchDrawer.kt`.
  *
  * On top, fixed: the server and its state, with a menu for switching or pairing. In the middle, scrolling: 收藏的文件夹, 用量 (each Agent's tightest quota window and the
- * last 30 days' sessions) and 最近项目. At the foot, fixed on its own card: 下载, 终端会话 and 扩展.
+ * last 30 days' sessions) and 最近项目. At the foot, fixed on its own card: 下载, 终端会话 and 插件中心.
  */
 struct WorkbenchPanel: View {
     /// Nil before any server is paired: the panel is the server line alone.
@@ -33,7 +33,7 @@ struct WorkbenchPanel: View {
     @State private var paneScroll = RiffetPaneScroll()
     @State private var favoritesScroll = RiffetPaneScroll()
 
-    enum Page: Hashable { case favorites, stats, extensions, pair(String?) }
+    enum Page: Hashable { case favorites, stats, plugins, pair(String?) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -202,14 +202,6 @@ struct WorkbenchPanel: View {
         }
         .animation(RiffetMotion.effects, value: figures?.quotas.isEmpty == false || figures?.sessions != nil || figures?.pending == true)
         .safeAreaPadding(.top, RiffetSidePanes.tilesTop - RiffetMetrics.floatingGap)
-        .mask {
-            // The middle fades out under the server line and above the foot card; no line.
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: RiffetSidePanes.fadeTop)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: RiffetSidePanes.fadeBottom)
-            }
-        }
     }
 
     // MARK: - Foot
@@ -219,7 +211,7 @@ struct WorkbenchPanel: View {
         return VStack(spacing: 0) {
             footRow(String(localized: "下载", bundle: .riffet), symbol: "arrow.down.to.line") { dismiss(); after(.downloads) }
             footRow(String(localized: "终端会话", bundle: .riffet), symbol: "terminal") { dismiss(); after(.terminalSessions) }
-            footRow(String(localized: "扩展", bundle: .riffet), symbol: "puzzlepiece.extension") { path.append(.extensions) }
+            footRow(String(localized: "插件中心", bundle: .riffet), symbol: "square.grid.2x2") { path.append(.plugins) }
         }
         .background(palette.paneCard, in: shape)
         .clipShape(shape)
@@ -286,8 +278,8 @@ struct WorkbenchPanel: View {
             .navigationBarTitleDisplayMode(.inline)
         case .stats:
             if let workbench { NativeStatsView(workbench: workbench) }
-        case .extensions:
-            if let workbench { NativeExtensionsView(workbench: workbench) }
+        case .plugins:
+            if let workbench { PluginListView(workbench: workbench) }
         case let .pair(origin):
             PairingView(model: model, initialServer: origin.flatMap { id in model.pairedServers.first { $0.origin == id } },
                         initialAddress: origin == nil ? "" : nil)

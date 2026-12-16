@@ -58,7 +58,7 @@ struct NewTaskView: View {
     /// The left panel (mobile.md §2.7), and what it hands back to open once it has gone.
     @State private var panelOpen = false
     @State private var panelPending: WorkbenchPanel.After?
-    @State private var terminalOpen = false
+    @State private var shell = NewSessionShellState()
     @State private var downloadsOpen = false
     @State private var downloaded: ImportedAttachment?
     /// The file picked in 下载, previewed once the picker's sheet is gone (two sheets cannot change in one update).
@@ -289,6 +289,22 @@ struct NewTaskView: View {
                 ToolbarItem(placement: .principal) {
                     NewSessionBarSwitcher(place: place, travel: travel, onTitle: openProjects)
                 }
+                if workbench.api != nil, let shellProject = project, !projectless {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            let expectedServer = activeServerID
+                            shell.start(workbench: workbench, project: shellProject, serverID: expectedServer) {
+                                project?.id == shellProject.id && activeServerID == expectedServer
+                            }
+                        } label: {
+                            if shell.opening { TurningArc(color: palette.fg3).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap) }
+                            else { Image(systemName: "terminal") }
+                        }
+                        .tint(palette.fg)
+                        .disabled(shell.opening || serverUnavailableReason != nil || workbench.list.unreachable)
+                        .accessibilityLabel(String(localized: "打开终端", bundle: .riffet)).accessibilityIdentifier("newSessionOpenTerminal")
+                    }
+                }
             } else if assistant == nil, let project, !padLayout.isTablet {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     NavigationLink { ProjectFilesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "doc") }
@@ -311,9 +327,8 @@ struct NewTaskView: View {
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: importAll ? nil : project?.id, open: onOpenSession) }
         .sheet(isPresented: $plusOpen, onDismiss: runPlusPending) {
-            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: uploading, offered: plusOffered,
-                          terminalServer: activeServer?.name ?? place.server) { pick in
-                if pick == .terminal { terminalOpen = true } else { plusPending = pick }
+            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: uploading, offered: plusOffered) { pick in
+                plusPending = pick
             }
         }
         .sheet(isPresented: $panelOpen, onDismiss: runPanelPending) {
@@ -329,8 +344,9 @@ struct NewTaskView: View {
         .sheet(isPresented: Binding(get: { downloaded != nil }, set: { if !$0 { downloaded?.removeLocalCopy(); downloaded = nil } })) {
             if let downloaded { FilePreview(url: downloaded.url) }
         }
-        .navigationDestination(isPresented: $terminalOpen) {
-            if let project { TerminalPage(workbench: workbench, projectID: project.id).modifier(PushedPageTabBar()) }
+        .onDisappear { shell.cancel() }
+        .navigationDestination(isPresented: $shell.isPresented) {
+            if let project { TerminalPage(workbench: workbench, projectID: project.id, terminalID: shell.terminalID).modifier(PushedPageTabBar()) }
         }
         .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); photos = false } }
@@ -414,7 +430,6 @@ struct NewTaskView: View {
     private var plusOffered: Set<HomePlusSheet.Pick> {
         var offered: Set<HomePlusSheet.Pick> = []
         if canAttach { offered.formUnion([.photos, .files]) }
-        if project != nil { offered.insert(.terminal) }
         if activeServerID.isEmpty { offered.insert(.importTerminal) }
         return offered
     }
@@ -426,7 +441,6 @@ struct NewTaskView: View {
         case .photos: photos = true
         case .files: files = true
         case .importTerminal: importAll = false; importing = true
-        case .terminal: terminalOpen = true
         }
     }
 
@@ -957,15 +971,7 @@ struct NewTaskView: View {
     }
 
     private func recoverTaskCreation() {
-        do {
-            let pending = try draft.pendingCreationID.flatMap { try workbench.store.pendingCreation(id: $0) }
-                ?? workbench.store.pendingCreations().first { $0.body.backendId != .chat && $0.body.agentMemberId == nil }
-            if draft.pendingCreationID != pending?.id { draft.pendingCreationID = pending?.id }
-            if let pending, pending.body.projectId == nil {
-                if draft.projectID != "" { draft.projectID = "" }
-                pickedServerID = pending.targetServerId ?? ""
-            }
-        } catch { draft.error = error.riffetMessage }
+        PendingTaskRecovery.recover(draft: draft, workbench: workbench, pickedServerID: &pickedServerID)
     }
 
     private var picked: (Result<[ImportedAttachment], Error>) -> Void {
@@ -1077,18 +1083,5 @@ struct NewTaskView: View {
             }
             onStart(session)
         } catch { draft.handleCreationFailure(error, store: workbench.store) }
-    }
-}
-
-@MainActor private final class RememberedToolsCache {
-    var entry: (key: String, scope: String?, groups: [String])?
-
-    func groups(for key: String, scope: String?) -> [String] {
-        if let entry, entry.key == key, entry.scope == scope { return entry.groups }
-        let kit = ToolGroups.shared
-        let groups = kit.decode(raw: AppStateDefaults.string(forKey: key))
-            + kit.decodeServers(raw: AppStateDefaults.store.string(forKey: key + ".servers"), scope: scope)
-        entry = (key, scope, groups)
-        return groups
     }
 }

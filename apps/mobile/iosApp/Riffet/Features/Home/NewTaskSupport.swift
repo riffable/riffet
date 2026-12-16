@@ -102,6 +102,85 @@ enum ProjectlessAttachmentUploader {
     }
 }
 
+/// Caches decoded remembered tool groups per `(key, scope)` so `NewTaskView` skips JSON decoding on re-renders.
+@MainActor final class RememberedToolsCache {
+    var entry: (key: String, scope: String?, groups: [String])?
+
+    func groups(for key: String, scope: String?) -> [String] {
+        if let entry, entry.key == key, entry.scope == scope { return entry.groups }
+        let kit = ToolGroups.shared
+        let groups = kit.decode(raw: AppStateDefaults.string(forKey: key))
+            + kit.decodeServers(raw: AppStateDefaults.store.string(forKey: key + ".servers"), scope: scope)
+        entry = (key, scope, groups)
+        return groups
+    }
+}
+
+/// Restores an in-flight prepared task creation back onto the draft and target server.
+enum PendingTaskRecovery {
+    @MainActor
+    static func recover(draft: MessageDraft, workbench: Workbench, pickedServerID: inout String) {
+        do {
+            let pending = try draft.pendingCreationID.flatMap { try workbench.store.pendingCreation(id: $0) }
+                ?? workbench.store.pendingCreations().first { $0.body.backendId != .chat && $0.body.agentMemberId == nil }
+            if draft.pendingCreationID != pending?.id { draft.pendingCreationID = pending?.id }
+            if let pending, pending.body.projectId == nil {
+                if draft.projectID != "" { draft.projectID = "" }
+                pickedServerID = pending.targetServerId ?? ""
+            }
+        } catch { draft.error = error.riffetMessage }
+    }
+}
+
+/// Tracks in-flight shell discovery/creation from `NewTaskView` with automatic cancellation on page exit.
+@MainActor @Observable
+final class NewSessionShellState {
+    var isPresented = false
+    private(set) var opening = false
+    private(set) var terminalID: String?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func start(workbench: Workbench, project: Project, serverID: String, stillMatches: @escaping @MainActor () -> Bool) {
+        guard !opening else { return }
+        task?.cancel()
+        opening = true
+        task = Task {
+            defer { opening = false; task = nil }
+            do {
+                let id = try await NewSessionShellOpener.openShell(workbench: workbench, project: project, serverID: serverID)
+                guard !Task.isCancelled, stillMatches() else { return }
+                terminalID = id
+                isPresented = true
+            } catch is CancellationError {} catch {
+                guard !Task.isCancelled else { return }
+                RiffetToastCenter.shared.error(error.riffetMessage)
+            }
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        opening = false
+    }
+}
+
+/// Finds an active shell terminal matching `(project.id, project.cwd)` on the target server or opens a new one
+/// (matching Android `ProjectHome.kt` `openShell()`).
+enum NewSessionShellOpener {
+    @MainActor
+    static func openShell(workbench: Workbench, project: Project, serverID: String) async throws -> String {
+        guard let client = workbench.apiForServer(serverID) else {
+            throw ClientFailure(String(localized: "未连接服务器", bundle: .riffet))
+        }
+        let existing = try await client.terminals().first { pane in
+            pane.kind == .shell && pane.state != .exited && pane.projectId == project.id && pane.cwd == project.cwd
+        }
+        if let existing { return existing.id }
+        return try await client.createShellTerminal(projectId: project.id, title: nil).id
+    }
+}
+
 /// The mark, the line with the card, and what hangs below, in a page at least one viewport tall. The
 /// line and the card are centred on their own, so what is below them never moves them; the room
 /// above holds the mark, up to 104pt, hidden when under 56pt or while folded away.

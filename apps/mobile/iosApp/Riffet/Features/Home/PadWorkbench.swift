@@ -120,7 +120,7 @@ struct PadSidebar: View {
     @State private var downloaded: ImportedAttachment?
 
     private enum Panel: String, Identifiable {
-        case pair, downloads, terminals, extensions, stats
+        case pair, downloads, terminals, plugins, stats
         var id: Self { self }
     }
 
@@ -136,7 +136,7 @@ struct PadSidebar: View {
                 row(String(localized: "设置", bundle: .riffet), symbol: "gearshape") { scene?.settingsOpen = true }
                 icon(String(localized: "下载", bundle: .riffet), "arrow.down.to.line") { panel = .downloads }
                 icon(String(localized: "继续终端会话", bundle: .riffet), "terminal") { panel = .terminals }
-                icon(String(localized: "扩展管理", bundle: .riffet), "puzzlepiece.extension") { panel = .extensions }
+                icon(String(localized: "插件中心", bundle: .riffet), "square.grid.2x2") { panel = .plugins }
             }.padding(.trailing, RiffetMetrics.floatingGap)
         }
         .background(palette.bgSidebar.ignoresSafeArea())
@@ -152,7 +152,7 @@ struct PadSidebar: View {
             }
             case .terminals:
                 ExternalSessionPicker(workbench: workbench, projectID: nil) { actions.run(.session($0, false)) }
-            case .extensions: NavigationStack { NativeExtensionsView(workbench: workbench) }
+            case .plugins: NavigationStack { PluginListView(workbench: workbench) }
             case .stats: NavigationStack { NativeStatsView(workbench: workbench) }
             }
         }

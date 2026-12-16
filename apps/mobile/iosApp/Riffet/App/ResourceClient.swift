@@ -38,17 +38,44 @@ final class ResourceClient {
     func data(for url: URL) async throws -> Data {
         if url.scheme == "data", let comma = url.absoluteString.firstIndex(of: ","),
            let data = Data(base64Encoded: String(url.absoluteString[url.absoluteString.index(after: comma)...])) { return data }
-        let attachment = ServerAddress.sameOrigin(url, baseURL) && url.query == nil && (url.path.hasPrefix("/api/attachments/") || (url.path.hasPrefix("/api/servers/") && url.path.contains("/attachments/"))) && !url.path.hasSuffix("/metadata")
+        let immutable = Self.isImmutableResource(url, baseURL: baseURL)
         var request = try await request(for: url)
-        if attachment { request.cachePolicy = .returnCacheDataElseLoad }
-        let (body, response) = try await (attachment ? attachmentSession : session).data(for: request)
+        if immutable { request.cachePolicy = .returnCacheDataElseLoad }
+        let (body, response) = try await (immutable ? attachmentSession : session).data(for: request)
         do { try validate(response) } catch {
             // A failure is never replayed from disk: the next attempt asks the server again.
-            if attachment { Self.attachmentCache.removeCachedResponse(for: request) }
+            if immutable { Self.attachmentCache.removeCachedResponse(for: request) }
             throw error
         }
         guard body.count <= 32 * 1024 * 1024 else { throw ClientFailure(String(localized: "资源过大，请下载后预览", bundle: .riffet)) }
         return body
+    }
+
+    /// Attachments, session blobs (`/api/sessions/:id/blobs/:hash`), and immutable snapshot media are content-addressed.
+    private static func isImmutableResource(_ url: URL, baseURL: URL) -> Bool {
+        guard ServerAddress.sameOrigin(url, baseURL) else { return false }
+        let segments = url.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard segments.first == "api" else { return false }
+        var tail = segments.dropFirst()
+        if tail.first == "servers" {
+            guard tail.count >= 3 else { return false }
+            tail = tail.dropFirst(2)
+        }
+        let route = Array(tail)
+        if url.query == nil {
+            // /api/[servers/<id>/]attachments/<id>
+            if route.count == 2 && route[0] == "attachments" && route[1] != "metadata" { return true }
+            // /api/[servers/<id>/]sessions/<id>/blobs/<hash>
+            if route.count == 4 && route[0] == "sessions" && route[2] == "blobs" && !route[3].isEmpty { return true }
+            return false
+        }
+        // /api/[servers/<id>/]sessions/<id>/media?snapshot=<id>
+        if route.count == 3 && route[0] == "sessions" && route[2] == "media",
+           let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+           items.contains(where: { $0.name == "snapshot" && !($0.value ?? "").isEmpty }) {
+            return true
+        }
+        return false
     }
     func file(for url: URL, name: String) async throws -> URL {
         let (temporary, response) = try await session.download(for: request(for: url))

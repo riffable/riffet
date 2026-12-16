@@ -11,6 +11,13 @@ extension PluginDescriptor {
         let text = localizedText(description_, fallback: "")
         return text.isEmpty ? nil : text
     }
+    /// Responsive full-screen web code view (`main` location, `web` client, `layout == "responsive"`, valid `webEntry`).
+    var mainWebView: ViewDeclaration? {
+        guard webEntry != nil, compatibility?.web?.ok != false else { return nil }
+        return declared?.views?.first {
+            $0.renderer == nil && $0.layout == "responsive" && $0.locations.contains("main") && $0.clients.contains("web")
+        }
+    }
     /// The full page a phone can open: a `main` view the host draws as a plugin page.
     var mainPageView: ViewDeclaration? {
         declared?.views?.first { $0.locations.contains("main") && $0.renderer?.kind == "page" }
@@ -79,7 +86,9 @@ struct PluginListView: View {
 
     @ViewBuilder private func row(_ plugin: PluginDescriptor) -> some View {
         NavigationLink {
-            if let view = plugin.mainPageView, plugin.enabled {
+            if let webView = plugin.mainWebView, plugin.enabled {
+                PluginWebScreen(workbench: workbench, plugin: plugin, view: webView)
+            } else if let view = plugin.mainPageView, plugin.enabled {
                 PluginPageScreen(workbench: workbench, plugin: plugin, root: plugin.mainPageRoot, mainView: view)
             } else {
                 PluginPageScreen(workbench: workbench, plugin: plugin)

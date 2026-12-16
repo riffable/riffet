@@ -27,10 +27,13 @@ import riffet.shared.PluginDescriptor
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
 import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.ViewDeclaration
+import riffet.shared.activatePluginView
 import riffet.shared.backends
 import riffet.shared.decidePluginApproval
 import riffet.shared.localizedPluginText
 import riffet.shared.pluginApprovals
+import riffet.shared.pluginFile
 import riffet.shared.pluginInventory
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -325,6 +328,61 @@ class PluginServer(val serverId: String, internal val api: RiffetApi, parentScop
         return PluginPageController(api, child, pluginId, root, kinds, ownedScope = child)
     }
 
+    /** Isolated L3 web-view bridge for hosts without a [CoroutineScope] (iOS `WKWebView`), released by [PluginBridgeSession.close]. */
+    fun bridgeSession(
+        plugin: PluginDescriptor,
+        view: ViewDeclaration,
+        baseStyleVersion: Int,
+        viewport: String,
+        pointer: String,
+        contextProvider: () -> PluginBridgeContext,
+        themeProvider: () -> PluginBridgeTheme,
+        activeProvider: () -> Boolean,
+        onNotify: (String, String) -> Unit,
+        onOpenExternal: (String) -> Unit,
+        send: (String) -> Unit,
+    ): PluginBridgeSession {
+        val child = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate)
+        val services = DefaultPluginBridgeServices(
+            api = api,
+            contextProvider = contextProvider,
+            themeProvider = themeProvider,
+            activeProvider = activeProvider,
+            onNotify = onNotify,
+            onOpenExternal = onOpenExternal,
+        )
+        val dispatcher = PluginBridgeDispatcher(
+            scope = child,
+            grant = PluginBridgeGrant.from(plugin, view),
+            services = services,
+            baseStyleVersion = baseStyleVersion,
+            viewport = viewport,
+            pointer = pointer,
+            send = send,
+            dataEvents = dataEvents,
+        )
+        return PluginBridgeSession(dispatcher, child)
+    }
+
+    /** Best-effort server activation before loading an isolated web view; rethrows unauthenticated/cancellation errors. */
+    @Throws(Exception::class)
+    suspend fun activateWebView(pluginId: String, viewId: String) {
+        try {
+            api.activatePluginView(pluginId, viewId)
+        } catch (unauth: RiffetUnauthenticatedException) {
+            throw unauth
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Non-fatal when the plugin is already active or older servers omit this endpoint.
+        }
+    }
+
+    /** Reads a plugin's bundled web entry through the authenticated Ktor client (TLS pinning, mTLS, linked servers). */
+    @Throws(Exception::class)
+    suspend fun readWebEntry(pluginId: String, path: String, versionKey: String?): ByteArray =
+        api.pluginFile(pluginId, path, versionKey = versionKey)
+
     internal fun onEvent(event: ListsStreamEvent.Plugin) {
         when (event) {
             ListsStreamEvent.Integrations -> {
@@ -340,6 +398,20 @@ class PluginServer(val serverId: String, internal val api: RiffetApi, parentScop
     /** Stops every store and controller this server owns, including a page opened over the no-scope [pageController]. */
     internal fun close() {
         scope.cancel()
+    }
+}
+
+/** Swift-callable handle over [PluginBridgeDispatcher] owning a child [CoroutineScope] released by [close]. */
+class PluginBridgeSession internal constructor(
+    private val dispatcher: PluginBridgeDispatcher,
+    private val ownedScope: CoroutineScope,
+) {
+    fun onMessage(raw: String) = dispatcher.onMessage(raw)
+    fun pushContext(context: PluginBridgeContext) = dispatcher.pushContext(context)
+    fun pushTheme(theme: PluginBridgeTheme) = dispatcher.pushTheme(theme)
+    fun close() {
+        dispatcher.close()
+        ownedScope.cancel()
     }
 }
 

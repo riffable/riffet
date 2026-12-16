@@ -16,6 +16,7 @@ struct ConversationView: View {
     @Environment(\.padLayout) private var padLayout
     @Environment(\.padScene) private var padScene
     @Environment(\.teamNavigator) private var teamNavigator
+    @Environment(\.sessionNavigator) private var sessionNavigator
     @State private var memberPicker = false
     @State private var inlineSubagent: ConversationSubagentRoute?
     @State private var branch: (project: String, name: String)?
@@ -535,7 +536,7 @@ struct ConversationView: View {
                 restartBinding = nil
                 Task { await resume(restartBinding: binding) }
             }
-        } message: { Text("运行中的任务会中断，对话记录保留") }
+        } message: { Text("运行中的任务会中断，会话记录保留") }
         .alert("重命名会话", isPresented: $renaming) {
             TextField("名称", text: $renameTitle)
             Button("保存") {
@@ -584,10 +585,16 @@ struct ConversationView: View {
     }
 
     private func details(_ session: Session, embedded: Bool = false) -> some View {
-        ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
+        let canManualResume = workbench.api != nil && session.agentID != AgentID.chat && needsResume
+            && session.archivedAt == nil && !resuming && connectionStatus?.starting != true
+            && connectionStatus?.connectionNotice == nil && catalog?.capabilities.supportsResume == true
+            && workbench.serverBadge(for: session.id)?.offline != true
+        return ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
                             supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
                             find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { openSessionTerminal(session) },
                             rename: { renameTitle = session.title; renaming = true }, resumeInTerminal: { terminalResume = true },
+                            canResumeSession: canManualResume, resumeSession: { Task { await resume() } },
+                            openSession: { sessionNavigator.open($0) },
                             afterClose: { afterDetails = $0 },
                             embedded: embedded, docked: embedded && padLayout.inspectorDocked,
                             dismissPane: { padScene?.inspectorOpen = false },
@@ -602,7 +609,9 @@ struct ConversationView: View {
         let subtitle = [project?.name, project?.worktree?.branch ?? (branch?.project == project?.id ? branch?.name : nil)]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return HStack(spacing: RiffetMetrics.floatingGap) {
-            if !padLayout.sidebarDocked {
+            if sessionNavigator.canGoBack {
+                padButton(String(localized: "返回", bundle: .riffet), "chevron.left", action: sessionNavigator.goBack)
+            } else if !padLayout.sidebarDocked {
                 padButton(String(localized: "会话", bundle: .riffet), "line.3.horizontal") { padScene?.sidebarOpen.toggle() }
                     .accessibilityIdentifier("ipadSidebar")
             }
@@ -971,15 +980,15 @@ struct ConversationView: View {
         .overlay(alignment: .topTrailing) {
             Group {
                 if hasNewer || !followsTail && !nearBottom {
-                    Button { jumpToLatest() } label: {
-                        Image(systemName: "arrow.down").riffetFont(.body, weight: .semibold)
-                            .foregroundStyle(palette.fg).frame(width: 40, height: 40)
-                            .riffetGlass(in: Circle(), interactive: true)
-                            .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget).contentShape(Circle())
-                    }.buttonStyle(.plain)
-                        .overlay(alignment: .topTrailing) { if unread || hasNewer { RiffetStatusDot(state: .unread).padding(4).allowsHitTesting(false) } }
-                        .accessibilityLabel(unread || hasNewer ? "有新内容，回到最新" : "回到最新")
-                        .accessibilityIdentifier("latestContent").padding(.bottom, 8).padding(.trailing, 14)
+                    JumpToLatestButton(
+                        label: unread || hasNewer
+                            ? String(localized: "有新内容，回到最新", bundle: .riffet)
+                            : String(localized: "回到最新", bundle: .riffet),
+                        unread: unread || hasNewer
+                    ) { jumpToLatest() }
+                        .accessibilityIdentifier("latestContent")
+                        .padding(.bottom, RiffetMetrics.floatingGap)
+                        .padding(.trailing, RiffetMetrics.pageInset)
                         .transition(.opacity)
                 }
             }.alignmentGuide(.top) { $0[.bottom] }
@@ -998,14 +1007,8 @@ struct ConversationView: View {
     /// The conversation lives in the assistant's directory: the main one, or an older one opened from search.
     private func inAssistant(_ session: Session) -> Bool { assistant != nil || workbench.project(session.projectId)?.isAssistant == true }
     @ToolbarContentBuilder private func conversationToolbar(_ session: Session) -> some ToolbarContent {
-        // A remedy is the bar's own glass button; a connection that is fine shows nothing.
-        // A resume reads as "starting" at once, which ends needsResume; the button stays and spins
-        // until the request returns. A restart has its own entry and shows the title's badge instead.
         let serverBadge = workbench.serverBadge(for: session.id)
         let resumingHere = resuming && !restarting
-        // A connection that is gone takes the place: 恢复 could not reach the server anyway.
-        let connectionLost = shownConnection is ConnectionViewOffline || shownConnection is ConnectionViewNoNetwork
-        let resumes = resumingHere || (needsResume && catalog?.capabilities.supportsResume == true && !connectionLost)
         // The principal slot spans from the back button to the trailing buttons; a leading item
         // would only get its content's width and cut the title to a character or two.
         if let teamTitle {
@@ -1028,24 +1031,7 @@ struct ConversationView: View {
         }
         .sharedBackgroundHidden()
         }
-        if resumes {
-            ToolbarItem(placement: .topBarTrailing) {
-                // The same place as the connection symbol, and as quiet: an icon, a spinner while it resumes, dimmed
-                // while the server it lives on is offline (mobile.md §9.8).
-                Button { Task { await resume() } } label: {
-                    ZStack {
-                        Image(systemName: "arrow.clockwise").foregroundStyle(serverBadge?.offline == true ? palette.fg4 : palette.fg2)
-                            .opacity(resumingHere ? 0 : 1)
-                        if resumingHere { ProgressView().controlSize(.small).tint(palette.fg3) }
-                    }
-                }
-                .disabled(resuming || serverBadge?.offline == true)
-                .accessibilityLabel(String(localized: "恢复", bundle: .riffet))
-                .accessibilityValue(resumingHere ? String(localized: "启动中", bundle: .riffet) : "")
-                .accessibilityIdentifier("conversationResume")
-            }
-        }
-        if !resumes && !(shownConnection is ConnectionViewCurrent) {
+        if !(shownConnection is ConnectionViewCurrent) {
             ToolbarItem(placement: .topBarTrailing) {
                 ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
             }

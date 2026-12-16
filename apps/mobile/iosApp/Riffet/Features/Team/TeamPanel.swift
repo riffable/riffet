@@ -113,7 +113,7 @@ private struct TeamMemberSheetRow: View {
         Button(action: action) {
             HStack(spacing: RiffetMetrics.groupGap) {
                 MemberAvatarView(workbench: workbench, member: member, size: TeamSheetMetrics.avatar)
-                TeamAvatarRowText(title: member.name, time: card.time, line: card.line ?? String(localized: "还没有对话", bundle: .riffet),
+                TeamAvatarRowText(title: member.name, time: card.time, line: card.line ?? String(localized: "还没有会话", bundle: .riffet),
                                   lineColor: card.active ? palette.fg2 : palette.fg3) {
                     switch card.mark {
                     case .running: TurningArc(color: palette.fg3).frame(width: TeamSheetMetrics.mark, height: TeamSheetMetrics.mark)

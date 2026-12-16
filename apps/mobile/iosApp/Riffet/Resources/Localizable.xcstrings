@@ -12633,6 +12633,156 @@
           }
         }
       }
+    },
+    "任务状态" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task status"
+          }
+        }
+      }
+    },
+    "调用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls"
+          }
+        }
+      }
+    },
+    "回到最新输出" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to latest output"
+          }
+        }
+      }
+    },
+    "无法加载插件页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load plugin page"
+          }
+        }
+      }
+    },
+    "插件未提供页面脚本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This plugin does not provide a page script"
+          }
+        }
+      }
+    },
+    "插件页面脚本过大" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The plugin page script is too large"
+          }
+        }
+      }
+    },
+    "插件页面进程已中断" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The plugin page process ended"
+          }
+        }
+      }
+    },
+    "不支持预览这种媒体格式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This media format cannot be previewed"
+          }
+        }
+      }
+    },
+    "问题已更新，旧回答未提交" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The question was updated; the previous answer was not submitted."
+          }
+        }
+      }
+    },
+    "问题已变化，请刷新后继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The question changed. Refresh and continue."
+          }
+        }
+      }
+    },
+    "会话或请求已变化，操作未提交。请确认卡片上的最新内容后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The session or request changed and the action was not submitted. Check the latest content on the card and try again."
+          }
+        }
+      }
+    },
+    "请求已过期，操作未提交。请刷新当前请求后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The request expired and the action was not submitted. Refresh and try again."
+          }
+        }
+      }
+    },
+    "验证身份后才能开启操作确认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify your identity to enable action confirmation"
+          }
+        }
+      }
+    },
+    "还没有会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No sessions yet"
+          }
+        }
+      }
+    },
+    "运行中的任务会中断，会话记录保留" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running tasks will stop; the conversation history will be kept."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
