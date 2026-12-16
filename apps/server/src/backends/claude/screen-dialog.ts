@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { NativeInteraction, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import type { CellGrid } from '@riffet/plugin-api/kit';
 import { claudeBackgroundScreen, claudeComposerBounds } from '../../adapters/cli/claude-code.js';
+import { CLAUDE_ADD_DIRECTORY_TITLE } from '../../agent-host/interaction-choice.js';
 import { parseDialog } from '../../agent-host/interaction-screen.js';
 
 const ID_PREFIX = 'claude-screen:';
@@ -41,6 +42,7 @@ const QUESTION_NOTES = /^\s*Notes:\s*/i;
 const QUESTION_HEADER = /^\s*[□☐]\s+\S/;
 const BLOCKING_HINT = /^(?:Enter|Esc|Space|Tab|Shift\+Tab|Tab\/Arrow keys|ctrl\+g|↑\/↓|←\/→|n) to [\w]+(?:[ /-]+[\w]+)*$/i;
 const BLOCKING_RULE = /^\s*(?:─{20,}|▔{20,})\s*$/;
+const ADD_DIRECTORY_HINT = 'Esc to cancel · To add it, press ↓ to Yes, then Enter';
 
 const VERB_LABELS: Record<string, string> = { continue: '继续', confirm: '确认', accept: '接受', apply: '应用', cancel: '取消', exit: '退出', 'go back': '返回', skip: '跳过' };
 
@@ -131,13 +133,18 @@ export function parseClaudeScreenDialog(screen: string): ClaudeScreenDialog | un
   while (body.length && !body[0]) body.shift();
   while (body.length && !body.at(-1)) body.pop();
   if (!body.length || body.length > MAX_BODY_LINES || body.some(line => NUMBERED_OPTION.test(line))) return undefined;
+  // The directory prompt can repaint without a visible cursor. Only the shared parser can answer it.
+  if (body.some(line => line.trim() === CLAUDE_ADD_DIRECTORY_TITLE)) return undefined;
   // Without the rule a quoted hint and a clipped frame read the same as a dialog; only a focused row
   // says the TUI is drawing a decision surface here instead of printing prose.
-  if (unruled && !body.some(line => FOCUS_ROW.test(line))) return undefined;
-  const indent = Math.min(...body.filter(Boolean).map(line => line.length - line.trimStart().length));
   const focused = body.findIndex(line => FOCUS_ROW.test(line));
+  if (unruled && focused < 0) return undefined;
   const target = body.findIndex(line => line.replace(FOCUS_MARK, '').trim().toLowerCase() === footer.confirm);
-  const confirmRow = focused < 0 || target < 0 ? undefined : target === focused ? 'focused' : target > focused ? 'below' : 'above';
+  // Without a dedicated confirmation row, Enter selects whichever option has focus. The shared
+  // parser owns recognized choice lists and every other list must be answered in the terminal.
+  if (focused >= 0 && target < 0) return undefined;
+  const confirmRow = focused < 0 ? undefined : target === focused ? 'focused' : target > focused ? 'below' : 'above';
+  const indent = Math.min(...body.filter(Boolean).map(line => line.length - line.trimStart().length));
   return {
     body: body.map(line => line.slice(indent)).join('\n'),
     actions: autoMode ? [
@@ -278,6 +285,10 @@ function hasQuestionPreviewLayout(tail: string[]): boolean {
 export function claudeTerminalBlocker(screen: string, grid?: CellGrid): 'question' | 'modal' | undefined {
   if (claudeBackgroundScreen(grid ?? screen)) return undefined;
   const lines = screen.trimEnd().split(/\r?\n/).slice(-MAX_BODY_LINES);
+  // The interactive /add-dir menu has its own instructions after the cursor appears.
+  // It can also repaint before drawing either option's focus.
+  const panelStart = lines.findLastIndex(line => BLOCKING_RULE.test(line));
+  const addingDirectory = panelStart >= 0 && lines.slice(panelStart + 1).find(line => line.trim())?.trim() === CLAUDE_ADD_DIRECTORY_TITLE;
   // The key hints must be the last content, taking precedence over an older composer above them.
   // A narrow pane can wrap a longer footer (e.g. with `n to add notes`) across up to 4 lines.
   let footer = lines.length - 1;
@@ -286,7 +297,8 @@ export function claudeTerminalBlocker(screen: string, grid?: CellGrid): 'questio
     const start = lines.length - span;
     const candidate = lines.slice(start);
     if (candidate.some(line => !line.trim() || BLOCKING_RULE.test(line))) break;
-    if (hasBlockingHints(candidate.map(line => line.trim()).join(' '))) {
+    const hints = candidate.map(line => line.trim()).join(' ');
+    if (hasBlockingHints(hints) || (addingDirectory && hints === ADD_DIRECTORY_HINT)) {
       footer = start;
       hasHints = true;
       break;
@@ -301,6 +313,7 @@ export function claudeTerminalBlocker(screen: string, grid?: CellGrid): 'questio
       && review.filter(line => FOCUS_ROW.test(line)).length === 1) return 'question';
     return undefined;
   }
+  if (addingDirectory) return 'modal';
   const tail = lines.slice(0, footer);
   // Tabbed pages and checkbox rows belong to the CLI's own AskUserQuestion wizard. Its chat row
   // and navigation hints distinguish it from an option list printed in a reply.
@@ -309,8 +322,7 @@ export function claudeTerminalBlocker(screen: string, grid?: CellGrid): 'questio
   const chat = QUESTION_CHAT.test(lastTail) || QUESTION_CHAT_UNNUMBERED.test(lastTail);
   if (chat && (tabs >= 0 || tail.some(line => QUESTION_CHECKBOX.test(line)))) return 'question';
   if (hasQuestionPreviewLayout(tail)) return 'question';
-  const boundary = tail.findLastIndex(line => BLOCKING_RULE.test(line));
-  if (boundary >= 0 && tail.slice(boundary + 1).filter(line => FOCUS_ROW.test(line)).length === 1) return 'modal';
+  if (panelStart >= 0 && tail.slice(panelStart + 1).filter(line => FOCUS_ROW.test(line)).length === 1) return 'modal';
 }
 
 /**

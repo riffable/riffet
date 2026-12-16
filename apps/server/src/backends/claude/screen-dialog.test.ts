@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { claudeStringFrame } from '../../adapters/cli/claude-code.js';
 import { canUnwindLocalOverlay, inspectClaudeScreen } from './launch.js';
+import { parseDialog } from '../../agent-host/interaction-screen.js';
 import { claudeScreenInteraction, claudeTerminalBlocker, isClaudeScreenInteraction, parseClaudeScreenDialog, parseClaudeScreenQuestion } from './screen-dialog.js';
 
 const rule = '─'.repeat(100);
@@ -213,14 +214,13 @@ describe('Claude Code screen dialogs', () => {
     expect(parseClaudeScreenDialog(sandbox)).toBeUndefined();
   });
 
-  it('reads a fullscreen dialog the frame draws without its rule', () => {
-    expect(parseClaudeScreenDialog(autoModeProposal)).toMatchObject({
-      body: expect.stringContaining('Review proposed auto-mode setup'),
-      actions: [{ id: 'continue', label: '确认', tone: 'primary', key: 'Enter' }, { id: 'cancel', label: '取消', key: 'Escape' }],
-    });
-    expect(parseClaudeScreenDialog(autoModeProposal)?.body).toContain('❯ Looks good — save it');
-    expect(claudeScreenInteraction(autoModeProposal, { id: 'term-1', epoch: 3 })).toMatchObject({
-      kind: 'confirmation', actions: [{ id: 'continue', label: '确认', tone: 'primary' }, { id: 'cancel', label: '取消' }],
+  it('offers each choice in the fullscreen auto-mode proposal', () => {
+    const terminal = { id: 'term-1', epoch: 3 };
+    expect(claudeScreenInteraction(autoModeProposal, terminal)).toBeUndefined();
+    expect(parseDialog(autoModeProposal, terminal)?.interaction).toMatchObject({
+      kind: 'confirmation',
+      title: 'Review proposed auto-mode setup',
+      actions: [{ label: 'Looks good — save it' }, { label: 'Discard and exit' }],
     });
   });
 
@@ -302,6 +302,9 @@ describe('Claude Code screen dialogs', () => {
     expect(claudeTerminalBlocker(`${composer}\n${screen}`)).toBe('modal');
     expect(claudeTerminalBlocker(`${screen}\n⏺ Still working`)).toBeUndefined();
     expect(claudeTerminalBlocker(screen.replace('> 1.', '  1.'))).toBeUndefined();
+    const unnumbered = screen.replace('1. Keep everything', 'Keep everything').replace('2. Cancel', 'Cancel');
+    expect(claudeTerminalBlocker(unnumbered)).toBe('modal');
+    expect(claudeScreenInteraction(unnumbered, { id: 'term-1', epoch: 3 })).toBeUndefined();
   });
 
   it('treats the preview AskUserQuestion layout as a terminal question blocker only', () => {

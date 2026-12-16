@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { surfaceFrameFromString, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { CURSOR_APPROVAL_SCROLLBACK_ROWS, type NativeInteraction, type NativeInteractionResponse, type Session } from '../../../../packages/contracts/src/index.js';
@@ -103,6 +104,24 @@ async function settle<T>(promise: Promise<T>): Promise<T> {
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
+
+describe('NativeInteractions Claude additional directory trust', () => {
+  const readScreen = (name: string) => readFileSync(new URL(`../backends/claude/fixtures/screens/2.1.332/${name}.txt`, import.meta.url), 'utf8');
+  const decline = readScreen('additional-directory-trust');
+  const allow = readScreen('additional-directory-trust-allow-focused');
+  const claudeSession: Session = { ...session, backendId: 'claude' };
+
+  it.each([
+    { initial: decline, moved: allow, key: 'Down', option: 'option:option-1', after: '❯' },
+    { initial: allow, moved: decline, key: 'Up', option: 'option:option-0', after: 'Directory was not added.' },
+  ])('moves to $option before sending Enter', async ({ initial, moved, key, option, after }) => {
+    const h = harness(initial, [{ keys: [key], screen: moved }, { keys: ['Enter'], screen: after }]);
+    const interaction = (await h.interactions.current(claudeSession))!;
+    const result = await settle(h.interactions.respond(claudeSession, response(interaction, 'additional-directory', { action: option })));
+    expect(result.status).toBe('completed');
+    expect(h.calls).toEqual([{ keys: [key] }, { keys: ['Enter'] }]);
+  });
+});
 
 describe('NativeInteractions Cursor approvals', () => {
   const rule = '  ────────────────────────────────────────────────';

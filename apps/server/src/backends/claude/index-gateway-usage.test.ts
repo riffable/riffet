@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, realpath, symlink } from 'node:fs/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createClaudeKit, createClaudeRoot, removeClaudeRoot, randomUUID, execFile, mkdir, readFile, writeFile, join, fetchGatewayModels, provideModelSources, STUB_CLI, commitPick, pick, appendRows, rows, startBackgroundAgent, finishBackgroundAgent, flagValue } from '../../../../../tests/helpers/claude-backend-harness.js';
 import type { ModelSourceProvider, FakeHarness } from '../../../../../tests/helpers/claude-backend-harness.js';
@@ -19,6 +21,64 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     await h.open();
     await h.deliverSessionStart('default');
     expect(await overlay(h)).toMatchObject({ skillOverrides: { 'auto-mode-setup': 'off', review: 'off' }, deniedMcpServers: [{ serverName: 'docs' }], skipAutoPermissionPrompt: true });
+  });
+
+  it.each(['project', 'shared'] as const)('grants only the %s member data directories at launch', async audience => {
+    const h = await makeHarness();
+    const state = await realpath(await mkdtemp(join(root, 'team-')));
+    const home = join(state, 'team', 'member');
+    const privateMemory = join(home, 'memory');
+    const shared = audience === 'shared';
+    const memoryDir = shared ? join(state, 'team-public', 'member', 'chats', 'room', 'memory') : privateMemory;
+    const skillsDir = join(home, '.claude', 'skills');
+    const rules = join(home, 'AGENTS.md');
+    for (const skill of ['enabled', 'disabled']) {
+      await mkdir(join(skillsDir, skill), { recursive: true });
+      await writeFile(join(skillsDir, skill, 'SKILL.md'), `---\nname: alias-${skill}\n---\n${skill}`);
+    }
+    h.store.update({ extensionsOff: ['skill:member-skills:alias-disabled'] });
+    await mkdir(memoryDir, { recursive: true });
+    await writeFile(rules, 'Member instructions');
+    const memoryIndex = join(memoryDir, 'MEMORY.md');
+    await writeFile(memoryIndex, 'Already loaded as memory');
+    h.host.standing = { launch: () => ({
+      systemPromptFile: join(state, 'system.md'), memoryDir, skillsDir, mcpConfigFiles: [], pluginDirs: [],
+      protectedFiles: [rules], instructionFiles: [rules, memoryIndex], allow: ['Read'],
+      ...(shared ? { publicStateRoot: state, hiddenPaths: [privateMemory, join(home, 'files')] } : {}),
+    }) };
+    await h.open();
+    const args = h.launches.at(-1)!.args;
+    expect(args).not.toContain('--add-dir');
+    const settings = await overlay(h);
+    expect(settings.autoMemoryDirectory).toBe(memoryDir);
+    expect(settings.permissions.additionalDirectories).toEqual(shared ? [memoryDir] : [memoryDir, join(home, 'files')]);
+    expect(settings.permissions.allow).toContain('Read');
+    expect(settings.permissions.deny).toContain(`Edit(/${rules})`);
+    const instructions = await readFile(flagValue(args, '--append-system-prompt-file')!, 'utf8');
+    expect(instructions).toContain('Member instructions');
+    expect(instructions).not.toContain('Already loaded as memory');
+    if (shared) {
+      expect(settings.permissions.deny).toContain(`Read(/${privateMemory}/**)`);
+      expect(args).not.toContain('--plugin-dir');
+    } else {
+      const plugin = flagValue(args, '--plugin-dir')!;
+      expect(await realpath(join(plugin, 'skills', 'enabled'))).toBe(join(skillsDir, 'enabled'));
+      expect(existsSync(join(plugin, 'skills', 'disabled'))).toBe(false);
+      expect(existsSync(join(home, 'files'))).toBe(true);
+    }
+  });
+
+  it('does not grant the target of a redirected member output folder', async () => {
+    const h = await makeHarness();
+    const home = await mkdtemp(join(root, 'member-'));
+    await mkdir(join(home, 'memory'));
+    await symlink(root, join(home, 'files'), 'junction');
+    h.host.standing = { launch: () => ({
+      systemPromptFile: join(home, 'system.md'), memoryDir: join(home, 'memory'), skillsDir: join(home, '.claude', 'skills'),
+      mcpConfigFiles: [], pluginDirs: [], protectedFiles: [], instructionFiles: [],
+    }) };
+    await expect(h.open()).rejects.toMatchObject({ code: 'PATH_OUTSIDE_PROJECT' });
+    expect(h.launches).toHaveLength(0);
   });
 
   it.each(['http', 'stdio'] as const)('sets the Riffet MCP timeout in milliseconds for %s', async transport => {

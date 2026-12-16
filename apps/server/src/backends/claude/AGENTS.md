@@ -33,9 +33,10 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 
 ## 外部行为
 
-- 主动发送用双 Esc 清除旧输入。Ctrl+C 可能停止后台 Agent。Enter 确定未入队时撤销待停止标记，避免误停手动提交的新回合。见 [投递规范](../../../../../docs/DELIVERY.md#11-原生-tui-消息投递)。
-- 停止确认遇到并发追加导致的 `NATIVE_HISTORY_CHANGED`，丢弃这次观察，在原期限内等稳定记录。保留原停止目标，禁止补按停止键。
-- `sends.ts#promptConsistent` 只认原文、已知回显及明确的 IDE、粘贴包装。未知改写交 Journal 认领，避免按正文子串误领手工输入。
+- [主动发送](../../../../../docs/DELIVERY.md#11-原生-tui-消息投递)用双 Esc 清输入，Ctrl+C 会误停后台 Agent。Enter 未入队时撤销待停止标记。
+- 停止确认遇 `NATIVE_HISTORY_CHANGED` 时，在原期限内重读，保留目标，禁止补按。
+- `sends.ts#promptConsistent` 只认原文、已知回显和 IDE、粘贴包装。未知改写交 Journal，禁止子串匹配。
+- [成员授权](../../../../../docs/TEAM.md)仅加记忆和产物目录，群聊只加本群记忆。
 
 - 上下文窗口每次启动由 `models.ts#launchContext` 解析（提供商 > 网关目录 > CLI 默认）；`/plan` 列静态命令，`/goal` 交 CLI，同名 Skill 优先；`--mcp-config` 写毫秒级 `timeout`。
 - Journal 独立摄取（活跃/未释放 `uncertain` 300 ms，空闲满 30 s 5 s，事件立即唤醒）；`transcript-repairs.ts#planLifecycleRepair` 修旧游标，`input-receipts.ts#scanInputs` 续扫；用量按 `stepId` 覆盖并可静默补尾。
@@ -54,10 +55,11 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 
 - 粘贴未提交查 `[claude-surface]` 的 `op: enter`，正文与附件查模型请求或转写。
 - 菜单缺 CLI 查 `launch.ts#claudeAvailability`；hook 无反应查 `riffet logs --scope claude` 的 descriptor/bridge 错误。
-- 回合常忙/切模型被拒/终端 Esc 后仍忙：查 Journal 开放回合与 `[claude-surface]`（未知 8 s 落漂移样本）；`screen-watch.ts#convergeMainTurn` 依稳定空闲窗口（10 s/3 帧、无标记空框 30 s/5 帧、已发 Esc 无输出 3 s/3 帧）经 `stops.ts#endJournalTurn` 补 `interrupted`。
+- 卡忙先查 Journal 与 `[claude-surface]`（未知 8 s 采样）。`screen-watch.ts#convergeMainTurn` 见稳定空闲（10 s/3 帧、无标记空框 30 s/5 帧、Esc 后无输出 3 s/3 帧）经 `stops.ts#endJournalTurn` 补 `interrupted`。
 - 排队发不出时查 `sends.ts#ClaudeSends`、`composer.ts#submitPaste`，切配置查 `runtime.ts#relaunchControl`。
 - 发送长等确认：查 `lane-read.ts#flush` → `sends.ts#settleReceipt`（`absorbed_mid_turn`）、`runtime transcript read failed` 与 `sends.ts#claimingSend`；回合后转圈 1 分钟变未确认查 `meta.turn_ended`。
 - 重启后无引导按钮：冷回放不发 `activeTurn`，待主线程工具 hook 到达由 `runtime.ts#adoptPublishedTurn` 补发，否则 `runtime.ts#steerTarget` 返 `STEER_TARGET_CHANGED`。
 - 停止未确认或 `native_stop_target_changed`：核对 `screen-fixtures.test.ts`、`native-stops:<会话 id>` 与 `repeatableStop`（`apps/server/src/native/actor-interrupt.ts#beginInterrupt`）；CLI 自开回合由 `stops.ts#assertExpectedStop` 先认 `stopping`；残留提示查 `stops.ts#stopMainTurn` 的 `quiet` 与 `turnNotice`。
 - 压缩状态异常：按 `PreCompact` 活动 ID 核对服务车道与尾窗字节重放，失败/中断先撤提示、journal 写败交轮询重试。
-- `2.1.346` 后台面板底栏改为小写（`enter to view · esc to close`），提示正则均大小写不敏感（`apps/server/src/adapters/cli/claude-code.ts`），样本在 `fixtures/screens/2.1.346/background-list.txt`。
+- 2.1.346 后台提示忽略大小写，见 `apps/server/src/adapters/cli/claude-code.ts` 与 `fixtures/screens/2.1.346/background-list.txt`。
+- 附加目录缺焦点、路径或有特殊按键提示时交终端。

@@ -122,6 +122,8 @@
 1. **项目仓库的 `AGENTS.md` / `CLAUDE.md`**：由 CLI 按工作目录自然读取，负责仓库架构、编码约定、校验命令。
 2. **成员自己的 `AGENTS.md` + 全局 `USER.md` + 成员 `<stateDir>/team/<memberId>/memory/MEMORY.md`**：由服务端通过隔离启动参数注入系统 / developer 指令层，同时把 `autoMemoryDirectory` 指向 `<stateDir>/team/<memberId>/memory/`。
 
+Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirectories` 加入成员的 `memory/` 和 `files/`，写入仍按会话权限模式处理。群聊只加入该聊天的记忆目录。项目成员的自定义技能从 `.claude/skills/` 单独加载，命令列表中带 `member-skills:` 前缀。设置 `RIFFET_CLI_TRUST=0` 时由 Claude Code 询问目录授权。
+
 冲突优先级明确写入成员系统提示：
 - 涉及**代码风格、目录边界、仓库命令** → 服从项目仓库的 `AGENTS.md`；
 - 涉及**岗位职责、权限红线、输出结构**（例如 QA 不得直接修改业务代码、发版必须走预检清单）→ 成员的 `AGENTS.md` 优先。

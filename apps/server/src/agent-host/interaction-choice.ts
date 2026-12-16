@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isAbsolute } from 'node:path';
 import type { NativeInteraction, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { DialogScreen } from './interaction-screen.js';
 import { claudeComposerBounds } from '../adapters/cli/claude-code.js';
@@ -344,28 +345,34 @@ export function parseCursorApprovalHistory(screen: string, history: string, term
  */
 const COMMAND_PERMISSION_TITLE = /^Would you like to run the following command\?$/;
 const HINTED_TITLES = /^(?:Accessing workspace:|Folder access$|Managed settings require approval|Trust gateway|Hooks need review|Implement this plan\.?|Choose what happens to the current task\.?|Review hooks$|Ready to code\?|Claude wants to exit plan mode|Exit plan mode\?|Review plan$|Update available\b)/;
+export const CLAUDE_ADD_DIRECTORY_TITLE = 'Adding a new directory:';
+const ADD_DIRECTORY_OPTIONS = [['No, exit', 'Yes, add it'], ['No, leave it out', 'Yes, add it']];
 const AUTO_MODE_INVITATION = 'Teach auto mode about your environment?';
 const AUTO_MODE_EXISTING = 'You already have auto-mode entries — add to them, or start fresh?';
+const AUTO_MODE_PROPOSAL = 'Review proposed auto-mode setup';
+const AUTO_MODE_PROPOSAL_OPTIONS = ['Looks good — save it', 'Discard and exit'];
 const AUTO_MODE_OPTIONS = [
   '1. Add to them (keeps your existing entries)',
   '2. Start fresh (replaces the environment section)',
   '3. Cancel',
 ];
-const AUTO_MODE_HINT = 'Enter to confirm · Esc to cancel';
+const CONFIRM_OR_CANCEL = 'Enter to confirm · Esc to cancel';
 
 function knownSelectTitle(text: string): boolean {
-  return COMMAND_PERMISSION_TITLE.test(text) || HINTED_TITLES.test(text) || text === AUTO_MODE_INVITATION || text === AUTO_MODE_EXISTING;
+  return COMMAND_PERMISSION_TITLE.test(text) || HINTED_TITLES.test(text)
+    || text === CLAUDE_ADD_DIRECTORY_TITLE || text === AUTO_MODE_INVITATION || text === AUTO_MODE_EXISTING || text === AUTO_MODE_PROPOSAL;
 }
 
 /** Keep the submitted slash command and other history out of the menu's focus and identity. */
-function autoModePanel(lines: string[]): string[] | undefined {
+function ruledSelectPanel(lines: string[]): string[] | undefined {
   const rule = (line: string) => horizontalRule(line) || /^\s*▔{20,}\s*$/.test(line);
   const bottomPanel = lines.findLastIndex(rule);
   if (bottomPanel >= 0) {
     const panel = lines.slice(bottomPanel + 1);
-    if (textLine(panel.find(line => textLine(line)) ?? '') === AUTO_MODE_EXISTING) {
-      // On terminals without the prompt glyph Claude uses `>` for the focused numbered option.
-      return panel.map(line => line.replace(/^(\s*)>(?=\s+\d+\.\s)/, '$1❯'));
+    const title = textLine(panel.find(line => textLine(line)) ?? '');
+    if (title === AUTO_MODE_EXISTING || title === CLAUDE_ADD_DIRECTORY_TITLE) {
+      // On terminals without the prompt glyph Claude uses `>` for the focused option.
+      return panel.map(line => line.replace(/^(\s*)>(?=\s)/, '$1❯'));
     }
   }
   // Claude can keep the composer drawn underneath the invitation while the menu owns the keys.
@@ -450,8 +457,11 @@ function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: st
   // The block has to run into the hint, or this is a fragment of something larger.
   if (lines.slice(parsed.end, hint).some(line => textLine(line))) return;
 
-  let titleIndex = -1;
-  for (let index = start - 1; index >= 0; index--) {
+  // The directory warning itself contains a standalone question. Only a complete, ruled
+  // directory panel may cross it, and a reader must be able to see the target before granting access.
+  const first = scoped ? lines.findIndex(line => textLine(line)) : -1;
+  let titleIndex = first >= 0 && textLine(lines[first]!) === CLAUDE_ADD_DIRECTORY_TITLE ? first : -1;
+  for (let index = start - 1; titleIndex < 0 && index >= 0; index--) {
     const raw = lines[index]!;
     const text = textLine(raw);
     if (knownSelectTitle(text)) { titleIndex = index; break; }
@@ -471,13 +481,17 @@ function parseHintedSelect(screen: string, terminal: TerminalIdentity, lines: st
   if (titleIndex < 0) return;
   const title = textLine(lines[titleIndex]!);
   if (title.length > 200) return;
-  if (title === AUTO_MODE_EXISTING && (!scoped || textLine(lines[hint]!) !== AUTO_MODE_HINT
-    || parsed.rows.length !== AUTO_MODE_OPTIONS.length || parsed.rows.some((row, index) => row.label !== AUTO_MODE_OPTIONS[index]))) return;
+  const ruledOptions = title === AUTO_MODE_EXISTING ? [AUTO_MODE_OPTIONS] : title === CLAUDE_ADD_DIRECTORY_TITLE ? ADD_DIRECTORY_OPTIONS : undefined;
+  if (ruledOptions && !scoped) return;
+  const exactOptions = ruledOptions ?? (title === AUTO_MODE_PROPOSAL ? [AUTO_MODE_PROPOSAL_OPTIONS] : undefined);
+  if (exactOptions && (textLine(lines[hint]!) !== CONFIRM_OR_CANCEL || !exactOptions.some(options =>
+    parsed.rows.length === options.length && parsed.rows.every((row, index) => row.label === options[index])))) return;
   const commandPermission = COMMAND_PERMISSION_TITLE.test(title);
   // This exact TRAE surface has four numbered choices. A clipped three-row repaint must not turn
   // into an actionable subset (in particular, one without its reject choice).
   if (commandPermission && (!numbered || parsed.rows.length !== 4)) return;
   const message = lines.slice(titleIndex + 1, start).map(textLine).filter(Boolean).join('\n');
+  if (title === CLAUDE_ADD_DIRECTORY_TITLE && !isAbsolute(message.split('\n', 1)[0]!)) return;
   const kind: NativeInteraction['kind'] = commandPermission ? 'permission' : PLAN_TITLES.test(title) ? 'plan' : 'confirmation';
   return finish(terminal, screen, kind, title, message, parsed.rows, lines.slice(titleIndex, hint + 1).map(textLine));
 }
@@ -570,12 +584,12 @@ export function isKnownBlockingTitle(title: string): boolean {
  *
  * Order matters: the rule-and-question shape is tried before the hint-closed shape, so Cursor's
  * decision surfaces keep their richer title/message extraction. `parseHintedSelect` runs last and
- * only claims screens that end on a CLI key hint. The ruled auto-mode panels are already scoped
+ * only claims screens that end on a CLI key hint. The ruled Claude panels are already scoped
  * to their own title, so they can use the select parser directly without borrowing a preview.
  */
 export function parseChoiceDialog(screen: string, terminal: TerminalIdentity): DialogScreen | undefined {
   const lines = linesOf(screen);
-  const panel = autoModePanel(lines);
+  const panel = ruledSelectPanel(lines);
   if (panel) return parseHintedSelect(screen, terminal, panel, true);
   const plan = parsePlan(screen, terminal, lines);
   // A plan the strict parser turned down was truncated on screen. Approving a plan nobody can

@@ -1,6 +1,8 @@
 import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file.js';
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
+import { withStandingProbe } from './standing.js';
+import { extensionsOffNames } from '../../extensions/toggles.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { CLAUDE_EXTENSION_LAYOUT } from './extensions-layout.js';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +20,7 @@ import { DeferredSteerInputs } from '../shared/deferred-steer.js';
 import { readClaudeShare } from './share-read.js';
 import { launchSource, modelSourceOf } from '../shared/model-source.js';
 import { inputAttachment, materializeNativeInput } from '../attachments.js';
-import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult } from '../types.js';
+import type { NativeBackendAvailability, NativeBackendConfigurePatch, NativeBackendConfigureResult, NativeBackendDriver, NativeBackendHost, NativeInterruptOptions, NativeInterruptOutcome, NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage, NativeFork, NativeShareReadOptions, NativeDriverExtensions, NativeDriverExternal, NativeDriverStored, ExternalHolder, ExternalSessionEntry, ExternalSessionScan, NativePtyLaunchSpec, NativePrewarmRequest, NativePrewarmResult, StandingLaunch } from '../types.js';
 import { MAX_PREVIOUS_NATIVE_SESSIONS } from '../types.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { WarmPool, canonicalPathSync } from '@riffet/plugin-api/kit';
@@ -39,7 +41,7 @@ import { claudeHolders, scanClaudeSessions, type ClaudePaneProcessProvider } fro
 import type { TranscriptSource } from '../../journal/ingest.js';
 import { readClaudeRequests } from './request-records.js';
 import { ClaudeAutoModeChecks } from './auto-mode.js';
-import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, asRecord, configDirOf, profileEnv, providerEnv, pause, screenDialogEndorsed, claudeAvailability, readClaudeOwnerGateway, STANDING_ISOLATION } from './launch.js';
+import { string, executableOf, runHelp, backendId, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, asRecord, configDirOf, profileEnv, providerEnv, pause, screenDialogEndorsed, claudeAvailability, readClaudeOwnerGateway } from './launch.js';
 import { normalizeClaudeModel, selectedModel, validateModelSelection, gatewayCatalogs, claudeGatewayModels, claudeModels } from './models.js';
 import { QUICK_EXIT_MS, QUICK_EXIT_LIMIT, ClaudeSessionRuntime } from './runtime.js';
 import { recordCompatSignal } from '../../compat-signals.js';
@@ -124,24 +126,19 @@ const MAX_SLASH_CATALOGS = 32;
 /** How stale a catalog a send may decide by; skills change when files do, not per message. */
 const SEND_SLASH_CATALOG_MAX_AGE_MS = 10 * 60_000;
 
-/** [launchArgs] are a standing conversation's (its isolation and plugin folders): it lists what that launch loads. */
-function claudeSlashItems(profile: NativeBackendProfileConfig, cwd: string, maxAgeMs: number, launchArgs: readonly string[] = []): Promise<NativeSlashItem[]> {
-  const key = JSON.stringify([profile.id, executableOf(profile), configDirOf(profile), cwd, launchArgs]);
+function claudeSlashItems(profile: NativeBackendProfileConfig, cwd: string, maxAgeMs: number, standing?: StandingLaunch, extensionsOff?: readonly string[]): Promise<NativeSlashItem[]> {
+  // The menu lists disabled skills too. Dispatch only promotes skills the member actually loaded.
+  const disabled = standing ? extensionsOffNames(extensionsOff, 'skill').sort() : [];
+  const key = JSON.stringify([profile.id, executableOf(profile), configDirOf(profile), cwd, standing?.pluginDirs, standing?.skillsDir, standing?.mcpConfigFiles, standing?.publicStateRoot, disabled]);
   const entry = slashCatalogs.get(key) ?? { at: 0 };
   slashCatalogs.delete(key);
   slashCatalogs.set(key, entry);
   if (slashCatalogs.size > MAX_SLASH_CATALOGS) slashCatalogs.delete(slashCatalogs.keys().next().value!);
   if (entry.items && Date.now() - entry.at <= maxAgeMs) return Promise.resolve(entry.items);
-  entry.request ??= probeClaudeSlashItems(executableOf(profile), cwd, profileEnv(profile), launchArgs)
+  entry.request ??= withStandingProbe(standing, cwd, args => probeClaudeSlashItems(executableOf(profile), cwd, profileEnv(profile), args), disabled)
     .then(items => { entry.items = items; entry.at = Date.now(); return items; })
     .finally(() => { entry.request = undefined; });
   return entry.request;
-}
-
-/** What a probe adds to list a standing conversation's extensions as its launch loads them; nothing for any other. */
-function standingArgs(host: NativeBackendHost, project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): string[] {
-  const standing = host.standing?.launch(project, session);
-  return standing ? [...STANDING_ISOLATION, ...standing.pluginDirs.flatMap(dir => ['--plugin-dir', dir]), ...(standing.mcpConfigFiles.length ? ['--mcp-config', ...standing.mcpConfigFiles] : [])] : [];
 }
 
 function isClaudeSessionId(value: string): boolean {
@@ -380,12 +377,13 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
   }
 
   async slashItems(host: NativeBackendHost, project: Project | undefined, profile: NativeBackendProfileConfig, session?: Session): Promise<NativeSlashItem[]> {
-    return await claudeSlashItems(profile, await queryDirectory(project, profile), 0, project ? standingArgs(host, project, session) : []);
+    return await claudeSlashItems(profile, await queryDirectory(project, profile), 0, project ? host.standing?.launch(project, session) : undefined);
   }
 
   private async loadedExtensions(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig) {
     // A standing conversation loads its own directory's extensions only, so that is what is listed for it.
-    return await probeClaudeLoadedExtensions(executableOf(profile), await queryDirectory(project, profile), profileEnv(profile), standingArgs(host, project));
+    const cwd = await queryDirectory(project, profile);
+    return await withStandingProbe(host.standing?.launch(project), cwd, args => probeClaudeLoadedExtensions(executableOf(profile), cwd, profileEnv(profile), args));
   }
 
   async available(_host: NativeBackendHost, profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {
@@ -481,7 +479,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     // Only a message naming a `/token` needs the catalog; one that cannot be listed is sent as
     // typed and judged by its text alone.
     const items = slashTokens(sourceText).length
-      ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, standingArgs(host, request.project, session)).catch(() => undefined)
+      ? await claudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, host.standing?.launch(request.project, session), session.extensionsOff).catch(() => undefined)
       : undefined;
     const leading = items ? leadWithInlineSkill(sourceText, items) : sourceText;
     const text = leading === sourceText ? request.input.text : `${leading}${request.input.text.slice(sourceText.length)}`;

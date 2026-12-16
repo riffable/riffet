@@ -39,6 +39,25 @@ const atComposer = (screen: string) => {
   expect(parseDialog(screen, terminal)).toBeUndefined();
 };
 
+function additionalDirectoryTrust(screen: string, focus: number) {
+  const dialog = parseDialog(screen, terminal);
+  expect(dialog).toMatchObject({
+    focus,
+    interaction: {
+      kind: 'confirmation', title: 'Adding a new directory:',
+      actions: [
+        { id: 'option:option-0', label: 'No, exit' },
+        { id: 'option:option-1', label: 'Yes, add it' },
+      ],
+    },
+  });
+  expect(dialog?.interaction.message).toContain('/workspace/');
+  expect(dialog?.interaction.message).not.toMatch(/No, exit|Yes, add it|Enter to confirm/);
+  expect(claudeScreenInteraction(screen, terminal)).toBeUndefined();
+  expect(inspectClaudeScreen(screen, terminal, () => true)).toMatchObject({ kind: 'shared', keyboard: 'dialog' });
+  return dialog;
+}
+
 const expectations: Record<string, (screen: string, version: string) => void> = {
   'initial-theme': screen => {
     expect(inspectClaudeScreen(screen, terminal, () => false)).toMatchObject({
@@ -214,6 +233,43 @@ const expectations: Record<string, (screen: string, version: string) => void> = 
     const composer = `${'─'.repeat(100)}\n❯ pending draft\n${'─'.repeat(100)}`;
     expect(claudeTerminalBlocker(`${screen}\n● Still working`)).toBeUndefined();
     expect(claudeTerminalBlocker(`${screen}\n${composer}`)).toBeUndefined();
+  },
+  'additional-directory-trust': screen => {
+    const original = additionalDirectoryTrust(screen, 0);
+    for (const changed of [`❯ Earlier request\n⏺ Earlier response\n${screen}`, screen.replace('❯ No, exit', '> No, exit')]) {
+      expect(parseDialog(changed, terminal)?.interaction.id).toBe(original?.interaction.id);
+    }
+    for (const incomplete of [
+      screen.replace(/^ +Yes, add it\n/m, ''),
+      screen.replace('❯ No, exit', '  No, exit'),
+      screen.replace(/^ +\/workspace\/.*$/m, ''),
+    ]) {
+      expect(parseDialog(incomplete, terminal)).toBeUndefined();
+      expect(claudeScreenInteraction(incomplete, terminal)).toBeUndefined();
+      expect(inspectClaudeScreen(incomplete, terminal, () => true)).toMatchObject({
+        kind: 'terminal', keyboard: 'terminal_blocker', requiredAction: { reason: 'terminal', target: 'terminal' },
+      });
+    }
+  },
+  'additional-directory-trust-allow-focused': screen => { additionalDirectoryTrust(screen, 1); },
+  'additional-directory-command': screen => {
+    const current = parseDialog(screen, terminal);
+    expect(current?.interaction.actions.map(action => action.label)).toEqual(['No, leave it out', 'Yes, add it']);
+    const moved = screen.replace('❯ No, leave it out', '  No, leave it out').replace('  Yes, add it', '❯ Yes, add it');
+    expect(parseDialog(moved, terminal)).toMatchObject({
+      focus: 1,
+      interaction: { id: current?.interaction.id, revision: current?.interaction.revision },
+    });
+    const beforeFocus = screen.replace('❯ No, leave it out', '  No, leave it out');
+    const wrapped = screen.replace('Enter to confirm · Esc to cancel', 'Esc to cancel · To add it, press ↓ to Yes,\n then Enter');
+    for (const redraw of [beforeFocus, wrapped]) {
+      expect(redraw).not.toBe(screen);
+      expect(parseDialog(redraw, terminal)).toBeUndefined();
+      expect(claudeScreenInteraction(redraw, terminal)).toBeUndefined();
+      expect(inspectClaudeScreen(redraw, terminal, () => true)).toMatchObject({
+        kind: 'terminal', keyboard: 'terminal_blocker', requiredAction: { reason: 'terminal', target: 'terminal' },
+      });
+    }
   },
   'auto-mode-setup-existing': screen => {
     const original = parseDialog(screen, terminal);

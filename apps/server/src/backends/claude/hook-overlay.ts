@@ -8,6 +8,7 @@ import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { shellQuote, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
+import { standingDirectories, standingLaunchArgs } from './standing.js';
 import { selectedFast } from './models.js';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -88,7 +89,7 @@ export class ClaudeHookOverlay {
     this.unregisterHooks = this.deps.bridge.register(this.deps.nativeSessionId, this.deps.onHook, [this.deps.session().id, ...ids]);
   }
 
-  async ensureHookServer(model: string | undefined, maxTokens?: number): Promise<void> {
+  async ensureHookServer(model: string | undefined, maxTokens?: number): Promise<{ args: string[]; mcpConfigFiles: string[]; compactAtTokens?: number } | undefined> {
     const draft = this.deps.draft;
     if (draft) {
       const bridge = await this.deps.bridge.start();
@@ -147,8 +148,10 @@ export class ClaudeHookOverlay {
     // A standing conversation's skills are the ones in its directory. The CLI's own (code review, plugin authoring…)
     // are for coding work: `disableBundledSkills` drops them, and `plugin-authoring`, which comes with a built-in
     // plugin that switch leaves in place, is turned off by name.
-    const offSkills = [...LAUNCH_OFF_SKILLS, ...extensionsOffNames(extensionsOff, 'skill'), ...(standing ? STANDING_OFF_SKILLS : [])];
+    const disabledSkills = extensionsOffNames(extensionsOff, 'skill');
+    const offSkills = [...LAUNCH_OFF_SKILLS, ...disabledSkills, ...(standing ? STANDING_OFF_SKILLS : [])];
     const offMcp = extensionsOffNames(extensionsOff, 'mcp');
+    const additionalDirectories = standing ? standingDirectories(standing, this.deps.project.cwd) : [];
     const overlay = {
       ...owner.settings,
       ...(Object.keys(provider).length || owner.env ? { env: { ...owner.env, ...provider } } : {}),
@@ -158,6 +161,7 @@ export class ClaudeHookOverlay {
       // The workbench's own tools act only on this conversation; asking before each would make a
       // wake-up or notice wait for a reader who may be away. Permission rules merge across sources.
       ...(riffetMcp || standing ? { permissions: {
+        ...(additionalDirectories.length ? { additionalDirectories } : {}),
         ...(riffetMcp || standing?.allow?.length ? { allow: [...(riffetMcp ? [`mcp__${riffetMcp.name}`] : []), ...(standing?.allow ?? [])] } : {}),
         // A deny rule holds in every permission mode. It stops the CLI's file tools, not a shell command.
         ...(standing?.protectedFiles.length || standing?.hiddenPaths?.length ? { deny: [
@@ -204,6 +208,11 @@ export class ClaudeHookOverlay {
     };
     await writeFile(this.overlayFile!, `${JSON.stringify(overlay)}\n`, { mode: 0o600 });
     await chmod(this.overlayFile!, 0o600);
+    if (standing) return {
+      args: await standingLaunchArgs(standing, this.deps.project.cwd, this.tempDir, disabledSkills),
+      mcpConfigFiles: standing.mcpConfigFiles,
+      compactAtTokens: standing.compactAtTokens,
+    };
   }
 
   async dispose(): Promise<void> {

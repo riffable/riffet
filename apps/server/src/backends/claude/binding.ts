@@ -1,19 +1,17 @@
 import type { ClaudeTranscriptReads } from './transcript-reads.js';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { NativeStatus, Project, Session, TerminalInfo } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
 import { isVerifiedCliVersion, parseVersion } from '../shared/cli-version.js';
-import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage, StandingLaunch } from '../types.js';
+import type { NativeBackendHost, NativeBackendProfileConfig, NativeControlMessage } from '../types.js';
 import { captureTranscriptFile, type TranscriptFileStamp } from '../shared/transcript-file.js';
 import { ClaudeHookBridge } from './hook-bridge.js';
 import { findClaudeTranscript } from './transcript-files.js';
-import { canonicalPathSync, isWithinPath, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
-import { string, executableOf, runHelp, STANDING_ISOLATION, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, canUnwindLocalOverlay, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
+import { string, executableOf, runHelp, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, canUnwindLocalOverlay, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -318,7 +316,7 @@ export class ClaudeTerminalBinding {
     const adopted = this.stagedConfig ? undefined : await this.adoptExistingTerminal();
     if (adopted) return adopted;
     const context = await launchContext(this.profile, model);
-    await this.deps.overlay.ensureHookServer(model, context.maxTokens);
+    const standing = await this.deps.overlay.ensureHookServer(model, context.maxTokens);
     const configDir = configDirOf(this.profile);
     // The workspace-trust dialog appears before any session exists, so no hook can answer it. Claude
     // Code persists the answer per project; recording it here is what keeps the launch in the web
@@ -336,7 +334,6 @@ export class ClaudeTerminalBinding {
       // What the old CLI left behind is history: it is read before the launch, which then starts turn-free.
       await this.deps.refreshTranscript();
     }
-    const standing = this.deps.host.standing?.launch(this.deps.project, this.deps.session());
     const mcpConfigs = [this.deps.overlay.mcpConfigFile, ...(standing?.mcpConfigFiles ?? [])].filter((file): file is string => Boolean(file));
     const args = [
       ...(oldTranscript ? ['--resume', this.deps.nativeSessionId] : ['--session-id', this.deps.nativeSessionId]),
@@ -344,7 +341,7 @@ export class ClaudeTerminalBinding {
       // (a standing conversation loads its own directory's instead).
       ...(mcpConfigs.length ? ['--mcp-config', ...mcpConfigs] : []),
       '--settings', this.deps.overlay.overlayFile!,
-      ...(standing ? await this.standingArgs(standing, context.maxTokens) : []),
+      ...(standing ? await this.standingArgs(standing.args, standing.compactAtTokens, context.maxTokens) : []),
       ...modelArgs(model, context.long),
       ...permissionArgs(current.approval ?? string(this.profile.config.approval)),
     ];
@@ -432,47 +429,11 @@ export class ClaudeTerminalBinding {
     });
   }
 
-  /**
-   * A standing conversation (docs/ASSISTANT.md §4, docs/TEAM.md §3.3) runs with its member system prompt
-   * replacing the CLI's, and the owner's user settings, skills, plugins and MCP servers left out. For
-   * project-scoped members whose `cwd` is a code repository rather than `<memberDir>`, `--add-dir` grants
-   * access to the member directory and `--append-system-prompt-file` injects the member's `AGENTS.md` and
-   * shared `USER.md` alongside the repo's own `CLAUDE.md`.
-   */
-  private async standingArgs(standing: StandingLaunch, maxTokens?: number): Promise<string[]> {
-    const args = ['--system-prompt-file', standing.systemPromptFile, ...STANDING_ISOLATION, ...standing.pluginDirs.flatMap(dir => ['--plugin-dir', dir])];
-    const realPath = (path: string) => { try { return realpathSync(path); } catch { return resolve(path); } };
-    const memberDir = dirname(standing.memoryDir);
-    const projectScoped = realPath(memberDir) !== realPath(this.deps.project.cwd);
-    if (projectScoped && existsSync(memberDir)) {
-      args.push('--add-dir', memberDir);
-      const memoryReal = realPath(standing.memoryDir);
-      const sections: string[] = [];
-      for (const file of standing.instructionFiles) {
-        // Claude Code loads `<memberDir>/memory/MEMORY.md` via `autoMemoryDirectory`; inject member rules and profile.
-        if (realPath(file).startsWith(`${memoryReal}${sep}`)) continue;
-        let text: string;
-        try { text = readFileSync(file, 'utf8').trim(); } catch { continue; }
-        if (!text) continue;
-        const memberReal = canonicalPathSync(memberDir);
-        const fileReal = canonicalPathSync(file);
-        const rel = relative(memberReal, fileReal).split(sep).join('/');
-        const heading = rel && isWithinPath(memberReal, fileReal) ? rel : basename(file);
-        sections.push(`# ${heading}\n\n${text}`);
-      }
-      if (sections.length) {
-        const appendFile = join(dirname(standing.systemPromptFile), `member-instructions-${basename(standing.systemPromptFile)}`);
-        const content = `${sections.join('\n\n')}\n`;
-        let existing: string | undefined;
-        try { existing = readFileSync(appendFile, 'utf8'); } catch { /* absent */ }
-        if (existing !== content) writeFileSync(appendFile, content, { mode: 0o600 });
-        args.push('--append-system-prompt-file', appendFile);
-      }
-    }
-    if (standing.compactAtTokens && standing.compactAtTokens > 0 && (maxTokens === undefined || maxTokens > standing.compactAtTokens)) {
+  private async standingArgs(args: string[], compactAtTokens?: number, maxTokens?: number): Promise<string[]> {
+    if (compactAtTokens && compactAtTokens > 0 && (maxTokens === undefined || maxTokens > compactAtTokens)) {
       // A gateway model with a declared window no larger than the threshold already summarizes before it.
       const probe = await runHelp(executableOf(this.profile)).catch(() => undefined);
-      if (probe?.help.includes('--autocompact')) args.push('--autocompact', String(standing.compactAtTokens));
+      if (probe?.help.includes('--autocompact')) args.push('--autocompact', String(compactAtTokens));
     }
     return args;
   }
