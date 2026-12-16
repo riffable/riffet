@@ -43,6 +43,8 @@ export class SyncCache {
   private contexts = new Map<string, NativeContext | undefined>();
   /** Recently deleted conversations: no new read or write for them. */
   private readonly deleted = new Set<string>();
+  private readonly forgetListeners = new Set<(sessionId: string) => void>();
+  private readonly clearListeners = new Set<() => void>();
   private lastSavedAt = 0;
 
   constructor(
@@ -50,6 +52,16 @@ export class SyncCache {
     private readonly limit = CACHE_SESSIONS,
     private readonly deletedLimit = CACHE_DELETED_LIMIT,
   ) {}
+
+  onForget(listener: (sessionId: string) => void): () => void {
+    this.forgetListeners.add(listener);
+    return () => { this.forgetListeners.delete(listener); };
+  }
+
+  onClear(listener: () => void): () => void {
+    this.clearListeners.add(listener);
+    return () => { this.clearListeners.delete(listener); };
+  }
 
   /** This tab's copy, without waiting. */
   peek(sessionId: string): LaneHeld | undefined {
@@ -121,6 +133,7 @@ export class SyncCache {
       this.deleted.delete(oldest);
     }
     this.contexts.delete(sessionId);
+    for (const listener of [...this.forgetListeners]) listener(sessionId);
     await this.drop(sessionId);
   }
 
@@ -133,6 +146,7 @@ export class SyncCache {
     this.epoch += 1;
     this.trimMemory();
     this.deleted.clear();
+    for (const listener of [...this.clearListeners]) listener();
     await this.backend?.clear().catch(() => undefined);
   }
 

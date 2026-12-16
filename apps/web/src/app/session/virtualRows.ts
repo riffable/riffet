@@ -4,8 +4,58 @@ import type { TranscriptRow } from './transcriptRows';
 export const VIRTUAL_MIN_ROWS = 150;
 /** Once windowed, stay windowed until the list falls this far, so a row count at the edge cannot flap. */
 export const VIRTUAL_RELEASE_ROWS = 100;
-/** What a row not yet measured counts for. */
+/** What a row not yet measured counts for when no row-specific estimate applies. */
 export const ESTIMATED_ROW_HEIGHT = 88;
+/** Approximate characters per wrapped line used for pre-measurement row height estimates. */
+const ESTIMATE_CHARS_PER_LINE = 72;
+/** Cap scanned text length so height estimation stays O(1) on giant replies (result clamps anyway). */
+const ESTIMATE_SCAN_MAX_CHARS = 4_096;
+
+function estimateTextLines(text: string): number {
+  if (!text) return 1;
+  const limit = Math.min(text.length, ESTIMATE_SCAN_MAX_CHARS);
+  let lines = 1;
+  let col = 0;
+  for (let index = 0; index < limit; index += 1) {
+    if (text.charCodeAt(index) === 10) {
+      lines += 1;
+      col = 0;
+    } else {
+      col += 1;
+      if (col >= ESTIMATE_CHARS_PER_LINE) {
+        lines += 1;
+        col = 0;
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * Estimates an unmeasured row's height in pixels from its kind and content size so virtual scroll
+ * positions and jump targets stay accurate before rows enter the DOM.
+ */
+export function estimateRowHeight(row: TranscriptRow): number {
+  if (row.type === 'process') {
+    return row.running || !row.canAutoFold ? Math.min(1200, 44 + row.items.length * 32) : 44;
+  }
+  if (row.type === 'trigger') {
+    return Math.min(72, 48 + Math.max(0, row.notices.length - 1) * 12);
+  }
+  switch (row.item.kind) {
+    case 'user':
+      return Math.min(320, Math.max(56, 56 + estimateTextLines(row.item.text) * 22));
+    case 'assistant':
+      return Math.min(900, Math.max(64, 48 + estimateTextLines(row.item.text) * 24));
+    case 'activity':
+      return 48;
+    case 'status':
+    case 'task_notification':
+      return 56;
+    default:
+      return 64;
+  }
+}
 /** The part of a row's height that a new column width does not rewrap: about one line with its gaps. */
 const UNWRAPPED_HEIGHT = 48;
 /** Least extra distance kept mounted above and below the viewport. */
@@ -42,7 +92,7 @@ export function buildLayout(rows: readonly TranscriptRow[], heights: ReadonlyMap
   const turnRows: number[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
-    offsets[index + 1] = offsets[index]! + (heights.get(row.key) ?? ESTIMATED_ROW_HEIGHT);
+    offsets[index + 1] = offsets[index]! + (heights.get(row.key) ?? estimateRowHeight(row));
     if (row.type === 'item' && row.item.kind === 'user') turnRows.push(index);
   }
   let byKey: Map<string, number> | undefined;

@@ -1147,4 +1147,46 @@ describe('timeline service', () => {
     expect((await env.service.find(S, 'main', 'NEEDLE', '/work/app')).total).toBe(5);
     env.close();
   });
+
+  it('returns window-independent toolSummaries including evicted subagent briefs and prioritizes running items when capped', async () => {
+    const env = open();
+    env.writer.turnStarted('t0', stamp(++tick));
+    const longPrompt = 'p'.repeat(700);
+    commit(env, user('u0', 't0', 'delegate'), tool('k0', 't0', 'task-early', 'in_progress', {
+      rawInput: { description: '  Inspect parser  ', prompt: `  ${longPrompt}  ` },
+    }));
+    const child = env.writer.child('task-early', 'agent-early');
+    child.turnStarted('c0', stamp(++tick));
+    child.commit({ events: [answer('ca0', 'c0', 'working')], cursor: '1' });
+    env.writer.activities.apply({
+      id: 'claude:agent-early', kind: 'background_task', status: 'running', title: 'Inspect parser',
+      toolCallId: 'task-early', task: { kind: 'agent' }, startedAt: stamp(++tick),
+    });
+    env.writer.turnEnded('t0', 'completed', stamp(++tick));
+    // Push the spawning tool row far before a 50-row snapshot window, adding two completed jobs after it.
+    for (let index = 1; index <= 25; index += 1) turn(env, index);
+    await env.ready('sub:task-early');
+    await env.ready();
+    env.setJob({ toolCallId: 'call-24', title: 'done-1', command: 'echo 1', status: 'succeeded' });
+    env.setJob({ toolCallId: 'call-25', title: 'done-2', command: 'echo 2', status: 'succeeded' });
+    await new Promise(resolve => setTimeout(resolve, 25));
+    await env.ready();
+
+    const snap = [...env.service.snapshot(S, 'main', { rows: 50 }).parts()].flatMap(p => p.rows);
+    expect(snap.some(row => row.key === 'tool:task-early')).toBe(false);
+
+    const summaries = env.service.toolSummaries(S, 'main');
+    expect(summaries.map(s => s.toolCallId)).toEqual(['task-early', 'call-24', 'call-25']);
+    expect(summaries[0]).toMatchObject({
+      key: 'tool:task-early',
+      toolCallId: 'task-early',
+      subagent: { lane: 'sub:task-early', agentId: 'agent-early', running: true },
+      activity: { id: 'claude:agent-early', status: 'running' },
+      brief: { title: 'Inspect parser', detail: 'p'.repeat(500) },
+    });
+
+    // When capped to 2, the running subagent is kept alongside the newest completed job.
+    expect(env.service.toolSummaries(S, 'main', 2).map(s => s.toolCallId)).toEqual(['task-early', 'call-25']);
+    env.close();
+  });
 });

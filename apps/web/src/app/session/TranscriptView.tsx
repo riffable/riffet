@@ -7,7 +7,7 @@ import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { Button } from '@/components/ui/button';
 import { cn, scrollBehavior, str } from '@/lib/utils';
 import { DEFAULT_CONTENT_WIDTH, MAX_CONTENT_WIDTH, MIN_CONTENT_WIDTH, discardContentWidthPreview, previewContentWidth, resetContentWidth, setContentWidth } from '@/lib/content-width';
-import type { LaneFind, NativeRunRecovery, DiscussionSource, Run, RunMetrics, TurnOutlineV3 } from '@contracts';
+import type { LaneFind, NativeActivity, NativeRunRecovery, DiscussionSource, Run, RunMetrics, TurnOutlineV3 } from '@contracts';
 import type { NativeHistoryLoadState } from './transcriptLoad';
 import { transcriptLoadView } from './transcriptLoad';
 import type { TimelineItem } from './model';
@@ -39,6 +39,7 @@ import { TranscriptFindBar, useTranscriptFind } from './transcriptFind';
 import { useTranscriptFocus } from './useTranscriptFocus';
 
 const noSubscription = () => () => {};
+const persistedResetVersions = new WeakMap<Map<string, number>, number>();
 
 interface Props {
   /** A small embedded chat uses its own width and omits main-conversation navigation. */
@@ -131,6 +132,11 @@ interface Props {
    * block may fold. Absent, a block still refuses to fold without a final answer or with a live run.
    */
   turnStatusByTurn?: ReadonlyMap<string, TurnOutlineV3['status']>;
+  /** Linked background activities from lane tool summaries (survive when launching tool rows leave the window). */
+  linkedActivities?: readonly NativeActivity[];
+  /** Warm-cached row height map and remembered disclosure state persisted across session switches. */
+  persistedHeights?: Map<string, number>;
+  persistedRemembered?: Map<string, unknown>;
   /** A search result asked to see one message: scrolled to, and highlighted briefly. */
   focus?: MessageFocus;
   /**
@@ -140,7 +146,7 @@ interface Props {
   progress?: ReactNode;
 }
 
-export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, failureNavigation, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, focus, outlineTarget, progress: suppliedProgress }: Props) {
+export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, failureNavigation, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, linkedActivities, persistedHeights, persistedRemembered, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
@@ -173,7 +179,10 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
    * the list knows where each row sits, which is what scrolling to a row, restoring a reading
    * position and the turn rail ask when the row itself is not in the DOM.
    */
-  const heights = useRef(new Map<string, number>());
+  const ownHeights = useRef(new Map<string, number>());
+  const activeHeights = persistedHeights ?? ownHeights.current;
+  const heights = useRef(activeHeights);
+  heights.current = activeHeights;
   const heightsSession = useRef({ sessionId, resetVersion });
   const layoutCache = useRef<{ rows: readonly TranscriptRow[]; layout: RowLayout; dirty: boolean } | null>(null);
   const listMarker = useRef<HTMLDivElement>(null);
@@ -183,10 +192,10 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
   const renderedSegments = useRef<readonly Segment[]>([]);
   const [windowTick, setWindowTick] = useState(0);
   const rowLayoutChange = useRef<() => void>(() => {});
-  const rowObserver = useMemo(() => createRowObserver(heights.current, () => {
+  const rowObserver = useMemo(() => createRowObserver(activeHeights, () => {
     if (layoutCache.current) layoutCache.current.dirty = true;
     rowLayoutChange.current();
-  }), []);
+  }), [activeHeights]);
   useEffect(() => () => rowObserver.disconnect(), [rowObserver]);
   const layoutFor = useCallback((rows?: readonly TranscriptRow[]): RowLayout | undefined => {
     const cached = layoutCache.current;
@@ -632,10 +641,10 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     // Later tool output can regroup a reply into a process row. Defer that reparenting too,
     // otherwise it unmounts the selected Markdown even when its own text rendering is held.
     if (heldSelection.current && plannedTurns.current) return plannedTurns.current;
-    const next = transcriptTurns(displayTimeline, running, metricsByRun, plannedTurns.current, activeTurnId, turnStatusByTurn);
+    const next = transcriptTurns(displayTimeline, running, metricsByRun, plannedTurns.current, activeTurnId, turnStatusByTurn, linkedActivities);
     plannedTurns.current = next;
     return next;
-  }, [displayTimeline, timelineVersion, earlierTopicsCollapsed, running, metricsByRun, activeTurnId, turnStatusByTurn, selectionRevision]);
+  }, [displayTimeline, timelineVersion, earlierTopicsCollapsed, running, metricsByRun, activeTurnId, turnStatusByTurn, linkedActivities, selectionRevision]);
   // Flat, not one parent per turn: older history or a settled slash command can move a turn's
   // boundary, and a row re-parented that way would remount and drop its expanded state.
   // Each row also gets a deterministic turn-scoped slot (`turnId:kind:ordinal`) so reading anchors
@@ -659,8 +668,13 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     return { rowsAll: rows, slotByKey: slots };
   }, [rowTurns]);
   latestTurn.current = rowTurns.at(-1)?.rows[0]?.key;
+  if (persistedHeights) {
+    const knownReset = persistedResetVersions.get(persistedHeights);
+    if (knownReset !== undefined && knownReset !== resetVersion) persistedHeights.clear();
+    persistedResetVersions.set(persistedHeights, resetVersion);
+  }
   if (heightsSession.current.sessionId !== sessionId || heightsSession.current.resetVersion !== resetVersion) {
-    heights.current.clear();
+    if (!persistedHeights) ownHeights.current.clear();
     layoutCache.current = null;
     heightsSession.current = { sessionId, resetVersion };
     headKey.current = undefined;
@@ -770,7 +784,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
   };
 
   /** What rows keep across being windowed out and back (`useRemembered`), for this conversation only. */
-  const remembered = useMemo(() => new Map<string, unknown>(), [sessionId]);
+  const remembered = useMemo(() => persistedRemembered ?? new Map<string, unknown>(), [persistedRemembered, sessionId]);
   const rowIndex = useMemo<RowIndex>(() => ({
     active: () => windowed.current,
     topOf: locate,

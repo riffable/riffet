@@ -105,11 +105,12 @@ const MAX_KEPT = 1000;
 const rect = (value: DOMRectReadOnly): Rect => ({ x: Math.round(value.x), y: Math.round(value.y), width: Math.round(value.width), height: Math.round(value.height) });
 
 /**
- * Starts reporting layout shifts in development: each one to the console (unless [log] is false)
- * and to `window.__layoutShifts`, and to [onShift]. Returns the function that stops it.
+ * Starts reporting layout shifts in development (or in any build when [force] is true): each one to
+ * the console (unless [log] is false) and to `window.__layoutShifts`, and to [onShift]. Returns the
+ * function that stops it.
  */
-export function installLayoutShiftMonitor({ log = true, onShift }: { log?: boolean; onShift?: (record: LayoutShiftRecord) => void } = {}): () => void {
-  if (!import.meta.env.DEV || typeof PerformanceObserver === 'undefined' || !PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) return () => {};
+export function installLayoutShiftMonitor({ log = true, force = false, onShift }: { log?: boolean; force?: boolean; onShift?: (record: LayoutShiftRecord) => void } = {}): () => void {
+  if ((!import.meta.env.DEV && !force) || typeof PerformanceObserver === 'undefined' || !PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) return () => {};
   const shifts = (window.__layoutShifts ??= []);
   const onTransitionDone = (event: TransitionEvent) => {
     if (!PAINT_ONLY.has(event.propertyName)) note(event.timeStamp);

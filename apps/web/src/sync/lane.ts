@@ -413,8 +413,10 @@ export class LaneSync {
         this.historyState = state;
         break;
       }
-      // Session control is not a transcript delta. Hello still returns above; this only continues to `events.control`.
-      case 'control': break;
+      // Session control and window-independent tool summaries pass through to `events.control`.
+      case 'control':
+      case 'toolSummaries':
+        break;
     }
     this.options.events.control?.(frame);
   }

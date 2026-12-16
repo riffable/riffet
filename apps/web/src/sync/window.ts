@@ -11,8 +11,91 @@ export interface WindowLimit { readonly rows: number; readonly bytes: number }
 export type PageMode = 'before' | 'from' | 'around' | 'latest';
 
 const order = (a: TimelineRow, b: TimelineRow) => a.pos - b.pos || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-const encoder = new TextEncoder();
-const sizeOf = (row: TimelineRow) => encoder.encode(JSON.stringify(row)).byteLength;
+
+/** Structural UTF-8 JSON byte size of a string (quotes and JSON escapes included), without allocating. */
+function estimateStringBytes(text: string): number {
+  let bytes = 2;
+  const length = text.length;
+  for (let index = 0; index < length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      if (code >= 0x20) {
+        bytes += code === 0x22 || code === 0x5c ? 2 : 1;
+      } else {
+        bytes += code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d ? 2 : 6;
+      }
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 6;
+      }
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      bytes += 6;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/** Structural UTF-8 JSON byte estimator for wire rows; avoids per-frame JSON.stringify + TextEncoder allocations. */
+function estimateJsonBytes(value: unknown, depth = 0): number {
+  if (value === null) return 4;
+  if (depth > 64) return 4;
+  switch (typeof value) {
+    case 'string':
+      return estimateStringBytes(value);
+    case 'number': {
+      if (!Number.isFinite(value)) return 4;
+      if (Number.isInteger(value) && value >= -9_007_199_254_740_991 && value <= 9_007_199_254_740_991) {
+        if (value === 0) return 1;
+        let n = value < 0 ? -value : value;
+        let digits = value < 0 ? 2 : 1;
+        while (n >= 10) {
+          n = Math.floor(n / 10);
+          digits += 1;
+        }
+        return digits;
+      }
+      return String(value).length;
+    }
+    case 'boolean':
+      return value ? 4 : 5;
+    case 'object': {
+      if (Array.isArray(value)) {
+        let total = 2;
+        for (let index = 0; index < value.length; index += 1) {
+          if (index > 0) total += 1;
+          const item = value[index];
+          total += item === undefined || typeof item === 'function' || typeof item === 'symbol'
+            ? 4
+            : estimateJsonBytes(item, depth + 1);
+        }
+        return total;
+      }
+      let total = 2;
+      let first = true;
+      for (const key in value as Record<string, unknown>) {
+        if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+        const prop = (value as Record<string, unknown>)[key];
+        if (prop === undefined || typeof prop === 'function' || typeof prop === 'symbol') continue;
+        if (!first) total += 1;
+        first = false;
+        total += estimateStringBytes(key) + 1 + estimateJsonBytes(prop, depth + 1);
+      }
+      return total;
+    }
+    default:
+      return 0;
+  }
+}
+
+const sizeOf = (row: TimelineRow) => estimateJsonBytes(row);
 export const isRow = (row: unknown): row is TimelineRow => {
   const value = row as Partial<TimelineRow> | undefined;
   return typeof value?.key === 'string' && typeof value.pos === 'number' && Number.isFinite(value.pos) && typeof value.seq === 'number' && typeof value.kind === 'string';
@@ -122,6 +205,10 @@ export class LaneWindow {
       this.note(row.key, row.seq, row);
       const held = this.byKey.get(row.key);
       if (held && held.row.seq > row.seq) continue;
+      if (held && held.row.pos === row.pos && pendingRow(held.row) === pendingRow(row) && this.covers(row.pos) && this.updateInPlace(held, row)) {
+        changed = true;
+        continue;
+      }
       if (held) { this.remove(row.key); changed = true; }
       if (this.covers(row.pos)) { this.insert(row); changed = true; }
     }
@@ -307,6 +394,40 @@ export class LaneWindow {
     if (this.recent && (!held || held.seq <= seq)) this.recent.set(key, { seq, ...(row ? { row } : {}) });
   }
 
+  private makeRelease(row: TimelineRow): (() => void) | undefined {
+    if (!row.truncated || !this.releaseExpansion) return undefined;
+    const release = () => {
+      if (this.byKey.get(row.key)?.release === release) this.releaseExpansion?.(row.key);
+    };
+    return release;
+  }
+
+  private updateInPlace(held: { row: TimelineRow; bytes: number; release?: () => void }, row: TimelineRow): boolean {
+    const list = pendingRow(row) ? this.pending : this.placed;
+    let index = list.length - 1;
+    if (index < 0 || list[index]!.key !== row.key) {
+      let low = 0;
+      let high = list.length;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (order(list[middle]!, row) < 0) low = middle + 1;
+        else high = middle;
+      }
+      index = low;
+    }
+    if (index >= list.length || list[index]!.key !== row.key) return false;
+    if (held.row.seq !== row.seq || !row.truncated) this.dropExpanded(row.key);
+    const nextBytes = sizeOf(row);
+    const release = this.makeRelease(row);
+    list[index] = release ? Object.assign({ ...row }, { [rowExpansionRelease]: release }) : row;
+    this.baseBytes += nextBytes - held.bytes;
+    held.row = row;
+    held.bytes = nextBytes;
+    held.release = release;
+    this.view = undefined;
+    return true;
+  }
+
   private insert(row: TimelineRow): void {
     const list = pendingRow(row) ? this.pending : this.placed;
     let low = 0;
@@ -316,9 +437,7 @@ export class LaneWindow {
       if (order(list[middle]!, row) < 0) low = middle + 1;
       else high = middle;
     }
-    const release: (() => void) | undefined = row.truncated && this.releaseExpansion ? () => {
-      if (this.byKey.get(row.key)?.release === release) this.releaseExpansion?.(row.key);
-    } : undefined;
+    const release = this.makeRelease(row);
     list.splice(low, 0, release ? Object.assign({ ...row }, { [rowExpansionRelease]: release }) : row);
     const bytes = sizeOf(row);
     this.byKey.set(row.key, { row, bytes, release });

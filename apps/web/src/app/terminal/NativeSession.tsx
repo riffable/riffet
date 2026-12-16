@@ -831,6 +831,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           onContinueNativeRun={confirmContinueNativeRun}
           onCancelNativeRun={native.cancelNativeRun}
           turnStatusByTurn={native.turnStatusByTurn}
+          linkedActivities={native.linkedActivities}
+          persistedHeights={native.heights}
+          persistedRemembered={native.remembered}
           onRestoreNativeRun={async (run) => {
             const draft = await native.recoverNativeRun(run);
             if (!draft || !recipientAlive.current) return;

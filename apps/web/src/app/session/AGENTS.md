@@ -61,6 +61,8 @@ co-change:
 - 新建会话的 Agent 菜单打开时重读目标服务器 Agent 列表；即使无候选项或模型目录读取失败仍能打开并重新检测。
 - 模型菜单和草稿 `@Agent` 菜单订阅提供商最新额度：菜单打开且页面可见时轮询，读取期间和失败时保留最近成功读数；模型弹窗不显示额度加载状态和刷新按钮。
 - 真实浏览器回放验证入口为 `scripts/replay-transcript.ts`（页面 `apps/web/src/replay/ReplayView.tsx`），可录制并检测非动画位移。
+- `sessionViewCache.ts#WarmSessionView` 随热切池保留子 Agent、作业、`linkedActivities`、实测行高与折叠状态；`useSessionTranscript.ts#useSessionTranscript` 结合车道 `toolSummaries` 与 `TurnOutlineV3.at` 维持窗口无关的活动去重与回合计时。
+- `TranscriptRowView.tsx#TranscriptRowView` 对 `ToolRun` 维护不可变 `ToolRunSlice` 切片；已确认展开的末尾工具组以被动 `tool-run-confirmed` 标记在热恢复期间保持展开，合并吸收尾部时经 `absorbedTail` + `Collapse` `still` 同步落位。
 
 ## 排障
 

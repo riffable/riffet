@@ -4,7 +4,7 @@ import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, Nati
 import { api, listNativeSendRequests, removeNativeSendRequest } from '@/lib/api';
 import { createStore, useStore } from '@/lib/store';
 import { confirmSessionGone } from '@/lib/session-deletion';
-import { browserCache, browserTransport, documentVisibility } from '@/sync/browser';
+import { browserCache, browserRuntimePool, documentVisibility } from '@/sync/browser';
 import type { SyncCache } from '@/sync/cache';
 import type { ControlFrame, LaneOutline, LaneSync } from '@/sync/lane';
 import type { SyncTransport } from '@/sync/protocol';
@@ -15,7 +15,8 @@ import type { Turn } from './TurnRail';
 import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCopies, snapshotWithLocalOutbox } from './nativeOutbox';
 import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
 import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
-import { NativeJobStore, SubagentStore } from './subagents';
+import { createWarmSessionView, dropWarmSessionView, getWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
+import type { SubagentBrief } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
 import type { EarlierLoad } from './useEarlierHistory';
@@ -56,8 +57,11 @@ export interface SyncExtras {
 }
 
 /** What the transcript reads of the engine, published at most once per frame. */
-interface SyncView { rows: readonly TimelineRow[]; resetVersion: number; hasBefore: boolean; hasAfter: boolean; loadingAfter: boolean; activities: NativeActivity[]; outline: LaneOutline; outputs?: SessionOutputsSummary; generation?: string; resumable: boolean; control?: SessionControlSnapshot }
-const blankView = (): SyncView => ({ rows: [], resetVersion: 0, hasBefore: false, hasAfter: false, loadingAfter: false, activities: [], outline: { turnCount: 0, turns: [] }, outputs: undefined, resumable: false, control: undefined });
+interface SyncView { rows: readonly TimelineRow[]; resetVersion: number; hasBefore: boolean; hasAfter: boolean; loadingAfter: boolean; activities: NativeActivity[]; linkedActivities: readonly NativeActivity[]; summaryBriefs: ReadonlyMap<string, SubagentBrief>; outline: LaneOutline; outputs?: SessionOutputsSummary; generation?: string; resumable: boolean; control?: SessionControlSnapshot }
+const EMPTY_ACTIVITIES: readonly NativeActivity[] = [];
+// perf-rules: allow empty shared ReadonlyMap sentinel, never mutated
+const EMPTY_BRIEFS: ReadonlyMap<string, SubagentBrief> = new Map();
+const blankView = (): SyncView => ({ rows: [], resetVersion: 0, hasBefore: false, hasAfter: false, loadingAfter: false, activities: [], linkedActivities: EMPTY_ACTIVITIES, summaryBriefs: EMPTY_BRIEFS, outline: { turnCount: 0, turns: [] }, outputs: undefined, resumable: false, control: undefined });
 
 /** Where an outline turn the rows do not hold stands in the turn list, until its rows are loaded. */
 const OUTLINE_TURN = 'outline-turn:';
@@ -123,41 +127,6 @@ function statusWith(status: NativeStatus, interaction: NativeInteraction | null)
 const liveTasks = (activities: readonly NativeActivity[]) => activities.filter((activity) => activity.kind === 'background_task' && (activity.status === 'running' || activity.status === 'stopping'));
 const sameActivities = (a: readonly NativeActivity[], b: readonly NativeActivity[]) => a.length === b.length && a.every((activity, index) => activity === b[index]);
 
-/** The tool's summaries, whether seen in a loaded window or accepted outside it by the live lane. */
-function writeToolSummaries(rows: readonly TimelineRow[], subagents: SubagentStore, jobs: NativeJobStore, consumed: Map<string, number>): void {
-  for (const row of rows) {
-    if (row.kind !== 'tool' || (!row.job && !row.subagent)) continue;
-    // A page can know more than the live stream has reached. Keep that watermark even after its
-    // row leaves the window, so a delayed live row or older hydration cannot undo its summary.
-    if ((consumed.get(row.key) ?? -1) > row.seq) continue;
-    consumed.set(row.key, row.seq);
-    if (row.job && jobs.get(row.job.toolCallId) !== row.job) jobs.set(row.job);
-    const summary = row.subagent;
-    if (!summary) continue;
-    const toolCallId = typeof row.event.data.toolCallId === 'string' ? row.event.data.toolCallId : summary.lane.slice('sub:'.length);
-    const canonical = subagents.canonical(toolCallId, summary.agentId);
-    const summaryKey = `sub:${canonical}`;
-    const held = subagents.get(toolCallId);
-    // A newer claim under an old alias can name a different agent. Its transcript and descriptive
-    // metadata start afresh; only an unidentified entry or this same agent may supply history.
-    const previous = !held?.agentId || held.agentId === summary.agentId ? held : undefined;
-    // A resumed/repaired child can have several tool rows. Their canonical entry shares one
-    // watermark; an older alias may join it, but must not move its current lane or execution state.
-    if ((consumed.get(summaryKey) ?? -1) > row.seq) {
-      const current = subagents.get(canonical);
-      if (current && previous !== current) subagents.set(toolCallId, current);
-      continue;
-    }
-    consumed.set(summaryKey, row.seq);
-    const startedAt = summary.startedAt ?? row.event.createdAt;
-    if (previous?.agentId === summary.agentId && previous.running === summary.running && previous.title === summary.title && previous.model === summary.model && previous.subagentType === summary.subagentType && previous.lane === summary.lane && previous.status === summary.status && previous.activeTurnId === summary.turnId && previous.startedAt === startedAt && previous.endedAt === summary.endedAt) continue;
-    subagents.set(toolCallId, {
-      ...previous, events: previous?.events ?? [], agentId: summary.agentId, running: summary.running, lane: summary.lane, status: summary.status, activeTurnId: summary.turnId, startedAt, endedAt: summary.endedAt,
-      ...(summary.title ? { title: summary.title } : {}), ...(summary.model ? { model: summary.model } : {}), ...(summary.subagentType ? { subagentType: summary.subagentType } : {}),
-    });
-  }
-}
-
 function historyLoad(state: SessionSyncState): HistoryLoad {
   if (state.connection === 'outdated') return { state: 'error', message: t`服务器版本过旧` };
   // The server's own error: the stream ended for good, or it goes on while the transcript cannot be read.
@@ -188,15 +157,24 @@ function coalesced(run: () => void): { schedule: () => void; flush: () => void; 
 }
 
 function turnsOf(timeline: readonly TimelineItem[]): Turn[] {
-  const keys = timelineTurnKeys(timeline as TimelineItem[]);
+  let missingTurn = false;
+  for (const item of timeline) {
+    if (item.kind === 'user' && !item.turn) { missingTurn = true; break; }
+  }
+  const keys = missingTurn ? timelineTurnKeys(timeline as TimelineItem[]) : undefined;
   const seen = new Set<string>();
-  return timeline.flatMap((item, index) => {
-    if (item.kind !== 'user' || seen.has(keys[index]!)) return [];
-    seen.add(keys[index]!);
+  const turns: Turn[] = [];
+  for (let index = 0; index < timeline.length; index += 1) {
+    const item = timeline[index]!;
+    if (item.kind !== 'user') continue;
+    const turnKey = keys ? keys[index]! : item.turn!;
+    if (seen.has(turnKey)) continue;
+    seen.add(turnKey);
     const event = item.event as typeof item.event & { nativeTurnId?: string };
     const refs = [event.nativeTurnId, item.run?.id ?? event.runId].filter((ref): ref is string => Boolean(ref));
-    return [{ key: item.key, text: item.text.trim() || (item.attachments.length ? t`附件` : ''), at: item.event.createdAt, refs }];
-  });
+    turns.push({ key: item.key, text: item.text.trim() || (item.attachments.length ? t`附件` : ''), at: item.event.createdAt, refs });
+  }
+  return turns;
 }
 
 /** First runs of conversations created here whose stream has since synced: opening one again waits for its history like any other. */
@@ -215,8 +193,10 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   const [tracking] = useState<NativeSessionTracking>(() => ({ sessionId: session.id, runsRevision: 0, transcriptKnown: false, initialRun, sendInFlight: false }));
   const latest = useRef<NativeSessionLatest>({ onSessionChanged, onError, notificationsEnabled, title: session.title, chatActive });
   latest.current = { onSessionChanged, onError, notificationsEnabled, title: session.title, chatActive };
-  const subagents = useMemo(() => new SubagentStore(), [session.id]);
-  const jobs = useMemo(() => new NativeJobStore(), [session.id]);
+  const isolated = Boolean(source);
+  const warmView = useMemo(() => (isolated ? createWarmSessionView(session.id) : getWarmSessionView(session.id)), [session.id, isolated]);
+  const subagents = warmView.subagents;
+  const jobs = warmView.jobs;
   const engine = useRef<SessionSync | undefined>(undefined);
   const state = useStore(store, (current) => current);
   const synced = useStore(view, (current) => current);
@@ -238,33 +218,72 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     const seed = seedFor(session.id);
     const cache = source ? source.cache : browserCache();
     Object.assign(tracking, { sessionId: session.id, initialRun: seed, runsRevision: 0, transcriptKnown: false });
-    // The usage last reported stands until the hello answers, so the meter does not leave and come back on a switch.
-    store.set((current) => ({ ...blankNativeSession(snapshotWithLocalOutbox(session, [], seed)), context: cache?.peekContext(session.id), timelineVersion: current.timelineVersion + 1, resetVersion: current.resetVersion + 1 }));
-    view.set(blankView());
+    const pooled = source ? undefined : browserRuntimePool().acquire(session.id);
+    const sync = pooled
+      ? pooled.sync
+      : new SessionSync({ sessionId: session.id, transport: source!.transport, cache, visibility: documentVisibility });
+    const warm = Boolean(pooled?.warm);
+    engine.current = sync;
     let previousPhase: NativeStatus['phase'] | undefined;
     const completions = new TurnCompletionNotifications();
-    let summaryGeneration: string | undefined;
-    let summaryThread = nativeThread.current.current;
-    let summaryRows: readonly TimelineRow[] | undefined;
-    const summarySeq = new Map<string, number>();
+    if (warm) {
+      const current = sync.store.get();
+      if (current.session) nativeThread.current.current = current.session.nativeSessionId;
+      const connected = current.connection === 'open';
+      const status = connected ? statusWith(current.status, current.interaction) : withoutLive(statusWith(current.status, current.interaction));
+      const echoed = tracking.initialRun ? current.runs.find((run) => run.commandId === tracking.initialRun!.commandId) : undefined;
+      if (echoed) tracking.initialRun = echoed;
+      const seededRuns = snapshotWithLocalOutbox(session, current.runs, tracking.initialRun, tracking.inFlightCommandId);
+      tracking.transcriptKnown = current.loaded;
+      store.set((previous) => ({
+        ...previous,
+        context: current.context ?? cache?.peekContext(session.id),
+        metricsByRun: new Map(current.metrics),
+        status,
+        statusKnown: current.statusKnown || ['retrying', 'failed', 'outdated'].includes(current.connection),
+        loaded: current.loaded,
+        catchingUp: current.catchingUp,
+        connected,
+        historyLoad: historyLoad(current),
+        runs: seededRuns,
+        interrupting: false,
+        runActionIds: new Set(),
+        history: current.generation ? { generation: current.generation, hasMore: current.hasBefore } : undefined,
+        historyStale: false,
+        loadingHistory: current.loadingBefore,
+        timelineVersion: previous.timelineVersion + 1,
+        resetVersion: previous.resetVersion + 1,
+      }));
+      absorbRunMetrics(store, seededRuns);
+      previousPhase = status.phase;
+      completions.hello(nativeThread.current.current, current.outline.turns, Date.now());
+    } else {
+      // The usage last reported stands until the hello answers, so the meter does not leave and come back on a switch.
+      store.set((current) => ({ ...blankNativeSession(snapshotWithLocalOutbox(session, [], seed)), context: cache?.peekContext(session.id), timelineVersion: current.timelineVersion + 1, resetVersion: current.resetVersion + 1 }));
+      view.set(blankView());
+    }
     let blockedResetVersion: number | undefined;
     let blockedGeneration: string | undefined;
     let reattachPanels = false;
+    let linkedSnapshot: readonly NativeActivity[] = warmView.linkedActivities.size ? [...warmView.linkedActivities.values()] : EMPTY_ACTIVITIES;
+    let briefsSnapshot: ReadonlyMap<string, SubagentBrief> = warmView.summaryBriefs.size ? new Map(warmView.summaryBriefs) : EMPTY_BRIEFS;
+    const refreshMetaSnapshots = () => {
+      linkedSnapshot = warmView.linkedActivities.size ? [...warmView.linkedActivities.values()] : EMPTY_ACTIVITIES;
+      briefsSnapshot = warmView.summaryBriefs.size ? new Map(warmView.summaryBriefs) : EMPTY_BRIEFS;
+    };
 
     const syncSummaryIdentity = () => {
       const generation = sync.main.generation;
       const thread = nativeThread.current.current;
-      const generationChanged = summaryGeneration !== generation;
-      const threadChanged = Boolean(summaryThread && summaryThread !== thread);
+      const generationChanged = warmView.summaryGeneration !== generation;
+      const threadChanged = Boolean(warmView.summaryThread && warmView.summaryThread !== thread);
       if (generationChanged || threadChanged) {
         // Live callbacks and window hydration cross the same boundary synchronously: detach first,
         // then forget both stores. A later React effect must not erase the new identity's upserts.
         identityEpoch.current += 1;
         for (const panel of watchedPanels.current) panel.detach();
-        summarySeq.clear();
-        subagents.clear();
-        jobs.clear();
-        summaryRows = undefined;
+        resetWarmSessionView(warmView);
+        refreshMetaSnapshots();
         // Reset leaves the old window on screen. A thread change can also precede its reset; do not
         // seed that window again, even if unrelated live rows change it before its replacement.
         blockedResetVersion = !sync.main.resumable || threadChanged ? sync.store.get().resetVersion : undefined;
@@ -275,8 +294,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         blockedGeneration = threadChanged && !generationChanged && sync.main.resumable ? generation : undefined;
         reattachPanels = true;
       }
-      summaryGeneration = generation;
-      summaryThread = thread;
+      warmView.summaryGeneration = generation;
+      warmView.summaryThread = thread;
       // Raw upserts and window hydration must pass the same identity barrier, including when
       // another old-generation frame arrives without a second identity change.
       if (!sync.main.resumable || blockedResetVersion === sync.store.get().resetVersion || (blockedGeneration !== undefined && blockedGeneration === generation)) return false;
@@ -290,11 +309,18 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     };
     const hydrateSummaries = () => {
       if (!syncSummaryIdentity()) return;
-      const rows = sync.rows();
-      if (summaryRows !== rows) {
-        summaryRows = rows;
-        writeToolSummaries(rows, subagents, jobs, summarySeq);
+      let metaChanged = false;
+      const summaries = sync.store.get().toolSummaries;
+      if (warmView.summaryList !== summaries) {
+        warmView.summaryList = summaries;
+        if (summaries.length) metaChanged = writeLaneToolSummaries(summaries, warmView) || metaChanged;
       }
+      const rows = sync.rows();
+      if (warmView.summaryRows !== rows) {
+        warmView.summaryRows = rows;
+        metaChanged = writeToolSummaries(rows, warmView) || metaChanged;
+      }
+      if (metaChanged) refreshMetaSnapshots();
       attachPanels();
     };
 
@@ -330,6 +356,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       if (tracking.sessionId !== session.id) return;
       if (frame.type === 'hello' || frame.type === 'session') {
         nativeThread.current.current = frame.session.nativeSessionId;
+        hydrateSummaries();
+      } else if (frame.type === 'toolSummaries') {
         hydrateSummaries();
       }
       completions.setThread(nativeThread.current.current);
@@ -385,26 +413,35 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       const syncFlush = document.visibilityState === 'visible'
         && (frame.type === 'hello' || frame.type === 'runs' || frame.type === 'run' || frame.type === 'control' || frame.type === 'outline' || phaseChanged);
       if (syncFlush && sync.rows() !== view.get().rows) publish.flush();
-      else if (frame.type === 'hello') view.set({ control: sync.store.get().control, outline: sync.store.get().outline, outputs: sync.store.get().outputs });
+      else if (frame.type === 'hello') view.set({ control: sync.store.get().control, outline: sync.store.get().outline, outputs: sync.store.get().outputs, linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
+      else if (frame.type === 'toolSummaries') view.set({ linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
       else if (frame.type === 'control') view.set({ control: sync.store.get().control });
       else if (frame.type === 'outline') view.set({ outline: sync.store.get().outline });
       else if (frame.type === 'outputs') view.set({ outputs: sync.store.get().outputs });
     };
-    const sync = new SessionSync({
-      sessionId: session.id, transport: source?.transport ?? browserTransport, cache, visibility: documentVisibility, onControl: control, onClosed: () => { void confirmSessionGone(session.id); },
-      onUpserts: (rows) => {
-        if (!syncSummaryIdentity()) return;
-        writeToolSummaries(rows, subagents, jobs, summarySeq);
-        attachPanels();
-      },
+    const stopControl = sync.subscribeControl(control);
+    const stopUpserts = sync.subscribeUpserts((rows) => {
+      if (!syncSummaryIdentity()) return;
+      if (writeToolSummaries(rows, warmView)) refreshMetaSnapshots();
+      attachPanels();
     });
-    engine.current = sync;
+    const stopClosed = sync.subscribeClosed(() => {
+      void confirmSessionGone(session.id).then((gone) => {
+        if (!gone) return;
+        if (!source) browserRuntimePool().drop(session.id);
+        dropWarmSessionView(session.id);
+      });
+    });
 
     const publish = coalesced(() => {
       const current = sync.store.get();
       const connected = current.connection === 'open';
       tracking.transcriptKnown = current.loaded;
       if (current.synced) { const seed = seedFor(session.id); if (seed) syncedSeeds.add(seed); }
+      if (warmView.heightsResetVersion >= 0 && warmView.heightsResetVersion !== current.resetVersion) {
+        warmView.heights.clear();
+      }
+      warmView.heightsResetVersion = current.resetVersion;
       const load = historyLoad(current);
       store.set((previous) => ({
         connected, loaded: current.loaded, catchingUp: current.catchingUp, loadingHistory: current.loadingBefore,
@@ -421,6 +458,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         return {
           rows: sync.rows(), resetVersion: current.resetVersion, hasBefore: current.hasBefore, hasAfter: current.hasAfter, loadingAfter: current.loadingAfter,
           activities: sameActivities(activities, previous.activities) ? previous.activities : activities,
+          linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot,
           outline: current.outline, outputs: current.outputs, ...(current.generation ? { generation: current.generation } : {}),
           resumable: sync.main.resumable,
           control: current.control,
@@ -527,11 +565,17 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     };
 
     syncToolSummaries.current = hydrateSummaries;
-    void sync.start();
-    // `start` restores a copy held in memory synchronously; its rows must not wait for the next animation frame.
-    if (sync.store.get().loaded) publish.flush();
+    if (!pooled) void sync.start();
+    // A warm pooled session or memory-cached copy is already loaded: hydrate and publish before first paint.
+    if (warm || sync.store.get().loaded) {
+      hydrateSummaries();
+      publish.flush();
+    }
     return () => {
       if (syncToolSummaries.current === hydrateSummaries) syncToolSummaries.current = undefined;
+      stopControl();
+      stopUpserts();
+      stopClosed();
       stopPublishing();
       publish.cancel();
       subagents.lanes = undefined;
@@ -539,11 +583,12 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       // re-attached by the next conversation's effects.
       for (const panel of panels) panel.detach();
       panels.clear();
-      sync.close();
+      if (pooled) pooled.release();
+      else sync.close();
       if (engine.current === sync) engine.current = undefined;
       if (tracking.sessionId === session.id) tracking.sessionId = '';
     };
-  }, [session.id, subagents, jobs]);
+  }, [session.id, warmView, subagents, jobs]);
 
   // A prop-only thread replacement crosses the same synchronous boundary as server frames. Rows
   // and generation are not effect dependencies: a delayed render cannot clear freshly accepted data.
@@ -688,6 +733,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   const loaded = state.loaded || Boolean(seed && keepsInlineReceipt(seed) && !syncedSeeds.has(seed));
   return {
     ...state, sessionId: session.id, control: synced.control, loaded, timelineVersion, resetVersion: synced.resetVersion, store, timeline, turns, turnsVersion, turnStatusByTurn,
+    linkedActivities: synced.linkedActivities, summaryBriefs: synced.summaryBriefs, outlineTurns: synced.outline.turns, heights: warmView.heights, remembered: warmView.remembered,
     inlineRun, hasUnknownSubmission, hasUncertainSubmission, subagents, jobs, retryConnection,
     mayStopStartingRun, interrupting: state.interrupting || synced.control?.stops?.some(item => item.state === 'pending') === true,
     loadOlder, ...commands, respondInteraction, syncInteraction, ...extras,

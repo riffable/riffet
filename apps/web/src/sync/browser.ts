@@ -1,7 +1,9 @@
+import { SESSION_RUNTIME_POOL } from '@contracts';
 import { openEventSource, withClientFeatures, request } from '@/lib/api';
 import { registerCache } from '@/lib/cache-registry';
 import { onTranscriptsCleared } from '@/lib/transcript-store';
 import { CACHE_SESSIONS, idbBackend, SyncCache } from './cache';
+import { SessionRuntimePool } from './pool';
 import { FRAME_TYPES, type SyncTransport } from './protocol';
 import type { Visibility } from './session';
 
@@ -39,6 +41,7 @@ export const documentVisibility: Visibility = {
 };
 
 let cache: SyncCache | undefined;
+let pool: SessionRuntimePool | undefined;
 
 /** The page's one cache, emptied with the stored transcripts when the browser signs out. */
 export function browserCache(): SyncCache {
@@ -49,4 +52,29 @@ export function browserCache(): SyncCache {
     cache = created;
   }
   return cache;
+}
+
+/** The page's one hot session runtime pool, kept warm across switches and cleared on sign-out or deletion. */
+export function browserRuntimePool(): SessionRuntimePool {
+  if (!pool) {
+    const syncCache = browserCache();
+    const created = new SessionRuntimePool({
+      transport: browserTransport,
+      cache: syncCache,
+      visibility: documentVisibility,
+    });
+    syncCache.onForget((sessionId) => created.drop(sessionId));
+    syncCache.onClear(() => created.clear());
+    onTranscriptsCleared(() => { created.clear(); });
+    registerCache('session-runtimes', {
+      size: () => created.size,
+      weight: () => created.totalBytes,
+      limit: SESSION_RUNTIME_POOL.maxEntries,
+      maxWeight: SESSION_RUNTIME_POOL.maxBytes,
+      clear: () => created.trimInactive(),
+      trim: () => created.trimInactive(),
+    });
+    pool = created;
+  }
+  return pool;
 }

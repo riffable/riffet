@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { OUTPUT_BUDGET, SERVER_BUDGET, STORAGE_BUDGET, type NativeActivity, type NativeJob, type Run } from '../../../../packages/contracts/src/index.js';
-import { SYNC_BUDGET, type FileChange, type LaneFind, type SessionOutputDiff, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
+import { SYNC_BUDGET, type FileChange, type LaneFind, type LaneToolBrief, type LaneToolSummary, type SessionOutputDiff, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import { toolTitleOf } from '../../../../packages/timeline/src/toolTitle.js';
 import { isLiveActivity } from '../journal/activity.js';
 import { laneKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
@@ -93,6 +93,7 @@ interface Work { journal: boolean; runs: boolean; jobs: NativeJob[]; subagents: 
 
 /** The files a subagent row names at most; the newest are kept. */
 const MAX_SUBAGENT_CHANGES = 200;
+const MAX_BRIEF_DETAIL_CHARS = 500;
 const laneId = (sessionId: string, lane: SyncLane) => `${sessionId}\n${lane}`;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, Math.floor(value)));
 const MAX_POS = Number.MAX_SAFE_INTEGER;
@@ -218,6 +219,60 @@ export class TimelineService {
   /** The lane's activities still running, newest `limit` of them, in order. */
   liveActivities(sessionId: string, lane: SyncLane, limit: number = SYNC_BUDGET.liveActivities): NativeActivity[] {
     return this.tables.activityRows(sessionId, lane).flatMap(row => row.kind === 'activity' && isLiveActivity(row.activity) ? [row.activity] : []).slice(-limit);
+  }
+
+  /**
+   * Window-independent summaries of live decorated tool rows (subagents, background jobs, linked activities)
+   * across the whole lane, capped at `limit` newest entries while keeping running items first.
+   */
+  toolSummaries(sessionId: string, lane: SyncLane, limit: number = SYNC_BUDGET.liveActivities): LaneToolSummary[] {
+    const head = this.tables.head(sessionId, lane);
+    if (head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0) return [];
+    const summaries: LaneToolSummary[] = [];
+    for (const row of this.tables.decoratedToolRows(sessionId, lane)) {
+      if (row.kind !== 'tool' || (!row.subagent && !row.job && !row.activity)) continue;
+      const rawId = row.event.data.toolCallId;
+      const toolCallId = (typeof rawId === 'string' && rawId)
+        ? rawId
+        : (row.subagent?.lane.startsWith('sub:') ? row.subagent.lane.slice('sub:'.length) : undefined)
+          ?? row.job?.toolCallId
+          ?? row.activity?.toolCallId
+          ?? '';
+      if (!toolCallId) continue;
+      let brief: LaneToolBrief | undefined;
+      if (row.subagent) {
+        const rawInput = row.event.data.rawInput ?? row.event.data.input;
+        if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+          const input = rawInput as Record<string, unknown>;
+          const title = typeof input.description === 'string' ? input.description.trim() : '';
+          if (title) {
+            const rawPrompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+            const detail = rawPrompt ? (rawPrompt.length > MAX_BRIEF_DETAIL_CHARS ? rawPrompt.slice(0, MAX_BRIEF_DETAIL_CHARS) : rawPrompt) : undefined;
+            brief = { title, ...(detail ? { detail } : {}) };
+          }
+        }
+      }
+      summaries.push({
+        key: row.key,
+        seq: row.seq,
+        toolCallId,
+        createdAt: row.event.createdAt,
+        ...(row.subagent ? { subagent: row.subagent } : {}),
+        ...(row.job ? { job: row.job } : {}),
+        ...(row.activity ? { activity: row.activity } : {}),
+        ...(brief ? { brief } : {}),
+      });
+    }
+    if (summaries.length <= limit) return summaries;
+    const isRunning = (s: LaneToolSummary) => Boolean(s.subagent?.running || s.job?.status === 'running' || (s.activity && isLiveActivity(s.activity)));
+    const kept = new Set<number>();
+    for (let i = summaries.length - 1; i >= 0 && kept.size < limit; i -= 1) {
+      if (isRunning(summaries[i]!)) kept.add(i);
+    }
+    for (let i = summaries.length - 1; i >= 0 && kept.size < limit; i -= 1) {
+      if (!kept.has(i)) kept.add(i);
+    }
+    return summaries.filter((_, index) => kept.has(index));
   }
 
   /** Rows by place: before `before`, from `from` on, or around `around`, within the page budget. */

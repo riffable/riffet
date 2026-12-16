@@ -1,4 +1,4 @@
-import type { NativeActivity, NativeContext, NativeInteraction, NativeInteractionResponse, NativeStatus, LaneFind, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, StepMetrics, SyncLane, TimelineRow, TurnProgress } from '@contracts';
+import type { LaneFind, LaneToolSummary, NativeActivity, NativeContext, NativeInteraction, NativeInteractionResponse, NativeStatus, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, StepMetrics, SyncLane, TimelineRow, TurnProgress } from '@contracts';
 import { createStore, type Store } from '@/lib/store';
 import type { SyncCache } from './cache';
 import { LaneSync, type ControlFrame, type LaneConnection, type LaneOutline, type PageResult } from './lane';
@@ -18,10 +18,10 @@ const SAVE_DELAY_MS = 2_000;
 /** Rows in the saved copy per extra SAVE_DELAY_MS between writes. */
 const SAVE_SLOW_ROWS = 400;
 /**
- * An upper bound, not a delay: the local read normally settles in a millisecond and the stream dials
- * as soon as it does. The budget covers a read that never settles, which a browser can leave pending.
+ * An upper bound, not a delay: the local read normally settles in a few milliseconds and the stream
+ * dials as soon as it does. A tight budget prevents a stalled IndexedDB read from delaying SSE start.
  */
-const LOCAL_READ_BUDGET_MS = 2_000;
+const LOCAL_READ_BUDGET_MS = 150;
 
 /**
  * One conversation as the server last said it was. Everything but the rows comes from control
@@ -55,6 +55,8 @@ export interface SessionSyncState {
   outline: LaneOutline;
   /** Server-aggregated net file outputs for the whole conversation; undefined when talking to an older server. */
   outputs?: SessionOutputsSummary;
+  /** Window-independent summaries of decorated tool rows (subagents, jobs, linked activities) in the main lane. */
+  toolSummaries: readonly LaneToolSummary[];
   /** Output speed per run, from `metrics` frames. */
   metrics: ReadonlyMap<string, RunMetrics>;
   step?: StepMetrics;
@@ -110,6 +112,40 @@ function mirrorsRetry({ notice, noticeLevel }: Pick<NativeStatus, 'notice' | 'no
   return noticeLevel === 'warning' && notice !== undefined && progress?.kind === 'retrying' && progress.detail === notice;
 }
 
+function mergeDecoratedToolUpserts(current: readonly LaneToolSummary[], rows: readonly TimelineRow[]): readonly LaneToolSummary[] {
+  let next: LaneToolSummary[] | undefined;
+  let byKey: Map<string, number> | undefined;
+  for (const row of rows) {
+    if (row.kind !== 'tool' || (!row.subagent && !row.job && !row.activity)) continue;
+    const toolCallId = typeof row.event.data.toolCallId === 'string' && row.event.data.toolCallId
+      ? row.event.data.toolCallId
+      : row.subagent?.lane.slice('sub:'.length) ?? row.job?.toolCallId ?? row.activity?.toolCallId;
+    if (!toolCallId) continue;
+    if (!byKey) byKey = new Map(current.map((entry, index) => [entry.key, index]));
+    const index = byKey.get(row.key);
+    const existing = index !== undefined ? (next ?? current)[index] : undefined;
+    if (existing && existing.seq > row.seq) continue;
+    const updated: LaneToolSummary = {
+      key: row.key,
+      seq: row.seq,
+      toolCallId,
+      createdAt: row.event.createdAt,
+      ...(row.subagent ? { subagent: row.subagent } : {}),
+      ...(row.job ? { job: row.job } : {}),
+      ...(row.activity ? { activity: row.activity } : {}),
+      ...(existing?.brief ? { brief: existing.brief } : {}),
+    };
+    if (!next) next = current.slice();
+    if (index !== undefined) {
+      next[index] = updated;
+    } else {
+      byKey.set(row.key, next.length);
+      next.push(updated);
+    }
+  }
+  return next ?? current;
+}
+
 /**
  * A conversation kept in sync: its main lane, the subagent lanes whose panels are open, the copy
  * for the next visit, and the tab's visibility. Framework-free; `useSessionSync` puts it on screen.
@@ -127,6 +163,10 @@ export class SessionSync {
   private readonly cacheEpoch: number;
   private disposed = false;
   private started = false;
+  private suspended = false;
+  private controlListeners = new Set<(frame: ControlFrame) => void>();
+  private upsertListeners = new Set<(rows: readonly TimelineRow[]) => void>();
+  private closedListeners = new Set<() => void>();
   /** Local observation order, not the provider's opaque interaction revision. */
   private interactionSequence = 0;
 
@@ -135,7 +175,7 @@ export class SessionSync {
     this.store = createStore<SessionSyncState>({
       connection: 'connecting', loaded: false, synced: false, catchingUp: true, hasBefore: false, hasAfter: false, loadingBefore: false, loadingAfter: false,
       rowsVersion: 0, resetVersion: 0, status: { phase: 'offline' }, statusKnown: false, interaction: null, runs: [], activities: [],
-      outline: { turnCount: 0, turns: [] }, metrics: new Map(),
+      outline: { turnCount: 0, turns: [] }, toolSummaries: [], metrics: new Map(),
     });
     this.main = this.makeLane('main', {
       rows: (replaced) => {
@@ -143,17 +183,46 @@ export class SessionSync {
         this.publish();
         this.scheduleSave();
       },
-      upserts: (rows) => this.options.onUpserts?.(rows),
+      upserts: (rows) => {
+        const current = this.store.get().toolSummaries;
+        const merged = mergeDecoratedToolUpserts(current, rows);
+        if (merged !== current) this.store.set({ toolSummaries: merged });
+        this.options.onUpserts?.(rows);
+        for (const listener of [...this.upsertListeners]) listener(rows);
+      },
       control: (frame) => this.control(frame),
       state: () => this.publish(),
-      reset: () => { this.interactionSequence += 1; void this.options.cache?.drop(this.options.sessionId); },
+      reset: () => {
+        this.interactionSequence += 1;
+        this.store.set({ toolSummaries: [] });
+        void this.options.cache?.drop(this.options.sessionId);
+      },
     });
   }
 
   get sessionId(): string { return this.options.sessionId; }
   /** Capture before a request; any intervening interaction observation makes its answer obsolete. */
   get interactionVersion(): number { return this.interactionSequence; }
+  get windowBytes(): number { return this.main.window.bytes; }
+  get isLive(): boolean {
+    return !this.disposed && (this.main.connection === 'open' || this.main.connection === 'connecting' || this.main.connection === 'retrying');
+  }
   rows(): readonly TimelineRow[] { return this.main.window.rows(); }
+
+  subscribeControl(listener: (frame: ControlFrame) => void): () => void {
+    this.controlListeners.add(listener);
+    return () => { this.controlListeners.delete(listener); };
+  }
+
+  subscribeUpserts(listener: (rows: readonly TimelineRow[]) => void): () => void {
+    this.upsertListeners.add(listener);
+    return () => { this.upsertListeners.delete(listener); };
+  }
+
+  subscribeClosed(listener: () => void): () => void {
+    this.closedListeners.add(listener);
+    return () => { this.closedListeners.delete(listener); };
+  }
 
   /** A GET snapshot or POST result takes the same engine-and-consumer path as a live interaction. */
   updateInteraction(interaction: NativeInteraction | null, observedVersion: number, submitted?: Pick<NativeInteractionResponse, 'interactionId' | 'revision'>): boolean {
@@ -180,13 +249,43 @@ export class SessionSync {
     }
     if (this.disposed) return;
     if (held) this.main.restore(held);
+    if (this.suspended) {
+      this.main.suspend();
+      return;
+    }
     if (this.main.connection !== 'outdated') this.main.connect();
     if (visibility?.hidden()) this.visibilityChanged();
+  }
+
+  /** Pauses all streams while keeping the full window and sync cursor warm for pooling. */
+  suspend(): void {
+    if (this.disposed) return;
+    this.suspended = true;
+    this.save();
+    clearTimeout(this.hiddenTimer);
+    this.hiddenTimer = undefined;
+    this.eachLane((lane) => lane.suspend());
+  }
+
+  /** Resumes suspended or stale lanes (or starts cold) when a pooled session is re-acquired. */
+  resume(): void {
+    if (this.disposed) return;
+    this.suspended = false;
+    if (!this.started) {
+      void this.start();
+      return;
+    }
+    this.eachLane((lane) => {
+      lane.resume();
+      lane.revive();
+    });
+    if (this.options.visibility?.hidden()) this.visibilityChanged();
   }
 
   /** Redials every lane now; for an outdated server, asks again whether it still is. */
   retry(): void {
     if (this.disposed) return;
+    this.suspended = false;
     if (this.main.connection !== 'outdated') { this.eachLane((lane) => lane.retry()); return; }
     void serverProtocol(this.options.transport, true).then((version) => {
       if (!this.disposed && version >= SYNC_PROTOCOL) this.eachLane((lane) => lane.retry());
@@ -197,11 +296,15 @@ export class SessionSync {
     if (this.disposed) return;
     this.save();
     this.disposed = true;
+    this.suspended = false;
     clearTimeout(this.hiddenTimer);
     clearTimeout(this.saveTimer);
     this.stopVisibility?.();
     this.eachLane((lane) => lane.close());
     this.lanes.clear();
+    this.controlListeners.clear();
+    this.upsertListeners.clear();
+    this.closedListeners.clear();
   }
 
   pageUp(): Promise<PageResult> { return this.main.pageUp(); }
@@ -255,7 +358,11 @@ export class SessionSync {
       sessionId: this.options.sessionId, lane, transport: this.options.transport, events,
       ...(this.options.limit ? { limit: this.options.limit } : {}),
       probe: () => {
-        if (!this.closedReported) { this.closedReported = true; this.options.onClosed?.(); }
+        if (!this.closedReported) {
+          this.closedReported = true;
+          this.options.onClosed?.();
+          for (const listener of [...this.closedListeners]) listener();
+        }
         return serverProtocol(this.options.transport, true).then((version) => version < SYNC_PROTOCOL);
       },
     });
@@ -285,10 +392,12 @@ export class SessionSync {
     }
     switch (frame.type) {
       case 'hello':
+        this.closedReported = false;
         this.store.set({
           status: frame.status, statusKnown: true, interaction: frame.interaction ?? null, runs: Array.isArray(frame.runs) ? frame.runs : [],
           activities: Array.isArray(frame.activities) ? frame.activities : [], context: frame.context, session: frame.session, outline: this.main.outline,
           outputs: this.main.outputs,
+          toolSummaries: Array.isArray(frame.toolSummaries) ? frame.toolSummaries : [],
           // This connection's baseline, including a snapshot that omits control or restarts the revision.
           control: frame.control,
         });
@@ -304,18 +413,21 @@ export class SessionSync {
       case 'activities': this.store.set({ activities: frame.live }); break;
       case 'outline': this.store.set({ outline: this.main.outline }); break;
       case 'outputs': this.store.set({ outputs: this.main.outputs }); break;
+      case 'toolSummaries': this.store.set({ toolSummaries: frame.summaries }); break;
       case 'context': this.store.set({ context: frame.context }); this.options.cache?.rememberContext(this.options.sessionId, frame.context, this.cacheEpoch); break;
       case 'metrics':
         this.store.set((state) => {
-          if (!frame.runId || !frame.run) return { step: frame.metrics };
+          const key = frame.runId ?? (frame.nativeMessageId ? `native:${frame.nativeMessageId}` : undefined);
+          if (!key || !frame.run) return { step: frame.metrics };
           const metrics = new Map(state.metrics);
-          metrics.set(frame.runId, frame.run);
+          metrics.set(key, frame.run);
           return { step: frame.metrics, metrics };
         });
         break;
       case 'session': this.store.set({ session: frame.session }); break;
     }
     this.options.onControl?.(frame);
+    for (const listener of [...this.controlListeners]) listener(frame);
   }
 
   /** The main lane's connection and window as the state shows them. */
@@ -369,7 +481,7 @@ export class SessionSync {
 
   /** Hidden: the copy is written (a phone may discard the tab next) and, after a while, the streams close. Shown: they resume. */
   private visibilityChanged = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.suspended) return;
     if (this.options.visibility?.hidden()) {
       this.save();
       this.hiddenTimer ??= setTimeout(() => {

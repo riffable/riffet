@@ -225,6 +225,22 @@ data class SyncOutline(val turnCount: Long, val turns: List<TurnOutlineV3>)
 @Serializable
 data class SessionOutputsSummary(val items: List<TimelineRow.FileChange>, val total: Long)
 
+@Serializable
+data class LaneToolBrief(val title: String, val detail: String? = null)
+
+/** Window-independent summary of a decorated tool row (subagent, background job, or linked activity). */
+@Serializable
+data class LaneToolSummary(
+    val key: String,
+    val seq: Long,
+    val toolCallId: String,
+    val createdAt: String,
+    val subagent: TimelineRow.Subagent? = null,
+    val job: NativeJob? = null,
+    val activity: NativeActivity? = null,
+    val brief: LaneToolBrief? = null,
+)
+
 /** One SSE event of `GET /api/v3/sessions/:id/sync`, discriminated by `type`. */
 @Serializable(with = SyncFrameSerializer::class)
 sealed interface SyncFrame {
@@ -245,6 +261,8 @@ sealed interface SyncFrame {
         val outline: SyncOutline,
         /** Server-aggregated net file outputs for the whole conversation (main lane only). */
         val outputs: SessionOutputsSummary? = null,
+        /** Window-independent summaries of decorated tool rows in this lane. */
+        val toolSummaries: List<LaneToolSummary>? = null,
         /** The transcript is still being read; a [CaughtUp] follows once it is in the lane. */
         val catchingUp: Boolean = false,
         /** Initial control snapshot. A hello replaces whatever revision the previous stream held. */

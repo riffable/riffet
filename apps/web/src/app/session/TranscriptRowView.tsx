@@ -101,12 +101,22 @@ function ToolRun({ items, entries, followedByContent, latestTurn, root, children
   const diffStats = useItemsDiffStats(items, root);
   const Icon = toolIcons[summary.kind] ?? IconWrench;
   const [choice, setChoice] = useRemembered<boolean | undefined>('tool-run-choice', undefined);
+  const [confirmedTail, setConfirmedTail] = useRemembered<boolean>('tool-run-confirmed', false);
   const { catchingUp, quiet } = useContext(TranscriptCatchUp);
+  // When an inline separator disappears and this already-folded run absorbs the live tail, open
+  // instantaneously in the same commit instead of snapping to 0 height and playing a bounce.
+  const prevFollowed = useRef(followedByContent);
+  const absorbedTail = prevFollowed.current && !followedByContent;
+  useLayoutEffect(() => { prevFollowed.current = followedByContent; });
   // Mounted before the transcript caught up, a run of the newest turn may be the tail of the copy only:
   // it waits folded until what follows it is known, rather than showing open and folding as the rest
-  // arrives. An earlier turn is over; nothing catching up brings changes it.
-  const unconfirmed = useRef(catchingUp && latestTurn);
+  // arrives. An earlier turn is over, and a run already confirmed open on a warm visit stays open while
+  // a suspended pooled stream resumes via delta.
+  const unconfirmed = useRef(catchingUp && latestTurn && !confirmedTail);
   if (!catchingUp) unconfirmed.current = false;
+  useLayoutEffect(() => {
+    if (!catchingUp && !followedByContent && !confirmedTail) setConfirmedTail(true);
+  }, [catchingUp, followedByContent, confirmedTail, setConfirmedTail]);
   const childOpen = entries.some((entry) => rememberedItemOpen(remembered, entry));
   // Subsequent content (prose, delegation, or the answer) folds a tool run regardless of whether a
   // command inside it is still running in the background, unless the reader opened a row inside it.
@@ -132,7 +142,7 @@ function ToolRun({ items, entries, followedByContent, latestTurn, root, children
         {/* Like a tool row's: the chevron shows under the pointer or while open, and always on touch. */}
         <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] ease-out-soft', open ? 'rotate-90' : 'can-hover:opacity-0 can-hover:group-hover/tool-run:opacity-100')} />
       </button>
-      <Collapse open={open} keep still={quiet} id={contentsId} onReveal={() => setChoice(true)}>
+      <Collapse open={open} keep={entries.length <= 24} still={quiet || absorbedTail} id={contentsId} onReveal={() => setChoice(true)}>
         <div className="ml-2 mt-0.5 mb-1.5 flex min-w-0 flex-col edge-l pl-4 pt-0.5" onClick={() => refresh((n) => n + 1)}>{children}</div>
       </Collapse>
     </div>
@@ -377,19 +387,35 @@ export function PageProbe({ probeRef, failed, loading, onRetry, className }: { p
   );
 }
 
-function revealInRange(items: readonly TimelineItem[], start: number, end: number, reveal?: { item: string; version: number }): { item: string; version: number } | undefined {
+interface ToolRunSlice {
+  readonly key: string;
+  readonly entries: readonly TimelineItem[];
+  readonly tools: Extract<TimelineItem, { kind: 'tool' }>[];
+}
+
+function sameSlice(prev: readonly TimelineItem[], items: readonly TimelineItem[], start: number, end: number): boolean {
+  const length = end - start;
+  if (prev.length !== length) return false;
+  if (length === 0) return true;
+  if (prev[0] !== items[start] || prev[length - 1] !== items[end - 1]) return false;
+  for (let i = 1; i < length - 1; i += 1) {
+    if (prev[i] !== items[start + i]) return false;
+  }
+  return true;
+}
+
+function revealInEntries(entries: readonly TimelineItem[], reveal?: { item: string; version: number }): { item: string; version: number } | undefined {
   if (!reveal) return undefined;
-  for (let i = start; i < end; i += 1) {
-    if (items[i]!.key === reveal.item) return reveal;
+  for (const entry of entries) {
+    if (entry.key === reveal.item) return reveal;
   }
   return undefined;
 }
 
-const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputIndex, rowKey, gap, running, latestTurn, followedByContent, reveal, fresh, root, onOpenPath, onRevealPath, onExpandRow }: {
-  items: readonly TimelineItem[];
-  start: number;
-  end: number;
-  lastOutputIndex: number;
+const ToolRunBlock = memo(function ToolRunBlock({ entries, tools, activeEntryIndex, rowKey, gap, running, latestTurn, followedByContent, reveal, fresh, root, onOpenPath, onRevealPath, onExpandRow }: {
+  entries: readonly TimelineItem[];
+  tools: Extract<TimelineItem, { kind: 'tool' }>[];
+  activeEntryIndex: number;
   rowKey: string;
   gap?: string;
   running: boolean;
@@ -402,24 +428,22 @@ const ToolRunBlock = memo(function ToolRunBlock({ items, start, end, lastOutputI
   onRevealPath?: (path: string) => void;
   onExpandRow?: RowContext['onExpandRow'];
 }) {
-  const run = useMemo(() => items.slice(start, end), [items, start, end]);
-  const tools = useMemo(() => run.filter(isToolRunItem), [run]);
-  const grouped = useMemo(() => groupAdjacentToolRunEntries(run, root, !running), [run, root, running]);
+  const grouped = useMemo(() => groupAdjacentToolRunEntries(entries, root, !running), [entries, root, running]);
   const moreOf = useCallback(
     (entry: Extract<TimelineItem, { kind: 'tool' }>) => truncationControl(entry, onExpandRow),
     [onExpandRow],
   );
-  const firstKey = items[start]!.key;
+  const firstKey = entries[0]!.key;
   return (
     <RememberedScope.Provider value={firstKey}>
       <div className={cn('min-w-0', gap, isFresh(fresh, firstKey, rowKey) && enter)}>
-        <ToolRun items={tools} entries={run} latestTurn={latestTurn} root={root} followedByContent={followedByContent} reveal={reveal?.version}>
+        <ToolRun items={tools} entries={entries} latestTurn={latestTurn} root={root} followedByContent={followedByContent} reveal={reveal?.version}>
           {grouped.map((entry) => entry.kind === 'single' ? (
             <div key={entry.item.key} data-item-key={entry.item.key} className={cn('min-w-0', isFresh(fresh, entry.item.key, rowKey) && enter)}>
               <RememberedScope.Provider value={entry.item.key}><MarkSourceContext.Provider value={entry.item.event}>
                 {entry.item.kind === 'tool'
                   ? <ToolRow item={entry.item} onOpenPath={onOpenPath} onRevealPath={onRevealPath} root={root} stale={!running} more={moreOf(entry.item)} />
-                  : entry.item.kind === 'thought' ? <ThoughtRow text={entry.item.text} channel={entry.item.channel} running={running && start + entry.index === lastOutputIndex} /> : null}
+                  : entry.item.kind === 'thought' ? <ThoughtRow text={entry.item.text} channel={entry.item.channel} running={running && entry.index === activeEntryIndex} /> : null}
               </MarkSourceContext.Provider></RememberedScope.Provider>
             </div>
           ) : (
@@ -453,6 +477,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
   const { fresh, root, onOpenPath, onRevealPath, measure } = context;
   const resources = useTranscriptResources();
   const remembered = useContext(RememberedValues);
+  const toolRunSlices = useRef<Map<string, ToolRunSlice>>(new Map());
   const attach = useCallback((element: HTMLElement | null) => measure(row.key, element), [measure, row.key]);
   // Both explicit choices survive virtual unmounting; undefined means automatic folding.
   const [processChoice, rememberProcessChoice] = useRemembered<boolean | undefined>('process', undefined);
@@ -467,6 +492,19 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     const first = items.find(output)!;
     const lastOutputIndex = items.findLastIndex(output);
     const runs = toolRuns(items);
+    const previousSlices = toolRunSlices.current;
+    const nextSlices = new Map<string, ToolRunSlice>();
+    for (const [start, end] of runs) {
+      const key = items[start]!.key;
+      const held = previousSlices.get(key);
+      if (held && sameSlice(held.entries, items, start, end)) {
+        nextSlices.set(key, held);
+      } else {
+        const entries = items.slice(start, end);
+        nextSlices.set(key, { key, entries, tools: entries.filter(isToolRunItem) });
+      }
+    }
+    toolRunSlices.current = nextSlices;
     const detailOpen = hasOpenProcessDetail(remembered, items, runs);
     const runCovered = new Set([...runs].flatMap(([start, end]) => Array.from({ length: end - start - 1 }, (_, offset) => start + 1 + offset)));
     const lastTime = timelineItemTime(items[lastOutputIndex]!);
@@ -504,19 +542,19 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
             if (runCovered.has(itemIndex)) return null;
             const end = runs.get(itemIndex);
             if (end !== undefined) {
+              const slice = nextSlices.get(item.key)!;
               return (
                 <ToolRunBlock
                   key={item.key}
-                  items={items}
-                  start={itemIndex}
-                  end={end}
-                  lastOutputIndex={lastOutputIndex}
+                  entries={slice.entries}
+                  tools={slice.tools}
+                  activeEntryIndex={running && lastOutputIndex >= itemIndex && lastOutputIndex < end ? lastOutputIndex - itemIndex : -1}
                   rowKey={row.key}
                   gap={gaps[itemIndex]}
                   running={running}
                   latestTurn={latestTurn}
                   followedByContent={(!row.interrupted && row.followedByAnswer) || end < items.length}
-                  reveal={revealInRange(items, itemIndex, end, reveal)}
+                  reveal={revealInEntries(slice.entries, reveal)}
                   fresh={fresh}
                   root={root}
                   onOpenPath={onOpenPath}

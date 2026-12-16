@@ -93,6 +93,7 @@ export function watchTranscript(scroller: HTMLElement) {
   };
   const stopShifts = installLayoutShiftMonitor({
     log: false,
+    force: true,
     onShift(record) {
       // The observer is buffered, so it also hands over the page's load: not part of the replay.
       if (record.unanimated && record.at >= Math.floor(started)) report({ kind: 'unanimated-shift', value: Number(record.value.toFixed(4)), nodes: record.sources.map((source) => `${source.node} ${source.previous.y}→${source.current.y}`) });

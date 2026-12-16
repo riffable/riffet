@@ -332,6 +332,37 @@ const RowBaseSchema = z.object({
   truncated: z.object({ blobRef: z.string(), bytes: z.number() }).optional(),
 });
 
+export const TimelineRowSubagentSchema = z.object({
+  lane: SyncLaneSchema,
+  agentId: z.string(),
+  running: z.boolean(),
+  title: z.string().optional(),
+  subagentType: z.string().optional(),
+  model: z.string().optional(),
+  rows: z.number(),
+  turnId: z.string().optional(),
+  status: TurnOutlineStatusSchema.optional(),
+  startedAt: z.string().optional(),
+  endedAt: z.string().optional(),
+  changes: z.array(FileChangeSchema).optional(),
+});
+
+export const LaneToolBriefSchema = z.object({
+  title: z.string(),
+  detail: z.string().optional(),
+});
+
+export const LaneToolSummarySchema = z.object({
+  key: z.string(),
+  seq: z.number(),
+  toolCallId: z.string(),
+  createdAt: z.string(),
+  subagent: TimelineRowSubagentSchema.optional(),
+  job: NativeJobSchema.optional(),
+  activity: NativeActivitySchema.optional(),
+  brief: LaneToolBriefSchema.optional(),
+});
+
 export const TimelineRowSchema = z.discriminatedUnion('kind', [
   RowBaseSchema.extend({
     kind: z.literal('user'),
@@ -351,20 +382,7 @@ export const TimelineRowSchema = z.discriminatedUnion('kind', [
     kind: z.literal('tool'),
     job: NativeJobSchema.optional(),
     activity: NativeActivitySchema.optional(),
-    subagent: z.object({
-      lane: SyncLaneSchema,
-      agentId: z.string(),
-      running: z.boolean(),
-      title: z.string().optional(),
-      subagentType: z.string().optional(),
-      model: z.string().optional(),
-      rows: z.number(),
-      turnId: z.string().optional(),
-      status: TurnOutlineStatusSchema.optional(),
-      startedAt: z.string().optional(),
-      endedAt: z.string().optional(),
-      changes: z.array(FileChangeSchema).optional(),
-    }).optional(),
+    subagent: TimelineRowSubagentSchema.optional(),
   }),
   RowBaseSchema.extend({ kind: z.literal('plan'), entries: z.array(z.record(z.string(), z.unknown())) }),
   RowBaseSchema.extend({ kind: z.literal('image'), src: z.string() }),
@@ -521,6 +539,7 @@ export const SyncFrameSchema = z.discriminatedUnion('type', [
     context: NativeContextSchema.optional(),
     outline: SyncOutlineSchema,
     outputs: SessionOutputsSummarySchema.optional(),
+    toolSummaries: z.array(LaneToolSummarySchema).optional(),
     catchingUp: z.boolean().optional(),
     control: SessionControlSnapshotSchema.optional(),
   }),
@@ -554,6 +573,7 @@ export const SyncFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('activities'), live: z.array(NativeActivitySchema) }),
   z.object({ type: z.literal('outline'), turnCount: z.number(), turns: z.array(TurnOutlineV3Schema) }),
   z.object({ type: z.literal('outputs'), outputs: SessionOutputsSummarySchema }),
+  z.object({ type: z.literal('toolSummaries'), summaries: z.array(LaneToolSummarySchema) }),
   z.object({ type: z.literal('context'), context: NativeContextSchema.optional() }),
   z.object({
     type: z.literal('metrics'),

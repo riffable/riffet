@@ -288,6 +288,7 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
   if (handle === 0) return null;
 
   let disposed = false;
+  let previousDoc: ProseDocument | null = null;
   return {
     update(text: string, streaming: boolean): ProseDocument | null {
       const current = wasmInstance;
@@ -298,7 +299,9 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
           return copyResult(current, n);
         });
         if (!bytes || bytes.byteLength === 0) return null;
-        return decodeProseDocument(bytes);
+        const doc = decodeProseDocument(bytes, previousDoc);
+        previousDoc = doc;
+        return doc;
       } catch {
         return null;
       }
@@ -306,6 +309,7 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      previousDoc = null;
       const current = wasmInstance;
       if (current) {
         try {

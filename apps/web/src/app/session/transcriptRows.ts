@@ -1,4 +1,4 @@
-import type { NativeJob, Run, RunMetrics, TurnOutlineV3 } from '@contracts';
+import type { NativeActivity, NativeJob, Run, RunMetrics, TurnOutlineV3 } from '@contracts';
 import { str } from '@/lib/utils';
 import { nativeEventIds, type TimelineItem } from './model';
 import { isUnreceivedSteer, withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
@@ -166,6 +166,7 @@ const plans = new WeakMap<readonly TranscriptTurn[], Plan>();
 interface CachedTurnAnalysis {
   running: boolean;
   activeTurnId: string | undefined;
+  extraLinked: readonly NativeActivity[] | undefined;
   length: number;
   first: TimelineItem | undefined;
   last: TimelineItem | undefined;
@@ -182,23 +183,26 @@ export function analyzeTranscriptTimeline(
   timeline: TimelineItem[],
   running: boolean,
   activeTurnId?: string,
+  extraLinked?: readonly NativeActivity[],
 ): { items: TimelineItem[]; analysis: TimelineTurnAnalysis } {
   const cached = turnAnalysisCache.get(timeline);
   if (
     cached
     && cached.running === running
     && cached.activeTurnId === activeTurnId
+    && cached.extraLinked === extraLinked
     && cached.length === timeline.length
     && cached.first === timeline[0]
     && cached.last === timeline[timeline.length - 1]
   ) {
     return { items: cached.items, analysis: cached.analysis };
   }
-  const items = withoutLinkedActivities(timeline);
+  const items = withoutLinkedActivities(timeline, extraLinked);
   const analysis = analyzeTimelineTurns(items, running, activeTurnId);
   turnAnalysisCache.set(timeline, {
     running,
     activeTurnId,
+    extraLinked,
     length: timeline.length,
     first: timeline[0],
     last: timeline[timeline.length - 1],
@@ -243,8 +247,8 @@ export function openingNativeMetrics(item: TimelineItem, metricsByRun: ReadonlyM
  * An explicit final answer stays outside the disclosure even if later work follows it. Older
  * transports without a phase retain the positional rule within each user-input segment.
  */
-export function transcriptTurns(timeline: TimelineItem[], running: boolean, metricsByRun: Map<string, RunMetrics> | undefined, previous?: readonly TranscriptTurn[], activeTurnId?: string, turnStatusByTurn?: ReadonlyMap<string, TurnOutlineV3['status']>): TranscriptTurn[] {
-  const { items: filteredTimeline, analysis } = analyzeTranscriptTimeline(timeline, running, activeTurnId);
+export function transcriptTurns(timeline: TimelineItem[], running: boolean, metricsByRun: Map<string, RunMetrics> | undefined, previous?: readonly TranscriptTurn[], activeTurnId?: string, turnStatusByTurn?: ReadonlyMap<string, TurnOutlineV3['status']>, extraLinked?: readonly NativeActivity[]): TranscriptTurn[] {
+  const { items: filteredTimeline, analysis } = analyzeTranscriptTimeline(timeline, running, activeTurnId, extraLinked);
   timeline = filteredTimeline;
   const { turnKeys, activeTurns, lastIndexByTurn } = analysis;
   const finalAnswerIndexByTurn = new Map<string, number>();

@@ -160,7 +160,14 @@ const outputMax = {
 const framesMax: Array<SyncFrameMax> = [
   {
     type: 'hello', protocol: 3, lane: 'main', generation: 'gen-1', headSeq: 42, mode: 'delta', session: sessionMax, status: fixtureStatus, interaction: fixtureInteraction,
-    runs: [...fixtureRuns, queuedRun], activities: [activityMax], context: fixtureContext, outline: { turnCount: 120, turns: [turnMax] }, outputs: { items: [outputMax], total: 1 }, catchingUp: true,
+    runs: [...fixtureRuns, queuedRun], activities: [activityMax], context: fixtureContext, outline: { turnCount: 120, turns: [turnMax] }, outputs: { items: [outputMax], total: 1 },
+    toolSummaries: [{
+      key: 'tool:bash-1', seq: 4, toolCallId: 'bash-1', createdAt: at(2),
+      job: fixtureJob, activity: activityMax,
+      subagent: { lane: 'sub:bash-1', agentId: 'agent-7', running: false, title: 'review', subagentType: 'reviewer', model: 'sonnet', rows: 12, turnId: 'c1', status: 'completed', startedAt: at(1), endedAt: at(5) },
+      brief: { title: 'Review parser', detail: 'Check edge cases' },
+    }],
+    catchingUp: true,
   },
   { type: 'snapshot', generation: 'gen-1', asOfSeq: 42, part: 2, final: true, rows: rowsMax, hasBefore: true },
   { type: 'rows', generation: 'gen-1', from: 43, to: 44, upserts: rowsMax.slice(1, 3), deletes: ['tool:bash-0'] },

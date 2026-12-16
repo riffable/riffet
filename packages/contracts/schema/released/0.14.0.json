@@ -8080,6 +8080,619 @@
                   "total"
                 ]
               },
+              "toolSummaries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "seq": {
+                      "type": "number"
+                    },
+                    "toolCallId": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "subagent": {
+                      "type": "object",
+                      "properties": {
+                        "lane": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "const": "main"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^sub:"
+                            }
+                          ]
+                        },
+                        "agentId": {
+                          "type": "string"
+                        },
+                        "running": {
+                          "type": "boolean"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "subagentType": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "rows": {
+                          "type": "number"
+                        },
+                        "turnId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "completed",
+                            "failed",
+                            "cancelled",
+                            "interrupted",
+                            "outcome_unknown"
+                          ],
+                          "open": true
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "endedAt": {
+                          "type": "string"
+                        },
+                        "changes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "added": {
+                                "type": "number"
+                              },
+                              "removed": {
+                                "type": "number"
+                              },
+                              "created": {
+                                "type": "boolean"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "created",
+                                  "modified",
+                                  "deleted"
+                                ]
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "outsideProject": {
+                                "type": "boolean"
+                              },
+                              "accuracy": {
+                                "type": "string",
+                                "enum": [
+                                  "exact",
+                                  "estimated"
+                                ]
+                              },
+                              "hasSnapshotDiff": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "added",
+                              "removed",
+                              "created"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "lane",
+                        "agentId",
+                        "running",
+                        "rows"
+                      ]
+                    },
+                    "job": {
+                      "type": "object",
+                      "properties": {
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "command": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "unknown"
+                          ],
+                          "open": true
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "runningMs": {
+                          "type": "number"
+                        },
+                        "exitCode": {
+                          "type": "number"
+                        },
+                        "matched": {
+                          "type": "string"
+                        },
+                        "output": {
+                          "type": "string"
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "outputPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "toolCallId",
+                        "title",
+                        "command",
+                        "status"
+                      ]
+                    },
+                    "activity": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "compaction",
+                            "background_task",
+                            "local_command",
+                            "model_fallback"
+                          ],
+                          "open": true
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "stopping",
+                            "completed",
+                            "failed",
+                            "stopped",
+                            "unknown"
+                          ],
+                          "open": true
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "blobRef": {
+                          "type": "string"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "endedAt": {
+                          "type": "string"
+                        },
+                        "durationMs": {
+                          "type": "number"
+                        },
+                        "stop": {
+                          "type": "object",
+                          "properties": {
+                            "via": {
+                              "type": "string",
+                              "enum": [
+                                "protocol",
+                                "session"
+                              ],
+                              "open": true
+                            }
+                          },
+                          "required": [
+                            "via"
+                          ]
+                        },
+                        "compaction": {
+                          "type": "object",
+                          "properties": {
+                            "trigger": {
+                              "type": "string",
+                              "enum": [
+                                "manual",
+                                "auto"
+                              ],
+                              "open": true
+                            },
+                            "preTokens": {
+                              "type": "number"
+                            },
+                            "postTokens": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "trigger"
+                          ]
+                        },
+                        "task": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "shell",
+                                "monitor",
+                                "agent",
+                                "workflow",
+                                "terminal"
+                              ],
+                              "open": true
+                            },
+                            "command": {
+                              "type": "string"
+                            },
+                            "exitCode": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "command": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "status",
+                        "title"
+                      ]
+                    },
+                    "brief": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "seq",
+                    "toolCallId",
+                    "createdAt"
+                  ]
+                }
+              },
               "catchingUp": {
                 "type": "boolean"
               },
@@ -17847,6 +18460,632 @@
             "required": [
               "type",
               "outputs"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "toolSummaries"
+              },
+              "summaries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "seq": {
+                      "type": "number"
+                    },
+                    "toolCallId": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "subagent": {
+                      "type": "object",
+                      "properties": {
+                        "lane": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "const": "main"
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^sub:"
+                            }
+                          ]
+                        },
+                        "agentId": {
+                          "type": "string"
+                        },
+                        "running": {
+                          "type": "boolean"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "subagentType": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "rows": {
+                          "type": "number"
+                        },
+                        "turnId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "completed",
+                            "failed",
+                            "cancelled",
+                            "interrupted",
+                            "outcome_unknown"
+                          ],
+                          "open": true
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "endedAt": {
+                          "type": "string"
+                        },
+                        "changes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "added": {
+                                "type": "number"
+                              },
+                              "removed": {
+                                "type": "number"
+                              },
+                              "created": {
+                                "type": "boolean"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "created",
+                                  "modified",
+                                  "deleted"
+                                ]
+                              },
+                              "binary": {
+                                "type": "boolean"
+                              },
+                              "outsideProject": {
+                                "type": "boolean"
+                              },
+                              "accuracy": {
+                                "type": "string",
+                                "enum": [
+                                  "exact",
+                                  "estimated"
+                                ]
+                              },
+                              "hasSnapshotDiff": {
+                                "type": "boolean"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "added",
+                              "removed",
+                              "created"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "lane",
+                        "agentId",
+                        "running",
+                        "rows"
+                      ]
+                    },
+                    "job": {
+                      "type": "object",
+                      "properties": {
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "command": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "succeeded",
+                            "failed",
+                            "unknown"
+                          ],
+                          "open": true
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "runningMs": {
+                          "type": "number"
+                        },
+                        "exitCode": {
+                          "type": "number"
+                        },
+                        "matched": {
+                          "type": "string"
+                        },
+                        "output": {
+                          "type": "string"
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "outputPath": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "toolCallId",
+                        "title",
+                        "command",
+                        "status"
+                      ]
+                    },
+                    "activity": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "compaction",
+                            "background_task",
+                            "local_command",
+                            "model_fallback"
+                          ],
+                          "open": true
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "stopping",
+                            "completed",
+                            "failed",
+                            "stopped",
+                            "unknown"
+                          ],
+                          "open": true
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "detail": {
+                          "type": "string"
+                        },
+                        "blobRef": {
+                          "type": "string"
+                        },
+                        "toolCallId": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "endedAt": {
+                          "type": "string"
+                        },
+                        "durationMs": {
+                          "type": "number"
+                        },
+                        "stop": {
+                          "type": "object",
+                          "properties": {
+                            "via": {
+                              "type": "string",
+                              "enum": [
+                                "protocol",
+                                "session"
+                              ],
+                              "open": true
+                            }
+                          },
+                          "required": [
+                            "via"
+                          ]
+                        },
+                        "compaction": {
+                          "type": "object",
+                          "properties": {
+                            "trigger": {
+                              "type": "string",
+                              "enum": [
+                                "manual",
+                                "auto"
+                              ],
+                              "open": true
+                            },
+                            "preTokens": {
+                              "type": "number"
+                            },
+                            "postTokens": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "trigger"
+                          ]
+                        },
+                        "task": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "shell",
+                                "monitor",
+                                "agent",
+                                "workflow",
+                                "terminal"
+                              ],
+                              "open": true
+                            },
+                            "command": {
+                              "type": "string"
+                            },
+                            "exitCode": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        },
+                        "command": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "args": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "context",
+                                    "cost"
+                                  ],
+                                  "open": true
+                                },
+                                "context": {
+                                  "type": "object",
+                                  "properties": {
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "used": {
+                                      "type": "number"
+                                    },
+                                    "size": {
+                                      "type": "number"
+                                    },
+                                    "percent": {
+                                      "type": "number"
+                                    },
+                                    "estimated": {
+                                      "type": "boolean"
+                                    },
+                                    "autoCompact": {
+                                      "type": "object",
+                                      "properties": {
+                                        "tokens": {
+                                          "type": "number"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "categories": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "tokens": {
+                                            "type": "number"
+                                          },
+                                          "percent": {
+                                            "type": "number"
+                                          },
+                                          "role": {
+                                            "type": "string",
+                                            "enum": [
+                                              "used",
+                                              "buffer",
+                                              "free"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "label",
+                                          "tokens"
+                                        ]
+                                      }
+                                    },
+                                    "sections": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "command": {
+                                            "type": "string"
+                                          },
+                                          "totalItems": {
+                                            "type": "number"
+                                          },
+                                          "totalTokens": {
+                                            "type": "number"
+                                          },
+                                          "items": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string"
+                                                },
+                                                "tokens": {
+                                                  "type": "number"
+                                                },
+                                                "tokensText": {
+                                                  "type": "string"
+                                                },
+                                                "group": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "name"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "id",
+                                          "title",
+                                          "items"
+                                        ]
+                                      }
+                                    },
+                                    "suggestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "title": {
+                                            "type": "string"
+                                          },
+                                          "savings": {
+                                            "type": "string"
+                                          },
+                                          "detail": {
+                                            "type": "string"
+                                          },
+                                          "tone": {
+                                            "type": "string",
+                                            "enum": [
+                                              "info",
+                                              "warning"
+                                            ],
+                                            "open": true
+                                          }
+                                        },
+                                        "required": [
+                                          "title"
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "used",
+                                    "size",
+                                    "categories"
+                                  ]
+                                },
+                                "cost": {
+                                  "type": "object",
+                                  "properties": {
+                                    "totalCostUsd": {
+                                      "type": "number"
+                                    },
+                                    "totalCostText": {
+                                      "type": "string"
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "apiDuration": {
+                                      "type": "string"
+                                    },
+                                    "wallDuration": {
+                                      "type": "string"
+                                    },
+                                    "codeChanges": {
+                                      "type": "object",
+                                      "properties": {
+                                        "added": {
+                                          "type": "number"
+                                        },
+                                        "removed": {
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "added",
+                                        "removed"
+                                      ]
+                                    },
+                                    "models": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "model": {
+                                            "type": "string"
+                                          },
+                                          "inputTokens": {
+                                            "type": "number"
+                                          },
+                                          "outputTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheReadTokens": {
+                                            "type": "number"
+                                          },
+                                          "cacheWriteTokens": {
+                                            "type": "number"
+                                          },
+                                          "webSearchRequests": {
+                                            "type": "number"
+                                          },
+                                          "costUsd": {
+                                            "type": "number"
+                                          },
+                                          "costText": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "model",
+                                          "inputTokens",
+                                          "outputTokens"
+                                        ]
+                                      }
+                                    },
+                                    "promptCache": {
+                                      "type": "string"
+                                    },
+                                    "spendLimit": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "totalCostText",
+                                    "models"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name"
+                          ]
+                        },
+                        "modelFallback": {
+                          "type": "object",
+                          "properties": {
+                            "model": {
+                              "type": "string"
+                            },
+                            "originalModel": {
+                              "type": "string"
+                            },
+                            "trigger": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "model"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "kind",
+                        "status",
+                        "title"
+                      ]
+                    },
+                    "brief": {
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": "string"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "title"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "seq",
+                    "toolCallId",
+                    "createdAt"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "type",
+              "summaries"
             ]
           },
           {

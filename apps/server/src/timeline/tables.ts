@@ -405,6 +405,15 @@ export class TimelineTables {
       .map(row => rowOf(row.payload, row.seq, row.rev));
   }
 
+  /** Live tool rows carrying a subagent, background job, or linked activity decoration, in place order. */
+  decoratedToolRows(sessionId: string, lane: SyncLane): TimelineRow[] {
+    return (this.sql(`SELECT seq,rev,payload FROM timeline_rows
+      WHERE session_id=? AND lane=? AND kind='tool' AND deleted=0
+        AND (instr(payload,'"subagent":')>0 OR instr(payload,'"job":')>0 OR instr(payload,'"activity":')>0)
+      ORDER BY pos, key`).all(sessionId, lane) as Array<{ seq: number; rev: number; payload: string }>)
+      .map(row => rowOf(row.payload, row.seq, row.rev));
+  }
+
   hasBefore(sessionId: string, lane: SyncLane, pos: number): boolean {
     return Boolean(this.sql('SELECT 1 AS one FROM timeline_rows WHERE session_id=? AND lane=? AND pos<? AND deleted=0 LIMIT 1').get(sessionId, lane, pos));
   }

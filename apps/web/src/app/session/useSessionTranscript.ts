@@ -15,6 +15,8 @@ import type { useSessionSync } from './useSessionSync';
 
 // perf-rules: allow immutable empty key sentinel shared when no keys apply, never mutated
 const noKeys: ReadonlySet<string> = new Set();
+// perf-rules: allow immutable empty turn-start map shared when outline is empty, never mutated
+const noTurnStarts: ReadonlyMap<string, string> = new Map();
 const noItems: readonly TimelineItem[] = [];
 const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a === b || Boolean(a && b && a.objective === b.objective && a.status === b.status && a.reason === b.reason && a.tokensUsed === b.tokensUsed && a.tokenBudget === b.tokenBudget);
 const sameBriefs = (a: ReadonlyMap<string, SubagentBrief>, b: ReadonlyMap<string, SubagentBrief>) => sameMap(a, b, (x, y) => x.title === y.title && x.detail === y.detail);
@@ -120,7 +122,23 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const todoEntries = digest.todos;
   /** The server keeps the goal on the session; held stable so a session frame that did not change it re-renders nothing. */
   const goal = useStable(sessionGoal, sameGoal);
-  const subagentBriefs = digest.briefs;
+  const subagentBriefs = useStable(useMemo<ReadonlyMap<string, SubagentBrief>>(() => {
+    if (!native.summaryBriefs.size) return digest.briefs;
+    if (!digest.briefs.size) return native.summaryBriefs;
+    const merged = new Map(native.summaryBriefs);
+    for (const [id, brief] of digest.briefs) merged.set(id, brief);
+    return merged;
+  }, [native.summaryBriefs, digest.briefs]), sameBriefs);
+  const authoritativeTurnStarts = useMemo<ReadonlyMap<string, string>>(() => {
+    if (!native.outlineTurns.length) return noTurnStarts;
+    const map = new Map<string, string>();
+    for (const turn of native.outlineTurns) {
+      if (turn.runId) map.set(`run:${turn.runId}`, turn.at);
+      map.set(turn.turnId, turn.at);
+    }
+    for (const turn of native.outlineTurns) map.set(turn.turn, turn.at);
+    return map;
+  }, [native.outlineTurns]);
   // A queued message is waiting for its turn, and a plan is a live checklist rather than a message,
   // so both are shown once — in the dock above the composer — exactly like the CLI's own inbox.
   // Keeping them out of the transcript also keeps the turn rail and the message timeline agreeing
@@ -149,11 +167,11 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
   const activeTurnId = native.status.activeTurnId;
   const active = useMemo<{ state: ActiveTurnState; key?: string; openings: readonly TimelineItem[] }>(() => {
     if (!showWorking || sendingTurn) return { state: { inTimeline: false, startedAt: undefined }, openings: noItems };
-    const { items, analysis } = analyzeTranscriptTimeline(visibleTimeline, working, activeTurnId);
+    const { items, analysis } = analyzeTranscriptTimeline(visibleTimeline, working, activeTurnId, native.linkedActivities);
     const { key } = activeTurnEnd(items, analysis);
     const openings = key ? items.filter((item, index) => analysis.turnKeys[index] === key && (item.kind === 'user' || item.kind === 'task_notification')) : noItems;
-    return { state: activeTurnState(items, analysis, activeSince), ...(key ? { key } : {}), openings };
-  }, [showWorking, sendingTurn, visibleTimeline, timelineVersion, working, activeTurnId, activeSince]);
+    return { state: activeTurnState(items, analysis, activeSince, authoritativeTurnStarts), ...(key ? { key } : {}), openings };
+  }, [showWorking, sendingTurn, visibleTimeline, timelineVersion, working, activeTurnId, native.linkedActivities, activeSince, authoritativeTurnStarts]);
   // The running turn's output so far, found the way `transcriptTurns` finds a settled turn's.
   const { metricsByRun } = native;
   const workingMetrics = useMemo<RunMetrics | undefined>(() => {
@@ -165,7 +183,13 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
       const metrics = openingNativeMetrics(active.openings[index]!, metricsByRun);
       if (metrics) return metrics;
     }
+    const outlineTurn = native.outlineTurns.find((turn) =>
+      turn.turn === active.key || turn.turnId === active.key || (turn.runId && `run:${turn.runId}` === active.key));
+    if (outlineTurn) {
+      return (outlineTurn.runId ? metricsByRun.get(outlineTurn.runId) : undefined)
+        ?? metricsByRun.get(`native:${outlineTurn.turnId}`);
+    }
     return undefined;
-  }, [active, metricsByRun]);
+  }, [active, metricsByRun, native.outlineTurns]);
   return { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince: active.state.startedAt, workingInTimeline: active.state.inTimeline, workingMetrics };
 }

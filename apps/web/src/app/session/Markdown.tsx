@@ -795,25 +795,38 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
   const math = useMath(mayContainMath(shown.text));
   const streamRef = useRef<ProseStreamHandle | null>(null);
   useEffect(() => {
-    if (!shown.proseReady || !shown.streaming) return;
-    const handle = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
-    streamRef.current = handle;
+    if (!shown.proseReady || !shown.streaming) {
+      const stale = streamRef.current;
+      if (stale) {
+        streamRef.current = null;
+        stale.dispose();
+      }
+      return;
+    }
+    if (!streamRef.current) {
+      streamRef.current = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
+    }
     return () => {
-      if (streamRef.current === handle) streamRef.current = null;
-      handle?.dispose();
+      const active = streamRef.current;
+      if (active) {
+        streamRef.current = null;
+        active.dispose();
+      }
     };
   }, [shown.proseReady, shown.streaming]);
+  const proseText = useLiveText(shown.text, shown.proseReady && shown.streaming, selecting);
   const proseDoc = useMemo<ProseDocument | null>(() => {
     if (!shown.proseReady) return null;
     if (shown.streaming) {
-      return streamRef.current?.update(shown.text, true) ?? parseProseWasm(shown.text, PROSE_FLAGS.DEFAULT | PROSE_FLAGS.STREAMING);
+      if (!streamRef.current) streamRef.current = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
+      return streamRef.current?.update(proseText, true) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT | PROSE_FLAGS.STREAMING);
     }
-    const cached = proseDocCache.get(shown.text);
+    const cached = proseDocCache.get(proseText);
     if (cached) return cached;
-    const settled = streamRef.current?.update(shown.text, false) ?? parseProseWasm(shown.text, PROSE_FLAGS.DEFAULT);
-    if (settled) proseDocCache.set(shown.text, settled);
+    const settled = streamRef.current?.update(proseText, false) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT);
+    if (settled) proseDocCache.set(proseText, settled);
     return settled;
-  }, [shown.proseReady, shown.text, shown.streaming]);
+  }, [shown.proseReady, proseText, shown.streaming]);
   const hasProseDoc = Boolean(proseDoc);
   proseActiveRef.current = hasProseDoc;
   useLayoutEffect(() => {

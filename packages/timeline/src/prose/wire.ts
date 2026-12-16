@@ -542,7 +542,19 @@ function readInlineRuns(c: Cursor): InlineRun[] {
   return runs;
 }
 
-function readDisplayBlocks(buf: Uint8Array, c: Cursor, count: number, depth: number): DisplayBlock[] {
+const DISPLAY_BLOCK_KINDS: readonly DisplayBlock['kind'][] = [
+  'prose', 'heading', 'code', 'diff', 'table', 'mathBlock', 'diagram', 'image',
+  'callout', 'details', 'tabs', 'metrics', 'steps', 'artifact', 'quoteChip', 'rule', 'footnoteSection',
+];
+
+function readDisplayBlocks(
+  buf: Uint8Array,
+  c: Cursor,
+  count: number,
+  depth: number,
+  prevBlocks?: readonly DisplayBlock[],
+  settledPrefix = 0,
+): DisplayBlock[] {
   if (depth > MAX_BLOCK_NESTING_DEPTH) {
     throw new ProseWireError(`DisplayBlock nesting exceeded maximum depth (${MAX_BLOCK_NESTING_DEPTH})`);
   }
@@ -579,13 +591,39 @@ function readDisplayBlocks(buf: Uint8Array, c: Cursor, count: number, depth: num
       throw new ProseWireError(`DisplayBlock payload out of bounds at offset ${payloadStart} (len=${payloadLen}, limit=${c.limit})`);
     }
 
+    const widthClass = WIDTH_CLASSES[widthClassId] ?? 'prose';
+    const listMarkerKind = LIST_MARKER_KINDS[listMarkerKindId] ?? 'none';
+    const kindName = DISPLAY_BLOCK_KINDS[kind];
+    const prev = i < settledPrefix && prevBlocks && blocks.length === i ? prevBlocks[i] : undefined;
+    if (
+      prev
+      && kindName !== undefined
+      && prev.id === id
+      && prev.hash === hash
+      && prev.kind === kindName
+      && prev.widthClass === widthClass
+      && prev.quoteDepth === quoteDepth
+      && prev.listDepth === listDepth
+      && prev.listMarkerKind === listMarkerKind
+      && prev.flags === flags
+      && prev.listOrder === listOrder
+      && prev.srcUtf16Start === srcUtf16Start
+      && prev.srcUtf16End === srcUtf16End
+      && prev.visUtf16Start === visUtf16Start
+      && prev.visUtf16End === visUtf16End
+    ) {
+      c.pos = payloadEnd;
+      blocks.push(prev);
+      continue;
+    }
+
     const base: DisplayBlockBase = {
       id,
       hash,
-      widthClass: WIDTH_CLASSES[widthClassId] ?? 'prose',
+      widthClass,
       quoteDepth,
       listDepth,
-      listMarkerKind: LIST_MARKER_KINDS[listMarkerKindId] ?? 'none',
+      listMarkerKind,
       listOrder,
       flags,
       srcUtf16Start,
@@ -795,8 +833,8 @@ function readDisplayBlocks(buf: Uint8Array, c: Cursor, count: number, depth: num
   return blocks;
 }
 
-/** Decodes an `RPRS` v1 binary buffer into a typed `ProseDocument`. */
-export function decodeProseDocument(buf: Uint8Array): ProseDocument {
+/** Decodes an `RPRS` v1 binary buffer into a typed `ProseDocument`, optionally reusing matching settled prefix blocks from `previous`. */
+export function decodeProseDocument(buf: Uint8Array, previous?: ProseDocument | null): ProseDocument {
   if (buf.byteLength < RPRS_HEADER_BYTES) {
     throw new ProseWireError(`RPRS buffer too short (${buf.byteLength} < ${RPRS_HEADER_BYTES})`);
   }
@@ -844,7 +882,14 @@ export function decodeProseDocument(buf: Uint8Array): ProseDocument {
 
   const blocksLimit = headingsOff >= blocksOff ? headingsOff : buf.byteLength;
   const blocksCursor = new Cursor(buf, blocksOff, blocksLimit, strPool);
-  const blocks = readDisplayBlocks(buf, blocksCursor, blockCount, 0);
+  const blocks = readDisplayBlocks(
+    buf,
+    blocksCursor,
+    blockCount,
+    0,
+    previous && settledPrefixBlocks > 0 ? previous.blocks : undefined,
+    previous ? settledPrefixBlocks : 0,
+  );
 
   const headingsLimit = footnotesOff >= headingsOff ? footnotesOff : buf.byteLength;
   const headingsCursor = new Cursor(buf, headingsOff, headingsLimit, strPool);

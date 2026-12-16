@@ -26,10 +26,16 @@ export type TimelineItem = { turn?: string } & (
   /** Something the CLI did on its own (compaction, background task, local command); later states of the same id replace it in place. */
   | { kind: 'activity'; key: string; activity: NativeActivity; event: ProjectedEvent });
 
-/** A background task linked to its tool shares that tool row; retain its own row when the tool is outside the loaded window. */
-export function withoutLinkedActivities(timeline: TimelineItem[]): TimelineItem[] {
-  const link = (activity: NativeActivity) => JSON.stringify([activity.id, activity.toolCallId]);
-  const linked = new Set(timeline.flatMap(item => item.kind === 'tool' && item.activity ? [link(item.activity)] : []));
+/** A background task linked to its tool shares that tool row; retain its own row when the tool is outside the loaded window unless known via `extraLinked`. */
+export function withoutLinkedActivities(timeline: TimelineItem[], extraLinked?: Iterable<NativeActivity>): TimelineItem[] {
+  const link = (activity: NativeActivity) => `${activity.id}\0${activity.toolCallId ?? ''}`;
+  const linked = new Set<string>();
+  for (const item of timeline) {
+    if (item.kind === 'tool' && item.activity) linked.add(link(item.activity));
+  }
+  if (extraLinked) {
+    for (const activity of extraLinked) linked.add(link(activity));
+  }
   if (!linked.size) return timeline;
   return timeline.filter(item => item.kind !== 'activity' || !linked.has(link(item.activity)));
 }

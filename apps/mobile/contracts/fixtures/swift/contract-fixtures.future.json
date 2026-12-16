@@ -6620,6 +6620,189 @@
       "total": 1,
       "futureField": 4
     },
+    "toolSummaries": [
+      {
+        "key": "text",
+        "seq": 1,
+        "toolCallId": "text",
+        "createdAt": "text",
+        "subagent": {
+          "lane": "main",
+          "agentId": "text",
+          "running": true,
+          "title": "text",
+          "subagentType": "text",
+          "model": "text",
+          "rows": 1,
+          "turnId": "text",
+          "status": "running",
+          "startedAt": "text",
+          "endedAt": "text",
+          "changes": [
+            {
+              "path": "text",
+              "added": 1,
+              "removed": 1,
+              "created": true,
+              "status": "created",
+              "binary": true,
+              "outsideProject": true,
+              "accuracy": "exact",
+              "hasSnapshotDiff": true,
+              "updatedAt": "text",
+              "futureField": 4
+            }
+          ],
+          "futureField": 4
+        },
+        "job": {
+          "toolCallId": "text",
+          "id": "text",
+          "title": "text",
+          "command": "text",
+          "status": "running",
+          "startedAt": "text",
+          "runningMs": 1,
+          "exitCode": 1,
+          "matched": "text",
+          "output": "text",
+          "truncated": true,
+          "outputPath": "text",
+          "futureField": 4
+        },
+        "activity": {
+          "id": "text",
+          "kind": "compaction",
+          "status": "running",
+          "title": "text",
+          "detail": "text",
+          "blobRef": "text",
+          "toolCallId": "text",
+          "startedAt": "text",
+          "endedAt": "text",
+          "durationMs": 1,
+          "stop": {
+            "via": "protocol",
+            "futureField": 4
+          },
+          "compaction": {
+            "trigger": "manual",
+            "preTokens": 1,
+            "postTokens": 1,
+            "futureField": 4
+          },
+          "task": {
+            "kind": "shell",
+            "command": "text",
+            "exitCode": 1,
+            "futureField": 4
+          },
+          "command": {
+            "name": "text",
+            "args": "text",
+            "result": {
+              "kind": "context",
+              "context": {
+                "model": "text",
+                "used": 1,
+                "size": 1,
+                "percent": 1,
+                "estimated": true,
+                "autoCompact": {
+                  "tokens": 1,
+                  "note": "text",
+                  "futureField": 4
+                },
+                "categories": [
+                  {
+                    "id": "text",
+                    "label": "text",
+                    "tokens": 1,
+                    "percent": 1,
+                    "role": "used",
+                    "futureField": 4
+                  }
+                ],
+                "sections": [
+                  {
+                    "id": "text",
+                    "title": "text",
+                    "command": "text",
+                    "totalItems": 1,
+                    "totalTokens": 1,
+                    "items": [
+                      {
+                        "name": "text",
+                        "tokens": 1,
+                        "tokensText": "text",
+                        "group": "text",
+                        "futureField": 4
+                      }
+                    ],
+                    "futureField": 4
+                  }
+                ],
+                "suggestions": [
+                  {
+                    "title": "text",
+                    "savings": "text",
+                    "detail": "text",
+                    "tone": "info",
+                    "futureField": 4
+                  }
+                ],
+                "futureField": 4
+              },
+              "cost": {
+                "totalCostUsd": 1,
+                "totalCostText": "text",
+                "note": "text",
+                "apiDuration": "text",
+                "wallDuration": "text",
+                "codeChanges": {
+                  "added": 1,
+                  "removed": 1,
+                  "futureField": 4
+                },
+                "models": [
+                  {
+                    "model": "text",
+                    "inputTokens": 1,
+                    "outputTokens": 1,
+                    "cacheReadTokens": 1,
+                    "cacheWriteTokens": 1,
+                    "webSearchRequests": 1,
+                    "costUsd": 1,
+                    "costText": "text",
+                    "futureField": 4
+                  }
+                ],
+                "promptCache": "text",
+                "spendLimit": "text",
+                "futureField": 4
+              },
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "modelFallback": {
+            "model": "text",
+            "originalModel": "text",
+            "trigger": "text",
+            "scope": "text",
+            "reason": "text",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "brief": {
+          "title": "text",
+          "detail": "text",
+          "futureField": 4
+        },
+        "futureField": 4
+      }
+    ],
     "catchingUp": true,
     "control": {
       "requiredAction": {
@@ -7907,6 +8090,193 @@
     "futureField": 4
   },
   "SyncFrame#$=branch12": {
+    "type": "toolSummaries",
+    "summaries": [
+      {
+        "key": "text",
+        "seq": 1,
+        "toolCallId": "text",
+        "createdAt": "text",
+        "subagent": {
+          "lane": "main",
+          "agentId": "text",
+          "running": true,
+          "title": "text",
+          "subagentType": "text",
+          "model": "text",
+          "rows": 1,
+          "turnId": "text",
+          "status": "running",
+          "startedAt": "text",
+          "endedAt": "text",
+          "changes": [
+            {
+              "path": "text",
+              "added": 1,
+              "removed": 1,
+              "created": true,
+              "status": "created",
+              "binary": true,
+              "outsideProject": true,
+              "accuracy": "exact",
+              "hasSnapshotDiff": true,
+              "updatedAt": "text",
+              "futureField": 4
+            }
+          ],
+          "futureField": 4
+        },
+        "job": {
+          "toolCallId": "text",
+          "id": "text",
+          "title": "text",
+          "command": "text",
+          "status": "running",
+          "startedAt": "text",
+          "runningMs": 1,
+          "exitCode": 1,
+          "matched": "text",
+          "output": "text",
+          "truncated": true,
+          "outputPath": "text",
+          "futureField": 4
+        },
+        "activity": {
+          "id": "text",
+          "kind": "compaction",
+          "status": "running",
+          "title": "text",
+          "detail": "text",
+          "blobRef": "text",
+          "toolCallId": "text",
+          "startedAt": "text",
+          "endedAt": "text",
+          "durationMs": 1,
+          "stop": {
+            "via": "protocol",
+            "futureField": 4
+          },
+          "compaction": {
+            "trigger": "manual",
+            "preTokens": 1,
+            "postTokens": 1,
+            "futureField": 4
+          },
+          "task": {
+            "kind": "shell",
+            "command": "text",
+            "exitCode": 1,
+            "futureField": 4
+          },
+          "command": {
+            "name": "text",
+            "args": "text",
+            "result": {
+              "kind": "context",
+              "context": {
+                "model": "text",
+                "used": 1,
+                "size": 1,
+                "percent": 1,
+                "estimated": true,
+                "autoCompact": {
+                  "tokens": 1,
+                  "note": "text",
+                  "futureField": 4
+                },
+                "categories": [
+                  {
+                    "id": "text",
+                    "label": "text",
+                    "tokens": 1,
+                    "percent": 1,
+                    "role": "used",
+                    "futureField": 4
+                  }
+                ],
+                "sections": [
+                  {
+                    "id": "text",
+                    "title": "text",
+                    "command": "text",
+                    "totalItems": 1,
+                    "totalTokens": 1,
+                    "items": [
+                      {
+                        "name": "text",
+                        "tokens": 1,
+                        "tokensText": "text",
+                        "group": "text",
+                        "futureField": 4
+                      }
+                    ],
+                    "futureField": 4
+                  }
+                ],
+                "suggestions": [
+                  {
+                    "title": "text",
+                    "savings": "text",
+                    "detail": "text",
+                    "tone": "info",
+                    "futureField": 4
+                  }
+                ],
+                "futureField": 4
+              },
+              "cost": {
+                "totalCostUsd": 1,
+                "totalCostText": "text",
+                "note": "text",
+                "apiDuration": "text",
+                "wallDuration": "text",
+                "codeChanges": {
+                  "added": 1,
+                  "removed": 1,
+                  "futureField": 4
+                },
+                "models": [
+                  {
+                    "model": "text",
+                    "inputTokens": 1,
+                    "outputTokens": 1,
+                    "cacheReadTokens": 1,
+                    "cacheWriteTokens": 1,
+                    "webSearchRequests": 1,
+                    "costUsd": 1,
+                    "costText": "text",
+                    "futureField": 4
+                  }
+                ],
+                "promptCache": "text",
+                "spendLimit": "text",
+                "futureField": 4
+              },
+              "futureField": 4
+            },
+            "futureField": 4
+          },
+          "modelFallback": {
+            "model": "text",
+            "originalModel": "text",
+            "trigger": "text",
+            "scope": "text",
+            "reason": "text",
+            "futureField": 4
+          },
+          "futureField": 4
+        },
+        "brief": {
+          "title": "text",
+          "detail": "text",
+          "futureField": 4
+        },
+        "futureField": 4
+      }
+    ],
+    "futureField": 4
+  },
+  "SyncFrame#$=branch13": {
     "type": "context",
     "context": {
       "used": 1,
@@ -7925,7 +8295,7 @@
     },
     "futureField": 4
   },
-  "SyncFrame#$=branch13": {
+  "SyncFrame#$=branch14": {
     "type": "metrics",
     "metrics": {
       "stepId": "text",
@@ -7951,7 +8321,7 @@
     "nativeMessageId": "text",
     "futureField": 4
   },
-  "SyncFrame#$=branch14": {
+  "SyncFrame#$=branch15": {
     "type": "session",
     "session": {
       "id": "text",
@@ -8086,7 +8456,7 @@
     },
     "futureField": 4
   },
-  "SyncFrame#$=branch15": {
+  "SyncFrame#$=branch16": {
     "type": "control",
     "control": {
       "requiredAction": {
@@ -8407,7 +8777,7 @@
     },
     "futureField": 4
   },
-  "SyncFrame#$=branch16": {
+  "SyncFrame#$=branch17": {
     "type": "error",
     "code": "text",
     "message": "text",
@@ -11630,6 +12000,168 @@
       ],
       "total": 1
     },
+    "toolSummaries": [
+      {
+        "key": "text",
+        "seq": 1,
+        "toolCallId": "text",
+        "createdAt": "text",
+        "subagent": {
+          "lane": "main",
+          "agentId": "text",
+          "running": true,
+          "title": "text",
+          "subagentType": "text",
+          "model": "text",
+          "rows": 1,
+          "turnId": "text",
+          "status": "future-value",
+          "startedAt": "text",
+          "endedAt": "text",
+          "changes": [
+            {
+              "path": "text",
+              "added": 1,
+              "removed": 1,
+              "created": true,
+              "status": "created",
+              "binary": true,
+              "outsideProject": true,
+              "accuracy": "exact",
+              "hasSnapshotDiff": true,
+              "updatedAt": "text"
+            }
+          ]
+        },
+        "job": {
+          "toolCallId": "text",
+          "id": "text",
+          "title": "text",
+          "command": "text",
+          "status": "future-value",
+          "startedAt": "text",
+          "runningMs": 1,
+          "exitCode": 1,
+          "matched": "text",
+          "output": "text",
+          "truncated": true,
+          "outputPath": "text"
+        },
+        "activity": {
+          "id": "text",
+          "kind": "future-value",
+          "status": "future-value",
+          "title": "text",
+          "detail": "text",
+          "blobRef": "text",
+          "toolCallId": "text",
+          "startedAt": "text",
+          "endedAt": "text",
+          "durationMs": 1,
+          "stop": {
+            "via": "future-value"
+          },
+          "compaction": {
+            "trigger": "future-value",
+            "preTokens": 1,
+            "postTokens": 1
+          },
+          "task": {
+            "kind": "future-value",
+            "command": "text",
+            "exitCode": 1
+          },
+          "command": {
+            "name": "text",
+            "args": "text",
+            "result": {
+              "kind": "future-value",
+              "context": {
+                "model": "text",
+                "used": 1,
+                "size": 1,
+                "percent": 1,
+                "estimated": true,
+                "autoCompact": {
+                  "tokens": 1,
+                  "note": "text"
+                },
+                "categories": [
+                  {
+                    "id": "text",
+                    "label": "text",
+                    "tokens": 1,
+                    "percent": 1,
+                    "role": "future-value"
+                  }
+                ],
+                "sections": [
+                  {
+                    "id": "text",
+                    "title": "text",
+                    "command": "text",
+                    "totalItems": 1,
+                    "totalTokens": 1,
+                    "items": [
+                      {
+                        "name": "text",
+                        "tokens": 1,
+                        "tokensText": "text",
+                        "group": "text"
+                      }
+                    ]
+                  }
+                ],
+                "suggestions": [
+                  {
+                    "title": "text",
+                    "savings": "text",
+                    "detail": "text",
+                    "tone": "future-value"
+                  }
+                ]
+              },
+              "cost": {
+                "totalCostUsd": 1,
+                "totalCostText": "text",
+                "note": "text",
+                "apiDuration": "text",
+                "wallDuration": "text",
+                "codeChanges": {
+                  "added": 1,
+                  "removed": 1
+                },
+                "models": [
+                  {
+                    "model": "text",
+                    "inputTokens": 1,
+                    "outputTokens": 1,
+                    "cacheReadTokens": 1,
+                    "cacheWriteTokens": 1,
+                    "webSearchRequests": 1,
+                    "costUsd": 1,
+                    "costText": "text"
+                  }
+                ],
+                "promptCache": "text",
+                "spendLimit": "text"
+              }
+            }
+          },
+          "modelFallback": {
+            "model": "text",
+            "originalModel": "text",
+            "trigger": "text",
+            "scope": "text",
+            "reason": "text"
+          }
+        },
+        "brief": {
+          "title": "text",
+          "detail": "text"
+        }
+      }
+    ],
     "catchingUp": true,
     "control": {
       "requiredAction": {

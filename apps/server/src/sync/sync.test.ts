@@ -645,4 +645,38 @@ describe('sync v3 stream', () => {
     expect(drainCalls).toBe(1);
     expect(app.store.journal.entity(sessionId, 'meta:turn:t-fallback:ended')?.kind).toBe('meta.turn_ended');
   });
+
+  it('sends window-independent toolSummaries in hello even when the spawning tool row sits before the snapshot window', async () => {
+    const dir = await stateDir();
+    const native = new NativeTranscript();
+    native.agents.set('agent-early', [{ kind: 'assistant', id: 'sa-1', turn: 'st1', text: 'subagent output' }]);
+    native.type(
+      { kind: 'user', id: 'u-0', turn: 't0', text: 'delegate early' },
+      { kind: 'agent', id: 'task-early', turn: 't0', agent: 'agent-early' },
+      { kind: 'end', turn: 't0' },
+      ...Array.from({ length: 40 }, (_, i) => turn(`t${i + 1}`)).flat(),
+    );
+    const app = await boot(dir, native);
+    const sessionId = newSession(app, dir);
+    // First stream ingests & folds the whole transcript (including the subagent lane).
+    const first = app.open(sessionId);
+    await waitFor(() => expect(of(first.frames, 'caughtUp')).toHaveLength(1));
+    await app.timeline.ready(sessionId, 'sub:task-early');
+    await app.timeline.ready(sessionId, 'main');
+    first.close();
+
+    // Reconnect with a tight 50-row snapshot window so `tool:task-early` is evicted from snapshot rows.
+    const second = app.open(sessionId, '?rows=50');
+    await waitFor(() => expect(of(second.frames, 'snapshot').some(f => f.data.final)).toBe(true));
+    const hello = of(second.frames, 'hello')[0]!.data;
+    const snapRows = of(second.frames, 'snapshot').flatMap(f => f.data.rows as TimelineRow[]);
+    expect(snapRows.some(row => row.key === 'tool:task-early')).toBe(false);
+    expect(hello.toolSummaries).toEqual([
+      expect.objectContaining({
+        key: 'tool:task-early',
+        toolCallId: 'task-early',
+        subagent: expect.objectContaining({ lane: 'sub:task-early', agentId: 'agent-early' }),
+      }),
+    ]);
+  });
 });

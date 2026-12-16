@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { LaneToolSummary, NativeActivity } from '@contracts';
 import { rowKeyForMessage } from './focus-message';
 import type { TimelineItem } from './model';
+import { createWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
 import { standingAt } from './standingSamples';
 import { analyzeTranscriptTimeline, heldFooterRow, transcriptTurns, type TranscriptRow } from './transcriptRows';
+import { buildLayout, estimateRowHeight } from './virtualRows';
 
 const TURN = 'run:turn-1';
 const AT = '2026-11-22T05:39:00.000Z';
@@ -277,5 +280,140 @@ describe('transcriptTurns interaction tool boundaries', () => {
     const copied = [...timeline];
     const copiedResult = analyzeTranscriptTimeline(copied, true, 'turn-1');
     expect(copiedResult.analysis).not.toBe(first.analysis);
+  });
+
+  it('hides standalone linked activity rows via extraLinked when their launching tool is outside the window', () => {
+    const linkedActivity: NativeActivity = {
+      id: 'bg-1',
+      kind: 'background_task',
+      status: 'running',
+      title: 'dev server',
+      toolCallId: 'call-launch',
+      startedAt: AT,
+    };
+    const standaloneActivity: TimelineItem = {
+      kind: 'activity',
+      turn: TURN,
+      key: 'act:bg-1',
+      activity: linkedActivity,
+      event: projected(5, 'native_activity'),
+    };
+    const launchingTool: TimelineItem = {
+      kind: 'tool',
+      turn: TURN,
+      key: 'tool:1',
+      activity: linkedActivity,
+      event: projected(1, 'tool_call', { toolCallId: 'call-launch', kind: 'execute', toolName: 'Bash', status: 'completed' }),
+    };
+    const windowTail: TimelineItem[] = [
+      tool(4, 'read', 'Read', 'completed'),
+      standaloneActivity,
+      tool(6, 'edit', 'Edit', 'completed'),
+      assistant(7, 'Done.', 'final_answer'),
+    ];
+
+    // Without extraLinked, the standalone activity stays inside the process block.
+    const withoutExtra = transcriptTurns(windowTail, false, undefined);
+    expect(withoutExtra[0]?.rows.map(describeRow)).toEqual([
+      'process(tool:4,act:bg-1,tool:6)',
+      'assistant:asst:7:shown',
+    ]);
+
+    // With extraLinked, the standalone activity is stripped identically to when the launching tool is in window.
+    const extraLinked = [linkedActivity];
+    const withExtra = transcriptTurns(windowTail, false, undefined, undefined, undefined, undefined, extraLinked);
+    expect(withExtra[0]?.rows.map(describeRow)).toEqual([
+      'process(tool:4,tool:6)',
+      'assistant:asst:7:shown',
+    ]);
+
+    const withLaunchingTool = transcriptTurns([launchingTool, ...windowTail], false, undefined, undefined, undefined, undefined, extraLinked);
+    expect(withLaunchingTool[0]?.rows.map(describeRow)).toEqual([
+      'process(tool:1,tool:4,tool:6)',
+      'assistant:asst:7:shown',
+    ]);
+
+    // Cache invalidates when extraLinked reference changes.
+    const analysisA = analyzeTranscriptTimeline(windowTail, false, undefined, undefined);
+    const analysisB = analyzeTranscriptTimeline(windowTail, false, undefined, extraLinked);
+    expect(analysisA.items).not.toBe(analysisB.items);
+    expect(analysisB.items.some(item => item.key === 'act:bg-1')).toBe(false);
+  });
+});
+
+describe('estimateRowHeight', () => {
+  it('differentiates row heights by kind, text length, and process foldability', () => {
+    const shortUser = transcriptTurns([user(1, 'Hi')], false, undefined)[0]!.rows[0]!;
+    const longUser = transcriptTurns([user(2, 'line\n'.repeat(20))], false, undefined)[0]!.rows[0]!;
+    const shortAsst = transcriptTurns([user(1, 'Hi'), assistant(2, 'OK.', 'final_answer')], false, undefined)[0]!.rows[1]!;
+    const longAsst = transcriptTurns([user(1, 'Hi'), assistant(2, 'x'.repeat(3000), 'final_answer')], false, undefined)[0]!.rows[1]!;
+    const settledTurn = transcriptTurns([user(1, 'Run'), tool(2, 'read', 'Read'), tool(3, 'edit', 'Edit'), assistant(4, 'Done.', 'final_answer')], false, undefined)[0]!;
+    const runningTurn = transcriptTurns([user(1, 'Run'), tool(2, 'read', 'Read'), tool(3, 'edit', 'Edit'), tool(4, 'execute', 'Bash', 'in_progress')], true, undefined)[0]!;
+    const settledProcess = settledTurn.rows[1]!;
+    const runningProcess = runningTurn.rows[1]!;
+    const activityRow: TranscriptRow = {
+      type: 'item',
+      key: 'act:1',
+      item: { kind: 'activity', turn: TURN, key: 'act:1', activity: { id: 'a1', kind: 'compaction', status: 'completed', title: 'Compacted' }, event: projected(1, 'native_activity') },
+      gap: '',
+      settled: true,
+      footer: 'none',
+      metrics: undefined,
+      runId: undefined,
+      stopped: false,
+    };
+
+    expect(estimateRowHeight(shortUser)).toBeGreaterThanOrEqual(56);
+    expect(estimateRowHeight(shortUser)).toBeLessThan(estimateRowHeight(longUser));
+    expect(estimateRowHeight(longUser)).toBeLessThanOrEqual(320);
+
+    expect(estimateRowHeight(shortAsst)).toBeGreaterThanOrEqual(64);
+    expect(estimateRowHeight(longAsst)).toBeGreaterThan(estimateRowHeight(shortAsst));
+    expect(estimateRowHeight(longAsst)).toBeLessThanOrEqual(900);
+
+    expect(estimateRowHeight(settledProcess)).toBe(44);
+    expect(estimateRowHeight(runningProcess)).toBeGreaterThan(estimateRowHeight(settledProcess));
+    expect(estimateRowHeight(activityRow)).toBe(48);
+
+    const layout = buildLayout([shortUser, settledProcess, longAsst], new Map([[shortUser.key, 100]]));
+    expect(layout.offsets[1]).toBe(100);
+    expect(layout.offsets[2]).toBe(100 + 44);
+    expect(layout.offsets[3]).toBe(100 + 44 + estimateRowHeight(longAsst));
+  });
+});
+
+describe('sessionViewCache tool summaries', () => {
+  it('hydrates linked activities, subagent briefs, and jobs monotonically from lane summaries', () => {
+    const view = createWarmSessionView('session-warm');
+    const summary: LaneToolSummary = {
+      key: 'tool:10',
+      seq: 10,
+      toolCallId: 'call-sub-1',
+      createdAt: AT,
+      subagent: { lane: 'sub:call-sub-1', agentId: 'agent-1', running: true, title: 'Worker A', rows: 5 },
+      brief: { title: 'Audit sync layer', detail: 'Check window independence' },
+      activity: { id: 'act-10', kind: 'background_task', status: 'running', title: 'bg', toolCallId: 'call-sub-1' },
+    };
+
+    expect(writeLaneToolSummaries([summary], view)).toBe(true);
+    expect(view.subagents.get('call-sub-1')?.running).toBe(true);
+    expect(view.summaryBriefs.get('call-sub-1')).toEqual({ title: 'Audit sync layer', detail: 'Check window independence' });
+    expect(view.linkedActivities.get('tool:10')?.id).toBe('act-10');
+
+    // Older seq cannot overwrite newer summary.
+    expect(writeLaneToolSummaries([{ ...summary, seq: 5, brief: { title: 'Stale' } }], view)).toBe(false);
+    expect(view.summaryBriefs.get('call-sub-1')?.title).toBe('Audit sync layer');
+
+    // Identical activity from window rows does not churn metadata.
+    expect(writeToolSummaries([{
+      key: 'tool:10', pos: 10, turn: TURN, seq: 10, rev: 1, kind: 'tool',
+      activity: { id: 'act-10', kind: 'background_task', status: 'running', title: 'bg', toolCallId: 'call-sub-1' },
+      event: { type: 'tool_call', data: { toolCallId: 'call-sub-1' }, createdAt: AT, lastAt: AT, sourceIds: [] },
+    }], view)).toBe(false);
+
+    resetWarmSessionView(view);
+    expect(view.subagents.get('call-sub-1')).toBeUndefined();
+    expect(view.summaryBriefs.size).toBe(0);
+    expect(view.linkedActivities.size).toBe(0);
   });
 });

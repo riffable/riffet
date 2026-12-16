@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PENDING_ROW_POS, standingOf, type IngressState, type NativeJob, type NativeRunDetails, type NativeWorkbenchEvent, type Run, type RunLifecycle, type TurnExecution, type WorkbenchEvent,
+  PENDING_ROW_POS, standingOf, type IngressState, type NativeActivity, type NativeJob, type NativeRunDetails, type NativeWorkbenchEvent, type Run, type RunLifecycle, type TurnExecution, type WorkbenchEvent,
 } from '../../contracts/src/index.js';
 import { buildTimeline, IncrementalTimeline } from './buildTimeline.js';
 import { appendProjectedEvents, projectEvents, projectionIndexes } from './projectEvents.js';
 import { timelineRows, type RowContent } from './rows.js';
 import { activeTurnState, analyzeTimelineTurns, timelineTurnKeys } from './timelineTurns.js';
-import type { TimelineItem } from './model.js';
+import { withoutLinkedActivities, type TimelineItem } from './model.js';
 
 /*
  * `apps/server/src/store/run-lifecycle.ts#legacyLifecycleOf` reads the older fields these fixtures still use
@@ -929,5 +929,49 @@ describe('timeline projection contract', () => {
     const items = buildTimeline(projectEvents(events), runs, undefined, undefined, 'chat-1', { generation: 'new-gen', from: 10 });
     const users = items.filter((item): item is Extract<TimelineItem, { kind: 'user' }> => item.kind === 'user');
     expect(users.map(u => u.run?.id)).toEqual(['run-held', 'run-cur']);
+  });
+
+  it('suppresses standalone activities linked to evicted tool rows via extraLinked', () => {
+    const subActivity: NativeActivity = {
+      id: 'claude:agent-1', kind: 'background_task', status: 'running', title: 'review', toolCallId: 'task-1', task: { kind: 'agent' },
+    };
+    const otherActivity: NativeActivity = {
+      id: 'claude:compact-1', kind: 'compaction', status: 'completed', title: 'Compacted',
+    };
+    const projected = projectEvents([
+      ev(1, 'session/update', {}, { nativeId: 'a1', nativeTurnId: 't1' }),
+      ev(2, 'session/update', {}, { nativeId: 'a2', nativeTurnId: 't1' }),
+    ]);
+    const windowWithoutTool: TimelineItem[] = [
+      { kind: 'activity', key: 'activity:claude:agent-1', activity: subActivity, event: projected[0]! },
+      { kind: 'activity', key: 'activity:claude:compact-1', activity: otherActivity, event: projected[1]! },
+    ];
+    // Without extraLinked, the evicted tool's activity stays visible as its own row.
+    expect(withoutLinkedActivities(windowWithoutTool).map(i => i.key)).toEqual(['activity:claude:agent-1', 'activity:claude:compact-1']);
+    // With extraLinked (from window-independent toolSummaries), the duplicate activity row is suppressed.
+    expect(withoutLinkedActivities(windowWithoutTool, [subActivity]).map(i => i.key)).toEqual(['activity:claude:compact-1']);
+  });
+
+  it('uses authoritativeTurnStarts when the opening rows of a running turn were evicted from the window', () => {
+    const projected = projectEvents([
+      ev(20, 'agent_message_chunk', text('still working'), { nativeId: 'a20', nativeTurnId: 't-long' }),
+    ]);
+    const truncated: TimelineItem[] = [
+      { kind: 'assistant', key: 'event:a20', text: 'still working', event: projected[0]!, turn: 'run:r-long' },
+    ];
+    const analysis = analyzeTimelineTurns(truncated, true, 'r-long');
+    expect(activeTurnState(truncated, analysis)).toEqual({ inTimeline: true, startedAt: ms(20) });
+    expect(activeTurnState(truncated, analysis, undefined, new Map([['run:r-long', at(5)]]))).toEqual({
+      inTimeline: true,
+      startedAt: ms(5),
+    });
+    // Still guards turn:orphan when no authoritative start exists.
+    const orphan: TimelineItem[] = [
+      { kind: 'assistant', key: 'event:a20', text: 'still working', event: projected[0]!, turn: 'turn:orphan' },
+    ];
+    expect(activeTurnState(orphan, analyzeTimelineTurns(orphan, true), undefined, new Map())).toEqual({
+      inTimeline: true,
+      startedAt: undefined,
+    });
   });
 });

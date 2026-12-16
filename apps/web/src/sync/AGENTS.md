@@ -27,6 +27,8 @@ Web 端同步协议 v3 客户端：管理 SSE 连接、游标续传、快照/增
 ## 外部行为
 
 - 与服务端 `apps/server/src/sync/` 遵循同一同步协议 v3（`docs/SYNC-V3.md`）。
+- `pool.ts#SessionRuntimePool` 按 `packages/contracts/src/budgets.ts#SESSION_RUNTIME_POOL` 跨切换保活最近会话运行时，受 `maxLiveStreams` 约束防止耗尽 HTTP/1.1 连接槽；释放后在 `idleSuspendMs` 宽限期内保流，超期挂起并保留窗口与游标，重入时增量续传。
+- `session.ts#SessionSync` 在 `hello`/`toolSummaries` 之外经 `mergeDecoratedToolUpserts` 合并脱离当前窗口的实时工具 upsert，维持车道级 `toolSummaries` 单调更新。
 
 ## 排障
 

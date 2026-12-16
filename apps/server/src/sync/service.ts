@@ -105,7 +105,7 @@ export class SyncService {
     const offs: Array<() => void> = [];
     let opened = false;
     // What went out last, so an unchanged value is not sent again.
-    const sent = { status: '', interaction: '', context: '', session: '', activities: '', outputs: '' };
+    const sent = { status: '', interaction: '', context: '', session: '', activities: '', outputs: '', toolSummaries: '' };
     // Control revisions count emitted frames only. Dedup ignores `revision`, so a quiet session
     // does not repeat the same snapshot under a new number.
     let controlRevision = 0;
@@ -131,6 +131,10 @@ export class SyncService {
       const outputs = next ?? timeline.outputs(sessionId);
       if (changed('outputs', outputs)) connection.control({ type: 'outputs', outputs });
     };
+    const sendToolSummaries = () => {
+      const summaries = timeline.toolSummaries(sessionId, lane);
+      if (changed('toolSummaries', summaries)) connection.control({ type: 'toolSummaries', summaries });
+    };
     offs.push(timeline.subscribe(sessionId, lane, change => {
       if (!opened) return;
       if (change.type === 'rows') {
@@ -149,6 +153,7 @@ export class SyncService {
         sendOutline();
         loadActivities();
         sendActivities();
+        sendToolSummaries();
         sendOutputs();
       } else if (change.type === 'outputs') {
         sendOutputs(change.outputs);
@@ -306,6 +311,7 @@ export class SyncService {
       const snapshot = resumed ? undefined : timeline.snapshot(sessionId, lane, request.budget);
       const outline = timeline.outline(sessionId, lane, SYNC_BUDGET.outlineTurns);
       const outputs = main ? timeline.outputs(sessionId) : undefined;
+      const toolSummaries = timeline.toolSummaries(sessionId, lane);
       loadActivities();
       const activities = liveList();
       changed('status', status);
@@ -313,6 +319,7 @@ export class SyncService {
       changed('context', context);
       changed('session', session);
       changed('activities', activities);
+      changed('toolSummaries', toolSummaries);
       if (outputs) changed('outputs', outputs);
       const initialControl = takeControl();
       connection.control({
@@ -324,6 +331,7 @@ export class SyncService {
         ...(context ? { context } : {}),
         outline: { turnCount: outline.turnCount, turns: outline.turns },
         ...(outputs ? { outputs } : {}),
+        ...(toolSummaries.length ? { toolSummaries } : {}),
         ...(catchingUp ? { catchingUp } : {}),
         ...(initialControl ? { control: initialControl } : {}),
       });

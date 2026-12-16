@@ -47,16 +47,18 @@ export type TimelineRow = RowBase & (
   | { kind: 'task_notification' /* 字段同 web session/model.ts */ }
   | { kind: 'activity'; activity: NativeActivity });
 export interface TurnOutlineV3 { turn: string; turnId: string; startPos: number; endPos?: number; status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'outcome_unknown'; at: string; endedAt?: string; preview?: string; hasUserMessage?: boolean; hasAttachments?: boolean; rows: number; runId?: string }
+export interface LaneToolBrief { title: string; detail?: string }
+export interface LaneToolSummary { key: string; seq: number; toolCallId: string; createdAt: string; subagent?: NonNullable<Extract<TimelineRow, { kind: 'tool' }>['subagent']>; job?: NativeJob; activity?: NativeActivity; brief?: LaneToolBrief }
 export type SyncFrame =
   | { type: 'hello'; protocol: 3; lane: SyncLane; generation: string; headSeq: number; mode: 'delta' | 'snapshot'; session: Session; status: NativeStatus;
-      interaction: NativeInteraction | null; runs: Run[]; activities: NativeActivity[]; context?: NativeContext; outline: { turnCount: number; turns: TurnOutlineV3[] }; outputs?: SessionOutputsSummary; catchingUp?: boolean; control?: SessionControlSnapshot }
+      interaction: NativeInteraction | null; runs: Run[]; activities: NativeActivity[]; context?: NativeContext; outline: { turnCount: number; turns: TurnOutlineV3[] }; outputs?: SessionOutputsSummary; toolSummaries?: LaneToolSummary[]; catchingUp?: boolean; control?: SessionControlSnapshot }
   | { type: 'caughtUp'; generation: string; headSeq: number }
   | { type: 'snapshot'; generation: string; asOfSeq: number; part: number; final: boolean; rows: TimelineRow[]; hasBefore: boolean }
   | { type: 'rows'; generation: string; from: number; to: number; upserts: TimelineRow[]; deletes?: string[] }
   | { type: 'reset'; generation: string; reason: 'rebuilt' | 'promoted' | 'fold' }
   | { type: 'status'; status: NativeStatus } | { type: 'interaction'; interaction: NativeInteraction | null }
   | { type: 'runs'; runs: Run[] } | { type: 'run'; run: Run } | { type: 'activities'; live: NativeActivity[] }
-  | { type: 'outline'; turnCount: number; turns: TurnOutlineV3[] } | { type: 'outputs'; outputs: SessionOutputsSummary } | { type: 'context'; context?: NativeContext }
+  | { type: 'outline'; turnCount: number; turns: TurnOutlineV3[] } | { type: 'outputs'; outputs: SessionOutputsSummary } | { type: 'toolSummaries'; summaries: LaneToolSummary[] } | { type: 'context'; context?: NativeContext }
   | { type: 'metrics'; metrics: StepMetrics; run?: RunMetrics; runId?: string; nativeMessageId?: string } | { type: 'session'; session: Session }
   | { type: 'control'; control: SessionControlSnapshot }
   | { type: 'error'; code: string; message: string; retryable: boolean };
@@ -67,6 +69,8 @@ export interface TimelineChanges { generation: string; headSeq: number; mode: 'd
 hello 的 `outline.turns` 为最近 50 个回合；`outline` 帧只带变化的回合，`rows: 0` 表示该回合已不存在（排队消息被撤回或被引导取代），客户端从大纲移除；`activities.live` ≤200。SSE `event:` 为帧类型，`id:` 只加在 rows 帧和最后一块 snapshot 上，每 15s 一次 `ping`。
 
 大纲保留全部执行回合；提示词导航只使用 `hasUserMessage` 为真的回合，纯附件输入由 `hasAttachments` 标识，不把输出或任务通知回合命名为“附件”。两字段可选，旧服务端可按已加载用户行或非空 preview 回退。
+
+`LaneToolSummary`、`hello.toolSummaries` 与 `{ type: 'toolSummaries'; summaries: LaneToolSummary[] }` 为 v3 增量字段/帧，在建连与 `reset` 后下发整条车道带子 Agent、后台作业或关联活动的工具摘要（附可选 `brief`），与当前窗口边界无关；客户端据此恢复子 Agent/作业摘要，并在发起工具行位于已加载窗口之外时仍可按车道级 `toolSummaries` 对关联活动去重。旧客户端按宽松解码忽略新增字段与帧类型。
 
 Kotlin 侧 `kind`、`pending`、帧 `type` 一律宽松解码：未知值跳过该行或该帧，不让整条流失败。
 
@@ -110,7 +114,7 @@ Kotlin 侧 `kind`、`pending`、帧 `type` 一律宽松解码：未知值跳过�
 - 活跃车道用 `IncrementalTimeline` 增量折叠；冷启动只重折叠未结束的回合，pass 状态从已持久化行的 `run_id` 补齐。输入为车道日志、`store.listRuns` 与 jobs；Run 或 job 变化后合并 50ms 再重折叠尾部。
 - 服务端下发的行：kind 与现有 TimelineItem 一致，带回合键与 runId；job 并入工具行；子 Agent 摘要；大纲。未被转写回显的 Run 作为 `pending` 用户行，键为 `user:<commandId>`：已在当前日志写下 `meta.input`（`NativeRunDetails.inputEntry` 且 `generation` 与当前日志一致）的 Run 按该日志 `seq` 放置，未写栅栏或 `generation` 不一致时回退到 `PENDING_ROW_POS`（`2^52`）；回显到达后原地移到真实位置，客户端不再按文本配对。
 - 子 Agent 摘要以车道最新的首次 `turn_started` 为当前轮次，迟到的旧轮记录或任务通知不覆盖明确的当前状态；只有开始标记变化也会更新父工具行。冻结行及冷启动恢复同样保留这条关联。
-- 后台 Agent 的 Activity 以 `toolCallId` 并入工具行，保留原 ID、耗时和停止能力。客户端只在已加载的工具携带同 ID、同发起调用的 Activity 时合并展示，分页窗口里缺少工具时仍显示独立 Activity；原活动行与停止协议不变。工具保留原始活动关联，耗时和停止入口只使用与当前轮状态一致且尚未过期的活动。冷启动只从每个 Activity 的最新版本恢复关联：同一 Agent ID 被新的工具调用复用后，旧工具行重启后不再带 `activity`（热折叠仍保留），摘要与独立 Activity 行不受影响。
+- 后台 Agent 的 Activity 以 `toolCallId` 并入工具行，保留原 ID、耗时和停止能力。客户端依据已加载工具行及车道级 `toolSummaries` 中的同 ID、同发起调用关联去重并合并展示，发起工具行离开当前分页窗口但仍有 `toolSummaries` 覆盖时不重复展示独立 Activity，缺少关联时仍显示独立 Activity；原活动行与停止协议不变。工具保留原始活动关联，耗时和停止入口只使用与当前轮状态一致且尚未过期的活动。冷启动只从每个 Activity 的最新版本恢复关联：同一 Agent ID 被新的工具调用复用后，旧工具行重启后不再带 `activity`（热折叠仍保留），摘要与独立 Activity 行不受影响。
 - 客户端保留：渲染与平台自己的分组（`transcriptRows.ts`、`TimelineRows.kt`）、toolView / lineDiff 解析、按 runId 显示 Run 状态、本地 outbox 行（同键，服务端行到达后去掉）、覆盖所有回合的虚拟化与按需取 blob。
 - Kotlin 保留 `TimelineItem`（`core/Model.kt`）作为 UI 接口，改为由 `TimelineRow` 构造；Swift 与 Compose 不变。
 - 测试：`gen-timeline-fixtures.ts` 的逻辑对齐部分改为 `packages/timeline` 的投影契约测试（场景 → 期望 `TimelineRow[]`）；Kotlin 只做 `SyncFrame` / `TimelineRow` 的 max / min / future 解码测试；删除 `TimelineFixtures.kt` 与 `TimelineFixtureParityTest`。

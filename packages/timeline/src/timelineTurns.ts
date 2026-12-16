@@ -246,6 +246,7 @@ export function activeTurnState(
   timeline: readonly TimelineItem[],
   analysis: TimelineTurnAnalysis,
   activeSince?: string,
+  authoritativeTurnStarts?: ReadonlyMap<string, string>,
 ): ActiveTurnState {
   const { key: activeTurnKey, end: activeEnd } = activeTurnEnd(timeline, analysis);
   if (activeTurnKey !== undefined) {
@@ -259,11 +260,17 @@ export function activeTurnState(
       }
       start = item;
     }
+    const authoritativeIso = authoritativeTurnStarts?.get(activeTurnKey);
+    const authoritativeAt = authoritativeIso ? Date.parse(authoritativeIso) : NaN;
+    const hasAuthoritative = Number.isFinite(authoritativeAt);
     if (!start || (activeTurnKey === 'turn:orphan' && start.kind !== 'user' && start.kind !== 'task_notification')) {
-      return { inTimeline: true, startedAt: undefined };
+      return { inTimeline: true, startedAt: hasAuthoritative ? authoritativeAt : undefined };
     }
-    const at = Date.parse(start.event.createdAt);
-    return { inTimeline: true, startedAt: Number.isFinite(at) ? at : undefined };
+    const loadedAt = Date.parse(start.event.createdAt);
+    if (hasAuthoritative) {
+      return { inTimeline: true, startedAt: Number.isFinite(loadedAt) ? Math.min(loadedAt, authoritativeAt) : authoritativeAt };
+    }
+    return { inTimeline: true, startedAt: Number.isFinite(loadedAt) ? loadedAt : undefined };
   }
   const since = activeSince ? Date.parse(activeSince) : NaN;
   if (!Number.isFinite(since)) return { inTimeline: false, startedAt: undefined };

@@ -90,12 +90,26 @@ export interface SessionOutputDiff {
   externalEdits?: boolean;
 }
 export interface TurnOutlineV3 { turn: string; turnId: string; startPos: number; endPos?: number; status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'outcome_unknown'; at: string; endedAt?: string; preview?: string; hasUserMessage?: boolean; hasAttachments?: boolean; rows: number; runId?: string }
+export interface LaneToolBrief { title: string; detail?: string }
+/** Window-independent summary of a decorated tool row (subagent, background job, or linked activity). */
+export interface LaneToolSummary {
+  key: string;
+  seq: number;
+  toolCallId: string;
+  createdAt: string;
+  subagent?: NonNullable<Extract<TimelineRow, { kind: 'tool' }>['subagent']>;
+  job?: NativeJob;
+  activity?: NativeActivity;
+  brief?: LaneToolBrief;
+}
 /** One SSE event of `GET /api/v3/sessions/:id/sync`; the SSE `event:` is `type`. */
 export type SyncFrame =
   | { type: 'hello'; protocol: 3; lane: SyncLane; generation: string; headSeq: number; mode: 'delta' | 'snapshot'; session: Session; status: NativeStatus;
       interaction: NativeInteraction | null; runs: Run[]; activities: NativeActivity[]; context?: NativeContext; outline: { turnCount: number; turns: TurnOutlineV3[] };
       /** Server-aggregated net file outputs for the whole conversation (main lane only). */
       outputs?: SessionOutputsSummary;
+      /** Window-independent summaries of decorated tool rows (subagents, jobs, linked activities) in this lane. */
+      toolSummaries?: LaneToolSummary[];
       /** The transcript is still being read: rows up to a later `caughtUp` are history the reader missed, not live. */
       catchingUp?: boolean; control?: SessionControlSnapshot }
   | { type: 'caughtUp'; generation: string; headSeq: number }
@@ -106,6 +120,7 @@ export type SyncFrame =
   | { type: 'runs'; runs: Run[] } | { type: 'run'; run: Run } | { type: 'activities'; live: NativeActivity[] }
   | { type: 'outline'; turnCount: number; turns: TurnOutlineV3[] }
   | { type: 'outputs'; outputs: SessionOutputsSummary }
+  | { type: 'toolSummaries'; summaries: LaneToolSummary[] }
   | { type: 'context'; context?: NativeContext }
   | { type: 'metrics'; metrics: StepMetrics; run?: RunMetrics; runId?: string; nativeMessageId?: string } | { type: 'session'; session: Session }
   | { type: 'control'; control: SessionControlSnapshot }

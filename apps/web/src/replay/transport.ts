@@ -1,3 +1,4 @@
+import type { TimelinePage } from '@contracts';
 import { SYNC_PROTOCOL, type StreamListener, type SyncTransport } from '@/sync/protocol';
 
 /** One SSE frame as `scripts/replay-transcript.ts record` wrote it: [t] is milliseconds since the recording started. */
@@ -10,12 +11,25 @@ export interface ReplayClock {
   speed: number;
 }
 
+export interface ReplayTransportOptions {
+  /** Pre-recorded `/timeline` page responses keyed by exact request path. */
+  pages?: ReadonlyMap<string, TimelinePage>;
+  /** Optional resolver for GET requests (e.g. `/timeline`, `/outline`); returning `undefined` leaves the request pending. */
+  onGet?: (path: string) => unknown | Promise<unknown> | undefined;
+}
+
 /**
  * A sync transport that plays a recording into the real sync engine. Once [ready], the main lane's
- * stream gets the frames on their recorded timing; a redial, a subagent lane and every page request
- * wait forever, so nothing the recording does not hold enters the transcript or moves it.
+ * stream gets the frames on their recorded timing; a redial, a subagent lane and unconfigured page
+ * requests wait forever, so nothing the recording does not hold enters the transcript or moves it.
  */
-export function replayTransport(frames: readonly RecordedFrame[], clock: ReplayClock, onFrame: (index: number, frame: RecordedFrame) => void, ready: Promise<void>) {
+export function replayTransport(
+  frames: readonly RecordedFrame[],
+  clock: ReplayClock,
+  onFrame: (index: number, frame: RecordedFrame) => void,
+  ready: Promise<void>,
+  options?: ReplayTransportOptions,
+) {
   let finish!: (closedAt?: number) => void;
   /** Resolves when the recording ran out, or with the frame at which the engine closed the stream (a gap it redials over). */
   const done = new Promise<number | undefined>((resolve) => { finish = resolve; });
@@ -48,6 +62,10 @@ export function replayTransport(frames: readonly RecordedFrame[], clock: ReplayC
     },
     get<T>(path: string): Promise<T> {
       if (path === '/health') return Promise.resolve({ protocol: { version: SYNC_PROTOCOL } } as T);
+      const handled = options?.onGet?.(path);
+      if (handled !== undefined) return Promise.resolve(handled as T);
+      const page = options?.pages?.get(path);
+      if (page !== undefined) return Promise.resolve(page as T);
       return new Promise<T>(() => {});
     },
   };

@@ -34,6 +34,14 @@ export const LANE_WINDOW = {
   phone: { rows: 800, bytes: 4 * MIB },
 } as const;
 
+/** Web in-memory hot session runtime pool: keeps recent conversations warm across switches without starving HTTP/1.1 connection slots. */
+export const SESSION_RUNTIME_POOL = {
+  maxEntries: 6,
+  maxLiveStreams: 3,
+  idleSuspendMs: 30_000,
+  maxBytes: 24 * MIB,
+} as const;
+
 /**
  * Decoded images kept for drawing, and the encoded bytes kept for a viewer or a save. `diskBytes`:
  * attachment bytes the iPhone keeps on disk across launches (attachments never change); a response
