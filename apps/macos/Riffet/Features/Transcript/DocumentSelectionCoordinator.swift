@@ -16,6 +16,14 @@ import UIKit
 //    the user is dragging or holding a non-empty selection, then commits the latest snapshot
 //    atomically once the selection clears — preventing live tokens from wiping the selection.
 
+private var proseSelectionBundle: Bundle {
+    #if canImport(UIKit)
+    .riffet
+    #else
+    .main
+    #endif
+}
+
 /// Cross-platform highlight tint mirroring `MarkColor` on macOS and web marks,
 /// backed by semantic Riffet palette tokens with restrained opacity.
 enum ProseHighlightColor: String, CaseIterable, Hashable, Sendable, Codable {
@@ -25,21 +33,12 @@ enum ProseHighlightColor: String, CaseIterable, Hashable, Sendable, Codable {
     case red
 
     var localizedLabel: String {
-        #if canImport(UIKit)
         switch self {
-        case .yellow: String(localized: "黄", bundle: .riffet)
-        case .green: String(localized: "绿", bundle: .riffet)
-        case .blue: String(localized: "蓝", bundle: .riffet)
-        case .red: String(localized: "红", bundle: .riffet)
+        case .yellow: String(localized: "黄", bundle: proseSelectionBundle)
+        case .green: String(localized: "绿", bundle: proseSelectionBundle)
+        case .blue: String(localized: "蓝", bundle: proseSelectionBundle)
+        case .red: String(localized: "红", bundle: proseSelectionBundle)
         }
-        #else
-        switch self {
-        case .yellow: String(localized: "黄")
-        case .green: String(localized: "绿")
-        case .blue: String(localized: "蓝")
-        case .red: String(localized: "红")
-        }
-        #endif
     }
 
     private var paletteRole: KeyPath<RiffetPaletteValues, RiffetRGBA> & Sendable {
@@ -581,27 +580,15 @@ struct ProseSelectionToolbar: View {
     }
 
     private var copyLabel: String {
-        #if canImport(UIKit)
-        String(localized: "复制", bundle: .riffet)
-        #else
-        String(localized: "复制")
-        #endif
+        String(localized: "复制", bundle: proseSelectionBundle)
     }
 
     private var quoteLabel: String {
-        #if canImport(UIKit)
-        String(localized: "引用", bundle: .riffet)
-        #else
-        String(localized: "引用")
-        #endif
+        String(localized: "引用", bundle: proseSelectionBundle)
     }
 
     private var exportImageLabel: String {
-        #if canImport(UIKit)
-        String(localized: "导出图片", bundle: .riffet)
-        #else
-        String(localized: "导出图片")
-        #endif
+        String(localized: "导出图片", bundle: proseSelectionBundle)
     }
 
     var body: some View {

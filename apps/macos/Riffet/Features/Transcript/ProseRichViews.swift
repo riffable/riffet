@@ -99,24 +99,22 @@ enum ProseTypography {
 }
 
 enum ProseLocalized {
-    static func calloutTone(_ tone: ProseCalloutTone) -> String {
+    private static var bundle: Bundle {
         #if canImport(UIKit)
-        switch tone {
-        case .note: String(localized: "注", bundle: .riffet)
-        case .tip: String(localized: "提示", bundle: .riffet)
-        case .important: String(localized: "重要", bundle: .riffet)
-        case .warning: String(localized: "警告", bundle: .riffet)
-        case .caution: String(localized: "注意", bundle: .riffet)
-        }
+        .riffet
         #else
-        switch tone {
-        case .note: String(localized: "注")
-        case .tip: String(localized: "提示")
-        case .important: String(localized: "重要")
-        case .warning: String(localized: "警告")
-        case .caution: String(localized: "注意")
-        }
+        .main
         #endif
+    }
+
+    static func calloutTone(_ tone: ProseCalloutTone) -> String {
+        switch tone {
+        case .note: String(localized: "注", bundle: bundle)
+        case .tip: String(localized: "提示", bundle: bundle)
+        case .important: String(localized: "重要", bundle: bundle)
+        case .warning: String(localized: "警告", bundle: bundle)
+        case .caution: String(localized: "注意", bundle: bundle)
+        }
     }
 
     static func englishCalloutTone(_ tone: ProseCalloutTone) -> String {
@@ -127,11 +125,7 @@ enum ProseLocalized {
     }
 
     static var diagramFallbackTitle: String {
-        #if canImport(UIKit)
-        String(localized: "图表", bundle: .riffet)
-        #else
-        String(localized: "图表")
-        #endif
+        String(localized: "图表", bundle: bundle)
     }
 }
 

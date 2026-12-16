@@ -1603,6 +1603,26 @@
         }
       }
     },
+    "注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note"
+          }
+        }
+      }
+    },
+    "注意": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caution"
+          }
+        }
+      }
+    },
     "注解": {
       "localizations": {
         "en": {
@@ -11551,6 +11571,16 @@
         }
       }
     },
+    "引用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote"
+          }
+        }
+      }
+    },
     "引用到对话": {
       "localizations": {
         "en": {
@@ -12944,6 +12974,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The provider was removed; cannot continue sending"
+          }
+        }
+      }
+    },
+    "提示": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tip"
           }
         }
       }
@@ -20578,6 +20618,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Release control"
+          }
+        }
+      }
+    },
+    "重要": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Important"
           }
         }
       }
