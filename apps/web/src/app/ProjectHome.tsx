@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
+import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconGitBranch, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
 import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
@@ -10,6 +10,7 @@ import { Spinner, StatusDot } from '@/components/ui/controls';
 import { FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { api, nativeOutboxFailure, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
@@ -554,6 +555,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   };
 
   const hasServerPill = Boolean(serverOptions && serverOptions.length > 0);
+  const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const scopedDirectories = useMemo(
     () => hasServerPill ? directories.filter((item) => (serverOfObject(item.id) ?? '') === activeServerId) : directories,
     [directories, hasServerPill, activeServerId],
@@ -612,16 +614,18 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
             <IconFolderPlus className="size-3.5 shrink-0 text-fg-3" />
             <span className="min-w-0 truncate font-medium">{t`选择目录…`}</span>
           </button>
-        ) : <DropdownMenu>
+        ) : <Popover open={directoryMenuOpen} onOpenChange={setDirectoryMenuOpen}>
           <Tip label={project?.cwd}>
-            <DropdownMenuTrigger asChild>
+            <PopoverTrigger asChild>
               <button type="button" className={pillClass}>
-                <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />
+                {project?.worktree
+                  ? <IconGitBranch className="size-3.5 shrink-0 text-fg-3" />
+                  : <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />}
                 <span className="min-w-0 truncate font-medium">{project?.system === 'task-workspace' || !project ? t`未关联项目` : project.name}</span>
               </button>
-            </DropdownMenuTrigger>
+            </PopoverTrigger>
           </Tip>
-          <DropdownMenuContent align="start" className="w-[min(22rem,calc(100vw-1.5rem))]">
+          <PopoverContent align="start" mobileSheet className="w-[min(24rem,calc(100vw-1.5rem))] p-1 max-md:p-2">
             <DirectoryMenu
               directories={scopedDirectories}
               selectedProjectId={project?.system === 'task-workspace' ? '' : project?.id ?? ''}
@@ -632,9 +636,10 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
               {...(!activeServerId && onOpenDirectory ? { onOpenDirectory } : {})}
               onCreateWorktree={onCreateWorktree}
               isolating={isolating}
+              onClose={() => setDirectoryMenuOpen(false)}
             />
-          </DropdownMenuContent>
-        </DropdownMenu>)}
+          </PopoverContent>
+        </Popover>)}
       </div>}
 
       {/* Arriving here leaves focus where it was; only ⌘N and the palette's 新建会话 hand it over (`focusNewSessionComposer`). */}

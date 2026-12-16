@@ -3,6 +3,7 @@ import type { Session } from '@contracts';
 import { canToggleCallListed, selectSidebarSessions } from '@/app/useSidebarSessions';
 import type { ProjectRecord } from './api';
 import {
+  groupDirectoryProjects,
   matchesSidebarProject,
   matchesSidebarSession,
   sidebarProjectMap,
@@ -10,6 +11,7 @@ import {
   summarizeProjectGroup,
 } from './project-family';
 import { isWaitingSession, sortSessionsByActivity } from './session-order';
+import { forgetServer, locate } from './server-routing';
 
 const T0 = '2026-11-30T08:00:00.000Z';
 const T1 = '2026-11-30T08:01:00.000Z';
@@ -278,5 +280,32 @@ describe('selectSidebarSessions activeOnly and unreadCount isolation', () => {
     const both = selectSidebarSessions(sessions, visibleProjects, { ...base, activeOnly: true, unreadOnly: true });
     expect(both.rows.map((session) => session.id)).toEqual(['selected-idle']);
     expect(both.unreadCount).toBe(1);
+  });
+});
+
+describe('groupDirectoryProjects', () => {
+  it('folds worktrees (including nested ones) under their root project, floats the root to its newest worktree, and keeps orphans/cross-server rows separate', () => {
+    const wtNewest = makeProject({ id: 'wt-new', name: 'riffet · new', worktree: { originProjectId: 'root-a', branch: 'riffet/new' } });
+    const nestedWt = makeProject({ id: 'wt-nested', name: 'riffet · nested', worktree: { originProjectId: 'wt-new', branch: 'riffet/nested' } });
+    const rootB = makeProject({ id: 'root-b', name: 'byted-relay' });
+    const rootA = makeProject({ id: 'root-a', name: 'riffet' });
+    const archivedWt = makeProject({ id: 'wt-archived', name: 'riffet · old', archivedAt: T1, worktree: { originProjectId: 'root-a', branch: 'riffet/old' } });
+    const orphanWt = makeProject({ id: 'wt-orphan', name: 'gone · orphan', worktree: { originProjectId: 'archived-origin', branch: 'gone/orphan' } });
+    const archivedOrigin = makeProject({ id: 'archived-origin', name: 'gone', archivedAt: T1 });
+    const crossServerWt = makeProject({ id: 'wt-remote', name: 'remote · wt', worktree: { originProjectId: 'root-a', branch: 'remote/wt' } });
+
+    locate([crossServerWt.id], 's2');
+    try {
+      const grouped = groupDirectoryProjects([wtNewest, rootB, nestedWt, rootA, archivedWt, orphanWt, archivedOrigin, crossServerWt]);
+
+      expect(grouped.map((g) => ({ id: g.project.id, worktrees: g.worktrees.map((w) => w.id) }))).toEqual([
+        { id: 'root-a', worktrees: ['wt-new', 'wt-nested'] },
+        { id: 'root-b', worktrees: [] },
+        { id: 'wt-orphan', worktrees: [] },
+        { id: 'wt-remote', worktrees: [] },
+      ]);
+    } finally {
+      forgetServer('s2');
+    }
   });
 });

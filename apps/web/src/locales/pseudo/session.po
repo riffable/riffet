@@ -1346,6 +1346,15 @@ msgstr ""
 msgid "展开"
 msgstr ""
 
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开 {0} 的 Worktree"
+msgstr ""
+
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开其余 {remaining} 个"
+msgstr ""
+
 #. placeholder {0}: turn.compareAnswers.length
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
@@ -1903,6 +1912,11 @@ msgstr ""
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/TranscriptRowView.tsx
 msgid "收起"
+msgstr ""
+
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "收起 {0} 的 Worktree"
 msgstr ""
 
 #: src/app/model-chat/ModelChatTranscript.tsx

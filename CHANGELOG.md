@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On the web, New Session’s directory menu now folds worktrees under their parent project with inline expand/collapse, compact `~` paths, and full worktree branch names instead of listing every worktree flat.
+
 - Fixed background remote-exec job completions piling up as queued messages above the input box during long running turns: completions now steer directly into the active turn when supported, stay parked in memory until idle (and coalesce into one summary) when steering is unavailable, are discarded if you stop the turn, and no longer duplicate after `remote_stop` or `remote_read` observes a finished job.
 
 - Fixed Web desktop splits opened from `@Agent` room replies or resized during an Agent call staying stuck as permanent side-by-side panes, and made New Session always open full-page without disrupting manual splits underneath.

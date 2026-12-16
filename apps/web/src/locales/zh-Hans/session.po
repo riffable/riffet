@@ -1346,6 +1346,15 @@ msgstr "尝试"
 msgid "展开"
 msgstr "展开"
 
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开 {0} 的 Worktree"
+msgstr "展开 {0} 的 Worktree"
+
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开其余 {remaining} 个"
+msgstr "展开其余 {remaining} 个"
+
 #. placeholder {0}: turn.compareAnswers.length
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
@@ -1904,6 +1913,11 @@ msgstr "收藏的目录"
 #: src/app/session/TranscriptRowView.tsx
 msgid "收起"
 msgstr "收起"
+
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "收起 {0} 的 Worktree"
+msgstr "收起 {0} 的 Worktree"
 
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "收起对比"

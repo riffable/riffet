@@ -273,3 +273,44 @@ export function sidebarProjectMap(projects: readonly ProjectRecord[], showArchiv
   }
   return result;
 }
+
+export interface DirectoryProjectGroup {
+  /** Top-level directory row (a root project, or an orphan worktree whose origin is archived/missing). */
+  project: ProjectRecord;
+  /** Active worktrees cut from `project` (including nested descendants), preserving caller order. */
+  worktrees: ProjectRecord[];
+}
+
+/**
+ * Groups active worktrees under their root project for directory pickers so worktrees do not flood
+ * the top-level list. Caller order (e.g. recent use) is preserved: a root project floats to the
+ * earliest position held by itself or any of its worktrees, and orphan worktrees remain top-level.
+ */
+export function groupDirectoryProjects(projects: readonly ProjectRecord[]): DirectoryProjectGroup[] {
+  const active = projects.filter((project) => !project.archivedAt);
+  const byId = new Map(active.map((project) => [project.id, project]));
+  const rootOf = (project: ProjectRecord): ProjectRecord => {
+    let current = project;
+    const visited = new Set<string>([current.id]);
+    const server = serverOfObject(project.id);
+    while (current.worktree) {
+      const parent = byId.get(current.worktree.originProjectId);
+      if (!parent || serverOfObject(parent.id) !== server || visited.has(parent.id)) break;
+      visited.add(parent.id);
+      current = parent;
+    }
+    return current;
+  };
+
+  const groups = new Map<string, DirectoryProjectGroup>();
+  for (const project of active) {
+    const root = rootOf(project);
+    let group = groups.get(root.id);
+    if (!group) {
+      group = { project: root, worktrees: [] };
+      groups.set(root.id, group);
+    }
+    if (project.id !== root.id) group.worktrees.push(project);
+  }
+  return [...groups.values()];
+}

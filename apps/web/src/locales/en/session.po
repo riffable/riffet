@@ -1346,6 +1346,15 @@ msgstr "Attempts"
 msgid "展开"
 msgstr "Expand"
 
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开 {0} 的 Worktree"
+msgstr "Expand worktrees of {0}"
+
+#: src/app/session/DirectoryMenu.tsx
+msgid "展开其余 {remaining} 个"
+msgstr "Show {remaining} more"
+
 #. placeholder {0}: turn.compareAnswers.length
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
@@ -1904,6 +1913,11 @@ msgstr "Favorite folders"
 #: src/app/session/TranscriptRowView.tsx
 msgid "收起"
 msgstr "Collapse"
+
+#. placeholder {0}: project.name
+#: src/app/session/DirectoryMenu.tsx
+msgid "收起 {0} 的 Worktree"
+msgstr "Collapse worktrees of {0}"
 
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "收起对比"
