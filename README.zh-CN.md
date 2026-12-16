@@ -14,7 +14,7 @@
 [![Release](https://img.shields.io/github/v/release/riffable/riffet)](https://github.com/riffable/riffet/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[English](README.md) · 简体中文 · [主页](https://riffable.github.io/riffet/) · [插件市场](https://riffable.github.io/riffet/plugins/) · [Releases](https://github.com/riffable/riffet/releases) · [变更记录](CHANGELOG.zh-CN.md)
+[English](README.md) · 简体中文 · [主页](https://riffable.github.io/riffet/) · [插件市场](https://riffable.github.io/riffet/plugins/) · [发布](https://github.com/riffable/riffet/releases) · [变更记录](CHANGELOG.zh-CN.md)
 
 </div>
 
@@ -58,11 +58,11 @@ Riffet 选择直接对接各厂商最完整的一等接口：**Codex** 直连原
 
 **Windows** · 已有服务器时直接用浏览器连接。本机运行请用 [WSL 2 安装指南](docs/guide/wsl.md)，在 Ubuntu 里安装，可添加 Windows 开始菜单快捷方式。
 
-需要 macOS 或 Linux、Node.js 22.21+，并在主机上安装和登录 **Claude Code** 或 **Codex**（默认使用内置终端宿主 `riffet-mux`，无预编译产物时自动回退至 `tmux 3.2+`）。
+需要 macOS 或 Linux、Node.js 22.21+，并在主机上安装和登录 **Claude Code** 或 **Codex**（终端由随包内置的 `riffet-mux` 托管，基于 `libghostty-vt`；npm 包内置各平台二进制，源码构建会自动编译或拉取。`riffet-mux` 不可用时终端无法启动，`riffet doctor` 会给出修复命令：重装 npm 包、运行 `pnpm build:mux` 或设置 `RIFFET_MUX`）。
 
 ```bash
 npm install -g riffet
-riffet doctor                  # 检查环境、端口、终端宿主与已安装的 CLI
+riffet doctor                  # 检查环境、原生组件、端口、终端宿主、数据库与已安装的 CLI
 riffet start --workspace .     # 启动后台服务并注册当前代码库
 riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 ```
@@ -218,7 +218,7 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 
 | 能力 | 实现方式 | 参考 |
 | :--- | :--- | :--- |
-| 进程隔离 | 终端默认由内置单二进制 Rust 宿主 `riffet-mux`（基于 `libghostty-vt`，单终端独立进程，不可用时回退 `tmux`）托管，Codex 等运行于独立 `app-server` 进程中；重启服务不中断进行中的回合 | [riffet-mux](docs/RIFFET-MUX.md)、[消息投递](docs/DELIVERY.md) |
+| 进程隔离 | 终端由随包内置的单二进制 Rust 宿主 `riffet-mux`（基于 `libghostty-vt`，单终端独立进程；npm 包内置各平台二进制，源码构建自动编译或拉取）托管，`riffet-mux` 不可用时终端无法启动并由 `riffet doctor` 给出修复命令（重装 / `pnpm build:mux` / `RIFFET_MUX`），Codex 等运行于独立 `app-server` 进程中；重启服务不中断进行中的回合 | [riffet-mux](docs/RIFFET-MUX.md)、[消息投递](docs/DELIVERY.md) |
 | 至多一次投递 | 每条会话输入串行排队并设置写入栅栏，以转录或 Hook 回执确认送达；崩溃或超时进入 `uncertain` 态，不自动重发未确认消息 | `apps/server/src/native/dispatch.property.test.ts` |
 | 事务级断点续传 | 事件内容与同步进度在同一事务中落盘，客户端断线后从中断位置继续同步，不漏不重 | [同步协议 v3](docs/SYNC-V3.md) |
 | 上游版本回归验证 | 支持录制真实 CLI 会话回放（`pnpm record <cli> all --check`），并内置覆盖 5 种线协议的可控模拟 LLM 兼容测试套件（`pnpm cli:compat`） | `scripts/record.ts`、[CLI 兼容测试](docs/guide/cli-compat.md) |
@@ -321,7 +321,7 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 ```
 
-`pnpm build` 会自动准备内置终端宿主 `riffet-mux`（优先复用最新产物；Release 二进制由同一份 `crates/riffet-mux/` 源码编出时按校验和拉取，否则在本机安装了 Rust / Cargo 时自动编译；没有 Rust 时仍使用 Release 二进制并提示它比源码旧，均不可用时明确提示并回退至 `tmux`）。可单独运行 `pnpm build:mux`（支持 `--source`、`--download`、`--check`），或设置 `RIFFET_MUX_BUILD=skip` 跳过。
+`pnpm build` 会自动准备内置终端宿主 `riffet-mux`（优先复用最新产物；Release 二进制由同一份 `crates/riffet-mux/` 源码编出时按校验和拉取，否则在本机安装了 Rust / Cargo 时自动编译；没有 Rust 时仍使用 Release 二进制并提示它比源码旧；都不可用时明确提示终端需要 `riffet-mux`，并给出重装 npm 包或 `pnpm build:mux` 的修复指引）。可单独运行 `pnpm build:mux`（支持 `--source`、`--download`、`--check`），或设置 `RIFFET_MUX_BUILD=skip` 跳过。
 
 在 Linux 和 macOS 上从源码构建 [Riffet Process](docs/RIFFET-PROCESS.md) 需要 Rust、C 编译器和 Node 开发头文件。可单独运行 `pnpm build:process`。发布的 npm 包已包含原生组件。
 
@@ -332,6 +332,7 @@ ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 
 ```bash
 riffet                 # 启动后台服务（若未运行）并打开浏览器
+riffet start [--workspace .] # 后台启动并注册当前目录（别名 up）
 riffet status          # 查看运行状态、监听地址、数据目录与可用更新
 riffet pair            # 生成 5 分钟有效的一次性配对码与二维码（隧道可加 --url）
 riffet link            # 与另一台服务器互联：invite、join、ssh、list、rename、remove
@@ -343,7 +344,7 @@ riffet token           # 向标准输出打印访问令牌（如 riffet token | 
 riffet url --login     # 输出一步登录链接
 riffet ls              # 列出会话，当前目录所属项目在前（-a 列出全部）
 riffet resume          # 在当前终端继续一个会话（可搜索的选择器）
-riffet doctor          # 检查运行环境（--json 输出报告，--compact 压缩 workbench.db）
+riffet doctor          # 检查运行环境（--json 输出报告，--compact 压缩三个数据库并去重检查点，需先 riffet stop）
 riffet service install # 登录时自动启动（launchd / systemd），另有 status、uninstall
 riffet completion zsh  # zsh、bash、fish 的命令补全
 riffet update --check  # 检查是否有更新的稳定版本
@@ -387,7 +388,7 @@ cd apps/macos
 ## 文档索引
 
 - **使用指南**：[对话、模型与会话](docs/guide/conversation.md) · [Cursor 原生会话与自定义网关](docs/guide/cursor.md) · [工作区、多格式预览与 Git](docs/guide/workspace.md) · [远程访问](docs/guide/remote-access.md) · [运行、部署与维护](docs/guide/operations.md) · [代码结构与前端约定](docs/guide/architecture.md) · [CLI 兼容测试](docs/guide/cli-compat.md) · [版本、发布与分发](docs/RELEASE.md)
-- **核心工作流**：[团队与成员](docs/TEAM.md) · [成员包](docs/MEMBER-PACKAGES.md) · [Webhook](docs/WEBHOOKS.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [终端会话导入与交还](docs/TERMINAL-SESSIONS.md) · [侧边聊天](docs/DISCUSSIONS.md) · [快速对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
+- **核心工作流**：[团队与成员](docs/TEAM.md) · [成员包](docs/MEMBER-PACKAGES.md) · [Webhook](docs/WEBHOOKS.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [终端会话导入与交还](docs/TERMINAL-SESSIONS.md) · [侧边聊天](docs/DISCUSSIONS.md) · [模型对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
 - **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [工作室](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.md) · [主题系统](docs/THEMES.md)
 - **扩展与运维**：[扩展管理](docs/EXTENSIONS.md) · [插件开发指南](docs/PLUGINS.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux 终端宿主](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi 终端](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
 

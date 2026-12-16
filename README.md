@@ -58,11 +58,11 @@ Three practical differences follow from this choice:
 
 **Windows** · Connect to an existing server in your browser, or [set up Ubuntu on WSL 2](docs/guide/wsl.md#english) to run locally with an optional Start menu shortcut.
 
-Requires macOS or Linux, Node.js 22.21+, and **Claude Code** or **Codex** installed and signed in on the host (uses the bundled `riffet-mux` terminal host by default, falling back to `tmux 3.2+` when no prebuilt binary is available).
+Requires macOS or Linux, Node.js 22.21+, and **Claude Code** or **Codex** installed and signed in on the host (terminals run on the bundled `riffet-mux` host built on `libghostty-vt`; the npm package ships binaries for every platform, and source builds compile or download it automatically. If `riffet-mux` is unavailable, terminals cannot start and `riffet doctor` gives the fix: reinstall the npm package, run `pnpm build:mux`, or set `RIFFET_MUX`).
 
 ```bash
 npm install -g riffet
-riffet doctor                  # check Node, port, terminal host, and installed CLIs
+riffet doctor                  # check Node, native components, port, terminal host, databases, and installed CLIs
 riffet start --workspace .     # start the background daemon and register the current repository
 riffet                         # open http://127.0.0.1:4337/ in a browser
 ```
@@ -218,7 +218,7 @@ Beyond these two flagship backends, Riffet also supports Cursor, Antigravity, TR
 
 | Capability | Implementation | Reference |
 | :--- | :--- | :--- |
-| Process isolation | Terminals default to the bundled single-binary Rust host `riffet-mux` (`libghostty-vt`, one detached process per terminal, falling back to `tmux`), and Codex runs in a separate `app-server`, so server restarts do not interrupt running turns | [riffet-mux](docs/RIFFET-MUX.md), [Delivery](docs/DELIVERY.md) |
+| Process isolation | Terminals are hosted by the bundled single-binary Rust host `riffet-mux` (`libghostty-vt`, one detached process per terminal; the npm package ships per-platform binaries and source builds compile or fetch it automatically). If `riffet-mux` is unavailable, terminals cannot start and `riffet doctor` gives the fix (reinstall / `pnpm build:mux` / `RIFFET_MUX`); Codex runs in a separate `app-server`, so server restarts do not interrupt running turns | [riffet-mux](docs/RIFFET-MUX.md), [Delivery](docs/DELIVERY.md) |
 | At-most-once delivery | Inputs per session are queued serially behind a dispatch fence and confirmed by a transcript or hook receipt; crashes or timeouts enter `uncertain` without resending unconfirmed messages | `apps/server/src/native/dispatch.property.test.ts` |
 | Transactional resumable sync | Session events and sync progress commit in one transaction; clients resume from where they left off after a disconnect with no gaps or duplicates | [Sync v3](docs/SYNC-V3.md) |
 | Upstream CLI regression detection | Records and replays real CLI sessions (`pnpm record <cli> all --check`) alongside a deterministic mock-LLM compatibility suite covering 5 wire protocols (`pnpm cli:compat`) | `scripts/record.ts`, [CLI compat](docs/guide/cli-compat.md) |
@@ -321,7 +321,7 @@ mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/src/riffet/scripts/riffet.mjs" "$HOME/.local/bin/riffet"
 ```
 
-`pnpm build` also prepares the native `riffet-mux` terminal host automatically (reusing an up-to-date binary, downloading the verified release binary when it was built from the same `crates/riffet-mux/` sources, or building them locally when Rust/Cargo is installed; without Rust it uses the release binary and says it is older than the sources, and falls back to `tmux` with a clear notice when neither is available). Run `pnpm build:mux` to manage it directly (`--source`, `--download`, `--check`), or set `RIFFET_MUX_BUILD=skip` to skip it during `pnpm build`.
+`pnpm build` also prepares the native `riffet-mux` terminal host automatically (reusing an up-to-date binary, downloading the verified release binary when it was built from the same `crates/riffet-mux/` sources, or building them locally when Rust/Cargo is installed; without Rust it uses the release binary and says it is older than the sources; if none of those work it states clearly that terminals need `riffet-mux` and points to reinstalling the npm package or running `pnpm build:mux`). Run `pnpm build:mux` to manage it directly (`--source`, `--download`, `--check`), or set `RIFFET_MUX_BUILD=skip` to skip it during `pnpm build`.
 
 Source builds on Linux and macOS also build [Riffet Process](docs/RIFFET-PROCESS.md) with Rust, a C compiler and Node development headers. Run `pnpm build:process` to rebuild it on its own. The published npm package includes the native binaries.
 
@@ -332,6 +332,7 @@ Source builds on Linux and macOS also build [Riffet Process](docs/RIFFET-PROCESS
 
 ```bash
 riffet                 # start the background server (if stopped) and open a browser
+riffet start [--workspace .] # start in the background and register this directory (alias up)
 riffet status          # show daemon status, listen address, state directory, and available updates
 riffet pair            # generate a five-minute single-use pairing code and QR code (--url for tunnels)
 riffet link            # link with another server: invite, join, ssh, list, rename, remove
@@ -343,7 +344,7 @@ riffet token           # print the access token to stdout (e.g. riffet token | p
 riffet url --login     # print a one-step browser login URL
 riffet ls              # list conversations, this directory's project first (-a for all)
 riffet resume          # continue a conversation in this terminal (searchable picker)
-riffet doctor          # inspect the environment (--json for report, --compact to shrink workbench.db)
+riffet doctor          # inspect the environment (--json for report, --compact to compact all databases and dedupe checkpoints; stop Riffet first)
 riffet service install # start at login (launchd / systemd); also status, uninstall
 riffet completion zsh  # tab completion for zsh, bash, or fish
 riffet update --check  # check for a newer stable release
@@ -389,7 +390,7 @@ The checks to run before opening a pull request, and the npm packaging steps, ar
 Design and operations documents under `docs/` are written mainly in Chinese:
 
 - **Guides**: [Conversations, Models & Sessions](docs/guide/conversation.md) · [Cursor CLI & Custom Gateways](docs/guide/cursor.md) · [Workspace, Previews & Git](docs/guide/workspace.md) · [Remote Access](docs/guide/remote-access.md) · [Operations & Deployment](docs/guide/operations.md) · [Architecture](docs/guide/architecture.md) · [CLI Compat](docs/guide/cli-compat.md) · [Release & Distribution](docs/RELEASE.md)
-- **Workflows**: [Team & Members](docs/TEAM.md) · [Member Packages](docs/MEMBER-PACKAGES.md) · [Webhooks](docs/WEBHOOKS.md) · [Task Board](docs/TASK-BOARD.md) · [Review & Orchestration](docs/ORCHESTRATION.md) · [Agent Calls](docs/AGENT-CALLS.md) · [Mid-Turn Steering](docs/STEER.md) · [Terminal Import & Handback](docs/TERMINAL-SESSIONS.md) · [Side Chats](docs/DISCUSSIONS.md) · [Quick Chat](docs/QUICK-CHAT.md) · [Bookmarks & Highlights](docs/MARKS.md) · [Session Sharing & PDF](docs/SHARES.md) · [Usage & Throughput Stats](docs/STATS.md)
+- **Workflows**: [Team & Members](docs/TEAM.md) · [Member Packages](docs/MEMBER-PACKAGES.md) · [Webhooks](docs/WEBHOOKS.md) · [Task Board](docs/TASK-BOARD.md) · [Review & Orchestration](docs/ORCHESTRATION.md) · [Agent Calls](docs/AGENT-CALLS.md) · [Mid-Turn Steering](docs/STEER.md) · [Terminal Import & Handback](docs/TERMINAL-SESSIONS.md) · [Side Chats](docs/DISCUSSIONS.md) · [Model Chat](docs/QUICK-CHAT.md) · [Bookmarks & Highlights](docs/MARKS.md) · [Session Sharing & PDF](docs/SHARES.md) · [Usage & Throughput Stats](docs/STATS.md)
 - **Surfaces & Channels**: [Design System](docs/design/system/README.md) · [Web](docs/WEB.md) · [macOS](docs/MACOS.md) · [Android & Mobile](docs/MOBILE.md) · [iPhone](docs/IOS.md) · [Mobile Terminal](docs/MOBILE-TERMINAL.md) · [IM Channels](docs/design/channels.md) · [Riffet Browser](docs/BROWSER.md) · [Studio](docs/CODE-STUDIO.md) · [Trace](docs/TRACE.md) · [Voice Input](docs/VOICE.md) · [Devices & Riffet MCP](docs/DEVICES.md) · [Server Links](docs/SERVER-LINKS.md) · [Themes](docs/THEMES.md)
 - **Extensibility & Ops**: [Extensions](docs/EXTENSIONS.md) · [Plugin Guide](docs/PLUGINS.md) · [Plugin Architecture](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi terminal](docs/PI.md) · [Updates](docs/UPDATE.md) · [Delivery](docs/DELIVERY.md) · [Sync](docs/SYNC-V3.md) · [Security Model](docs/SECURITY.md) · [Transport & Identity Security](docs/TRANSPORT-SECURITY.md)
 

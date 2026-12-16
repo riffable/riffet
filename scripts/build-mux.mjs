@@ -157,16 +157,6 @@ function probeBinaryVersion(binPath) {
   }
 }
 
-function probeTmuxVersion() {
-  try {
-    const res = spawnSync('tmux', ['-V'], { encoding: 'utf8', timeout: 3_000 });
-    if (res.status !== 0) return undefined;
-    return (res.stdout || res.stderr || '').trim().split(/\r?\n/)[0] || 'tmux';
-  } catch {
-    return undefined;
-  }
-}
-
 function hasGithubCli() {
   try {
     const res = spawnSync('gh', ['--version'], { encoding: 'utf8', timeout: 2_000 });
@@ -392,23 +382,23 @@ function warnIfOtherSources(recorded, sourceHash) {
 }
 
 function reportFallback(platformKey, details, fromBuild) {
-  const tmux = probeTmuxVersion();
   const assetName = `riffet-mux-${platformKey}`;
   const relDest = relative(ROOT, stagedBinaryPath(ROOT, platformKey));
   const lines = [
     '',
-    `${err.warn('!')} ${err.bold(`riffet-mux is not ready for ${platformKey}`)}`,
+    `${err.fail('✗')} ${err.bold(`riffet-mux is not ready for ${platformKey}`)}`,
     ...details.map((line) => `  ${err.dim('·')} ${line}`),
-    tmux
-      ? `  ${err.dim('·')} Fallback: runtime will use ${err.bold(tmux)}`
-      : `  ${err.fail('·')} ${err.fail('Warning: tmux was not found either — terminals will not start until riffet-mux or tmux 3.2+ is installed.')}`,
+    `  ${err.fail('·')} ${err.fail('Terminals cannot start without riffet-mux — there is no tmux fallback.')}`,
     '',
     `  ${err.bold('How to enable riffet-mux:')}`,
-    `    ${err.bold('1.')} Build from source ${err.dim('(install Rust once; Zig & libghostty-vt download automatically)')}`,
+    `    ${err.bold('1.')} Reinstall the npm package ${err.dim('(it ships the verified binary for this platform)')}`,
+    `       ${err.cmd('npm install -g riffet')}`,
+    '',
+    `    ${err.bold('2.')} Build from source ${err.dim('(install Rust once; Zig & libghostty-vt download automatically)')}`,
     `       ${err.cmd("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh")}`,
     `       ${err.cmd('source "$HOME/.cargo/env" && pnpm build:mux -- --source')}`,
     '',
-    `    ${err.bold('2.')} Use a prebuilt binary ${err.dim(`(from GitHub Actions \`build-mux\` or another ${platformKey} host)`)}`,
+    `    ${err.bold('3.')} Use a prebuilt binary ${err.dim(`(from GitHub Actions \`build-mux\` or another ${platformKey} host)`)}`,
     ...(hasGithubCli() ? [
       `       ${err.cmd(`gh run download -R ${REPO_SLUG} -n ${assetName} -D bin/mux`)}`,
       `       ${err.cmd(`chmod +x ${relDest}`)}`,
@@ -503,9 +493,8 @@ function printCheckStatus(platformKey, sourceHash) {
     return true;
   }
 
-  const tmux = probeTmuxVersion();
-  console.log(`${out.warn('!')} riffet-mux is not installed for ${platformKey}${tmux ? out.dim(` (falling back to ${tmux})`) : err.fail(' (and tmux is missing)')}`);
-  console.log(`  ${out.dim('→')} Run ${out.cmd('pnpm build:mux')} to build or download it, or ${out.cmd('pnpm build:mux -- --help')} for options.`);
+  console.log(`${err.fail('✗')} riffet-mux is not installed for ${platformKey}; terminals cannot start without it`);
+  console.log(`  ${out.dim('→')} Run ${out.cmd('pnpm build:mux')} to build or download it, reinstall the npm package, or set ${out.cmd('RIFFET_MUX')}.`);
   return false;
 }
 

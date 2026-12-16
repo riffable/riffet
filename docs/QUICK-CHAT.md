@@ -4,7 +4,7 @@
 
 Mac：W 类，会话列表与基础对话经现有线性投影同步；参数/上下文/Wire 控制台先在 Web 实现，后续按需在原生补齐或跳转 Web。
 
-模型对话是不绑定项目、不运行 Agent CLI 的直连 LLM 工作台：直接调用模型网关，由用户完全掌控 System Prompt（含零污染裸模式）、思考深度与采样参数、上下文编排（Pin/Mute/摘要/单轮/Prompt Caching）、消息树分叉、同轮多模型并排对比与脱敏 Wire 请求透视；聊透后可一键「转为 Agent 任务」带入新建任务草稿。凭据继续复用已配置的 Claude Code、DeepSeek Harness 或 Codex 接入方，不另存密钥。
+模型对话是不绑定项目、不运行 Agent CLI 的直连 LLM 工作台：直接调用模型网关，由用户完全掌控 System Prompt，可使用 Raw 模式（不发送 System Prompt）、思考深度与采样参数、上下文编排（Pin/Mute/摘要/单轮/Prompt Caching）、消息树分叉、同轮多模型并排对比与脱敏 Wire 请求透视；确认后可一键「转为 Agent 任务」带入新建任务草稿。凭据继续复用已配置的 Claude Code、DeepSeek Harness 或 Codex 接入方，不另存密钥。
 
 ## 1 数据与双轨架构
 
@@ -35,7 +35,7 @@ Mac：W 类，会话列表与基础对话经现有线性投影同步；参数/�
 - **四种策略**：`summary`（默认，超预算后后台压缩并支持手改摘要）、`window`（滑动截断）、`full`（尽量全量保留）、`stateless`（无状态单轮，每轮不带历史）。
 - **逐轮控制**：每轮支持 `Pin`（裁剪时优先保留）与 `Mute`（从后续上下文排除，原记录保留在树中）。
 - **钉住只读材料**：支持附加最多 `MODEL_CHAT_BUDGET.maxPinnedDocs`（16）份文本材料，每轮自动注入上下文并配合 Prompt Caching 复用。
-- **System Prompt 与裸模式**：支持自由编辑、切换预设模板，或开启「裸模式」清空一切系统提示词。
+- **System Prompt 与 Raw 模式**：支持自由编辑、切换预设模板，或开启 Raw 模式（不发送 System Prompt）清空系统提示词。
 - **消息树操作**：支持编辑任意用户消息并从该节点分叉、原地重生成、换模型重跑并排对比、收束分支，以及直接编辑助手回复用于 few-shot 或纠偏。
 
 ## 4 差异化 Web 会话页与共用组件
