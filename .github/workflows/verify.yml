@@ -87,6 +87,8 @@ jobs:
         run: pnpm check:privacy
       - name: Markdown paths point at files that exist
         run: pnpm check:docs
+      - name: Changelog sections and bilingual parity
+        run: pnpm check:changelog
       - name: Case-insensitive file names do not collide
         run: pnpm check:case
       - name: Web interface text goes through the catalogs

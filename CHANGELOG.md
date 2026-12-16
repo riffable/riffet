@@ -4,116 +4,116 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
-### Android
+### Upgrade notes
 
-- See what's new when an update is available, or check manually in Settings → About.
-- Remind yourself later or skip a release. You can keep chatting while the update downloads.
-- Install the verified APK when ready, even after reopening Riffet.
+- All terminals now run on Riffet's built-in terminal host; the legacy tmux runtime is removed, so tmux no longer has to be installed.
+- Uploading files and videos up to 1 GiB each requires an updated server.
 
 ### Workbench
 
-- On the web, New Session’s directory menu now folds worktrees under their parent project with inline expand/collapse, compact `~` paths, and full worktree branch names instead of listing every worktree flat.
-
-- Fixed background remote-exec job completions piling up as queued messages above the input box during long running turns: completions now steer directly into the active turn when supported, stay parked in memory until idle (and coalesce into one summary) when steering is unavailable, are discarded if you stop the turn, and no longer duplicate after `remote_stop` or `remote_read` observes a finished job.
-
-- Fixed Web desktop splits opened from `@Agent` room replies or resized during an Agent call staying stuck as permanent side-by-side panes, and made New Session always open full-page without disrupting manual splits underneath.
-
-- Fixed Cursor messages timing out after `/summarize` or a free-text answer to a question.
-
-- Fixed the first message getting stuck or failing to send while Cursor restored a conversation’s history.
-
-- On the web and Mac, you can browse folders outside the project in read-only mode and return to the project. A project can now open notes and files from its team members when outside previews are enabled.
-
-- Claude Code project members now start without asking you to trust their entire member folder. When Claude asks to add a directory, the buttons show the actual choices.
-
+- The New Session directory menu now folds worktrees under their parent project, with inline expand/collapse, compact home paths and full branch names instead of a flat list.
+- On web and Mac you can browse folders outside the project in read-only mode and return to the project; with outside previews enabled, a project can open notes and files from its team members.
+- Claude Code project members start without asking you to trust their entire member folder, and when Claude asks to add a directory the buttons show the actual choices.
 - Codex sessions no longer ask you to trust hooks already approved by system policy.
-
-- On the web, switching between active conversations (including long running turns with reused subagents) no longer jumps, collapses and re-expands tool groups, flips the sidebar between Background Tasks and Subagents, or resets the elapsed timer: recent conversations now stay warm in memory across switches, subagent/task summaries and turn timing are preserved regardless of history window paging, and streaming long turns render incrementally with less main-thread overhead.
-- On the web, each team member now has a separate new-conversation draft. The model picker arrow stays with each @Agent mention, including at line breaks and at the end of a message.
-- Fixed Antigravity (and Grok Build) conversations briefly flashing “Waiting for terminal” above the input box right after sending a message, and stopped treating idle terminal drafts as terminal-attention warnings when no queued message is blocked.
-- Project shell terminals now expose a semantic surface view (`terminal_read` with `mode: "surface"`) and guarded interactive TUI steps (`terminal_act`), with automatic password-prompt handoff; TUI Agent sessions (Claude Code, Cursor, Antigravity, Grok Build) also consume pushed terminal frames directly with atomic write guards for lower latency and safer paste/interrupt handling.
-- Fixed Claude Code messages stalling as unconfirmed with a leftover terminal draft when the message text matches the CLI’s dimmed prompt suggestion.
-- Fixed an Android crash when opening conversations with Chinese text in Markdown quotes. On Android 11 and later, diagnostic logs now include system exit reasons after a restart.
-- On Web, Mac, iPhone and Android, failed messages show the reason, the error code when available and the recovery options for that conversation. You can expand and copy the diagnostic without leaving the conversation.
-- The Mac sidebar now matches the web’s server scope: by default it lists this server’s conversations and remote ones started from here, adds a Server scope filter menu and resettable chip when linked servers are present, and marks remote sessions and projects with their server indicator.
-- Fixed Android file previews so supported audio and video play and seek without downloading the whole file first.
-- On Android, the conversation’s right sidebar lists Agent calls. Open a called conversation from the list and go back to the caller.
-- On Android, a circular down arrow in the lower-right corner of the terminal jumps back to live output, matching the conversation screen.
-- On Android, the terminal icon in the top-right corner of New Session opens a shell in the selected directory.
-- The web workbench checks installed plugins for compatible updates at most once every 24 hours per source when opened. Check for updates in the plugin center refreshes the list immediately. Installation stays manual.
-- Upgraded project shell terminals across Web, Mac, iOS and Android: live process trees and listening local ports appear directly on tabs and in a new Processes & Ports dialog with targeted signal controls (`SIGINT`/`SIGTERM`/`SIGKILL`), closing active shells lists running child processes and ports, tabs support custom renaming, full-scrollback search counts, OSC 9;4 progress, exit-code dots, redacted asciicast recordings, private screen snapshots, and one-click quoting of selections or command outputs into conversations. Conversations in code projects can inspect, wait on, and—when opted in per shell—collaborate in project terminals with password-prompt handoff, while all clients now use paced streaming and a unified Ask/Allow/Deny OSC 52 clipboard policy.
-- Refined Web terminal styling and rendering: replaced hardcoded 4.5 contrast boosting with an Auto contrast mode (preserving muted TUI hierarchy in dark themes while keeping Powerline prompts legible in light themes), added 8 built-in terminal color schemes plus Ghostty/`.itermcolors` theme import, CJK fallback font and ligatures preferences, hollow inactive cursors, pixel-crisp custom box glyphs, themed scrollbars with search and failed-command overview-ruler ticks, OSC 133 left-gutter command status dots, selection-anchored Copy/Quote actions, frosted whole-word search, top scroll fade, borderless floating chrome for steady-state Agent terminals without overlapping bottom view dots, and a wider 140-column background size for Agent terminals.
-- On the web, switching conversations now collapses a split opened by an Agent call. Returning to the caller restores the last call you viewed. Manual splits stay open.
-- The built-in Codex Account plugin shows subscription limits, credit balance and reset cards. You can redeem one card after confirming. The model picker shows the selected provider’s balance and refreshes quotas in the background.
-
-- Added multi-participant room turns inside web conversations: leading `@Agent` or `@Member` mentions route directly to those participants with replies interleaved into the shared timeline, while mid-sentence mentions retain `agent_call` behavior. Late-joining participants receive a budgeted tiered context snapshot (latest turns with head/tail preservation, older turns compressed to a cached-summary index) and can read any full turn on demand via `room_read`; guest conversations show an expandable context disclosure, and `@Agent` pills now carry an inline model-picker indicator and remember your last provider and model choice.
-- Fixed multi-second UI stalls and idle CPU/battery drain on iPhone: eliminated full-table Kotlin-to-Swift dictionary bridging on server/project/task lookups, settled the brand mark animation to 0 Hz when idle, moved frequent preference writes out of `UserDefaults.standard`, and cached list/transcript projections and model usage lookups so opening panels and tapping controls respond immediately.
-- Aligned iPhone client surfaces and session behavior with Android and Web: removed accent ambient/cover gradients on the new-session page, iPad composer, and settings cover; wired bidirectional Sync v3 history paging, full `/outline` turn jumps, and out-of-window subagent transcripts; added direct-send auto-resume, workbench `/` commands, proactive steer-to-queue fallback, failed-turn retry, 1-tap choice/confirmation cards with option previews, session outputs/context `/compact`/marks in details, projectless tasks, unified server/device settings with sidebar quick pairing, and background-projected session/team lists.
-- Upgraded linked-server remote execution for granted conversations: long-running commands seamlessly continue as managed background jobs with automatic completion notices, full on-disk logs with head/tail previews and remote `tail`/`offset`/`grep` reading (`remote_wait`, `remote_read`, `remote_stop`), interactive PTY jobs (`tty` and `remote_input`), environment/toolchain discovery (`remote_list`), and direct link-tunnel file transfer and incremental directory sync (`remote_transfer`, `remote_sync`). Older peers fall back cleanly.
-
-- In agent conversations on the web, Mac, iOS and Android, you can upload files and videos up to 1 GiB each, track progress, cancel and retry. Images keep their 24 MiB limit. Large files require an updated server.
-
-- The default icon on the web, Mac, iOS and Android is now a black horse with a blue mane on white. Settings → Icons offers 12 choices each on white and dark backgrounds, including the original icon.
-
-- Surfaced `open-terminal` blockage notices when queued Claude Code messages are held by a terminal draft, recorded redacted surface-drift samples for suspect start-of-input drafts, and added grouped drift summaries to `riffet doctor` and `pnpm cli:compat weekly`.
-- Fixed Claude Code contextual ghost suggestions (dimmed multi-word prompts with spaces) being misread as user terminal drafts in `riffet-mux`, and recognized Claude Code `※ recap:` notices as idle status.
-- Verified and adapted Agent CLI compatibility for Claude Code `2.1.346`, Codex `0.177.4`, Pi `1.10.0`, Antigravity `1.5.30`, Factory Droid `1.33.0`, and Cursor CLI `2026.12.10-bbb5732`: adapted Claude Code `2.1.346` lowercase background-panel key hints, Cursor `2026.12.10` Plan/Ask mode footer, chunked-paste submit timing, and fresh background-task pill settle, hardened forced terminal stop to reclaim detached helper processes without cgroup v2, and prevented transient transcript-read races from interrupting dispatch status tracking.
-- Completed `riffet-mux` P4 cutover and retired the legacy `tmux` runtime, `protocol=1/2`, `/api/terminals/:id/history`, and `cells-v1` paths: `riffet-mux` is now the sole terminal host across all server, CLI, plugin, and client diagnostics, process monitor lists live `riffet-mux` daemons under their own `mux` kind across Web, Mac, iOS, and Android, Linux cgroup v2 terminal leaves drain cleanly on daemon exit, and CI verifies `riffet-mux` Rust and live Node integration suites.
-- Re-architected TUI surface recognition across Cursor, Claude Code, Antigravity, and Grok Build around engine-enforced zone slices (`GridSlice` / `overlayRegions` with `overlayTag`), visual background-band geometry (`findBackgroundBands` for Cursor's RGB composer box), and cross-frame temporal anchors (`SurfaceAnchor` with untouched-transcript row-identity guards): transcript prose, user drafts (including Antigravity `1. ...` / `[x] ...` and Cursor multiline/slash commands), and narrow wrapped footers can no longer hijack composers or trigger false overlays, login prompts, or approval locks.
-- Replaced blind TUI screen polling across Claude Code, Cursor, Antigravity, Grok Build, and shared terminal dialogs with event-driven `riffet-mux` frame pushes (`?2026` sync frames and quiet settles): message echo confirmation, dialog cards, and input-box recovery now react within tens of milliseconds while idle sessions stop running continuous screen captures. Automatic terminal input now hard-blocks during `stty -echo` password prompts and supports atomic host-side bracketed-paste (`?2004`) and `surfaceEpoch` guards, Cursor background-task stopping uses verified closed-loop navigation, and Grok Build surface drift samples now report cleanly to `riffet doctor`.
-- Fixed unbounded memory growth in long-running `riffet-mux` terminal hosts on Linux (especially high-core-count machines): all VT heap allocations now share a single host allocator, `riffet-mux` daemons are included in process monitor and agent memory accounting, `riffet doctor` and `scripts/riffet-restart.sh` report running daemons that are using an older binary or excessive memory, and idle resumable sessions automatically reclaim runaway `riffet-mux` hosts above 1 GiB.
-- Codex and TRAE CLI now start their companion terminal only when you open the terminal view, and untrusted Codex hooks appear as a review card in the conversation so you can trust or skip them without opening a terminal.
-- The web side panel can dock on the right or at the bottom, or float; a portrait or narrow window puts it at the bottom by default, and landscape and portrait each remember their own choice. Its tabs are the things you opened there, shell terminals included (the terminal no longer sits under the conversation and no longer splits), kept per project and restored after a reload. A new tab page lists the views, a terminal, file search, recent files and running shells that have no tab. Closing the last tab closes the panel, and a closed terminal tab goes at once. A floating panel can be dragged anywhere in the window, over the sidebar and partly off screen. The More menu no longer has Stop task; the composer's stop button stays. Icons are drawn with a slightly thinner line.
-- The Mac app draws its own dialogs, confirmations, tooltips, settings window and form controls, the same set as the web: switches, pickers, fields, checkboxes, dates, sliders and multi-line inputs no longer mix in system styles, and confirmations still attach to their window. Scroll bars are thin overlays that appear while scrolling, unless System Settings says to always show them.
-- The Mac menu bar icon opens Riffet's own panel listing the conversations that wait or run. Every item in the menus at the top of the screen has an icon, toggles are named for what they will do (such as Hide Sidebar), and finding in a conversation moved to the Session menu.
-- The Mac side panel matches the web: its tabs are what you opened there, shell terminals included, and the new tab page lists the views and terminals. The panel docks on the right or at the bottom, or floats; a floating panel can be dragged anywhere in the window and resized from its edges.
-- Conversation text on the Mac is set anew: 15/25 body, separate spacing between paragraphs and between list items, inline code on a light tint, and a small gap where Chinese meets Latin text without a space. Code is back in JetBrains Mono. The sidebar's team and conversation list scroll together.
-- Opening the new-session page or a conversation no longer moves the keyboard into the composer (web, Mac); ⌘N and the palette's New session still do.
-- Claude Code uses the context window declared by your provider or gateway. Assistant and team conversations in Claude Code and Codex now follow the CLI’s automatic compaction settings instead of a fixed 200,000-token threshold.
-- On narrow screens, the session info shortcut and the /status command now open the same sheet as tapping the session title.
-- Background tasks keep their project locks when a restart temporarily prevents process verification. On Linux, tasks can keep that lock until all descendants exit. The process monitor checks the selected instance before stopping it. Interactive remote shells use the bundled terminal host without Python.
-- Android pauses transcript rendering in the background. Returning during a reconnect keeps your reading position and shows the latest reply.
-- Android keeps the app icon visible while restoring a connection. Links to long cached conversations open faster on a cold start.
-- Android reads only the selected conversation’s cache on open and prepares recent messages first in long conversations.
-- Android pauses conversation prefetch and search indexing between steps while you interact or scroll, and reduces background work when the device heats up.
-- On Android, the home screen can open with a built-in theme before the custom theme library loads. A selected custom theme still opens from the offline cache.
+- Switching between active web conversations, including long turns with reused subagents, no longer jumps or collapses tool groups, flips the sidebar between Background Tasks and Subagents, or resets the elapsed timer. Recent conversations stay warm in memory with their full window and expanded state, summaries and timing survive history paging, and streaming long turns render incrementally with less overhead.
+- Each web team member now has a separate new-conversation draft, and the model-picker arrow stays attached to each @Agent mention, including at line breaks, at the end of a message and on repeated mentions.
+- Project terminals gain a structured view of the live screen and guarded interactive steps for text interfaces, with automatic handoff at password prompts; text-agent sessions consume pushed screen frames directly for lower latency and safer paste and interrupt handling.
+- Failed messages on web, Mac, iPhone and Android show the reason, the error code when available and recovery options, with an expandable diagnostic you can copy without leaving the conversation.
+- The web workbench checks installed plugins for compatible updates at most once per source every 24 hours when opened; the plugin center checks immediately and installation stays manual.
+- Project shells across web, Mac, iOS and Android show live process trees with memory use and listening local ports on tabs and in a new Processes & Ports dialog, where you can send interrupt, terminate or kill signals to a process or its child tree; closing a shell lists its child processes and open ports, and the process monitor includes the terminal host's own daemons.
+- Terminals support custom tab names, full-scrollback search counts, progress and exit-code markers, redacted recordings, private screen snapshots and one-click quoting of selections or output into conversations; code projects can inspect, wait on and, per shell and with your opt-in, collaborate in project terminals with password handoff, and all clients use paced streaming and one ask/allow/deny clipboard permission policy.
+- Web terminal styling gets an automatic contrast mode that keeps muted TUI hierarchy in dark themes and prompts legible in light themes, eight built-in color schemes with Ghostty and iTerm theme import, a CJK fallback font and ligature preferences, hollow inactive cursors and crisp custom box glyphs.
+- Web terminals add themed scrollbars with search and failed-command ticks, command status dots, selection-anchored copy and quote actions, frosted whole-word search, a top scroll fade, and a compact top-right floating bar for steady agent terminals that stays clear of the bottom view dots; agent terminals also use a wider 140-column layout to reduce wrapping in wide diffs.
+- On web, switching conversations collapses a split opened by an Agent call, and returning to the caller restores the last call you viewed; manual splits stay open.
+- The built-in Codex Account plugin shows subscription limits, credit balance and reset cards, with one redeemable card after confirmation; the model picker shows the selected provider's balance and refreshes quotas in the background.
+- Web conversations support multi-participant rooms: leading @Agent or @Member mentions route replies into the shared timeline, mid-sentence mentions keep the usual call behavior, late joiners receive a compact context snapshot and can page through any earlier turn, guest conversations show an expandable disclosure of the injected context, and the mention picker remembers your provider and model.
+- Linked-server remote execution for granted conversations turns long commands into managed background jobs with completion notices, on-disk logs with head and tail preview and search, interactive terminal jobs, environment discovery, and direct file transfer and incremental folder sync; older peers fall back cleanly.
+- Files and videos up to 1 GiB each can be uploaded in agent conversations on web, Mac, iPhone and Android, with progress, cancel and retry; images keep the 24 MiB limit.
+- The default icon on web, Mac, iOS and Android is a black horse with a blue mane on white; Settings → Icons offers 12 choices for white and dark backgrounds, including the original.
+- Queued Claude Code messages held by a terminal draft now get a clear open-terminal notice; suspect drafts at the start of the input across the supported agents are recorded as redacted samples, and grouped drift summaries appear in riffet doctor and the weekly compatibility report.
+- Agent CLI compatibility is verified and adapted for Claude Code 2.1.346, Codex 0.177.4, Pi 1.10.0, Antigravity 1.5.30, Factory Droid 1.33.0 and Cursor CLI 2026.12.10, covering their latest key hints, plan and ask footers, paste timing and background-task behavior; forced stops reclaim detached helper processes and transient read races no longer interrupt tracking.
+- Terminal screen recognition across Cursor, Claude Code, Antigravity and Grok Build now separates transcript prose, your drafts and wrapped footers more reliably, so long or narrow drafts no longer hijack the composer or trigger false overlays, login prompts or approval locks.
+- Screen updates for Claude Code, Cursor, Antigravity, Grok Build and shared terminal dialogs are pushed by the terminal host instead of polled, so confirmation, dialog cards and input recovery react in tens of milliseconds and idle sessions stop continuous capture; input is blocked during password prompts, pastes are applied atomically, and stopping Cursor background tasks confirms the result on screen.
+- Codex and TRAE CLI start their companion terminal only when the terminal view opens, and untrusted Codex hooks appear as a review card in the conversation so you can trust or skip them without a terminal.
+- The web side panel can dock right or bottom or float; narrow windows default to the bottom, and portrait and landscape each remember their choice.
+- The web side panel's tabs are the views and shells you opened, kept per project and restored after reload; a new-tab page lists views, a terminal, file search, recent files and running shells without tabs, closing the last tab closes the panel, and a floating panel can be dragged and resized anywhere. Icons use a slightly thinner stroke, and the More menu no longer repeats Stop task while the composer's stop button stays.
+- Opening the new-session page or a conversation no longer moves keyboard focus into the composer on web and Mac; ⌘N and the palette's New session still do.
+- Claude Code uses the context window declared by your provider or gateway, and Claude Code and Codex conversations follow the CLI's automatic compaction settings instead of a fixed 200,000-token threshold.
+- On narrow screens, the session-info shortcut and /status open the same sheet as tapping the session title.
+- Background tasks keep their project locks when a restart temporarily prevents process verification, and on Linux can keep the lock until all descendants exit; the process monitor checks the selected instance before stopping it, and interactive remote shells use the bundled terminal host without Python.
 - Plugins can keep background Agent runs out of the sidebar and completion notifications while retaining their transcripts.
-- Tap a static Mermaid diagram in an Android conversation to zoom in. The transcript displays it as an image to reduce pauses while scrolling. Tall and animated diagrams keep their live preview.
-- On Android, the conversation list and settings load in smaller steps while off screen. Background tab loading pauses while you type or use a side panel.
-- Web plugins can now use the conversation model picker to search across providers and set reasoning effort in one menu.
-- In Web conversations, type `/` to see shortcuts for the current Agent, including side chats, planning and handoff. Skills and command files keep their own names. Unavailable commands stay in the draft when the Agent requires a catalog match.
-- In Web conversations, use `/context`, `/usage`, `/status`, `/mcp`, `/skills` and `/help` to inspect usage, session details, services, skills and commands available from the current Agent.
-- In Codex conversations, set and manage goals with `/goal` and switch between Agent and Plan.
+- Web plugins can use the conversation model picker to search across providers and set reasoning effort in one menu.
+- In web conversations, type / to see shortcuts for the current Agent, including side chats, planning and handoff; skills and command files keep their names, and unavailable commands stay in the draft when a catalog match is required.
+- In web conversations, /context, /usage, /status, /mcp, /skills and /help show usage, session details, services, skills and commands from the current Agent.
+- Codex conversations can set and manage goals with /goal and switch between Agent and Plan.
 - Installed web plugins can use the same menus, checkboxes, tabs and grouped lists as the workbench.
-- Android reuses the diagram renderer when switching between source and preview in a conversation. If you start scrolling while a diagram loads, it waits until scrolling stops before drawing for the first time.
-- Android keeps space for diagrams while they load, so nearby messages stay in place.
-- Trusted plugins can now offer an HTTP model picker, report usage for individual requests, and stop their own newly started Agent turn on cancellation.
-- Long code blocks open faster on Android. Syntax colors appear as you scroll, and the full code is available to copy immediately.
-- On Windows, set up Riffet in Ubuntu on WSL 2, open it from the Start menu, and paste File Explorer paths when adding projects.
-- On Android, scrolling to a diagram in a long conversation pauses less when the diagram first appears.
-- When you switch underlined tabs, the new underline expands from the center as the previous one contracts. With reduced motion enabled, the change is immediate.
-- Consecutive tool calls such as repeated edits to one file now share a single row while running. Expand it to see each call.
-- File links starting with `sandbox:/` in Codex replies now open in the conversation’s file preview, including in past replies.
-- Claude Code permission cards now show the matching terminal prompt and its choices in order, including the difference between a one-time refusal and blocking future reads.
-- Unified filesystem path canonicalization and symlink boundary checks across the server, built-in backends, first-party plugins, CLI, and Mac app via shared `@riffet/plugin-api/kit` path primitives and a static `pnpm check:paths` guard: machines with a symlinked `$HOME` (such as `/home/<user>` -> `/data00/home/<user>`) now display Codex CLI account quota in the model picker and provider settings, load shared user skills in Extensions, match `~/...` title and conversation rules, uninstall development plugins via symlinked `--path`, abbreviate home paths cleanly in `riffet doctor` and the Mac directory browser, and keep secret-path, worktree, standing-member, and dangling-symlink guardrails enforced across logical and physical spellings.
-- Fixed file preview failing with "File does not exist" on machines with a symlinked `$HOME` (such as `/home/<user>` -> `/data00/home/<user>`): shortening project paths no longer strips the symlinked root out of the middle of a canonical path, and opening files via either the symlinked or canonical absolute path now resolves inside the project.
-- Adapted Riffet for Codex CLI `0.177.3`: projects whose path contains a dot (such as `.worktrees` or `my.app`) no longer exit the companion Codex TUI on startup, Codex sessions on OpenAI accounts keep their selected user-approval preset instead of drifting to `custom`, and brand-new threads no longer log empty-rollout history errors before the first turn is written.
-- Added workbench **Conversation rules** (`Settings › Behavior › Conversation rules`): write instructions once and match them by model pattern (e.g. `*gemini*`), Agent, provider profile, directory, origin, or scope (standard sessions / team members) across Agent CLIs without modifying any CLI's native global configuration files. Matched rules are injected incrementally on the first turn, after rule/model changes, and automatically re-injected after context compaction (including mid-turn `SessionStart(compact)` hooks in Claude Code), and can be toggled per conversation under the composer's Skills & Tools menu or inspected in Session Info.
-- Cursor multi-line messages sent right after a cold resume no longer get stuck in the terminal composer with extra blank lines and time out as "Unable to confirm sending"; manually submitting an older or post-restart unconfirmed Cursor message in the terminal now claims the original bubble immediately without showing a duplicate bubble or "Waiting for previous message"; and any unconfirmed message whose draft remains in the terminal composer now shows "Unsent draft in terminal" with an "Open terminal" button and clear "Check status" feedback.
+- Trusted plugins can offer an HTTP model picker, report usage for individual requests, and stop their own newly started Agent turn on cancellation.
+- On Windows, Riffet runs in Ubuntu on WSL 2, opens from the Start menu, and accepts pasted File Explorer paths when adding projects.
+- Switching underlined tabs animates the new underline expanding from the center while the old one contracts; reduced motion makes the change immediate.
+- Consecutive tool calls such as repeated edits to one file share a single running row and expand to show each call.
+- File links starting with sandbox:/ in Codex replies open in the conversation's file preview, including in past replies.
+- Claude Code permission cards show the matching terminal prompt and its choices in order, including the difference between a one-time refusal and blocking future reads.
+- Riffet adapts to Codex CLI 0.177.3: projects whose path contains a dot no longer exit the companion terminal on startup, OpenAI-account sessions keep their chosen approval preset, and new threads no longer log empty rollout errors.
+- Conversation rules (Settings → Behavior → Conversation rules) let you write instructions once and match them by model-name pattern, Agent, provider profile, directory, origin or scope across Agent CLIs without editing their global config; rules are injected on the first turn and after changes or compaction, can be toggled per conversation from the Skills & Tools menu, and are inspected in Session Info.
+
+### Mac
+
+- The Mac sidebar now matches the web's server scope: by default it lists this server's conversations and remote sessions started from here, with a Server scope filter and a resettable chip when linked servers exist, and remote sessions and projects carry a server indicator.
+- The Mac app draws its own dialogs, confirmations, tooltips, settings window and form controls in the same style as the web, so switches, pickers, fields, checkboxes, dates, sliders and multiline inputs no longer mix system styles; confirmations stay attached to their window, and scroll bars are thin overlays shown while scrolling unless system settings say otherwise.
+- The menu bar icon opens Riffet's own panel listing waiting and running conversations; every top-menu item has an icon, toggles are named for what they do, and conversation search moved to the Session menu.
+- The Mac side panel matches the web: its tabs are the views and shells you opened with a new-tab page for views and terminals, and it docks right or bottom or floats, with a floating panel draggable and resizable from its edges.
+- Conversation text on Mac is reset to 15/25 body sizing with separate paragraph and list spacing, a light tint behind inline code, and small gaps between Chinese and Latin text; code returns to JetBrains Mono, and the sidebar's team and conversation lists scroll together.
+
+### iPhone
+
+- iPhone scrolling and interactions are smoother: 120Hz ProMotion is unlocked for lists and transcripts, and multi-second stalls and idle battery drain are removed. The brand mark settles when idle, server, project and task lookups and frequent preference writes no longer block the interface or keep it busy, and list, transcript and usage views are cached.
+- iPhone now matches Android and web on session behavior: bidirectional history paging, full outline turns and out-of-window subagent transcripts, direct send that resumes a sleeping session, workbench slash commands, steer-to-queue fallback, failed-turn retry, one-tap choice and confirmation cards with previews, session outputs, a context breakdown, compaction and marks, projectless tasks, and lists prepared in the background.
+- The new-session page, iPad composer and settings cover lose their accent gradients; server and device settings are unified with quick pairing from the sidebar.
+
+### Android
+
+- See what is new when an update is available, or check manually in Settings → About.
+- Remind yourself later or skip a release while the update downloads and you keep chatting.
+- Install the verified APK when ready, even after reopening Riffet.
+- The conversation side panel lists Agent calls and opens the called conversation.
+- A circular arrow in the terminal corner jumps back to live output.
+- The terminal icon on the New Session page opens a shell in the selected directory.
+- Tap a static Mermaid diagram to zoom; diagrams render as images to reduce scrolling pauses, while tall and animated diagrams keep their live preview.
+- Long code blocks open faster: syntax colors appear as you scroll and the full code is available to copy immediately.
+- Transcript rendering pauses in the background; returning during a reconnect keeps your reading position and shows the latest replies.
+- The app icon stays visible while a connection restores, and links to long cached conversations open faster on a cold start.
+- Opening a conversation reads only its own cache and prepares recent messages first in long conversations.
+- Prefetch and search indexing pause while you interact or scroll, and background work eases when the device heats up.
+- The home screen can open with a built-in theme before the custom theme library loads; a chosen custom theme still opens from offline cache.
+- The conversation list and settings load in smaller steps off screen, and background tab loading pauses while you type or use a side panel.
+- The diagram renderer is reused when switching between source and preview, and first drawing waits until scrolling stops.
+- Space is reserved for diagrams while they load, so nearby messages stay in place.
+- Scrolling to a diagram in a long conversation pauses less when the diagram first appears.
 
 ### Fixes
 
+- Fixed background remote-exec job completions piling up as queued messages above the input during long turns. Completions now steer into the active turn when supported, stay parked in memory and coalesce into one summary when steering is unavailable, are discarded when you stop the turn, and no longer repeat after a finished job is observed.
+- Fixed web desktop splits opened from @Agent room replies or resized during an Agent call staying as permanent side-by-side panes; New Session now always opens full-page while manual splits underneath are preserved.
+- Fixed Cursor messages timing out after /summarize or a free-text answer to a question.
+- Fixed the first message getting stuck or failing to send while Cursor restores conversation history.
+- Fixed Antigravity and Grok Build briefly showing Waiting for terminal above the input right after sending, and stopped idle terminal drafts from raising warnings when no message is blocked.
+- Fixed Claude Code messages stalling as unconfirmed with a leftover terminal draft when the text matches a dimmed prompt suggestion, including multi-word suggestions with spaces; Claude Code recap notices are now recognized as idle status.
+- Fixed an Android crash when opening conversations with Chinese text in Markdown quotes; on Android 11 and later, restart diagnostics include the system exit reason.
+- Fixed Android file previews so supported audio and video play and seek without downloading the whole file first.
+- Fixed unbounded memory growth in the built-in terminal host on Linux, especially on high-core machines: terminal heap allocations share one host allocator, hosts are counted in process and memory accounting, doctor and the restart helper report old or oversized hosts, idle sessions reclaim hosts above 1 GiB, and terminal leaves drain cleanly when a host exits.
+- Fixed the path stack on machines where the home directory is a symlink, such as /home/user pointing to /data00/home/user: Codex quota shows in the model picker and provider settings, shared skills load in Extensions, home-relative titles and conversation rules match, development plugins uninstall through the symlinked path, and home paths abbreviate correctly in doctor and the Mac directory browser, while secret-path, worktree, member and dangling-link checks stay enforced.
+- Fixed file previews failing with File does not exist on symlinked-home machines: shortening project paths no longer removes the symlinked root, and files opened through either path resolve inside the project.
+- Fixed multi-line Cursor messages sent right after a cold resume getting stuck in the composer with extra blank lines and timing out as unable to confirm.
+- Manually submitting an older or restart-pending unconfirmed Cursor message now claims the original bubble immediately without a duplicate or waiting state, and any unconfirmed message whose draft remains in the terminal shows an unsent-draft notice with an Open terminal action and clear status feedback.
 - Fixed missing history and stuck delivery confirmations with some DeepSeek Harness versions.
-
-- Sending from chat replaces unsent terminal input without stopping Claude Code background agents. Wrapped spaces no longer block Claude Code messages, and a delayed redraw no longer triggers an extra Enter in Cursor or Antigravity.
-
-- Antigravity and Grok Build now report why a gateway rejected a connection. Saved models stay visible if the catalog fails to load. The web provider editor warns when HTTP would send keys and messages in plain text.
-- Building from source no longer installs an older released `riffet-mux` as if it were current. `pnpm build` uses the release binary only when it was built from the same `crates/riffet-mux/` sources and otherwise builds them with Rust; without Rust it says the release binary lacks what was added since.
-- On Android, opening several links, notifications or favorite folders in quick succession now keeps your latest choice. Delayed notifications no longer replace newer ones for the same conversation.
-- On Android, if a linked server denies access, other servers keep syncing. A late sync can no longer overwrite newer conversation history or restore a cleared copy.
-- After a server revokes your Android device’s pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
-- Opening a prefilled link on Android preserves the draft and attachments you had on the home screen. Switching servers or unlinking one now discards late session updates and cancels its pending downloads.
-- Fixed stale offline search results and incorrect conversation resume positions after an interrupted cache write. Android now reports a full download queue or terminal input buffer.
+- Sending from chat now replaces unsent terminal input without stopping Claude Code background agents; wrapped spaces no longer block Claude Code messages, and a delayed redraw no longer adds an extra Enter to Cursor or Antigravity.
+- Antigravity and Grok Build now explain why a gateway rejected a connection, saved models stay visible if the catalog fails to load, and the web provider editor warns when HTTP would send keys and messages in plain text.
+- Building from source no longer installs an older released terminal host as current: the release binary is used only when built from the same sources and otherwise the host is compiled with Rust, with a clear message when Rust is missing.
+- On Android, opening several links, notifications or favorite folders in quick succession keeps the latest choice, and delayed notifications no longer replace newer ones for the same conversation.
+- If a linked server denies access, other servers keep syncing, and a late sync can no longer overwrite newer history or restore a cleared copy.
+- After a server revokes an Android device pairing, links no longer cover the pairing screen and old notifications can no longer send replies or approvals.
+- Opening a prefilled link on Android preserves the home-screen draft and attachments; switching or unlinking a server discards late session updates and cancels pending downloads.
+- Fixed stale offline search results and incorrect resume positions after an interrupted cache write, and Android now reports a full download queue or terminal input buffer.
 
 ## 0.14.0 - 2026-12-11
 

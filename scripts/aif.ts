@@ -182,6 +182,7 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^apps\/mobile\/.*\.kt$/, run: 'pnpm check:compose' },
   { when: /^(packages\/plugin|plugins\/|apps\/server\/src\/plugins)/, run: 'pnpm check:plugins' },
   { when: /\.md$/, run: 'pnpm check:docs' },
+  { when: /^(?:CHANGELOG(?:\.zh-CN)?\.md|scripts\/check-changelog\.mjs)$/, run: 'pnpm check:changelog' },
   { when: /(^|\/)AGENTS\.md$|^scripts\/aif/, run: 'pnpm check:modules' },
   { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor|droid)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
 ];
