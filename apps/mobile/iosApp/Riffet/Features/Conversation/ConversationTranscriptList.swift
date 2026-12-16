@@ -72,6 +72,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         let content: AnyView
         /// Laid out off the main thread and drawn natively instead of `content` (ios-performance.md §2.16).
         var prose: TranscriptProseContent? = nil
+        /// Pure UIKit pooled row for ubiquitous transcript entries (process header, tool run, collapsed tool, plain user bubble).
+        var native: TranscriptNativeRow? = nil
     }
 
     /// `find` brings find's mark into view: the line it is drawn on when the cell's paragraph reports it,
@@ -141,8 +143,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var orderedIDs: [String] = []
         private var lastRowsToken: Int?
         private var appliedRevisions: [String: AnyHashable] = [:]
-        /// Rows of the applied snapshot drawn as prose (`TranscriptProseCell`), the rest by `TranscriptCell`.
-        private var appliedProse: Set<String> = []
+        /// Cell kind tag per applied row (`0` hosted SwiftUI, `1..4` native UIKit, `10` prose) so kind transitions reload instead of reconfigure.
+        private var appliedKindTag: [String: UInt8] = [:]
         private var viewportHeight: CGFloat?
         /// Rows to refit for a new viewport height, at the next snapshot.
         private var viewportChanged: Set<String> = []
@@ -201,6 +203,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var feedbackRevealed = false
         private var revealDeadline: DispatchWorkItem?
         private var proseRegistration: UICollectionView.CellRegistration<TranscriptProseCell, String>!
+        private var singleLineNativeRegistration: UICollectionView.CellRegistration<TranscriptSingleLineNativeCell, String>!
+        private var userBubbleRegistration: UICollectionView.CellRegistration<TranscriptUserBubbleCell, String>!
         /// Prose rows laid out, by row id, with the fingerprint they were laid out for.
         private var proseLayouts: [String: (fingerprint: String, layout: TranscriptProseLayout, cost: Int)] = [:]
         private var proseCost = 0
@@ -216,7 +220,14 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// Code highlighted or being highlighted, by `hashValue`: each is asked for once, so a result too large
         /// for the highlighter's cache cannot start a highlight and relayout loop.
         private var requestedHighlights: Set<Int> = []
-        private static let proseQueue = DispatchQueue(label: "io.github.riffable.transcript.prose", qos: .userInitiated)
+        /// Bounded concurrent off-main worker pool scaled by `IOSTempo` (3 workers on nominal A18 Pro, 1 under thermal/LPM).
+        private static let proseQueue: OperationQueue = {
+            let q = OperationQueue()
+            q.name = "io.github.riffable.transcript.prose"
+            q.qualityOfService = .userInitiated
+            q.maxConcurrentOperationCount = IOSTempo.shared.recommendedLayoutConcurrency
+            return q
+        }()
 
         init(configuration: ConversationTranscriptList, environment: EnvironmentValues) {
             self.configuration = configuration
@@ -288,10 +299,31 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 guard let self, let row = self.rowsByID[id], row.prose != nil else { cell.prose.prepareForReuse(); return }
                 self.configureProse(cell, row: row)
             }
+            singleLineNativeRegistration = UICollectionView.CellRegistration<TranscriptSingleLineNativeCell, String> { [weak self] cell, _, id in
+                guard let self, let native = self.rowsByID[id]?.native else { return }
+                cell.configure(native, palette: self.hostingEnvironment.values.palette) { [weak self] in
+                    self?.beginReading(id)
+                    self?.hostingEnvironment.values.conversationReadAction()
+                }
+            }
+            userBubbleRegistration = UICollectionView.CellRegistration<TranscriptUserBubbleCell, String> { [weak self] cell, _, id in
+                guard let self, case let .userBubble(text, meta, top, accessibilityID, copyText, onQuote, onSelectText) = self.rowsByID[id]?.native else { return }
+                cell.configure(
+                    text: text, meta: meta, top: top, accessibilityID: accessibilityID,
+                    copyText: copyText, onQuote: onQuote, onSelectText: onSelectText,
+                    palette: self.hostingEnvironment.values.palette
+                )
+            }
             dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: collection) { [weak self] collection, indexPath, id in
                 guard let self else { return nil }
                 if self.rowsByID[id]?.prose != nil {
                     return collection.dequeueConfiguredReusableCell(using: self.proseRegistration, for: indexPath, item: id)
+                }
+                if let native = self.rowsByID[id]?.native {
+                    if case .userBubble = native {
+                        return collection.dequeueConfiguredReusableCell(using: self.userBubbleRegistration, for: indexPath, item: id)
+                    }
+                    return collection.dequeueConfiguredReusableCell(using: self.singleLineNativeRegistration, for: indexPath, item: id)
                 }
                 return collection.dequeueConfiguredReusableCell(using: self.registration, for: indexPath, item: id)
             }
@@ -519,8 +551,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             guard !fresh.isEmpty else { return }
             proseQueued.formUnion(fresh.map(\.2))
             let token = lifetime
-            Self.proseQueue.async { [weak self] in
-                for (id, content, fingerprint) in fresh {
+            Self.proseQueue.maxConcurrentOperationCount = IOSTempo.shared.recommendedLayoutConcurrency
+            // Fan out prose layouts across the bounded concurrent pool (up to 3 workers on A18 Pro)
+            // so initial open and history prepends prepare multiple replies in parallel.
+            for (id, content, fingerprint) in fresh {
+                Self.proseQueue.addOperation { [weak self] in
                     let layout = TranscriptProse.layout(content, width: width, style: style)
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -804,17 +839,18 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }
         private var shouldFollow: Bool { configuration.followsTail && !detachedByUser && !isInteracting }
 
+        private static func kindTag(of row: Row?) -> UInt8 {
+            guard let row else { return 0 }
+            if row.prose != nil { return 10 }
+            return row.native?.kindTag ?? 0
+        }
+
         private func applyLatestRows() {
             guard active else { return }
             if applyingSnapshot { needsSnapshot = true; return }
             var snapshot = dataSource.snapshot()
             let previousIDs = snapshot.itemIdentifiers
             let identifiersChanged = previousIDs != orderedIDs
-            // UIKit can retain prepared/prefetched cells outside the visible index paths.
-            // Reconfigure every changed existing ID so those cells cannot enter with stale data;
-            // diffable data source decides which prepared cells need an actual configuration.
-            // `appliedRevisions` holds exactly the rows of the applied snapshot: one lookup per row tells
-            // both whether it is there and whether it changed. A live session runs this on every append.
             let environmentChanged = appliedEnvironmentRevision != environmentRevision
             var changedExisting: [String] = []
             for row in orderedRows {
@@ -825,7 +861,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let criticalRevision = configuration.criticalRefreshRevision
             let requestedRevision = configuration.requestedRefreshRevision
             if !identifiersChanged && changedExisting.isEmpty {
-                appliedRevisions = rowsByID.mapValues(\.revision)
                 appliedEnvironmentRevision = environmentRevision
                 appliedCriticalRefreshRevision = criticalRevision
                 appliedRequestedRefreshRevision = requestedRevision
@@ -833,12 +868,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 deferredRows = false
                 return
             }
+            let isPureTailAppend: Bool = {
+                guard identifiersChanged, !previousIDs.isEmpty, orderedIDs.count > previousIDs.count else { return false }
+                return orderedIDs.prefix(previousIDs.count).elementsEqual(previousIDs)
+            }()
             if identifiersChanged {
-                // A held row is the anchor itself.
                 if heldRow == nil && !shouldFollow && pendingRequest == nil && pendingAlignment == nil,
                    let anchor = captureReadingAnchor() {
-                    // Keep the anchor during a drag too. Routine prepends wait out a fling because
-                    // restoring the anchor then can stop deceleration.
                     if criticalRevision == appliedCriticalRefreshRevision, requestedRevision == appliedRequestedRefreshRevision,
                        collection.isDecelerating && !collection.isTracking,
                        let before = previousIDs.firstIndex(of: anchor.id), let after = orderedIDs.firstIndex(of: anchor.id), after > before {
@@ -846,39 +882,65 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                         queuePosition()
                         return
                     }
-                    // History inserts between fixed metadata rows, not necessarily at index zero.
-                    // An anchor not restored yet (a snapshot queued behind an animated one) still
-                    // describes what the reader saw; a capture now could already include that shift.
                     if readingAnchor.map({ rowsByID[$0.id] == nil }) ?? true { readingAnchor = anchor }
                 }
-                snapshot = NSDiffableDataSourceSnapshot<Int, String>()
-                snapshot.appendSections([0]); snapshot.appendItems(orderedIDs, toSection: 0)
-                // A row the reader opens enters at its real height, so its first frame is its last:
-                // no estimate-sized gaps for the rows below to slide across.
+                if isPureTailAppend {
+                    // Streaming fast path: append only new tail IDs onto the existing snapshot instead of rebuilding all N items.
+                    snapshot.appendItems(Array(orderedIDs.dropFirst(previousIDs.count)), toSection: 0)
+                } else {
+                    snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+                    snapshot.appendSections([0]); snapshot.appendItems(orderedIDs, toSection: 0)
+                }
                 if readerChanging { let previousSet = Set(previousIDs); measureEntering(orderedIDs.filter { !previousSet.contains($0) }) }
             }
-            // Reconfiguring keeps the cell, so a row that changes between prose and hosted is reloaded instead.
-            let switched = changedExisting.filter { (rowsByID[$0]?.prose != nil) != appliedProse.contains($0) }
+            // Reconfiguring keeps the cell, so a row that changes between prose, native UIKit, and hosted SwiftUI is reloaded instead.
+            let switched = changedExisting.filter { Self.kindTag(of: rowsByID[$0]) != (appliedKindTag[$0] ?? 0) }
             if !switched.isEmpty { snapshot.reloadItems(switched) }
             let reconfigured = switched.isEmpty ? changedExisting : changedExisting.filter { !switched.contains($0) }
             if !reconfigured.isEmpty { snapshot.reconfigureItems(reconfigured) }
-            let revisions = rowsByID.mapValues(\.revision)
-            let prose = Set(rowsByID.compactMap { $0.value.prose != nil ? $0.key : nil })
             let environment = environmentRevision
             let token = lifetime
+            let fullRewrite = identifiersChanged && !isPureTailAppend
+            // Capture exact revisions & cell kinds applied by THIS snapshot before handing off to UIKit,
+            // so a concurrent `update(...)` mutating `rowsByID` while `applyingSnapshot == true` can never
+            // poison `appliedRevisions` with an unapplied future revision.
+            let fullSnapshotState: ([String: AnyHashable], [String: UInt8])? = fullRewrite ? {
+                var rev: [String: AnyHashable] = [:]; rev.reserveCapacity(orderedRows.count)
+                var kind: [String: UInt8] = [:]; kind.reserveCapacity(orderedRows.count)
+                for row in orderedRows { rev[row.id] = row.revision; kind[row.id] = Self.kindTag(of: row) }
+                return (rev, kind)
+            }() : nil
+            let deltaState: [(String, AnyHashable, UInt8)] = fullRewrite ? [] : {
+                let addedIDs = isPureTailAppend ? Array(orderedIDs.dropFirst(previousIDs.count)) : []
+                var entries: [(String, AnyHashable, UInt8)] = []
+                entries.reserveCapacity(changedExisting.count + addedIDs.count)
+                for id in changedExisting {
+                    if let row = rowsByID[id] { entries.append((id, row.revision, Self.kindTag(of: row))) }
+                }
+                for id in addedIDs {
+                    if let row = rowsByID[id] { entries.append((id, row.revision, Self.kindTag(of: row))) }
+                }
+                return entries
+            }()
             viewportChanged.removeAll()
             deferredRows = false
             applyingSnapshot = true
             if identifiersChanged { queuePosition() }
             let animated = identifiersChanged && animatesReaderChange
-            // What the reader's own tap opens or closes fades; the rows themselves unfold on the disclosure's curve.
             let entering = identifiersChanged && readerChanging ? orderedIDs.filter { appliedRevisions[$0] == nil } : []
             let leaving = animated ? previousIDs.filter { rowsByID[$0] == nil } : []
             if !leaving.isEmpty { fadeOut(leaving) }
             let apply = { [self] in dataSource.apply(snapshot, animatingDifferences: animated) { [weak self] in
                 guard let self, self.active, self.lifetime == token else { return }
-                self.appliedRevisions = revisions
-                self.appliedProse = prose
+                if let (nextRev, nextKind) = fullSnapshotState {
+                    self.appliedRevisions = nextRev
+                    self.appliedKindTag = nextKind
+                } else {
+                    for (id, rev, kind) in deltaState {
+                        self.appliedRevisions[id] = rev
+                        self.appliedKindTag[id] = kind
+                    }
+                }
                 self.appliedEnvironmentRevision = environment
                 self.appliedCriticalRefreshRevision = criticalRevision
                 self.appliedRequestedRefreshRevision = requestedRevision
@@ -906,6 +968,21 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 guard measured < budget, let row = rowsByID[id] else { break }
                 if row.prose != nil {
                     if let prose = proseLayout(row, allowStale: false) { measured += prose.height }
+                    continue
+                }
+                if let native = row.native {
+                    let pitch = ceil(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: RiffetTranscript.rowPitch, compatibleWith: collection.traitCollection))
+                    switch native {
+                    case let .processHeader(_, _, top, _, _),
+                         let .toolRun(_, _, _, _, _, top, _, _),
+                         let .compactTool(_, _, _, _, _, _, _, _, _, _, _, top, _, _):
+                        let height = top + pitch
+                        layout.remember(height: height, width: width, for: id)
+                        measuredFingerprints[id] = "\(row.revision)|\(environmentRevision)"
+                        measured += height
+                    case .userBubble:
+                        break
+                    }
                     continue
                 }
                 let fingerprint = "\(row.revision)|\(environmentRevision)"
@@ -1022,8 +1099,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             }
             if pendingAlignment == nil && !readyDelivered { readyPending = true }
             if !revealed && initiallyPositioned && pendingAlignment == nil && pendingRequest == nil {
-                // Give the visible rows one turn to report heights that settle after display.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                // Give visible rows one display turn to adopt heights before revealing (was 120 ms).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                     guard let self, !self.revealed, self.reportedHeights.isEmpty, !self.heightFlushScheduled else { return }
                     self.reveal()
                 }
@@ -1221,8 +1298,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             }
         }
         private func setScrollInteraction(_ active: Bool) {
+            guard scrollInteractionActive != active else { return }
             scrollInteractionActive = active
             configuration.onScrollInteraction?(active)
+            if active { IOSTempo.shared.beginScroll() } else { IOSTempo.shared.endScroll() }
         }
         private func flushDeferredRows() {
             guard deferredRows else { return }

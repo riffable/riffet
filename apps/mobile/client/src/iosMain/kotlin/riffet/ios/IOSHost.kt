@@ -220,7 +220,14 @@ class IOSHost {
             throw error
         }
         if (api == null) { next.close(); return null }
-        return install(next, api)
+        // Only pre-prime on cold start (`_store.value == null`), where `uninstall()` is a no-op and
+        // `cacheFinalizer` cannot be replaced by an outgoing store's final flush.
+        val primedLists = if (_store.value == null) {
+            ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer).also { it.prime(scope) }
+        } else {
+            null
+        }
+        return install(next, api, primedLists = primedLists)
     }
 
     @Throws(Exception::class)
@@ -238,14 +245,14 @@ class IOSHost {
         return install(next, next.connect(url))
     }
 
-    private fun install(next: RiffetConnection, api: RiffetApi): SessionStore {
+    private fun install(next: RiffetConnection, api: RiffetApi, primedLists: ListCache? = null): SessionStore {
         api.terminalAppearance = terminalAppearance
         uninstall()
         connection = next
         val child = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + failures)
         storeScope = child
         // The search index belongs to the conversations' device copy.
-        val lists = ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer)
+        val lists = primedLists ?: ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer)
         cache = lists
         val lanes = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
         timelines = lanes

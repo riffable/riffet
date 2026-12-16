@@ -73,9 +73,15 @@ private struct ConversationFailureRecoveryKey: EnvironmentKey { static let defau
 /// This contains only small flags; content, rendered views and persistent data live elsewhere.
 @Observable final class ConversationDisclosureState {
     private var flags: [String: Bool] = [:]
+    private(set) var version = 0
     subscript(key: String) -> Bool? {
         get { flags[key] }
-        set { flags[key] = newValue }
+        set {
+            if flags[key] != newValue {
+                flags[key] = newValue
+                version &+= 1
+            }
+        }
     }
 
     @MainActor

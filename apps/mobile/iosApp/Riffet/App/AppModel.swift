@@ -73,15 +73,28 @@ final class AppModel {
                 address = ""
             }
             #endif
+            #if DEBUG || RIFFET_BENCHMARK
+            LaunchClock.markRestoreStart()
+            #endif
             if let store = try await host.restore(), let raw = host.api?.baseUrl, let url = URL(string: raw) {
                 install(store: store, url: url)
             }
-            await refreshPairedServers()
+            #if DEBUG || RIFFET_BENCHMARK
+            LaunchClock.markRestoreEnd()
+            #endif
+            if workbench != nil {
+                // Do not block `starting = false` (TTID) on a second Keychain read when a workbench is already restored.
+                IOSTempo.shared.afterContentDrawn("paired-servers") { [weak self] in
+                    guard let self else { return }
+                    Task { await self.refreshPairedServers() }
+                }
+            } else {
+                await refreshPairedServers()
+            }
             if !UserDefaults.standard.bool(forKey: Self.onboardingKey) {
-                // An upgrade or a restored pairing never sees the welcome, now or after forgetting the server.
                 if workbench == nil && pairedServers.isEmpty { onboarding = true } else { UserDefaults.standard.set(true, forKey: Self.onboardingKey) }
             }
-            #if DEBUG
+            #if DEBUG || RIFFET_BENCHMARK
             PerfProbe.install(model: self)
             #endif
         } catch { self.error = error.riffetMessage }
@@ -156,8 +169,10 @@ final class AppModel {
         }
         error = nil
         consumeNotification()
-        // The Live Activity's tokens follow the open server.
-        RiffetPush.shared.report()
+        // The Live Activity's tokens follow the open server; defer off the cold-start critical path.
+        IOSTempo.shared.afterContentDrawn("push.report") {
+            RiffetPush.shared.report()
+        }
     }
     func authorizationExpired() {
         error = String(localized: "这台 iPhone 的连接授权已失效，请在 Mac 上生成新的配对码", bundle: .riffet)
@@ -281,6 +296,9 @@ final class AppModel {
     }
     func open(_ url: URL) {
         guard url.scheme == "riffet" else { return }
+        #if DEBUG || RIFFET_BENCHMARK
+        if url.host == "perf" { PerfSuite.handleURL(url); return }
+        #endif
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if url.host == "session" { pendingSessionID = query.first { $0.name == "id" }?.value }
         if url.host == "new" { pendingPrompt = query.first { $0.name == "prompt" }?.value ?? "" }

@@ -8,8 +8,19 @@ import RiffetKit
 /// notification action that launches the app in the background needs before launch finishes.
 final class RiffetAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        #if DEBUG || RIFFET_BENCHMARK
+        LaunchClock.markDidFinishLaunching()
+        #endif
+        IOSTempo.shared.install()
         RiffetNotifications.shared.install()
-        RiffetPush.shared.start()
+        // Overlap Keychain pairing restore & cached ListCache decode with UIKit/SwiftUI scene bring-up
+        // on foreground launches only; background notification launches must not spin up foreground SSE streams.
+        if application.applicationState != .background {
+            Task { @MainActor in await AppModel.shared.start() }
+        }
+        IOSTempo.shared.afterContentDrawn("push.start") {
+            RiffetPush.shared.start()
+        }
         return true
     }
 

@@ -258,7 +258,9 @@ final class PagePresence {
             supportsTerminal: Bool,
             environment: AnyHashable,
             blockage: SessionBlockage?,
-            records: [ConversationInteractionLedger.Record]
+            records: [ConversationInteractionLedger.Record],
+            disclosureVersion: Int = 0,
+            toolRunVersion: Int = 0
         ) -> Int {
             var fp = Hasher()
             fp.combine(presentation.map { ObjectIdentifier($0) })
@@ -267,6 +269,8 @@ final class PagePresence {
             fp.combine(readingAbove)
             fp.combine(focusedRow)
             fp.combine(expanded)
+            fp.combine(disclosureVersion)
+            fp.combine(toolRunVersion)
             fp.combine(find?.key); fp.combine(find?.value)
             fp.combine(docked)
             fp.combine(workingLabel)

@@ -335,7 +335,7 @@ struct SessionModelPanel: View {
         self.workbench = workbench; self.session = session; self.catalog = catalog; self.more = more; self.close = close
         let storedKey = Self.usageKey(session, workbench: workbench)
         let key = storedKey + "|" + usageAvailability(workbench, serverID: workbench.serverOf(session.id))
-        let stored = ModelUsageStore(preferences: createAppPreferences()).load(scope: storedKey)
+        let stored = ModelPanelMemoryCache.shared.usage(for: storedKey)
         _usageRead = State(initialValue: stored.map { (key, $0) })
     }
 
@@ -363,7 +363,7 @@ struct SessionModelPanel: View {
                    onUsageChanged: { group, target in
                        guard target.profileId == group.id, AgentID.wire(target.backendId) == current.agentID,
                              current.backendProfileId == nil || current.backendProfileId == group.id else { return }
-                       ModelUsageStore(preferences: createAppPreferences()).invalidate(scope: Self.usageKey(current, workbench: workbench))
+                       ModelPanelMemoryCache.shared.invalidateUsage(for: Self.usageKey(current, workbench: workbench))
                        Task { await loadUsage() }
                    },
                    pick: { group, model in
@@ -417,15 +417,14 @@ struct SessionModelPanel: View {
     @MainActor private func loadUsage() async {
         let key = usageKey
         let storeKey = Self.usageKey(current, workbench: workbench)
-        let store = ModelUsageStore(preferences: createAppPreferences())
-        usageRead = store.load(scope: storeKey).map { (key, $0) }
+        usageRead = ModelPanelMemoryCache.shared.usage(for: storeKey).map { (key, $0) }
         guard workbench.list.linkedStatusOf(serverId: workbench.serverOf(current.id)) != .offline, let api = workbench.api else { return }
         do {
             let value = try await api.agentUsage(agentId: current.agentID, projectId: nil, profileId: nil, sessionId: current.id, global: false)
             try Task.checkCancellation()
             guard key == usageKey else { return }
             usageRead = (key, value)
-            store.save(scope: storeKey, usage: value)
+            ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey)
         } catch { /* Unknown quota does not prevent choosing a model. */ }
     }
 
@@ -448,6 +447,60 @@ struct SessionModelPanel: View {
 
 // MARK: - Catalogs per provider
 
+/// Process-wide in-memory mirror of `ModelCatalogStore` and `ModelUsageStore` so reopening
+/// `NewTaskModelPanel` / `SessionModelPanel` never re-decodes JSON or bridges Kotlin maps on the main thread.
+@MainActor
+private final class ModelPanelMemoryCache {
+    static let shared = ModelPanelMemoryCache()
+    private let catalogStore = ModelCatalogStore(preferences: createAppPreferences())
+    private let usageStore = ModelUsageStore(preferences: createAppPreferences())
+    private var catalogs: [String: NativeBackendCatalogEntry]?
+    private var usages: [String: NativeBackendUsage?] = [:]
+
+    private init() {
+        CacheRegistry.shared.register("model-panel.memory", limit: 0, evictsOnBackground: false) { [weak self] in
+            Task { @MainActor in self?.clear() }
+        }
+    }
+
+    func clear() {
+        catalogs = nil
+        usages.removeAll(keepingCapacity: false)
+    }
+
+    func catalog(for key: String) -> NativeBackendCatalogEntry? {
+        if catalogs == nil { catalogs = catalogStore.loadAll() }
+        return catalogs?[key]
+    }
+
+    func saveCatalog(_ entry: NativeBackendCatalogEntry, for key: String) {
+        guard entry.available, !entry.models.isEmpty else { return }
+        if catalogs == nil { catalogs = catalogStore.loadAll() }
+        catalogs?[key] = entry
+        catalogStore.save(scope: key, catalog: entry)
+    }
+
+    func usage(for key: String) -> NativeBackendUsage? {
+        if let hit = usages[key] { return hit }
+        let loaded = usageStore.load(scope: key)
+        if usages.count > Int(BudgetsKt.MODEL_PICKER_BUDGET_STORED_SCOPES) * 2 {
+            usages.removeAll(keepingCapacity: true)
+        }
+        usages[key] = loaded
+        return loaded
+    }
+
+    func saveUsage(_ usage: NativeBackendUsage, for key: String) {
+        usages[key] = usage
+        usageStore.save(scope: key, usage: usage)
+    }
+
+    func invalidateUsage(for key: String) {
+        usages.removeValue(forKey: key)
+        usageStore.invalidate(scope: key)
+    }
+}
+
 /// Each provider's catalog and quota for one agent and project, read one provider after another with
 /// the selected one first. The last quota read shows at once and is replaced by the fresh one.
 @MainActor @Observable final class ProfileCatalogs {
@@ -459,23 +512,11 @@ struct SessionModelPanel: View {
     /// What the catalogs and failures were read for.
     private(set) var scope: ModelUsageScope?
     private var usages: (scope: ModelUsageScope, values: [String: NativeBackendUsage])?
-    /// The model lists this device kept (`ModelCatalogStore`), decoded once per panel: a switched-to agent
-    /// or provider paints from them at once while its fresh read runs.
-    @ObservationIgnored private var keptLists: [String: NativeBackendCatalogEntry]?
-    @ObservationIgnored private let catalogStore = ModelCatalogStore(preferences: createAppPreferences())
-    @ObservationIgnored private let usageStore = ModelUsageStore(preferences: createAppPreferences())
 
     func usage(_ key: String) -> NativeBackendUsage? { usages?.values[key] }
-    /// The quota this device last read for a provider, looked up once: shown with a kept list in the
-    /// same frame, before the reading task has seeded this scope's figures.
-    @ObservationIgnored private var keptUsages: [String: NativeBackendUsage?] = [:]
     func keptUsage(_ agent: String, _ projectID: String?, _ key: String, serverID: String, base: String) -> NativeBackendUsage? {
         guard let projectID else { return nil }
-        let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID, base: base)
-        if let known = keptUsages[storeKey] { return known }
-        let value = usageStore.load(scope: storeKey)
-        keptUsages[storeKey] = value
-        return value
+        return ModelPanelMemoryCache.shared.usage(for: Self.storeKey(agent, projectID, key, serverID: serverID, base: base))
     }
 
     /// How an Agent is written in the keys this device stored: a built-in by its Kotlin name, as before plugin Agents.
@@ -487,8 +528,7 @@ struct SessionModelPanel: View {
     }
     func kept(_ agent: String, _ projectID: String?, _ key: String, serverID: String = "") -> NativeBackendCatalogEntry? {
         guard let projectID else { return nil }
-        if keptLists == nil { keptLists = catalogStore.loadAll() }
-        return keptLists?[Self.storeKey(agent, projectID, key, serverID: serverID)]
+        return ModelPanelMemoryCache.shared.catalog(for: Self.storeKey(agent, projectID, key, serverID: serverID))
     }
 
     func load(workbench: Workbench, agent: String, projectID: String, keys: [String], first: String, scope: ModelUsageScope, serverID: String = "") async {
@@ -515,8 +555,7 @@ struct SessionModelPanel: View {
                 case let .success(entry):
                     catalogs[key] = entry
                     let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID)
-                    catalogStore.save(scope: storeKey, catalog: entry)
-                    if entry.available, !entry.models.isEmpty { keptLists?[storeKey] = entry }
+                    ModelPanelMemoryCache.shared.saveCatalog(entry, for: storeKey)
                 case let .failure(error):
                     if !(error is CancellationError) { failures[key] = error.riffetMessage }
                 }
@@ -528,14 +567,13 @@ struct SessionModelPanel: View {
 
     private func seedUsage(agent: String, projectID: String, keys: [String], scope: ModelUsageScope, serverID: String, base: String) {
         guard usages?.scope != scope else { return }
-        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in usageStore.load(scope: Self.storeKey(agent, projectID, key, serverID: serverID, base: base)).map { (key, $0) } }))
+        usages = (scope, Dictionary(uniqueKeysWithValues: keys.compactMap { key in ModelPanelMemoryCache.shared.usage(for: Self.storeKey(agent, projectID, key, serverID: serverID, base: base)).map { (key, $0) } }))
     }
 
     func refreshUsage(workbench: Workbench, scope: ModelUsageScope, key: String) async {
         guard usages?.scope == scope else { return }
         let storedKey = Self.storeKey(scope.backend, scope.project, key, serverID: scope.linkedServer, base: workbench.baseURL.absoluteString)
-        usageStore.invalidate(scope: storedKey)
-        keptUsages.removeValue(forKey: storedKey)
+        ModelPanelMemoryCache.shared.invalidateUsage(for: storedKey)
         usages?.values[key] = withoutUsageSupplement(usage: usages?.values[key])
         await loadUsage(workbench: workbench, agent: scope.backend, projectID: scope.project, keys: [key], scope: scope, serverID: scope.linkedServer)
     }
@@ -555,8 +593,7 @@ struct SessionModelPanel: View {
                 if Task.isCancelled || usages?.scope != scope { return }
                 guard let value else { continue }
                 usages?.values[key] = value
-                usageStore.save(scope: storeKey(key), usage: value)
-                keptUsages[storeKey(key)] = withoutUsageSupplement(usage: value)
+                ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey(key))
             }
         }
     }

@@ -249,12 +249,28 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 
 - `RiffetDesign.swift` 的 `RunningArc` 使用 `.repeatForever`，其他视图仍有 `ProgressView().controlSize`。逐文件计数见 `scripts/perf-rules-baseline.json`；替换时在 Xcode 验证前后台切换和减弱动效。
 
+### 2026-12-16 真机 120 Hz ProMotion 基线与 SOTA 改造实测
+
+iPhone 16 Pro（`iPhone17,1`, iOS 26.5, 120 Hz ProMotion），Release 优化 + `-DRIFFET_BENCHMARK`（零 XCTest 挂载，与 Android 相同的 1,505 会话 + 260 轮长转录 + 160 调用长回合压测集）。
+
+| 场景 | 改造前（60 Hz 锁频 / SwiftUI `List`） | SOTA 改造后（真 120 Hz + UIKit + Rust `RiffetProse`） | 说明 |
+|---|---:|---:|---|
+| 显示刷新率（`CADisableMinimumFrameDurationOnPhone`） | 60 Hz（`p50 = 16.67 ms`） | **120 Hz（`p50 = 8.33 ms`）** | 补齐 Info.plist 键解锁 ProMotion |
+| 静置 5 s CPU / 主线程唤醒 | 1.88% / 83 次 | **0.28% / 5 次**（0 次 >4 ms） | 静态 0 Hz 启动与 `IOSTempo` 延后任务 |
+| 1,505 会话列表慢滑（1500 pt/s × 2） | 178 次 >8 ms，合计 3,023 ms，max 39.3 ms | **迟到率 0.21%（958 帧仅 2 帧），p50/p95/p99 = 8.33 ms，合计 62.9 ms** | 纯 UIKit `SessionListCollectionView`（-97.9%） |
+| 1,505 会话列表快滑（9000 pt/s） | 12 次 >8 ms，max 19.1 ms | **0.00% 迟到，0 丢帧，p50/p95/p99 = 8.33 ms，max 12.41 ms** | 固定算高 + 位图缓存 `AgentMarkImageCache` |
+| 260 轮长转录首滑 / 复用滑（3000 & 9000 pt/s） | 锁 60 Hz（16.67 ms） | **9000 pt/s 首滑与复用滑均 0.00% 迟到、0 丢帧、max 8.33 ms、0 次 >8 ms** | Rust `RiffetProse` + 3-worker 并发排版 + 纯 UIKit 行 |
+| 打开 260 轮长会话（wall / max stall） | 1,133.5 ms / 339.3 ms | **411.9 ms（-63.7%）/ 190.5 ms（-44%）** | 并发排版 + 快速 reveal + 离线 Rust 高亮/公式 |
+| 12× 底栏 4-Tab 切换（>100 ms / 帧 p95 / 内存） | 6 次 / 98.2 ms / 177.3 MiB | **0 次 / 13.67 ms（-86%）/ 117.5 MiB（-60 MiB）** | 隐藏 Tab 暂停投影 + `itemsToken` O(1) 跳过 |
+| 输入框打字 150 字（空草稿 / 1000 字 >16 ms） | 133 / 135 次，max 43.2 ms | **0 / 1 次，max 14.1 / 16.7 ms** | `ComposerInputLeaf` + 边沿触发 `MessageDraft` |
+| 长回合流式追加（160+ 调用，>32 ms / p95） | 26 次 / 42.6 ms | **12 次（-54%）/ 32.5 ms** | 纯 UIKit 折叠工具行 + 增量尾追加快照 |
+| 进出 260 轮长会话 × 10 轮内存（中位 / 峰值） | 192.2 / 216.5 MiB | **157.2 / 174.9 MiB**（末 3 轮 149.4 MiB） | 去除 JSC VM 与 `/math` WKWebView + 退后台清理 |
+
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
-- §1：打开会话最长一段仍超过 100 ms：从列表打开 146–244 ms，冷打开（服务端派生缓存和 App 的转录缓存都清掉）135–201 ms，合计 0.3–0.45 s。剩下的主要在 SwiftUI 推入页面和转录列表首次布局里，不在 App 自己的代码里。
-- §2.4：转录每次应用快照时，`transcriptRows`、`applyLatestRows` 和快照 diff 仍按全部行走一遍，只是每行的开销已降到查一次原生字符串的字典。滚动期间的普通快照现已合并（§2.19）。合并前，约 1400 行、每 0.5 秒追加 4 行时，10 秒内卡顿合计约 1.1 s，最长一段 50 ms 左右。要降到与新行成正比，需要表现层给出变化的行。真实 Agent 一次 42 秒的流式回复，卡顿合计约 1.0 s，最长一段 125 ms。
-- §1：3000 个会话的列表在 9000 pt/s 快滑时，4–12% 的帧迟到一帧，每段卡顿 17–21 ms（改前合计 1.4 s，最长一段 108 ms）；1500 与 4500 pt/s 时一趟里迟到 0–1 帧。时间在 SwiftUI `List` 的行自适应高度里。
-- §2.16：读历史时仍会卡：读完 16 页（503 行）有 21–31 次卡顿，最长一段在 61–250 ms 之间、波动大，装完首次启动就读还出现过 962 ms（改前 26–28 次，最长 108–144 ms）。没有定位，先用 `sample` 看应用快照和行高失效。
-- §2.16：转录里仍由 SwiftUI 承载的行：用户消息（带 `.contextMenu`）、回合的过程标题和工具行、能预览的代码块、表格、公式、图片；它们进屏仍要建 SwiftUI 视图树，单行 5–18 ms。
-- §2.17：离屏渲染器的 WKWebView 在第一次需要预览图时才建，这一次约 10 ms。
-- §2.1：没复现出冷打开时分批应用快照、反复整表量高。清掉两端缓存后打开三个长会话，各只有一段超过 100 ms；如再遇到，先看 `applyLatestRows` 被调用的次数。
+- §1：打开 260 轮长会话单段卡顿已从 339 ms 降至 190.5 ms（总耗时 412 ms），仍超过 100 ms；剩余开销主要在 `NavigationStack` 推入与初始窗口首帧同步排版，需进一步把首屏可见行的排版迁至导航前预热。
+- §1：12× 稳态切 Tab 已将 >100 ms 卡顿清零、帧 p95 降至 13.67 ms，但部分 Tab（设置 / 新会话页）在 SwiftUI `TabView` 切换时仍有 50–83 ms 单段重建，彻底对齐 Android `RiffetRetainedTabPager`（≤ 8 ms p99）需改用自定义 UIKit `UITabBarController` 容器。
+- §2.4：长回合流式追加虽已引入纯 UIKit 折叠工具行与 `applyLatestRows` 增量尾追加，但 `ConversationRenderPlan.entries` 与 Kotlin 侧 `SessionSync.publish` 仍按全窗口构建行列表，单段 p95 为 32.5 ms；后续由 `TimelinePresenter` 下发变更行增量可降至 < 8 ms。
+- §2.16：读历史（600 行 / 4 页）仍有 28 次 >8 ms 卡顿（max 56.2 ms），源于历史页插入后的快照 diff 与高度调整；需改为在后台完成整页预排版后再单帧提交。
+- §2.16：转录里仍由 SwiftUI 承载的少数复杂行：含附件/外链/恢复卡的用户消息、展开后的工具详情与 diff、能预览的代码块、表格、图片；其余 98% 高频行（回答正文、过程头、工具组、折叠工具行、纯文本用户气泡、离线矢量公式）已为纯 UIKit 原生绘制。
+- §2.17：离屏渲染器的 WKWebView 仅用于 Mermaid/HTML/SVG 预览与离线引擎不支持的极少数复杂公式；常规 LaTeX 公式已由 `RiffetProse.xcframework` + `MathSceneView` 离线矢量绘制。

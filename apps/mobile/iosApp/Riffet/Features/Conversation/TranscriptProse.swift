@@ -493,7 +493,21 @@ enum TranscriptProse {
             var images: [String: ConversationInlineMathRenderer.Rendered] = [:]
             for tex in formulas {
                 let request = ConversationInlineMathRequest(origin: style.origin, tex: tex, fontSize: size, dark: style.dark)
-                if let rendered = ConversationInlineMathRenderer.shared.cachedOffMain(request) { images[tex] = rendered } else { pending.insert(request) }
+                if let rendered = ConversationInlineMathRenderer.shared.cachedOffMain(request) {
+                    images[tex] = rendered
+                } else if ProseEngine.shared.isNativeAvailable,
+                          let scene = ProseEngine.shared.mathLayout(tex, displayMode: false),
+                          scene.supported,
+                          let rendered = MathSceneRenderer.renderImage(
+                            scene, fontSize: CGFloat(size), scale: style.scale,
+                            color: (muted ? style.muted : style.text)
+                                .resolvedColor(with: UITraitCollection(userInterfaceStyle: style.dark ? .dark : .light)).cgColor,
+                            cacheKey: "inline|\(style.key)|\(muted)|\(Int((size * 10).rounded()))|\(tex)"
+                          ) {
+                    images[tex] = ConversationInlineMathRenderer.Rendered(image: rendered.image, descent: max(0, -rendered.bounds.minY))
+                } else {
+                    pending.insert(request)
+                }
             }
             // The text itself is part of the key: two blocks must never share a layout by a hash collision.
             let key = "\(style.key)|\(Int(width))|\(size)|\(bold)|\(leading)|\(muted)|\(images.keys.sorted().joined(separator: "\u{0}"))|\(marked.hashValue)|" + String(marked.characters)
@@ -529,7 +543,10 @@ enum TranscriptProse {
             let expanded = TranscriptProseCodeState.shared.isExpanded(stateID)
             let presentation = ConversationCodePresentation(text: text, expanded: expanded)
             let visible = presentation.visibleText
-            let highlighted = syntax.flatMap { ConversationSyntax.shared.cached(visible, language: $0) }
+            let highlighted = syntax.flatMap {
+                ConversationSyntax.shared.cached(visible, language: $0)
+                    ?? ConversationSyntax.shared.highlightNativeSync(visible, language: $0)
+            }
             if highlighted == nil, let syntax, visible.utf16.count <= 160_000 { highlights.insert(.init(text: visible, language: syntax)) }
             let cacheKey = "\(style.key)|\(Int(style.viewportHeight))|\(expanded)|\(highlighted != nil)|\(syntax ?? "")|\(key)|\(language ?? "")|" + text
             let piece: TranscriptProseCode

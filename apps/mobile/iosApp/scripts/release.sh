@@ -23,6 +23,7 @@
 #   --export        Archive and export App Store .ipa into build/dist/
 #   --upload        Archive and upload directly to App Store Connect / TestFlight
 #   --unsigned      Build and validate an unsigned Release archive (no Apple account required)
+#   --benchmark     Enable -DRIFFET_BENCHMARK telemetry in a Release-optimized archive
 #   --skip-archive  Reuse existing build/Riffet.xcarchive for --export or --upload
 set -euo pipefail
 
@@ -35,10 +36,11 @@ DERIVED="$IOS/build/DerivedData-release"
 
 MODE="archive"
 UNSIGNED=0
+BENCHMARK=0
 SKIP_ARCHIVE=0
 
 usage() {
-  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --export) MODE="export" ;;
     --upload) MODE="upload" ;;
     --unsigned) UNSIGNED=1; MODE="archive" ;;
+    --benchmark) BENCHMARK=1 ;;
     --skip-archive) SKIP_ARCHIVE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "release: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -56,6 +59,10 @@ done
 
 if [[ "$UNSIGNED" -eq 1 && "$MODE" != "archive" ]]; then
   echo "release: --unsigned cannot be combined with --$MODE" >&2
+  exit 2
+fi
+if [[ "$BENCHMARK" -eq 1 && "$MODE" != "archive" ]]; then
+  echo "release: --benchmark cannot be combined with --$MODE (benchmark builds must never be exported or uploaded)" >&2
   exit 2
 fi
 
@@ -92,12 +99,22 @@ if [[ "$SKIP_ARCHIVE" -eq 0 ]]; then
     )
   fi
 
+  extra_flags=()
+  if [[ "$BENCHMARK" -eq 1 ]]; then
+    extra_flags+=(RIFFET_BENCHMARK_SWIFT_FLAGS="-DRIFFET_BENCHMARK")
+  fi
+  if [[ -d "$REPO/bin/prose/RiffetProse.xcframework/ios-arm64" && "${RIFFET_PROSE_DISABLE:-0}" != "1" ]]; then
+    extra_flags+=(RIFFET_PROSE_LDFLAGS="-lriffet_prose")
+  elif [[ "${RIFFET_PROSE_DISABLE:-0}" == "1" ]]; then
+    extra_flags+=(HEADER_SEARCH_PATHS='$(inherited)' SWIFT_INCLUDE_PATHS='$(inherited)')
+  fi
+
   xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Release \
     -derivedDataPath "$DERIVED" \
     -destination 'generic/platform=iOS' \
     -skipPackagePluginValidation -skipMacroValidation \
     -archivePath "$ARCHIVE" \
-    archive "${sign_flags[@]}" ${auth_flags[@]+"${auth_flags[@]}"}
+    archive "${sign_flags[@]}" ${extra_flags[@]+"${extra_flags[@]}"} ${auth_flags[@]+"${auth_flags[@]}"}
 fi
 
 [[ -d "$ARCHIVE" ]] || { echo "release: archive not found at $ARCHIVE" >&2; exit 1; }

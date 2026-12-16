@@ -457,7 +457,7 @@ function main() {
     }
 
     mkdirSync(dest, { recursive: true });
-    const stagedXc = `${xcOut}${temp}`;
+    const stagedXc = join(dest, `RiffetProse.${process.pid}.tmp.xcframework`);
     rmSync(stagedXc, { recursive: true, force: true });
     try {
       run('xcodebuild', [...xcArgs, '-output', stagedXc]);

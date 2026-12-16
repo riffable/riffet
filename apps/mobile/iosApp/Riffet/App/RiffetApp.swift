@@ -3,17 +3,16 @@ import UIKit
 import AppIntents
 import RiffetKit
 
-/// The full-screen wait while the saved connection comes back: the mark at a gallop.
+/// Static 0 Hz launch handoff matching the system launch screen while Keychain pairing restores (~30 ms).
+/// Avoids mounting an animated `TimelineView`/`Canvas` before `RiffetRootView` takes over.
 private struct LaunchSplash: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        ZStack {
-            palette.bg.ignoresSafeArea()
-            LiveBrandMark(front: palette.fg, back: palette.accent, style: .run).frame(width: 64, height: 64)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("正在恢复连接…")
+        palette.bg
+            .ignoresSafeArea()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("正在恢复连接…")
     }
 }
 

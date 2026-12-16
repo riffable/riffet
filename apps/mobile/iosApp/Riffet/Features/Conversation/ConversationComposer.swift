@@ -59,7 +59,7 @@ struct ConversationComposer: View {
     }
     private var draftSteerable: Bool {
         SteerRulesKt.canSteerDraft(
-            text: draft.text,
+            text: draft.needsExactSteerCheck ? draft.text : (draft.hasNonBlankText ? "x" : ""),
             attachments: draft.attachments,
             pendingAttachmentMimes: draft.pendingFiles.map(\.mimeType),
             references: draft.references,
@@ -77,7 +77,7 @@ struct ConversationComposer: View {
     }
     /// Durable sends auto-resume sleeping runtimes on the server; only an offline linked server blocks sending.
     private var acceptsMessages: Bool { workbench.serverBadge(for: session.id)?.offline != true }
-    private var hasContent: Bool { !draft.text.isEmpty || !draft.attachments.isEmpty || !draft.references.isEmpty || !draft.pendingFiles.isEmpty }
+    private var hasContent: Bool { draft.hasContent }
     /// Focused or holding a draft the card grows its footer; otherwise it stays one line.
     private var expanded: Bool { focused || voice.hasContent(hasContent) || handsFree || padLayout.isTablet || modelPanel }
     private var canStopTurn: Bool {
@@ -94,7 +94,7 @@ struct ConversationComposer: View {
         workbench.sendState.interrupting || (stopAvailable && (!draft.canSend || workbench.sendState.sending && canStop))
     }
     private var placeholder: String {
-        if draft.text.isEmpty && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
+        if !draft.hasText && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
         if defaultSendSteers { return String(localized: "补充当前任务…", bundle: .riffet) }
         if workbench.working { return String(localized: "输入下一条消息…", bundle: .riffet) }
         if session.agentID == AgentID.chat { return String(localized: "发送消息…", bundle: .riffet) }
@@ -133,7 +133,12 @@ struct ConversationComposer: View {
             canSend ? { send(interrupt: false) } : nil)
         .focusedSceneValue(\.workbenchInterrupt,
             canStop ? stop : nil)
-        .onChange(of: draft.text) { old, value in draft.trimMention(from: old, to: value); updateMenu(value) }
+        .background {
+            ComposerTextObserver(draft: draft) { old, value in
+                draft.trimMention(from: old, to: value)
+                updateMenu(value)
+            }
+        }
         .onChange(of: focused) { _, now in if !now { draft.dropBlankText() } }
         .onAppear { draft.dropBlankText() }
         .onChange(of: focused) { _, now in if now, voice.mode { voice.setMode(false) }
@@ -186,20 +191,21 @@ struct ConversationComposer: View {
                         .padding(.leading, expanded ? RiffetMetrics.groupInset : 0).padding(.trailing, Self.sendEdge)
                         .padding(.top, expanded ? RiffetMetrics.groupInset : 0).padding(.bottom, expanded ? RiffetMetrics.groupInset - Self.sendInset : 0)
                 } else {
-                ComposerFieldLayout(key: focused ? nil : [AnyHashable(draft.text), AnyHashable(textSize)]) {
-                    TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft),
-                              prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
-                        .modifier(ConversationReadingFont()).foregroundStyle(palette.fg).lineLimit(1...6).focused($focused)
-                }
-                    .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)
-                    .frame(minHeight: RiffetMetrics.hitTarget)
-                    .accessibilityIdentifier("messageComposer")
-                    .allowsHitTesting(!dictating)
-                    .onKeyPress(.escape) {
-                        guard let token = menu else { return .ignored }
+                ComposerInputLeaf(
+                    draft: draft,
+                    voice: voice,
+                    placeholder: placeholder,
+                    focused: $focused,
+                    isFocused: focused,
+                    textSize: textSize,
+                    dictating: dictating,
+                    expanded: expanded,
+                    onEscape: {
+                        guard let token = menu else { return false }
                         dismissedMenu = token.key; menu = nil
-                        return .handled
+                        return true
                     }
+                )
                 }
                 if focused {
                     Button { expandedEditor = true } label: {
@@ -364,8 +370,18 @@ struct ConversationComposer: View {
             return
         }
         draft.error = nil
-        let queue = enqueue || (!interrupt && (!defaultSendSteers || action != .message))
         let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
+        // Always evaluate steerability against the exact submitted text at send time.
+        let exactSteerable = SteerRulesKt.canSteerDraft(
+            text: text,
+            attachments: attachments,
+            pendingAttachmentMimes: draft.pendingFiles.map(\.mimeType),
+            references: references,
+            capabilities: catalog?.capabilities,
+            slash: slash
+        )
+        let exactDefaultSteers = workbench.store.prefersSteerWhileRunning() && canSteerNow && exactSteerable
+        let queue = enqueue || (!interrupt && (!exactDefaultSteers || action != .message))
         draft.save()
         let mentioned = draft.liveMentions()
         let stored: () -> Void = {
@@ -533,5 +549,49 @@ struct PendingAttachmentChip: View {
             .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
             .background { Capsule().fill(palette.press).frame(height: RiffetMetrics.chipHeight - 4) }
         }
+    }
+}
+
+/// Always-mounted zero-size observer that tracks `draft.text` for mention trimming and `@`/`/` menu updates
+/// without pulling `draft.text` into `ConversationComposer.body` and while staying active across voice mode.
+private struct ComposerTextObserver: View {
+    let draft: MessageDraft
+    let onChange: (String, String) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: draft.text) { old, value in onChange(old, value) }
+    }
+}
+
+/// Leaf input view that owns `@Bindable var draft` text binding and caret selection so typing
+/// keystrokes 2..N never invalidates `ConversationComposer.body`, `plusMenu`, `RiffetSendButton`,
+/// `.focusedSceneValue`, or `ConversationView.safeAreaInset`.
+private struct ComposerInputLeaf: View {
+    @Bindable var draft: MessageDraft
+    let voice: ComposerVoice
+    let placeholder: String
+    var focused: FocusState<Bool>.Binding
+    let isFocused: Bool
+    let textSize: DynamicTypeSize
+    let dictating: Bool
+    let expanded: Bool
+    let onEscape: () -> Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ComposerFieldLayout(key: isFocused ? nil : [AnyHashable(draft.text), AnyHashable(textSize)]) {
+            TextField(placeholder, text: $draft.text, selection: voice.selectionBinding(draft),
+                      prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
+                .modifier(ConversationReadingFont()).foregroundStyle(palette.fg).lineLimit(1...6).focused(focused)
+        }
+        .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)
+        .frame(minHeight: RiffetMetrics.hitTarget)
+        .accessibilityIdentifier("messageComposer")
+        .allowsHitTesting(!dictating)
+        .onKeyPress(.escape) { onEscape() ? .handled : .ignored }
     }
 }

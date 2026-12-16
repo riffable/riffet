@@ -36,7 +36,7 @@ final class ComposerVoice {
 
     var dictating: Bool { dictation?.active == true }
     var handsFree: Bool { dictating && !hold.session }
-    func textEmpty(_ draft: MessageDraft) -> Bool { hold.session ? frozenEmpty : draft.text.isEmpty }
+    func textEmpty(_ draft: MessageDraft) -> Bool { hold.session ? frozenEmpty : !draft.hasText }
     func hasContent(_ live: Bool) -> Bool { hold.session ? frozenContent : live }
 
     func setMode(_ on: Bool) {

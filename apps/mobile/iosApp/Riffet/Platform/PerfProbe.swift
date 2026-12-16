@@ -1,12 +1,12 @@
 import SwiftUI
-#if DEBUG
+#if DEBUG || RIFFET_BENCHMARK
 import Darwin
 import os
 import QuartzCore
 import UIKit
 
-/// Debug builds only: drives a scenario without XCTest attached, so accessibility automation does not
-/// add its own per-frame cost to what is measured (docs/guide/ios-performance.md §3).
+/// Debug and Release-benchmark builds only: drives a scenario without XCTest attached, so accessibility
+/// automation does not add its own per-frame cost to what is measured (docs/guide/ios-performance.md §3).
 ///
 /// - `-riffet.perf.open riffet://session?id=…` opens that link once the app has started, and again on
 ///   `notifyutil -p io.github.riffable.iphone.perf.open` (after `defaults write … riffet.perf.open <link>`).
@@ -28,10 +28,11 @@ import UIKit
 enum PerfProbe {
     static let selectTabNotification = Notification.Name("io.github.riffable.iphone.perf.selectTab")
     static let panelActionNotification = Notification.Name("io.github.riffable.iphone.perf.panelAction")
+    static let popToRootNotification = Notification.Name("io.github.riffable.iphone.perf.popToRoot")
     private static let log = Logger(subsystem: "io.github.riffable.iphone", category: "perf")
     private static var scroller: Scroller?
 
-    private static weak var model: AppModel?
+    static weak var model: AppModel?
 
     static func install(model: AppModel) {
         self.model = model
@@ -81,7 +82,7 @@ enum PerfProbe {
         }
     }
 
-    private static func processCpuMs() -> Double {
+    static func processCpuMs() -> Double {
         var usage = rusage()
         guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }
         let user = Double(usage.ru_utime.tv_sec) * 1000 + Double(usage.ru_utime.tv_usec) / 1000
@@ -213,7 +214,7 @@ enum PerfProbe {
             }
         }
     }
-    private static func editable(in view: UIView) -> UITextView? {
+    static func editable(in view: UIView) -> UITextView? {
         if let text = view as? UITextView, text.isEditable, !text.isHidden, text.window != nil { return text }
         for child in view.subviews { if let found = editable(in: child) { return found } }
         return nil
@@ -221,7 +222,7 @@ enum PerfProbe {
 
     /// The scroll view a finger at the middle of the screen would move: the nearest vertically scrollable
     /// ancestor of what is hit there.
-    private static func tallestScrollView() -> UIScrollView? {
+    static func tallestScrollView() -> UIScrollView? {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         guard let window = windows.first(where: \.isKeyWindow) else { return nil }
         var view = window.hitTest(CGPoint(x: window.bounds.midX, y: window.bounds.midY), with: nil)
@@ -286,10 +287,13 @@ enum PerfProbe {
 #endif
 
 extension View {
-    @ViewBuilder func perfTabProbe(_ tabRaw: Binding<String>) -> some View {
-        #if DEBUG
+    @ViewBuilder func perfTabProbe(_ tabRaw: Binding<String>, onPop: (() -> Void)? = nil) -> some View {
+        #if DEBUG || RIFFET_BENCHMARK
         self.onReceive(NotificationCenter.default.publisher(for: PerfProbe.selectTabNotification)) { note in
             if let raw = note.object as? String { tabRaw.wrappedValue = raw }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PerfProbe.popToRootNotification)) { _ in
+            onPop?()
         }
         #else
         self
@@ -297,7 +301,7 @@ extension View {
     }
 
     @ViewBuilder func perfModelPanelProbe(open: @escaping () -> Void, close: @escaping () -> Void) -> some View {
-        #if DEBUG
+        #if DEBUG || RIFFET_BENCHMARK
         self.onReceive(NotificationCenter.default.publisher(for: PerfProbe.panelActionNotification)) { note in
             switch note.object as? String {
             case "open": open()

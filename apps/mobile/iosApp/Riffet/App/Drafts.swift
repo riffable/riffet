@@ -88,7 +88,34 @@ final class DraftStore {
 @MainActor @Observable
 final class MessageDraft {
     private(set) var textRevision = 0
-    var text: String { didSet { if text != oldValue { textRevision += 1 }; scheduleSave() } }
+    /// Edge-triggered flags: observers like `ConversationComposer.body` read these instead of `text` so
+    /// keystrokes 2..N never rebuild the outer composer chrome, menus, or KMP steer checks.
+    private(set) var hasText = false
+    private(set) var hasNonBlankText = false
+    private(set) var needsExactSteerCheck = false
+    var text: String {
+        didSet {
+            if text != oldValue {
+                textRevision += 1
+                syncTextFlags()
+            }
+            scheduleSave()
+        }
+    }
+    private func syncTextFlags() {
+        let nonEmpty = !text.isEmpty
+        if hasText != nonEmpty { hasText = nonEmpty }
+        let nonBlank = nonEmpty && text.contains(where: { !$0.isWhitespace && !$0.isNewline })
+        if hasNonBlankText != nonBlank { hasNonBlankText = nonBlank }
+        // Only pull full `text` into `canSteerDraft` when it could trigger slash/skill, maxChars, or steer-carrier rules.
+        let exactSteer = nonBlank && (
+            text.contains("/") ||
+            text.utf16.count >= 4_000 ||
+            text.contains("<riffet-steer") ||
+            text.contains("</riffet-steer>")
+        )
+        if needsExactSteerCheck != exactSteer { needsExactSteerCheck = exactSteer }
+    }
     var attachments: [Attachment] { didSet { scheduleSave() } }
     var pendingFiles: [ImportedAttachment] { didSet { scheduleSave() } }
     var references: [PromptContextReference] { didSet { scheduleSave() } }
@@ -167,9 +194,10 @@ final class MessageDraft {
         projectID = saved?.projectID; backendName = saved?.backendName; profileID = saved?.profileID
         model = saved?.model; mode = saved?.mode; approval = saved?.approval
         pendingCreationID = saved?.pendingCreationID
+        syncTextFlags()
         restoring = false
     }
-    var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !uploading && pendingFiles.isEmpty }
+    var canSend: Bool { hasNonBlankText && !uploading && pendingFiles.isEmpty }
     /// Nothing waits to be written or uploaded.
     var settled: Bool { scheduledSave == nil && !uploading }
     /// A text field hands the draft pinyin still being composed, syllables split by U+2006. When the keyboard
@@ -177,9 +205,9 @@ final class MessageDraft {
     /// a blank the reader cannot see or delete, which kept the composer open and hid its placeholder.
     /// Called when a field loses focus and when it appears.
     func dropBlankText() {
-        if !text.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = "" }
+        if hasText && !hasNonBlankText { text = "" }
     }
-    var hasContent: Bool { !text.isEmpty || !attachments.isEmpty || !pendingFiles.isEmpty || !references.isEmpty }
+    var hasContent: Bool { hasText || !attachments.isEmpty || !pendingFiles.isEmpty || !references.isEmpty }
     static func savedHasContent(key: String) -> Bool {
         guard let data = AppStateDefaults.data(forKey: key),
               let saved = try? JSONDecoder().decode(Snapshot.self, from: data) else { return false }

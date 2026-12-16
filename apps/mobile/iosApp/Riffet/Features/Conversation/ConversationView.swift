@@ -661,7 +661,8 @@ struct ConversationView: View {
             expanded: expandedMap, find: find, docked: docked, workingLabel: workingLabel,
             working: workbench.working, agents: agents, workflows: workflows,
             loadingNewer: workbench.loadingNewerHistory, newerError: workbench.newerHistoryError,
-            supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records
+            supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records,
+            disclosureVersion: disclosureState.version, toolRunVersion: ConversationToolRunChoices.shared.version
         )
         if let cached = rowCache.hit(fingerprint: planFingerprint) {
             probe.entries = rowCache.cachedEntries
@@ -704,6 +705,17 @@ struct ConversationView: View {
             rowCache.keep(id, (content.top, row))
             result.append(row)
         }
+        /// High-frequency non-prose transcript row rendered via a pooled pure-UIKit cell.
+        func appendNative(_ id: String, revision: AnyHashable, top: CGFloat, content: TranscriptNativeRow) {
+            let revision = rowRevision(revision, environment, content.kindTag)
+            if let kept = rowCache.row(id), kept.top == top, kept.row.revision == revision, kept.row.native?.kindTag == content.kindTag {
+                result.append(kept.row)
+                return
+            }
+            let row = ConversationTranscriptList.Row(id: id, revision: revision, content: AnyView(EmptyView()), native: content)
+            rowCache.keep(id, (top, row))
+            result.append(row)
+        }
         func appendRecords(_ values: [ConversationInteractionLedger.Record]) {
             // The question the agent waits on is docked above the composer; it joins the transcript once answered.
             for record in values where !(record.waiting && record.id == docked) {
@@ -743,8 +755,20 @@ struct ConversationView: View {
             }()
             let highlight = find.flatMap { found in Self.findHighlight(found, in: entry) }
             let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision)
-            if let prose = Self.proseContent(entry, speed: speed, highlight: highlight) {
+            if let prose = TranscriptNativeRow.proseContent(entry, speed: speed, highlight: highlight) {
                 appendProse(entry.id, revision: revision, highlight: highlight, content: prose)
+            } else if highlight == nil, let native = TranscriptNativeRow.make(
+                entry: entry,
+                session: session,
+                workbench: workbench,
+                disclosureState: disclosureState,
+                toolPresentations: toolPresentations,
+                toggleProcess: { process, open in followsTail = false; userScrolled = true; processExpansion[process.key] = !open },
+                expandTool: { key in followsTail = false; userScrolled = true; disclosureState[key] = true },
+                quoteText: { text in quote(text, into: draft) },
+                selectText: { text in selection = ConversationSelection(text: text) }
+            ) {
+                appendNative(entry.id, revision: revision, top: entry.topSpacing, content: native)
             } else {
                 append(entry.id, revision: revision, top: entry.topSpacing, highlight: highlight, content: transcriptEntry(entry, session: session, speed: speed))
             }
@@ -801,30 +825,6 @@ struct ConversationView: View {
         )
     }
 
-    /// The entries drawn as native prose: a reply, a reply inside a turn's process, and a finished turn's line.
-    /// Everything else (tools, thoughts, user messages, cards) keeps its SwiftUI view.
-    private static func proseContent(_ entry: ConversationRenderPlan.Entry, speed: SpeedTag?, highlight: ConversationFindHighlight?) -> TranscriptProseContent? {
-        switch entry.content {
-        case let .row(row):
-            guard let single = row as? TimelineRowSingle, let assistant = single.item as? TimelineItemAssistant else { return nil }
-            let active = single.footer == .held
-            let footer = single.footer == .shown && !active ? TranscriptProseFooter(text: assistant.text) : nil
-            return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: active, footer: footer,
-                                          top: entry.topSpacing, highlight: highlight)
-        case let .item(item, process, _):
-            guard let assistant = item as? TimelineItemAssistant else { return nil }
-            return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: process.turnActive, footer: nil,
-                                          top: entry.topSpacing, highlight: highlight)
-        case let .footer(process):
-            guard let answer = process.answerText else { return nil }
-            let parts = [ServerTime.date(process.endedAt)?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale)), speed?.label].compactMap { $0 }
-            return TranscriptProseContent(source: "", stateID: entry.id, live: false, footer: TranscriptProseFooter(text: answer, time: parts.isEmpty ? nil : parts.joined(separator: " · ")),
-                                          top: entry.topSpacing, highlight: nil)
-        default:
-            return nil
-        }
-    }
-
     /// Points the transcript's prose at this page: its links open the page's sheets, quoting fills the draft.
     private func prepareProseActions(_ session: Session, draft: MessageDraft) -> TranscriptProseActions {
         let actions = proseActions
@@ -838,24 +838,8 @@ struct ConversationView: View {
         }
         actions.quote = { quote($0, into: draft) }
         actions.selectText = { selection = ConversationSelection(text: $0) }
-        actions.block = { [workbench] block in Self.proseBlock(block, workbench: workbench, projectID: projectID) }
+        actions.block = { [workbench] block in TranscriptNativeRow.proseBlock(block, workbench: workbench, projectID: projectID) }
         return actions
-    }
-
-    /// The SwiftUI view of a block inside drawn prose, as `ConversationMarkdown` draws it.
-    @MainActor private static func proseBlock(_ block: TranscriptProseBlock, workbench: Workbench, projectID: String) -> AnyView {
-        switch block.kind {
-        case let .code(language, text, stateID):
-            return AnyView(ConversationCode(text: text, language: language, workbench: workbench, projectID: projectID, stateID: stateID))
-        case let .math(tex):
-            return AnyView(ConversationMath(tex: tex, workbench: workbench))
-        case let .image(alt, src):
-            return AnyView(ConversationImage(workbench: workbench, projectID: projectID, source: src, label: alt))
-        case let .visualization(path, title):
-            return AnyView(ConversationVisualizationLink(workbench: workbench, projectID: projectID, path: path, title: title))
-        case let .table(header, rows, alignments):
-            return AnyView(ConversationMarkdownTable(header: header, rows: rows, alignments: alignments, origin: workbench.baseURL))
-        }
     }
 
     private func rowRevision(_ values: AnyHashable...) -> AnyHashable {

@@ -26,8 +26,13 @@ struct ConversationMath: View {
     }
     var body: some View {
         let request = request
+        let nativeScene: ProseMathScene? = ProseEngine.shared.isNativeAvailable
+            ? ProseEngine.shared.mathLayout(tex, displayMode: true).flatMap { $0.supported ? $0 : nil }
+            : nil
         Group {
-            if let shown = rendered ?? (unrendered ? nil : ConversationInlineMathRenderer.shared.cached(request)) {
+            if let nativeScene {
+                ProseMathBlockView(tex: tex, scene: nativeScene, fontSize: CGFloat(fontSize))
+            } else if let shown = rendered ?? (unrendered ? nil : ConversationInlineMathRenderer.shared.cached(request)) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     Image(uiImage: shown.image).accessibilityHidden(true)
                 }
@@ -41,6 +46,7 @@ struct ConversationMath: View {
         }
         .accessibilityElement(children: .ignore).accessibilityLabel("公式：\(tex)")
         .task(id: request) {
+            if nativeScene != nil { return }
             if let cached = ConversationInlineMathRenderer.shared.cached(request) { rendered = cached; unrendered = false; return }
             let next = await ConversationInlineMathRenderer.shared.image(request)
             guard !Task.isCancelled else { return }

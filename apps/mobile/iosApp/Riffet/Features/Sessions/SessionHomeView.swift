@@ -32,6 +32,8 @@ struct SessionHomeView: View {
     var openSessionID: String?
     let onOpen: RouteAction
     let sidebar: Bool
+    /// False while another bottom tab covers this page: pauses background list projection rebuilds until shown.
+    var isTabVisible: Bool = true
     @FocusState private var sidebarSearchFocused: Bool
     @State private var sidebarSearching = false
     @Environment(\.padScene) private var padScene
@@ -46,6 +48,7 @@ struct SessionHomeView: View {
     @State private var scopeCache = ScopeEntriesCache()
     @State private var statsCache = HomeStatsCache()
     @State private var projectIndex = SessionProjectIndex()
+    @State private var listProjection = SessionListProjectionCache()
     @State private var showingServers = false
     @State private var serverScope: ServerScopeKind = .relevant
     @State private var serverScopePeerID: String?
@@ -56,7 +59,10 @@ struct SessionHomeView: View {
     @State private var order = SessionOrder()
     @State private var rowActions = SessionRowActions()
     @State private var statusShown = false
+    @State private var showingCachedSearch = false
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     private static let topID = "tasks.top"
@@ -64,12 +70,13 @@ struct SessionHomeView: View {
     private var presentation: SessionListPresentation { workbench.homeListPresentation }
     private var list: SessionListState { presentation.list }
 
-    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false) {
+    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false, isTabVisible: Bool = true) {
         self.workbench = workbench
         self.scrollToTop = scrollToTop
         self.openSessionID = openSessionID
         self.onOpen = onOpen
         self.sidebar = sidebar
+        self.isTabVisible = isTabVisible
         let key = "riffet.ios.\(workbench.baseURL.absoluteString).home."
         _scope = State(initialValue: AppStateDefaults.string(forKey: key + "project"))
         _filter = State(initialValue: HomeFilter(rawValue: AppStateDefaults.string(forKey: key + "filter") ?? "") ?? .all)
@@ -243,67 +250,99 @@ struct SessionHomeView: View {
         return grouping == .project ? snapshot.defaultProjectContent : snapshot.defaultTimeContent
     }
 
+    private var controlsRevision: Int {
+        var hasher = Hasher()
+        hasher.combine(filter)
+        hasher.combine(scope)
+        hasher.combine(tag)
+        hasher.combine(effectiveServerScope.name)
+        hasher.combine(effectiveServerPeerID)
+        hasher.combine(listFailure)
+        let stats = homeStats
+        hasher.combine(stats.runningCount)
+        hasher.combine(stats.waitingCount)
+        hasher.combine(workbench.plugins.waitingApprovals)
+        hasher.combine(palette.id)
+        hasher.combine(colorScheme)
+        return hasher.finalize()
+    }
+
     @ViewBuilder private var sessionList: some View {
-        let items = listItems()
         let snapshot = presentation
-        ScrollViewReader { proxy in
-            List {
-                if !sidebar {
-                    controlsHeader.id(Self.topID)
-                        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                }
-                // One ForEach over headers and sessions. List runs its content closure for every item on
-                // each pass, so the closure only picks the row's frame; what a row shows is worked out in
-                // `SessionRowLabel`, for the rows on screen (ios-performance.md §2.4).
-                ForEach(items) { item in
-                    switch item {
-                    case let .header(_, title, count, first): groupHeader(title, count: count, first: first)
-                    case let .project(project, count, collapsed, unreadCount, first):
-                        ProjectHeaderRow(
-                            project: project,
-                            count: count,
-                            collapsed: collapsed,
-                            unreadCount: unreadCount,
-                            first: first,
-                            actions: rowActions
-                        )
-                    case let .session(session, underProject):
-                        // Under a project's own heading the second line names the Agent instead (Android `SessionList`).
-                        sessionRow(session, underProject: underProject, workItem: session.workItemId.flatMap { snapshot.workItemOf(workItemId: $0) })
-                    case let .approval(approval):
-                        PluginApprovalRow(entry: approval) { rowActions.open(.approval(approval.serverId, approval.approval.key)) }
-                    }
-                }
-                if items.isEmpty {
-                    Group {
-                        if list.loading && !list.loaded {
-                            ProgressView()
-                        } else if !trimmedQuery.isEmpty {
-                            ContentUnavailableView.search(text: trimmedQuery)
-                        } else {
-                            if filter == .waiting { ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle") }
-                            else { ContentUnavailableView("没有会话", systemImage: "bubble.left") }
-                        }
-                    }
-                    .frame(maxWidth: .infinity).padding(.top, RiffetMetrics.groupGap * 4)
-                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                }
-                if !trimmedQuery.isEmpty {
-                    NavigationLink { CachedSearchView(workbench: workbench, query: trimmedQuery) } label: {
-                        Label("在已缓存的消息中搜索", systemImage: "text.magnifyingglass").riffetFont(.body).foregroundStyle(palette.fg)
-                    }
-                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
+        let fp = SessionListProjectionCache.Fingerprint(
+            presentation: HeldIdentity(snapshot),
+            filter: filter,
+            grouping: grouping,
+            scope: scope,
+            tag: tag,
+            query: trimmedQuery,
+            collapsedProjects: collapsedProjects,
+            filterCollapsed: filterCollapsed,
+            openSessionID: openSessionID,
+            serverScope: effectiveServerScope.name,
+            serverPeerID: effectiveServerPeerID,
+            approvalKeys: shownApprovals.map { "\($0.serverId)|\($0.approval.key)|\($0.approval.title)" },
+            locale: L10n.shared.locale,
+            paletteID: palette.id,
+            dark: colorScheme == .dark,
+            dynamicType: dynamicTypeSize,
+            sidebar: sidebar
+        )
+        let token = (!isTabVisible && listProjection.hasSnapshot)
+            ? listProjection.token
+            : listProjection.resolve(fingerprint: fp) { listItems() }
+        let isEmpty = listProjection.items.isEmpty
+        let emptyView: AnyView? = isEmpty ? AnyView(
+            Group {
+                if list.loading && !list.loaded {
+                    TurningArc(color: palette.fg3).frame(width: 20, height: 20)
+                } else if !trimmedQuery.isEmpty {
+                    ContentUnavailableView.search(text: trimmedQuery)
+                } else if filter == .waiting {
+                    ContentUnavailableView("没有待处理的请求", systemImage: "checkmark.circle")
+                } else {
+                    ContentUnavailableView("没有会话", systemImage: "bubble.left")
                 }
             }
-            .onScrollPhaseChange { _, phase in
-                let scrolling = phase == .interacting || phase == .decelerating
+            .frame(maxWidth: .infinity).padding(.top, RiffetMetrics.groupGap * 4)
+        ) : nil
+        let cachedSearch: AnyView? = !trimmedQuery.isEmpty ? AnyView(
+            Button { showingCachedSearch = true } label: {
+                Label("在已缓存的消息中搜索", systemImage: "text.magnifyingglass").riffetFont(.body).foregroundStyle(palette.fg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.groupGap)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        ) : nil
+
+        SessionListCollectionView(
+            workbench: workbench,
+            presentation: snapshot,
+            projectIndex: projectIndex,
+            cache: listProjection,
+            itemsToken: token,
+            controlsRevision: sidebar ? 0 : controlsRevision,
+            controlsHeader: sidebar ? nil : AnyView(controlsHeader.environment(\.palette, palette)),
+            emptyContent: emptyView,
+            cachedSearchContent: cachedSearch,
+            showsProjectScope: scope == nil,
+            openSessionID: openSessionID,
+            sidebar: sidebar,
+            scrollToTop: scrollToTop,
+            actions: rowActions,
+            palette: palette,
+            onRefresh: { await workbench.refreshAndWait() },
+            onScrollActive: { scrolling in
                 workbench.setHomeListScrolling(scrolling && scenePhase == .active, owner: ObjectIdentifier(rowActions))
             }
-            .onChange(of: scrollToTop) { _, _ in withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { proxy.scrollTo(Self.topID, anchor: .top) } }
-        }
+        )
         .onDisappear { workbench.setHomeListScrolling(false, owner: ObjectIdentifier(rowActions)) }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { workbench.setHomeListScrolling(false, owner: ObjectIdentifier(rowActions)) }
+        }
+        .navigationDestination(isPresented: $showingCachedSearch) {
+            CachedSearchView(workbench: workbench, query: trimmedQuery)
         }
     }
     private func sessionRow(_ session: Session, underProject: Bool, workItem: WorkItemSummary?) -> some View {

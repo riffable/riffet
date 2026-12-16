@@ -38,6 +38,9 @@ struct RiffetRootView: View {
     @State private var tabRaw = RootTab.launch.rawValue
     @SceneStorage("riffet.root-tab") private var storedTab = RootTab.launch.rawValue
     @State private var restoredTab = false
+    /// Tabs mounted so far: cold start mounts ONLY the active tab (matching Android `RiffetRetainedTabPager`),
+    /// warming the remaining tabs after `IOSTempo` content-drawn so steady-state tab switches never rebuild.
+    @State private var mountedTabs: Set<RootTab> = []
     @State private var newPath: [MobileRoute] = []
     @State private var assistantPath: [MobileRoute] = []
     @State private var taskPath: [MobileRoute] = []
@@ -113,9 +116,36 @@ struct RiffetRootView: View {
                     }
                 }
                 .animation(nil, value: layout.width)
-                .onChange(of: tabRaw) { _, tab in pad.inspectorOpen = false; storedTab = tab }
-                .perfTabProbe($tabRaw)
+                .onChange(of: tabRaw) { _, tab in
+                    pad.inspectorOpen = false
+                    storedTab = tab
+                    if let parsed = RootTab(rawValue: tab) { mountedTabs.insert(parsed) }
+                    IOSTempo.shared.noteTabSwitch()
+                }
+                .perfTabProbe($tabRaw, onPop: {
+                    newPath = []
+                    assistantPath = []
+                    taskPath = []
+                })
                 .onAppear {
+                    mountedTabs.insert(currentTab)
+                    CATransaction.begin()
+                    CATransaction.setCompletionBlock {
+                        Task { @MainActor in
+                            IOSTempo.shared.markContentDrawn()
+                            // Staged warmup of inactive root tabs after cold-start TTID/TTFD settles.
+                            for tab in RootTab.allCases where !mountedTabs.contains(tab) {
+                                IOSTempo.shared.afterContentDrawn("warm-tab.\(tab.rawValue)") {
+                                    mountedTabs.insert(tab)
+                                }
+                            }
+                        }
+                    }
+                    CATransaction.commit()
+                    #if DEBUG || RIFFET_BENCHMARK
+                    LaunchClock.markFirstFrame()
+                    PerfSuite.attachWorkbench(workbench)
+                    #endif
                     guard !restoredTab else { return }
                     restoredTab = true
                     var transaction = Transaction()
@@ -128,6 +158,7 @@ struct RiffetRootView: View {
                         } else {
                             tabRaw = storedTab
                         }
+                        mountedTabs.insert(RootTab(rawValue: tabRaw) ?? .newTask)
                     }
                 }
                 .sheet(isPresented: Binding(get: { pad.settingsOpen && layout.width >= RiffetMetrics.dockedSidebarMinWidth },
@@ -224,14 +255,18 @@ struct RiffetRootView: View {
             .tag(RootTab.newTask)
             NavigationStack(path: $assistantPath) {
                 Group {
-                    if let workbench {
-                        if teamTab {
-                            TeamTab(workbench: workbench, request: refreshedTeamRoot)
-                                .id(HeldIdentity(workbench))
+                    if mountedTabs.contains(.assistant) || currentTab == .assistant {
+                        if let workbench {
+                            if teamTab {
+                                TeamTab(workbench: workbench, request: refreshedTeamRoot)
+                                    .id(HeldIdentity(workbench))
+                            }
+                            else { AssistantRootView(workbench: workbench, onOpenSession: { assistantPath.append(.session($0, false)) }) }
                         }
-                        else { AssistantRootView(workbench: workbench, onOpenSession: { assistantPath.append(.session($0, false)) }) }
+                        else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: teamTab)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
+                    } else {
+                        palette.bg.ignoresSafeArea()
                     }
-                    else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: teamTab)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
                 }
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
@@ -251,7 +286,11 @@ struct RiffetRootView: View {
             .tag(RootTab.tasks)
             .badge(tasksBadge)
             NavigationStack {
-                SettingsView(workbench: workbench)
+                if mountedTabs.contains(.settings) || currentTab == .settings {
+                    SettingsView(workbench: workbench)
+                } else {
+                    palette.bg.ignoresSafeArea()
+                }
             }
             .riffetToastHost()
             .tint(palette.accent)
@@ -283,9 +322,13 @@ struct RiffetRootView: View {
     }
     @ViewBuilder private var taskList: some View {
         if let workbench {
-            // The action is refreshed each pass and handed over as the same object, so a push does not
-            // count as a change to the list: a closure would, and the list body would run again.
-            SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions)
+            if mountedTabs.contains(.tasks) || currentTab == .tasks {
+                // The action is refreshed each pass and handed over as the same object, so a push does not
+                // count as a change to the list: a closure would, and the list body would run again.
+                SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions, isTabVisible: currentTab == .tasks && taskPath.isEmpty)
+            } else {
+                palette.bg.ignoresSafeArea()
+            }
         } else {
             NeedsServerView().navigationTitle(RootTab.tasks.title).toolbarTitleDisplayMode(.inline)
         }

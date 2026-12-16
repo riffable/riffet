@@ -9,13 +9,17 @@ import RiffetKit
 final class ConversationToolRunChoices {
     static let shared = ConversationToolRunChoices()
     private var flags: [String: Bool] = [:]
+    private(set) var version = 0
     /// Runs drawn open by default. Not observed: planning records into it while the page draws.
     @ObservationIgnored private var seenOpen: Set<String> = []
     subscript(key: String) -> Bool? {
         get { flags[key] }
         set {
             if flags.count > 4_096 { flags.removeAll(keepingCapacity: true) }
-            flags[key] = newValue
+            if flags[key] != newValue {
+                flags[key] = newValue
+                version &+= 1
+            }
         }
     }
     /// The run's fold when the reader has not chosen. A run the reader saw open stays open while they

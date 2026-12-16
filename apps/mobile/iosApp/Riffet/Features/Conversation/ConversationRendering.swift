@@ -194,9 +194,80 @@ actor ConversationSyntax {
         guard let language = Self.language(language) else { return nil }
         return cache.object(forKey: "\(language)\0\(text)" as NSString)
     }
+
+    /// Synchronous native Rust 14-role syntax highlighting (`RiffetProse.xcframework`, ~43 MB/s).
+    /// Safe to call directly from the off-main `TranscriptProse` layout queue with zero `JSContext` or JSON overhead.
+    nonisolated func highlightNativeSync(_ text: String, language: String) -> Result? {
+        guard ProseEngine.shared.isNativeAvailable, text.utf16.count <= 160_000, let language = Self.language(language) else { return nil }
+        let key = "\(language)\0\(text)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let highlighted = ProseEngine.shared.highlight(language: language, code: text),
+              !highlighted.lines.isEmpty else { return nil }
+        var runs: [Run] = []
+        // Split on raw UTF-8 0x0A byte to match Rust `code.split('\n')` verbatim even on CRLF (`\r\n`) inputs
+        // (Swift `String.split(separator: "\n")` treats `\r\n` as a single Character and does not split it).
+        let rawLines = text.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+        runs.reserveCapacity(rawLines.count * 4)
+        for (lineIndex, utf8) in rawLines.enumerated() {
+            if lineIndex > 0 { runs.append(Run(text: "\n", token: nil)) }
+            guard !utf8.isEmpty else { continue }
+            let tokens = lineIndex < highlighted.lines.count ? highlighted.lines[lineIndex] : []
+            if tokens.isEmpty {
+                runs.append(Run(text: String(decoding: utf8, as: UTF8.self), token: nil))
+                continue
+            }
+            var cursor = utf8.startIndex
+            let end = utf8.endIndex
+            var remaining = utf8.count
+            for tok in tokens {
+                let want = Int(tok.byteLen)
+                guard want > 0, remaining > 0, cursor < end else { continue }
+                let step = min(want, remaining)
+                var next = utf8.index(cursor, offsetBy: step)
+                var consumed = step
+                while next < end, (utf8[next] & 0xC0) == 0x80 {
+                    next = utf8.index(after: next); consumed += 1
+                }
+                remaining = max(0, remaining - consumed)
+                let piece = String(decoding: utf8[cursor..<next], as: UTF8.self)
+                if !piece.isEmpty { runs.append(Run(text: piece, token: Self.nativeToken(tok.role))) }
+                cursor = next
+            }
+            if cursor < end {
+                let tail = String(decoding: utf8[cursor..<end], as: UTF8.self)
+                if !tail.isEmpty { runs.append(Run(text: tail, token: nil)) }
+            }
+        }
+        let value = Result(text: text, language: language, runs: runs)
+        cache.setObject(value, forKey: key, cost: text.utf16.count * 12 + runs.count * 64)
+        return value
+    }
+
+    private static func nativeToken(_ role: ProseSyntaxRole) -> String? {
+        switch role {
+        case .comment: return "comment"
+        case .keyword: return "keyword"
+        case .string: return "string"
+        case .number: return "number"
+        case .constant: return "constant"
+        case .declaration: return "declaration"
+        case .type: return "type"
+        case .property: return "property"
+        case .namespace: return "namespace"
+        case .tag: return "tag"
+        case .attribute: return "attribute"
+        case .annotation: return "annotation"
+        case .escape: return "escape"
+        case .heading: return "heading"
+        case .punctuation: return "punctuation"
+        case .plain, .link: return nil
+        }
+    }
+
     private var loaded = false
 
     func highlight(_ text: String, language: String) -> Result? {
+        if let native = highlightNativeSync(text, language: language) { return native }
         guard text.utf16.count <= 160_000, let language = Self.language(language) else { return nil }
         let key = "\(language)\0\(text)" as NSString
         if let hit = cache.object(forKey: key) { return hit }

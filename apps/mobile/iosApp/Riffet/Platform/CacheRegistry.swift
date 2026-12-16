@@ -21,7 +21,7 @@ final class CacheRegistry: @unchecked Sendable {
 
     /// Same shape as the Mac's `CacheRegistry` (`MarkdownModel.swift` is compiled into both apps).
     /// A memory warning on iPhone is already serious, so it empties every cache.
-    private struct Entry { let limit: Int64; let purge: () -> Void }
+    private struct Entry { let limit: Int64; let evictsOnBackground: Bool; let purge: () -> Void }
 
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
@@ -30,21 +30,26 @@ final class CacheRegistry: @unchecked Sendable {
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             self?.purgeAll()
         }
+        // Release decoded images, laid-out prose and highlight caches on backgrounding so jetsam
+        // footprint drops cleanly instead of holding peak memory while suspended (performance.md §3.1).
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.purgeBackground()
+        }
     }
 
     /// An `NSCache` capped at `bytes` of cost (and `count` objects when given), registered under `name`.
-    static func cache<Value: AnyObject>(_ name: String, bytes: Int = 0, count: Int = 0) -> NSCache<NSString, Value> {
+    static func cache<Value: AnyObject>(_ name: String, bytes: Int = 0, count: Int = 0, evictsOnBackground: Bool = true) -> NSCache<NSString, Value> {
         let cache = NSCache<NSString, Value>()
         if bytes > 0 { cache.totalCostLimit = bytes }
         if count > 0 { cache.countLimit = count }
-        shared.register(name, limit: Int64(bytes)) { cache.removeAllObjects() }
+        shared.register(name, limit: Int64(bytes), evictsOnBackground: evictsOnBackground) { cache.removeAllObjects() }
         return cache
     }
 
     /// Adds `name`, replacing an earlier cache with that name. `purge` runs on any thread.
-    func register(_ name: String, limit: Int64, evictsOnWarning: Bool = true, purge: @escaping () -> Void) {
+    func register(_ name: String, limit: Int64, evictsOnWarning: Bool = true, evictsOnBackground: Bool = true, purge: @escaping () -> Void) {
         lock.lock(); defer { lock.unlock() }
-        entries[name] = Entry(limit: limit, purge: purge)
+        entries[name] = Entry(limit: limit, evictsOnBackground: evictsOnBackground, purge: purge)
     }
 
     /// Names and limits, for the metrics report.
@@ -55,6 +60,11 @@ final class CacheRegistry: @unchecked Sendable {
 
     func purgeAll() {
         lock.lock(); let held = Array(entries.values); lock.unlock()
+        held.forEach { $0.purge() }
+    }
+
+    func purgeBackground() {
+        lock.lock(); let held = entries.values.filter(\.evictsOnBackground); lock.unlock()
         held.forEach { $0.purge() }
     }
 }

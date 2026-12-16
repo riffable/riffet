@@ -21,6 +21,9 @@ final class StallMonitor {
     private var last: CFAbsoluteTime = 0
     private var asleep = false
     private var hitches = 0
+    #if DEBUG || RIFFET_BENCHMARK
+    private var activeCapture: StallCapture?
+    #endif
 
     private init() {
         let configured = UserDefaults.standard.double(forKey: "riffet.perf.stallMs")
@@ -51,11 +54,74 @@ final class StallMonitor {
         return hitches
     }
 
+    #if DEBUG || RIFFET_BENCHMARK
+    final class StallCapture {
+        var wakeups = 0
+        var workSlicesMs: [Double] = []
+    }
+
+    struct StallSummary: Encodable {
+        let wakeups: Int
+        let slicesOver4ms: Int
+        let over8ms: Int
+        let over16ms: Int
+        let over32ms: Int
+        let over50ms: Int
+        let over100ms: Int
+        let sumOver8ms: Double
+        let sumOver16ms: Double
+        let p50Ms: Double
+        let p95Ms: Double
+        let p99Ms: Double
+        let maxMs: Double
+    }
+
+    func beginCapture() -> StallCapture {
+        running(true)
+        let cap = StallCapture()
+        activeCapture = cap
+        return cap
+    }
+
+    func endCapture(_ capture: StallCapture) -> StallSummary {
+        if activeCapture === capture { activeCapture = nil }
+        let sorted = capture.workSlicesMs.sorted()
+        func pct(_ p: Double) -> Double {
+            guard !sorted.isEmpty else { return 0 }
+            let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
+            return (sorted[idx] * 100).rounded() / 100
+        }
+        let over8 = sorted.filter { $0 > 8.33 }
+        let over16 = sorted.filter { $0 > 16.67 }
+        return StallSummary(
+            wakeups: capture.wakeups,
+            slicesOver4ms: sorted.count,
+            over8ms: over8.count,
+            over16ms: over16.count,
+            over32ms: sorted.filter { $0 > 32.0 }.count,
+            over50ms: sorted.filter { $0 > 50.0 }.count,
+            over100ms: sorted.filter { $0 >= 100.0 }.count,
+            sumOver8ms: (over8.reduce(0, +) * 100).rounded() / 100,
+            sumOver16ms: (over16.reduce(0, +) * 100).rounded() / 100,
+            p50Ms: pct(0.50),
+            p95Ms: pct(0.95),
+            p99Ms: pct(0.99),
+            maxMs: ((sorted.last ?? 0) * 100).rounded() / 100
+        )
+    }
+    #endif
+
     private func observe(_ activity: CFRunLoopActivity) {
         let now = CFAbsoluteTimeGetCurrent()
         defer { last = now; asleep = activity == .beforeWaiting }
+        #if DEBUG || RIFFET_BENCHMARK
+        if activity == .afterWaiting { activeCapture?.wakeups += 1 }
+        #endif
         guard !asleep else { return }
         let ms = (now - last) * 1000
+        #if DEBUG || RIFFET_BENCHMARK
+        if ms >= 4.0 { activeCapture?.workSlicesMs.append(ms) }
+        #endif
         guard ms >= logMs else { return }
         if ms >= Self.hitchMs { hitches += 1 }
         log.info("stall \(Int(ms), privacy: .public) ms")

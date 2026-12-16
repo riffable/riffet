@@ -17,6 +17,11 @@ settings:
   configs:
     Release:
       ONLY_ACTIVE_ARCH: NO
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      LLVM_LTO: YES_THIN
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
 packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
@@ -75,6 +80,7 @@ targets:
         NSBonjourServices: [_riffet._tcp]
         NSFaceIDUsageDescription: 在你选择启用时，验证本人后提交操作确认。
         NSSupportsLiveActivities: YES
+        CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: NO
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: YES
@@ -132,6 +138,7 @@ targets:
         OTHER_SWIFT_FLAGS:
           - $(inherited)
           - $(RIFFET_PROSE_SWIFT_FLAGS)
+          - $(RIFFET_BENCHMARK_SWIFT_FLAGS)
         OTHER_LDFLAGS:
           - $(inherited)
           - -framework
@@ -146,6 +153,8 @@ targets:
         # Pass RIFFET_PROSE_LDFLAGS=-lriffet_prose once the XCFramework is staged to link RiffetProseC.
         RIFFET_PROSE_SWIFT_FLAGS: ""
         RIFFET_PROSE_LDFLAGS: ""
+        # Empty by default; pass RIFFET_BENCHMARK_SWIFT_FLAGS=-DRIFFET_BENCHMARK for Release-optimized perf builds.
+        RIFFET_BENCHMARK_SWIFT_FLAGS: ""
         # -stack_size only links into a main executable; the debug dylib would carry the app's code instead.
         ENABLE_DEBUG_DYLIB: NO
       configs:
@@ -183,6 +192,19 @@ targets:
         FRAMEWORK_SEARCH_PATHS:
           - $(inherited)
           - $(SRCROOT)/../client/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+          - $(SRCROOT)/../../../bin/prose
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64/Headers
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator/Headers
+        "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64/Headers
+        "SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator/Headers
 schemes:
   Riffet:
     build:
