@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { versionAtLeast } from '@riffet/plugin-api/kit';
 import { runCursor, type CursorLaunchProfile } from '../cli-driver.js';
 
+// perf-rules: allow one memoized hook-steer probe per Cursor profile identity; the profile set is operator-configured and small, and the promise is reused for that profile
 const probes = new Map<string, Promise<boolean>>();
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 // The hook transport is shared with the core's other CLIs. A build copies it next to the bundle; a source checkout reads it where it lives.

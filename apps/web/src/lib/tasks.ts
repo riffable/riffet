@@ -29,6 +29,7 @@ export const tasksApi = {
 
 /** The actions each project's task providers offer now, and the project types they imply; one read per project at a time. */
 const actions = createStore<{ byProject: Readonly<Record<string, TaskActionsResponse>> }>({ byProject: {} });
+// perf-rules: allow in-flight task-action reads coalesced per project; the entry is deleted in finally when the read settles
 const reading = new Map<string, Promise<void>>();
 
 /**
@@ -58,6 +59,7 @@ export function useTaskActions(projectId: string | undefined): TaskActionsRespon
   return cached;
 }
 
+// perf-rules: allow immutable empty project-type sentinel shared when a project reports none, never mutated
 const NO_TYPES: ReadonlySet<string> = new Set();
 
 /** What a view's `when.projectType` is judged against for this project: the types its task providers report. */

@@ -66,7 +66,9 @@ export class FeishuApiError extends Error {
 export interface FeishuApiOptions { appId: string; appSecret: string; domain: FeishuDomain }
 
 interface TokenEntry { token: string; expiresAt: number }
+// perf-rules: allow one tenant token per configured Feishu/Lark app (domain+appId, a fixed account set); an expired token is replaced in place on refresh
 const tokens = new Map<string, TokenEntry>();
+// perf-rules: allow in-flight token refreshes coalesced per app key; the entry is deleted in finally when the refresh settles
 const refreshing = new Map<string, Promise<string>>();
 
 function findDetail(value: unknown, depth = 0): string | undefined {

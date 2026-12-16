@@ -9,6 +9,7 @@ import { hasUnsupportedConfigSecrets, redactSensitiveText, REDACTED, SECRET_KEY 
 export { hasUnsupportedConfigSecrets, redactSensitiveText } from './error-diagnostics.js';
 
 export const MAX_CONFIG_DOCUMENT_BYTES = 1024 * 1024;
+// perf-rules: allow per-file write-lock chain keyed by resolved config path; the entry is deleted in finally once the last queued operation releases it
 const fileWriteLocks = new Map<string, Promise<void>>();
 
 export async function withConfigFileLock<T>(filePath: string, operation: () => Promise<T>): Promise<T> {

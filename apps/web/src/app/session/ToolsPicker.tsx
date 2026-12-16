@@ -194,6 +194,7 @@ const SKILL_PREFIX = 'skill:';
 const LOADED_FRESH_MS = 60_000;
 const loadedCache = boundedCache<string, { at: number; data: LoadedExtensions }>({ limit: 32 });
 registerBounded('loaded-extensions', loadedCache, 32);
+// perf-rules: allow in-flight loaded-extension requests coalesced by backend/profile/project key; the entry is deleted in finally when the request settles
 const loadedInflight = new Map<string, Promise<LoadedExtensions>>();
 const loadedListeners = new Set<() => void>();
 const subscribeLoaded = (listener: () => void) => { loadedListeners.add(listener); return () => { loadedListeners.delete(listener); }; };

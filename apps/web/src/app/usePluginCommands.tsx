@@ -23,6 +23,7 @@ import { useStores } from './state/stores';
 /** The ids a command is sent with: only what its scope names. */
 interface RunContext { projectId?: string; sessionId?: string }
 
+// perf-rules: allow immutable empty capability sentinel shared across renders, never mutated
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 const GIT_CAPABILITIES: ReadonlySet<string> = new Set(['git']);
 

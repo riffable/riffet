@@ -50,6 +50,9 @@ export function droidProjectSessionDir(cwd: string, root = droidSessionsRoot()):
   return join(root, real.replace(/[\\/]/g, '-'));
 }
 
+/** Session ids with a located transcript path; the FIFO cap keeps a long-lived process from retaining every session ever opened. */
+const LOCATED_LIMIT = 256;
+// perf-rules: allow bounded at LOCATED_LIMIT (256) session ids, oldest first; an evicted id simply rescans the session directories on next read
 const located = new Map<string, string>();
 
 /** The JSONL file of a session, or `undefined` when Droid has not written one. */
@@ -69,6 +72,7 @@ export async function findDroidTranscript(nativeSessionId: string, cwd: string, 
     if (!await exists(candidate)) continue;
     signal?.throwIfAborted();
     located.set(nativeSessionId, candidate);
+    while (located.size > LOCATED_LIMIT) located.delete(located.keys().next().value!);
     return candidate;
   }
   signal?.throwIfAborted();
@@ -107,6 +111,7 @@ export async function projectOversizedDroidRecord(path: string, line: Transcript
   return read({ ...droidRecordMetadata, message: { ...droidRecordMetadata.message, content: { '*': { ...droidBlockMetadata, text: true } } } });
 }
 
+// perf-rules: allow FIFO-capped at 32 transcripts or SERVER_BUDGET.parsedTranscriptBytes total; the oldest entries are evicted after each write
 const parsed = new Map<string, { stamp: TranscriptFileStamp; bytes: number; transcript: DroidTranscript }>();
 
 /** Parses a stable file; only normal runtime reads reuse the bounded cache. */

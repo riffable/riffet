@@ -147,6 +147,7 @@ interface Props {
   onViewChange?: (view: SessionView) => void;
 }
 
+// perf-rules: allow immutable empty capability sentinel shared across renders, never mutated
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 
 /**

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
  */
 type Listener = () => void;
 
+// perf-rules: allow one listener per observed element; stopObserving deletes it on intersection (latch) or effect unmount and unobserves the element
 const listeners = new Map<Element, Listener>();
 let observer: IntersectionObserver | undefined;
 

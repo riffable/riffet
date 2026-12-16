@@ -40,6 +40,7 @@ export function bindFormatLocale(tag: string, wording: AgePhrases): void {
   phrases = wording;
 }
 
+// perf-rules: allow one formatter per locale and the finite option shapes used by call sites; keys carry no session/project/message ids
 const formats = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat | Intl.Collator>();
 
 /** Constructing an `Intl` formatter is the expensive part, and lists format hundreds of values. */

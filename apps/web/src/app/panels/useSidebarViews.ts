@@ -7,6 +7,7 @@ import { useViewCatalog } from '@/plugins/registry';
 import { orderViews, useViewPrefs } from '../session/viewPrefs';
 import { useHasGit } from '../state/gitStatusStore';
 
+// perf-rules: allow immutable empty capability sentinel shared across renders, never mutated
 const NO_CAPABILITIES: ReadonlySet<string> = new Set();
 const GIT_CAPABILITIES: ReadonlySet<string> = new Set(['git']);
 

@@ -22,6 +22,7 @@ interface ToastClock {
   pauses: Set<string>;
   generation: number;
 }
+// perf-rules: allow one clock per toast id, deleted in dismissToast when its timer, close button or action runs; the host renders at most four rows and every queued row reaches the same dismiss path
 const clocks = new Map<number, ToastClock>();
 let observingVisibility = false;
 

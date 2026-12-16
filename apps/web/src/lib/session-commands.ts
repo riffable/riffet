@@ -6,6 +6,7 @@
 type Command = 'stop';
 type Listener = (command: Command) => void;
 
+// perf-rules: allow one listener group per mounted session; the session key is deleted when its last listener unsubscribes
 const listeners = new Map<string, Set<Listener>>();
 
 export function onSessionCommand(sessionId: string, listener: Listener): () => void {

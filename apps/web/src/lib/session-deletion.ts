@@ -6,6 +6,7 @@ import { registerCache } from './cache-registry';
  * Conversations the server has deleted, as far as this page knows. A deleted id is never rebuilt:
  * anything still holding it (a stream, a draft save, a cache write) finds it here and lets go.
  */
+// perf-rules: allow FIFO-capped at KEPT_DELETED (2000) ids in forgetSessions and registered as 'deleted-sessions'
 const deleted = new Set<string>();
 /** Past this many the oldest ids are forgotten: the server still answers 410 for them, and each id costs every storage-key scan. */
 const KEPT_DELETED = 2_000;

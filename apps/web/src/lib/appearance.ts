@@ -105,10 +105,12 @@ function injectPaletteCss(): void {
 /** What loading a font needs: a catalog font, or one frozen into a share. */
 export type FontFaces = Pick<AppearanceFont, 'id' | 'fallback'> & { files: Array<Pick<AppearanceFont['files'][number], 'url' | 'sha256' | 'weight' | 'style' | 'unicodeRange'>> };
 
+// perf-rules: allow one loaded font slot per CSS variable (fixed set of two: --font-sans/--font-mono), deleted on restore or replacement
 const loaded = new Map<string, { key: string; faces: FontFace[] }>();
+// perf-rules: allow one supersedence counter per the same two fixed CSS variables
 const fontTurn = new Map<string, number>();
 /** A font that failed to load, and the catalog revision it failed under: it is tried again when the catalog changes, not on every commit. */
-const fontFailed = new Map<string, { key: string; revision: string | undefined }>();
+const fontFailed = new Map<string, { key: string; revision: string | undefined }>(); // perf-rules: allow one failure marker per the same two fixed CSS variables, deleted on success or restore
 
 /** Puts `font` on `variable`, or restores the host's stack. The old face stays until the new one has loaded; one that fails to load leaves the host's stack, not the old face. */
 export async function applyFont(variable: '--font-sans' | '--font-mono', font: FontFaces | undefined): Promise<void> {

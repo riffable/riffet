@@ -26,7 +26,8 @@ interface RegistryState {
 const state = createStore<RegistryState>({ plugins: new Map(), failed: new Set(), renderers: new Map() });
 const loaders = new Map(builtinWebPlugins.map((plugin) => [plugin.id, plugin.load]));
 /** Loads begun per plugin, and those running now. A failed load is tried once more, on the next descriptor refresh. */
-const attempts = new Map<string, number>();
+const attempts = new Map<string, number>(); // perf-rules: allow one attempt count per installed plugin id (the installed-plugin set); loads stop at MAX_ATTEMPTS
+// perf-rules: allow in-flight plugin loads; each id is deleted in finally when the entry settles
 const running = new Set<string>();
 const MAX_ATTEMPTS = 2;
 

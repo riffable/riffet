@@ -48,6 +48,7 @@ export interface TaskLaunch {
 export interface TaskLaunches { find: (toolCallId: string) => TaskLaunch | undefined; jump: (key: string) => void }
 export const TaskLaunchContext = createContext<TaskLaunches | undefined>(undefined);
 
+// perf-rules: allow immutable empty stopping-set sentinel used as the initial state, never mutated
 const noneStopping: ReadonlySet<string> = new Set();
 /** How long the optimistic 停止中 mark outlives its request when the server never says anything. */
 const STOPPING_MARK_MS = 30_000;

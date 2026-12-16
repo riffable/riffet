@@ -13,6 +13,7 @@ import { activeTurnEnd, activeTurnState, runIdFromTurnKey, type ActiveTurnState 
 import { analyzeTranscriptTimeline, openingNativeMetrics } from './transcriptRows';
 import type { useSessionSync } from './useSessionSync';
 
+// perf-rules: allow immutable empty key sentinel shared when no keys apply, never mutated
 const noKeys: ReadonlySet<string> = new Set();
 const noItems: readonly TimelineItem[] = [];
 const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a === b || Boolean(a && b && a.objective === b.objective && a.status === b.status && a.reason === b.reason && a.tokensUsed === b.tokensUsed && a.tokenBudget === b.tokenBudget);

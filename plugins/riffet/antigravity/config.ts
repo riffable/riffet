@@ -60,6 +60,7 @@ const SETTINGS_KEYS = new Set([
   'statusLine',
   'title',
 ]);
+// perf-rules: allow in-flight session preparation coalesced by session/directory key; the entry is deleted in finally when the preparation settles
 const preparing = new Map<string, Promise<PreparedAgySession>>();
 function invalid(message: string): never {
   throw new AppError('INVALID_SETTINGS', message);
