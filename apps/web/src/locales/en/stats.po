@@ -136,8 +136,8 @@ msgid "主 {0} · 子 {1}"
 msgstr "Main {0} · Sub {1}"
 
 #: src/app/stats/SplitBars.tsx
-msgid "主 / 子 Agent 用量分担"
-msgstr "Main / sub-agent usage share"
+msgid "主 / 子 Agent 用量分布"
+msgstr "Main / sub-agent usage distribution"
 
 #: src/app/stats/FilterBar.tsx
 msgid "今天"
@@ -595,13 +595,9 @@ msgstr "Output"
 msgid "输出速度"
 msgstr "Output speed"
 
-#: src/app/stats/DonutChart.tsx
-msgid "还没有可分配的用量"
-msgstr "No usage to distribute yet"
-
 #: src/app/stats/SplitBars.tsx
-msgid "还没有可拆解的 Token 数据"
-msgstr "No token breakdown data yet"
+msgid "还没有 Token 构成数据"
+msgstr "No token composition data yet"
 
 #: src/app/stats/StatsPage.tsx
 msgid "还没有可统计的会话"
@@ -615,9 +611,9 @@ msgstr "No thinking effort records yet"
 msgid "还没有模型数据"
 msgstr "No model data yet"
 
-#: src/app/stats/ModelLeaderboard.tsx
-msgid "还没有该类型的调用或测速记录，点右上角「测速」即可立刻生成对比榜单。"
-msgstr "No calls or benchmarks recorded yet. Click Benchmark above to compare models now."
+#: src/app/stats/DonutChart.tsx
+msgid "还没有用量占比数据"
+msgstr "No usage share data yet"
 
 #: src/app/stats/ModelLeaderboard.tsx
 msgid "还没有足够的对话延迟记录"
@@ -626,6 +622,10 @@ msgstr "Not enough conversation latency samples yet"
 #: src/app/stats/SplitBars.tsx
 msgid "还没有轮次步数分布"
 msgstr "No step distribution yet"
+
+#: src/app/stats/ModelLeaderboard.tsx
+msgid "还没有这类调用或测速记录，运行一次测速即可生成对比榜单"
+msgstr "No call or benchmark records of this type yet. Run a benchmark to generate the comparison leaderboard."
 
 #: src/app/stats/SplitBars.tsx
 msgid "还没有项目数据"
@@ -644,8 +644,8 @@ msgid "这些模型没有这项测量。缺失不按 0 计入。"
 msgstr "These models don't have this measurement. Missing values don't count as 0."
 
 #: src/app/stats/AreaChart.tsx
-msgid "这段时间没有可绘制的用量"
-msgstr "No usage to plot in this period"
+msgid "这段时间没有用量数据"
+msgstr "No usage data in this period"
 
 #: src/app/stats/RankChart.tsx
 msgid "速度"
@@ -662,8 +662,8 @@ msgid "速度窗口：{0}"
 msgstr "Speed windows: {0}"
 
 #: src/app/stats/chart-shared.tsx
-msgid "部分数字由文本长度估算，不是提供商上报"
-msgstr "Some numbers are estimated from text length, not reported by the provider"
+msgid "部分数字按文本长度估算，不是模型返回的实际用量"
+msgstr "Some numbers are estimated from text length, not the actual usage returned by the model"
 
 #: src/app/stats/RunsTable.tsx
 #: src/app/stats/StatsPage.tsx

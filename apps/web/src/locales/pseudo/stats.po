@@ -136,7 +136,7 @@ msgid "主 {0} · 子 {1}"
 msgstr ""
 
 #: src/app/stats/SplitBars.tsx
-msgid "主 / 子 Agent 用量分担"
+msgid "主 / 子 Agent 用量分布"
 msgstr ""
 
 #: src/app/stats/FilterBar.tsx
@@ -595,12 +595,8 @@ msgstr ""
 msgid "输出速度"
 msgstr ""
 
-#: src/app/stats/DonutChart.tsx
-msgid "还没有可分配的用量"
-msgstr ""
-
 #: src/app/stats/SplitBars.tsx
-msgid "还没有可拆解的 Token 数据"
+msgid "还没有 Token 构成数据"
 msgstr ""
 
 #: src/app/stats/StatsPage.tsx
@@ -615,8 +611,8 @@ msgstr ""
 msgid "还没有模型数据"
 msgstr ""
 
-#: src/app/stats/ModelLeaderboard.tsx
-msgid "还没有该类型的调用或测速记录，点右上角「测速」即可立刻生成对比榜单。"
+#: src/app/stats/DonutChart.tsx
+msgid "还没有用量占比数据"
 msgstr ""
 
 #: src/app/stats/ModelLeaderboard.tsx
@@ -625,6 +621,10 @@ msgstr ""
 
 #: src/app/stats/SplitBars.tsx
 msgid "还没有轮次步数分布"
+msgstr ""
+
+#: src/app/stats/ModelLeaderboard.tsx
+msgid "还没有这类调用或测速记录，运行一次测速即可生成对比榜单"
 msgstr ""
 
 #: src/app/stats/SplitBars.tsx
@@ -644,7 +644,7 @@ msgid "这些模型没有这项测量。缺失不按 0 计入。"
 msgstr ""
 
 #: src/app/stats/AreaChart.tsx
-msgid "这段时间没有可绘制的用量"
+msgid "这段时间没有用量数据"
 msgstr ""
 
 #: src/app/stats/RankChart.tsx
@@ -662,7 +662,7 @@ msgid "速度窗口：{0}"
 msgstr ""
 
 #: src/app/stats/chart-shared.tsx
-msgid "部分数字由文本长度估算，不是提供商上报"
+msgid "部分数字按文本长度估算，不是模型返回的实际用量"
 msgstr ""
 
 #: src/app/stats/RunsTable.tsx

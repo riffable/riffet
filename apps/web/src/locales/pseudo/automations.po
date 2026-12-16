@@ -232,7 +232,7 @@ msgid "无法删除自动化"
 msgstr ""
 
 #: src/app/automations/AutomationsPage.tsx
-msgid "无法加载任务"
+msgid "无法加载自动化"
 msgstr ""
 
 #: src/app/automations/SendLater.tsx

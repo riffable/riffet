@@ -27,12 +27,12 @@
     <string name="host_download_delete_pick_original">请选择下载目录中的原文件</string>
     <string name="host_download_delete_not_allowed">系统不允许删除所选文件，请选择下载目录中的原文件</string>
     <string name="host_download_metadata_failed">无法读取所选文件，请重新选择</string>
-    <string name="host_download_mismatch_name">所选文件与下载记录不符，请选择“%1$s”</string>
+    <string name="host_download_mismatch_name">所选文件与下载记录不符，请选择「%1$s」</string>
     <string name="host_download_mismatch_original">所选文件与下载记录不符，请选择原下载文件</string>
     <string name="host_download_picker_busy">请先完成当前的文件选择</string>
     <string name="host_download_picker_background">请回到应用后重试删除文件</string>
     <string name="host_download_picker_unavailable">无法打开系统文件选择器，请重试</string>
-    <string name="host_download_picker_prompt">请选择“%1$s”，授权后将删除该文件</string>
+    <string name="host_download_picker_prompt">请选择「%1$s」，授权后将删除该文件</string>
     <string name="host_download_delete_cancelled">已取消删除文件</string>
 
     <!-- Build info -->
@@ -81,7 +81,7 @@
     <string name="host_device_request_pick_photo">Agent 请求选一张照片</string>
     <string name="host_device_request_open_url">Agent 请求打开链接</string>
     <string name="host_device_request_alarm">Agent 请求设置闹钟</string>
-    <string name="host_device_a11y_description">让你在 Riffet 里允许的 Agent 读取并操作这台手机的屏幕。只在「允许 Agent 调用这台设备」开着时工作；发送、删除、提交要你在手机上确认，付款始终由你完成。</string>
+    <string name="host_device_a11y_description">允许你在 Riffet 中授权的 Agent 读取并操作本机屏幕。仅在「允许 Agent 调用这台设备」开启时生效；发送、删除、提交需在手机上确认，付款始终由你完成</string>
     <string name="host_device_confirm_send">Agent 要发送</string>
     <string name="host_device_confirm_delete">Agent 要删除</string>
     <string name="host_device_confirm_submit">Agent 要提交</string>

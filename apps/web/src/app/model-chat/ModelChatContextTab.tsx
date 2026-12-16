@@ -199,7 +199,7 @@ export const ContextTab = memo(function ContextTab({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5">
               <span aria-hidden className="size-2 rounded-full" style={{ background: 'var(--chart-4)' }} />
-              <Trans>历史轮次</Trans>
+              <Trans>历史回合</Trans>
             </span>
             <span className="tabular-nums text-fg-3">{compactTokens(tokenBreakdown.historyTokens)}</span>
           </div>
@@ -394,7 +394,7 @@ export const ContextTab = memo(function ContextTab({
             onChange={(event) => setSummaryDraft(event.target.value)}
             onBlur={commitSummary}
             rows={5}
-            placeholder={t`超出窗口的历史会自动压缩到此，也可直接改写。`}
+            placeholder={t`超出窗口的历史会自动压缩到这里，也可直接改写`}
             aria-label={t`历史摘要`}
           />
         </section>

@@ -342,7 +342,7 @@ export function ModelChatSession({
         { id: 'system', label: t`System`, tokens: tokenBreakdown.systemTokens },
         { id: 'pinned', label: t`钉住材料`, tokens: tokenBreakdown.pinnedDocsTokens },
         { id: 'summary', label: t`摘要`, tokens: tokenBreakdown.summaryTokens },
-        { id: 'turns', label: t`历史轮次`, tokens: tokenBreakdown.historyTokens },
+        { id: 'turns', label: t`历史回合`, tokens: tokenBreakdown.historyTokens },
       ].filter((item) => item.tokens > 0),
     };
   }, [tokenBreakdown, config.contextBudget, t]);

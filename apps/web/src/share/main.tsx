@@ -329,7 +329,7 @@ function SharedSession({ snapshot }: { snapshot: ShareSnapshot }) {
         <span className="text-fg-3"><Trans>只读会话快照</Trans></span>
       </a>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-fg-4"><Trans>仅含对话正文</Trans></span>
+        <span className="text-fg-4"><Trans>仅含消息正文</Trans></span>
         <a
           href={GITHUB_REPO_URL}
           target="_blank"

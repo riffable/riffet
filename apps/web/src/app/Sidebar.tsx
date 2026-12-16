@@ -1077,15 +1077,15 @@ export function Sidebar(props: Props) {
                               <span className="col-start-1 row-start-1 z-10 flex shrink-0 items-center gap-0.5">
                                 <span className={cn('flex items-center gap-0.5', rowReveal)}>
                                 {!mobile && props.onNewMemberSession && (
-                                  <Tip label={t`新对话`}>
-                                    <button type="button" aria-label={t`新对话`} onClick={() => props.onNewMemberSession?.(member)} className={quietRowTool}>
+                                  <Tip label={t`新会话`}>
+                                    <button type="button" aria-label={t`新会话`} onClick={() => props.onNewMemberSession?.(member)} className={quietRowTool}>
                                       <IconPlus className="size-3.5" />
                                     </button>
                                   </Tip>
                                 )}
                                 <RowMenu quiet label={t`成员操作`}>
                                   {mobile && props.onNewMemberSession && (
-                                    <DropdownMenuItem onSelect={() => props.onNewMemberSession?.(member)}><IconSquarePen /><Trans>新对话</Trans></DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => props.onNewMemberSession?.(member)}><IconSquarePen /><Trans>新会话</Trans></DropdownMenuItem>
                                   )}
                                   {props.onEditMember && (
                                     <DropdownMenuItem onSelect={() => props.onEditMember?.(member)}><IconSettings2 /><Trans>配置…</Trans></DropdownMenuItem>

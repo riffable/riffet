@@ -131,7 +131,7 @@
     <string name="session_no_projects">No projects yet</string>
     <string name="session_sessions">Sessions</string>
     <string name="session_projects">Projects</string>
-    <string name="session_project_empty">No sessions</string>
+    <string name="session_project_empty">No sessions yet</string>
     <string name="session_expand_remaining">Show %1$d more sessions</string>
     <string name="session_collapse_history">Collapse older sessions</string>
     <string name="session_settings">Settings</string>

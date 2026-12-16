@@ -17,8 +17,8 @@ msgid "主题"
 msgstr "主题"
 
 #: src/share/main.tsx
-msgid "仅含对话正文"
-msgstr "仅含对话正文"
+msgid "仅含消息正文"
+msgstr "仅含消息正文"
 
 #: src/share/main.tsx
 msgid "代码高亮"

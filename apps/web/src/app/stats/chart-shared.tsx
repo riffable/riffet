@@ -122,7 +122,7 @@ export function Unavailable({ label }: { label?: string }) {
 
 export function EstimatedMark() {
   const { t } = useLingui();
-  return <Tip label={t`部分数字由文本长度估算，不是提供商上报`}><span aria-label={t`含估算`} className="cursor-help text-2xs leading-none text-warning">*</span></Tip>;
+  return <Tip label={t`部分数字按文本长度估算，不是模型返回的实际用量`}><span aria-label={t`含估算`} className="cursor-help text-2xs leading-none text-warning">*</span></Tip>;
 }
 
 export function DeltaView({ current, previous, lowerIsBetter, title }: { current: number | null; previous: number | null; lowerIsBetter: boolean; title?: string }) {

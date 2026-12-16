@@ -30,7 +30,7 @@ export function MemberSessionsList({ member, sessions, onSelectSession }: Props)
   return (
     <section className="mt-6 md:mt-8">
       <h2 className="mb-1 px-2 text-xs font-medium text-fg-3">
-        {member.sessionMode === 'fresh' ? <Trans>历史执行记录</Trans> : <Trans>最近对话</Trans>}
+        {member.sessionMode === 'fresh' ? <Trans>历史执行记录</Trans> : <Trans>最近会话</Trans>}
       </h2>
       <div className="flex flex-col">
         {rows.map((session) => (
@@ -43,7 +43,7 @@ export function MemberSessionsList({ member, sessions, onSelectSession }: Props)
             {session.kind === 'native'
               ? <IconSquareTerminal className="size-4 shrink-0 text-fg-4" />
               : <StatusDot className="mx-[5px]" tone={session.state === 'running' ? 'accent' : session.state === 'waiting' ? 'warning' : 'idle'} />}
-            <span className="min-w-0 flex-1 truncate text-fg">{session.title || t`未命名对话`}</span>
+            <span className="min-w-0 flex-1 truncate text-fg">{session.title || t`未命名会话`}</span>
             <span className="shrink-0 text-xs text-fg-3">{label(sessionBackend(session))}</span>
             <span className="shrink-0 text-xs text-fg-3">{relativeTime(sessionActivityAt(session))}</span>
             <IconChevronRight className="size-4 shrink-0 text-fg-4 opacity-0 transition-opacity group-hover/recent:opacity-100" />

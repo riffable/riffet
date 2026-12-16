@@ -102,7 +102,7 @@ export const WireTab = memo(function WireTab({
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <Select
-            label={t`选择要检查的回复轮次`}
+            label={t`选择要检查的回复回合`}
             value={effectiveId ?? ''}
             onChange={(value) => onSelectWireId(value)}
             options={wireChoices.map((item) => ({ value: item.id, label: item.label }))}

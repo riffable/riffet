@@ -150,7 +150,7 @@ export function TokenCompositionChart({ summary, models }: { summary: StatsSumma
 
   return (
     <ChartCard title={t`Token 构成与缓存`}>
-      {total <= 0 ? <EmptyNote><Trans>还没有可拆解的 Token 数据</Trans></EmptyNote> : (
+      {total <= 0 ? <EmptyNote><Trans>还没有 Token 构成数据</Trans></EmptyNote> : (
         <div className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-2.5">
             <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted">
@@ -344,7 +344,7 @@ export function AutonomyChart({ autonomy, summary }: { autonomy?: StatsAutonomy;
       {totalAgentTokens > 0 && (
         <div className="mt-auto flex flex-col gap-2 border-t border-line-soft pt-3">
           <div className="flex items-center justify-between text-2xs text-fg-3">
-            <span><Trans>主 / 子 Agent 用量分担</Trans></span>
+            <span><Trans>主 / 子 Agent 用量分布</Trans></span>
             <span className="tabular-nums">
               <Trans>主 {formatTokens(mainTokens)} · 子 {formatTokens(subagentTokens)}</Trans>
             </span>

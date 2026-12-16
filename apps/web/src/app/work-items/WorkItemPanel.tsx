@@ -347,7 +347,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       onAccepted(res.item);
       setDelegation(res.delegation);
       setAddingTrack(false);
-    } catch (error) { toast.error(errorMessage(error, t`无法开启助理追踪`)); }
+    } catch (error) { toast.error(errorMessage(error, t`无法开启个人助理追踪`)); }
     finally { setSavingTrack(false); }
   };
 
@@ -455,7 +455,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg"
         >
           <IconPlus className="size-3.5" />
-          <Trans>绑定助理自动追踪</Trans>
+          <Trans>让个人助理自动追踪</Trans>
         </button>
       )}
     </section>

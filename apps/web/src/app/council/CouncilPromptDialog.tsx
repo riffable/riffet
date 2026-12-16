@@ -120,7 +120,7 @@ export function CouncilPromptDialog({ discussion }: { discussion: CouncilDiscuss
       <DialogContent size="content" mobileFullscreen className="md:h-144">
         <DialogHeader>
           <DialogTitle>{t`协作提示词`}</DialogTitle>
-          <DialogDescription>{t`首次发言包含角色设定，后续回合补入该席位可见的新内容和本轮任务。`}</DialogDescription>
+          <DialogDescription>{t`首轮包含角色设定；之后每轮只追加该席位可见的新内容和本轮任务`}</DialogDescription>
         </DialogHeader>
         <PromptChoices discussion={discussion} />
       </DialogContent>

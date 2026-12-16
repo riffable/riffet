@@ -852,12 +852,12 @@ msgid "历史"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
-msgid "历史摘要"
+#: src/app/model-chat/ModelChatSession.tsx
+msgid "历史回合"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
-#: src/app/model-chat/ModelChatSession.tsx
-msgid "历史轮次"
+msgid "历史摘要"
 msgstr ""
 
 #: src/app/session/ComposerPickers.tsx
@@ -3079,7 +3079,7 @@ msgid "起点"
 msgstr ""
 
 #: src/app/model-chat/ModelChatContextTab.tsx
-msgid "超出窗口的历史会自动压缩到此，也可直接改写。"
+msgid "超出窗口的历史会自动压缩到这里，也可直接改写"
 msgstr ""
 
 #: src/app/session/TimelineTools.tsx
@@ -3281,7 +3281,7 @@ msgid "选择模型与参数"
 msgstr ""
 
 #: src/app/model-chat/ModelChatWireTab.tsx
-msgid "选择要检查的回复轮次"
+msgid "选择要检查的回复回合"
 msgstr ""
 
 #. placeholder {0}: options.join(listSeparator)
@@ -3414,6 +3414,14 @@ msgstr ""
 msgid "键盘"
 msgstr ""
 
+#: src/app/session/NativeInteractionCard.tsx
+msgid "问题已更新，旧草稿未提交"
+msgstr ""
+
+#: src/app/session/NativeInteractionCard.tsx
+msgid "问题已更新，请检查状态"
+msgstr ""
+
 #: src/app/session/MessageAttachments.tsx
 #: src/app/session/TranscriptView.tsx
 #: src/app/session/useSessionSync.ts
@@ -3486,14 +3494,6 @@ msgstr ""
 
 #: src/app/session/MessageAttachments.tsx
 msgid "预览图片：{name}"
-msgstr ""
-
-#: src/app/session/NativeInteractionCard.tsx
-msgid "题目已更新，旧草稿未提交。"
-msgstr ""
-
-#: src/app/session/NativeInteractionCard.tsx
-msgid "题目已更新，请检查状态"
 msgstr ""
 
 #: src/app/session/MarkLayer.tsx

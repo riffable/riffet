@@ -232,8 +232,8 @@ msgid "无法删除自动化"
 msgstr "Couldn't delete the automation"
 
 #: src/app/automations/AutomationsPage.tsx
-msgid "无法加载任务"
-msgstr "Couldn't load tasks"
+msgid "无法加载自动化"
+msgstr "Couldn't load automations"
 
 #: src/app/automations/SendLater.tsx
 msgid "无法取消"

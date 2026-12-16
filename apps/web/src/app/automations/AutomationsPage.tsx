@@ -101,7 +101,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
       setAutomations(nextAutomations);
       setRuns(nextRuns);
       setLoadError('');
-    } catch (error) { setLoadError(errorMessage(error, t`无法加载任务`)); }
+    } catch (error) { setLoadError(errorMessage(error, t`无法加载自动化`)); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
   // Next and last runs move on their own while the page is open, and are stale after it was hidden.
@@ -223,7 +223,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
     >
       {loading && !loadError && <div className="flex justify-center py-24"><Spinner className="size-5" /></div>}
       {loading && loadError && (
-        <EmptyState className="py-16" icon={<IconCircleAlert />} title={t`无法加载任务`} description={loadError}>
+        <EmptyState className="py-16" icon={<IconCircleAlert />} title={t`无法加载自动化`} description={loadError}>
           <Button size="sm" onClick={() => void reload()}><IconRefreshCw /><Trans>重试</Trans></Button>
         </EmptyState>
       )}

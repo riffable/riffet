@@ -384,7 +384,7 @@ export function AreaChart({ series, metric, split, stale, onMetric, onSplit, onB
             </p>
           </ChartTooltip>
         )}
-        {empty && <div className="absolute inset-0 grid place-items-center"><EmptyNote><Trans>这段时间没有可绘制的用量</Trans></EmptyNote></div>}
+        {empty && <div className="absolute inset-0 grid place-items-center"><EmptyNote><Trans>这段时间没有用量数据</Trans></EmptyNote></div>}
       </div>
     </ChartCard>
   );

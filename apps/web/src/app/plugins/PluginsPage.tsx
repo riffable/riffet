@@ -525,7 +525,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     <h3 className="text-sm font-medium"><Trans>诊断</Trans></h3>
     {selected.activation?.state === 'idle' && <p className="text-sm text-fg-3"><Trans>按需加载</Trans></p>}
     {selected.status?.message && <p className="break-words text-sm text-fg-3">{selected.status.message}</p>}
-    {selected.stopping && <Button className="self-start" size="sm" variant="secondary" disabled={working || dirty || missing || !reachable} onClick={() => void confirmDialog({ title: t({ message: '立即停用或切换版本？' }), description: t({ message: '运行中的任务会继续，插件功能立即撤下' }), confirmLabel: t({ message: '继续' }) }).then(ok => { if (ok) void update({ force: true }); })}><Trans>立即处理</Trans></Button>}
+    {selected.stopping && <Button className="self-start" size="sm" variant="secondary" disabled={working || dirty || missing || !reachable} onClick={() => void confirmDialog({ title: t({ message: '立即停用或切换版本？' }), description: t({ message: '运行中的任务会继续，插件功能立即撤下' }), confirmLabel: t({ message: '停用并切换' }) }).then(ok => { if (ok) void update({ force: true }); })}><Trans>立即处理</Trans></Button>}
 
     {selected.execution && <code className="text-xs text-fg-3">{['server', selected.execution.platform, selected.execution.mode].join(' · ')}</code>}
       <div className="flex flex-col gap-4 text-sm">

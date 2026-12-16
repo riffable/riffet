@@ -131,7 +131,7 @@
     <string name="session_no_projects">还没有项目</string>
     <string name="session_sessions">会话</string>
     <string name="session_projects">项目</string>
-    <string name="session_project_empty">暂无会话</string>
+    <string name="session_project_empty">还没有会话</string>
     <string name="session_expand_remaining">展开其余 %1$d 个会话</string>
     <string name="session_collapse_history">收起历史会话</string>
     <string name="session_settings">设置</string>

@@ -128,7 +128,7 @@
     <string name="settings_verify_enable_failed">Identity verification was not completed, so the setting stays off</string>
     <string name="approval_verify_reason">Confirm the Agent's action</string>
     <string name="approval_verify_failed">Device verification was not completed and the action was not submitted.</string>
-    <string name="approval_verify_changed">The session or request changed and the action was not submitted. Sync the current request.</string>
+    <string name="approval_verify_changed">The session or request changed and the action was not submitted. Check the latest content on the card and try again.</string>
 
     <!-- 手机控制 (docs/DEVICES.md) -->
     <string name="settings_extra_section_devices">Phone control</string>

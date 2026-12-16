@@ -87,9 +87,9 @@
     <!-- Interaction cards -->
     <string name="timeline_interaction_approval">Approval</string>
     <string name="timeline_interaction_scope">Scope</string>
-    <string name="timeline_interaction_draft_stale">The question changed; the old draft was not submitted.</string>
+    <string name="timeline_interaction_draft_stale">The question was updated; the previous answer was not submitted.</string>
     <string name="timeline_interaction_result_uncertain">Unable to confirm whether the response was submitted</string>
-    <string name="timeline_interaction_changed">The question changed. Sync and continue.</string>
+    <string name="timeline_interaction_changed">The question changed. Refresh and continue.</string>
     <string name="timeline_interaction_result_unknown">Unable to confirm whether the response was submitted</string>
     <string name="timeline_interaction_submit_failed">Could not submit the interaction</string>
     <string name="timeline_interaction_sync_unconfirmed">Unable to confirm whether the response was submitted</string>

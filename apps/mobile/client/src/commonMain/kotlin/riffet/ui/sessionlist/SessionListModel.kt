@@ -60,7 +60,7 @@ data class SessionListContent(
  *  - [scope] keeps one sidebar group — a worktree's sessions count for their original project;
  *  - waiting and running sessions are lifted into the live card, then pinned ones into 置顶, and a project
  *    whose sessions all moved up leaves no empty group behind. Only a project that has no session
- *    at all (and only under 全部 without a query) keeps its 暂无会话 row, the way to start one there.
+ *    at all (and only under 全部 without a query) keeps its 还没有会话 row, the way to start one there.
  */
 fun sessionListContent(
     projects: List<Project>,

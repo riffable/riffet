@@ -509,7 +509,7 @@ msgid "无法完成这项操作"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
-msgid "无法开启助理追踪"
+msgid "无法开启个人助理追踪"
 msgstr ""
 
 #: src/app/work-items/PlanDock.tsx
@@ -732,10 +732,6 @@ msgstr ""
 msgid "筛选收件箱"
 msgstr ""
 
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "绑定助理自动追踪"
-msgstr ""
-
 #: src/app/work-items/AssistantSetup.tsx
 msgid "结束"
 msgstr ""
@@ -793,6 +789,10 @@ msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx
 msgid "要新增或修改，直接告诉个人助理"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "让个人助理自动追踪"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx

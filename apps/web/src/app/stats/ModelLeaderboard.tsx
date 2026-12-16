@@ -99,7 +99,7 @@ export function ModelLeaderboard({
           <EmptyNote>
             {category === 'agent'
               ? <Trans>还没有足够的对话延迟记录</Trans>
-              : <Trans>还没有该类型的调用或测速记录，点右上角「测速」即可立刻生成对比榜单。</Trans>}
+              : <Trans>还没有这类调用或测速记录，运行一次测速即可生成对比榜单</Trans>}
           </EmptyNote>
         ) : (
           <div role="listbox" aria-label={t`模型性能榜单`} tabIndex={0} className="stats-chart flex max-h-[260px] flex-col gap-1.5 overflow-y-auto outline-none" onKeyDown={onKeyDown}>

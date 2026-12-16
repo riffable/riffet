@@ -548,8 +548,8 @@ msgid "风险"
 msgstr "风险"
 
 #: src/app/council/CouncilPromptDialog.tsx
-msgid "首次发言包含角色设定，后续回合补入该席位可见的新内容和本轮任务。"
-msgstr "首次发言包含角色设定，后续回合补入该席位可见的新内容和本轮任务。"
+msgid "首轮包含角色设定；之后每轮只追加该席位可见的新内容和本轮任务"
+msgstr "首轮包含角色设定；之后每轮只追加该席位可见的新内容和本轮任务"
 
 #: src/app/council/model.ts
 msgid "驳论"

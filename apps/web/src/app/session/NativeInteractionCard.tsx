@@ -367,14 +367,14 @@ export function NativeInteractionCard({
         {/* The live region holds only these notes, never the plan or the controls; it stays mounted
             (and visible) while empty so the first note is announced, and cancels its own gap. */}
         <div role="status" className="flex flex-col gap-2 empty:-mt-2">
-          {state.notice && <p className="text-xs leading-4 text-warning">{state.notice === 'draft_stale' ? t`题目已更新，旧草稿未提交。` : t`暂时无法确认回答是否已提交`}</p>}
+          {state.notice && <p className="text-xs leading-4 text-warning">{state.notice === 'draft_stale' ? t`问题已更新，旧草稿未提交` : t`暂时无法确认回答是否已提交`}</p>}
           {submission?.phase === 'uncertain' && <>
             {/* The provider's reason is diagnostic detail, often in English; the reader first needs what to do. */}
             <p className="text-xs leading-4 text-warning">{uncertainCopy}</p>
             {submission.message && submission.message !== uncertainCopy && <p className="break-words text-xs leading-4 text-fg-3">{submission.message}</p>}
           </>}
           {submission?.phase === 'unknown' && <p className="text-xs leading-4 text-warning">{t`暂时无法确认回答是否已提交`}</p>}
-          {submission?.phase === 'stale' && <p className="text-xs leading-4 text-warning">{t`题目已更新，请检查状态`}</p>}
+          {submission?.phase === 'stale' && <p className="text-xs leading-4 text-warning">{t`问题已更新，请检查状态`}</p>}
           {submission?.phase === 'success' && submission.message && (
             <p className="text-xs leading-4 text-success">{submission.message}</p>
           )}

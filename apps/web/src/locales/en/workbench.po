@@ -488,6 +488,10 @@ msgstr "Stop"
 msgid "停止当前运行"
 msgstr "Stop current run"
 
+#: src/app/plugins/PluginsPage.tsx
+msgid "停用并切换"
+msgstr "Turn off and switch"
+
 #: src/app/plugins/PluginSources.tsx
 msgid "停用插件源"
 msgstr "Disable source"
@@ -641,12 +645,9 @@ msgstr "Recent tasks"
 #: src/app/ProjectHome.tsx
 #: src/app/QuickChatHistory.tsx
 #: src/app/SessionSearchDialog.tsx
+#: src/app/team/MemberSessionsList.tsx
 msgid "最近会话"
 msgstr "Recent sessions"
-
-#: src/app/team/MemberSessionsList.tsx
-msgid "最近对话"
-msgstr "Recent conversations"
 
 #: src/app/SessionSearchDialog.tsx
 msgid "最近搜索"
@@ -1989,6 +1990,7 @@ msgstr "File too large; showing only the first part"
 
 #: src/app/hostShortcuts.ts
 #: src/app/SessionHoverCard.tsx
+#: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -1999,10 +2001,6 @@ msgstr "New session"
 msgctxt "workbench-sidebar-new-action"
 msgid "新会话"
 msgstr "New"
-
-#: src/app/Sidebar.tsx
-msgid "新对话"
-msgstr "New conversation"
 
 #: src/app/workspace/SessionOutputPill.tsx
 #: src/plugins/host.ts
@@ -2529,13 +2527,10 @@ msgstr "Unencrypted connection"
 msgid "未加密连接，只能查看"
 msgstr "Unencrypted connection: read only"
 
+#: src/app/team/MemberSessionsList.tsx
 #: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr "Untitled session"
-
-#: src/app/team/MemberSessionsList.tsx
-msgid "未命名对话"
-msgstr "Untitled conversation"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "未安装"
@@ -3174,7 +3169,6 @@ msgstr "Stats"
 
 #: src/app/App.tsx
 #: src/app/onboarding/Onboarding.tsx
-#: src/app/plugins/PluginsPage.tsx
 #: src/plugins/LogRecords.tsx
 msgid "继续"
 msgstr "Continue"

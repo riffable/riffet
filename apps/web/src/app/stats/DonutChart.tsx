@@ -110,7 +110,7 @@ export function DonutChart({ breakdown, projects, models }: { breakdown: StatsBr
       actions={hasMultipleDimensions ? <Segmented size="xs" ariaLabel={t`占比维度`} value={dimension} options={options} onChange={setDimension} /> : undefined}
       className="justify-between"
     >
-      {slices.length === 0 ? <EmptyNote><Trans>还没有可分配的用量</Trans></EmptyNote> : (
+      {slices.length === 0 ? <EmptyNote><Trans>还没有用量占比数据</Trans></EmptyNote> : (
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
           <div className="relative">
             <svg

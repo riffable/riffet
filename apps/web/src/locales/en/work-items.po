@@ -509,8 +509,8 @@ msgid "无法完成这项操作"
 msgstr "Could not complete this"
 
 #: src/app/work-items/WorkItemPanel.tsx
-msgid "无法开启助理追踪"
-msgstr "Couldn't start assistant tracking"
+msgid "无法开启个人助理追踪"
+msgstr "Couldn't start personal assistant tracking"
 
 #: src/app/work-items/PlanDock.tsx
 msgid "无法开始这个任务"
@@ -732,10 +732,6 @@ msgstr "Filter"
 msgid "筛选收件箱"
 msgstr "Filter inbox"
 
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "绑定助理自动追踪"
-msgstr "Track with assistant"
-
 #: src/app/work-items/AssistantSetup.tsx
 msgid "结束"
 msgstr "End"
@@ -794,6 +790,10 @@ msgstr "What to change"
 #: src/app/work-items/AssistantSetup.tsx
 msgid "要新增或修改，直接告诉个人助理"
 msgstr "To add or change one, tell the personal assistant"
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "让个人助理自动追踪"
+msgstr "Let the personal assistant track automatically"
 
 #: src/app/work-items/AssistantSetup.tsx
 msgctxt "team-member-tab"

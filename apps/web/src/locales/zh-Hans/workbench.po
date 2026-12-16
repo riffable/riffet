@@ -488,6 +488,10 @@ msgstr "停止"
 msgid "停止当前运行"
 msgstr "停止当前运行"
 
+#: src/app/plugins/PluginsPage.tsx
+msgid "停用并切换"
+msgstr "停用并切换"
+
 #: src/app/plugins/PluginSources.tsx
 msgid "停用插件源"
 msgstr "停用插件源"
@@ -641,12 +645,9 @@ msgstr "最近任务"
 #: src/app/ProjectHome.tsx
 #: src/app/QuickChatHistory.tsx
 #: src/app/SessionSearchDialog.tsx
+#: src/app/team/MemberSessionsList.tsx
 msgid "最近会话"
 msgstr "最近会话"
-
-#: src/app/team/MemberSessionsList.tsx
-msgid "最近对话"
-msgstr "最近对话"
 
 #: src/app/SessionSearchDialog.tsx
 msgid "最近搜索"
@@ -1989,6 +1990,7 @@ msgstr "文件过大，仅显示前一部分"
 
 #: src/app/hostShortcuts.ts
 #: src/app/SessionHoverCard.tsx
+#: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
 #: src/app/workspace/PaneTabItems.tsx
@@ -1999,10 +2001,6 @@ msgstr "新会话"
 msgctxt "workbench-sidebar-new-action"
 msgid "新会话"
 msgstr "新会话"
-
-#: src/app/Sidebar.tsx
-msgid "新对话"
-msgstr "新对话"
 
 #: src/app/workspace/SessionOutputPill.tsx
 #: src/plugins/host.ts
@@ -2529,13 +2527,10 @@ msgstr "未加密连接"
 msgid "未加密连接，只能查看"
 msgstr "未加密连接，只能查看"
 
+#: src/app/team/MemberSessionsList.tsx
 #: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr "未命名会话"
-
-#: src/app/team/MemberSessionsList.tsx
-msgid "未命名对话"
-msgstr "未命名对话"
 
 #: src/app/onboarding/Onboarding.tsx
 msgid "未安装"
@@ -3174,7 +3169,6 @@ msgstr "统计"
 
 #: src/app/App.tsx
 #: src/app/onboarding/Onboarding.tsx
-#: src/app/plugins/PluginsPage.tsx
 #: src/plugins/LogRecords.tsx
 msgid "继续"
 msgstr "继续"
