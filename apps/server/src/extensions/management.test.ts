@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.js';
 import type { ExtensionContext } from './types.js';
 import { ExtensionManagement, extensionCommand, pluginActionArgs, validateExtensionTarget } from './management.js';
+import { PI_EXTENSION_LAYOUT } from '../backends/pi/extensions-layout.js';
 
 describe('extension management boundaries', () => {
   it('never widens a project operation into a user operation', () => {
@@ -44,7 +45,7 @@ describe('extension management boundaries', () => {
   });
   it('keeps pi package management unsupported and maps its agent directory', async () => {
     const run = vi.fn();
-    const context: ExtensionContext = { backendId: 'pi', profile: { id: 'local', backendId: 'pi', name: 'pi', config: { executable: '/usr/bin/pi', configDir: '~/pi-agent' } } };
+    const context: ExtensionContext = { backendId: 'pi', profile: { id: 'local', backendId: 'pi', name: 'pi', config: { executable: '/usr/bin/pi', configDir: '~/pi-agent' } }, layout: PI_EXTENSION_LAYOUT };
     const spec = extensionCommand(context, ['--version']);
     expect(spec.command).toBe('/usr/bin/pi');
     expect(spec.env.PI_CODING_AGENT_DIR).toBe(path.resolve(os.homedir(), 'pi-agent'));

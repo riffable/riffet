@@ -39,6 +39,7 @@ import { CodexJournalFeeds } from './journal-feeds.js';
 import { CodexListeners } from './listeners.js';
 import { CodexSkills } from './skills.js';
 import { CodexExtensionDriver } from './extension-driver.js';
+import { CODEX_EXTENSION_LAYOUT, TRAEX_EXTENSION_LAYOUT } from './extensions-layout.js';
 import { listModelsOf, usageOf } from './model-list.js';
 import { readContextTranscript, readShareTranscript, usageTranscript } from './stored-reads.js';
 import { readCodexRequests } from './request-records.js';
@@ -95,6 +96,7 @@ export const CODEX_TRAITS: NativeBackendTraits = {
 
 export class CodexBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
+    layout: () => this.flavor.id === 'traex' ? TRAEX_EXTENSION_LAYOUT : CODEX_EXTENSION_LAYOUT,
     loaded: (host, project, profile) => this.extensionDriver.loaded(host, project, profile),
     sessionMcp: (session, project, profile) => this.extensionDriver.sessionMcp(session, project, profile),
     runtime: (host, project, profile) => this.extensionDriver.runtime(host, project, profile),

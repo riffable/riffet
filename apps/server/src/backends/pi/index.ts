@@ -18,6 +18,7 @@ import type {
   NativeBackendOpenResult, NativeBackendProfileConfig, NativeBackendSendRequest, NativeBackendTraits, NativeControlMessage,
   NativeDriverExternal, NativeFork, NativeShareReadOptions, NativeShareTranscript,
   NativeDriverStored,
+  NativeDriverExtensions,
 } from '../types.js';
 import { PiExternalSessions, collectOwnPiPanePids } from './external.js';
 import { findPiTranscript, forkPiTranscript, piEntryUsage, piMessageRole, parsePiEntries, readPiTranscript, validatePiSessionId, type PiEntry } from './history.js';
@@ -28,6 +29,7 @@ import { invalidatePiModels, listPiModels, listPiSlashItems, piDefaultModel, piP
 import { projectPiChain } from './projection.js';
 import { closePiRuntime, getPiRuntime, quiescePiRuntime } from './runtime.js';
 import { piCustomEndpoint, piProviderId } from './provider.js';
+import { PI_EXTENSION_LAYOUT } from './extensions-layout.js';
 
 const BACKEND_ID: NativeBackendId = 'pi';
 const PROFILE_ID = 'local';
@@ -93,6 +95,9 @@ function modelOf(entry: PiEntry): string | undefined {
 
 /** The Pi coding agent, running its interactive CLI in the conversation's terminal. */
 export class PiBackendAdapter implements NativeBackendDriver {
+  readonly extensions: NativeDriverExtensions = {
+    layout: () => PI_EXTENSION_LAYOUT,
+  };
   readonly stored: NativeDriverStored = {
     readOnly: true,
     usage: (host, session, profile, known, signal) => this.usageTranscript(host, session, profile, known, signal),

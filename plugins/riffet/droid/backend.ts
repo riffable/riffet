@@ -14,6 +14,7 @@ import { DroidExternalSessions } from './external.js';
 import { readDroidContext, readDroidShare } from './share-read.js';
 import { droidSessionsRoot, validateDroidSessionId } from './history.js';
 import { DroidRuntime, DROID_AUTONOMY_LEVELS, DROID_MODES, listDroidModels, listDroidSlashItems, probeDroidCli } from './runtime.js';
+import { DROID_EXTENSION_LAYOUT } from './extensions.js';
 
 const BACKEND_ID = 'droid';
 const PROFILE_ID = 'local';
@@ -84,6 +85,8 @@ export class DroidBackend implements AgentBackend {
   };
 
   profiles(): AgentProfile[] { return [defaultProfile()]; }
+
+  extensionLayout() { return DROID_EXTENSION_LAYOUT; }
 
   continuationKey(): string { return canonicalPathSync(droidSessionsRoot()); }
 

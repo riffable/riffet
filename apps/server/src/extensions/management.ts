@@ -1,7 +1,5 @@
 import { homedir } from 'node:os';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { samePathSync } from '@riffet/plugin-api/kit';
 import type { ExtensionAction, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { runProcess, type ProcessResult } from '../../../../packages/plugin-api/src/kit/exec.js';
@@ -9,7 +7,6 @@ import { redactConfigDocument } from '../settings/config-documents.js';
 import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { versionAtLeast } from '../backends/shared/cli-version.js';
-import { codexFlavorOf } from '../backends/codex/flavors.js';
 import type { ExtensionContext } from './types.js';
 import { SKILL_SETTINGS_MIN_VERSIONS } from './skill-settings.js';
 
@@ -27,17 +24,12 @@ function string(value: unknown): string | undefined { return typeof value === 's
 
 export function extensionCommand(context: ExtensionContext, args: string[]): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   const { config } = context.profile;
+  // Each backend's layout owns its home/env variables and executable resolution. The fallback
+  // only serves contexts built without a layout (unit fixtures); production contexts always carry one.
   if (context.layout?.command) return context.layout.command(config, args);
-  const env = { ...process.env };
-  const configDir = string(config.configDir);
-  if (context.backendId === 'droid' && configDir && !samePathSync(configDir.replace(/^~(?=\/|$)/, homedir()), path.join(homedir(), '.factory'))) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
-  if (context.backendId === 'claude' && configDir) env.CLAUDE_CONFIG_DIR = configDir;
-  if (context.backendId === 'pi' && configDir) env.PI_CODING_AGENT_DIR = path.resolve(configDir.replace(/^~(?=\/|$)/, homedir()));
-  const flavor = codexFlavorOf(context.backendId);
-  if (flavor) Object.assign(env, flavor.env({ configDir }));
   // These commands manage local configuration; do not add gateway credentials or CLI trust flags.
-  const executable = string(config.executable) ?? (flavor ? process.env[flavor.executableEnv] : context.backendId === 'claude' ? process.env.CLAUDE_CLI : context.backendId === 'pi' ? process.env.PI_CLI : undefined) ?? commands[context.backendId] ?? context.backendId;
-  return { command: resolveCliExecutable({ command: executable }).executable, args, env };
+  const executable = string(config.executable) ?? commands[context.backendId] ?? context.backendId;
+  return { command: resolveCliExecutable({ command: executable }).executable, args, env: { ...process.env } };
 }
 
 export function validateExtensionTarget(value: unknown): string {

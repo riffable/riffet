@@ -309,22 +309,10 @@ export function createTargetList(ctx: ExtensionContext, source: SourceRoot): Ext
   if (skillDir[backendId] && markdownDirectories(ctx, source, 'skill').includes(skillDir[backendId]!)) add({ id: 'skill', label: 'Skill', kind: 'skill', directory: skillDir[backendId]! });
   if (ruleDir[backendId] && markdownDirectories(ctx, source, 'rule').includes(ruleDir[backendId]!)) add({ id: 'rule', label: 'Rule', kind: 'rule', directory: ruleDir[backendId]! });
   if (commandDir[backendId] && markdownDirectories(ctx, source, 'command').includes(commandDir[backendId]!)) add({ id: 'command', label: 'Command', kind: 'command', directory: commandDir[backendId]! });
-  if (backendId === 'codex') add({ id: 'hook', label: 'Hook configuration', kind: 'hook', directory: scope === 'project' ? '.codex' : '', fileName: 'hooks.json' });
-  if (backendId === 'codex') add({ id: 'mcp', label: 'MCP configuration', kind: 'mcp', directory: scope === 'project' ? '.codex' : '', fileName: 'config.toml' });
-  if (backendId === 'traex' && scope === 'user') add({ id: 'mcp', label: 'MCP configuration', kind: 'mcp', directory: '', fileName: 'traecli.toml' });
-  if (backendId === 'claude') {
-    if (scope === 'project') add({ id: 'mcp', label: 'Project MCP servers', kind: 'mcp', directory: '', fileName: '.mcp.json' });
-    add({ id: 'hook', label: 'Hook configuration', kind: 'hook', directory: scope === 'project' ? '.claude' : '', fileName: scope === 'project' ? 'settings.json' : 'settings.json' });
-  }
-  if (backendId === 'droid') {
-    add({ id: 'mcp', label: 'MCP configuration', kind: 'mcp', directory: scope === 'project' ? '.factory' : '', fileName: 'mcp.json' });
-    add({ id: 'hook', label: 'Hook configuration', kind: 'hook', directory: scope === 'project' ? '.factory' : '', fileName: 'hooks.json' });
-  }
-  if (backendId === 'pi') add({ id: 'mcp', label: 'MCP configuration', kind: 'mcp', directory: scope === 'project' ? '.pi' : '', fileName: 'mcp.json' });
-  return targets.map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory,
-    ...(target.fileName?.endsWith('.toml') ? { template: '# MCP servers\n# [mcp_servers.example]\n# command = "your-server-command"\n' } : {}),
-    ...(target.kind === 'hook' ? { template: backendId === 'droid' ? '{}\n' : '{\n  "hooks": {}\n}\n' } : {}),
-  }));
+  // Fixed-file targets (MCP/hook configuration and their templates) are declared by the backend's
+  // `AgentExtensionLayout.create`; this map only covers the markdown directories for contexts
+  // built without a layout (tests and lightweight fakes).
+  return targets.map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory }));
 }
 
 export function isMarkdown(name: string): boolean { return /\.(?:md|mdc|rules)$/i.test(name); }

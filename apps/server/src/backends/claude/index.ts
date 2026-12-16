@@ -2,6 +2,7 @@ import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
+import { CLAUDE_EXTENSION_LAYOUT } from './extensions-layout.js';
 import { randomUUID } from 'node:crypto';
 import { rm, stat, utimes } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -176,6 +177,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
 
 export class ClaudeBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
+    layout: () => CLAUDE_EXTENSION_LAYOUT,
     loaded: (host, project, profile) => this.loadedExtensions(host, project, profile),
   };
   readonly external: NativeDriverExternal = {

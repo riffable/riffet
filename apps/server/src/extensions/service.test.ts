@@ -7,6 +7,16 @@ import type { NativeBackendProfileConfig } from '../backends/types.js';
 import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
 import { ExtensionService } from './service.js';
 import type { ExtensionContext } from './types.js';
+import { CODEX_EXTENSION_LAYOUT, TRAEX_EXTENSION_LAYOUT } from '../backends/codex/extensions-layout.js';
+import { CLAUDE_EXTENSION_LAYOUT } from '../backends/claude/extensions-layout.js';
+import { PI_EXTENSION_LAYOUT } from '../backends/pi/extensions-layout.js';
+
+const BACKEND_LAYOUTS: Partial<Record<ExtensionContext['backendId'], AgentExtensionLayout>> = {
+  codex: CODEX_EXTENSION_LAYOUT,
+  traex: TRAEX_EXTENSION_LAYOUT,
+  claude: CLAUDE_EXTENSION_LAYOUT,
+  pi: PI_EXTENSION_LAYOUT,
+};
 
 const roots: string[] = [];
 let tempRoot: string;
@@ -55,7 +65,8 @@ function makeContext(backendId: ExtensionContext['backendId'], userDir: string, 
   const profile: NativeBackendProfileConfig = {
     id: 'profile-test', backendId, name: 'Test profile', config: { configDir: userDir },
   };
-  return { backendId, profile, ...(backendId === 'cursor' ? { layout: CURSOR_EXTENSION_LAYOUT } : {}), ...(project ? { project } : {}) };
+  const layout = backendId === 'cursor' ? CURSOR_EXTENSION_LAYOUT : BACKEND_LAYOUTS[backendId];
+  return { backendId, profile, ...(layout ? { layout } : {}), ...(project ? { project } : {}) };
 }
 
 async function put(root: string, relative: string, content: string): Promise<string> {
