@@ -200,29 +200,26 @@ internal fun SubagentScreen(
                 // the child lane's own `items`, `loaded`, and `error` instead of gating on `transcript`.
                 when {
                     entering -> Box(Modifier.fillMaxSize())
-                    items.isNotEmpty() -> Box(Modifier.fillMaxSize()) {
-                        Timeline(
-                            contentPadding = chromePadding,
-                            layout = layout,
-                            tail = items.lastOrNull(),
-                            onToggleProcess = folds::toggle,
-                            modifier = Modifier.fillMaxSize(),
-                            root = project?.cwd,
-                            onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
-                            listState = listState,
-                            // The child pages its own lane bidirectionally the way the parent pages the main one.
-                            onReachTop = { if (hasOlderHistory && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
-                            reachTopKey = listOf(anotherLaneLoading, loadingOlderHistory, hasOlderHistory, items.firstOrNull()?.key, page?.requestedRefreshRevision),
-                            follow = follow,
-                            hasOlderHistory = hasOlderHistory,
-                            hasNewerHistory = hasNewerHistory,
-                            loadingNewerHistory = loadingNewerHistory,
-                            onReachBottom = { if (hasNewerHistory && !loadingNewerHistory) store.loadNewerSubagent(target.toolCallId) },
-                            reachBottomKey = listOf(loadingNewerHistory, hasNewerHistory, items.lastOrNull()?.key, page?.requestedRefreshRevision),
-                            onReaderAtEndChanged = { atEnd -> store.setSubagentReaderAtEnd(target.toolCallId, atEnd) },
-                        )
-                        TranscriptTopScrim(chromePadding)
-                    }
+                    items.isNotEmpty() -> Timeline(
+                        contentPadding = chromePadding,
+                        layout = layout,
+                        tail = items.lastOrNull(),
+                        onToggleProcess = folds::toggle,
+                        modifier = Modifier.fillMaxSize(),
+                        root = project?.cwd,
+                        onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
+                        listState = listState,
+                        // The child pages its own lane bidirectionally the way the parent pages the main one.
+                        onReachTop = { if (hasOlderHistory && !anotherLaneLoading) store.loadOlderSubagent(target.toolCallId) },
+                        reachTopKey = listOf(anotherLaneLoading, loadingOlderHistory, hasOlderHistory, items.firstOrNull()?.key, page?.requestedRefreshRevision),
+                        follow = follow,
+                        hasOlderHistory = hasOlderHistory,
+                        hasNewerHistory = hasNewerHistory,
+                        loadingNewerHistory = loadingNewerHistory,
+                        onReachBottom = { if (hasNewerHistory && !loadingNewerHistory) store.loadNewerSubagent(target.toolCallId) },
+                        reachBottomKey = listOf(loadingNewerHistory, hasNewerHistory, items.lastOrNull()?.key, page?.requestedRefreshRevision),
+                        onReaderAtEndChanged = { atEnd -> store.setSubagentReaderAtEnd(target.toolCallId, atEnd) },
+                    )
                     streamError != null -> TranscriptMessage(
                         modifier = Modifier.fillMaxSize().padding(chromePadding),
                         title = stringResource(Res.string.session_connection_failed),

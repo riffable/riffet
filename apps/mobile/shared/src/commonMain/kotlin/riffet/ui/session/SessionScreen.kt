@@ -3,14 +3,8 @@ package riffet.ui.session
 import riffet.ui.design.JumpToLatest
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.dropsWithScrollAway
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
@@ -1374,7 +1368,6 @@ fun SessionScreen(
                                 onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
                             }
-                            TranscriptTopScrim(chromePadding, tint = header?.tint?.invoke())
                         }
                     }
                 }
@@ -1826,44 +1819,6 @@ private fun TranscriptSkeleton(modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-/**
- * Draw-phase top scrim inside the recorded transcript body: keeps the status-bar band opaque so
- * scrolled images never smear harsh blotches behind the clock, and softly feathers the lower edge
- * below the top bar so scrolled prose never hard-clips.
- */
-@Composable
-internal fun TranscriptTopScrim(chromePadding: PaddingValues, tint: Color? = null) {
-    val hasWallpaper = riffet.ui.theme.LocalAppearanceResources.current?.background != null
-    val scrimColor = tint ?: LocalRiffetSurfaces.current.page
-    if (hasWallpaper || scrimColor.alpha < 1f) return
-    val statusBars = WindowInsets.statusBars
-    Spacer(
-        Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val topBarPx = chromePadding.calculateTopPadding().toPx()
-                if (topBarPx <= 0f) return@drawBehind
-                val statusPx = statusBars.getTop(this).toFloat()
-                val fadePx = 16.dp.toPx()
-                val totalHeight = (topBarPx + fadePx).coerceAtMost(size.height)
-                if (totalHeight <= 0f) return@drawBehind
-                val statusStop = (statusPx / totalHeight).coerceIn(0f, 1f)
-                val barStop = (topBarPx / totalHeight).coerceIn(statusStop, 1f)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to scrimColor,
-                        statusStop to scrimColor.copy(alpha = 0.96f),
-                        barStop to scrimColor.copy(alpha = 0.86f),
-                        1f to scrimColor.copy(alpha = 0f),
-                        startY = 0f,
-                        endY = totalHeight,
-                    ),
-                    size = Size(size.width, totalHeight),
-                )
-            },
-    )
 }
 
 private class LastRows {
