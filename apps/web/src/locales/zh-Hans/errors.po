@@ -3178,6 +3178,11 @@ msgid "error.PATH_NOT_FOUND"
 msgstr "目录不存在"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_OUTSIDE_PROJECT"
+msgstr "路径超出允许的目录范围"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.PAYLOAD_TOO_LARGE"
 msgstr "事件内容超过 16 KiB 上限"

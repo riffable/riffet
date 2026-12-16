@@ -95,6 +95,10 @@
     "zh": "目录不存在",
     "en": "The directory does not exist"
   },
+  "PATH_OUTSIDE_PROJECT": {
+    "zh": "路径超出允许的目录范围",
+    "en": "The path is outside the allowed directory"
+  },
   "UNSAFE_DIRECTORY_PATH": {
     "zh": "目录路径不安全，已停止操作",
     "en": "The directory path is unsafe; the operation was stopped"

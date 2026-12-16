@@ -2,7 +2,7 @@ import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import { withStandingProbe } from './standing.js';
-import { extensionsOffNames } from '../../extensions/toggles.js';
+import { extensionsOffNames } from '../../extension-toggles.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { CLAUDE_EXTENSION_LAYOUT } from './extensions-layout.js';
 import { randomUUID } from 'node:crypto';

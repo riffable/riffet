@@ -3178,6 +3178,11 @@ msgid "error.PATH_NOT_FOUND"
 msgstr "The directory does not exist"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/files.json
+msgid "error.PATH_OUTSIDE_PROJECT"
+msgstr "The path is outside the allowed directory"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.PAYLOAD_TOO_LARGE"
 msgstr "The event payload exceeds the 16 KiB limit"

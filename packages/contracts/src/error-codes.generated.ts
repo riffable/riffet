@@ -636,6 +636,7 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   PATH_DENIED: undefined,
   PATH_ESCAPE: undefined,
   PATH_NOT_FOUND: undefined,
+  PATH_OUTSIDE_PROJECT: undefined,
   PAYLOAD_TOO_LARGE: undefined,
   PI_SESSION_NOT_FOUND: 'provider',
   PINNED_DOC_TOO_LARGE: undefined,
