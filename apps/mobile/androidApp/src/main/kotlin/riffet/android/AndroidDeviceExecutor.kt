@@ -30,6 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import riffet.contracts.DEVICE_BUDGET_PHOTO_MAX_BYTES
 import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
@@ -199,7 +200,7 @@ internal class AndroidDeviceExecutor(private val rawContext: Context, private va
         }
     }
 
-    /** The photo as the server's attachment body; past [PHOTO_MAX_EDGE] or [PHOTO_MAX_BYTES] it is re-encoded smaller. */
+    /** The photo as the server's attachment body; past [PHOTO_MAX_EDGE] or [DEVICE_BUDGET_PHOTO_MAX_BYTES] it is re-encoded smaller. */
     private fun encode(uri: Uri): DeviceFileUpload? {
         val resolver = context.contentResolver
         val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
@@ -209,7 +210,7 @@ internal class AndroidDeviceExecutor(private val rawContext: Context, private va
         val height = bounds.outHeight.takeIf { it > 0 }
         val mime = (if (uri.scheme == "file") null else resolver.getType(uri)) ?: bounds.outMimeType ?: "image/jpeg"
         val edge = maxOf(width ?: 0, height ?: 0)
-        if (bytes.size <= PHOTO_MAX_BYTES && edge <= PHOTO_MAX_EDGE) {
+        if (bytes.size.toLong() <= DEVICE_BUDGET_PHOTO_MAX_BYTES && edge <= PHOTO_MAX_EDGE) {
             return DeviceFileUpload(name(mime), mime, Base64.encodeToString(bytes, Base64.NO_WRAP), width, height)
         }
         var sample = 1
@@ -295,7 +296,6 @@ internal class AndroidDeviceExecutor(private val rawContext: Context, private va
         const val FRESH_FIX_MILLIS = 60_000L
         const val FIX_TIMEOUT_MILLIS = 20_000L
         const val PHOTO_MAX_EDGE = 4096
-        const val PHOTO_MAX_BYTES = 12 * 1024 * 1024
         val BLOCKED_SCHEMES = setOf("file", "content", "intent", "javascript", "data", "android-app")
     }
 }

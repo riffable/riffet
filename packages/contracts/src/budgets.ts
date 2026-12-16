@@ -29,9 +29,22 @@ export const CLIENT_WORK_BUDGET = {
 
 /** Transcript rows one lane keeps in memory (docs/SYNC-V3.md 预算); past either cap the rows farthest from the reader go. */
 export const LANE_WINDOW = {
-  mac: { rows: 1_500, bytes: 6 * MIB },
+  mac: {
+    rows: 1_500,
+    bytes: 6 * MIB,
+    /** Byte cap of the initial snapshot request the Mac asks for; omitted on other form factors, which take the server default. */
+    snapshotBytes: 1 * MIB,
+  },
   web: { rows: 2_000, bytes: 8 * MIB },
   phone: { rows: 800, bytes: 4 * MIB },
+} as const;
+
+/**
+ * Device-call capture ceilings on a phone (docs/DEVICES.md): a photo at or under `photoMaxBytes`
+ * and the edge limit is uploaded as captured; past it the device re-encodes a smaller JPEG.
+ */
+export const DEVICE_BUDGET = {
+  photoMaxBytes: 12 * MIB,
 } as const;
 
 /** Web in-memory hot session runtime pool: keeps recent conversations warm across switches without starving HTTP/1.1 connection slots. */

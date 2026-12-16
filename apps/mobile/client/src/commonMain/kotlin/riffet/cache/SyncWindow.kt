@@ -2,6 +2,7 @@ package riffet.cache
 
 import riffet.contracts.LANE_WINDOW_MAC_BYTES
 import riffet.contracts.LANE_WINDOW_MAC_ROWS
+import riffet.contracts.LANE_WINDOW_MAC_SNAPSHOT_BYTES
 import riffet.contracts.LANE_WINDOW_PHONE_BYTES
 import riffet.contracts.LANE_WINDOW_PHONE_ROWS
 
@@ -24,7 +25,7 @@ data class SyncWindow(
             rows = LANE_WINDOW_MAC_ROWS,
             bytes = LANE_WINDOW_MAC_BYTES,
             snapshotRows = 600,
-            snapshotBytes = 1L * MIB,
+            snapshotBytes = LANE_WINDOW_MAC_SNAPSHOT_BYTES,
             pageRows = 200,
             pageBytes = 512L * KIB,
         )
@@ -42,4 +43,3 @@ data class SyncWindow(
 internal expect val platformSyncWindow: SyncWindow
 
 private const val KIB = 1024L
-private const val MIB = 1024L * KIB

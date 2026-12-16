@@ -10,9 +10,6 @@
     "apps/macos/Riffet/Features/Transcript/TranscriptController.swift": 1,
     "apps/macos/Riffet/Services/GitUpdates.swift": 1,
     "apps/macos/Riffet/Theme/AppearanceCache.swift": 1,
-    "apps/mobile/androidApp/src/main/kotlin/riffet/android/AndroidDeviceExecutor.kt": 1,
-    "apps/mobile/client/src/commonMain/kotlin/riffet/cache/SyncWindow.kt": 1,
-    "apps/mobile/client/src/commonMain/kotlin/riffet/shared/RiffetApiPlugins.kt": 1,
     "apps/mobile/iosApp/Riffet/App/ResourceClient.swift": 1,
     "apps/mobile/iosApp/Riffet/Features/Inspector/TerminalPage.swift": 1
   },
