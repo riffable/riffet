@@ -44,6 +44,91 @@ export interface LaneFacts {
 export type QueueHold = NonNullable<NativeQueue['held']>;
 export interface Admission { next?: Run; held?: QueueHold; waitsForConfig?: true }
 
+/** Provider and runtime boundary facts shared by queue admission, post-ensure recheck, and retry classification. */
+export interface RuntimeHoldFacts {
+  status: NativeStatus | undefined;
+  /** Direct provider evidence; `null` confirms the surface can take input even if journal activity lags. */
+  providerHold?: 'attention' | 'turn_running' | null;
+  /** A released, unheard main turn may still be running on the current runtime (`hasReleasedUnheardTurn`). */
+  releasedUnheard: boolean;
+  /** The session has a config change that only a relaunch applies (`relaunchesForPendingConfig` and `configPending`). */
+  pendingRelaunch?: boolean;
+  /** The provider would take a message into its own inbox while it starts as well (`acceptsInputWhileBusy`). */
+  waitsWhileStarting?: boolean;
+  /**
+   * True when re-checking after `runtime.ensure()` right before writing. A freshly spawned CLI reporting
+   * `phase: 'starting'` with a `turn_running` provider hold is allowed into the backend's send path (which
+   * waits for its prompt) unless `waitsWhileStarting`, `releasedUnheard`, or `pendingRelaunch` holds it.
+   */
+  afterEnsure?: boolean;
+}
+
+export interface RuntimeHold {
+  reason: 'attention' | 'turn_running';
+  waitsForConfig?: true;
+  code: 'CLI_INTERACTION_REQUIRED' | 'CLI_BUSY';
+  message: string;
+}
+
+/**
+ * Single runtime-status gate shared by `admission` (pre-dispatch), `ExecutionAdapter.startTurn` (post-ensure),
+ * and `SessionActor.recoverDelivery` (soft-wait classification). Keeping one rule guarantees that a snapshot
+ * admitted by the queue cannot be rejected by the adapter's own pre-write recheck.
+ */
+export function runtimeAdmissionHold(facts: RuntimeHoldFacts): RuntimeHold | undefined {
+  const { status, providerHold, releasedUnheard, pendingRelaunch, waitsWhileStarting, afterEnsure } = facts;
+  if (status?.phase === 'attention' || status?.interaction) {
+    return {
+      reason: 'attention',
+      ...(pendingRelaunch && Boolean(providerHold) ? { waitsForConfig: true as const } : {}),
+      code: 'CLI_INTERACTION_REQUIRED',
+      message: status.requiredAction ? 'Handle the pending action first' : 'Handle the pending confirmation first',
+    };
+  }
+  if (providerHold === 'attention') {
+    return {
+      reason: 'attention',
+      ...(pendingRelaunch ? { waitsForConfig: true as const } : {}),
+      code: 'CLI_INTERACTION_REQUIRED',
+      message: 'Handle the pending confirmation first',
+    };
+  }
+  if (providerHold === 'turn_running') {
+    const launchingBoot = afterEnsure && status?.phase === 'starting' && !status.activeTurn && !waitsWhileStarting && !releasedUnheard && !pendingRelaunch;
+    if (!launchingBoot) {
+      return {
+        reason: 'turn_running',
+        ...(pendingRelaunch ? { waitsForConfig: true as const } : {}),
+        code: 'CLI_BUSY',
+        message: 'A turn is already running',
+      };
+    }
+  }
+  // Released history does not waive the provider's current execution boundary,
+  // but an offline CLI must still be admitted so the worker can launch or reconnect it.
+  // Background tasks never block an ordinary send on an idle prompt — only a pending relaunch
+  // (which would terminate the CLI process) waits for them.
+  const verifiedRelaunch = Boolean(pendingRelaunch && providerHold === null);
+  if (!verifiedRelaunch && releasedUnheard
+    && (!status || (status.phase !== 'idle' && status.phase !== 'offline') || Boolean(status.activeTurn)
+      || (providerHold !== null && Boolean(status.activity?.compacting)))) {
+    return { reason: 'turn_running', code: 'CLI_BUSY', message: 'Finish active or compacting work first' };
+  }
+  if (!verifiedRelaunch && status?.phase === 'busy') {
+    return { reason: 'turn_running', code: 'CLI_BUSY', message: 'A turn is already running' };
+  }
+  // The relaunch that applies a pending config waits for the CLI's turn and background work to finish; admitting the
+  // message now would only have the backend refuse it (CLI_BUSY) and put it back, over and over.
+  if (pendingRelaunch && providerHold !== null && status?.phase !== 'offline'
+    && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) {
+    return { reason: 'turn_running', waitsForConfig: true, code: 'CLI_BUSY', message: 'Finish active or background work first' };
+  }
+  if (status?.phase === 'starting' && waitsWhileStarting) {
+    return { reason: 'turn_running', code: 'CLI_BUSY', message: 'The CLI is still starting' };
+  }
+  return undefined;
+}
+
 const IN_FLIGHT = new Set(['preparing', 'dispatching', 'input_sent', 'observed', 'uncertain']);
 
 /** A message that was a steer first (`timings.fallbackAt`). */
@@ -128,19 +213,8 @@ export function admission(facts: LaneFacts): Admission {
   const earlier = holding[0];
   if (earlier) return held(agree('native/lane.admission.earlier', earlier.native!.delivery === 'observed', lifecycleOf(earlier)!.ingress.kind === 'delivered') ? 'turn_running' : 'sending', earlier.id);
   if (facts.sending) return held('sending');
-  if (status?.phase === 'attention') return held('attention', undefined, facts.pendingRelaunch && Boolean(facts.providerHold));
-  if (facts.providerHold) return held(facts.providerHold, undefined, facts.pendingRelaunch);
-  // Released history does not waive the provider's current execution boundary,
-  // but an offline CLI must still be admitted so the worker can launch or reconnect it.
-  const verifiedRelaunch = facts.pendingRelaunch && facts.providerHold === null;
-  if (!verifiedRelaunch && facts.releasedUnheard
-    && (!status || (status.phase !== 'idle' && status.phase !== 'offline') || status.activeTurn || (facts.providerHold !== null && (status.activity?.background || status.activity?.compacting)))) return held('turn_running');
-  if (!verifiedRelaunch && status?.phase === 'busy') return held('turn_running');
-  // The relaunch that applies a pending config waits for the CLI's turn and background work to finish; admitting the
-  // message now would only have the backend refuse it (CLI_BUSY) and put it back, over and over.
-  if (facts.pendingRelaunch && facts.providerHold !== null && status?.phase !== 'offline'
-    && (status?.activeTurn || status?.activity?.background || status?.activity?.compacting)) return held('turn_running', undefined, true);
-  if (status?.phase === 'starting' && facts.waitsWhileStarting) return held('turn_running');
+  const runtimeHold = runtimeAdmissionHold(facts);
+  if (runtimeHold) return held(runtimeHold.reason, undefined, runtimeHold.waitsForConfig);
   if (next && facts.retryAt(next.id) > facts.now) return held('retrying');
   return next ? { next } : {};
 }

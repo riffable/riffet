@@ -6,7 +6,7 @@ import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
 import { AppError, isNativeOperationDeferred, errorRefOf, runFailure } from '../errors.js';
 import { safeDiagnostic } from '../../../../packages/plugin-api/src/kit/error-diagnostics.js';
-import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, steerTurnEnded, type Admission } from './lane.js';
+import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, runtimeAdmissionHold, steerTurnEnded, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import { ExecutionAdapter, type TurnDeliveryResult } from './execution-adapter.js';
 import { Mailbox } from './mailbox.js';
@@ -27,7 +27,7 @@ import {
 } from './actor-blockage.js';
 import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
 import { agree, lifecycleOf, steerTargetOf } from '../store/run-lifecycle.js';
-import { endedBeforeStop, steerRun } from '../store/runs.js';
+import { endedBeforeStop, hasReleasedUnheardTurn, steerRun } from '../store/runs.js';
 import type { RunEvent } from '../store/run-machine.js';
 
 /** Where an input stands on its way in: the older `delivery` values up to the write, and `other` past or beside it. */
@@ -417,8 +417,9 @@ export class SessionActor {
     const releaseAt = !this.mailbox.pending && !dispatch ? this.maybeReleaseAfterLaterTurn(runs) : undefined;
     this.scheduleTimer(runs, checkedAt, releaseAt);
     const phase = this.phase(runs);
-    // The trace follows a released input too: its late receipt is the line that explains a correction.
-    this.traced?.record([...runs, ...this.store.listReconcilableRuns(this.sessionId)], phase, cause, id => { try { return this.store.getRun(id); } catch { return undefined; } });
+    // The trace follows a released input too: its late receipt is the line that explains a correction,
+    // without replaying ancient unchanged reconcilable runs on every wake after idle eviction.
+    this.traced?.record(runs, phase, cause, id => { try { return this.store.getRun(id); } catch { return undefined; } }, this.store.listReconcilableRuns(this.sessionId));
     // An operation ending (a stop, a recovery, a send) can change the queue clients see with no run or provider
     // status changing alongside it, so nothing else would push it to them.
     if (phase !== this.announcedPhase) {
@@ -609,7 +610,7 @@ export class SessionActor {
   private admission(sessionId: string, runs: readonly Run[], status = this.readStatus(sessionId)): Admission {
     const session = this.store.getSession(sessionId);
     return admission({
-      runs, releasedUnheard: this.store.listReconcilableRuns(sessionId).length > 0, status,
+      runs, releasedUnheard: hasReleasedUnheardTurn(session, this.store.listReconcilableRuns(sessionId), id => this.store.findTerminal(id)), status,
       sending: this.worker !== undefined, stopping: this.interrupting,
       recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId) || pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.host.workspaceReserved(session),
@@ -729,10 +730,17 @@ export class SessionActor {
       if (isNativeOperationDeferred(code)) {
         const { blockedAt: since, ...timings } = run.native?.timings ?? {};
         const session = this.store.getSession(run.sessionId);
-        const pendingRelaunch = session.configPending && this.traits(session.backendId).relaunchesForPendingConfig;
+        const pendingRelaunch = Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig);
         const providerHold = this.native.dispatchHold?.(session);
         const status = this.readStatus(run.sessionId);
-        const softWait = pendingRelaunch || providerHold || status?.phase === 'busy' || status?.phase === 'attention';
+        const runtimeHold = runtimeAdmissionHold({
+          status,
+          providerHold,
+          releasedUnheard: hasReleasedUnheardTurn(session, this.store.listReconcilableRuns(run.sessionId), id => this.store.findTerminal(id)),
+          pendingRelaunch,
+          waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
+        });
+        const softWait = pendingRelaunch || Boolean(runtimeHold);
         const blockedAt = (code === 'CLI_BUSY' || code === 'CLI_INTERACTION_REQUIRED') && !softWait ? since ?? now() : undefined;
         const limit = this.options.busyLimitMs ?? CLI_BUSY_LIMIT_MS;
         // Why the backend turned the message back. Without it a run that waited for minutes leaves no trace of which check held it.
@@ -744,7 +752,7 @@ export class SessionActor {
           return;
         }
         // Once the provider advertises the obstruction, only observation can move the queue.
-        if (providerHold || status?.phase === 'busy' || status?.phase === 'attention') this.nextAttempt.delete(run.id);
+        if (runtimeHold) this.nextAttempt.delete(run.id);
         else this.nextAttempt.set(run.id, now() + 1500);
         const refusal: RunEvent = blockedAt === undefined ? { type: 'deferred' }
           : { type: 'refused', at: blockedAt, reason: code === 'CLI_INTERACTION_REQUIRED' ? 'interaction' : 'cli_busy' };

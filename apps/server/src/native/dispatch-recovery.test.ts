@@ -3,6 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeDeliveryState, NativeStatus, NativeWorkbenchEvent, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { NativeDispatcher, type DispatchObservation, type NativeDispatcherBackend } from './dispatch.js';
+import { runtimeAdmissionHold } from './lane.js';
+import { hasReleasedUnheardTurn } from '../store/runs.js';
 import { SERVER_BUDGET, WORKBENCH_APPEARANCE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { seedNativeRun } from '../store/testing.js';
 
@@ -626,6 +628,99 @@ describe('NativeDispatcher recovery, observation and delivery blockages', () => 
       expect(backend.writes).toEqual([]);
       expect(store.getRun(next.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued', stage: 'waiting' } });
     } finally { await dispatcher.close(); store.close(); }
+  });
+
+  it.each([
+    { label: 'released steer + idle dispatchHold', steer: true, dispatchHold: () => null as null },
+    { label: 'released message + idle dispatchHold', steer: false, dispatchHold: () => null as null },
+    { label: 'released message without dispatchHold', steer: false, dispatchHold: undefined },
+  ])('dispatches on first attempt while background tasks run ($label)', async ({ steer, dispatchHold }) => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = createSession();
+    const old = steer
+      ? store.acceptNativeRun(session.id, 'old-steer', input('old steer'), config, session.configRevision, { target: { nativeSessionId: session.cursorSessionId!, turnId: 'stopped-turn' } })
+      : accept(session.id, 'old-msg', 'old input');
+    seedNativeRun(store, old.id, ['queued'], {
+      delivery: 'uncertain',
+      stage: steer ? 'steer_stopped' : 'confirmation',
+      queueReleasedAt: new Date(0).toISOString(),
+    }, { state: 'interrupted' });
+    const next = accept(session.id, 'while-bg-runs', 'is python running locally');
+    const backend = Object.assign(new FakeNative(store), dispatchHold ? { dispatchHold } : {});
+    backend.argvInitialPrompt = false;
+    backend.currentStatus = { phase: 'idle', activity: { compacting: false, background: 2 } };
+    const runtime = makeRuntime();
+    const send = new NativeDispatcher(store, backend, runtime, workspace as never, { intervalMs: 30 });
+    try {
+      expect(send.queue(session.id, backend.currentStatus)).toEqual({ next: next.id });
+      send.kick();
+      await until(() => backend.writes.length === 1, 'dispatched while background tasks run');
+      expect(backend.writes).toEqual([{ sessionId: session.id, text: 'is python running locally' }]);
+      expect(store.getRun(next.id).native?.attempt).toBe(1);
+    } finally { await send.close(); store.close(); }
+  });
+
+  it('never lets post-ensure runtimeAdmissionHold reject a snapshot that pre-dispatch admission allowed', () => {
+    const phases: Array<NativeStatus['phase']> = ['offline', 'starting', 'idle', 'busy', 'attention'];
+    const holds: Array<'attention' | 'turn_running' | null | undefined> = [undefined, null, 'turn_running', 'attention'];
+    for (const phase of phases) {
+      for (const hasInteraction of [false, true]) {
+        for (const hasActiveTurn of [false, true]) {
+          for (const background of [0, 1]) {
+            for (const compacting of [false, true]) {
+              const status: NativeStatus = {
+                phase,
+                ...(hasInteraction ? { interaction: { id: 'i1', revision: 'r1', kind: 'permission' as const, title: 'Approve', options: [], actions: [] } } : {}),
+                ...(hasActiveTurn ? { activeTurn: { nativeSessionId: 'chat-1', turnId: 'turn-1' } } : {}),
+                activity: { compacting, background },
+              };
+              for (const providerHold of holds) {
+                for (const releasedUnheard of [false, true]) {
+                  for (const pendingRelaunch of [false, true]) {
+                    for (const waitsWhileStarting of [false, true]) {
+                      const facts = { status, providerHold, releasedUnheard, pendingRelaunch, waitsWhileStarting };
+                      if (!runtimeAdmissionHold(facts)) {
+                        expect(runtimeAdmissionHold({ ...facts, afterEnsure: true })).toBeUndefined();
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('scopes hasReleasedUnheardTurn to main messages that can still belong to the current runtime', () => {
+    const { store, createSession, accept } = setup();
+    try {
+      const created = createSession();
+      const terminalId = `terminal-${created.id}`;
+      const session = store.updateSession(created.id, { terminalId });
+      saveNativeTerminal(store, session, 'running', 2);
+      const findTerminal = (id: string) => store.findTerminal(id);
+
+      const stoppedSteer = store.acceptNativeRun(session.id, 's1', input('steer'), config, session.configRevision, { target: { nativeSessionId: session.cursorSessionId!, turnId: 't0' } });
+      seedNativeRun(store, stoppedSteer.id, ['queued'], { delivery: 'uncertain', stage: 'steer_stopped', terminalId, terminalEpoch: 2, queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
+      expect(hasReleasedUnheardTurn(session, [store.getRun(stoppedSteer.id)], findTerminal)).toBe(false);
+
+      const oldEpoch = accept(session.id, 'm-old-epoch', 'old epoch');
+      seedNativeRun(store, oldEpoch.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId, terminalEpoch: 1, queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
+      expect(hasReleasedUnheardTurn(session, [store.getRun(oldEpoch.id)], findTerminal)).toBe(false);
+
+      const oldChat = accept(session.id, 'm-old-chat', 'old chat');
+      seedNativeRun(store, oldChat.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', nativeSessionId: 'earlier-chat', terminalId, terminalEpoch: 2, queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
+      expect(hasReleasedUnheardTurn(session, [store.getRun(oldChat.id)], findTerminal)).toBe(false);
+
+      const currentMsg = accept(session.id, 'm-current', 'same runtime');
+      seedNativeRun(store, currentMsg.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation', terminalId, terminalEpoch: 2, queueReleasedAt: new Date(0).toISOString() }, { state: 'interrupted' });
+      expect(hasReleasedUnheardTurn(session, [store.getRun(currentMsg.id)], findTerminal)).toBe(true);
+
+      store.updateTerminal(terminalId, { state: 'exited' });
+      expect(hasReleasedUnheardTurn(session, [store.getRun(currentMsg.id)], findTerminal)).toBe(false);
+    } finally { store.close(); }
   });
 
   it('publishes a bounded stop blockage while a streamed stop waits for the CLI', async () => {

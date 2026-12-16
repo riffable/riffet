@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CapturedSessionReference, NativeDeliveryState, NativeRunConfig,
-  NativeRunDetails, NativeRunInput, NativeTurnTarget, Run, RunMetrics, Session,
+  NativeRunDetails, NativeRunInput, NativeTurnTarget, Run, RunMetrics, Session, TerminalInfo,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
@@ -507,6 +507,32 @@ export function listActiveRuns(port: StorePort, sessionId?: string): IdentifiedR
  */
 export function listReconcilableRuns(port: StorePort, sessionId?: string): IdentifiedRun[] {
   return listBucket(port, 'reconcilable', sessionId);
+}
+
+/**
+ * Whether any reconcilable run could still be executing an unheard foreground turn on the session's
+ * current runtime. Steers never own a turn, and runs bound to a different native chat or an exited /
+ * replaced terminal epoch remain reconcilable only for late-receipt history correction.
+ */
+export function hasReleasedUnheardTurn(
+  session: Pick<Session, 'nativeSessionId' | 'terminalId'>,
+  reconcilable: readonly Run[],
+  findTerminal?: (terminalId: string) => Pick<TerminalInfo, 'state' | 'epoch'> | undefined,
+): boolean {
+  return reconcilable.some(run => {
+    const native = run.native;
+    if (!native) return false;
+    if (steerRun(run, 'store/runs.hasReleasedUnheardTurn.steer')) return false;
+    if (native.nativeSessionId && session.nativeSessionId && native.nativeSessionId !== session.nativeSessionId) return false;
+    if (native.terminalId) {
+      if (session.terminalId !== native.terminalId) return false;
+      const terminal = findTerminal?.(native.terminalId);
+      if (terminal && (terminal.state === 'exited' || (native.terminalEpoch !== undefined && terminal.epoch !== native.terminalEpoch))) {
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 export function listRecentNativeRuns(port: StorePort, sessionId: string, limit = 100): IdentifiedRun[] {

@@ -49,14 +49,27 @@ export class DispatchTrace {
 
   constructor(private readonly sessionId: string, private readonly log: (entry: DispatchTraceEntry) => void) {}
 
-  /** `finished` reads a run that is no longer unfinished, to report where it ended. */
-  record(runs: readonly Run[], phase: SessionPhase, cause: TraceSource, finished: (runId: string) => Run | undefined): void {
-    const unfinished = new Set(runs.map(run => run.id));
-    for (const run of runs) this.report(run, true, cause);
+  /**
+   * `finished` reads a run that is no longer unfinished, to report where it ended.
+   * `reconcilable` runs already in history when the trace starts are seeded silently so idle eviction
+   * does not replay ancient released runs on every wake; later transitions (e.g. a late receipt) are
+   * still logged with `from` and `to`.
+   */
+  record(runs: readonly Run[], phase: SessionPhase, cause: TraceSource, finished: (runId: string) => Run | undefined, reconcilable: readonly Run[] = []): void {
+    const unfinished = new Set<string>();
+    for (const run of runs) {
+      unfinished.add(run.id);
+      this.report(run, true, cause, false);
+    }
+    for (const run of reconcilable) {
+      if (unfinished.has(run.id)) continue;
+      unfinished.add(run.id);
+      this.report(run, true, cause, true);
+    }
     for (const id of [...this.runs.keys()]) {
       if (unfinished.has(id)) continue;
       const run = finished(id);
-      if (run) this.report(run, false, cause);
+      if (run) this.report(run, false, cause, false);
       this.runs.delete(id);
     }
     if (phase === this.phase) return;
@@ -68,13 +81,14 @@ export class DispatchTrace {
 
   clear(): void { this.runs.clear(); }
 
-  private report(run: Run, unfinished: boolean, source: TraceSource): void {
+  private report(run: Run, unfinished: boolean, source: TraceSource, seedOnlyIfUnseen: boolean): void {
     const native = run.native;
     if (!native) return;
     const from = this.runs.get(run.id);
     const to = native.stage ? `${native.delivery}/${native.stage}` : native.delivery;
     if (from === to) return;
     if (unfinished) this.runs.set(run.id, to);
+    if (!from && seedOnlyIfUnseen) return;
     this.log({ event: 'run', session: this.sessionId, run: run.id, ...(native.intent ? { intent: native.intent } : {}),
       ...(from ? { from } : {}), to, state: run.state, attempt: native.attempt,
       ...(native.diagnostic?.code ? { code: native.diagnostic.code } : {}), source,

@@ -10,7 +10,7 @@ import type { SessionBlockage } from '../../../../packages/contracts/src/control
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
-import { unconfirmedRun } from '../store/runs.js';
+import { hasReleasedUnheardTurn, unconfirmedRun } from '../store/runs.js';
 import { admission, queueOf } from './lane.js';
 import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
 import type { StopAccepted } from './actor-interrupt.js';
@@ -307,7 +307,7 @@ export class NativeDispatcher {
     if (actor) return actor.queue(status);
     const session = this.store.getSession(sessionId);
     return queueOf(admission({
-      runs: this.store.listActiveRuns(sessionId), releasedUnheard: this.store.listReconcilableRuns(sessionId).length > 0, status,
+      runs: this.store.listActiveRuns(sessionId), releasedUnheard: hasReleasedUnheardTurn(session, this.store.listReconcilableRuns(sessionId), id => this.store.findTerminal(id)), status,
       sending: false, stopping: false, recovering: pendingStopReplacement(this.store, sessionId),
       workspaceReserved: this.workspaceReserved(session),
       waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),

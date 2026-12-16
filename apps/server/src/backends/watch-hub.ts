@@ -10,7 +10,7 @@ import type { JournalFeed } from '../journal/feed.js';
 import { OutputRateTracker } from '../metrics/output-rate.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
-import { isDeliveringRun } from '../store/runs.js';
+import { hasReleasedUnheardTurn, isDeliveringRun } from '../store/runs.js';
 import { ACTIVE_SESSION_STATES } from '../store/shared.js';
 import type { TranscriptIngest } from '../sync/ingest.js';
 import { BackendCatalog, safeBackendReason } from './catalog.js';
@@ -286,8 +286,12 @@ export class WatchHub {
 
   private hasUnfinishedRun(sessionId: string): boolean {
     try {
-      const journalBacked = this.deps.catalog.traits(backendIdOf(this.deps.store.getSession(sessionId))).statusFromJournalTurns;
-      return this.deps.store.listActiveRuns(sessionId).length > 0 || Boolean(journalBacked) && this.deps.store.listReconcilableRuns(sessionId).length > 0;
+      const session = this.deps.store.getSession(sessionId);
+      const journalBacked = this.deps.catalog.traits(backendIdOf(session)).statusFromJournalTurns;
+      return this.deps.store.listActiveRuns(sessionId).length > 0
+        || Boolean(journalBacked) && hasReleasedUnheardTurn(session, this.deps.store.listReconcilableRuns(sessionId), id => {
+          try { return this.deps.store.getTerminal(id); } catch { return undefined; }
+        });
     }
     catch { return false; }
   }

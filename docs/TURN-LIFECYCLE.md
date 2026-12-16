@@ -476,11 +476,10 @@ Mac：W，阻塞原因、出路和排队等待原生实现。
 
 | 位置 | 用途 |
 |---|---|
-| `native/lane.ts#LaneFacts.releasedUnheard` | 有放行未闻的输入时，只凭 provider 自己的边界判断 CLI 是否空闲（状态读不到、有活动回合、后台任务或压缩时不派发） |
-| `native/execution-adapter.ts` 写入前复核 | 同上规则在写入前再核一次 |
+| `native/lane.ts#runtimeAdmissionHold`（经 `admission`、`execution-adapter.ts#startTurn` 与 `session-actor.ts#recoverDelivery` 共用） | 仅在存在可归属当前运行时的放行未闻主消息（`store/runs.ts#hasReleasedUnheardTurn`，排除 `steer`、旧原生会话与已退出/换代终端）时，按 provider 自身边界拦截状态不明、启动中、活动回合或压缩中的写入；后台任务只阻塞 `pendingRelaunch`，不阻塞普通发送 |
 | `native/actor-observations.ts#applyObservation` | 迟到的回声和首个输出仍更正它的历史 |
-| `native/session-actor.ts` | 保留已放行 steer 等回执期间暂存的回合结局；dispatch 日志继续跟它 |
-| `backends/watch-hub.ts` | 日志型后端为它保留转写跟随 |
+| `native/session-actor.ts` | 保留已放行 steer 等回执期间暂存的回合结局；`DispatchTrace` 静默建档后只记录后续变化 |
+| `backends/watch-hub.ts` | 日志型后端仅在 `hasReleasedUnheardTurn` 为真时为它保留转写跟随 |
 | `store.ts#assertNativeIdentityAvailable`、`maintenance.ts#pruneExitedTerminals` | 它引用的原生会话和终端记录不被别的会话占用、不被清理 |
 | `maintenance.ts#recoverInterruptedRuns` | 重启恢复只读两个桶，不再遍历全部 Run |
 | `app.ts` 的同步 Run 列表与控制快照、插件的 `runs.find({ unfinished: true })` | 客户端和驱动仍能看到并认领它 |

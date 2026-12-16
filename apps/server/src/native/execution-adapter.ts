@@ -8,7 +8,8 @@ import { AppError, runFailure } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
 import { agree, lifecycleOf } from '../store/run-lifecycle.js';
-import { failedDeliveryRun, observedRun, providerEndedRun, steerRun } from '../store/runs.js';
+import { failedDeliveryRun, hasReleasedUnheardTurn, observedRun, providerEndedRun, steerRun } from '../store/runs.js';
+import { runtimeAdmissionHold } from './lane.js';
 
 const now = () => Date.now();
 
@@ -213,18 +214,17 @@ export class ExecutionAdapter {
     }
     if (!params.now && liveStatus) {
       // Reconnecting an offline backend can reveal a turn or prompt already running on the CLI;
-      // re-apply the live status gates from `lane.ts` before writing so a fresh message never
-      // steers an active turn.
-      if (liveStatus.phase === 'attention' || liveStatus.interaction) {
-        throw new AppError('CLI_INTERACTION_REQUIRED', 'Handle the pending confirmation first', 409);
-      }
-      if (liveStatus.phase === 'busy') {
-        throw new AppError('CLI_BUSY', 'A turn is already running', 409);
-      }
-      if ((liveStatus.activeTurn || liveStatus.activity?.background || liveStatus.activity?.compacting)
-        && this.store.listReconcilableRuns(session.id).length > 0) {
-        throw new AppError('CLI_BUSY', 'Finish active or background work first', 409);
-      }
+      // apply the same runtime hold rule as `lane.ts#admission` before writing so a fresh message
+      // never steers an active turn and the two gates can never disagree.
+      const hold = runtimeAdmissionHold({
+        status: liveStatus,
+        providerHold: this.native.dispatchHold?.(session),
+        releasedUnheard: hasReleasedUnheardTurn(session, this.store.listReconcilableRuns(session.id), id => this.store.findTerminal(id)),
+        pendingRelaunch: Boolean(session.configPending && this.traits(session.backendId).relaunchesForPendingConfig),
+        waitsWhileStarting: Boolean(this.traits(session.backendId).acceptsInputWhileBusy),
+        afterEnsure: true,
+      });
+      if (hold) throw new AppError(hold.code, hold.message, 409);
     }
     // The launch returned without passing through the fence hook, so whether a CLI got the prompt
     // on its argv is unknown; pasting it as well could run it twice.

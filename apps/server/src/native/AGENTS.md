@@ -13,7 +13,7 @@ verify:
 - `dispatch.ts#NativeDispatcher`：消息从 `queued` 到终态的唯一推进方，兼管暂停派发与重启判断。
 - `session-actor.ts#SessionActor`：单会话调度与在途操作；唤醒、观测与命令结束经 `mailbox.ts#Mailbox` 串行处理。
 - `session-machine.ts#reduce`：纯函数状态归约，返回 `Effect`；`actor-observations.ts` 备输入并按序应用（docs/TURN-LIFECYCLE.md §12.8）。
-- `lane.ts#admission`、`lane.ts#queueOf`、`lane.ts#nextLook`：准入判定、客户端队列视图与下次唤醒时刻。
+- `lane.ts#admission`、`lane.ts#runtimeAdmissionHold`、`lane.ts#queueOf`、`lane.ts#nextLook`：准入判定（派发前、`execution-adapter.ts` 写前复核与 `recoverDelivery` 共用同一运行时门禁）、客户端队列视图与下次唤醒时刻。
 - `reclaim.ts#AgentReclaimer`（空闲与内存回收）、`terminal-hold.ts#TerminalHolds`（终端接管单写入约束）、`client-features.ts#clientSupportsFeature`（能力过滤）。
 
 ## 不变量
@@ -47,7 +47,7 @@ verify:
 - 软停收 `onAccepted` 等至 13 s（共享 23 s、有绑定上限 30 s），超时由 `actor-interrupt-execution.ts#performInterrupt` 锁内复核写 `NATIVE_STOP_FORCED`；具名停止经 `execution-adapter.ts#stopTurn` 先写 Journal 再结算，写败保 `pending`、换租约结未确认。
 - `replaceTurn` 回退排队须同步清 `nextAttempt`；`agent_stop` 在锁内与 `beforeWrite` 双核身份；停止后仍「停止中」查 `dispatch.ts#NativeDispatcher.watchPhase`；睡眠/断网后误停查 `event loop blocked` 与 T7 换 ID。
 - 停止退回未领 steer 留 `queued / steer_fallback`（`session-machine.ts#canApplyTurnOutcome` 不因旧回合结算）；hook steer 不凭父回合 `busy`/`running` 豁免 `confirmationMs` 超时（仅 `providerAcceptedAt` 豁免）；Cursor 补充消息查 `native.nativeInputBoundary` 的 `toolCallId`。
-- 旧 `uncertain`/steer 锁死队列：目标回合结束后由 `session-actor.ts#SessionActor` 与 `apps/server/src/store.ts#Store` 按 `isSteerTargetTurnEnded` 写 `queueReleasedAt`；普通 `uncertain` 经 `canReleaseAfterLaterTurn` 与 `SERVER_BUDGET` 重试放行。
+- 旧 `uncertain`/steer 锁死队列：目标回合结束后由 `session-actor.ts#SessionActor` 与 `apps/server/src/store.ts#Store` 按 `isSteerTargetTurnEnded` 写 `queueReleasedAt`；普通 `uncertain` 经 `canReleaseAfterLaterTurn` 与 `SERVER_BUDGET` 重试放行；历史 `reconcilable` 进调度门禁须经 `apps/server/src/store/runs.ts#hasReleasedUnheardTurn` 排除 `steer` 与已退出/换代终端，后台任务只挡 `pendingRelaunch`、不挡普通发送。
 - 未绑 `nativeSessionId` 首条消息经 `actor-recovery.ts#mayReleaseInput` 仅在同一 `backendId + terminalId` 放行；原生协议凭后续回合证据可在无终端时放行。只留粘贴回执时给原绑定提供检查入口，普通等待不按提示文字推断草稿。
 - 启动被拒（`session-actor.ts#LAUNCH_REFUSED`）或确定未写正文（`NATIVE_INPUT_NOT_TAKEN`）记可恢复失败，可能写入时按未确认投递处理；一直 `running` 查 `watchDeliveries` 与 `session-actor.ts#IDLE_RECONCILE_MS`。
 - 重启等待查 `GET /api/service/restartable`（`dispatch.ts#restartability`、`dispatch.ts#DRAIN_LEASE_MS`）；空闲回收查 `agentProcesses` 与 `subscribed`；终端接管失败查日志与 `terminal-hold.ts#SECRET_PREFIX`。
