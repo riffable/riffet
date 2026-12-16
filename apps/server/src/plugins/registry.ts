@@ -8,8 +8,9 @@ import type { ActionStep, AppearanceDeclarations, PluginPageExtraKind, PluginPag
 // The core's only import of the built-in list (`pnpm check:plugins`), so a build can swap it here.
 import { builtinPlugins } from '../../../../plugins/index.js';
 import { AppError } from '../errors.js';
-import { loadableManifest } from './declarations.js';
-import { developmentDirectories, loadDevelopmentPackage, readPackage } from './development.js';
+import { loadableManifest } from '../plugins-host/declarations.js';
+import { developmentDirectories, readPackage } from '../plugins-host/package-inspect.js';
+import { loadDevelopmentPackage } from './development.js';
 import { createPluginHost } from './host.js';
 import { builtinPackageRoot } from './package-root.js';
 import { CallGuard, FAIL_FAST_MS } from './call-guard.js';

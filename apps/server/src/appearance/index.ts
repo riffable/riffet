@@ -7,7 +7,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import { SVG_ICON_CONVERTER_VERSION, svgIconPaths } from '../../../../packages/contracts/src/svg-paths.js';
 import { AppError } from '../errors.js';
-import { confined } from '../plugins/development.js';
+import { confined } from '../plugins-host/package-inspect.js';
 
 type Kind = 'font' | 'image' | 'logo' | 'palette' | 'iconPack' | 'packageIcon';
 interface Source { id: string; appearance: AppearanceDeclarations; root: string }

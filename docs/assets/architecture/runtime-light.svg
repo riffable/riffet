@@ -63,7 +63,7 @@
 <text x="773" y="504.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">driver</text>
 <rect x="764" y="529" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="773" y="545.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">plugins-host/</text>
-<text x="773" y="558.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">features</text>
+<text x="773" y="558.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">kit</text>
 <rect x="764" y="583" width="138" height="38" rx="5" fill="#f4f2ee" stroke="none" stroke-width="1"/>
 <text x="773" y="599.5" font-size="10.5" font-weight="500" fill="#15171a" text-anchor="start" class="m">riffet-mcp/</text>
 <text x="773" y="612.5" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start">features</text>

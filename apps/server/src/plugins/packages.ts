@@ -9,9 +9,10 @@ import { referencedFiles, serverIncompatibility } from '../plugins-host/compat.j
 import { checkMarketSource } from '../plugins-host/market.js';
 import { checkExpected, type PackageInput } from '../plugins-host/packages.js';
 import { remotePlugin } from '../plugins-host/remote.js';
-import { grantExecutables, grantModelSources } from './declarations.js';
+import { grantExecutables, grantModelSources } from '../plugins-host/declarations.js';
 import { describeEntry, describeId, descriptors, invalidManifest } from './descriptors.js';
-import { developmentFile, fileIntegrity, loadDevelopmentPackage, packagePlugin } from './development.js';
+import { fileIntegrity } from '../plugins-host/package-inspect.js';
+import { developmentFile, loadDevelopmentPackage, packagePlugin } from './development.js';
 import { claims, describeError, type Entry, type LoadedVersion, type RegistryContext } from './entry.js';
 import { deactivate, deactivateDependents, dependents, evaluate, evaluateAll, rejectCycles, serial, wouldCycle } from './lifecycle.js';
 

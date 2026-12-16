@@ -2,7 +2,7 @@ import { BlockList, isIP } from 'node:net';
 import type { PluginManifest, SourceOverrides } from '@riffet/plugin-api';
 import { configuredGatewayUrl, fetchConfiguredGateway, resolveConfiguredHosts } from '../backends/shared/configured-gateway.js';
 import { AddressRefused, lookupHost } from '../backends/shared/network-dial.js';
-import { hostMatchesDeclared } from '../plugins/declarations.js';
+import { hostMatchesDeclared } from './declarations.js';
 
 export { AddressLookupBusy, AddressRefused } from '../backends/shared/network-dial.js';
 

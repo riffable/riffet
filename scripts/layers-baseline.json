@@ -1,6 +1,5 @@
 {
   "agent-host -> adapters": 1,
-  "appearance -> plugins": 1,
   "auxiliary -> backends/shared": 2,
   "backends -> backends/pi": 1,
   "backends -> backends/shared": 7,
@@ -28,11 +27,9 @@
   "orchestration -> git": 1,
   "orchestration -> search": 1,
   "owner -> appearance": 1,
-  "plugins -> plugins-host": 7,
   "plugins -> routes": 1,
   "plugins-host -> appearance": 1,
   "plugins-host -> builtin backend ids": 2,
-  "plugins-host -> plugins": 2,
   "previews -> diagram-assets.ts": 1,
   "push -> chat": 1,
   "push -> riffet-mcp": 1,

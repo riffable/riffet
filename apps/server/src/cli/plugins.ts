@@ -15,7 +15,7 @@ import { PackageStore, checkExpected, type PackageInput } from '../plugins-host/
 import { addMarketSource, checkMarketSource, checkSourceAddress, downloadMarketPackage, findMarketSource, installedPackages, listMarket, marketRecord, marketSourceId, marketSources, parseMarketReference, removeMarketSource, resolveMarketPackage, setMarketSourceEnabled, type MarketOptions, type MarketPackage, type MarketReference } from '../plugins-host/market.js';
 import { buildRegistry, writeIndex } from '../plugins-host/index-builder.js';
 import type { PluginMarketList, PluginSource } from '../../../../packages/contracts/src/index.js';
-import { developmentDirectories, readPackage } from '../plugins/development.js';
+import { developmentDirectories, readPackage } from '../plugins-host/package-inspect.js';
 import { PluginLogs } from '../plugins/logs.js';
 import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import type { PluginLogEntry } from '../../../../packages/contracts/src/plugin-management.js';

@@ -11,7 +11,7 @@ import { PLUGIN_QUERY_BUDGET, type ModelStatus, type NativeBackendUsage, type Us
 import { configuredGatewayUrl, matchesConfiguredGateway } from '../backends/shared/configured-gateway.js';
 import { gatewayRootUrl } from '../backends/shared/gateway-models.js';
 import { AppError } from '../errors.js';
-import { confined } from '../plugins/development.js';
+import { confined } from './package-inspect.js';
 import { HostService } from './host-service.js';
 import { startPluginEgress, type PluginEgress } from './egress.js';
 import { PluginProcess } from './process.js';

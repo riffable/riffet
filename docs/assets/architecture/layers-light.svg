@@ -25,12 +25,12 @@
 <text x="300" y="235" font-size="12" font-weight="600" fill="#15171a" text-anchor="start">features</text>
 <text x="366" y="235" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start" class="m">closed</text>
 <text x="790" y="235" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="end">one capability each</text>
-<text x="300" y="253" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">git · workspace · orchestration · assistant · tasks · plugins-host · …</text>
+<text x="300" y="253" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">git · workspace · orchestration · assistant · tasks · plugins · …</text>
 <rect x="24" y="274" width="780" height="52" rx="7" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="38" y="295" font-size="12" font-weight="600" fill="#15171a" text-anchor="start">kit</text>
 <text x="69" y="295" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start" class="m">open</text>
 <text x="790" y="295" font-size="10.5" font-weight="400" fill="#6e737b" text-anchor="end">mechanisms drivers share: subprocess, hooks, waiting</text>
-<text x="38" y="313" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">backends/shared/ · adapters/</text>
+<text x="38" y="313" font-size="10" font-weight="400" fill="#4c5158" text-anchor="start" class="m">backends/shared/ · adapters/ · plugins-host/</text>
 <rect x="24" y="334" width="780" height="52" rx="7" fill="#f4f2ee" stroke="rgb(21 23 26 / 0.14)" stroke-width="1"/>
 <text x="38" y="355" font-size="12" font-weight="600" fill="#15171a" text-anchor="start">kernel-wire</text>
 <text x="125" y="355" font-size="9.5" font-weight="400" fill="#6e737b" text-anchor="start" class="m">open</text>

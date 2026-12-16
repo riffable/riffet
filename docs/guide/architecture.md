@@ -136,7 +136,7 @@
 | `kernel-fact` (1) | `store.ts`、`store`、`settings`、`journal` | 持久化事实与配置，不向上感知折叠或投递 |
 | `kernel-engine` (2) | `timeline`、`terminal`、`agent-host`、`backends/*.ts`（驱动接缝） | 有状态引擎与驱动契约，不出现具体后端 |
 | `kernel-wire` (3) | `sync`、`native`（投递）、`auxiliary` | 基于事实与引擎的编排、投递与同步接线 |
-| `kit` (4) | `backends/shared`、`adapters` | 驱动共用的机制：子进程、hook、等待 |
+| `kit` (4) | `backends/shared`、`adapters`、`plugins-host` | 驱动与插件共用的机制：子进程、hook、等待，以及插件包的无状态检验与进程宿主 |
 | `drivers` / `features` (5) | `backends/<name>`；`git`、`workspace`、`orchestration`、`shares`、`stats`、`plugins` 等 | 同属一层，互不导入 |
 | `surfaces` (6) | `routes`、`channels` | 协议翻译，同层互不导入 |
 | `root` (7) | `app.ts`、`app-wiring.ts`、`index.ts`、`cli*.ts`、`doctor.ts` | 唯一认识所有模块的地方 |

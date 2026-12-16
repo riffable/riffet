@@ -6,7 +6,7 @@ import { PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
 import { compatibility, requestedCapabilities } from '../plugins-host/compat.js';
 import { MODEL_SOURCE_ID } from '../settings/index.js';
-import { apiVersionProblem, checkManifest, grantExecutables, knownDeclarations, loadableManifest } from './declarations.js';
+import { apiVersionProblem, checkManifest, grantExecutables, knownDeclarations, loadableManifest } from '../plugins-host/declarations.js';
 import {
   bounded, claimLabel, claims, describeError, ENABLEMENTS, MODEL_SOURCE_CLAIM,
   SERVICE_NAME, SERVICE_VERSION, type Activation, type Entry, type RegistryContext,

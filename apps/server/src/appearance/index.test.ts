@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEME_ANSI_KEYS, THEME_ROLES, type AppearanceDeclarations } from '../../../../packages/contracts/src/index.js';
-import { checkDeclarations, declaredIds, knownDeclarations } from '../plugins/declarations.js';
+import { checkDeclarations, declaredIds, knownDeclarations } from '../plugins-host/declarations.js';
 import { PluginRegistry } from '../plugins/registry.js';
 import { AppearanceService } from './index.js';
 

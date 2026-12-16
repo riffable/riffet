@@ -8,7 +8,7 @@ import { PluginRegistry } from './registry.js';
 import { PluginStore } from './store.js';
 import { migratePluginStorage } from '../compat.js';
 import { PackageStore } from '../plugins-host/packages.js';
-import { apiVersionProblem, checkManifest } from './declarations.js';
+import { apiVersionProblem, checkManifest } from '../plugins-host/declarations.js';
 
 const directories: string[] = [];
 afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });

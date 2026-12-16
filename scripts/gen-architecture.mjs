@@ -133,7 +133,7 @@ function runtime(mode) {
     [5, 'channel-feishu', 'channel · built-in plugin'], [6, 'push/apns.ts', 'features'], [7, 'auxiliary/gateway', 'kernel-wire'], [8, 'update', 'features']]
     .forEach(([at, name, layer]) => cellAt(SERVER.x, at, name, layer));
   [[0, 'backends/claude', 'driver'], [1, 'riffet/cursor · agy', 'drivers · built-in plugins'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
-    [4, 'backends/pi', 'driver'], [5, 'backends/dsh', 'driver'], [6, 'backends/chat', 'driver'], [7, 'plugins-host/', 'features'],
+    [4, 'backends/pi', 'driver'], [5, 'backends/dsh', 'driver'], [6, 'backends/chat', 'driver'], [7, 'plugins-host/', 'kit'],
     [8, 'riffet-mcp/', 'features'], [9, 'hook-server.ts', 'plugin-api kit'], [10, 'tasks/process.ts', 'features']]
     .forEach(([at, name, layer]) => cellAt(CORE_R, at, name, layer));
 
@@ -711,8 +711,8 @@ function layers(mode) {
   band(STACK.x, top(0), STACK.w, 'root', 'open', 'the only place that knows every module', 'app.ts · app-wiring.ts · index.ts · cli*.ts · doctor.ts');
   band(STACK.x, top(1), STACK.w, 'surfaces', 'closed', 'protocol translation', 'routes/ · channels/');
   band(STACK.x, top(2), 250, 'drivers', 'closed', 'one agent each', 'backends/<name>/');
-  band(STACK.x + 262, top(2), STACK.w - 262, 'features', 'closed', 'one capability each', 'git · workspace · orchestration · assistant · tasks · plugins-host · …');
-  band(STACK.x, top(3), STACK.w, 'kit', 'open', 'mechanisms drivers share: subprocess, hooks, waiting', 'backends/shared/ · adapters/');
+  band(STACK.x + 262, top(2), STACK.w - 262, 'features', 'closed', 'one capability each', 'git · workspace · orchestration · assistant · tasks · plugins · …');
+  band(STACK.x, top(3), STACK.w, 'kit', 'open', 'mechanisms drivers share: subprocess, hooks, waiting', 'backends/shared/ · adapters/ · plugins-host/');
   band(STACK.x, top(4), STACK.w, 'kernel-wire', 'open', 'delivery and sync wiring over facts and engines', 'sync · native · auxiliary');
   band(STACK.x, top(5), STACK.w, 'kernel-engine', 'open', 'stateful engines and driver seam; names no concrete backend', 'timeline · terminal · agent-host · backends/*.ts');
   band(STACK.x, top(6), STACK.w, 'kernel-fact', 'open', 'durable facts and settings; never reaches up', 'store.ts · store/ · settings · journal');

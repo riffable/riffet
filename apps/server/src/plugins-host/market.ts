@@ -7,7 +7,7 @@ import { PLUGIN_SOURCE_BUILTIN } from '../../../../packages/contracts/src/plugin
 import { PLUGIN_ID, pluginGroupOf } from '../../../../packages/contracts/src/plugins.js';
 import { satisfies } from '../../../../packages/contracts/src/semver.js';
 import { AppError } from '../errors.js';
-import { grantExecutables, grantModelSources } from '../plugins/declarations.js';
+import { grantExecutables, grantModelSources } from './declarations.js';
 import { serverIncompatibility } from './compat.js';
 import { MAX_ARCHIVE_BYTES } from './archive.js';
 import { isLoopbackOrUnspecified } from './addresses.js';

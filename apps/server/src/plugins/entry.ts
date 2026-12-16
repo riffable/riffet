@@ -4,7 +4,7 @@ import type { PluginActivationState } from '../../../../packages/contracts/src/p
 import { AppError } from '../errors.js';
 import type { PackageStore } from '../plugins-host/packages.js';
 import type { CallGuard } from './call-guard.js';
-import { declaredIds } from './declarations.js';
+import { declaredIds } from '../plugins-host/declarations.js';
 import type { Flows } from './flows.js';
 import type { PluginLogs } from './logs.js';
 import type { Restarts } from './restarts.js';
