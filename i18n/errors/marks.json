@@ -3,5 +3,8 @@
   "MARK_ASSET_TOO_LARGE": { "zh": "图片超过 10 MiB", "en": "The image exceeds 10 MiB" },
   "MARK_ASSETS_UNAVAILABLE": { "zh": "服务器无法保存图片", "en": "The server cannot keep images" },
   "MARK_NOT_FOUND": { "zh": "收藏已不存在", "en": "This saved reply no longer exists" },
-  "UNSTABLE_MARK_ANCHOR": { "zh": "回复还在生成，结束后再收藏", "en": "The reply is still being written; save it once it finishes" }
+  "UNSTABLE_MARK_ANCHOR": { "zh": "回复还在生成，结束后再收藏", "en": "The reply is still being written; save it once it finishes" },
+  "COMMENT_ID_CONFLICT": { "zh": "这条评论的编号已用于另一个请求", "en": "This comment id already belongs to another request" },
+  "MARK_ASSET_NOT_FOUND": { "zh": "收藏的图片已不存在", "en": "The saved image no longer exists" },
+  "WORD_NOT_ON_LINE": { "zh": "指定行上找不到这个词", "en": "The word is not on that line" }
 }

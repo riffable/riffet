@@ -8,6 +8,11 @@ msgstr ""
 "Language: pseudo\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.ACCOUNT_ACTION_DENIED"
 msgstr ""
@@ -563,6 +568,11 @@ msgid "error.COMMAND_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.COMMENT_ID_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.COMMIT_NOT_FOUND"
 msgstr ""
@@ -840,6 +850,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.DSH_RUNTIME_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DUPLICATE_NATIVE_BACKEND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1538,6 +1553,11 @@ msgid "error.INVALID_VISUALIZATION"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LEADER_TASK_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_ADDRESS_REQUIRED"
 msgstr ""
@@ -1658,8 +1678,18 @@ msgid "error.LOCAL_ONLY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LOG_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.MARK_ASSET_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1720,6 +1750,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_TARGET_DIRTY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.METHOD_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2268,8 +2303,18 @@ msgid "error.NESTED_GIT_REPOSITORY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NO_SESSION"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.NODE_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2288,8 +2333,48 @@ msgid "error.NOT_A_GIT_REPOSITORY"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_A_RUN"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NOT_A_WORKTREE_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.NOT_IN_TASK"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_MODEL_CHAT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE_RUN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOTICE_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2328,6 +2413,11 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.OUTPUT_SNAPSHOT_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_NEEDS_NAME"
 msgstr ""
@@ -2350,6 +2440,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.OWNER_STARTS_TASKS"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2395,6 +2490,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.PATH_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.PAYLOAD_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2943,6 +3043,16 @@ msgid "error.REMOTE_STDIN_CLOSED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ID_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.RESTORE_EXPIRED"
 msgstr ""
@@ -2955,6 +3065,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.RESTORE_TARGET_DIRECTORY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_CREDENTIAL_INVALID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_NOT_BOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3053,6 +3173,11 @@ msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.RUN_TRANSITION_ILLEGAL"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_ACTION_STALE"
 msgstr ""
@@ -3075,6 +3200,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.SECRET_NOT_SET"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SERVER_CLOSING"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3423,8 +3553,28 @@ msgid "error.SUMMARY_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.SUPERVISION_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_MANY_FILES"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3469,6 +3619,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
+msgid "error.TASK_CONTROL_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
 msgid "error.TASK_NOT_FOUND"
 msgstr ""
 
@@ -3500,6 +3655,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
 msgid "error.TASK_REQUEST_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.TASK_SCOPE_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3719,6 +3879,16 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_AVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.TRACE_GENERATION_CHANGED"
 msgstr ""
 
@@ -3738,13 +3908,28 @@ msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TURN_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNAUTHENTICATED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_ACTION"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_OPERATION"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3804,6 +3989,16 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_APPEARANCE_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CHAT_ID_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_CLAIM_STALE"
 msgstr ""
 
@@ -3814,7 +4009,22 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_PROJECT_MISMATCH"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3825,6 +4035,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.WEBHOOK_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WIRE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.WORD_NOT_ON_LINE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3860,6 +4080,26 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_APPEARANCE_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_RESULT_UNKNOWN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id

@@ -315,5 +315,61 @@
   "TOO_MANY_WEBHOOKS": {
     "zh": "Webhook 端点最多 20 个，请先删除部分端点",
     "en": "At most 20 webhook endpoints; delete one first"
+  },
+  "METHOD_NOT_FOUND": {
+    "zh": "找不到这个 Riffet MCP 方法",
+    "en": "Unknown Riffet MCP method"
+  },
+  "NOT_ALLOWED": {
+    "zh": "定时运行不能再安排任务",
+    "en": "A scheduled run cannot schedule more tasks"
+  },
+  "NOT_A_RUN": {
+    "zh": "只有后台运行才能上报结果",
+    "en": "Only background runs can report results"
+  },
+  "NOT_FOUND": {
+    "zh": "找不到请求的内容",
+    "en": "The requested item was not found"
+  },
+  "NOT_MODEL_CHAT": {
+    "zh": "这个会话不是模型对话",
+    "en": "This conversation is not a Model Chat session"
+  },
+  "NOT_NATIVE": {
+    "zh": "只有原生会话支持这项操作",
+    "en": "Only native conversations support this operation"
+  },
+  "NOT_NATIVE_RUN": {
+    "zh": "只有原生运行可以派发",
+    "en": "Only native runs can be dispatched"
+  },
+  "NOTICE_NOT_FOUND": {
+    "zh": "找不到这条通知",
+    "en": "This notice was not found"
+  },
+  "NO_SESSION": {
+    "zh": "这个任务没有可发送的会话",
+    "en": "This task has no conversation to send it to"
+  },
+  "RUN_TRANSITION_ILLEGAL": {
+    "zh": "运行状态异常，请稍后重试",
+    "en": "The run is in an unexpected state; try again shortly"
+  },
+  "TURN_NOT_FOUND": {
+    "zh": "找不到对应的回合",
+    "en": "The turn was not found"
+  },
+  "UNKNOWN_ACTION": {
+    "zh": "未知操作",
+    "en": "Unknown action"
+  },
+  "UNKNOWN_OPERATION": {
+    "zh": "这个 CLI 操作不在安全命令注册表中",
+    "en": "This CLI operation is not in the safe command registry"
+  },
+  "WIRE_NOT_FOUND": {
+    "zh": "这条消息没有可用的 Wire 快照",
+    "en": "No wire snapshot is available for this message"
   }
 }

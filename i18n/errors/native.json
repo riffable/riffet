@@ -1147,5 +1147,65 @@
   "USAGE_UNAVAILABLE": {
     "zh": "Cursor 用量暂时不可用",
     "en": "Cursor usage is unavailable right now"
+  },
+  "DUPLICATE_NATIVE_BACKEND": {
+    "zh": "Native 后端重复注册",
+    "en": "A native backend is already registered"
+  },
+  "OUTPUT_SNAPSHOT_UNAVAILABLE": {
+    "zh": "这个文件没有可用的会话快照",
+    "en": "No session snapshot is available for this file"
+  },
+  "RIFFET_MCP_CREDENTIAL_INVALID": {
+    "zh": "Riffet 工具凭证无效",
+    "en": "This Riffet tool credential is not valid"
+  },
+  "RIFFET_MCP_NOT_BOUND": {
+    "zh": "这个会话还未开始",
+    "en": "This conversation has not started yet"
+  },
+  "TOOL_NOT_AVAILABLE": {
+    "zh": "该工具在当前会话不可用",
+    "en": "This tool is not available in this conversation"
+  },
+  "TOOL_NOT_FOUND": {
+    "zh": "找不到这个工具",
+    "en": "No such tool"
+  },
+  "WARMUP_APPEARANCE_MISMATCH": {
+    "zh": "预启动终端的外观与当前设置不一致",
+    "en": "The prestarted terminal has a different appearance"
+  },
+  "WARMUP_CHAT_ID_REQUIRED": {
+    "zh": "预启动缺少预留的会话标识",
+    "en": "The warmup is missing its reserved conversation id"
+  },
+  "WARMUP_MISMATCH": {
+    "zh": "这个预启动终端与请求不匹配",
+    "en": "This warm terminal does not match the request"
+  },
+  "WARMUP_NOT_FOUND": {
+    "zh": "这个预启动终端已不可用",
+    "en": "This warm terminal is no longer available"
+  },
+  "WARMUP_PROJECT_MISMATCH": {
+    "zh": "预启动终端属于另一个项目",
+    "en": "The prestarted terminal belongs to another project"
+  },
+  "WORKBENCH_APPEARANCE_UNSUPPORTED": {
+    "zh": "Riffet Web 工作台不支持这个外观选项",
+    "en": "That appearance option is unavailable in the Riffet Web workbench"
+  },
+  "WORKBENCH_BUSY": {
+    "zh": "Riffet Web 工作台正在处理另一个外观请求，请稍后重试",
+    "en": "The Riffet Web workbench is handling another appearance request; try again shortly"
+  },
+  "WORKBENCH_RESULT_UNKNOWN": {
+    "zh": "本次外观更改没有得到确认",
+    "en": "The requested appearance change was not confirmed"
+  },
+  "WORKBENCH_UNAVAILABLE": {
+    "zh": "请从已连接的 Riffet Web 工作台发送新消息",
+    "en": "Send a new message from a connected Riffet Web workbench"
   }
 }

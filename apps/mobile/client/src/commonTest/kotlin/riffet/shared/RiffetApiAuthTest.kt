@@ -184,7 +184,7 @@ class RiffetApiAuthTest {
             L10n.locale = "en"
             assertEquals("The skill is not in the current configuration", error.message)
             // A code without a text, and a message still worded in Chinese, read as the server sent them.
-            assertEquals("No such route", L10n.serverError("NOT_FOUND", emptyMap(), "No such route"))
+            assertEquals("No such route", L10n.serverError("UNCATALOGUED_FUTURE_ERROR", emptyMap(), "No such route"))
             assertEquals("会话正在归档", L10n.serverError("ARCHIVED_SESSION", emptyMap(), "会话正在归档"))
             // A stored message is worded by the ref beside it, Chinese or not; without a ref or a text for it, the message stands.
             assertEquals("Can't confirm whether it was sent yet", L10n.storedText(TextRef("RUN_DELIVERY_UNCONFIRMED"), "暂时无法确认是否已发送"))

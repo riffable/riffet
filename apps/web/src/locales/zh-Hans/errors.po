@@ -8,6 +8,11 @@ msgstr ""
 "Language: zh-Hans\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.ABORTED"
+msgstr "操作已取消"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.ACCOUNT_ACTION_DENIED"
 msgstr "该提供商的 Codex 额度已不可用"
@@ -563,6 +568,11 @@ msgid "error.COMMAND_UNAVAILABLE"
 msgstr "这个命令现在不可用"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.COMMENT_ID_CONFLICT"
+msgstr "这条评论的编号已用于另一个请求"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.COMMIT_NOT_FOUND"
 msgstr "这个提交不在当前仓库中"
@@ -841,6 +851,11 @@ msgstr "此 DSH 配置仍有运行中或等待交互的会话；结束后再应�
 #: ../../i18n/errors/native.json
 msgid "error.DSH_RUNTIME_UNAVAILABLE"
 msgstr "找不到 DSH 的启动文件，请检查安装目录和构建结果。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DUPLICATE_NATIVE_BACKEND"
+msgstr "Native 后端重复注册"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -1538,6 +1553,11 @@ msgid "error.INVALID_VISUALIZATION"
 msgstr "{subject, select, file {交互预览必须是 HTML 文件} text {交互预览必须是 HTML 文本} other {交互预览必须是 HTML}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LEADER_TASK_LIMIT"
+msgstr "单个父任务下最多有 8 个未完成子任务，请等部分完成后再新增"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_ADDRESS_REQUIRED"
 msgstr "链接串里没有可连的地址，请改用 riffet link ssh"
@@ -1658,9 +1678,19 @@ msgid "error.LOCAL_ONLY"
 msgstr "请在运行 Riffet 的电脑上运行 riffet resume"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LOG_TOO_LARGE"
+msgstr "日志超过 6 MB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
 msgstr "登录尝试过于频繁，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.MARK_ASSET_NOT_FOUND"
+msgstr "收藏的图片已不存在"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
@@ -1721,6 +1751,11 @@ msgstr "合并失败且 Git 无法恢复目标工作树，请先处理该工作�
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_TARGET_DIRTY"
 msgstr "合并目标分支上有未提交的改动，请先提交或储藏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.METHOD_NOT_FOUND"
+msgstr "找不到这个 Riffet MCP 方法"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2268,9 +2303,19 @@ msgid "error.NESTED_GIT_REPOSITORY"
 msgstr "这个目录包含其他 Git 仓库，请直接打开其中一个作为项目"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NO_SESSION"
+msgstr "这个任务没有可发送的会话"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
 msgstr "该会话已解除终端接管。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.NODE_NOT_FOUND"
+msgstr "找不到对应的对话节点"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2288,9 +2333,49 @@ msgid "error.NOT_A_GIT_REPOSITORY"
 msgstr "项目目录不在 Git 仓库中"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_A_RUN"
+msgstr "只有后台运行才能上报结果"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "这个项目不是由其他项目分出的工作树"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_ALLOWED"
+msgstr "定时运行不能再安排任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_FOUND"
+msgstr "找不到请求的内容"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.NOT_IN_TASK"
+msgstr "这个会话不属于任何任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_MODEL_CHAT"
+msgstr "这个会话不是模型对话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE"
+msgstr "只有原生会话支持这项操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE_RUN"
+msgstr "只有原生运行可以派发"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOTICE_NOT_FOUND"
+msgstr "找不到这条通知"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
@@ -2328,6 +2413,11 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr "无法识别这种图片格式，请换用 JPG、PNG 等受支持的格式"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.OUTPUT_SNAPSHOT_UNAVAILABLE"
+msgstr "这个文件没有可用的会话快照"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_NEEDS_NAME"
 msgstr "这个风格会把名字画进头像，请先设置名字"
@@ -2351,6 +2441,11 @@ msgstr "找不到这个头像风格"
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_TOO_LARGE"
 msgstr "头像不能超过 1 MiB"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.OWNER_STARTS_TASKS"
+msgstr "任务只能由负责人手动开始，请保留为卡片"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -2396,6 +2491,11 @@ msgstr "路径超出同步目录范围，已拒绝"
 #: ../../i18n/errors/files.json
 msgid "error.PATH_NOT_FOUND"
 msgstr "目录不存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.PAYLOAD_TOO_LARGE"
+msgstr "事件内容超过 16 KiB 上限"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2943,6 +3043,16 @@ msgid "error.REMOTE_STDIN_CLOSED"
 msgstr "这条远端命令的输入通道已关闭"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ABORTED"
+msgstr "请求已取消"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ID_CONFLICT"
+msgstr "这个请求编号已用于另一组尝试"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.RESTORE_EXPIRED"
 msgstr "这次删除已无法撤销"
@@ -2956,6 +3066,16 @@ msgstr "恢复需要一个空的目标目录，请选择空目录"
 #: ../../i18n/errors/settings.json
 msgid "error.RESTORE_TARGET_DIRECTORY"
 msgstr "目标位置是文件夹，恢复时不能覆盖或删除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_CREDENTIAL_INVALID"
+msgstr "Riffet 工具凭证无效"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_NOT_BOUND"
+msgstr "这个会话还未开始"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
@@ -3053,6 +3173,11 @@ msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr "任务已停止，补充消息是否收到仍无法确认。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.RUN_TRANSITION_ILLEGAL"
+msgstr "运行状态异常，请稍后重试"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_ACTION_STALE"
 msgstr "运行时状态已变化，请刷新后重试"
@@ -3076,6 +3201,11 @@ msgstr "暂时无法执行，请稍后重试"
 #: ../../i18n/errors/settings.json
 msgid "error.SECRET_NOT_SET"
 msgstr "这里还没有保存密钥"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SERVER_CLOSING"
+msgstr "服务器正在关闭，请稍后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3423,9 +3553,29 @@ msgid "error.SUMMARY_TOO_LARGE"
 msgstr "摘要不能超过 16,000 字符，请精简后保存"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.SUPERVISION_LIMIT"
+msgstr "两次跟进后仍无进展，请改为向负责人反馈"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_FAILED"
+msgstr "同步失败，请稍后重试"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "会话记录已重建，请重新载入"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_LARGE"
+msgstr "同步包超过 1 GiB 上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_MANY_FILES"
+msgstr "单次请求最多包含 50,000 个文件"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -3469,6 +3619,11 @@ msgstr "这条命令来自已安装的插件，首次运行前需要确认"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
+msgid "error.TASK_CONTROL_UNAVAILABLE"
+msgstr "重启后无法安全停止这个任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
 msgid "error.TASK_NOT_FOUND"
 msgstr "任务已不存在"
 
@@ -3501,6 +3656,11 @@ msgstr "提供这项任务的插件已关闭"
 #: ../../i18n/errors/tasks.json
 msgid "error.TASK_REQUEST_CONFLICT"
 msgstr "这个请求编号已用于另一项任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.TASK_SCOPE_UNAVAILABLE"
+msgstr "整任务完成需要已委派的 Linux cgroup v2 目录"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -3719,6 +3879,16 @@ msgstr "Webhook 端点最多 20 个，请先删除部分端点"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_AVAILABLE"
+msgstr "该工具在当前会话不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_FOUND"
+msgstr "找不到这个工具"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.TRACE_GENERATION_CHANGED"
 msgstr "追踪车道已重新开始，请重新加载"
 
@@ -3738,14 +3908,29 @@ msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr "读取会话记录失败，稍后自动重试"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TURN_NOT_FOUND"
+msgstr "找不到对应的回合"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNAUTHENTICATED"
 msgstr "请先登录后再操作"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_ACTION"
+msgstr "未知操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
 msgstr "指定的设备未配对或已移除"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_OPERATION"
+msgstr "这个 CLI 操作不在安全命令注册表中"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
@@ -3804,6 +3989,16 @@ msgstr "这条定时唤醒已经触发或已取消"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_APPEARANCE_MISMATCH"
+msgstr "预启动终端的外观与当前设置不一致"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CHAT_ID_REQUIRED"
+msgstr "预启动缺少预留的会话标识"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_CLAIM_STALE"
 msgstr "预留的终端已失效，请重新启动会话终端。"
 
@@ -3814,8 +4009,23 @@ msgstr "预启动的终端已过期，请重新启动。"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_MISMATCH"
+msgstr "这个预启动终端与请求不匹配"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_FOUND"
+msgstr "这个预启动终端已不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "终端尚未就绪，请稍后再试。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_PROJECT_MISMATCH"
+msgstr "预启动终端属于另一个项目"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -3826,6 +4036,16 @@ msgstr "访问令牌至少需要 24 个字符"
 #: ../../i18n/errors/sessions.json
 msgid "error.WEBHOOK_NOT_FOUND"
 msgstr "找不到这个 Webhook"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WIRE_NOT_FOUND"
+msgstr "这条消息没有可用的 Wire 快照"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.WORD_NOT_ON_LINE"
+msgstr "指定行上找不到这个词"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
@@ -3861,6 +4081,26 @@ msgstr "这个任务已经开始，不能重复启动"
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
 msgstr "快速对话和助理会话不能关联到任务"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_APPEARANCE_UNSUPPORTED"
+msgstr "Riffet Web 工作台不支持这个外观选项"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_BUSY"
+msgstr "Riffet Web 工作台正在处理另一个外观请求，请稍后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_RESULT_UNKNOWN"
+msgstr "本次外观更改没有得到确认"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_UNAVAILABLE"
+msgstr "请从已连接的 Riffet Web 工作台发送新消息"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json

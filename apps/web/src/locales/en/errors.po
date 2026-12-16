@@ -8,6 +8,11 @@ msgstr ""
 "Language: en\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.ABORTED"
+msgstr "The operation was cancelled"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.ACCOUNT_ACTION_DENIED"
 msgstr "Codex usage for this provider is no longer available"
@@ -563,6 +568,11 @@ msgid "error.COMMAND_UNAVAILABLE"
 msgstr "This command is not available right now"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.COMMENT_ID_CONFLICT"
+msgstr "This comment id already belongs to another request"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.COMMIT_NOT_FOUND"
 msgstr "That commit is not in this repository"
@@ -841,6 +851,11 @@ msgstr "Conversations are still running or waiting for input on this DSH profile
 #: ../../i18n/errors/native.json
 msgid "error.DSH_RUNTIME_UNAVAILABLE"
 msgstr "The DSH executable is missing. Check the installation directory and build output."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.DUPLICATE_NATIVE_BACKEND"
+msgstr "A native backend is already registered"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -1538,6 +1553,11 @@ msgid "error.INVALID_VISUALIZATION"
 msgstr "{subject, select, file {A visualization preview must be an HTML file} text {A visualization preview must be an HTML text} other {A visualization preview must be HTML}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LEADER_TASK_LIMIT"
+msgstr "A parent task can have at most 8 open sub-tasks; wait for some to finish before adding more"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_ADDRESS_REQUIRED"
 msgstr "The link string has no address to reach; use riffet link ssh instead"
@@ -1658,9 +1678,19 @@ msgid "error.LOCAL_ONLY"
 msgstr "Run riffet resume on the machine running Riffet"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.LOG_TOO_LARGE"
+msgstr "The log exceeds 6 MB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
 msgstr "Too many login attempts; try again later"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.MARK_ASSET_NOT_FOUND"
+msgstr "The saved image no longer exists"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
@@ -1721,6 +1751,11 @@ msgstr "The merge failed and Git could not restore the target; resolve the workt
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_TARGET_DIRTY"
 msgstr "The target branch has uncommitted changes; commit or stash them before merging"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.METHOD_NOT_FOUND"
+msgstr "Unknown Riffet MCP method"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2268,9 +2303,19 @@ msgid "error.NESTED_GIT_REPOSITORY"
 msgstr "This directory contains other Git repositories; open one of them as the project instead"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NO_SESSION"
+msgstr "This task has no conversation to send it to"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NO_TERMINAL_HOLD"
 msgstr "The terminal no longer controls this conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.NODE_NOT_FOUND"
+msgstr "The conversation node was not found"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -2288,9 +2333,49 @@ msgid "error.NOT_A_GIT_REPOSITORY"
 msgstr "The project is not inside a Git repository"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_A_RUN"
+msgstr "Only background runs can report results"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NOT_A_WORKTREE_PROJECT"
 msgstr "This project is not a worktree of another project"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_ALLOWED"
+msgstr "A scheduled run cannot schedule more tasks"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_FOUND"
+msgstr "The requested item was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.NOT_IN_TASK"
+msgstr "This conversation does not belong to a task"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_MODEL_CHAT"
+msgstr "This conversation is not a Model Chat session"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE"
+msgstr "Only native conversations support this operation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOT_NATIVE_RUN"
+msgstr "Only native runs can be dispatched"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.NOTICE_NOT_FOUND"
+msgstr "This notice was not found"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
@@ -2328,6 +2413,11 @@ msgid "error.OCR_UNSUPPORTED_IMAGE"
 msgstr "This image format can't be recognized; use a supported format such as JPG or PNG"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.OUTPUT_SNAPSHOT_UNAVAILABLE"
+msgstr "No session snapshot is available for this file"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_NEEDS_NAME"
 msgstr "This style draws a name into the avatar; set a name first"
@@ -2351,6 +2441,11 @@ msgstr "No such avatar style"
 #: ../../i18n/errors/settings.json
 msgid "error.OWNER_AVATAR_TOO_LARGE"
 msgstr "The avatar must be at most 1 MiB"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.OWNER_STARTS_TASKS"
+msgstr "Only the owner starts these tasks; leave them as cards"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -2396,6 +2491,11 @@ msgstr "The path escapes the sync root and was rejected"
 #: ../../i18n/errors/files.json
 msgid "error.PATH_NOT_FOUND"
 msgstr "The directory does not exist"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.PAYLOAD_TOO_LARGE"
+msgstr "The event payload exceeds the 16 KiB limit"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2943,6 +3043,16 @@ msgid "error.REMOTE_STDIN_CLOSED"
 msgstr "The remote job's stdin is closed"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ABORTED"
+msgstr "The request was cancelled"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.REQUEST_ID_CONFLICT"
+msgstr "This request id was already used for different attempts"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.RESTORE_EXPIRED"
 msgstr "This deletion can no longer be undone"
@@ -2956,6 +3066,16 @@ msgstr "Restore needs an empty destination directory; choose an empty one"
 #: ../../i18n/errors/settings.json
 msgid "error.RESTORE_TARGET_DIRECTORY"
 msgstr "The target is a directory; restore can't replace or remove it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_CREDENTIAL_INVALID"
+msgstr "This Riffet tool credential is not valid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RIFFET_MCP_NOT_BOUND"
+msgstr "This conversation has not started yet"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
@@ -3053,6 +3173,11 @@ msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr "The task was stopped; whether the follow-up message was received is still unknown."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.RUN_TRANSITION_ILLEGAL"
+msgstr "The run is in an unexpected state; try again shortly"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUNTIME_ACTION_STALE"
 msgstr "The runtime state changed; refresh and try again"
@@ -3076,6 +3201,11 @@ msgstr "This can't run right now; try again shortly"
 #: ../../i18n/errors/settings.json
 msgid "error.SECRET_NOT_SET"
 msgstr "No secret is saved here"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SERVER_CLOSING"
+msgstr "The server is shutting down; try again shortly"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3423,9 +3553,29 @@ msgid "error.SUMMARY_TOO_LARGE"
 msgstr "The summary can't exceed 16,000 characters; shorten it before saving"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.SUPERVISION_LIMIT"
+msgstr "Two follow-ups got no progress; report it to the owner instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_FAILED"
+msgstr "Sync failed; try again shortly"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "The conversation was rebuilt; reload it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_LARGE"
+msgstr "The sync archive exceeds the 1 GiB limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sync.json
+msgid "error.SYNC_TOO_MANY_FILES"
+msgstr "A request can include at most 50,000 files"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -3469,6 +3619,11 @@ msgstr "This command comes from an installed plugin and needs your confirmation 
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
+msgid "error.TASK_CONTROL_UNAVAILABLE"
+msgstr "This task cannot be stopped safely after a restart"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
 msgid "error.TASK_NOT_FOUND"
 msgstr "This task no longer exists"
 
@@ -3501,6 +3656,11 @@ msgstr "The plugin that provides this task is off"
 #: ../../i18n/errors/tasks.json
 msgid "error.TASK_REQUEST_CONFLICT"
 msgstr "This request id was already used for a different task"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.TASK_SCOPE_UNAVAILABLE"
+msgstr "Whole-task completion requires a delegated Linux cgroup v2 directory"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -3719,6 +3879,16 @@ msgstr "At most 20 webhook endpoints; delete one first"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_AVAILABLE"
+msgstr "This tool is not available in this conversation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TOOL_NOT_FOUND"
+msgstr "No such tool"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.TRACE_GENERATION_CHANGED"
 msgstr "The trace lane restarted under a new generation; reload it"
 
@@ -3738,14 +3908,29 @@ msgid "error.TRANSCRIPT_READ_FAILED"
 msgstr "Could not read the conversation; retrying shortly"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TURN_NOT_FOUND"
+msgstr "The turn was not found"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNAUTHENTICATED"
 msgstr "Sign in to continue"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_ACTION"
+msgstr "Unknown action"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.UNKNOWN_DEVICE"
 msgstr "The named device is not paired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.UNKNOWN_OPERATION"
+msgstr "This CLI operation is not in the safe command registry"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
@@ -3804,6 +3989,16 @@ msgstr "This wake-up has already run or was cancelled"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_APPEARANCE_MISMATCH"
+msgstr "The prestarted terminal has a different appearance"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_CHAT_ID_REQUIRED"
+msgstr "The warmup is missing its reserved conversation id"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_CLAIM_STALE"
 msgstr "The reserved terminal is no longer available. Start the conversation terminal again."
 
@@ -3814,8 +4009,23 @@ msgstr "The prestarted terminal expired. Start it again."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
+msgid "error.WARMUP_MISMATCH"
+msgstr "This warm terminal does not match the request"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_NOT_FOUND"
+msgstr "This warm terminal is no longer available"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
 msgid "error.WARMUP_NOT_READY"
 msgstr "The terminal is not ready yet. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WARMUP_PROJECT_MISMATCH"
+msgstr "The prestarted terminal belongs to another project"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -3826,6 +4036,16 @@ msgstr "The access token must be at least 24 characters"
 #: ../../i18n/errors/sessions.json
 msgid "error.WEBHOOK_NOT_FOUND"
 msgstr "No such webhook endpoint"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.WIRE_NOT_FOUND"
+msgstr "No wire snapshot is available for this message"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/marks.json
+msgid "error.WORD_NOT_ON_LINE"
+msgstr "The word is not on that line"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
@@ -3861,6 +4081,26 @@ msgstr "This task has already started and cannot be started again"
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
 msgstr "Quick chats and assistant conversations can't belong to a task"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_APPEARANCE_UNSUPPORTED"
+msgstr "That appearance option is unavailable in the Riffet Web workbench"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_BUSY"
+msgstr "The Riffet Web workbench is handling another appearance request; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_RESULT_UNKNOWN"
+msgstr "The requested appearance change was not confirmed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.WORKBENCH_UNAVAILABLE"
+msgstr "Send a new message from a connected Riffet Web workbench"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json

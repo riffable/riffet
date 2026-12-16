@@ -4,5 +4,14 @@
   "INVALID_TIMELINE_POSITION": { "zh": "同步参数无效，请刷新", "en": "Invalid sync request; refresh" },
   "NATIVE_STATUS_UNAVAILABLE": { "zh": "暂时无法读取会话状态", "en": "The conversation status is unavailable for now" },
   "SYNC_GENERATION_CHANGED": { "zh": "会话记录已重建，请重新载入", "en": "The conversation was rebuilt; reload it" },
-  "TRANSCRIPT_READ_FAILED": { "zh": "读取会话记录失败，稍后自动重试", "en": "Could not read the conversation; retrying shortly" }
+  "TRANSCRIPT_READ_FAILED": { "zh": "读取会话记录失败，稍后自动重试", "en": "Could not read the conversation; retrying shortly" },
+  "ABORTED": { "zh": "操作已取消", "en": "The operation was cancelled" },
+  "NODE_NOT_FOUND": { "zh": "找不到对应的对话节点", "en": "The conversation node was not found" },
+  "PAYLOAD_TOO_LARGE": { "zh": "事件内容超过 16 KiB 上限", "en": "The event payload exceeds the 16 KiB limit" },
+  "REQUEST_ABORTED": { "zh": "请求已取消", "en": "The request was cancelled" },
+  "REQUEST_ID_CONFLICT": { "zh": "这个请求编号已用于另一组尝试", "en": "This request id was already used for different attempts" },
+  "SERVER_CLOSING": { "zh": "服务器正在关闭，请稍后重试", "en": "The server is shutting down; try again shortly" },
+  "SYNC_FAILED": { "zh": "同步失败，请稍后重试", "en": "Sync failed; try again shortly" },
+  "SYNC_TOO_LARGE": { "zh": "同步包超过 1 GiB 上限", "en": "The sync archive exceeds the 1 GiB limit" },
+  "SYNC_TOO_MANY_FILES": { "zh": "单次请求最多包含 50,000 个文件", "en": "A request can include at most 50,000 files" }
 }

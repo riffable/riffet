@@ -19,5 +19,12 @@
   "WORK_ITEM_NO_AGENT": { "zh": "这个任务指派给了你，没有可启动的 Agent", "en": "This task is assigned to you and has no agent to start" },
   "WORK_ITEM_NO_PROJECT": { "zh": "请先为这个任务选择项目", "en": "Choose a project for this task first" },
   "WORK_ITEM_STARTED": { "zh": "这个任务已经开始，不能重复启动", "en": "This task has already started and cannot be started again" },
-  "WORK_ITEM_UNSUPPORTED": { "zh": "快速对话和助理会话不能关联到任务", "en": "Quick chats and assistant conversations can't belong to a task" }
+  "WORK_ITEM_UNSUPPORTED": { "zh": "快速对话和助理会话不能关联到任务", "en": "Quick chats and assistant conversations can't belong to a task" },
+  "LEADER_TASK_LIMIT": { "zh": "单个父任务下最多有 8 个未完成子任务，请等部分完成后再新增", "en": "A parent task can have at most 8 open sub-tasks; wait for some to finish before adding more" },
+  "LOG_TOO_LARGE": { "zh": "日志超过 6 MB", "en": "The log exceeds 6 MB" },
+  "NOT_IN_TASK": { "zh": "这个会话不属于任何任务", "en": "This conversation does not belong to a task" },
+  "OWNER_STARTS_TASKS": { "zh": "任务只能由负责人手动开始，请保留为卡片", "en": "Only the owner starts these tasks; leave them as cards" },
+  "SUPERVISION_LIMIT": { "zh": "两次跟进后仍无进展，请改为向负责人反馈", "en": "Two follow-ups got no progress; report it to the owner instead" },
+  "TASK_CONTROL_UNAVAILABLE": { "zh": "重启后无法安全停止这个任务", "en": "This task cannot be stopped safely after a restart" },
+  "TASK_SCOPE_UNAVAILABLE": { "zh": "整任务完成需要已委派的 Linux cgroup v2 目录", "en": "Whole-task completion requires a delegated Linux cgroup v2 directory" }
 }
