@@ -6,10 +6,11 @@ import type { Mark, MarkAnchor, MarkAsset, MarkColor, MarkQuote, MarkUpdateReque
 import { SESSION_MARK_BUDGET } from '@contracts';
 import { IconBookmark, IconBookmarkFilled, IconBookmarkMinus, IconFileText, IconImage } from '@/components/icons';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { ListRow } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
 import { cn, newId, relativeTime } from '@/lib/utils';
-import { InfoMore, InfoSection, infoRow } from '../SessionInfo';
+import { InfoMore, InfoSection } from '../SessionInfo';
 import { useStores } from '../state/stores';
 import { useStore } from '@/lib/store';
 import { nativeEventIds, timelineItemTime, type TimelineItem } from './model';
@@ -257,18 +258,15 @@ export function SaveImageButton({ src, name, path }: { src: string; name: string
 }
 
 function SessionMarkRow({ mark, onOpen }: { mark: Mark; onOpen: (mark: Mark) => void }) {
+  const leading = mark.kind === 'span' ? <span className={cn('size-2.5 rounded-full', markSwatch[mark.color ?? 'yellow'])} />
+    : mark.kind === 'image' ? <IconImage className="size-3.5 text-fg-3" />
+    : mark.kind === 'file' ? <IconFileText className="size-3.5 text-fg-3" />
+    : <IconBookmark className="size-3.5 text-fg-3" />;
   return (
     <li>
-      <button type="button" data-closes-overlay onClick={() => onOpen(mark)} className={infoRow}>
-        <span className="grid size-3.5 place-items-center">
-          {mark.kind === 'span' ? <span className={cn('size-2.5 rounded-full', markSwatch[mark.color ?? 'yellow'])} />
-            : mark.kind === 'image' ? <IconImage className="size-3.5 text-fg-3" />
-            : mark.kind === 'file' ? <IconFileText className="size-3.5 text-fg-3" />
-            : <IconBookmark className="size-3.5 text-fg-3" />}
-        </span>
-        <span className="min-w-0 flex-1 truncate">{markPreview(mark)}</span>
-        <span className="text-xs tabular-nums text-fg-4">{relativeTime(mark.createdAt)}</span>
-      </button>
+      <ListRow data-closes-overlay onClick={() => onOpen(mark)} className="text-fg" leading={leading} meta={relativeTime(mark.createdAt)}>
+        {markPreview(mark)}
+      </ListRow>
     </li>
   );
 }

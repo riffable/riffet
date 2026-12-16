@@ -1,10 +1,10 @@
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconLayoutGrid, IconLock, IconPlus, IconTerminal } from '@/components/icons';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Badge, Spinner, StatusDot, UnderlineTabs, type SegmentOption } from '@/components/ui/controls';
+import { Badge, Spinner, StatusDot, UnderlineTabs, underlineTabId, type SegmentOption } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import type { ProjectRecord, PromptContextReference } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
@@ -59,6 +59,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
   const profiles = useSettings((state) => state.terminal?.profiles);
   const git = useGitStatus(project.id)?.status;
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  const panelId = useId();
 
   // The tabs on screen: a view not offered now keeps its place in the store without showing.
   const tabs = useMemo(() => {
@@ -101,7 +102,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
   }, [terminals]);
 
   const options = useMemo(() => tabs.map((key): SegmentOption<string> & { name: string } => {
-    if (key === START_TAB) return { value: key, label: t`新标签页`, name: t`新标签页`, icon: <IconLayoutGrid /> };
+    if (key === START_TAB) return { value: key, label: t`新标签页`, name: t`新标签页`, icon: <IconLayoutGrid />, panelId };
     const terminalId = terminalOfTab(key);
     if (terminalId) {
       const terminal = terminals.find((item) => item.id === terminalId)!;
@@ -137,11 +138,11 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
           {showPortBadge && port && <Badge className="font-mono">:{port.port}</Badge>}
         </span>
       ) : name;
-      return { value: key, label, name, icon, tooltip };
+      return { value: key, label, name, icon, tooltip, panelId };
     }
     const view = views.find((item) => item.id === key)!;
     const Icon = viewIcon(view);
-    return { value: key, label: view.title, name: view.title, icon: <Icon /> };
+    return { value: key, label: view.title, name: view.title, icon: <Icon />, panelId };
   }), [tabs, current, terminals, shellNames, views, t]);
 
   const names = useMemo(() => new Map(options.map((option) => [option.value, option.name])), [options]);
@@ -177,7 +178,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
       </div>
       {/* A view that fails takes its tab's body, not the tab strip: the reader can still close it or switch. */}
       <ErrorBoundary resetKey={current}>
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, current)} className="flex min-h-0 flex-1 flex-col">
       {current === START_TAB && (
         <PanelStart
           projectId={project.id}

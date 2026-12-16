@@ -6,7 +6,7 @@ import { activeConversationRules, type AssistantRunSummary, type NativeModelFall
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
-import { ListRow, listRowClass, rowReveal } from '@/components/ui/list-row';
+import { ListRow, rowReveal } from '@/components/ui/list-row';
 import { AgentLogo } from '@/components/AgentLogo';
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { api, type ProjectRecord } from '@/lib/api';
@@ -39,9 +39,6 @@ export function compactChanges(git?: GitChanges): ReactNode {
   if (!git?.changes) return '';
   return git.added || git.removed ? <><span className="text-success">+{compactCount(git.added)}</span>{' '}<span className="text-danger">−{compactCount(git.removed)}</span></> : i18n._(msg`${git.changes} 个文件`);
 }
-
-/** The standard row's classes at full text strength, for rows whose content `ListRow` cannot lay out. */
-export const infoRow = cn(listRowClass, 'text-fg');
 
 /**
  * A group in the session-info surface. Its owner decides whether there is anything to show and

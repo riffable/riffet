@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
   DEFAULT_AGENT_MEMBER_ID,
@@ -17,7 +17,7 @@ import {
 } from '@contracts';
 import { IconBrain, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs } from '@/components/ui/controls';
+import { Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { ListRow } from '@/components/ui/list-row';
 import { api, type ProjectRecord } from '@/lib/api';
@@ -60,6 +60,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
   const codeProjects = useMemo(() => regularProjects(projects).filter((item) => !item.archivedAt), [projects]);
 
   const [tab, setTab] = useState<MemberConfigTab>('general');
+  const mobileTabPanelId = useId();
   const [avatar, setAvatar] = useState<MemberAvatarDraft>({ kind: 'none' });
   const [avatarBaseline, setAvatarBaseline] = useState<MemberAvatarDraft>({ kind: 'none' });
   const [name, setName] = useState('');
@@ -363,7 +364,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
             <div className="flex h-11 items-stretch edge-b px-5">
               <UnderlineTabs
                 value={tab}
-                options={tabOptions.map(({ value, label }) => ({ value, label }))}
+                options={tabOptions.map(({ value, label }) => ({ value, label, panelId: mobileTabPanelId }))}
                 onChange={setTab}
                 ariaLabel={t`成员设置分类`}
               />
@@ -376,7 +377,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
               <h2 className="text-base font-semibold text-fg">{activeTabLabel}</h2>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 md:px-7 md:pb-6 md:pt-1">
+            <div id={mobileTabPanelId} role="tabpanel" aria-labelledby={underlineTabId(mobileTabPanelId, tab)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 md:px-7 md:pb-6 md:pt-1">
               {tab === 'general' && (
                 <div className="flex flex-col gap-6">
                   <SettingsGroup>

@@ -1,12 +1,12 @@
 import {
-  createContext, Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect,
+  createContext, Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useId,
   useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject,
 } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { Components } from 'react-markdown';
 import { PROSE_BUDGET } from '@contracts';
 import { IconChevronRight, IconEye, IconMessageSquareQuote, IconPencilLine, IconWrapText } from '@/components/icons';
-import { UnderlineTabs, type SegmentOption } from '@/components/ui/controls';
+import { UnderlineTabs, underlineTabId, type SegmentOption } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Tip } from '@/components/ui/tooltip';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -746,9 +746,11 @@ export function TabsBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
   const place = `md-prose-tabs:${block.id.toString()}:${block.srcUtf16Start}`;
   const [selectedKey, setSelectedKey] = useRemembered(place, '0');
   const activeIndex = Math.min(Math.max(0, Number.parseInt(selectedKey, 10) || 0), Math.max(0, block.tabs.length - 1));
+  const panelBase = useId();
+  const panelIdOf = (index: number) => `${panelBase}-panel-${index}`;
   const options = useMemo<SegmentOption<string>[]>(
-    () => block.tabs.map((tab, i) => ({ value: String(i), label: tab.label })),
-    [block.tabs],
+    () => block.tabs.map((tab, i) => ({ value: String(i), label: tab.label, panelId: panelIdOf(i) })),
+    [block.tabs, panelBase],
   );
   // Keep panel height steady via CSS grid overlay when all tabs are lightweight content.
   const stackPanels = useMemo(
@@ -767,10 +769,13 @@ export function TabsBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
         <div className="grid grid-cols-[minmax(0,1fr)]">
           {block.tabs.map((tab, i) => {
             const active = i === activeIndex;
+            const panelId = panelIdOf(i);
             return (
               <div
                 key={i}
+                id={panelId}
                 role="tabpanel"
+                aria-labelledby={underlineTabId(panelId, String(i))}
                 aria-hidden={!active || undefined}
                 inert={!active || undefined}
                 className={cn('md-tabs-panel col-start-1 row-start-1', !active && 'pointer-events-none invisible select-none')}
@@ -781,7 +786,7 @@ export function TabsBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
           })}
         </div>
       ) : (
-        <div role="tabpanel" className="md-tabs-panel">
+        <div id={panelIdOf(activeIndex)} role="tabpanel" aria-labelledby={underlineTabId(panelIdOf(activeIndex), String(activeIndex))} className="md-tabs-panel">
           <BlockList blocks={block.tabs[activeIndex]!.blocks} />
         </div>
       )}

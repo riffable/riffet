@@ -16,7 +16,7 @@ import { matchConversationRules, type AppSettings, type PluginAction, type Model
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconCpu, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { EmptyState, Input, Select, Spinner, StatusDot, UnderlineTabs } from '@/components/ui/controls';
+import { EmptyState, Input, Select, Spinner, StatusDot, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
 import { backendLabel, backendSelection } from '@/lib/backends';
@@ -546,7 +546,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         onChange={(next) => void changeBackend(next)}
         options={ids.map((id) => ({ value: id, label: backendLabel(id), icon: <AgentLogo backend={id} size={16} />, disabled: busy, panelId: providerPanelId }))}
       />
-      <div id={providerPanelId} role="tabpanel" aria-label={backendLabel(backendId)}>
+      <div id={providerPanelId} role="tabpanel" aria-labelledby={underlineTabId(providerPanelId, backendId)}>
       {ownPages ? (
         <SettingsGroup title={backendLabel(backendId)}>
           {settingsPages.map((page) => <SettingsLinkRow key={page.id} title={page.title} onClick={() => onOpenPage(page.id)} />)}

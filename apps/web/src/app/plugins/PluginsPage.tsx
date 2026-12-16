@@ -4,7 +4,7 @@ import type { NativeBackendId, PluginDescriptor, PluginDiagnostic, PluginLogEntr
 import { IconEllipsis, IconRefreshCw, IconSquareArrowOutUpRight, IconUpload } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
-import { Badge, EmptyState, Field, Input, Kbd, Select, Spinner, StatusDot, Switch, UnderlineTabs } from '@/components/ui/controls';
+import { Badge, EmptyState, Field, Input, Kbd, Select, Spinner, StatusDot, Switch, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Tile, TileColumns } from '@/components/ui/tile';
 import { rowReveal } from '@/components/ui/list-row';
@@ -640,7 +640,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       <div className="flex min-h-0 flex-1 flex-col bg-grouped">
       <DialogHeader><div className="flex min-w-0 items-center gap-3">{selected && <PluginMark plugin={selected} name={label(selected)} />}<div className="min-w-0"><DialogTitle>{selected && label(selected)}</DialogTitle>{selected && <p className="mt-1 text-xs text-fg-3">{[selected.version && 'v' + selected.version, source(selected), status(selected)].filter(Boolean).join(' · ')}</p>}</div></div></DialogHeader>
       <UnderlineTabs className="mx-5 h-10 shrink-0 overflow-x-auto border-b border-line" value={shownTab} onChange={value => { if (value !== shownTab) void nav.navigate(() => { nav.set({ pluginDetailTab: value }); nav.setPluginSubpage(undefined); }, { history: 'replace', state: listState }); }} ariaLabel={t({ message: '插件' })} options={detailTabs.map(tab => ({ ...tab, panelId: 'plugin-detail-panel', disabled: working }))} />
-      <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-label={detailTabs.find(tab => tab.value === shownTab)?.label}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
+      <DialogBody key={shownTab} id="plugin-detail-panel" className="flex flex-1 flex-col gap-5 py-5" role="tabpanel" aria-labelledby={underlineTabId('plugin-detail-panel', shownTab)}>{errorNotice}{(missing || (dirty || working) && unavailable || keepPage && configurationUnavailable) && <p role="status" className="text-sm text-fg-3"><Trans>插件已不可用，当前内容会保留到关闭</Trans></p>}{shownTab === 'overview' ? overview : shownTab === 'page' ? configuration : management}</DialogBody>
       </div>
         </DialogContent>
         <PluginVersionsDialog plugin={versions ? selected : undefined} onClose={() => setVersions(false)} onChanged={() => { void changed(); }} />

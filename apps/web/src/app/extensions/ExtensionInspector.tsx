@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { Components } from 'react-markdown';
 import type { ExtensionAction, ExtensionContext, ExtensionDetail, ExtensionDocument, ExtensionRuntimeReport } from '@contracts';
@@ -7,7 +7,7 @@ import {
   IconPencilLine, IconSave, IconServer, IconShieldCheck, IconSparkles, IconX, IconZap,
 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, Input, Select, Spinner, StatusDot, Switch, UnderlineTabs } from '@/components/ui/controls';
+import { Badge, Input, Select, Spinner, StatusDot, Switch, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { api, HttpError } from '@/lib/api';
@@ -94,6 +94,7 @@ function InspectorContent({
   const [detail, setDetail] = useState<ExtensionDetail>();
   const [document, setDocument] = useState<ExtensionDocument>();
   const [tab, setTab] = useState<'content' | 'files' | 'runtime'>('content');
+  const panelId = useId();
   const [editing, setEditing] = useState(Boolean(creation));
   const [showSource, setShowSource] = useState(false);
   const [creating, setCreating] = useState(Boolean(creation));
@@ -330,6 +331,9 @@ function InspectorContent({
       ? lines.slice(end + 1).join('\n') : content;
   })();
 
+  // The tab strip only exists for a loaded entry; the creation form is not a panel.
+  const tabPanelProps = !creating && entry ? { id: panelId, role: 'tabpanel' as const, 'aria-labelledby': underlineTabId(panelId, tab) } : {};
+
   return <aside className="extensions-inspector" aria-label={t`${title} 详情`}>
     <div className="flex items-start gap-3 px-6 pt-6">
       <KindIcon className="mt-1 size-5 shrink-0 text-fg-3" />
@@ -354,12 +358,12 @@ function InspectorContent({
     </div>}
     {!creating && entry && <div className={riffetOnly && item?.enabled !== false ? 'mt-4 h-10 shrink-0 border-b border-line px-3' : 'h-10 shrink-0 border-b border-line px-3'}>
       <UnderlineTabs value={tab} onChange={setTab} ariaLabel={t`扩展详情`} options={[
-        { value: 'content', label: <span className="inline-flex items-center gap-1.5"><Trans>内容</Trans>{dirty && <span className="size-1.5 rounded-full bg-warning" aria-label={t`未保存`} />}</span>, disabled: blocked },
-        { value: 'files', label: detail ? t`文件 · ${detail.files.length}` : t({ message: '文件', context: 'extensions-files-tab' }), disabled: blocked },
-        ...(riffetOnly ? [] : [{ value: 'runtime' as const, label: t`运行状态`, disabled: blocked }]),
+        { value: 'content', label: <span className="inline-flex items-center gap-1.5"><Trans>内容</Trans>{dirty && <span className="size-1.5 rounded-full bg-warning" aria-label={t`未保存`} />}</span>, disabled: blocked, panelId },
+        { value: 'files', label: detail ? t`文件 · ${detail.files.length}` : t({ message: '文件', context: 'extensions-files-tab' }), disabled: blocked, panelId },
+        ...(riffetOnly ? [] : [{ value: 'runtime' as const, label: t`运行状态`, disabled: blocked, panelId }]),
       ]} />
     </div>}
-    <div className="extensions-inspector-body flex min-h-0 flex-1 flex-col gap-5 p-6">
+    <div className="extensions-inspector-body flex min-h-0 flex-1 flex-col gap-5 p-6" {...tabPanelProps}>
       <FeedbackNotice scope={JSON.stringify(['extension-error', entry?.key ?? extensionContextKey(context), fileId])} message={error} tone="danger" noticeClassName="text-xs"
         action={() => conflict ? <Button size="xs" variant="ghost" disabled={blocked || readBusy} onClick={() => void reload(true)}><Trans>读取最新</Trans></Button> : undefined} />
       <FeedbackNotice scope={JSON.stringify(['extension-result', entry?.key ?? extensionContextKey(context), fileId])} message={message} tone="neutral" noticeClassName="text-xs" icon={null} />

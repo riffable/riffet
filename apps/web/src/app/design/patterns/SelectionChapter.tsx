@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { AgentLogo } from '@/components/AgentLogo';
-import { Segmented, Select, UnderlineTabs } from '@/components/ui/controls';
+import { Segmented, Select, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { Chapter, Frame, Plate, Reveal } from '../specimen';
 import { Pair } from './parts';
 
@@ -64,7 +64,7 @@ function AgentDirectory() {
   return <Frame className="p-8 max-md:p-4">
     <div className="mx-auto flex w-full min-w-0 max-w-md flex-col gap-4">
       <UnderlineTabs scrollable className="h-11" ariaLabel={t`配置的 Agent`} value={scope} onChange={setScope} options={options(16).map((option) => ({ ...option, panelId }))} />
-      <div id={panelId} role="tabpanel" aria-label={NAMES[scope]} className="rounded-xl border border-line p-4 text-sm">{NAMES[scope]}</div>
+      <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, scope)} className="rounded-xl border border-line p-4 text-sm">{NAMES[scope]}</div>
     </div>
   </Frame>;
 }

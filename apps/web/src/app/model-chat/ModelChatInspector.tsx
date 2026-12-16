@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type {
   ModelChatConfig,
@@ -9,7 +10,7 @@ import type {
   ModelChatWireRecord,
   ModelInfo,
 } from '@contracts';
-import { UnderlineTabs } from '@/components/ui/controls';
+import { UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { cn } from '@/lib/utils';
 import { panelHeaderHeight, PanelWindowControls, type PanelChrome } from '@/app/panels/PanelChrome';
 import type { InspectorTab } from './ModelChatTranscript';
@@ -66,6 +67,7 @@ export function ModelChatInspector({
 }: ModelChatInspectorProps) {
   const { t } = useLingui();
   const activeTab: InspectorTab = hideWire && tab === 'wire' ? 'params' : tab;
+  const panelId = useId();
 
   return (
     <aside className="flex h-full min-h-0 min-w-0 w-full flex-col bg-transparent" aria-label={t`参数、上下文与 Wire`}>
@@ -76,9 +78,9 @@ export function ModelChatInspector({
           ariaLabel={t`模型对话面板`}
           className="shrink-0"
           options={[
-            { value: 'params', label: t`参数` },
-            { value: 'context', label: t`上下文` },
-            ...(!hideWire ? [{ value: 'wire' as const, label: 'Wire' }] : []),
+            { value: 'params', label: t`参数`, panelId },
+            { value: 'context', label: t`上下文`, panelId },
+            ...(!hideWire ? [{ value: 'wire' as const, label: 'Wire', panelId }] : []),
           ]}
         />
         <div className="ml-auto flex shrink-0 items-center pr-1.5">
@@ -86,7 +88,7 @@ export function ModelChatInspector({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+      <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, activeTab)} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {activeTab === 'params' && (
           <ParamsTab
             config={config}

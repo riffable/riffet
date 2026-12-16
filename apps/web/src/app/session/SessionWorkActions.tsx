@@ -5,8 +5,9 @@ import type { NativeActivity, NativeJob, WorkbenchEvent } from '@contracts';
 import { IconCheck } from '@/components/icons';
 import { formatDuration as formatElapsed } from '@/lib/format-duration';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { ListRow } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
-import { InfoMore, InfoSection, infoRow } from '../SessionInfo';
+import { InfoMore, InfoSection } from '../SessionInfo';
 import { BackgroundTaskItem } from './Activities';
 import { JobRow } from './Timeline';
 import { NativeJobStore, SubagentContext, SubagentStore, subagentList, subagentTitle, type StoredSubagent, type SubagentBrief, type SubagentTarget } from './subagents';
@@ -79,17 +80,16 @@ function SubagentRow({ entry, brief, onOpen }: { entry: StoredSubagent; brief?: 
   return (
     <li>
       <Tip label={entry.transcript.agentId}>
-        <button
-          type="button"
+        <ListRow
           data-closes-overlay
           disabled={!onOpen}
           onClick={() => onOpen?.({ toolCallId: entry.toolCallId, ...(entry.transcript.running !== undefined ? { running: entry.transcript.running } : {}) })}
-          className={infoRow}
+          leading={running ? <Spinner className="size-3.5 text-fg-3" /> : failed ? <StatusDot tone="danger" /> : <IconCheck className="size-3.5 text-fg-4" />}
+          meta={duration}
+          className="text-fg"
         >
-          <span className="grid size-3.5 place-items-center">{running ? <Spinner className="text-fg-3" /> : failed ? <StatusDot tone="danger" /> : <IconCheck className="size-3.5 text-fg-4" />}</span>
-          <span className="min-w-0 flex-1 truncate">{title}</span>
-          {duration && <span className="text-xs tabular-nums text-fg-4">{duration}</span>}
-        </button>
+          {title}
+        </ListRow>
       </Tip>
     </li>
   );

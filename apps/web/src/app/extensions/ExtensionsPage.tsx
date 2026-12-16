@@ -1,10 +1,10 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { NATIVE_BACKEND_IDS, type ExtensionAction, type ExtensionActionRequest, type ExtensionActionResult, type ExtensionContext, type ExtensionKind, type ExtensionRuntimeReport, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { IconDownload, IconEllipsis, IconPlus, IconRefreshCw, IconSettings2, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
-import { EmptyState, Field, Input, Kbd, Select, Spinner, UnderlineTabs } from '@/components/ui/controls';
+import { EmptyState, Field, Input, Kbd, Select, Spinner, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Notice } from '@/components/ui/notice';
@@ -102,6 +102,9 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
   const [profileId, setProfileId] = useState(() => isRiffet ? RIFFET_SOURCE_ID : currentAgent?.profiles[0]?.id ?? RIFFET_SOURCE_ID);
   const visibleKinds = isRiffet ? riffetKinds : kinds;
   const [kind, setKind] = useState<ExtensionKind>(() => isRiffet ? 'mcp' : 'skill');
+  const kindPanelId = useId();
+  // A source switch can leave `kind` outside the visible kinds for one frame; point the panel at a rendered tab.
+  const activeKind = visibleKinds.includes(kind) ? kind : visibleKinds[0]!;
   const [scope, setScope] = useState('all');
   const [origin, setOrigin] = useState('all');
   const [status, setStatus] = useState<Status>('all');
@@ -448,7 +451,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
         </DropdownMenuContent></DropdownMenu>
     </>} />
     {!selected && !creation && !picker && operationFeedback}
-    <div className="extensions-workarea" role="tabpanel" aria-label={t`扩展管理`}>
+    <div className="extensions-workarea" id={kindPanelId} role="tabpanel" aria-labelledby={underlineTabId(kindPanelId, activeKind)}>
       <section ref={catalogRef} className="extensions-catalog" aria-label={t`扩展目录`}>
         <div className="extensions-page-nav">
           <div className="extensions-context-controls">
@@ -460,7 +463,7 @@ export function ExtensionsPage({ active, projects, backends, initialBackend, foc
           <SearchField ref={searchRef} className="extensions-search" aria-label={t`搜索扩展`} placeholder={t`搜索扩展`} value={query} onChange={setQuery} hint={<Kbd>/</Kbd>} />
         </div>
         <div className="extensions-browse-bar">
-          <div className="extensions-kind-tabs"><UnderlineTabs value={kind} onChange={next => { if (next !== kind) void switchContext({ kind: next }); }} ariaLabel={t`扩展类型`} options={visibleKinds.map(value => ({ value, label: <>{extensionKinds[value]}<span className="extensions-kind-count">{counts[value]}</span></>, disabled: busy }))} /></div>
+          <div className="extensions-kind-tabs"><UnderlineTabs value={kind} onChange={next => { if (next !== kind) void switchContext({ kind: next }); }} ariaLabel={t`扩展类型`} options={visibleKinds.map(value => ({ value, label: <>{extensionKinds[value]}<span className="extensions-kind-count">{counts[value]}</span></>, disabled: busy, panelId: kindPanelId }))} /></div>
           <div className="extensions-toolbar">
             <Popover open={foreground && filtersOpen} onOpenChange={setFiltersOpen}><PopoverTrigger asChild><Tip label={t({ message: '筛选', context: 'extensions-filters-label' })}><Button size="icon-sm" variant={activeFilters.length ? 'secondary' : 'quiet'} aria-label={activeFilters.length ? t`筛选，${activeFilters.length} 项已启用` : t({ message: '筛选', context: 'extensions-filters-label' })}><IconSettings2 />{activeFilters.length > 0 && <span className="text-2xs tabular-nums">{activeFilters.length}</span>}</Button></Tip></PopoverTrigger><PopoverContent mobileSheet align="end" className="w-[340px] max-w-[calc(100vw-24px)] p-4">
               <div className="mb-4 flex items-center justify-between"><h2 className="text-sm font-medium"><Trans context="extensions-filters-label">筛选</Trans></h2><Button size="xs" variant="quiet" onClick={resetFilters}><Trans>重置</Trans></Button></div>

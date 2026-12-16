@@ -5,7 +5,7 @@ import { Notice } from '@/components/ui/notice';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
-import { Input, Segmented, Select, Spinner, Switch, UnderlineTabs } from '@/components/ui/controls';
+import { Input, Segmented, Select, Spinner, Switch, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { api } from '@/lib/api';
 import { backendLabel, backendSelection, sessionBackend } from '@/lib/backends';
 import { useDiscardGuard } from '@/lib/dialogs';
@@ -177,7 +177,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
       scrollable className="h-11 shrink-0" ariaLabel={t`配置的 Agent`} value={backendId}
       options={agentOptions.map((option) => ({ ...option, icon: <AgentLogo backend={option.value} size={16} />, disabled: saving, panelId: agentPanelId }))}
       onChange={(next) => { if (next !== backendId) void leave().then((ok) => { if (ok) { setLaunchEdit(undefined); setBackendId(next); } }); }} />
-    <div id={agentPanelId} role="tabpanel" aria-label={backendLabel(backendId)} className="flex flex-col gap-6">
+    <div id={agentPanelId} role="tabpanel" aria-labelledby={underlineTabId(agentPanelId, backendId)} className="flex flex-col gap-6">
       {cliVersion?.version && <div className="flex flex-col gap-3">
         {cliVersion.status === 'too-old' && cliVersion.minimum && <Notice tone="warning">{t`需要 ${cliVersion.minimum} 或更高版本，当前版本可能无法正常运行`}</Notice>}
         <SettingsGroup>

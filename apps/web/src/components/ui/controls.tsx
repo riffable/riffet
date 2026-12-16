@@ -168,6 +168,14 @@ export interface SegmentOption<T extends string> {
 }
 
 /**
+ * The stable id of the tab button paired with a panel id. The panel sets `aria-labelledby` to this;
+ * a panel shared by every tab points at the selected value's id.
+ */
+export function underlineTabId(panelId: string, value: string) {
+  return `${panelId}-tab-${value}`;
+}
+
+/**
  * Arrow Left/Right/Home/End move focus among the enabled options of a tablist or radiogroup; Enter,
  * Space or a click selects (APG's manual activation). Selection does not follow focus because many
  * callers persist or navigate on change, and a busy caller disables its options, which would drop
@@ -261,6 +269,7 @@ export function UnderlineTabs<T extends string>({ value, options, onChange, onCl
             key={onClose ? undefined : option.value}
             role="tab"
             type="button"
+            id={option.panelId ? underlineTabId(option.panelId, option.value) : undefined}
             aria-selected={selected}
             aria-controls={option.panelId}
             tabIndex={roving.tabIndexOf(option)}

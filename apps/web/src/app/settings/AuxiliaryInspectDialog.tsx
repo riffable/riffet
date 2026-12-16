@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -6,7 +6,7 @@ import type { AuxiliaryCallLogEntry, AuxiliaryInspectResponse, AuxiliaryJobKind 
 import { IconChevronDown, IconCircleAlert, IconInfoOutline, IconRefreshCw, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
-import { Badge, EmptyState, Spinner, UnderlineTabs } from '@/components/ui/controls';
+import { Badge, EmptyState, Spinner, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { api } from '@/lib/api';
@@ -37,6 +37,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
 }) {
   const { t } = useLingui();
   const [tab, setTab] = useState<InspectTab>('rules');
+  const panelId = useId();
   const [data, setData] = useState<AuxiliaryInspectResponse>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -75,8 +76,8 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'rules', label: t`触发时机与 Prompt` },
-                { value: 'logs', label: t`最近调用 (${data?.recent.length ?? 0})` },
+                { value: 'rules', label: t`触发时机与 Prompt`, panelId },
+                { value: 'logs', label: t`最近调用 (${data?.recent.length ?? 0})`, panelId },
               ]}
             />
             <Button size="xs" variant="ghost" busy={loading} onClick={() => load()}>
@@ -85,7 +86,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
             </Button>
           </div>
 
-          <div className="h-[min(480px,56dvh)] min-h-0 overflow-y-auto pr-1">
+          <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, tab)} className="h-[min(480px,56dvh)] min-h-0 overflow-y-auto pr-1">
             {error ? (
               <div className="flex h-full items-center justify-center px-4">
                 <p role="alert" className="flex items-center gap-2 text-sm text-danger">

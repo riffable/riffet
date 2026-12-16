@@ -34,7 +34,7 @@
 
 ### 键盘与无障碍
 
-`role="tablist"` 内的 `role="tab"` 按钮，`aria-selected`；roving tabindex，Tab 只停在选中页签，左右方向键、Home、End 只移动焦点，Enter、Space 或点击才切换（手动激活，理由见 [输入](inputs.md) 的 Segmented）；选项带 `panelId` 时设 `aria-controls`。需要 `ariaLabel` 命名这组页签。
+`role="tablist"` 内的 `role="tab"` 按钮，`aria-selected`；roving tabindex，Tab 只停在选中页签，左右方向键、Home、End 只移动焦点，Enter、Space 或点击才切换（手动激活，理由见 [输入](inputs.md) 的 Segmented）；选项带 `panelId` 时，页签按钮设稳定 `id`（由 `underlineTabId(panelId, value)` 生成，即面板 id 后接 `-tab-` 与页签值）与 `aria-controls={panelId}`，对应面板容器设 `role="tabpanel"`、`id={panelId}` 和 `aria-labelledby` 指回当前页签——多个页签共用一个面板时指向选中值的页签 id。需要 `ariaLabel` 命名这组页签。
 
 ### 文案
 
@@ -45,10 +45,6 @@
 - 做页面内的筛选（用 `Segmented`）。
 - 除 Agent 页和模型提供商页的 Agent 对象导航外，不做对象切换（用 `Select appearance="heading"`）。
 
-### 现状
-
-- 只有插件详情的页签传了 `panelId`；收藏、扩展检查器和上下文面板的页签与内容混排，面板没有 `aria-controls` 关联。页签没有 id，面板也无法用 `aria-labelledby` 指回页签。
-
 ## 列表行
 
 标准行是 `ListRow`（`components/ui/list-row.tsx`）：高 32（触屏 `no-hover:min-h-11`，44）、横向内边距 10、间距 8、圆角 `control`、悬停 `bg-hover`、选中 `bg-active` 且文字 `fg`、禁用按 foundations §9。依次是前置图标（`leading`，16，`fg-3`）、标题（`children`，单行截断）、`meta`（`text-xs tabular-nums fg-3`）、`trailing`（不可交互的装饰，如箭头）、`actions`（可交互的尾部操作）。
@@ -56,7 +52,7 @@
 - 选中状态由调用方传对应的 ARIA：`aria-current="page"`（导航）、`aria-pressed`（开关）、`aria-selected`（列表框）。
 - 带 `actions` 的行渲染成 `role="button"` 的 `div`（按钮里不能嵌按钮），Enter 与空格由行自己响应，落在内部控件上的按键不触发。不带 `actions` 的行是 `<button>`。
 - `RowActions` 与 `rowReveal` 把「指针停留、键盘进入（`:focus-visible`）或菜单打开时出现，触屏常驻」写成一处；隐藏时仍占位、不拦截点击。`rowConceal` 给同格里让位的内容（如时间）。命名分组固定为 `group/row`。
-- 内容放不进上述插槽的行可直接用 `listRowClass`（`SessionInfo.tsx` 的 `infoRow` 即 `listRowClass` 加 `text-fg`）。
+- 内容放不进上述插槽的行可直接用 `listRowClass`（如 `WorkItemsPage.tsx` 的工作项行，自行叠加选中态）。
 
 保持独立的三种：
 
@@ -69,7 +65,6 @@
 ### 现状
 
 - `SessionRow` 以 `ListRow` 为外壳，保留自己的「时间与操作同格」布局和 `RowMenu` 触发器（24 见方，悬停 `bg-active`），尚未换成 `Button size="icon-sm"`。
-- `SessionInfo.tsx` 的 `infoRow` 仍被 `session/SessionWorkActions.tsx`、`session/marks.tsx` 以类名使用，尚未换成 `ListRow`。
 
 ## Tile（卡片网格）
 
