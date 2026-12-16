@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { IconChevronRight, IconFolder, IconFolderOpen, IconHome, IconRefreshCw, IconStar, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Select, Spinner } from '@/components/ui/controls';
+import { Select } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { apiFor, type BrowseResult } from '@/lib/api';
@@ -171,7 +171,7 @@ export function DirectoryPicker({ open, onOpenChange, initialPath, onPick, onErr
                   </Button>
                 </Tip>
               )}
-              <Tip label={t`刷新`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`刷新`} onClick={() => void load(result?.path)}>{loading ? <Spinner /> : <IconRefreshCw />}</Button></Tip>
+              <Tip label={t`刷新`}><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`刷新`} busy={loading} onClick={() => void load(result?.path)}><IconRefreshCw /></Button></Tip>
             </div>
             <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1">
               {result?.parent && (

@@ -219,9 +219,9 @@ export function RowMenu({ children, label, quiet = false }: { children: ReactNod
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} onClick={(event) => event.stopPropagation()} className={quiet ? quietRowTool : 'grid size-6 shrink-0 place-items-center rounded-small text-fg-3 hover:bg-active hover:text-fg data-[state=open]:bg-active data-[state=open]:text-fg'}>
-          <IconEllipsis className={quiet ? 'size-3.5' : 'size-4'} />
-        </button>
+        <Button type="button" size="icon-sm" variant="quiet" aria-label={label} onClick={(event) => event.stopPropagation()} className={quiet ? 'size-6 rounded-small text-fg-4 hover:bg-transparent hover:text-fg-2 data-[state=open]:bg-transparent data-[state=open]:text-fg-2' : undefined}>
+          <IconEllipsis className={quiet ? 'size-3.5' : undefined} />
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-44" onClick={(event) => event.stopPropagation()}>{children}</DropdownMenuContent>
     </DropdownMenu>
@@ -322,8 +322,8 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
           Both must also stay clickable: an `opacity: 0` sibling creates a stacking context, which
           paints (and hit-tests) ABOVE in-flow content, so the faded time would swallow clicks on
           the ⋯ button. `z-10` keeps the actions on top and the faded time stops taking pointers.
-          `items-center` is what centers the time: the cell is as tall as the 24px ⋯ button, and a
-          stretched 16px line box would otherwise sit 4px above the row's center. */}
+          `items-center` is what centers the time: the cell is as tall as the 28px ⋯ button, and a
+          stretched 16px line box would otherwise sit 6px above the row's center. */}
       <span className="grid shrink-0 items-center justify-items-end">
         <span className={cn('col-start-1 row-start-1 text-2xs tabular-nums', rowConceal, mobile ? 'text-fg-3 opacity-70' : session.state === 'waiting' ? 'text-warning' : 'text-fg-4')}>{!mobile && session.state === 'waiting' ? t({ message: '待确认', context: 'workbench-session-pending' }) : time}</span>
         <span className={cn('col-start-1 row-start-1 z-10 flex shrink-0', rowReveal)}>
@@ -448,7 +448,7 @@ const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobi
               <DropdownMenuItem disabled={serverOffline} onSelect={() => onProjectAction(project, 'archive')}>{project.archivedAt ? <><IconArchiveRestore /><Trans>恢复项目</Trans></> : <><IconArchive /><Trans>归档项目</Trans></>}</DropdownMenuItem>
             </RowMenu>
           )}
-          <Tip label={t`在此目录新建会话`}><button type="button" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); onNewSession(project); }} className="grid size-6 place-items-center rounded-small text-fg-3 hover:bg-active hover:text-fg"><IconPlus className="size-4" /></button></Tip>
+          <Tip label={t`在此目录新建会话`}><Button type="button" size="icon-sm" variant="quiet" aria-label={t`在“${project.name}”中新建会话`} onClick={(event) => { event.stopPropagation(); onNewSession(project); }}><IconPlus /></Button></Tip>
         </span>
       </span>
     </div>

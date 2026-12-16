@@ -5,6 +5,7 @@ import { IconX } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
 import { ModalDialogContext, OverlayOpenContext, OverlayScopeContext, useClosingSnapshot, useOverlayState } from '@/lib/overlay-navigation';
+import { Button } from './button';
 import { keepTypingFocus } from './focus-return';
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [role="button"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"]';
@@ -137,8 +138,10 @@ export function DialogContent({ className, overlayClassName, children, size = 'f
           {shown}
         </ModalDialogContext.Provider>
         {!hideClose && (
-          <Primitive.Close className="ui-dialog-close absolute right-2 top-2 grid size-11 place-items-center rounded-control text-fg-3 transition-colors hover:bg-hover hover:text-fg md:right-3 md:top-3 md:size-7" aria-label={t`关闭`}>
-            <IconX className="size-4" />
+          <Primitive.Close asChild>
+            <Button variant="quiet" size="icon-sm" aria-label={t`关闭`} className="ui-dialog-close absolute right-2 top-2 size-11 md:right-3 md:top-3 md:size-7">
+              <IconX />
+            </Button>
           </Primitive.Close>
         )}
       </Primitive.Content>

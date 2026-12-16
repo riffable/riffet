@@ -105,7 +105,7 @@ export function AuxiliaryPreviewDialog({ open, purpose, model, onOpenChange }: {
           <DialogDescription className="truncate font-mono text-xs">{model.model}</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
-          <Field label={t`输入`}>
+          <Field label={t`输入`} error={tooLong ? t`最多 ${limit} 个字符` : error || undefined}>
             <Textarea
               autoFocus
               value={input}
@@ -120,9 +120,6 @@ export function AuxiliaryPreviewDialog({ open, purpose, model, onOpenChange }: {
               <Textarea readOnly rows={purpose === 'title' ? 3 : 10} value={result} className={`select-all resize-none ${purpose === 'title' ? 'max-h-20' : 'max-h-55'}`} />
             </Field>
           )}
-          {tooLong
-            ? <p role="alert" className="text-sm text-danger">{t`最多 ${limit} 个字符`}</p>
-            : error && <p role="alert" className="text-sm text-danger">{error}</p>}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={() => changeOpen(false)}>{t`关闭`}</Button>

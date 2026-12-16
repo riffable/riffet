@@ -64,7 +64,7 @@
 
 ### 现状
 
-- `SessionRow` 以 `ListRow` 为外壳，保留自己的「时间与操作同格」布局和 `RowMenu` 触发器（24 见方，悬停 `bg-active`），尚未换成 `Button size="icon-sm"`。
+- `SessionRow` 以 `ListRow` 为外壳，保留自己的「时间与操作同格」布局（时间与 `RowMenu` 触发器叠在同一网格格内，菜单退出动画期间锚点不塌）；`RowMenu` 触发器已是标准 `Button size="icon-sm" variant="quiet"`，成员行的紧凑工具用 `quiet` 覆盖为 24 见方、无色底悬停。
 
 ## Tile（卡片网格）
 
