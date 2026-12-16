@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { CLIENT_FEATURES_HEADER } from '../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
 import { RIFFET_PACKAGES } from '../riffet-mcp/adb.js';
 import type { RouteDeps } from './deps.js';
@@ -55,7 +56,7 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const disconnect = devices.connect(deviceId, (event, data) => {
       if (reply.raw.destroyed || reply.raw.writableEnded) return;
       // A device that stopped reading is dropped; it replays what it missed when it reconnects.
-      if (reply.raw.writableLength > 4 * 1024 * 1024) { reply.raw.end(); return; }
+      if (reply.raw.writableLength > SERVER_BUDGET.eventStreamBackpressureBytes) { reply.raw.end(); return; }
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     });
     reply.raw.on('close', () => { disconnect(); streams.delete(reply.raw); });

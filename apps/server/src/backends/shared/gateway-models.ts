@@ -6,6 +6,7 @@
 // with the same `{ data: [{ id }] }` envelope, so one fetcher covers all of them.
 
 import type { ModelInfo } from '../../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 
 /**
  * Listing is read off the send path and cached by its callers, so it can afford to wait: some
@@ -13,7 +14,7 @@ import type { ModelInfo } from '../../../../../packages/contracts/src/index.js';
  */
 const GATEWAY_MODELS_TIMEOUT_MS = 30_000;
 /** A catalog is a list of ids; an address chosen by an installed package must not fill the server's memory for a whole timeout. */
-const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
+const MAX_CATALOG_BYTES = SERVER_BUDGET.gatewayCatalogBytes;
 
 async function catalogJson(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();

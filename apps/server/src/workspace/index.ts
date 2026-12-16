@@ -16,7 +16,7 @@ import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-i
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
 import { CodeNav, findDefinitions, findReferences, type DefinitionQuery, type ReferenceQuery } from './code-nav.js';
 import { decodePreviewText, downloadOnlyPreview, MAX_PREVIEW_FILE_BYTES, previewKind } from '../preview-formats.js';
-import { CODE_INDEX_BUDGET, FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { CODE_INDEX_BUDGET, FILE_BUDGET, WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';
 import { SymbolIndexes } from './symbols/indexes.js';
@@ -26,7 +26,7 @@ const MAX_LIST_PAGE = 200;
 const MAX_WALK_ENTRIES = 20_000;
 const MAX_WALK_DEPTH = 24;
 const MAX_DIRECTORY_SCAN = 20_000;
-const MAX_SEARCH_TOTAL_BYTES = 64 * 1024 * 1024;
+const MAX_SEARCH_TOTAL_BYTES = WORKSPACE_INDEX_BUDGET.searchTotalBytes;
 const MAX_PREVIEW_BYTES = FILE_BUDGET.previewTextBytes;
 const MAX_FILE_READ_BYTES = MAX_PREVIEW_FILE_BYTES;
 const MAX_INLINE_ATTACHMENT_BYTES = FILE_BUDGET.inlineAttachmentBytes;
@@ -480,11 +480,11 @@ export class WorkspaceService {
           if (!IGNORED_DIRS.has(name)) await walk(target, depth + 1);
           continue;
         }
-        if (!info.isFile() || info.size > 2 * 1024 * 1024 || (included && !included(relative))) continue;
+        if (!info.isFile() || info.size > WORKSPACE_INDEX_BUDGET.maxFileBytes || (included && !included(relative))) continue;
         if (scannedBytes + info.size > MAX_SEARCH_TOTAL_BYTES) { scannedBytes = MAX_SEARCH_TOTAL_BYTES; incomplete = 'budget'; return; }
         scannedBytes += info.size;
         let content: Buffer;
-        try { content = await readFileBounded(target, 2 * 1024 * 1024); } catch { continue; }
+        try { content = await readFileBounded(target, WORKSPACE_INDEX_BUDGET.maxFileBytes); } catch { continue; }
         if (content.includes(0)) continue;
         const lines = content.toString('utf8').split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {

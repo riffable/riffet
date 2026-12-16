@@ -4,6 +4,7 @@ import { delimiter, extname, join, posix, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Plugin, PluginManifest } from '@riffet/plugin-api';
 import { ASSISTANT_PACK_NAME } from '../../../../packages/contracts/src/index.js';
+import { PLUGIN_PACKAGE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { isPackagePath } from './declarations.js';
 
 // Trusted local development packages (docs/PLUGIN_ARCHITECTURE.md): a directory named in
@@ -122,7 +123,7 @@ async function developmentSnapshot(root: string, cache: string, id: string): Pro
       const info = await lstat(resolve(root, path));
       if (info.isDirectory()) await visit(path);
       else if (info.isFile()) {
-        if (files.length >= 4000 || (size += info.size) > 96 * 1024 * 1024) throw new Error('the development package is too large to reload');
+        if (files.length >= 4000 || (size += info.size) > PLUGIN_PACKAGE_BUDGET.unpackedBytes) throw new Error('the development package is too large to reload');
         files.push({ path, bytes: await readFile(resolve(root, path)), mode: info.mode & 0o777 });
       } else if (!info.isSymbolicLink()) throw new Error(`development reload cannot snapshot ${path}: only regular files are supported`);
     }

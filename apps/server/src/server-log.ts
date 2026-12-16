@@ -1,7 +1,8 @@
 import { chmodSync, copyFileSync, fstatSync, ftruncateSync, renameSync, statSync } from 'node:fs';
+import { SERVER_BUDGET } from '../../../packages/contracts/src/budgets.js';
 
 /** Past this the log moves to `server.log.1`, replacing the previous one: two files at most. */
-const LOG_LIMIT_BYTES = 10 * 1024 * 1024;
+const LOG_LIMIT_BYTES = SERVER_BUDGET.serverLogBytes;
 const LOG_CHECK_MS = 60_000;
 
 /*

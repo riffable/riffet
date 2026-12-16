@@ -1,9 +1,10 @@
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { SERVER_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { AppError } from './errors.js';
 
 /** Two rolled 2 MB app logs plus headroom; anything larger is not a log this client wrote. */
-export const CLIENT_LOG_MAX_BYTES = 6 * 1024 * 1024;
+export const CLIENT_LOG_MAX_BYTES = SERVER_BUDGET.clientLogBytes;
 const KEEP = 20;
 
 /**

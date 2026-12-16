@@ -4,7 +4,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
-import { WORKBENCH_APPEARANCE_BUDGET } from '../../../packages/contracts/src/budgets.js';
+import { SERVER_BUDGET, WORKBENCH_APPEARANCE_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { isApiRequest, localRequest } from './auth.js';
 import type { Store } from './store.js';
 
@@ -77,7 +77,7 @@ export function registerWebAssets(app: FastifyInstance, root?: string, documentP
   const loading = new Map<string, Promise<Asset>>();
   let bytes = 0;
   const trim = () => {
-    while (bytes > 32 * 1024 * 1024 || cache.size > 128) {
+    while (bytes > SERVER_BUDGET.staticAssetCacheBytes || cache.size > 128) {
       const key = cache.keys().next().value;
       if (key === undefined) break;
       bytes -= cache.get(key)!.bytes; cache.delete(key);

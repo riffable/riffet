@@ -1,6 +1,7 @@
 import net from 'node:net';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 
-const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_FRAME_BYTES = SERVER_BUDGET.nativeRpcFrameBytes;
 
 interface JsonRpcError { code?: number; message?: string; }
 interface JsonRpcMessage {

@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSy
 import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { canonicalPathSync } from '@riffet/plugin-api/kit';
-import { OUTPUT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
 import { exec, ExecError } from '../../exec.js';
 import { isBinaryBuffer, sessionFileSnapshots, type SessionFileSnapshots } from './file-snapshots.js';
@@ -775,7 +775,7 @@ export class WorkspaceObserver {
       const textPaths = selected.filter(item => !item.binary).map(item => item.path);
       const hunksByPath = new Map<string, DiffHunk[]>();
       if (textPaths.length) {
-        const patch = await this.git(repo, ['--literal-pathspecs', 'diff-tree', '-r', '-p', '-U3', '--no-renames', '--no-color', '--no-ext-diff', base, after, '--', ...textPaths], { maxBuffer: 16 * 1024 * 1024 });
+        const patch = await this.git(repo, ['--literal-pathspecs', 'diff-tree', '-r', '-p', '-U3', '--no-renames', '--no-color', '--no-ext-diff', base, after, '--', ...textPaths], { maxBuffer: SERVER_BUDGET.observedPatchBufferBytes });
         const named = new Map(textPaths.map(path => [`diff --git a/${path} b/${path}`, path]));
         let budget = MAX_PATCH;
         for (const section of patch.split(/^(?=diff --git )/m)) {

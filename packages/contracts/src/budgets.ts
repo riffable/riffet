@@ -58,12 +58,22 @@ export const FILE_BUDGET = {
   attachmentIdleMs: 10 * 60_000,
   /** Images, legacy JSON uploads and consumers that require an in-memory buffer. */
   inlineAttachmentBytes: 24 * MIB,
+  /** Largest image inlined into a rendered preview page. */
+  previewEmbeddedImageBytes: 16 * MIB,
+  /** Per-page admission and total cap of the rendered preview page cache. */
+  previewCacheBytes: 24 * MIB,
+  /** Source characters the sandboxed content-preview runtime renders. */
+  contentPreviewChars: 2 * MIB,
   /** Most bytes a preview reads; larger text is refused, a larger binary is named and downloaded. */
   previewReadBytes: 32 * MIB,
   /** Text a preview carries; past it the preview is cut short and the file cannot be edited from it. */
   previewTextBytes: 512 * KIB,
   /** Largest text one save writes. */
   saveBytes: 2 * MIB,
+  /** Total uncompressed bytes of one folder download archive; the error quotes it in GiB. */
+  archiveBytes: 2 * 1024 * MIB,
+  /** MaxBuffer for the `git ls-files` listing that collects an archive's entries. */
+  gitListBufferBytes: 64 * MIB,
   /** A deletion larger than this is not kept for undo; the client asks before deleting it for good. */
   trashItemBytes: 256 * MIB,
   /** Deleted files kept for undo, all together, and for how long. */
@@ -140,6 +150,8 @@ export const TERMINAL_BUDGET = {
   compressMinBytes: 4 * KIB,
   /** Maximum uncompressed snapshot size accepted when inflating a protocol 4 deflate frame. */
   snapshotInflateMaxBytes: 32 * MIB,
+  /** Protocol 3 socket unsent-data ceiling before the connection is closed with 1013. */
+  socketBufferBytes: 32 * MIB,
   /** Maximum unterminated escape sequence buffered by `OuterTerminalState` before resetting. */
   protocolStatePendingBytes: 4 * KIB,
   /** Maximum byte size retained from one terminal surface frame capture. */
@@ -490,6 +502,36 @@ export const SERVER_BUDGET = {
   superviseStableMs: 60_000,
   /** Maximum crashes inside `crashLoopWindowMs` before `--supervise` stops respawning. */
   superviseMaxRestarts: 5,
+  /** Fastify request body ceiling for every API route (`app.ts`). */
+  httpBodyLimitBytes: 36 * MIB,
+  /** Unsent bytes on a session/device SSE stream before the slow subscriber is ended. */
+  eventStreamBackpressureBytes: 4 * MIB,
+  /** Largest blob one native route serves whole in a response. */
+  nativeBlobResponseBytes: 16 * MIB,
+  /** Active `server.log` size before rotation to `server.log.1`. */
+  serverLogBytes: 10 * MIB,
+  /** Largest client-uploaded diagnostic log the server stores. */
+  clientLogBytes: 6 * MIB,
+  /** Total bytes of the in-memory web asset cache. */
+  staticAssetCacheBytes: 32 * MIB,
+  /** Largest gateway `/v1/models` catalog read into memory. */
+  gatewayCatalogBytes: 16 * MIB,
+  /** Largest tool image the session media route serves. */
+  sessionMediaBytes: 15 * MIB,
+  /** Output cap for the `ps -axo` fallback when the native process scan is unavailable. */
+  processTableOutputBytes: 4 * MIB,
+  /** Output cap for git/build commands run while updating from a source checkout. */
+  updateCommandOutputBytes: 16 * MIB,
+  /** MaxBuffer for the `WorkspaceObserver` `git diff-tree -p` patch scan. */
+  observedPatchBufferBytes: 16 * MIB,
+  /** Max JSON-RPC frame accepted by the DSH and Pi loopback transports. */
+  nativeRpcFrameBytes: 64 * MIB,
+  /** Largest request encoded by the local DSH driver. */
+  dshRpcRequestBytes: 60 * MIB,
+  /** One Pi session-file pull step, so a long import goes in steps. */
+  piPullBytes: 4 * MIB,
+  /** Codex rollout tail block read for compaction summaries. */
+  codexSummaryScanBytes: 4 * MIB,
 } as const;
 
 /** Total host RAM ceiling (bytes) at or below which `--profile=auto` selects the low-footprint `lite` profile. */
@@ -839,9 +881,14 @@ export const PLUGIN_PACKAGE_BUDGET = {
   unpackedBytes: 96 * MIB,
 } as const;
 
-/** Default retained stdout/stderr for `runProcess` in the plugin kit when a caller sets no `maxOutputBytes`. */
+/** Default retained stdout/stderr for `runProcess` when a caller sets no `maxOutputBytes`, and the cap the direct Claude extension/slash probes use. */
 export const PROCESS_KIT_BUDGET = {
   defaultOutputBytes: 8 * MIB,
+} as const;
+
+/** Host-to-plugin-child line protocol (`plugins-host/process.ts`): one JSON message may not grow past this. */
+export const PLUGIN_HOST_BUDGET = {
+  maxMessageChars: 8 * MIB,
 } as const;
 
 /** Plugin indexes the server reads (docs/PLUGINS.md「插件市场」). */
@@ -1302,6 +1349,10 @@ export const WORKSPACE_INDEX_BUDGET = {
   maxWatchesPerWorkspace: 65_536,
   /** Maximum file size (bytes) read by full-text search and trigram indexing. */
   maxFileBytes: 2 * MIB,
+  /** MaxBuffer for one git/ripgrep file listing (`workspace/file-index.ts`). */
+  listBufferBytes: 512 * MIB,
+  /** Total file bytes one fallback content-search walk scans before reporting `budget`. */
+  searchTotalBytes: 64 * MIB,
   /** Default full-text search timeout (ms). */
   searchTimeoutMs: 20_000,
   /** Maximum bytes per IPC frame on the `riffet-index` Unix socket. */
@@ -1386,6 +1437,14 @@ export const OUTPUT_BUDGET = {
   liteDiffCacheEntries: 64,
   /** Maximum changed files captured per shell command in `WorkspaceObserver`. */
   maxObservedFiles: 200,
+} as const;
+
+/** Conversation share packages and the images they embed (`apps/server/src/shares`). */
+export const SHARE_BUDGET = {
+  /** Total uncompressed bytes of one share package. */
+  packageBytes: 50 * MIB,
+  /** Sharp `limitInputPixels` for one share image before optimization. */
+  imageInputPixels: 64 * MIB,
 } as const;
 
 /** Desktop multi-pane workspace limits (docs/WORKSPACE-PANES.md). */

@@ -5,12 +5,13 @@ import { lstat, open, opendir } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { crc32, createDeflateRaw } from 'node:zlib';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError } from '../errors.js';
 import { downloadOnlyPreview } from '../preview-formats.js';
 import { isWithin } from './scope.js';
 
 const MAX_ARCHIVE_ENTRIES = 20_000;
-const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = FILE_BUDGET.archiveBytes;
 const MAX_ARCHIVE_DEPTH = 24;
 const COMPRESSED_EXT = /\.(png|jpe?g|gif|webp|avif|ico|zip|gz|tgz|bz2|xz|7z|zst|rar|jar|mp4|mov|webm|mkv|mp3|m4a|ogg|flac|pdf|woff2?)$/i;
 
@@ -112,7 +113,7 @@ export async function collectArchiveEntries(base: string, top: string, ignored: 
  */
 export async function gitArchiveEntries(base: string, top: string): Promise<ArchiveEntry[] | undefined> {
   const listed = await new Promise<string | undefined>((resolve) => {
-    execFile('git', ['-C', base, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'], { maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => resolve(error ? undefined : stdout));
+    execFile('git', ['-C', base, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'], { maxBuffer: FILE_BUDGET.gitListBufferBytes, windowsHide: true }, (error, stdout) => resolve(error ? undefined : stdout));
   });
   if (listed === undefined) return undefined;
   const entries: ArchiveEntry[] = [];

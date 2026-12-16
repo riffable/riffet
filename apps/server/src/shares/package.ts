@@ -6,6 +6,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import type { Nodes } from 'mdast';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref, type VisualizationReference } from '../../../../packages/timeline/src/index.js';
+import { FILE_BUDGET, SHARE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { ShareDraftProgress, ShareResource, ShareSnapshot } from '../../../../packages/contracts/src/share.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
@@ -21,9 +22,9 @@ import { MAX_VISUALIZATION_BYTES } from '../visualization.js';
 import { optimizeShareImage } from './images.js';
 
 /** A conservative uncompressed limit also bounds the platform's compressed upload limit. */
-const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+const MAX_PACKAGE_BYTES = SHARE_BUDGET.packageBytes;
 const MAX_BLOB_BYTES = 1024 * 1024;
-const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
+const MAX_IMAGE_BYTES = FILE_BUDGET.inlineAttachmentBytes;
 const SHARE_PAGE_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const imageExtensions: Record<string, string> = {

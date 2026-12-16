@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import type { LoadedExtensions } from '../../../../../packages/contracts/src/index.js';
+import { PROCESS_KIT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { RIFFET_MCP_NAME } from '../../riffet-mcp/service.js';
 
 const PROBE_TIMEOUT_MS = 20_000;
 const KILL_GRACE_MS = 1_500;
-const MAX_PROBE_OUTPUT_BYTES = 8 * 1024 * 1024;
+const MAX_PROBE_OUTPUT_BYTES = PROCESS_KIT_BUDGET.defaultOutputBytes;
 /** Belt and braces: the probe sends no user message, so no model request is made, but nothing listens here either. */
 const UNREACHABLE_BASE_URL = 'http://127.0.0.1:9';
 /** Provider switches that make the CLI ignore the base URL; the probe starts without them. */

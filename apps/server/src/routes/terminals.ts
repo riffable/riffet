@@ -19,7 +19,7 @@ import { registerTerminalAttachmentRoutes } from './terminal-attachments.js';
 import { guardWebSocket } from '../safe-boundary.js';
 
 /** A protocol 3 socket may hold this much unsent data before it is closed: a few seeds and the output between them. */
-const TERMINAL_SOCKET_BUFFER_LIMIT=32*1024*1024;
+const TERMINAL_SOCKET_BUFFER_LIMIT=TERMINAL_BUDGET.socketBufferBytes;
 
 function parseQueryInt(raw:unknown,name:string,min:number):number{
   if(typeof raw!=='string')throw new AppError('INVALID_TERMINAL_QUERY',`${name} must be an integer`,400);

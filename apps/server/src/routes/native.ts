@@ -10,6 +10,7 @@ import { NativeRuntimeActionRequestSchema } from '../../../../packages/contracts
 import { DISCARD_PENDING_CONFIG_ACTION } from '../../../../packages/contracts/src/native.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { NativeRunStopRequest, NativeStopRequest, NativeTurnTarget, Run, Session, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { StopAccepted } from '../native/actor-interrupt.js';
 import { readStopReceipt } from '../native/stop-receipt.js';
 import { defaultBackendForClient, requireBackendVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
@@ -28,7 +29,7 @@ function prewarmPressure(): Promise<MemoryPressure> {
 }
 
 /** Largest blob served in one response; bigger ones were never meant for a client to fetch whole. */
-const BLOB_RESPONSE_LIMIT=16*1024*1024;
+const BLOB_RESPONSE_LIMIT=SERVER_BUDGET.nativeBlobResponseBytes;
 function steerTarget(value: unknown): NativeTurnTarget {
   const target = value as Partial<NativeTurnTarget> | undefined;
   return { nativeSessionId: requireString(target?.nativeSessionId, 'target.nativeSessionId', 500), turnId: requireString(target?.turnId, 'target.turnId', 500) };

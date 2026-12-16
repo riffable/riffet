@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import type { NativeSlashItem } from '../../../../../packages/contracts/src/index.js';
+import { PROCESS_KIT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { referencedSkills } from '../shared/slash-tokens.js';
 
 const PROBE_TIMEOUT_MS = 30_000;
-const MAX_PROBE_OUTPUT_BYTES = 8 * 1024 * 1024;
+const MAX_PROBE_OUTPUT_BYTES = PROCESS_KIT_BUDGET.defaultOutputBytes;
 
 /**
  * Claude Code's own `/` catalog: built-in commands, bundled, user, project and plugin skills, and

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILTIN_DIAGRAM_LANGUAGES } from '../../../../packages/contracts/src/plugins.js';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { DiagramAssets } from '../diagram-assets.js';
 import { AppError } from '../errors.js';
 import { browserScript, mathStyles } from './browser-assets.js';
@@ -88,7 +89,7 @@ const mediaMime: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', 
 
 type Page = { html: string; csp: string };
 type Resource = (path: string) => Promise<{ mimeType: string; data: Buffer }>;
-const MAX_EMBEDDED_IMAGE_BYTES = 16 * 1024 * 1024;
+const MAX_EMBEDDED_IMAGE_BYTES = FILE_BUDGET.previewEmbeddedImageBytes;
 const MAX_EMBEDDED_IMAGES = 24;
 const pages = new Map<string, { page: Page; bytes: number; at: number }>();
 const pending = new Map<string, Promise<Page>>();
@@ -116,8 +117,8 @@ export async function renderFilePreview(data: Buffer, name: string, query: Previ
   if (running) return running;
   const task = renderUncached(data, name, query).then(page => {
     const bytes = Buffer.byteLength(page.html) + Buffer.byteLength(page.csp);
-    if (bytes <= 24 * 1024 * 1024) {
-      while (pages.size && (pages.size >= 8 || cachedBytes + bytes > 24 * 1024 * 1024)) {
+    if (bytes <= FILE_BUDGET.previewCacheBytes) {
+      while (pages.size && (pages.size >= 8 || cachedBytes + bytes > FILE_BUDGET.previewCacheBytes)) {
         const oldest = pages.keys().next().value!;
         cachedBytes -= pages.get(oldest)!.bytes; pages.delete(oldest);
       }

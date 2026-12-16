@@ -1,7 +1,8 @@
+import { SHARE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 // A wide screenshot remains readable; tall screenshots keep their full aspect ratio.
 const MAX_WIDTH = 2048;
-const MAX_INPUT_PIXELS = 64 * 1024 * 1024;
+const MAX_INPUT_PIXELS = SHARE_BUDGET.imageInputPixels;
 
 interface ShareImage {
   data: Buffer;

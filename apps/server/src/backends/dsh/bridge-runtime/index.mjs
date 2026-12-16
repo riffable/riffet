@@ -12,6 +12,7 @@ export const inject = [
   'agents', 'sessionQuery', 'llm', 'attachments', 'agentDefaultModel', 'approval',
 ]
 
+// perf-rules: allow standalone .mjs executed directly by the DSH bridge subprocess; it cannot import the TS budgets table.
 const MAX_FRAME_BYTES = 64 * 1024 * 1024
 const PROTOCOL_VERSION = 1
 const handles = new Map()

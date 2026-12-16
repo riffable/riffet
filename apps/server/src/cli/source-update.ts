@@ -49,7 +49,7 @@ interface RunningCommand { pid: number; command: string; argv?: string[]; row?: 
 /** A source checkout can be upgraded before its first native build. Only that case uses system tools. */
 async function runningCommands(root: string, failure: string): Promise<RunningCommand[]> {
   if (!nativeProcessAvailable) {
-    const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: 4 * 1024 * 1024 });
+    const result = await runProcess('ps', ['-axo', 'pid=,command='], { cwd: root, maxOutputBytes: SERVER_BUDGET.processTableOutputBytes });
     if (result.code !== 0 || result.timedOut || result.truncated) throw new Error(failure);
     return result.stdout.split('\n').flatMap(line => {
       const match = /^\s*(\d+)\s+(.+)$/.exec(line);
@@ -213,7 +213,7 @@ export async function runSourceUpdate(options: {
   let originalCommit: string | null = null;
   const command = async (file: string, args: string[], timeoutMs = 30_000, env = gitEnvironment()) => {
     logFile(`Running ${file} ${args.map(shellQuote).join(' ')}`);
-    const result = await runProcess(file, args, { cwd: root, env: file === 'git' ? gitEnvironment() : env, timeoutMs, maxOutputBytes: 16 * 1024 * 1024 });
+    const result = await runProcess(file, args, { cwd: root, env: file === 'git' ? gitEnvironment() : env, timeoutMs, maxOutputBytes: SERVER_BUDGET.updateCommandOutputBytes });
     if (result.stdout) logFile(result.stdout.trimEnd());
     if (result.stderr) logFile(result.stderr.trimEnd());
     if (result.code !== 0 || result.timedOut || result.truncated) {

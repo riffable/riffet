@@ -18,7 +18,7 @@ const LIST_TIMEOUT_MS = 30_000;
 const UNTRACKED_TTL_MS = 20_000;
 const MAX_UNTRACKED_DIRS = 200;
 export const SEARCH_TIMEOUT_MS = WORKSPACE_INDEX_BUDGET.searchTimeoutMs;
-const MAX_LIST_BYTES = 512 * 1024 * 1024;
+const MAX_LIST_BYTES = WORKSPACE_INDEX_BUDGET.listBufferBytes;
 const MAX_LINE = 1000;
 
 interface Listing { tracked: string[]; untracked: string[]; untrackedOk?: boolean; candidates?: Promise<Candidates>; key: string; untrackedAt: number; usedAt: number; bytes: number; refreshing?: Promise<void> }

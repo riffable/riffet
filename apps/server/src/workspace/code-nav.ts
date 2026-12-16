@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { CodeDefinitions, CodeLocation, CodeReferences } from '../../../../packages/contracts/src/index.js';
+import { WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { AppError } from '../errors.js';
 import type { Candidates } from './file-index.js';
@@ -24,7 +25,7 @@ export interface NavSymbolLookup extends SymbolLookup {
 // ten seconds or more, so a definition is looked for where it most likely lives first (the file, what it
 // imports, its directory) and only then in the whole project, with a time budget.
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_FILE_BYTES = WORKSPACE_INDEX_BUDGET.maxFileBytes;
 const MAX_DEFINITIONS = 20;
 const MAX_REFERENCES = 1000;
 const MAX_TEXT = 500;

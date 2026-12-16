@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { StatementSync } from 'node:sqlite';
 import type { Mark, MarkAnchor, MarkAsset, MarkColor, MarkFacets, MarkKind, MarkListPage, MarkListQuery, MarkLocation, MarkPrompt, MarkQuote, NativeBackendId, Run, Session, WorkbenchEvent } from '../../../packages/contracts/src/index.js';
+import { SESSION_MARK_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { AppError, requireString } from './errors.js';
 import { isNativeBackendId } from './backends/registry.js';
 import { nativeProseAvailable, visibleTextNative } from './prose/index.js';
@@ -19,7 +20,7 @@ const MAX_CONTEXT_CHARS = 200;
 const OPENING_CHARS = 200;
 const KINDS: readonly MarkKind[] = ['message', 'span', 'image', 'file'];
 /** An image is kept whole: a thumbnail would lose what someone saved it to look at again. */
-export const MAX_ASSET_BYTES = 10 * 1024 * 1024;
+export const MAX_ASSET_BYTES = SESSION_MARK_BUDGET.imageBytes;
 const COLORS: readonly MarkColor[] = ['yellow', 'green', 'blue', 'red'];
 
 const now = () => new Date().toISOString();

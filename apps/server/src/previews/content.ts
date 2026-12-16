@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { inlineScript, previewCss, previewTheme, scriptJson, type PreviewTheme } from './document.js';
 
 const runtime = `(async()=>{
@@ -20,7 +21,7 @@ const runtime = `(async()=>{
   if(parent!==window)parent.postMessage({type:'riffet-mermaid',id:input.id,status,svg,width:rect.width,height:rect.height},'*');
  };
  try {
-  if(!source.trim()||source.length>2*1024*1024)throw Error('预览内容过大');
+  if(!source.trim()||source.length>${FILE_BUDGET.contentPreviewChars})throw Error('预览内容过大');
   if(input.language==='svg'){
    const doc=new DOMParser().parseFromString(source,'image/svg+xml');
    const svg=doc.documentElement;

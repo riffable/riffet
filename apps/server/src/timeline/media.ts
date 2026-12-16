@@ -1,5 +1,7 @@
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+
 /** The largest image served. */
-export const MEDIA_MAX_BYTES = 15 * 1024 * 1024;
+export const MEDIA_MAX_BYTES = SERVER_BUDGET.sessionMediaBytes;
 const SERVED = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const MAX_SESSIONS = 32;
 

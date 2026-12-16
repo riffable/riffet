@@ -59,7 +59,7 @@ import { setAppServerOwner } from './backends/shared/codex-app-server.js';
 import { CodexBackendAdapter } from './backends/codex/index.js';
 import { workspaceObserver } from './backends/shared/workspace-observer.js';
 import { sessionFileSnapshots } from './backends/shared/file-snapshots.js';
-import { OUTPUT_BUDGET } from '../../../packages/contracts/src/budgets.js';
+import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { traexFlavor } from './backends/codex/flavors.js';
 import { ClaudeBackendAdapter } from './backends/claude/index.js';
 import { DshBackendAdapter } from './backends/dsh/index.js';
@@ -521,7 +521,7 @@ export async function createApp(options: AppOptions = {}) {
   const sessionCommands=new SessionCommands();
   const orchestration=new OrchestrationService({store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
   orchestrationRef=orchestration;
-  const app=Fastify({logger:options.logger??false,bodyLimit:36*1024*1024,requestTimeout:60_000});
+  const app=Fastify({logger:options.logger??false,bodyLimit:SERVER_BUDGET.httpBodyLimitBytes,requestTimeout:60_000});
   // Apps reach this port over TLS with the certificate pinned from the pairing code; browsers keep plain HTTP (docs/TRANSPORT-SECURITY.md §3).
   acceptTlsOnSamePort(app.server,serverTls);
   // Every route as registered, so `links/links.test.ts` can check that the link policy classifies each one.

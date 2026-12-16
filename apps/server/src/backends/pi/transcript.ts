@@ -20,7 +20,7 @@ import { projectOversizedPiRecord, type PiEntry } from './history.js';
  */
 
 /** A pull reads about this much of a file, so a long import goes in steps. */
-const PULL_BYTES = 4 * 1024 * 1024;
+const PULL_BYTES = SERVER_BUDGET.piPullBytes;
 /** A first import longer than one step serves a tail window of about this much meanwhile (G4). */
 const TAIL_BYTES = 1024 * 1024;
 /** Rows per commit inside one long turn. */

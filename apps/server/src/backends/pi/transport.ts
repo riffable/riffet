@@ -1,4 +1,5 @@
 import type { Readable, Writable } from 'node:stream';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 
 /*
  * The Pi extension uses newline-delimited JSON (docs/PI.md). Every command names its
@@ -7,7 +8,7 @@ import type { Readable, Writable } from 'node:stream';
  */
 
 /** A request or record larger than this is a protocol fault, not a slow model. */
-const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_FRAME_BYTES = SERVER_BUDGET.nativeRpcFrameBytes;
 
 export class PiRpcError extends Error {
   constructor(message: string, readonly command?: string, readonly refused = false) {

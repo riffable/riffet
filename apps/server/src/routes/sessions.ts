@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, requireString } from '../errors.js';
 import type { ModelChatConfigPatch, SessionKind, SessionListDelta, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
+import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { recordTerminalAppearance } from '../terminal/appearance.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { backendIdOf, requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
@@ -193,7 +194,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     reply.raw.write(': connected\n\n');
     const write=(event:WorkbenchEvent)=>{
       if(event.sequence<=last||reply.raw.destroyed||reply.raw.writableEnded)return;
-      if(reply.raw.writableLength>4*1024*1024){reply.raw.end();return;}
+      if(reply.raw.writableLength>SERVER_BUDGET.eventStreamBackpressureBytes){reply.raw.end();return;}
       last=event.sequence;reply.raw.write(`id: ${event.sequence}\ndata: ${JSON.stringify(event)}\n\n`);
     };
     // Subscribe before replay. SQLite reads are synchronous; sequence dedup handles overlap.

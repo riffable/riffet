@@ -1,4 +1,5 @@
 import type { NativeActivity } from '../../../../../packages/contracts/src/index.js';
+import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { AppError } from '../../errors.js';
 import type { Journal } from '../../journal/journal.js';
@@ -12,7 +13,7 @@ import type { CodexSubagentWatch, RpcItem, RpcTurn } from './types.js';
 import { asArray, asRecord, str } from './util.js';
 
 /** Bytes of the rollout's tail read for the compaction summary: a `compacted` row carries the replacement history. */
-const SUMMARY_SCAN_BLOCK_BYTES = 4 * 1024 * 1024;
+const SUMMARY_SCAN_BLOCK_BYTES = SERVER_BUDGET.codexSummaryScanBytes;
 /** Fewest ms between two `thread/backgroundTerminals/list` calls, and how often a live one is looked at again. */
 const LIST_MIN_MS = 500;
 const LIVE_POLL_MS = 3_000;

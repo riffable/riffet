@@ -1,4 +1,4 @@
-import { FILE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { FILE_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { inputAttachment, materializeAttachment } from '../attachments.js';
 import { resolve } from 'node:path';
 import { defaultDshConfigDir } from '../../compat.js';
@@ -26,7 +26,7 @@ import { DSH_CLI_VERSIONS } from './settings.js';
 
 const BACKEND_ID: NativeBackendId = 'dsh';
 const PROFILE_ID = 'local';
-const MAX_RPC_REQUEST_BYTES = 60 * 1024 * 1024;
+const MAX_RPC_REQUEST_BYTES = SERVER_BUDGET.dshRpcRequestBytes;
 
 interface DshAttachmentInfo {
   id: string;

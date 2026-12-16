@@ -3,7 +3,7 @@ import type { Readable, Writable } from 'node:stream';
 import { AppError, isNativeOperationDeferred } from '../errors.js';
 import { safeDiagnostic, safeErrorParams } from '../../../../packages/plugin-api/src/kit/error-diagnostics.js';
 import type { HostToChild, RpcError } from '../../../../packages/plugin-api/src/runtime/protocol.js';
-import { errorRecoveryTarget, isCataloguedErrorCode, PLUGIN_EGRESS_BUDGET, PLUGIN_SANDBOX_BUDGET } from '@riffet/contracts';
+import { errorRecoveryTarget, isCataloguedErrorCode, PLUGIN_EGRESS_BUDGET, PLUGIN_HOST_BUDGET, PLUGIN_SANDBOX_BUDGET } from '@riffet/contracts';
 import { LINUX_EGRESS_SOCKET, SYSTEMD_SCOPE_STARTED, sandboxCommand, type Isolation, type SandboxCommand } from './sandbox.js';
 import type { PluginEgress } from './egress.js';
 
@@ -15,7 +15,7 @@ import type { PluginEgress } from './egress.js';
 
 const MAX_INCOMING = 64;
 /** The longest message the child may send; a longer one is a protocol error rather than memory the server keeps growing. */
-const MAX_MESSAGE_CHARS = 8 * 1024 * 1024;
+const MAX_MESSAGE_CHARS = PLUGIN_HOST_BUDGET.maxMessageChars;
 const TAIL_BYTES = 2000;
 // No other process owns a listener in the new Linux network namespace.
 const LINUX_PROXY_PORT = 3128;
