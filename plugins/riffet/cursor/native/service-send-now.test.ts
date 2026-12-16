@@ -26,6 +26,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  */
 class FakeCursorCli {
   turn: 'idle' | 'pending' | 'processing' = 'idle';
+  transcript: string[] = ['  earlier transcript'];
   bar = '';
   queue: string[] = [];
   steering = false;
@@ -69,7 +70,7 @@ class FakeCursorCli {
   }
 
   screen(): string {
-    const lines = ['  earlier transcript'];
+    const lines = [...this.transcript];
     if (this.queue.length && Date.now() >= this.boxVisibleAt) {
       lines.push(' ┌─ follow-ups ───────────────────────────────┐');
       lines.push(` │○ ${this.queue[0]}${this.steering ? ' · steering' : ''} │`);
@@ -269,6 +270,43 @@ describe('NativeService.deliver', () => {
     expect(paste).toHaveBeenCalledTimes(1);
     expect(cli.keys).toEqual(['Enter']);
     expect(cli.sent).toEqual([folded]);
+  });
+
+  it('submits after cold-resume transcript growth settles above the composer during staging', async () => {
+    const cli = new FakeCursorCli();
+    cli.transcript = [];
+    const { service, session, host } = harness(cli);
+    await service.refreshStatus(session.id);
+    const paste = vi.fn(async (text: string) => {
+      // Cold --resume finishes painting resumed history above the composer right after paste,
+      // triggering SurfaceTracker output_growth before the pasted text renders.
+      cli.transcript.push('  resumed reply line 1', '  resumed reply line 2');
+      setTimeout(() => { cli.bar = text; }, 80);
+    });
+    host.control!.paste = paste;
+    await service.deliver(session, 'resume after repaint', () => {});
+    expect(paste).toHaveBeenCalledTimes(1);
+    expect(cli.keys).toEqual(['Enter']);
+    expect(cli.sent).toEqual(['resume after repaint']);
+  });
+
+  it('waits for the footer to repaint after paste instead of failing beforeEnter on a footerless redraw', async () => {
+    const cli = new FakeCursorCli();
+    let hideFooter = false;
+    const baseScreen = cli.screen.bind(cli);
+    cli.screen = () => hideFooter
+      ? [...cli.transcript, ` → ${cli.bar || 'Add a follow-up'}`].join('\n')
+      : baseScreen();
+    const { service, session, host } = harness(cli);
+    await service.refreshStatus(session.id);
+    host.control!.paste = async (text: string) => {
+      cli.bar = text;
+      hideFooter = true;
+      setTimeout(() => { hideFooter = false; }, 80);
+    };
+    await service.deliver(session, 'footer redraw message', () => {});
+    expect(cli.keys).toEqual(['Enter']);
+    expect(cli.sent).toEqual(['footer redraw message']);
   });
 
   it('honors stop during staging without pressing Enter or clearing the draft', async () => {
@@ -628,6 +666,59 @@ describe('NativeService.interrupt', () => {
 });
 
 describe('watchSurface event wake', () => {
+  it('pauses only the sending pane and resumes its status after the input lease', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    const other = { ...session, id: 'session-2', terminalId: 'terminal-2' };
+    host.sessions.set(other.id, other);
+    host.terminalRecords.set(other.terminalId, { ...host.terminalRecords.get(session.terminalId!)!, id: other.terminalId, sessionId: other.id });
+    const pushes = new Map<string, (frame: TerminalSurfaceFrame) => void>();
+    host.terminals.watchSurface = (id, listener) => {
+      pushes.set(id, listener);
+      return () => { pushes.delete(id); };
+    };
+    await Promise.all([service.refreshStatus(session.id), service.refreshStatus(other.id)]);
+    const busy = new FakeCursorCli();
+    busy.turn = 'processing';
+    await service.deliver(session, 'only this pane', async () => {
+      // A passive poll of the sending pane would see the busy state too.
+      host.screen = busy.screen();
+      for (const [terminalId, push] of pushes) {
+        push(surfaceFrameFromString(busy.screen(), { terminalId, epoch: 1, frameId: 100, styleAvailable: false }));
+      }
+      await service.refreshStatus(session.id);
+      expect(service.status(session.id).phase).toBe('idle');
+      host.screen = new FakeCursorCli().screen();
+      await service.refreshStatus(other.id);
+      expect(service.status(other.id).phase).toBe('busy');
+      host.screen = () => cli.screen();
+    });
+    await settlePhase(service, 'busy');
+    expect(cli.sent).toEqual(['only this pane']);
+    service.closeAll();
+    expect(pushes.size).toBe(0);
+  });
+
+  it('drops a passive capture that finishes after a send in the same terminal epoch', async () => {
+    const cli = new FakeCursorCli();
+    const { service, session, host } = harness(cli, { pollMs: 60_000 });
+    await service.refreshStatus(session.id);
+    let captureStarted!: () => void;
+    let finishCapture!: (screen: string) => void;
+    const started = new Promise<void>(resolve => { captureStarted = resolve; });
+    vi.spyOn(host.terminals, 'screen').mockImplementationOnce(() => {
+      captureStarted();
+      return new Promise<string>(resolve => { finishCapture = resolve; });
+    });
+    const poll = service.refreshStatus(session.id);
+    await started;
+    await service.deliver(session, 'stay current', () => {});
+    finishCapture('Cursor Agent\nPress any key to log in...');
+    await poll;
+    expect(service.status(session.id).phase).not.toBe('attention');
+    await settlePhase(service, 'busy');
+  });
+
   it('consumes matching pushed frames directly without redundant capture, falls back on stale epoch, and unsubscribes on dispose', async () => {
     const cli = new FakeCursorCli();
     const { service, session, host } = harness(cli, { pollMs: 60_000 });

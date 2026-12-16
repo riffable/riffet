@@ -695,13 +695,19 @@ const SURFACE_SESSION_OPTIONS = {
   staleError: () => new AppError('TERMINAL_INTERACTION_STALE', 'The terminal changed during the interaction', 409),
 } as const;
 
+export function createCursorSurfaceSession(terminals?: AgentTerminals): SurfaceSession {
+  return new SurfaceSession(terminals ?? {}, CURSOR_SURFACE_PROFILE, SURFACE_SESSION_OPTIONS);
+}
+
+// Stateless captures share a monotonically increasing fallback frame ID. Observation and
+// interaction ownership belong exclusively to each conversation's Watch.
 const terminalSessions = new WeakMap<AgentTerminals, SurfaceSession>();
-const controlSession = new SurfaceSession({}, CURSOR_SURFACE_PROFILE, SURFACE_SESSION_OPTIONS);
+const controlSession = createCursorSurfaceSession();
 
 function cursorSurfaceSession(terminals: AgentTerminals): SurfaceSession {
   let session = terminalSessions.get(terminals);
   if (!session) {
-    session = new SurfaceSession(terminals, CURSOR_SURFACE_PROFILE, SURFACE_SESSION_OPTIONS);
+    session = createCursorSurfaceSession(terminals);
     terminalSessions.set(terminals, session);
   }
   return session;
@@ -755,9 +761,10 @@ export async function readCursorControlSample(
   binding: SurfaceBinding,
   tracker?: SurfaceTracker,
   terminals?: AgentTerminals,
+  observe = false,
 ): Promise<CursorControlSample | undefined> {
   const frame = await captureCursorControl(control, binding, terminals);
-  return frame && { frame, surface: inspectCursorSurface(frame, tracker) };
+  return frame && { frame, surface: inspectCursorSurface(frame, tracker, observe) };
 }
 
 export async function readCursorControl(

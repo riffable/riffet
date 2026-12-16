@@ -1,10 +1,10 @@
 import type {
   NativeContext, NativeJob, NativeStatus, NativeStreamMessage, NativeWorkbenchEvent, RunMetrics, Session, SessionState,
 } from '@contracts';
-import type { AgentDispatchHold } from '@riffet/plugin-api/experimental/agent';
-import { SurfaceTracker, type StatsSink, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { AgentDispatchHold, AgentTerminals } from '@riffet/plugin-api/experimental/agent';
+import type { StatsSink, SurfaceSession, TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { CursorTranscriptMeter } from './cursor-metrics.js';
-import { CURSOR_SURFACE_PROFILE } from './screen.js';
+import { createCursorSurfaceSession } from './screen.js';
 import type { ChatMeta } from './chat-store.js';
 import type { Transcript } from './transcript.js';
 
@@ -101,7 +101,10 @@ export class Watch {
   /** Terminal whose CLI has drawn its footer at least once; before that it is still booting. */
   booted: string | undefined;
   booting: { terminalId: string; epoch: number; since: number; login?: boolean } | undefined;
-  readonly surface = new SurfaceTracker(CURSOR_SURFACE_PROFILE);
+  readonly surfaceSession: SurfaceSession;
+  get surface() { return this.surfaceSession.tracker; }
+  /** A poll started before an input transaction cannot publish after it finishes. */
+  surfaceGeneration = 0;
   /** The deadline and diagnostic edge of the current unresolved surface. */
   surfaceUnknownSince: number | undefined;
   surfaceDriftReported = false;
@@ -145,7 +148,8 @@ export class Watch {
   /** Output-speed measurements for this conversation, fed by every batch of committed records. */
   readonly metrics: CursorTranscriptMeter;
 
-  constructor(readonly sessionId: string, private readonly stats: StatsSink = noopStats) {
+  constructor(readonly sessionId: string, private readonly stats: StatsSink = noopStats, terminals?: AgentTerminals) {
+    this.surfaceSession = createCursorSurfaceSession(terminals);
     this.metrics = new CursorTranscriptMeter(
       message => this.emit(message),
       (runId, runMetrics) => this.saveRunMetrics(runId, runMetrics),
@@ -195,6 +199,7 @@ export class Watch {
     if (this.closed) return;
     this.closed = true;
     this.detachSurfaceWatch();
+    this.surfaceSession.dispose();
     if (this.timer) clearTimeout(this.timer);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.chat?.close();

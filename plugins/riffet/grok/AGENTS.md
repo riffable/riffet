@@ -33,7 +33,7 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 
 ## 外部行为
 
-- `send.ts#send` 在第一次 Enter 后释放写权，锁外等原生提示或后续画面。过早返回会让紧随其后的停止读到旧的空闲画面，误报已结束。终端暂存输入由发送请求在锁内处理，状态和配置等待不依赖草稿。
+- `send.ts#send` 锁内首帧核对已有观测，后续新帧推进 tracker，避免重绘结束后仍误判忙碌。Enter 写入后释放写权，锁外等原生提示或后续画面。过早返回会让紧随其后的停止读到旧的空闲画面，误报已结束。
 
 - 可用性探测和启动都经 `config.ts#grokLaunchConfig` 解析所选模型源。目录读取失败时，宿主显示原因并保留已选模型。
 - 启动命令：`grok --session-id <uuid> | --resume <id> --trust -m <键> --permission-mode <default|auto|bypassPermissions>`。新会话的 UUID 在启动前写入会话；`agent-host/sessions/<id>/session.sqlite` 已存在才用 `--resume`。

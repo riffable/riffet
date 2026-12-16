@@ -1,17 +1,33 @@
 import { isAfterWriteReceipt } from './surface-actuator.js';
-import type { ComposerSurfaceSample, ComposerTxOptions, ComposerTxResult, PasteStep } from './surface-composer.js';
+import type { ComposerTxBlockReason, ComposerSurfaceSample, ComposerTxOptions, ComposerTxResult, PasteStep } from './surface-composer.js';
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './surface-grid.js';
 import type { SurfaceReading } from './surface.js';
 import { waitFor } from './wait-for.js';
 
 const occupied = (reading: SurfaceReading) => reading.draft === 'foreignDraft' || reading.draft === 'ownedDraft';
 const empty = (reading: SurfaceReading) => reading.draft === 'empty' || reading.draft === 'placeholder';
+const QUIET_MS = 25;
+const quiet = (frame: TerminalSurfaceFrame) =>
+  frame.coverage !== 'continuous' || frame.quietMs === undefined || frame.quietMs >= QUIET_MS;
 
 function versions(frame: TerminalSurfaceFrame) {
   return {
     ...(frame.surfaceEpoch !== undefined ? { expectSurfaceEpoch: frame.surfaceEpoch } : {}),
     ...(frame.outputRevision !== undefined ? { expectOutputRevision: frame.outputRevision } : {}),
   };
+}
+
+function advanced(a: TerminalSurfaceFrame, b: TerminalSurfaceFrame): boolean {
+  if (a.outputRevision !== undefined && (b.outputRevision === undefined || b.outputRevision < a.outputRevision)) return false;
+  if (a.surfaceEpoch !== undefined && (b.surfaceEpoch === undefined || b.surfaceEpoch < a.surfaceEpoch)) return false;
+  return (a.outputRevision !== undefined && b.outputRevision !== a.outputRevision)
+    || (a.surfaceEpoch !== undefined && b.surfaceEpoch !== a.surfaceEpoch);
+}
+
+// Compare two observations of the editor, never the rendered text with the original prompt (chips, wrapping).
+function changedDraft(previous: SurfaceReading, current: SurfaceReading): boolean {
+  if (empty(previous)) return occupied(current);
+  return occupied(previous) && (empty(current) || (occupied(current) && previous.draftText !== current.draftText));
 }
 
 /** One input lease. The CLI may redraw or change focus independently of the PTY writer. */
@@ -25,18 +41,17 @@ export async function submitExclusive<T>(
   }
   type Sample = ComposerSurfaceSample<T>;
   type Ready = Sample & { frame: TerminalSurfaceFrame };
-  const expired = () => now() >= lease.deadline;
+  type Gate = (value: Ready) => boolean | 'aborted' | Promise<boolean>;
+  const cancelled = async () => await abortCheck?.() || now() >= lease.deadline;
   const initial = await read();
   const origin = initial.frame;
   if (!origin) return { status: 'blocked', reason: 'frame_unavailable', ...initial };
   const same = (frame: TerminalSurfaceFrame) => frame.terminalId === origin.terminalId && frame.paneId === origin.paneId
     && frame.epoch === origin.epoch && frame.streamId === origin.streamId && !frame.paneDead;
-  const editable = ({ frame, reading, state }: Sample): boolean => !!frame && same(frame) && !frame.syncActive
-    && !frame.passwordInput && reading.reason !== 'password_input' && reading.foreground !== 'busy'
-    && reading.keyboard === 'main_composer' && !reading.zones.overlay && !submit.abortOverlay?.(frame, reading, state);
-  const canStart = async (sample: Sample): Promise<boolean> => !!sample.frame && editable(sample) && empty(sample.reading)
-    && (!options.requireBracketedPaste || sample.frame.modes?.bracketedPaste !== false)
-    && (!options.canStart || await options.canStart(sample.frame, sample.reading, sample.state));
+  const requirePaste = options.requireBracketedPaste || origin.modes?.bracketedPaste;
+  const pasteReady = (frame: TerminalSurfaceFrame) => !requirePaste || frame.modes?.bracketedPaste !== false;
+  const canStart: Gate = ({ frame, reading, state }) => empty(reading) && pasteReady(frame)
+    && (!options.canStart || options.canStart(frame, reading, state));
   const keys = async (value: string[], frame: TerminalSurfaceFrame) => {
     const opts = versions(frame);
     if (control.writeKeys) return control.writeKeys(value, opts);
@@ -45,106 +60,125 @@ export async function submitExclusive<T>(
   };
   let sample = initial;
   let receipt: TerminalWriteReceipt | undefined;
-  const waitForInput = async (accept: (value: Ready) => boolean | Promise<boolean>) => {
-    const result = await waitFor<Ready | 'aborted'>(async () => {
-      if (expired() || await abortCheck?.()) return 'aborted';
-      sample = await read();
-      const { frame, reading } = sample;
-      if (expired() || await abortCheck?.()) return 'aborted';
+  const blocked = (reason: ComposerTxBlockReason): ComposerTxResult<T> =>
+    ({ status: 'blocked', reason, ...sample });
+
+  // A synchronised redraw can be incomplete. On a complete frame, loss of the target
+  // always wins over transient transcript growth, even if both happen in the same frame.
+  const settle = async (accept: Gate, { first, after, preserve, until = lease.deadline, needQuiet = false }: {
+    first?: Ready; after?: TerminalWriteReceipt; preserve?: SurfaceReading; until?: number; needQuiet?: boolean;
+  }): Promise<Ready | undefined> => {
+    const probe = async (): Promise<Ready | 'aborted' | false> => {
+      if (await cancelled()) return 'aborted';
+      sample = first ?? await read();
+      first = undefined;
+      const { frame, reading, state } = sample;
+      if (await cancelled()) return 'aborted';
       if (!frame) return false;
       if (!same(frame) || frame.passwordInput || reading.reason === 'password_input') return 'aborted';
-      if (frame.syncActive || !isAfterWriteReceipt(frame, receipt)) return false;
-      if (reading.keyboard === 'dialog' || reading.keyboard === 'terminal_blocker' || reading.zones.overlay) return 'aborted';
+      if (frame.syncActive || !isAfterWriteReceipt(frame, after)) return false;
+      if (reading.keyboard === 'dialog' || reading.keyboard === 'terminal_blocker' || reading.keyboard === 'subagent_composer'
+        || reading.zones.overlay || submit.abortOverlay?.(frame, reading, state)
+        || (preserve && changedDraft(preserve, reading))) return 'aborted';
+      if (reading.reason === 'output_growth') return false;
+      // Claude can paint a busy status on an empty editor while restoring a session.
+      // Wait without writing. A live turn revokes authorization through abortCheck.
+      if (reading.foreground === 'busy') return empty(reading) ? false : 'aborted';
+      if (reading.keyboard !== 'main_composer' || (needQuiet && !quiet(frame))) return false;
       const current = { ...sample, frame };
-      return editable(current) && await accept(current) ? current : false;
-    }, { timeoutMs: Math.min(timeoutMs, Math.max(0, lease.deadline - now())), intervalMs, wake, maxStallAllowanceMs: 0 });
+      const accepted = await accept(current);
+      return accepted === true ? current : accepted;
+    };
+    // waitFor normally retries a thrown probe. A revoked control or a failed authorization
+    // must end this interaction. Missing frames are reported by read() as samples without a frame.
+    const result = await waitFor(() => probe().catch(error => ({ error })), {
+      timeoutMs: Math.min(timeoutMs, Math.max(0, until - now())), intervalMs, wake, maxStallAllowanceMs: 0,
+    });
+    if (result && typeof result === 'object' && 'error' in result) throw result.error;
     return result && result !== 'aborted' ? result : undefined;
   };
 
-  if (origin.passwordInput || initial.reading.reason === 'password_input') return { status: 'blocked', reason: 'password_input', ...initial };
-  if (options.requireBracketedPaste && origin.modes?.bracketedPaste === false) {
-    return { status: 'blocked', reason: 'bracketed_paste_disabled', ...initial };
+  // Only mux refusals before enqueue allow another attempt. Every retry needs
+  // a newer version in this lease and the same editor contents as before the refusal.
+  const write = async (
+    target: Ready, kind: 'reset' | 'paste' | 'enter', verify: Gate,
+    send: (frame: TerminalSurfaceFrame) => Promise<TerminalWriteReceipt | undefined>,
+  ) => {
+    const until = Math.min(lease.deadline, now() + timeoutMs);
+    for (;;) {
+      if (await cancelled() || (kind === 'enter' && !lease.beforeEnter(target.frame, target.reading, target.state))) {
+        return { ok: false, reason: 'precheck_rejected' } as const;
+      }
+      try {
+        const written = await send(target.frame);
+        return { ok: true, receipt: written } as const;
+      } catch (error) {
+        const code = (error as { code?: string })?.code;
+        const modeOff = kind === 'paste' && code === 'PASTE_MODE_INACTIVE';
+        if (!modeOff && code !== 'SURFACE_EPOCH_MISMATCH') throw error;
+        const reason = modeOff ? 'bracketed_paste_disabled' : 'surface_epoch_changed';
+        if (now() >= until) return { ok: false, reason } as const;
+        const next = await settle(verify, { preserve: target.reading, after: receipt, needQuiet: true, until });
+        if (!next || now() >= until || !advanced(target.frame, next.frame)) return { ok: false, reason } as const;
+        target = next;
+      }
+    }
+  };
+
+  if (origin.passwordInput || initial.reading.reason === 'password_input') return blocked('password_input');
+  const reset = lease.reset;
+  const replacing = occupied(initial.reading);
+  const canReset: Gate = ({ frame, reading, state }) => {
+    if (!pasteReady(frame)) return false;
+    return reading.foreground === 'ready' && occupied(reading) && reset?.canReset(frame, reading, state) || 'aborted';
+  };
+  if (replacing && (!reset?.authorized || !reset.keys.length)) return blocked('foreign_draft');
+  let ready = await settle(replacing ? canReset : canStart, {
+    first: { ...initial, frame: origin }, preserve: initial.reading, needQuiet: true,
+  });
+  if (!ready) return blocked(!pasteReady(origin) ? 'bracketed_paste_disabled' : replacing ? 'foreign_draft' : 'precheck_rejected');
+  if (replacing && reset) {
+    const cleared = await write(ready, 'reset', canReset, frame => keys([...reset.keys], frame));
+    if (!cleared.ok) return blocked(cleared.reason);
+    receipt = cleared.receipt;
+    if (receipt?.writeComplete === false) return blocked('reset_unconfirmed');
+    ready = await settle(canStart, { after: receipt, needQuiet: true });
+    if (!ready) return blocked('reset_unconfirmed');
   }
-  if (occupied(initial.reading)) {
-    const reset = lease.reset;
-    if (!reset?.authorized || !reset.keys.length || !editable(initial) || initial.reading.foreground !== 'ready'
-      || expired() || await abortCheck?.() || !reset.canReset(origin, initial.reading, initial.state)) {
-      return { status: 'blocked', reason: 'foreign_draft', ...initial };
-    }
-    // The same keys can trigger an unrelated action once the input becomes empty.
-    // Only a rejection of the write itself proves no bytes were sent.
-    try {
-      receipt = await keys([...reset.keys], origin);
-    } catch (error) {
-      if ((error as { code?: string })?.code === 'SURFACE_EPOCH_MISMATCH') return { status: 'blocked', reason: 'surface_epoch_changed', ...initial };
-      throw error;
-    }
-    if (receipt?.writeComplete === false || !await waitForInput(canStart)) {
-      return { status: 'blocked', reason: 'reset_unconfirmed', ...sample };
-    }
-  } else if (!await canStart(sample)) {
-    return { status: 'blocked', reason: 'precheck_rejected', ...sample };
-  }
-  if (await abortCheck?.() || expired()) return { status: 'blocked', reason: 'precheck_rejected', ...sample };
+  if (await cancelled()) return blocked('precheck_rejected');
   await options.commitFence();
   const steps: readonly PasteStep<T>[] = options.codec?.chunk?.(options.text) ?? [{ kind: 'text', text: options.text }];
   let accumulated = '';
-  let staged: Ready | undefined;
-  const accepts = ({ frame, reading, state }: Ready, step: PasteStep<T>) =>
-    step.verify ? step.verify(frame, reading, accumulated, state) : occupied(reading);
+  let verify = canStart;
   const interrupted = (reason: string): ComposerTxResult<T> => ({ status: 'withdrawn', clean: false, reason, ...sample, receipt });
+  if (!steps.length) return interrupted('stage_empty');
   for (const [index, step] of steps.entries()) {
-    // A version refusal proves the host enqueued zero bytes. Never replay a partial or unknown write.
-    for (let validation = 0; ; validation++) {
-      if (!sample.frame || await abortCheck?.() || expired()) return interrupted('stage_aborted');
-      const opts = { ...versions(sample.frame),
-        ...(options.requireBracketedPaste || origin.modes?.bracketedPaste ? { requireBracketedPaste: true } : {}) };
-      try {
-        if (control.writePaste) receipt = await control.writePaste(step.text, false, opts);
-        else { await control.paste(step.text, false, opts); receipt = undefined; }
-        break;
-      } catch (error) {
-        const code = (error as { code?: string })?.code;
-        if (index === 0 && code === 'PASTE_MODE_INACTIVE') return { status: 'blocked', reason: 'bracketed_paste_disabled', ...sample };
-        if (index !== 0 || code !== 'SURFACE_EPOCH_MISMATCH') throw error;
-        if (validation || expired() || !await canStart(sample = await read())) {
-          return { status: 'blocked', reason: 'surface_epoch_changed', ...sample };
-        }
-      }
-    }
+    const pasted = await write(ready, 'paste', value => pasteReady(value.frame) && verify(value), async frame => {
+      const opts = { ...versions(frame), ...(requirePaste ? { requireBracketedPaste: true } : {}) };
+      if (control.writePaste) return control.writePaste(step.text, false, opts);
+      await control.paste(step.text, false, opts);
+      return undefined;
+    });
+    if (!pasted.ok) return index === 0 ? blocked(pasted.reason) : interrupted('stage_aborted');
+    receipt = pasted.receipt;
     if (receipt?.writeComplete === false) return interrupted('write_failed');
     lease.onPaste?.(receipt);
     if (step.kind === 'text') accumulated += step.text;
-    staged = await waitForInput(value => accepts(value, step));
-    if (!staged) return interrupted('stage_aborted');
+    verify = ({ frame, reading, state }) => step.verify ? step.verify(frame, reading, accumulated, state) : occupied(reading);
+    ready = await settle(verify, { after: receipt });
+    if (!ready) return interrupted('stage_aborted');
   }
-  const last = steps.at(-1);
-  if (!last || !staged) return interrupted('stage_empty');
-  const recheck = async () => {
-    sample = await read();
-    const { frame } = sample;
-    const next = frame && { ...sample, frame };
-    return next && editable(next) && isAfterWriteReceipt(next.frame, receipt) && accepts(next, last) ? next : undefined;
-  };
+  const unconfirmed = (reason: string): ComposerTxResult<T> => ({ status: 'unconfirmed', reason, enterCount: 0, ...sample, receipt });
   const cooldown = submit.postPasteCooldownMs;
   if (cooldown) {
     await new Promise(resolve => setTimeout(resolve, Math.min(cooldown, Math.max(0, lease.deadline - now()))));
-    staged = await recheck();
+    ready = await settle(verify, { after: receipt, preserve: ready.reading });
+    if (!ready) return unconfirmed('submission_aborted');
   }
-  for (let validation = 0; ; validation++) {
-    if (!staged || await abortCheck?.() || expired() || !lease.beforeEnter(staged.frame, staged.reading, staged.state)) {
-      return { status: 'unconfirmed', reason: 'submission_aborted', enterCount: 0, ...sample, receipt };
-    }
-    try {
-      const enter = await keys([submit.enterKey ?? 'Enter'], staged.frame);
-      if (enter?.writeComplete === false) {
-        return { status: 'unconfirmed', reason: 'write_failed', enterCount: 1, ...staged, receipt: enter };
-      }
-      return { status: 'submitted', enterCount: 1, ...staged, receipt: enter };
-    } catch (error) {
-      if ((error as { code?: string })?.code !== 'SURFACE_EPOCH_MISMATCH') throw error;
-      if (validation || expired()) return { status: 'unconfirmed', reason: 'write_failed', enterCount: 0, ...sample, receipt };
-      staged = await recheck();
-    }
+  const enter = await write(ready, 'enter', verify, frame => keys([submit.enterKey ?? 'Enter'], frame));
+  if (!enter.ok) return unconfirmed(enter.reason === 'precheck_rejected' ? 'submission_aborted' : 'write_failed');
+  if (enter.receipt?.writeComplete === false) {
+    return { status: 'unconfirmed', reason: 'write_failed', enterCount: 1, ...sample, receipt: enter.receipt };
   }
+  return { status: 'submitted', enterCount: 1, ...sample, receipt: enter.receipt };
 }

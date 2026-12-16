@@ -187,7 +187,8 @@ function sameObservedScope(mark: ObservedFrameMark, frame: TerminalSurfaceFrame)
  * binding-safe captures, and optional `watchSurface` subscriptions / wake helpers.
  */
 export class SurfaceSession {
-  private readonly tracker: SurfaceTracker;
+  /** The session's single observation history, also used by driver-specific frame parsers. */
+  readonly tracker: SurfaceTracker;
   private readonly watchers = new Set<() => void>();
   private readonly passiveResumers = new Set<() => void>();
   private interactionDepth = 0;

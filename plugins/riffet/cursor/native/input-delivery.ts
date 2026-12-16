@@ -1,7 +1,7 @@
 import { TERMINAL_BUDGET } from '@contracts';
 import {
   AppError, isAfterWriteReceipt, stageAndSubmitComposer, waitFor,
-  type SurfaceReading, type SurfaceTracker, type SurfaceWatchOptions, type TerminalSurfaceFrame, type TerminalWriteReceipt,
+  type SurfaceReading, type SurfaceWatchOptions, type TerminalSurfaceFrame, type TerminalWriteReceipt,
 } from '@riffet/plugin-api/kit';
 import type { AgentTerminalControl } from '@riffet/plugin-api/experimental/agent';
 import { splitCursorPasteChunks } from '../cli-adapter.js';
@@ -32,7 +32,7 @@ const MISSING_READING: SurfaceReading = {
   escalationReady: false,
 };
 
-type ReadControlSample = () => Promise<CursorControlSample | undefined>;
+type ReadControlSample = (observe?: boolean) => Promise<CursorControlSample | undefined>;
 type SurfaceWake = (notify: () => void) => () => void;
 
 export const CURSOR_INTERACTION_WATCH_OPTIONS: SurfaceWatchOptions = {
@@ -72,27 +72,25 @@ export async function writePrompt(
   const chunks = splitCursorPasteChunks(text);
   const command = text === '/clear' || text === '/summarize' ? text : undefined;
   let fenced = false;
-  let blocked = false;
-  const abort = () => blocked || !options.current();
+  let first = true;
+  const abort = () => !options.current();
   const result = await stageAndSubmitComposer<CursorSurface>({
     control,
     read: async () => {
-      const sample = await read();
+      const sample = await read(!first);
+      first = false;
       if (!sample) return { reading: MISSING_READING };
       const { frame, surface } = sample;
-      const { reading } = surface;
-      if (!frame.syncActive && (surface.state.phase === 'busy' || surface.controls.followUps
-        || surface.login || surface.feedback || surface.state.subview || reading.keyboard === 'dialog'
-        || reading.keyboard === 'terminal_blocker' || reading.zones.overlay)) blocked = true;
-      return { frame, reading, state: surface };
+      return { frame, reading: surface.reading, state: surface };
     },
     text,
     codec: {
       chunk: () => chunks.map((text, index) => ({
         kind: 'text', text,
-        ...(command && index === chunks.length - 1 ? {
-          verify: (_frame, reading, _text, surface) => reading.draft === 'foreignDraft' && surface?.selectedCommand === command,
-        } : {}),
+        // Wait for the same idle composer + footer state that `beforeEnter` requires so a transient
+        // footer-less post-paste repaint does not exit staging early and fail `beforeEnter`.
+        verify: (_frame, reading, _text, surface) => reading.draft === 'foreignDraft' && cursorIdleComposer(surface)
+          && (!command || index < chunks.length - 1 || surface?.selectedCommand === command),
       })),
     },
     wake: options.wake,
@@ -116,10 +114,31 @@ export async function writePrompt(
     },
     submit: {
       mode: 'single',
+      abortOverlay: (_frame, _reading, surface) => Boolean(
+        surface && (surface.controls.followUps || surface.login || surface.feedback || surface.state.subview),
+      ),
       ...(chunks.length > 1 ? { postPasteCooldownMs: CURSOR_CHUNK_SUBMIT_SETTLE_MS } : {}),
     },
   });
   if (result.status === 'submitted') return;
+  const diagnostic = () => JSON.stringify({
+    status: result.status,
+    reason: result.reason,
+    enterCount: result.status === 'unconfirmed' ? result.enterCount : 0,
+    fenced,
+    keyboard: result.reading.keyboard,
+    foreground: result.reading.foreground,
+    draft: result.reading.draft,
+    readingReason: result.reading.reason,
+    footer: result.state?.state.footer,
+    phase: result.state?.state.phase,
+    exitArmed: result.state?.controls.exitArmed,
+    followUpTray: result.state?.followUpTray.kind,
+    outputRevision: result.frame?.outputRevision,
+    surfaceEpoch: result.frame?.surfaceEpoch,
+    quietMs: result.frame?.quietMs,
+    syncActive: result.frame?.syncActive,
+  });
   if (result.status === 'blocked') {
     if (result.reason === 'foreign_draft' && options.replaceInput !== true && cursorIdleComposer(result.state) && !abort()) {
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor is holding unsubmitted terminal input', 409);
@@ -128,9 +147,11 @@ export async function writePrompt(
       throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor did not confirm that the composer was cleared. Check the terminal before sending again.', 409);
     }
     if (!fenced) throw new AppError('CLI_BUSY', 'The CLI input is not ready yet; the message stays queued', 409);
+    console.warn(`[riffet] Cursor delivery blocked after fence: ${diagnostic()}`);
     // Exclusive mode only returns a post-fence block on a proven zero-byte refusal.
     throw new AppError('NATIVE_INPUT_NOT_TAKEN', 'Cursor refused the paste before writing it', 409);
   }
+  console.warn(`[riffet] Cursor delivery partial: ${diagnostic()}`);
   throw new AppError('NATIVE_INPUT_PARTIAL', 'Cursor could not verify the staged input; check the terminal draft', 409);
 }
 
@@ -166,8 +187,8 @@ export function requestCursorInterrupt(sessionId: string): void {
  * rechecks the target, stages the draft and submits it in a single interaction.
  */
 export async function withReadyPrompt(
-  port: CursorPort, sessionId: string, terminalId: string, booting: () => Watch['booting'],
-  tracker: SurfaceTracker | undefined, task: (control: AgentTerminalControl, signal: AbortSignal) => Promise<void>,
+  port: CursorPort, sessionId: string, terminalId: string, getWatch: () => Watch | undefined,
+  task: (control: AgentTerminalControl, signal: AbortSignal) => Promise<void>,
 ): Promise<void> {
   const pending = new AbortController();
   const { signal } = pending;
@@ -199,7 +220,7 @@ export async function withReadyPrompt(
           throw new AppError('TERMINAL_NOT_RUNNING', 'The CLI exited; reopen the conversation', 409);
         }
         const frame = await captureCursorPane(port.terminals, info);
-        const surface = frame && inspectCursorSurface(frame, tracker);
+        const surface = frame && inspectCursorSurface(frame, getWatch()?.surface);
         const interaction = frame?.paneInMode ? undefined : await port.dialogs.current(sessionId);
         if (interaction) {
           throw new AppError('CLI_INTERACTION_REQUIRED', 'Finish the current selection in the interaction card before sending; the message was not sent', 409, { interaction });
@@ -207,7 +228,7 @@ export async function withReadyPrompt(
         const parsed = surface?.state;
         // The subagent view is left by whoever writes, under the interaction lease.
         if (parsed && (parsed.phase === 'idle' || parsed.phase === 'busy' || parsed.subview)) return true;
-        assertNotWaitingForLogin(booting(), info, surface);
+        assertNotWaitingForLogin(getWatch()?.booting, info, surface);
         return false;
       } catch (error) {
         failure = error;

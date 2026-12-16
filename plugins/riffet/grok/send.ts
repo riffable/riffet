@@ -102,9 +102,11 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
           || current?.terminalId !== terminal.id || current.nativeSessionId !== runtime.launch.nativeSessionId
           || runtime.log.open().length > 0;
       };
+      let first = true;
       const read = async () => {
         const frame = await runtime.surface.capture(host.terminals, terminal, { control });
-        const state = runtime.surface.inspect(frame, terminal, { observe: false });
+        const state = runtime.surface.inspect(frame, terminal, { observe: !first });
+        first = false;
         return { frame, reading: state.reading, state };
       };
       const editable = (surface: GrokSurface | undefined) => Boolean(

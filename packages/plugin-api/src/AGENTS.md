@@ -38,7 +38,7 @@ co-change:
 
 ## 外部行为
 
-- `kit/surface-submit.ts#submitExclusive` 检查写入回执和输入区响应。清空、粘贴或提交收到 `writeComplete: false` 时立即结束，禁止继续按键。驱动通过 `exclusive.reset` 声明授权、按键和额外限制。公共层在空闲且已有输入时一次写入，确认空白后才写正文。旧插件的非独占调用保留原契约。
+- `kit/surface-submit.ts#submitExclusive` 在独占内确认空白后写正文。清空、逐段粘贴和提交仅在宿主明确拒绝入队且画面版本推进时复核该步。已确认草稿消失或改变优先于重绘等待。`writeComplete: false` 立即停止。旧插件的非独占调用保留原契约。
 
 - `PluginHost.error` 和 `AgentHost.error` 的第四个参数可提供用于文案插值的字符串和数字。隔离插件只可为自己的错码提供参数。诊断消息和参数中的凭据会在宿主侧脱敏。
 - 进程组控制传入以 detached 启动的直属 ChildProcess。组长回收后只允许观察组是否消失。runProcess 收到显式中止时立即强停仍持有的组，超时和输出超限先发 TERM，宽限期结束后重新检查组长。

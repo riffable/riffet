@@ -232,6 +232,84 @@ describe('stageAndSubmitComposer', () => {
     expect(draft).toBe(intervening || 'requested');
   });
 
+  it('waits for paste mode and rechecks only the refused step during a cold resume', async () => {
+    const writes: string[] = [];
+    let revision = 0;
+    let draft = '';
+    let pastes = 0;
+    let enters = 0;
+    const result = await stageAndSubmitComposer({
+      text: 'hello',
+      requireBracketedPaste: true,
+      commitFence: async () => { writes.push('fence@' + revision); },
+      control: {
+        paste: async (text, _submit, opts) => {
+          if (pastes++ === 0) throw Object.assign(new Error(), { code: 'PASTE_MODE_INACTIVE' });
+          if (pastes === 2) throw Object.assign(new Error(), { code: 'SURFACE_EPOCH_MISMATCH' });
+          writes.push('paste@' + opts?.expectOutputRevision);
+          draft = text;
+        },
+        keys: async (_keys, opts) => {
+          if (enters++ === 0) throw Object.assign(new Error(), { code: 'SURFACE_EPOCH_MISMATCH' });
+          writes.push('enter@' + opts?.expectOutputRevision);
+        },
+      },
+      read: async () => {
+        revision++;
+        const frame = makeFrame({
+          draftLines: [revision === 8 ? '' : draft], outputRevision: revision, syncActive: revision === 10,
+          quietMs: [2, 11].includes(revision) ? 5 : 40,
+          modes: { ...defaultModes, bracketedPaste: ![1, 4].includes(revision) },
+        });
+        const reading = readSurface(frame, profile);
+        // Claude may briefly paint a busy indicator before the paste appears after --resume.
+        if (revision === 8) return { frame, reading: { ...reading, foreground: 'busy', reason: 'foreground_busy' } };
+        return { frame, reading: revision === 5 ? { ...reading, foreground: 'busy', reason: 'output_growth' } : reading };
+      },
+      exclusive: { deadline: Date.now() + 2_000, beforeEnter: () => true },
+      stageIntervalMs: 5,
+      submit: { mode: 'single' },
+    });
+    expect(result).toMatchObject({ status: 'submitted', enterCount: 1 });
+    expect(writes).toEqual(['fence@3', 'paste@7', 'enter@12']);
+  });
+
+  it.each(['empty during growth', 'replaced', 'same version', 'older version', 'stop'])(
+    'never retries Enter after loss of the staged target or authorization (%s)', async scenario => {
+      let draft = '';
+      let revision = 1;
+      let refused = false;
+      const keys = vi.fn(async () => {
+        if (refused) return;
+        refused = true;
+        if (scenario === 'empty during growth') draft = '';
+        if (scenario === 'replaced') draft = 'other message';
+        revision += scenario === 'same version' ? 0 : scenario === 'older version' ? -1 : 1;
+        throw Object.assign(new Error(), { code: 'SURFACE_EPOCH_MISMATCH' });
+      });
+      const result = await stageAndSubmitComposer({
+        text: 'original',
+        control: { paste: async text => { draft = text; revision++; }, keys },
+        commitFence: async () => {},
+        read: async () => {
+          const frame = makeFrame({ draftLines: [draft], outputRevision: revision, modes: defaultModes });
+          const reading = readSurface(frame, profile);
+          if (refused && !draft) {
+            draft = 'other message';
+            revision++;
+            return { frame, reading: { ...reading, foreground: 'busy', reason: 'output_growth' } };
+          }
+          return { frame, reading };
+        },
+        abortCheck: () => refused && scenario === 'stop',
+        exclusive: { deadline: Date.now() + 1_000, beforeEnter: () => true },
+        submit: { mode: 'single' },
+      });
+      expect(result).toMatchObject({ status: 'unconfirmed', enterCount: 0 });
+      expect(keys).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('cleanly withdraws a partial paste before Enter without C-c using wake', async () => {
     let draft = '';
     let frameId = 1;
