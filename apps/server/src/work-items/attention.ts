@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { NorthStarDay, NorthStarReport, Session } from '../../../../packages/contracts/src/index.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import type { Store } from '../store.js';
 
 const ACTIVE: ReadonlySet<Session['state']> = new Set(['starting', 'running', 'cancelling']);
@@ -38,7 +39,7 @@ function mergedDuration(intervals: ReadonlyArray< readonly [number, number]>): n
 export class AttentionLog {
   private readonly db: DatabaseSync;
 
-  constructor(private readonly store: Store) {
+  constructor(private readonly store: Store, private readonly isModelChat: ModelChatPredicate = () => false) {
     this.db = store.db;
     this.db.exec(`CREATE TABLE IF NOT EXISTS attention_log (
         id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, kind TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER);
@@ -50,7 +51,7 @@ export class AttentionLog {
   start(): () => void { return this.store.onSessionState((session, from) => this.changed(session, from)); }
 
   private counted(session: Session): boolean {
-    if (session.kind !== 'native' || session.backendId === 'chat') return false;
+    if (session.kind !== 'native' || this.isModelChat(session.backendId)) return false;
     try { return !this.store.getProject(session.projectId).system; } catch { return false; }
   }
 

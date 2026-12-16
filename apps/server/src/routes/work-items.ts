@@ -128,7 +128,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     const session=store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers,session,id=>store.getProject(id));
     const project=store.listProjects().find(item=>item.id===session.projectId);
-    if(project?.system==='quick-chat'||session.backendId==='chat')throw new AppError('WORK_ITEM_UNSUPPORTED','A quick chat cannot belong to a task',409);
+    if(project?.system==='quick-chat'||deps.nativeBackends.isModelChat(session.backendId))throw new AppError('WORK_ITEM_UNSUPPORTED','A quick chat cannot belong to a task',409);
     if(project?.system==='assistant')throw new AppError('WORK_ITEM_UNSUPPORTED','The assistant\'s conversations cannot belong to a task',409);
     const target=request.body?.workItemId;
     if(target!==null&&(typeof target!=='string'||!target||target.length>100))throw new AppError('INVALID_WORK_ITEM','workItemId must be a task id, "new" or null');

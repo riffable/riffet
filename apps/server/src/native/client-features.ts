@@ -121,6 +121,8 @@ export function visibleBackendsForClient<T extends { backendId: string }>(header
 export interface DefaultBackendSource {
   offeredBackendIds(): readonly NativeBackendId[];
   availableBackendIds(): Promise<readonly NativeBackendId[]>;
+  /** Whether an id is the workbench's direct model-chat runner rather than a CLI Agent. */
+  isModelChat(id: NativeBackendId | undefined): boolean;
 }
 
 /**
@@ -133,7 +135,7 @@ export async function defaultBackendForClient(headers: IncomingHttpHeaders | und
   const offered = backends.offeredBackendIds();
   const usable = (id: NativeBackendId) => backendVisibleToClient(headers, id) && offered.includes(id);
   if (saved !== undefined && usable(saved)) return saved;
-  return (await backends.availableBackendIds()).find(id => id !== 'chat' && usable(id)) ?? FALLBACK_DEFAULT_BACKEND_ID;
+  return (await backends.availableBackendIds()).find(id => !backends.isModelChat(id) && usable(id)) ?? FALLBACK_DEFAULT_BACKEND_ID;
 }
 
 /**

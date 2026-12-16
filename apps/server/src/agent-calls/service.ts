@@ -62,6 +62,8 @@ export interface AgentCallDeps {
   pruneNotices?(predicate: (notice: RiffetNotice) => boolean): void;
   /** The name an Agent is shown by. */
   label(backendId: NativeBackendId): string;
+  /** Whether a backend is the workbench's direct model-chat runner, which is not an callable Agent. */
+  isModelChat(backendId: NativeBackendId | undefined): boolean;
   log?(message: string, fields: Record<string, unknown>): void;
 }
 

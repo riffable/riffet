@@ -250,6 +250,9 @@ export class NativeBackendService {
   attachBackend(backendId: NativeBackendId): void { this.watches.attachBackend(backendId); }
   backendPending(backendId: string): boolean { return isNativeBackendId(backendId) && this.registry.isPending(backendId); }
 
+  /** Whether the backend drives a direct model conversation (see `NativeBackendTraits.modelChat`). */
+  isModelChat(backendId: NativeBackendId | undefined): boolean { return this.registry.isModelChat(backendId); }
+
   async assertSessionReferences(session: Pick<Session, 'backendId' | 'backendProfileId'>): Promise<void> {
     const capabilities = await this.catalog.capabilitiesFor(session.backendId ?? 'cursor', session.backendProfileId);
     if (!capabilities.supportsSessionReferences) throw new AppError('SESSION_REFERENCES_UNSUPPORTED', 'This agent cannot read session references', 409);

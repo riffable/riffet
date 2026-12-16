@@ -186,6 +186,8 @@ export class AssistantBoard {
     search: AssistantSearch;
     /** Every agent with whether it can run now (`NativeBackendService.catalog.listBackends`). */
     backends(onAvailability?: (id: NativeBackendId, checkedAt: number) => void): Promise<NativeBackendCatalogEntry[]>;
+    /** Whether a backend is the direct model-chat runner, which the assistant's work tools never list or read. */
+    isModelChat(backendId: NativeBackendId | undefined): boolean;
     /** The automations with their next runs; a getter, since the orchestration service starts after this one. */
     automations(): Automation[];
     work?(): AssistantWork | undefined;
@@ -229,7 +231,7 @@ export class AssistantBoard {
 
   private canReadSession(session: Session, hidden: Set<string>): boolean {
     return !session.archivedAt && session.state !== 'archived' && session.origin?.kind !== 'council' && session.origin?.kind !== 'room'
-      && session.origin?.kind !== 'assistant' && session.backendId !== 'chat' && !hidden.has(session.projectId);
+      && session.origin?.kind !== 'assistant' && !this.deps.isModelChat(session.backendId) && !hidden.has(session.projectId);
   }
 
   private conversations(hidden = this.hiddenProjects()): Session[] {
@@ -494,7 +496,7 @@ export class AssistantBoard {
     try {
       const samples = new Map<NativeBackendId, string>();
       const backends = await this.deps.backends((id, at) => samples.set(id, new Date(at).toISOString()));
-      out.agents = backends.filter(entry => entry.backendId !== 'chat').map(entry => ({
+      out.agents = backends.filter(entry => !this.deps.isModelChat(entry.backendId)).map(entry => ({
         id: entry.backendId, available: entry.available,
         ...(entry.cliVersion?.version ? { version: entry.cliVersion.version } : {}),
         ...(samples.has(entry.backendId) ? { observedAt: samples.get(entry.backendId) } : {}),

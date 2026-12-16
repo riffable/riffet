@@ -12,12 +12,13 @@ afterEach(() => { vi.useRealTimers(); for (const store of stores.splice(0)) stor
 function fixture() {
   const store = new Store(':memory:');
   stores.push(store);
-  const workItems = new WorkItemService(store);
+  const workItems = new WorkItemService(store, undefined, id => id === 'chat');
   const statuses = new Map<string, NativeStatus>();
   const transcript = vi.fn(async (): Promise<NativeWorkbenchEvent[] | undefined> => undefined);
   const board = new AssistantBoard({
     store, workItems, defaultBackend: () => 'codex', transcript, search: assistantSearch,
     runtimeSessionIds: () => statuses.keys(), runtimeStatus: id => statuses.get(id), backends: async () => [], automations: () => [],
+    isModelChat: id => id === 'chat',
   });
   const project = store.createProject('/tmp/riffet-assistant-tests', 'Work');
   const session = store.createSession({ projectId: project.id, kind: 'native', title: 'Work session', backendId: 'codex' });

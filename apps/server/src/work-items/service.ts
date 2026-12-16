@@ -142,9 +142,9 @@ export class WorkItemService {
   private readonly attention: AttentionLog;
   readonly close: () => void;
 
-  constructor(private readonly store: Store, private readonly messenger?: () => WorkItemMessenger) {
+  constructor(private readonly store: Store, private readonly messenger?: () => WorkItemMessenger, isModelChat?: (backendId: NativeBackendId | undefined) => boolean) {
     this.items = new WorkItemStore(store.db);
-    this.attention = new AttentionLog(store);
+    this.attention = new AttentionLog(store, isModelChat);
     const stopAttention = this.attention.start();
     const offRelease = this.onStatusChange(id => { void this.releaseDependents(id); });
     this.close = () => { offRelease(); stopAttention(); };

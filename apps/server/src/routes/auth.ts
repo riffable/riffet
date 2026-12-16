@@ -11,6 +11,7 @@ import { linkWebOfRequest } from '../links/socket.js';
 import { PROTOCOL_INFO, summarizeWorkItem } from '../../../../packages/contracts/src/index.js';
 import type { ServerInfo } from '../../../../packages/contracts/src/index.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import { projectVisibleToClient, visibleProjectsForClient, visibleProjectItemsForClient, visibleSessionsForClient } from '../native/client-features.js';
 import type { RouteDeps } from './deps.js';
 
@@ -133,7 +134,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     const projectsById=new Map(projects.map(project=>[project.id,project]));
     const workItemSummaries=deps.workItems.list().filter(item=>{const project=item.projectId?projectsById.get(item.projectId):undefined;return !project||projectVisibleToClient(request.headers,project);}).map(summarizeWorkItem);
     const teamMembers=request.headers['x-riffet-link']?undefined:deps.team?.()?.list();
-    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...(teamMembers?{teamMembers}:{}),...linkedServers(request,deps),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
+    const chatVisible: ModelChatPredicate = id => deps.nativeBackends.isModelChat(id);
+    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request,chatVisible)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,chatVisible),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...(teamMembers?{teamMembers}:{}),...linkedServers(request,deps),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
   });
 }
 /**

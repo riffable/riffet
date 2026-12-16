@@ -35,7 +35,7 @@ async function inheritedModel(deps: RouteDeps, parent: IdentifiedSession, reques
   const previousModel = confirmed ?? runs.findLast(run => run.native?.config.model)?.native?.config.model;
   let ref: AuxiliaryModelRef | undefined;
   let selection: ReturnType<typeof parseNativeModelSelection>;
-  if (backendId === 'chat') {
+  if (deps.nativeBackends.isModelChat(backendId)) {
     const value = parent.model ?? previousModel;
     ref = value === undefined ? undefined : chatModelRef(value, parent.origin?.kind === 'discussion');
     selection = parseNativeModelSelection(value);
@@ -64,7 +64,7 @@ async function inheritedModel(deps: RouteDeps, parent: IdentifiedSession, reques
   }
   if (!gatewayProtocol(ref.backendId)) {
     if (!deps.nativeBackends.catalog.discussionRunner(profile)) throw unavailable();
-    if (backendId === 'chat') await deps.nativeBackends.catalog.validateDiscussionModel(profile, ref.model, ref.model);
+    if (deps.nativeBackends.isModelChat(backendId)) await deps.nativeBackends.catalog.validateDiscussionModel(profile, ref.model, ref.model);
     return chatModelValue(ref);
   }
   if (validate) {

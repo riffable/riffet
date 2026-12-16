@@ -23,7 +23,7 @@ describe('migrating templates, schedules and wake-ups', () => {
       w1: wakeup('w1', 'pending'), w2: wakeup('w2', 'fired', { firedAt: '2026-01-02T00:00:01.000Z', runId: 'run-2' }),
       w3: wakeup('w3', 'failed', { firedAt: '2026-01-02T00:00:01.000Z', error: 'archived' }), w4: wakeup('w4', 'cancelled'),
     });
-    const service = new OrchestrationService({ store, schedulerIntervalMs: 3_600_000 } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
+    const service = new OrchestrationService({ store, schedulerIntervalMs: 3_600_000, nativeBackends: { isModelChat: (id: string) => id === 'chat' } } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
     cleanup.push(async () => { await service.close(); store.close(); });
 
     const byId = Object.fromEntries(service.automations().map(item => [item.id, item]));
@@ -41,7 +41,7 @@ describe('migrating templates, schedules and wake-ups', () => {
     const store = new Store(':memory:');
     const project = store.createProject('/tmp', 'proj');
     const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude' });
-    const service = new OrchestrationService({ store, schedulerIntervalMs: 3_600_000 } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
+    const service = new OrchestrationService({ store, schedulerIntervalMs: 3_600_000, nativeBackends: { isModelChat: (id: string) => id === 'chat' } } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
     cleanup.push(async () => { await service.close(); store.close(); });
 
     const firstAt = new Date(Date.now() + 600_000).toISOString();

@@ -108,7 +108,7 @@ export class AutomationEngine {
     for (const key of ['isolate', 'enabled'] as const) if (body[key] !== undefined && typeof body[key] !== 'boolean') throw new AppError('INVALID_INPUT', `${key} must be a boolean`);
     const prompt = body.prompt === undefined && current ? current.prompt : requireString(body.prompt, 'prompt', 100_000);
     const name = body.name === undefined && current ? current.name : requireString(body.name, 'name', 100).trim();
-    const target = body.target === undefined && current ? launchTarget(current) : launchTarget(body.target);
+    const target = body.target === undefined && current ? launchTarget(current, id => this.deps.nativeBackends.isModelChat(id)) : launchTarget(body.target, id => this.deps.nativeBackends.isModelChat(id));
     let projectId = current?.projectId;
     if (body.projectId !== undefined) projectId = body.projectId === null || body.projectId === '' ? undefined : requireString(body.projectId, 'projectId', 100);
     if (projectId && projectId !== current?.projectId) this.deps.store.getProject(projectId);
@@ -248,7 +248,7 @@ export class AutomationEngine {
       const origin: SessionOrigin = { kind: 'automation', automationId: automation.id };
       const again = this.host.relaunched(ids, origin, project.id);
       if (again) return again;
-      const input = await resolveNativeSessionInput(this.deps, { ...launchTarget(automation), ...targetOverride, projectId: project.id, title: automation.name });
+      const input = await resolveNativeSessionInput(this.deps, { ...launchTarget(automation, id => this.deps.nativeBackends.isModelChat(id)), ...targetOverride, projectId: project.id, title: automation.name });
       const target = automation.isolate ? await this.host.worktreeProject(project, 'HEAD', 'task') : project;
       return this.host.launch({ ...input, projectId: target.id }, renderPrompt(automation, project), origin, ids);
     });
@@ -415,7 +415,7 @@ export class AutomationEngine {
   private insertFollowUp(sessionId: string, by: 'agent' | 'user', input: { prompt: string; triggers: AutomationTrigger[]; frozen?: FrozenInput; id?: string }): Automation {
     if (this.host.isClosed()) throw new AppError('SERVICE_CLOSED', 'The workbench is shutting down', 503);
     const session = this.deps.store.getSession(sessionId);
-    if (session.kind !== 'native' || session.backendId === 'chat') throw new AppError('NOT_NATIVE', by === 'agent' ? 'Only agent conversations can be woken' : 'Only agent conversations take later messages', 409);
+    if (session.kind !== 'native' || this.deps.nativeBackends.isModelChat(session.backendId)) throw new AppError('NOT_NATIVE', by === 'agent' ? 'Only agent conversations can be woken' : 'Only agent conversations take later messages', 409);
     if (session.archivedAt || session.handedOffTo) throw new AppError('SESSION_NOT_ACTIVE', 'This conversation is archived or was handed off', 409);
     const at = Date.now();
     const triggers = input.triggers.map((trigger): AutomationTrigger => {
@@ -488,7 +488,7 @@ export class AutomationEngine {
   /** An automation an agent made in its conversation's project, on its conversation's backend and model. */
   scheduleTask(sessionId: string, input: { name: string; prompt: string; trigger: AutomationTrigger; delivery: 'new' | 'same' }): Automation {
     const session = this.deps.store.getSession(sessionId);
-    if (session.kind !== 'native' || session.backendId === 'chat') throw new AppError('NOT_NATIVE', 'Only agent conversations can schedule tasks', 409);
+    if (session.kind !== 'native' || this.deps.nativeBackends.isModelChat(session.backendId)) throw new AppError('NOT_NATIVE', 'Only agent conversations can schedule tasks', 409);
     if (session.origin?.kind === 'automation') throw new AppError('NOT_ALLOWED', 'A scheduled run cannot schedule more tasks', 409);
     if (input.trigger.kind === 'cron') {
       const cron = parseCron(input.trigger.cron);
@@ -559,7 +559,7 @@ export class AutomationEngine {
           const triggers: AutomationTrigger[] = [{ kind: 'cron', cron: schedule.cron, timeZone: zone }];
           const next = schedule.enabled ? schedule.nextRunAt ?? nextTime(triggers, new Date())?.toISOString() : undefined;
           put({
-            id: schedule.id, name: schedule.name, prompt: template.prompt, ...launchTarget(template), projectId: schedule.projectId,
+            id: schedule.id, name: schedule.name, prompt: template.prompt, ...launchTarget(template, id => this.deps.nativeBackends.isModelChat(id)), projectId: schedule.projectId,
             ...(template.isolate ? { isolate: true } : {}), triggers, delivery: schedule.target, catchUp: 'latest', enabled: schedule.enabled && next !== undefined,
             ...(next ? { nextRunAt: next } : {}),
             ...(schedule.lastRunAt ? { lastRunAt: schedule.lastRunAt } : {}), ...(schedule.lastResult ? { lastResult: schedule.lastResult } : {}),
@@ -570,7 +570,7 @@ export class AutomationEngine {
         for (const template of Object.values(templates)) {
           if (used.has(template.id)) continue;
           put({
-            id: template.id, name: template.name, prompt: template.prompt, ...launchTarget(template), ...(template.isolate ? { isolate: true } : {}),
+            id: template.id, name: template.name, prompt: template.prompt, ...launchTarget(template, id => this.deps.nativeBackends.isModelChat(id)), ...(template.isolate ? { isolate: true } : {}),
             triggers: [], delivery: 'new', catchUp: 'latest', enabled: true, createdAt: template.createdAt, updatedAt: template.updatedAt,
           });
         }

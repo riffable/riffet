@@ -1,6 +1,7 @@
 import { submissionFingerprint } from '../orchestration/session-commands.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, requireString } from '../errors.js';
+import { isNativeBackendId } from '../backends/registry.js';
 import type { ModelChatConfigPatch, SessionKind, SessionListDelta, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
@@ -55,7 +56,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   };
   /** With `since`, only what changed after that revision (docs/LIST-SYNC.md). */
   app.get<{Querystring:{since?:string}}>('/api/sessions',async(request,reply)=>{
-    const listed=(items:readonly IdentifiedSession[])=>visibleSessionsForClient(request.headers,withoutQuickChats(items,request),id=>store.findProject(id));
+    const listed=(items:readonly IdentifiedSession[])=>visibleSessionsForClient(request.headers,withoutQuickChats(items,request,id=>nativeBackends.isModelChat(id)),id=>store.findProject(id));
     if(request.query.since===undefined)return revisionedList(request,reply,store.listRevision,()=>listed(store.listSessions()));
     return revisionedList(request,reply,store.listRevision,():SessionListDelta=>{
       const changed=store.sessionsChangedSince(Number(request.query.since));
@@ -74,7 +75,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if(body.projectless!==undefined&&typeof body.projectless!=='boolean')throw new AppError('INVALID_SUBMISSION','projectless must be a boolean');
     if(body.projectless===true){
       if(!clientSupportsFeature(request.headers,'projectless-tasks'))throw new AppError('FEATURE_REQUIRED','Update the client to create a task without a project',409);
-      if(body.projectId!==undefined||body.backendId==='chat'||requestedNativeSessionId(body)!==undefined||body.resumePicker)throw new AppError('INVALID_SUBMISSION','A projectless task must start a new agent conversation without a project');
+      if(body.projectId!==undefined||(isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||requestedNativeSessionId(body)!==undefined||body.resumePicker)throw new AppError('INVALID_SUBMISSION','A projectless task must start a new agent conversation without a project');
       const clientSessionId=requireString(body.clientSessionId,'clientSessionId',100),commandId=requireString(body.initialMessage?.commandId,'commandId',100);
       const input=await readNativeInput(body.initialMessage!,{validateAttachments:false});
       contextReferences.requireFeature(request.headers,input);
@@ -113,7 +114,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         reply.code(202);return {session:receipt,run};
       }
       const input=await resolveNativeSessionInput(deps,body,request.headers);
-      if(body.chatConfig!==undefined&&(body.backendId==='chat'||input.backendId==='chat'))deps.chat?.validateConfigPatch(body.chatConfig);
+      if(body.chatConfig!==undefined&&((isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||nativeBackends.isModelChat(input.backendId)))deps.chat?.validateConfigPatch(body.chatConfig);
       if(message.references?.length)await nativeBackends.assertSessionReferences(input);
       const prepared=await contextReferences.prepare(clientSessionId,message,request.headers);
       const result=contextReferences.commit(clientSessionId,prepared,snapshots=>{contextReferences.validateSources(clientSessionId,message,request.headers);
@@ -139,16 +140,16 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         if(workItemId)workItems.attachSession(clientSessionId,workItemId);if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
         // With the project, so the client knows this is the main conversation before it selects it.
         return main?{...accepted,session:main,project:store.getProject(project.id)}:accepted;});
-      if(body.chatConfig!==undefined&&result.session.backendId==='chat'&&deps.chat){
+      if(body.chatConfig!==undefined&&nativeBackends.isModelChat(result.session.backendId)&&deps.chat){
         deps.chat.updateConfig(result.session.id,body.chatConfig,result.session);
       }
       deps.bindWorkbench?.(request,result.session,result.run);
       reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
     }
     const input=await resolveNativeSessionInput(deps,body,request.headers);
-    if(body.chatConfig!==undefined&&(body.backendId==='chat'||input.backendId==='chat'))deps.chat?.validateConfigPatch(body.chatConfig);
+    if(body.chatConfig!==undefined&&((isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||nativeBackends.isModelChat(input.backendId)))deps.chat?.validateConfigPatch(body.chatConfig);
     const created=store.createSession({...input,kind:body.kind});
-    if(body.chatConfig!==undefined&&created.backendId==='chat'&&deps.chat){
+    if(body.chatConfig!==undefined&&nativeBackends.isModelChat(created.backendId)&&deps.chat){
       deps.chat.updateConfig(created.id,body.chatConfig,created);
     }
     return created;
@@ -177,7 +178,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   app.post<{Body:{all?:unknown;sessionIds?:unknown}}>('/api/sessions/seen',async(request)=>{
     const {all,sessionIds}=request.body??{};
     if(all!==true&&(!Array.isArray(sessionIds)||sessionIds.length>5000||sessionIds.some(id=>typeof id!=='string')))throw new AppError('INVALID_SEEN','Send all: true or a list of sessionIds');
-    const listed=visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request),id=>store.findProject(id));
+    const listed=visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,id=>nativeBackends.isModelChat(id)),id=>store.findProject(id));
     const wanted=all===true?undefined:new Set(sessionIds as string[]);
     return {sessionIds:store.transaction(()=>listed.filter(session=>(!wanted||wanted.has(session.id))&&store.markSessionSeen(session.id)).map(session=>session.id))};
   });
@@ -385,14 +386,14 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     const groups=toolGroupList(body.toolGroups);
     requirePairedDevices(groups,deviceId=>Boolean(deps.auth.device(deviceId)));
     const target=store.getSession(id);
-    if(groups.length&&target.backendId==='chat')throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+    if(groups.length&&nativeBackends.isModelChat(target.backendId))throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
     if(target.origin?.kind==='link'&&groups.some(group=>group.startsWith('server:')))throw new AppError('INVALID_TOOL_GROUPS','Linked conversations cannot mount remote servers');
     patch.toolGroups=groups.length?groups:undefined;
   }
   if(body.extensionsOff!==undefined){
     const off=extensionsOffList(body.extensionsOff);
     const target=store.getSession(id);
-    if(off.length&&target.backendId==='chat')throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
+    if(off.length&&nativeBackends.isModelChat(target.backendId))throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
     // Kinds the backend cannot switch off are dropped, so the stored list is what a launch applies.
     const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(backendIdOf(target),target.backendProfileId)).extensionToggles):[];
     patch.extensionsOff=applicable.length?applicable:undefined;

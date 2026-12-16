@@ -3,6 +3,7 @@ import { AppError, requireString } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import { ExtensionService } from '../extensions/service.js';
 import { ExtensionManagement } from '../extensions/management.js';
+import type { ExtensionContext } from '../extensions/types.js';
 import { buildRiffetExtensions, requireRiffetDetail, requireRiffetDocument } from '../extensions/riffet-catalog.js';
 import { scopeInEffect } from '../extensions/riffet-skills.js';
 import { requireBackendVisibleToClient, requireSessionVisibleToClient, visibleBackendsForClient } from '../native/client-features.js';
@@ -19,17 +20,19 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
   const management = new ExtensionManagement();
   const context = (backend: string, query: Selection, headers: import('node:http').IncomingHttpHeaders) => {
     requireBackendVisibleToClient(headers, backend);
-    if (!isNativeBackendId(backend) || backend === 'chat') throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
+    if (!isNativeBackendId(backend) || deps.nativeBackends.isModelChat(backend)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
+    // The capability guard rejects the model-chat runner; extension contexts only model CLI Agents.
+    const backendId = backend as ExtensionContext['backendId'];
     const session = query.sessionId ? deps.store.getSession(requireString(query.sessionId, 'sessionId', 100)) : undefined;
     requireSessionVisibleToClient(headers, session, id => deps.store.getProject(id));
     if (session && session.backendId !== backend) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different native backend', 409);
     if (session && query.profileId && session.backendProfileId && query.profileId !== session.backendProfileId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
     if (session && query.projectId && query.projectId !== session.projectId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation belongs to a different project', 409);
-    const profile = deps.nativeBackends.catalog.validateProfile(backend, session ? session.backendProfileId : query.profileId);
+    const profile = deps.nativeBackends.catalog.validateProfile(backendId, session ? session.backendProfileId : query.profileId);
     if (session && query.profileId && query.profileId !== profile.id) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
     const projectId = session?.projectId ?? query.projectId;
-    const layout = deps.nativeBackends.registry.require(backend).extensions?.layout?.(profile);
-    return { backendId: backend, profile, session, ...(layout ? { layout } : {}), ...(projectId ? { project: deps.store.getProject(requireString(projectId, 'projectId', 100)) } : {}) };
+    const layout = deps.nativeBackends.registry.require(backendId).extensions?.layout?.(profile);
+    return { backendId, profile, session, ...(layout ? { layout } : {}), ...(projectId ? { project: deps.store.getProject(requireString(projectId, 'projectId', 100)) } : {}) };
   };
   const skillStates = async (ctx: ReturnType<typeof context>, items: ExtensionItem[]) => {
     const result = await management.skillStates(ctx, deps.nativeBackends.registry.require(ctx.backendId), deps.nativeBackends.host);
@@ -53,7 +56,7 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
       deps.nativeBackends.catalog.listBackends(),
       deps.plugins.descriptors(),
     ]);
-    const backends = visibleBackendsForClient(headers, allBackends).filter(entry => entry.backendId !== 'chat');
+    const backends = visibleBackendsForClient(headers, allBackends).filter(entry => !deps.nativeBackends.isModelChat(entry.backendId));
     const linksService = deps.links?.();
     return buildRiffetExtensions({
       version: SERVER_VERSION,

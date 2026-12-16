@@ -45,6 +45,7 @@ async function boot(savedSettings?: Record<string, unknown>) {
   const nativeBackends = {
     offeredBackendIds: () => ['cursor', 'pi', 'antigravity', 'chat'],
     availableBackendIds: async function (this: { offeredBackendIds(): string[] }) { return this.offeredBackendIds(); },
+    isModelChat: (id: string) => id === 'chat',
     catalog: {
       listBackends: async () => ['cursor', 'pi', 'antigravity', 'chat'].map(backendId => ({ backendId, label: backendId, available: true, profiles: [profile], capabilities, models: [] })),
       validateProfile: (_backendId: string, profileId?: string) => profileId && profileId !== 'default' ? undefined : profile,

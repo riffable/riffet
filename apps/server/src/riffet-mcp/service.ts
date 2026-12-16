@@ -89,6 +89,8 @@ export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agen
   composerTasks?: () => boolean;
   /** The calling backend's own MCP tool timeout, used to clamp remote and terminal waits. */
   callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
+  /** Whether a session runs the direct model-chat runner, which gets no Riffet MCP server. */
+  isModelChat: (backendId: NativeBackendId | undefined) => boolean;
   /** Async remote-job completion delivery (SSE watchers, foreground leases). */
   remoteDelivery?: RemoteJobDelivery }
 
@@ -196,7 +198,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   private served(sessionId: string): Session | undefined {
     let session: Session;
     try { session = this.deps.store.getSession(sessionId); } catch { return undefined; }
-    return session.archivedAt || session.backendId === 'chat' ? undefined : session;
+    return session.archivedAt || this.deps.isModelChat(session.backendId) ? undefined : session;
   }
 
   /** Called when a conversation is archived. */

@@ -398,6 +398,8 @@ export interface NativeBackendOpenResult {
  * of checking which backend it is. Static per driver; an absent field means no.
  */
 export interface NativeBackendTraits {
+  /** Direct model conversation handled by the workbench gateway runner (no CLI, no workspace tools). */
+  modelChat?: boolean;
   /** Configured timeout in seconds for one Riffet MCP tool request. */
   mcpToolTimeoutSeconds?: number;
   /**
@@ -906,6 +908,9 @@ export interface NativeBackendDriver {
 }
 
 export type { TerminalInteractionControl, TerminalObserver };
+
+/** Lightweight capability lookup handed to modules that do not hold the backend registry. */
+export type ModelChatPredicate = (backendId: NativeBackendId | undefined) => boolean;
 
 const driverGateways = new WeakMap<NativeBackendProfileConfig, NativeBackendDriver>();
 

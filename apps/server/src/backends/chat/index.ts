@@ -108,6 +108,8 @@ export interface ChatBackendOptions {
 }
 
 export const CHAT_TRAITS: NativeBackendTraits = {
+  // The workbench's own gateway-run model conversation, not a CLI Agent.
+  modelChat: true,
   // `/clear` is answered by the driver itself: writing it is its delivery and its completion.
   settlesSlashOnSubmit: true,
   // The answer's end is recorded before the status goes idle, but read after; only the record settles a run.

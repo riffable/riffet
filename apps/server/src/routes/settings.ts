@@ -55,7 +55,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
     const sameEntry=(left:unknown,right:unknown)=>JSON.stringify(Object.entries((left??{}) as object).sort())===JSON.stringify(Object.entries((right??{}) as object).sort());
     if(rawDefaults!==undefined&&rawDefaults&&typeof rawDefaults==='object'&&!Array.isArray(rawDefaults)){
       for(const [rawBackend,raw] of Object.entries(rawDefaults as Record<string,unknown>)){
-        if(!isNativeBackendId(rawBackend)||rawBackend==='chat'||!raw||typeof raw!=='object'||Array.isArray(raw))continue;
+        if(!isNativeBackendId(rawBackend)||nativeBackends.isModelChat(rawBackend)||!raw||typeof raw!=='object'||Array.isArray(raw))continue;
         const backendId=rawBackend,values=raw as Record<string,unknown>;
         if(!offered.has(backendId)&&sameEntry(values,stored.nativeBackendDefaults?.[backendId]))continue;
         const requestedProfile=values.profileId===undefined?stored.nativeBackendDefaults?.[backendId]?.profileId:requireString(values.profileId,'profileId',200);

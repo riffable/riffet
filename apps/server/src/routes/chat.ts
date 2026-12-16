@@ -25,7 +25,7 @@ function requireChatSession(deps: ChatRouteDeps, request: FastifyRequest, sessio
   }
   const session = deps.store.getSession(sessionId);
   requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
-  if (session.backendId !== 'chat' || session.origin?.kind === 'discussion' || session.origin?.kind === 'council') {
+  if (!deps.nativeBackends.isModelChat(session.backendId) || session.origin?.kind === 'discussion' || session.origin?.kind === 'council') {
     throw new AppError('NOT_MODEL_CHAT', 'This conversation is not a Model Chat session', 409);
   }
   return session;

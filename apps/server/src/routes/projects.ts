@@ -46,7 +46,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const root=projectId?store.getProject(projectId).cwd:undefined;
     return Promise.all(items.map(async item=>({...item,exists:await stat(root?join(root,item.path):item.path).then(info=>info.isDirectory(),()=>false)})));
   };
-  app.get('/api/projects',async(request,reply)=>revisionedList(request,reply,store.projectRevision,()=>visibleProjectsForClient(request.headers,withoutQuickChats(store.listProjects(),request))));
+  app.get('/api/projects',async(request,reply)=>revisionedList(request,reply,store.projectRevision,()=>visibleProjectsForClient(request.headers,withoutQuickChats(store.listProjects(),request,id=>deps.nativeBackends.isModelChat(id)))));
   app.post<{Params:{id:string};Body:{name?:string}}>('/api/projects/:id/promote',async(request)=>{
     const name=requireString(request.body?.name,'name',200).trim();
     await assertTaskWorkspaceAvailable(store.getProject(request.params.id));

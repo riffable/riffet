@@ -237,6 +237,7 @@ describe('team members (docs/TEAM.md)', () => {
       stateDir: generatedState,
       defaultProject: () => assistantProject(server.store, generatedState),
       defaultInstructions: () => ({ text: '', custom: false }),
+      isModelChat: id => id === 'chat',
       renderAvatar: (request, name) => ownerWithStyle.renderGeneratedAvatar(request, name),
     });
     const generatedMember = await styledTeam.create({

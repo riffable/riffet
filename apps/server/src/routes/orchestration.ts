@@ -22,6 +22,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   const visibleGroup = <T extends { attempts: Array<{ target: { backendId?: string } }> }>(request: { headers: import('node:http').IncomingHttpHeaders }, group: T): T =>
     ({ ...group, attempts: group.attempts.filter(attempt => visibleTarget(request, attempt.target)) });
   const fallbackTarget = (request: { headers: import('node:http').IncomingHttpHeaders }) => defaultBackendForClient(request.headers, settings.getSettings().defaultBackendId, deps.nativeBackends);
+  const parseTarget = (value: unknown) => launchTarget(value, id => nativeBackends.isModelChat(id));
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/review',async(request,reply)=>{
     const body=request.body??{};
     reply.code(202);return orchestration.review(request.params.id,requireString(body.commandId,'commandId',100),reviewComments(body.comments),optionalText(body.note,'note',5_000));
@@ -41,7 +42,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     const body=request.body??{};
     reply.code(202);
     // A target that names no backend falls back here, before the service reads the saved default.
-    const requested=body.target===undefined?undefined:visibleLaunchTargetForClient(request.headers,launchTarget(body.target));
+    const requested=body.target===undefined?undefined:visibleLaunchTargetForClient(request.headers,parseTarget(body.target));
     const target=requested?{...requested,backendId:requested.backendId??await fallbackTarget(request)}:undefined;
     return orchestration.fork(request.params.id,{...ids(body),...(optionalText(body.runId,'runId',100)?{runId:body.runId as string}:{}),
       ...(target?{target}:{}),isolate:body.isolate===true,...(optionalText(body.note,'note',20_000)?{note:body.note as string}:{}),
@@ -50,7 +51,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   /** Can take a model's full answer; a reader who closes the dialog stops it. */
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/handoff/draft',async(request,reply)=>{
     const body=request.body??{};
-    const target=visibleLaunchTargetForClient(request.headers,launchTarget(body.target)),goal=optionalText(body.goal,'goal',20_000);
+    const target=visibleLaunchTargetForClient(request.headers,parseTarget(body.target)),goal=optionalText(body.goal,'goal',20_000);
     const controller=new AbortController();
     const close=()=>controller.abort();
     reply.raw.once('close',close);
@@ -60,7 +61,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/handoff',async(request,reply)=>{
     const body=request.body??{};
     reply.code(202);
-    return orchestration.handoff(request.params.id,{...ids(body),target:visibleLaunchTargetForClient(request.headers,launchTarget(body.target)),...(optionalText(body.note,'note',20_000)?{note:body.note as string}:{}),
+    return orchestration.handoff(request.params.id,{...ids(body),target:visibleLaunchTargetForClient(request.headers,parseTarget(body.target)),...(optionalText(body.note,'note',20_000)?{note:body.note as string}:{}),
       ...(optionalText(body.text,'text',200_000)?{text:body.text as string}:{}),attach:attachOwnTask});
   });
 
@@ -74,7 +75,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     reply.code(202);
     // An old client reads an unset target through its own enum, so the saved default falls back here
     // before the orchestration service resolves it without request headers.
-    const targets=await Promise.all(body.targets.map(launchTarget).map(target=>visibleLaunchTargetForClient(request.headers,target)).map(async target=>({...target,backendId:target.backendId??await fallbackTarget(request)})));
+    const targets=await Promise.all(body.targets.map(parseTarget).map(target=>visibleLaunchTargetForClient(request.headers,target)).map(async target=>({...target,backendId:target.backendId??await fallbackTarget(request)})));
     // The prompt arrives as a full composer input, so attachments and file references ride along.
     const runInput=await readNativeInput({text:body.prompt as string,attachments:body.attachments as Array<{id:string}>|undefined,context:body.context as Array<{path:string;line?:number}>|undefined});
     const created=await orchestration.createAttempts(request.params.id,{prompt:runInput.text,targets,runInput,
@@ -90,7 +91,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   app.post<{Params:{id:string};Body:Body}>('/api/attempts/:id/attempts',async(request,reply)=>{
     const body=request.body??{};
     reply.code(202);
-    const target=visibleLaunchTargetForClient(request.headers,launchTarget(body.target));
+    const target=visibleLaunchTargetForClient(request.headers,parseTarget(body.target));
     const created=await orchestration.addAttempt(request.params.id,{...target,backendId:target.backendId??await fallbackTarget(request)});
     return {...created,group:visibleGroup(request,created.group)};
   });
@@ -136,7 +137,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     return item;
   };
   const checkBody = (request: Headers, body: Body) => {
-    if (body.target !== undefined) visibleLaunchTargetForClient(request.headers, launchTarget(body.target));
+    if (body.target !== undefined) visibleLaunchTargetForClient(request.headers, parseTarget(body.target));
     if (typeof body.projectId === 'string' && body.projectId) requireProjectVisibleToClient(request.headers, store.getProject(body.projectId));
     if (body.followUp !== undefined) {
       const followUp = (body.followUp && typeof body.followUp === 'object' ? body.followUp : {}) as Body;

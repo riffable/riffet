@@ -92,6 +92,8 @@ export interface AgentTeamDeps {
   renderAvatar?: (request: OwnerAvatarGenerateRequest, name?: string) => Promise<{ png: Buffer }>;
   /** Whether a backend supports isolated standing team members. Defaults to `isAssistantBackend`. */
   supportsMemberBackend?: (backendId: NativeBackendId) => boolean;
+  /** Whether a session runs the direct model-chat runner, whose tool groups are never synced. */
+  isModelChat: (backendId: NativeBackendId | undefined) => boolean;
 }
 
 const nowIso = () => new Date().toISOString();
@@ -594,7 +596,7 @@ export class AgentTeamService {
     }
     if (!mainId) return;
     const session = this.deps.store.findSession(mainId);
-    if (!session || session.archivedAt || session.backendId === 'chat') return;
+    if (!session || session.archivedAt || this.deps.isModelChat(session.backendId)) return;
     const removed = new Set(previous.filter(group => !next.includes(group)));
     const added = next.filter(group => !previous.includes(group));
     const currentGroups = session.toolGroups ?? [];

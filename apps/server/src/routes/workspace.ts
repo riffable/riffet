@@ -118,7 +118,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
       // they are that work, not the owner's history.
       .filter(hit=>{try{const kind=store.getSession(hit.sessionId).origin?.kind;return kind!=='assistant'&&kind!=='council'&&kind!=='room';}catch{return true;}})
       .map(hit=>({sessionId:hit.sessionId,projectId:hit.projectId,sessionTitle:hit.sessionTitle,archived:hit.archived,backendId:hit.backendId,messageId:hit.messageId,kind:hit.kind,at:hit.at,snippet:snippet(hit.text,query),...(hit.runId?{runId:hit.runId}:{})}));
-    const backendIds=nativeBackends.readOnlyTranscriptBackendIds().filter(backendId=>(quickChats||backendId!=='chat')&&backendVisibleToClient(request.headers,backendId));
+    const backendIds=nativeBackends.readOnlyTranscriptBackendIds().filter(backendId=>(quickChats||!nativeBackends.isModelChat(backendId))&&backendVisibleToClient(request.headers,backendId));
     const pending=store.countSessionsMissingMessages(backendIds,sessionId,excludeTaskWorkspaces);
     // One pass at a time: a search typed key by key must not start a reader per keystroke.
     if(pending&&!backfill){

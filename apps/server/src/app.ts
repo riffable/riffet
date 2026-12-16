@@ -252,12 +252,12 @@ export async function createApp(options: AppOptions = {}) {
   );
   // The two databases that cannot be rebuilt are scanned once in a worker after start; skipped in lite mode.
   const cancelIntegrityCheck=startIntegrityCheck(stateDir,{enabled:store.layout!==undefined && !lite});
-  const contextReferences:SessionReferenceService=new SessionReferenceService(store,stateDir,(id,maxBytes,signal):Promise<import('../../../packages/contracts/src/index.js').NativeWorkbenchEvent[]|undefined>=>nativeBackends.contextTranscript(id,maxBytes,signal));
+  const contextReferences:SessionReferenceService=new SessionReferenceService(store,stateDir,(id,maxBytes,signal):Promise<import('../../../packages/contracts/src/index.js').NativeWorkbenchEvent[]|undefined>=>nativeBackends.contextTranscript(id,maxBytes,signal),(id)=>nativeBackends.isModelChat(id));
   const taskWorkspaces=new TaskWorkspaceService({store,settings,stateDir,defaultRoot:options.taskWorkspaceDefaultRoot??process.env.RIFFET_TASK_WORKSPACE_ROOT,
     deniedRoots:()=>[
       ...backendRegistry.list().flatMap(driver=>nativeBackends.catalog.profileSettings(driver.id).profiles.flatMap(profile=>profile.configDir?[resolve(expandHome(profile.configDir))]:[])),
       ...['CODEX_HOME','TRAE_HOME','TRAECLI_HOME','CURSOR_CONFIG_DIR','RIFFET_CONFIG_DIR'].flatMap(key=>process.env[key]?.trim()?[resolve(expandHome(process.env[key]!.trim()))]:[]),
-    ]});
+    ],isModelChat:id=>nativeBackends.isModelChat(id)});
   // Spaces were removed in 0.6.0; the database migration drops their tables, and these files have no reader left.
   await Promise.all([
     rm(join(stateDir,'space-assets'),{recursive:true,force:true}).catch(()=>undefined),
@@ -340,7 +340,7 @@ export async function createApp(options: AppOptions = {}) {
   let linksRef:LinkService|undefined;
   const pendingLinkChangeListeners=new Set<{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}>();
   const requireLinks=():LinkService=>{if(!linksRef)throw new AppError('SERVICE_STARTING','Server links are starting',503);return linksRef;};
-  const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,remoteDelivery});
+  const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},
@@ -426,7 +426,7 @@ export async function createApp(options: AppOptions = {}) {
     serverPorts:plugins.serverPorts,
   });
   const claudeAdapter=new ClaudeBackendAdapter({stateDir,paneProcesses:()=>terminal.paneProcesses()});
-  const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>session.backendId==='chat'&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
+  const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>nativeBackends.isModelChat(session.backendId)&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
   const backendRegistry=new NativeBackendRegistry()
     .register(new CodexBackendAdapter(undefined, undefined, plugins, {stateDir}))
     .register(claudeAdapter)
@@ -452,6 +452,7 @@ export async function createApp(options: AppOptions = {}) {
     isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
     shouldMarkConfigPending:session=>Boolean(session.terminalId&&backendRegistry.get(session.backendId??'cursor')?.traits?.relaunchesForPendingConfig),
     supportsMemberBackend:id=>backendRegistry.get(id)?.traits?.startsNewTopic??isAssistantBackend(id),
+    isModelChat:id=>nativeBackends.isModelChat(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),
   });
   teamRef=team;
@@ -493,7 +494,7 @@ export async function createApp(options: AppOptions = {}) {
   // Every turn starts from a checkpoint of the project's uncommitted files, so it can be undone.
   // A project outside Git simply has none; checkpoint failure never fails the turn.
   const beforeTurn=async(session:import('../../../packages/contracts/src/index.js').Session,run:import('../../../packages/contracts/src/index.js').Run,since:number)=>
-    session.backendId==='chat'?undefined:git.createTurnCheckpoint(store.getProject(session.projectId),{sessionId:session.id,runId:run.id,title:run.prompt.trim().split('\n')[0]!.slice(0,120)||'Turn',since});
+    nativeBackends.isModelChat(session.backendId)?undefined:git.createTurnCheckpoint(store.getProject(session.projectId),{sessionId:session.id,runId:run.id,title:run.prompt.trim().split('\n')[0]!.slice(0,120)||'Turn',since});
   const dispatch=new NativeDispatcher(store,{...new DispatchFeed({service:nativeBackends,feed:journalFeed,store}).backend(),supportsTargetedStop:session=>nativeBackends.supportsTargetedStop(session)},dispatchRuntime,workspace,{beforeTurn,clock:awakeClock(),log:entry=>console.log(`[dispatch] ${JSON.stringify(entry)}`)});
   terminal.onSessionInputAvailable=sessionId=>{dispatch.kick(sessionId);};
   // A provider that keeps names of its own (Codex) is told whenever the workbench or the reader names a conversation.
@@ -664,14 +665,14 @@ export async function createApp(options: AppOptions = {}) {
       const {backendProfileId:_profile,model:_model,...rest}=target;
       return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
-  }));
+  }), (id) => nativeBackends.isModelChat(id));
   workItemsRef=workItems;
   assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
     runtimeSessionIds:()=>nativeBackends.runtimeSessionIds(),runtimeStatus:id=>nativeBackends.hasRuntime(id)?nativeBackends.status(id):undefined,backends:onAvailability=>nativeBackends.catalog.listBackends({onAvailability}),automations:()=>{
       if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);
       return orchestrationRef.automations();
-    },work:()=>assistantWork,dispatch:memberId=>team.find(memberId??DEFAULT_AGENT_MEMBER_ID)?.dispatch??'edits'});
+    },work:()=>assistantWork,dispatch:memberId=>team.find(memberId??DEFAULT_AGENT_MEMBER_ID)?.dispatch??'edits',isModelChat:id=>nativeBackends.isModelChat(id)});
   const workbenchQueries=createAssistantWorkbenchQueries({
     store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,
     nativeStatus:id=>nativeBackends.status(id),pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory:()=>plugins.workbenchInventory(),
@@ -730,6 +731,7 @@ export async function createApp(options: AppOptions = {}) {
     resolveNotice:key=>{notices.removeByKey(key);},
     pruneNotices:predicate=>{notices.removeWhere(predicate);},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
+    isModelChat:backendId=>nativeBackends.isModelChat(backendId),
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
   app.addHook('onClose',async()=>agentCalls.close());
@@ -802,6 +804,7 @@ export async function createApp(options: AppOptions = {}) {
   const apns=new ApnsClient({stateDir,...(options.push?.transport?{transport:options.push.transport}:{}),...(options.push?.retryDelaysMs?{retryDelaysMs:options.push.retryDelaysMs}:{})});
   const push=new PushService({serverId,store,auth,devices,apns,timing:options.push?.timing,
     interaction:session=>nativeBackends.interaction(session),
+    isModelChat:id=>nativeBackends.isModelChat(id),
     latestReply:async sessionId=>{await timeline.ready(sessionId,'main');const turn=timeline.outline(sessionId,'main',1).turns.at(-1);return turn?timeline.turnText(sessionId,turn.turn)?.answer:undefined;}});
   devices.pushRoute=(deviceId,platform)=>push.route(deviceId,platform);
   // Every other device hears of a new device or linked server, so one the owner did not add is noticed (docs/TRANSPORT-SECURITY.md §7).
@@ -996,7 +999,8 @@ export async function createApp(options: AppOptions = {}) {
   }
   const quickChats=new QuickChatSweeper({store,settings:()=>settings.getSettings(),
     archive:sessionId=>patchSession(deps,sessionId,{archived:true}),
-    log:(message,fields)=>console.info(`[riffet] ${message}`,fields)});
+    log:(message,fields)=>console.info(`[riffet] ${message}`,fields),
+    isModelChat:id=>nativeBackends.isModelChat(id)});
   if(!lite){
     quickChats.start();
     statsBackfill.start();

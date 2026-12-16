@@ -54,6 +54,9 @@ export class NativeBackendRegistry {
   /** Whether the core itself provides this backend. */
   isCore(id: NativeBackendId): boolean { return this.drivers.has(id) && !this.owners.has(id); }
 
+  /** Whether the registered driver is the workbench's direct model-chat runner (`traits.modelChat`). */
+  isModelChat(id: NativeBackendId | undefined): boolean { return Boolean(id && this.get(id)?.traits?.modelChat); }
+
   /** The plugin that provides this backend, if one does. */
   ownerOf(id: NativeBackendId): string | undefined { return this.owners.get(id); }
 

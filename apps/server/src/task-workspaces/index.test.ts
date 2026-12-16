@@ -19,7 +19,7 @@ async function setup() {
   const saved: AppSettings = { taskWorkspaceRoot: join(scratch, 'tasks') };
   const settings = { getSettings: () => saved } as SettingsService;
   let now = new Date('2026-11-03T12:00:00Z');
-  const service = () => new TaskWorkspaceService({ store, settings, stateDir, now: () => now });
+  const service = () => new TaskWorkspaceService({ store, settings, stateDir, now: () => now, isModelChat: id => id === 'chat' });
   const workspaces = service();
   cleanups.push(async () => { store.close(); await rm(scratch, { recursive: true, force: true }); });
   const input: NativeRunInput = { text: '整理 中文资料\n输出报告', attachmentIds: [], context: [] };
@@ -197,7 +197,7 @@ describe('durable projectless task allocation', () => {
     await mkdir(credentials);
     const alias = join(scratch, 'agent-alias');
     await symlink(credentials, alias);
-    const workspaces = new TaskWorkspaceService({ store, settings: { getSettings: () => saved } as SettingsService, stateDir, deniedRoots: () => [credentials] });
+    const workspaces = new TaskWorkspaceService({ store, settings: { getSettings: () => saved } as SettingsService, stateDir, deniedRoots: () => [credentials], isModelChat: id => id === 'chat' });
     await expect(workspaces.validateRoot(join(credentials, 'tasks'))).rejects.toMatchObject({ code: 'INVALID_TASK_WORKSPACE_ROOT' });
     await expect(workspaces.validateRoot(join(alias, 'tasks'))).rejects.toMatchObject({ code: 'INVALID_TASK_WORKSPACE_ROOT' });
     await expect(readdir(join(credentials, 'tasks'))).rejects.toMatchObject({ code: 'ENOENT' });

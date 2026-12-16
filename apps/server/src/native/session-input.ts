@@ -62,7 +62,7 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   // means an internal caller, which sees every backend.
   const defaultBackendId=quickChat?'chat':await defaultBackendForClient(headers,member?.target?.backendId??savedSettings.defaultBackendId,nativeBackends);
   const backendId:NativeBackendId=body.backendId===undefined?defaultBackendId as NativeBackendId:isNativeBackendId(body.backendId)?body.backendId:(()=>{throw new AppError('INVALID_BACKEND','Choose a supported native backend');})();
-  if(quickChat!==(backendId==='chat'))throw new AppError('INVALID_BACKEND',quickChat?'Only a quick chat runs here':'A quick chat has no project');
+  if(quickChat!==nativeBackends.isModelChat(backendId))throw new AppError('INVALID_BACKEND',quickChat?'Only a quick chat runs here':'A quick chat has no project');
   const memberUsesBackend=Boolean(member?.target?.backendId&&member.target.backendId===backendId);
   const defaults=savedSettings.nativeBackendDefaults?.[backendId];
   const requestedProfileId=body.backendProfileId===undefined?(memberUsesBackend&&member?.target?.profileId?member.target.profileId:defaults?.profileId):requireString(body.backendProfileId,'backendProfileId',200);

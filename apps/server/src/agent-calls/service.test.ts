@@ -123,6 +123,7 @@ function harness(members: AgentMember[] = [], options: {
     resolveNotice: key => { notices.removeByKey(key); },
     pruneNotices: predicate => { notices.removeWhere(predicate); },
     label: backendId => backendId === 'codex' ? 'Codex' : backendId === 'droid' ? 'Droid' : backendId,
+    isModelChat: backendId => backendId === 'chat',
   };
   const service = new AgentCallService(deps);
   /** A conversation of the owner's whose first message mentions `agents`; its turn has ended. */

@@ -14,7 +14,7 @@ import type { AgentCallDeps } from './service.js';
  * everything is read from the store, the team and the providers' catalogs each time.
  */
 
-export type AgentDirectoryDeps = Pick<AgentCallDeps, 'store' | 'team' | 'agents' | 'catalog' | 'usage'>;
+export type AgentDirectoryDeps = Pick<AgentCallDeps, 'store' | 'team' | 'agents' | 'catalog' | 'usage' | 'isModelChat'>;
 
 export const agentValue = (backendId: string, profileId?: string) => profileId ? `${backendId}/${profileId}` : backendId;
 export const memberValue = (memberId: string) => `member/${memberId}`;
@@ -85,7 +85,7 @@ export class AgentDirectory {
     const eligibleMembers = (team?.list() ?? []).filter(member => !member.archivedAt && member.id !== selfMemberId && (memberMentions.has(member.id) || anyMembers));
     const providers: Array<{ entry: NativeBackendCatalogEntry; profile: NativeBackendProfile; mention?: AgentMention }> = [];
     for (const entry of catalogEntries) {
-      if (entry.backendId === 'chat' || !entry.available) continue;
+      if (this.deps.isModelChat(entry.backendId) || !entry.available) continue;
       const mention = backendMentions.get(entry.backendId);
       for (const profile of entry.profiles) {
         const picked = mention && (!mention.backendProfileId || mention.backendProfileId === profile.id);
@@ -222,7 +222,7 @@ export class AgentDirectory {
     const [backendId, ...rest] = value.split('/');
     const named = rest.length ? rest.join('/') : undefined;
     const entry = (await this.deps.agents()).find(item => item.backendId === backendId);
-    if (!entry || entry.backendId === 'chat') throw new AppError('AGENT_NOT_FOUND', `${value} is not an Agent of this Riffet; agent_list names the ones you may call`, 404);
+    if (!entry || this.deps.isModelChat(entry.backendId)) throw new AppError('AGENT_NOT_FOUND', `${value} is not an Agent of this Riffet; agent_list names the ones you may call`, 404);
     if (!entry.available) throw new AppError('AGENT_UNAVAILABLE', `${entry.label} is not available now${entry.reason ? `: ${entry.reason}` : ''}`, 409);
     const any = this.grantsAny(caller);
     const mention = this.mentions(caller).backends.get(entry.backendId);

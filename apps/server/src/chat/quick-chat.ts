@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import type { FastifyRequest } from 'fastify';
 import { CLIENT_FEATURES_HEADER, SETTING_DEFAULTS, type AppSettings, type Project, type Session } from '../../../../packages/contracts/src/index.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import type { Store } from '../store.js';
 import { chatProjectCwd } from '../backends/chat/index.js';
 
@@ -37,9 +38,9 @@ export function sendsQuickChat(request: Pick<FastifyRequest, 'headers'>): boolea
 }
 
 /** What a client that never asked for quick chats is shown of a list: everything else. */
-export function withoutQuickChats<T extends Pick<Session, 'backendId'> | Project>(items: readonly T[], request: Pick<FastifyRequest, 'headers'>): T[] {
+export function withoutQuickChats<T extends Pick<Session, 'backendId'> | Project>(items: readonly T[], request: Pick<FastifyRequest, 'headers'>, isModelChat: ModelChatPredicate): T[] {
   if (sendsQuickChat(request)) return [...items];
-  return items.filter(item => 'cwd' in item ? item.system !== 'quick-chat' : item.backendId !== 'chat');
+  return items.filter(item => 'cwd' in item ? item.system !== 'quick-chat' : !isModelChat(item.backendId));
 }
 
 /**
@@ -56,6 +57,7 @@ export class QuickChatSweeper {
     /** Archives the way a reader's own archive does, so a running answer is stopped first. */
     archive(sessionId: string): Promise<unknown>;
     log(message: string, fields: Record<string, unknown>): void;
+    isModelChat: ModelChatPredicate;
   }) {}
 
   start(): void {
@@ -82,7 +84,7 @@ export class QuickChatSweeper {
   async sweep(now = Date.now()): Promise<string[]> {
     const { store } = this.deps;
     const marked = store.sessionsWithMarks();
-    const chats = store.listSessions().filter(session => session.backendId === 'chat' && session.origin?.kind !== 'discussion' && session.origin?.kind !== 'council' && !session.archivedAt);
+    const chats = store.listSessions().filter(session => this.deps.isModelChat(session.backendId) && session.origin?.kind !== 'discussion' && session.origin?.kind !== 'council' && !session.archivedAt);
     const previous = store.getSetting<Record<string, number | 'kept'>>(KEPT_KEY, {});
     const kept: Record<string, number | 'kept'> = {};
     for (const session of chats) {

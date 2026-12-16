@@ -550,6 +550,7 @@ describe('backend conformance suite', () => {
       stateDir,
       defaultProject: () => (assistantSystemProject ??= store.updateProject(store.createProject(join(stateDir, 'assistant'), 'Assistant').id, { system: 'assistant' })),
       defaultInstructions: () => ({ text: '', custom: false }),
+      isModelChat: id => id === 'chat',
     });
     const member = await team.create({
       name: 'Read-only Project Member',
@@ -585,6 +586,7 @@ describe('backend conformance suite', () => {
       orchestration: () => { throw new Error('unused'); },
       devices: {} as never,
       workspace: {} as never,
+      isModelChat: id => id === 'chat',
     });
 
     const toolNames = mcp.tools(session).map(tool => tool.name);

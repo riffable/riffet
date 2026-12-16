@@ -33,7 +33,7 @@ export class AttemptManager {
       const origin = store.getProject(projectId);
       if (!Array.isArray(input.targets) || input.targets.length < 2 || input.targets.length > MAX_ATTEMPTS) throw new AppError('INVALID_ATTEMPTS', `Choose between 2 and ${MAX_ATTEMPTS} backends`);
       const groups = this.read<StoredAttemptGroup>(GROUPS);
-      const requestFingerprint = createHash('sha256').update(JSON.stringify({ projectId, prompt: input.prompt, base: input.base ?? 'HEAD', targets: input.targets.map(launchTarget), attachments: input.runInput?.attachmentIds ?? [], context: input.runInput?.context ?? [] })).digest('hex');
+      const requestFingerprint = createHash('sha256').update(JSON.stringify({ projectId, prompt: input.prompt, base: input.base ?? 'HEAD', targets: input.targets.map(target => launchTarget(target, id => this.deps.nativeBackends.isModelChat(id))), attachments: input.runInput?.attachmentIds ?? [], context: input.runInput?.context ?? [] })).digest('hex');
       const repeated = input.requestId ? Object.values(groups).find(group => group.requestId === input.requestId) : undefined;
       if (repeated) {
         if (repeated.requestFingerprint !== requestFingerprint) throw new AppError('REQUEST_ID_CONFLICT', 'This requestId was already used for different attempts', 409);

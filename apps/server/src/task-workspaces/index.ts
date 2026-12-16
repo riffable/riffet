@@ -9,6 +9,7 @@ import { requestedNativeSessionId } from '../session-identity.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import { canonicalPath, isSecretPath } from '../workspace/scope.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import { matchesTaskWorkspaceIdentity as matches, writeTaskWorkspaceIdentity, type TaskWorkspaceIdentity } from './identity.js';
 export { TASK_WORKSPACE_MARKER, assertTaskWorkspaceAvailable } from './identity.js';
 
@@ -35,7 +36,7 @@ function calendarDate(now: Date): string {
 }
 export class TaskWorkspaceService {
   private readonly pending = new Map<string, Promise<unknown>>();
-  constructor(private readonly options: { store: Store; settings: SettingsService; stateDir: string; defaultRoot?: string; deniedRoots?: () => readonly string[]; now?: () => Date }) {}
+  constructor(private readonly options: { store: Store; settings: SettingsService; stateDir: string; defaultRoot?: string; deniedRoots?: () => readonly string[]; now?: () => Date; isModelChat: ModelChatPredicate }) {}
   private root(): { path: string; source: 'custom' | 'default' } {
     const custom = this.options.settings.getSettings().taskWorkspaceRoot;
     return { path: custom || this.options.defaultRoot || join(homedir(), ...(process.platform === 'darwin' ? ['Documents', 'Riffet'] : ['Riffet'])), source: custom ? 'custom' : 'default' };
@@ -129,7 +130,7 @@ export class TaskWorkspaceService {
       const identity: TaskWorkspaceIdentity = { version: 1, projectId: randomUUID(), creationId: request.clientSessionId };
       const project: Project = { id: identity.projectId, cwd: join(root, date, `${stem}-${digest(request.clientSessionId).slice(0, 8)}`), name: stem, system: 'task-workspace', createdAt: stamp, updatedAt: stamp };
       const resolved = await resolveInput(project);
-      if (resolved.backendId === 'chat' || resolved.resumePicker || requestedNativeSessionId(resolved)) throw new AppError('INVALID_SUBMISSION', 'A projectless task must start a new agent conversation');
+      if (this.options.isModelChat(resolved.backendId) || resolved.resumePicker || requestedNativeSessionId(resolved)) throw new AppError('INVALID_SUBMISSION', 'A projectless task must start a new agent conversation');
       reservation = { digest: request.requestDigest, commandId: request.commandId, project, input: resolved, identity, root, date, stem, suffixLength: 8, state: 'reserved' };
       store.transaction(() => {
         const existing = store.getSetting<Reservation | undefined>(key, undefined);

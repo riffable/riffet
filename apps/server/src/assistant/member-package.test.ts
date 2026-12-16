@@ -22,6 +22,7 @@ async function boot() {
     stateDir,
     defaultProject: () => assistantProject(store, stateDir),
     defaultInstructions: () => ({ text: '', custom: false }),
+    isModelChat: id => id === 'chat',
   });
   return { team, stateDir, context: { pluginToolGroupEnabled: () => false } };
 }

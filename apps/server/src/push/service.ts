@@ -3,6 +3,7 @@ import { CLIENT_FEATURES_HEADER, type DevicePlatform, type DevicePushRegistratio
 import { isDoneUnseen, isRunningSession, isUnlistedPluginSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import type { Auth } from '../auth.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import { sessionVisibleToClient } from '../native/client-features.js';
 import type { DeviceChannel } from '../riffet-mcp/devices.js';
 import type { Store } from '../store.js';
@@ -123,6 +124,8 @@ export interface PushServiceDeps {
   apns: Pick<ApnsClient, 'configured' | 'status' | 'send'>;
   interaction: (session: Session) => Promise<NativeInteraction | undefined>;
   latestReply?: (sessionId: string) => Promise<string | undefined>;
+  /** Whether a session is the direct model-chat runner, hidden from devices without the feature. */
+  isModelChat: ModelChatPredicate;
   timing?: PushTiming;
 }
 
@@ -233,7 +236,7 @@ export class PushService {
     const request = { headers: { [CLIENT_FEATURES_HEADER]: (this.deps.auth.deviceFeatures(deviceId) ?? []).join(',') } };
     const getProject = (id: string) => this.deps.store.getProject(id);
     // The 助理's background runs are its own work, not the owner's conversations (docs/ASSISTANT.md §7.1).
-    return withoutQuickChats(sessions, request).filter(session => {
+    return withoutQuickChats(sessions, request, id => this.deps.isModelChat(id)).filter(session => {
       if (isUnlistedPluginSession(session) || session.origin?.kind === 'assistant' || session.origin?.kind === 'council' || session.origin?.kind === 'room') return false;
       try { return sessionVisibleToClient(request.headers, session, getProject); } catch { return false; }
     });

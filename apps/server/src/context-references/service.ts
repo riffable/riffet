@@ -10,6 +10,7 @@ import { clientSupportsFeature, requireSessionVisibleToClient } from '../native/
 import { estimateTokens } from '../metrics/tokens.js';
 import { sessionReferencePart } from '../prompts/index.js';
 import { projectTranscript, type Projection } from '../backends/shared/context-transcript.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import { CONTEXT_LIMITS as LIMIT, SESSION_REFERENCE_FEATURE, SESSION_REFERENCE_MIME } from './input.js';
 
 interface ContextMessage { id: string; role: 'user' | 'assistant'; text: string; at: string; turnId?: string; runId?: string; attachments?: Array<{ name: string; type?: string }>; tools?: string[] }
@@ -96,7 +97,7 @@ function clip(text: string, tokens: number): string {
 
 /** Source capture never opens a CLI. Stored blobs own history; Markdown is a reproducible local copy. */
 export class SessionReferenceService {
-  constructor(private readonly store: Store, private readonly stateDir: string, private readonly readNative?: (sessionId: string, maxBytes: number, signal: AbortSignal) => Promise<NativeWorkbenchEvent[] | undefined>) {}
+  constructor(private readonly store: Store, private readonly stateDir: string, private readonly readNative?: (sessionId: string, maxBytes: number, signal: AbortSignal) => Promise<NativeWorkbenchEvent[] | undefined>, private readonly isModelChat: ModelChatPredicate = () => false) {}
 
   requireFeature(headers: IncomingHttpHeaders | undefined, input: NativeRunInput): void {
     if (input.references?.length && !clientSupportsFeature(headers, SESSION_REFERENCE_FEATURE)) throw new AppError('SESSION_REFERENCES_UNSUPPORTED', 'Update this client to send session references', 409);
@@ -106,7 +107,7 @@ export class SessionReferenceService {
     try {
       const source = this.store.getSession(id);
       requireSessionVisibleToClient(headers, source, key => this.store.getProject(key));
-      if (source.backendId === 'chat' && !clientSupportsFeature(headers, 'quick-chat')) throw unavailable();
+      if (this.isModelChat(source.backendId) && !clientSupportsFeature(headers, 'quick-chat')) throw unavailable();
       return source;
     } catch { throw unavailable(); }
   }

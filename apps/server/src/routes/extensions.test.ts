@@ -34,6 +34,7 @@ async function harness(backend: 'claude' | 'traex' = 'claude', driver: Partial<N
       },
       registry: { require: () => driver },
       host: {},
+      isModelChat: (id: string) => id === 'chat',
     },
     plugins: { descriptors: async () => [] },
     devices: { list: () => [] },

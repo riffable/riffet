@@ -17,6 +17,7 @@ import type {
 import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import type { NativeBackendService } from '../backends/service.js';
+import type { ModelChatPredicate } from '../backends/types.js';
 import { AppError, requireString } from '../errors.js';
 import type { GitService } from '../git/index.js';
 import type { NativeDispatcher } from '../native/dispatch.js';
@@ -132,12 +133,12 @@ function optionalString(value: unknown, name: string, max: number): string | und
 }
 
 /** The backend fields of a request; whether the backend offers them is checked when the session is resolved. */
-export function launchTarget(value: unknown): LaunchTarget {
+export function launchTarget(value: unknown, isModelChat: ModelChatPredicate): LaunchTarget {
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new AppError('INVALID_INPUT', 'target must be an object');
   const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const backendId = optionalString(raw.backendId, 'backendId', 40);
   // A quick chat is started in its own project, never by an automation, fork or attempt.
-  if (backendId !== undefined && (!isNativeBackendId(backendId) || backendId === 'chat')) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
+  if (backendId !== undefined && (!isNativeBackendId(backendId) || isModelChat(backendId))) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
   const target: LaunchTarget = {};
   if (backendId) target.backendId = backendId;
   for (const [key, max] of [['backendProfileId', 200], ['model', 200], ['mode', 100], ['approval', 100]] as const) {

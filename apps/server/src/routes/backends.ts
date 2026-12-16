@@ -26,7 +26,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   // Quick chat is not an agent to pick or configure; a client reaches it through its own project.
   app.get<{ Querystring: { recheckMissing?: string } }>('/api/backends', async (request) => {
     const entries = await nativeBackends.catalog.listBackends({ installation: request.query.recheckMissing === '1' ? 'recheck-missing' : 'cached', staleOk: true });
-    return visibleBackendsForClient(request.headers, entries.filter(entry => entry.backendId !== 'chat'));
+    return visibleBackendsForClient(request.headers, entries.filter(entry => !nativeBackends.isModelChat(entry.backendId)));
   });
   /**
    * Why a machine behaves the way it does: which PATH the daemon resolved and from where, which
@@ -35,7 +35,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
    */
   app.get('/api/doctor',async(request)=>{
     const environment=currentEnvironmentReport()??await applyProcessEnvironment({stateDir});
-    return {environment:{...environment,terminal:terminalEnvironment(environment)},backends:visibleBackendsForClient(request.headers,(await nativeBackends.catalog.listBackends()).filter(entry=>entry.backendId!=='chat')),eventLoop:loopHealth()};
+    return {environment:{...environment,terminal:terminalEnvironment(environment)},backends:visibleBackendsForClient(request.headers,(await nativeBackends.catalog.listBackends()).filter(entry=>!nativeBackends.isModelChat(entry.backendId))),eventLoop:loopHealth()};
   });
   app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;allModels?:string}}>('/api/backends/:id/catalog',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
@@ -69,12 +69,12 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
   app.get<{Params:{id:string}}>('/api/backends/:id/profiles',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
-    if(!isNativeBackendId(request.params.id)||request.params.id==='chat')throw new AppError('INVALID_BACKEND','Choose a supported native backend');
+    if(!isNativeBackendId(request.params.id)||nativeBackends.isModelChat(request.params.id))throw new AppError('INVALID_BACKEND','Choose a supported native backend');
     return nativeBackends.catalog.profileSettings(request.params.id);
   });
   app.post<{Params:{id:string};Body:NativeBackendProfileSettingsUpdate & {id?:string}}>('/api/backends/:id/profiles',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
-    if(!isNativeBackendId(request.params.id)||request.params.id==='chat')throw new AppError('INVALID_BACKEND','Choose a supported native backend');
+    if(!isNativeBackendId(request.params.id)||nativeBackends.isModelChat(request.params.id))throw new AppError('INVALID_BACKEND','Choose a supported native backend');
     const id=requireString(request.body?.id,'id',100);
     const {id:_id,...profile}=request.body;
     const defaultProfileId=nativeBackends.catalog.validateProfile(request.params.id).id;
@@ -82,7 +82,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
   app.patch<{Params:{id:string;profileId:string};Body:NativeBackendProfileSettingsUpdate}>('/api/backends/:id/profiles/:profileId',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
-    if(!isNativeBackendId(request.params.id)||request.params.id==='chat')throw new AppError('INVALID_BACKEND','Choose a supported native backend');
+    if(!isNativeBackendId(request.params.id)||nativeBackends.isModelChat(request.params.id))throw new AppError('INVALID_BACKEND','Choose a supported native backend');
     const known=nativeBackends.catalog.profileSettings(request.params.id).profiles.some(profile=>profile.id===request.params.profileId);
     if(!known)throw new AppError('NATIVE_PROFILE_NOT_FOUND','Native backend profile does not exist',404);
     const defaultProfileId=nativeBackends.catalog.validateProfile(request.params.id).id;
@@ -92,7 +92,7 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
   app.delete<{Params:{id:string;profileId:string}}>('/api/backends/:id/profiles/:profileId',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
-    if(!isNativeBackendId(request.params.id)||request.params.id==='chat')throw new AppError('INVALID_BACKEND','Choose a supported native backend');
+    if(!isNativeBackendId(request.params.id)||nativeBackends.isModelChat(request.params.id))throw new AppError('INVALID_BACKEND','Choose a supported native backend');
     // Deleting a provider never touches its sessions: they keep their history and stay readable
     // and handable-off, just no longer runnable (their backendProfileId dangles). Blocking the
     // delete until every session was archived only hid that state instead of preventing it.

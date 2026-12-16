@@ -505,7 +505,7 @@ export function createCouncilService(deps: {
       orchestration,
       timeline,
       // A quick chat runs only in its own project; every other seat in the empty council one.
-      project: (backendId) => (backendId === 'chat' ? quickChatProject(store, stateDir) : councilProject(store, stateDir)),
+      project: (backendId) => (nativeBackends.isModelChat(backendId) ? quickChatProject(store, stateDir) : councilProject(store, stateDir)),
       // A seat speaks with nobody to answer it: what would need asking is refused, and it starts in the backend's
       // plain mode, never the owner's saved one (a plan mode stops for approval, a quick-chat preset rewrites the brief).
       launch: async (backendId, profileId) => {
