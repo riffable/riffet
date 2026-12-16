@@ -38,7 +38,7 @@
 ## 2. 变更记录
 
 - `CHANGELOG.md`（英文）与 `CHANGELOG.zh-CN.md`（中文）内容一一对应，只写使用者能感知的变化，由人整理，不从提交信息生成。开发期间随改动的提交一起写在各自的「Unreleased」「未发布」节；CI 发现用户可感知的提交没有对应条目时给出警告（`release.mjs changelog`，不阻塞）。`pnpm release:notes` 列出上一个发布以来的 `feat` / `fix` / `perf` 提交（不含 `ci`、`scripts`、`tests`、`build` 作用域），发布前对照补齐。
-- 两份文件的版本节（`## `）顺序必须完全一致：第一节固定为 `Unreleased` ↔ `未发布`，其余版本号与日期逐字相同。`pnpm check:changelog`（`scripts/check-changelog.mjs`）校验版本顺序、分节白名单与顺序、中英分节序列和每节条数、列表排版以及 Android 纯文本契约；Unreleased 与 `>= 0.15.0` 的稳定版受强约束，更早的历史节在整理前豁免。
+- 两份文件的版本节（`## `）顺序必须完全一致：第一节固定为 `Unreleased` ↔ `未发布`，其余版本号与日期逐字相同。`pnpm check:changelog`（`scripts/check-changelog.mjs`）校验版本顺序、分节白名单与顺序、中英分节序列和每节条数、列表排版以及 Android 纯文本契约；Unreleased 与 `>= 0.9.0` 的稳定版受强约束，`0.8.0`、`0.7.0` 早期里程碑保持豁免。
 
 ### 2.1 分节白名单与顺序
 

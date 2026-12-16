@@ -2,10 +2,10 @@
 // Changelog contract for CHANGELOG.md and CHANGELOG.zh-CN.md.
 //
 // The rules live in docs/RELEASE.md §2: version sections correspond one-to-one, and the Unreleased
-// section (plus every stable >= 0.15.0 once the second cleanup lands) only uses the fixed section
-// whitelist in fixed order, with matching EN/ZH section sequences and bullet counts. The Android
-// section is parsed verbatim by scripts/build-appcast.ts to build the in-app update summary, so each
-// Android item must be a single plain-text paragraph.
+// section (plus every stable >= 0.9.0 after the historical cleanup passes) only uses the fixed
+// section whitelist in fixed order, with matching EN/ZH section sequences and bullet counts. The
+// Android section is parsed verbatim by scripts/build-appcast.ts to build the in-app update summary,
+// so each Android item must be a single plain-text paragraph.
 //
 // Usage: node scripts/check-changelog.mjs [repo-root]
 // Exit 1 on any finding; prints a short ok line otherwise.
@@ -28,7 +28,7 @@ const NAME_TO_ID = {
   zh: new Map(CANONICAL.flatMap((s) => [[s.zh, s.id]])),
 };
 const ANDROID_LIMIT = { en: 100, zh: 50 };
-const GATED_FLOOR = [0, 15, 0];
+const GATED_FLOOR = [0, 9, 0];
 
 const cmpVersion = (a, b) => {
   for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
@@ -84,8 +84,7 @@ function compareVersion(title) {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(title);
   if (!match) return { gated: false, unknown: true };
   const value = [Number(match[1]), Number(match[2]), Number(match[3])];
-  // The structural contract starts at 0.15.0; every 0.14.x section stays exempt until the
-  // historical cleanup pass.
+  // The structural contract starts at 0.9.0; the 0.8.0 and 0.7.0 early milestones stay exempt.
   return { gated: cmpVersion(value, GATED_FLOOR) >= 0 };
 }
 
@@ -204,8 +203,8 @@ for (let i = 0; i < count; i += 1) {
   }
 }
 
-// Structural contract for Unreleased and stable versions >= 0.15.0; older releases stay exempt
-// until the historical-section cleanup lands.
+// Structural contract for Unreleased and stable versions >= 0.9.0; the 0.8.0 and 0.7.0 early
+// milestones remain exempt.
 for (let i = 0; i < count; i += 1) {
   const enVersion = en.versions[i];
   const zhVersion = zh.versions[i];
