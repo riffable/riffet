@@ -10,10 +10,14 @@ import { TaskService } from '../apps/server/src/tasks/service.js';
 import { TaskStore } from '../apps/server/src/tasks/store.js';
 import { nativeProcessAvailable, probe, snapshot, taskHostBinary, terminateInstance } from '../apps/server/src/process/index.js';
 
-const { values } = parseArgs({ options: {
-  seconds: { type: 'string', default: '86400' }, interval: { type: 'string', default: '60' },
-  report: { type: 'string' }, tree: { type: 'boolean' },
-}});
+const { values } = parseArgs({
+  // pnpm forwards a literal `--` to the script; drop it so `pnpm soak:process -- --seconds 1` parses.
+  args: process.argv.slice(2).filter(arg => arg !== '--'),
+  options: {
+    seconds: { type: 'string', default: '86400' }, interval: { type: 'string', default: '60' },
+    report: { type: 'string' }, tree: { type: 'boolean' },
+  },
+});
 const seconds = Number(values.seconds), interval = Number(values.interval);
 assert(Number.isSafeInteger(seconds) && seconds > 0 && Number.isSafeInteger(interval) && interval > 0);
 assert(nativeProcessAvailable && taskHostBinary(), 'Run pnpm build:process first');

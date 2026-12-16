@@ -189,7 +189,7 @@ class RiffetConnectionTest {
     }
 
     @Test
-    fun `pairing asks each scanned address itself, not the route an old pairing of it moved to`() = runTest {
+    fun `pairing asks each scanned address itself not the route an old pairing of it moved to`() = runTest {
         // Paired at the office address once; at home that origin is routed to where the Mac now answers.
         val store = MemoryTokenStore()
         store.pairings = """{"version":1,"activeOrigin":"http://office.lan:4317","servers":[{"origin":"http://office.lan:4317",""" +
@@ -507,7 +507,7 @@ class RiffetConnectionTest {
     }
 
     @Test
-    fun `origins compare scheme, host and port`() {
+    fun `origins compare scheme host and port`() {
         assertEquals("http://mac.local:80", serverOrigin("http://MAC.local/"))
         assertEquals("https://mac.local:443", serverOrigin("https://mac.local/api/x"))
         assertEquals("http://10.0.0.2:4317", serverOrigin("ws://10.0.0.2:4317/api/terminals/t/ws"))

@@ -47,7 +47,7 @@ class SteerRulesTest {
     }
 
     @Test
-    fun `canSteerDraft enforces attachment, skill, command, and length limits`() {
+    fun `canSteerDraft enforces attachment skill command and length limits`() {
         val claude = capabilities(
             steerCapabilities = NativeSteerCapabilities(attachments = "files", skills = false, maxChars = 6000),
         )

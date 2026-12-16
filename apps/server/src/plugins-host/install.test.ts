@@ -1223,7 +1223,13 @@ it.skipIf(process.platform !== 'linux')('runs installed plugins in bubblewrap wi
       expect(await reg.update(id, { enablement: 'off' })).toMatchObject({ enabled: false, active: false });
     }
     await expect(stat(socketPath!)).rejects.toMatchObject({ code: 'ENOENT' });
-    for (const pid of runningPids) await expect(stat(`/proc/${pid}`)).rejects.toMatchObject({ code: 'ENOENT' });
+    // bwrap exits with --die-with-parent, but the kernel reaps the sandboxed grandchildren's /proc
+    // entries a few milliseconds later. Poll instead of asserting ENOENT on the first observation.
+    for (const pid of runningPids) {
+      await vi.waitFor(async () => {
+        await expect(stat(`/proc/${pid}`)).rejects.toMatchObject({ code: 'ENOENT' });
+      }, { timeout: 3000, interval: 25 });
+    }
   } finally {
     vi.unstubAllEnvs();
     proxy.mockRestore();

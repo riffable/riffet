@@ -616,7 +616,12 @@ export class TaskService {
       if (identity?.host && !watch.exited) {
         const host = await identify(identity.host);
         if (host === 'same' && watch.lifetime && !watch.lifetime.destroyed) {
-          retry = stored.task.state === 'cancelling' && !watch.cancelSent;
+          // The lifetime FIFO close is the fast wake-up, but it is only a hint: on macOS a
+          // nonblocking FIFO descriptor wrapped in net.Socket can miss the last-writer EOF edge
+          // (XNU/kqueue; nodejs/node#45210), leaving the socket open after the host exits.
+          // Keep the exit-file poll as the reconciliation backstop so a lost wake cannot strand
+          // the lock; the close event still triggers an immediate check where it is delivered.
+          retry = true;
           return;
         }
         if (host === 'same' || host === 'unknown') return;

@@ -321,15 +321,43 @@ jobs:
               rpc(1, {"op": "hello"})
               rpc(2, {
                   "op": "create", "command": "/bin/sh",
-                  "args": ["-c", 'i=0; while [ $i -lt 1500 ]; do printf "\\033[38;2;120;200;80mline %05d abcdefghijklmnopqrstuvwxyz\\033[0m\\r\\n" $i; i=$((i+1)); done; sleep 30'],
+                  "args": ["-c", 'i=0; while [ $i -lt 1500 ]; do printf "\\033[38;2;120;200;80mline %05d abcdefghijklmnopqrstuvwxyz\\033[0m\\r\\n" $i; i=$((i+1)); done; printf "CI_SEED_DONE\\r\\n"; sleep 30'],
                   "cols": 100, "rows": 40,
                   "env": {"PATH": "/usr/bin:/bin", "TERM": "xterm-256color"},
               })
-              time.sleep(0.5)
-              rid = 10
+              # Wait for the seed loop to finish and for the mux to have processed every seeded byte.
+              # A fixed sleep is not enough on a loaded CI runner: when m0 is sampled before the 1500
+              # rows are written, the remainder lands during the RPC burst and is misread as a vtHeap
+              # leak. The sentinel is emitted after the final row, so seeing it in the tail proves the
+              # whole seed is already parsed into the VT.
+              seed_deadline = time.monotonic() + 15.0
+              seed_ready = False
+              seed_rid = 3
+              while time.monotonic() < seed_deadline:
+                  _, seed_data = rpc(seed_rid, {"op": "read_text", "mode": "tail", "scrollbackRows": 20}); seed_rid += 1
+                  try:
+                      seed_text = json.loads(seed_data).get("text", "")
+                  except Exception:
+                      seed_text = ""
+                  if "CI_SEED_DONE" in seed_text:
+                      seed_ready = True
+                      break
+                  time.sleep(0.1)
+              if not seed_ready:
+                  _, diag = rpc(seed_rid, {"op": "read_text", "mode": "tail", "scrollbackRows": 400}); seed_rid += 1
+                  try:
+                      diag_text = json.loads(diag).get("text", "")
+                  except Exception:
+                      diag_text = str(diag)[-4000:]
+                  raise AssertionError("seed sentinel CI_SEED_DONE not observed within 15s; tail: " + diag_text[-4000:])
+              rid = seed_rid
               for _ in range(50):
                   rpc(rid, {"op": "read_text", "mode": "styled", "scrollbackRows": 1200}); rid += 1
                   rpc(rid, {"op": "subscribe", "wantSeed": True, "maxScrollbackRows": 1200}); rid += 1
+              # The first surface_frame materializes the persistent frame buffer once; warm it before
+              # m0 so that one-time allocation is part of the baseline rather than the burst delta.
+              for _ in range(3):
+                  rpc(rid, {"op": "surface_frame", "deltaOnly": True}); rid += 1
               _, m0 = rpc(rid, {"op": "metrics"}); rid += 1
               j0 = json.loads(m0)
               for _ in range(600):

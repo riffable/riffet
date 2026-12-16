@@ -177,6 +177,29 @@ describe('task recovery after a restart', () => {
     } finally { blocked.mockRestore(); }
   });
 
+  it.runIf(processes.taskHostBinary() && processes.nativeProcessAvailable)('reconciles a recovered host when its lifetime close event is lost', async () => {
+    // macOS can miss the last-writer EOF edge of the nonblocking lifetime FIFO wrapped in a
+    // net.Socket (nodejs/node#45210). The exit-file poll must still release the lock.
+    const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
+      go: () => sh('echo up > ready; while [ ! -e release ]; do sleep 0.02; done', { lock: 'build' }),
+    }))] });
+    const p = await project('lost-close');
+    const before = service();
+    const running = await before.start(request(p, 'req-1'));
+    await until(() => lines(join(p.cwd, 'ready')), n => n === 1);
+    before.close();
+    const after = service();
+    await after.recover();
+    const watch = (after as unknown as { watched: Map<string, { lifetime?: { removeAllListeners(event: string): void } }> }).watched.get(running.id);
+    expect(watch?.lifetime).toBeDefined();
+    // Drop the only wake the event-only path relied on, as happens when macOS never delivers close.
+    watch?.lifetime?.removeAllListeners('close');
+    await writeFile(join(p.cwd, 'release'), '');
+    const ended = await until(() => after.get(running.id), task => task.state === 'succeeded');
+    expect(ended.exitCode).toBe(0);
+    expect(new TaskStore(store.db).holder(p.id, 'build')).toBeUndefined();
+  });
+
   it.runIf(processes.taskHostBinary() && processes.nativeProcessAvailable)('lets the original host escalate across two restarts', async () => {
     const { project, service, store } = await harness({ taskProviders: () => [owned(provider({
       go: () => sh('trap "" TERM; echo up > ready; sleep 30', { lock: 'build' }),

@@ -17,6 +17,8 @@ const MAX_INCOMING = 64;
 /** The longest message the child may send; a longer one is a protocol error rather than memory the server keeps growing. */
 const MAX_MESSAGE_CHARS = PLUGIN_HOST_BUDGET.maxMessageChars;
 const TAIL_BYTES = 2000;
+/** How long a broken stdin write waits for the child's `close` (and drained stderr) before using the raw transport error. */
+const WRITE_CLOSE_GRACE_MS = 2000;
 // No other process owns a listener in the new Linux network namespace.
 const LINUX_PROXY_PORT = 3128;
 
@@ -289,7 +291,38 @@ export class PluginProcess {
 
   private write(line: string): void {
     if (this.ended || !this.child.stdin.writable) return;
-    this.child.stdin.write(`${line}\n`, error => { if (error) this.fail(`the process could not be reached: ${error.message}`); });
+    this.child.stdin.write(`${line}\n`, error => { if (error) this.reportWriteError(error); });
+  }
+
+  /**
+   * A stdin write can fail with EPIPE while the sandbox child is already exiting. The subsequent
+   * `close` event drains stderr and reports the real reason (for example `sandbox setup failed`), so
+   * let that verdict win instead of rejecting first with a bare `write EPIPE`. Wait for the terminal
+   * close, but fall back to the transport error after a bound so a wedged close cannot hang a call.
+   */
+  private reportWriteError(error: Error): void {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const pipeGone = code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED' || code === 'ERR_STREAM_WRITE_AFTER_END';
+    const reason = `the process could not be reached: ${error.message}`;
+    if (!pipeGone || this.ended || this.failure || this.stopping) {
+      this.fail(reason);
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      this.fail(reason);
+    }, WRITE_CLOSE_GRACE_MS);
+    timer.unref?.();
+    void this.exited.then(() => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      // The close handler has already published the authoritative failure; this only covers a
+      // close that resolved without one.
+      if (!this.failure) this.fail(reason);
+    });
   }
 
   /** Splits the child's stdout into messages; an over-long or malformed one fails the plugin. */
