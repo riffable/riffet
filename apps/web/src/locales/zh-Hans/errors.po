@@ -210,7 +210,7 @@ msgstr "当前 Agent 或其版本不支持团队成员，请检查版本或更�
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.ASSISTANT_CONVERSATION_EXISTS"
-msgstr "该助理已有进行中的会话，请继续那条会话"
+msgstr "个人助理已有进行中的会话，请继续那条会话"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
@@ -785,7 +785,7 @@ msgstr "找不到这台设备，可能已解除配对"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_TOKEN_REQUIRED"
-msgstr "此操作仅限已配对设备，请在 Riffet App 中进行"
+msgstr "此操作仅限已配对设备，请在该设备的 Riffet App 中操作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -815,7 +815,7 @@ msgstr "侧边聊天的上下文快照已不可用"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
 msgid "error.DISCUSSION_PROVIDER_UNAVAILABLE"
-msgstr "当前会话的模型提供方暂不支持侧边聊天"
+msgstr "当前会话的模型提供商暂不支持侧边聊天"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
@@ -2290,7 +2290,7 @@ msgstr "{message}"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_FORBIDDEN"
-msgstr "这项操作不能经互联进行，请打开对方的网页"
+msgstr "这项操作不能通过互联完成，请打开对方的网页"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -3360,7 +3360,7 @@ msgstr "该插件 ID 已被内置插件、已安装版本或其他开发目录�
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_ISOLATION_UNAVAILABLE"
-msgstr "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务端设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号"
+msgstr "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务器上设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -3790,7 +3790,7 @@ msgstr "一次最多提及 4 个参与者"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/discussions.json
 msgid "error.ROOM_TURN_NOT_FOUND"
-msgstr "没有这个轮次，请重新选择"
+msgstr "没有这个回合，请重新选择"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3945,7 +3945,7 @@ msgstr "这个会话正在终端中进行"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.SESSION_MESSAGE_LIMIT"
-msgstr "本轮会话间消息数已达上限，收到用户的新消息后才能继续。"
+msgstr "这一轮的自动消息已达上限，发送新消息后继续"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -4160,7 +4160,7 @@ msgstr "原分享预览不可用，请核对平台状态"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
 msgid "error.SHARE_SELECTION_CHANGED"
-msgstr "所选轮次已不可用，请重新选择"
+msgstr "所选回合已不可用，请重新选择"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -4765,7 +4765,7 @@ msgstr "这个任务已经开始，不能重复启动"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
-msgstr "快速对话和助理会话不能关联到任务"
+msgstr "模型对话和个人助理会话不能关联到任务"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

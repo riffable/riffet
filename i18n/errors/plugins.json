@@ -208,7 +208,7 @@
     "en": "This plugin id is already taken by a built-in plugin, an installed version, or another development directory"
   },
   "PLUGIN_ISOLATION_UNAVAILABLE": {
-    "zh": "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务端设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号",
+    "zh": "已安装插件需要操作系统级隔离，当前环境无法提供；可在服务器上设置 RIFFET_UNSAFE_PLUGIN_PROCESS=1 改用 Node 权限模型，但它不限制网络和信号",
     "en": "Installed plugins require operating-system isolation, which this environment lacks; set RIFFET_UNSAFE_PLUGIN_PROCESS=1 on the server to use only Node's permission model, which does not restrict network or signals"
   },
   "PLUGIN_MARKET_AMBIGUOUS": {

@@ -12,7 +12,7 @@ Claude、Droid、DSH、TRAE、Git、JSON、Markdown、URL。
 | 回合 | Turn | 一次用户输入到结束 |
 | 轮次 | Run | 统计里的运行次数，不是回合 |
 | 运行 | Run | |
-| 快捷对话 | Quick chat | 不启动 Agent 的对话 |
+| 模型对话 | Model Chat | 不经 Agent、直连模型网关的对话 |
 | 子 Agent | Subagent | 不改写为 child agent |
 | 项目 | Project | 一个目录 |
 | 工作树 | Worktree | Git worktree |

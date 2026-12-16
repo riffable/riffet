@@ -12,7 +12,7 @@
   "DEVICE_CAPABILITY_MISSING": { "zh": "这台设备当前不支持这项能力", "en": "This device doesn't offer that capability right now" },
   "DEVICE_NOT_ALLOWED": { "zh": "这台设备没有操作权限，请在 Riffet App 中开启控制", "en": "This device isn't allowed to do this; turn on control in the Riffet app on it" },
   "DEVICE_NOT_FOUND": { "zh": "找不到这台设备，可能已解除配对", "en": "This paired device was not found; it may have been unpaired" },
-  "DEVICE_TOKEN_REQUIRED": { "zh": "此操作仅限已配对设备，请在 Riffet App 中进行", "en": "Only a paired device can do this; use the Riffet app on that device" },
+  "DEVICE_TOKEN_REQUIRED": { "zh": "此操作仅限已配对设备，请在该设备的 Riffet App 中操作", "en": "Only a paired device can do this; use the Riffet app on that device" },
   "DEVICE_UNREACHABLE": { "zh": "设备不在线或没有响应，请在该设备上打开 Riffet 后重试", "en": "The device is offline or didn't respond; open Riffet on it and try again" },
   "LOCAL_ACCESS_ONLY": { "zh": "此操作只接受本机的直接连接", "en": "This action only accepts a direct connection from this machine" },
   "LOCAL_ONLY": { "zh": "请在运行 Riffet 的电脑上运行 riffet resume", "en": "Run riffet resume on the machine running Riffet" },

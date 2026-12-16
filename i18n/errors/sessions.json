@@ -237,7 +237,7 @@
     "en": "This agent cannot stop this kind of background activity"
   },
   "ASSISTANT_CONVERSATION_EXISTS": {
-    "zh": "该助理已有进行中的会话，请继续那条会话",
+    "zh": "个人助理已有进行中的会话，请继续那条会话",
     "en": "This assistant already has an active conversation; continue that one"
   },
   "ASSISTANT_UNAVAILABLE": {

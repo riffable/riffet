@@ -38,7 +38,7 @@
     "en": "{reason, select, publish {The previous publish result is unconfirmed; reconcile it before removing} remote {The platform still lists this share; check the status later} other {The platform still lists this share; check the status later}}"
   },
   "SHARE_RETRY_UNAVAILABLE": { "zh": "原分享预览不可用，请核对平台状态", "en": "The original share preview is unavailable; check the platform status" },
-  "SHARE_SELECTION_CHANGED": { "zh": "所选轮次已不可用，请重新选择", "en": "The selected turns are no longer available; select them again" },
+  "SHARE_SELECTION_CHANGED": { "zh": "所选回合已不可用，请重新选择", "en": "The selected turns are no longer available; select them again" },
   "SHARE_TOO_LARGE": { "zh": "分享内容超过 50 MB", "en": "The share exceeds 50 MB" },
   "SHARE_UNCONFIRMED": { "zh": "请先核对上一次分享操作的状态", "en": "Reconcile the previous share operation first" },
   "SHARE_UNAVAILABLE": {

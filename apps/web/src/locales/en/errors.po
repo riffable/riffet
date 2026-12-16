@@ -4765,7 +4765,7 @@ msgstr "This task has already started and cannot be started again"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
 msgid "error.WORK_ITEM_UNSUPPORTED"
-msgstr "Quick chats and assistant conversations can't belong to a task"
+msgstr "Model Chat and personal assistant conversations can't belong to a task"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json

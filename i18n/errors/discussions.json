@@ -2,7 +2,7 @@
   "DISCUSSION_SELECTION_TOO_LARGE": { "zh": "选中内容过长，请缩小范围", "en": "The selection is too long; choose a smaller passage" },
   "DISCUSSION_SOURCE_UNAVAILABLE": { "zh": "无法定位原文，请重新选择片段", "en": "The source could not be located; select the passage again" },
   "DISCUSSION_CONTEXT_UNAVAILABLE": { "zh": "侧边聊天的上下文快照已不可用", "en": "The side chat context snapshot is unavailable" },
-  "DISCUSSION_PROVIDER_UNAVAILABLE": { "zh": "当前会话的模型提供方暂不支持侧边聊天", "en": "This conversation's model provider is unavailable for side chats" },
+  "DISCUSSION_PROVIDER_UNAVAILABLE": { "zh": "当前会话的模型提供商暂不支持侧边聊天", "en": "This conversation's model provider is unavailable for side chats" },
   "COUNCIL_AGENT_UNAVAILABLE": { "zh": "选中的 Agent 当前不可用，请重新选择", "en": "The selected Agent is unavailable; choose another" },
   "COUNCIL_BUSY": { "zh": "协作正在运行，请先停止再操作", "en": "The discussion is running; stop it before continuing" },
   "COUNCIL_DONE": { "zh": "协作已经结束，无法继续", "en": "The discussion has ended and can't continue" },
@@ -20,5 +20,5 @@
   "ROOM_PARTICIPANT_LIMIT": { "zh": "一个会话最多添加 8 个参与者", "en": "A conversation can host at most 8 additional participants" },
   "ROOM_SEND_FAILED": { "zh": "参与者未能接收这条消息，请重试", "en": "The participant couldn't accept the message; try again" },
   "ROOM_TARGET_LIMIT": { "zh": "一次最多提及 4 个参与者", "en": "Mention at most 4 participants at a time" },
-  "ROOM_TURN_NOT_FOUND": { "zh": "没有这个轮次，请重新选择", "en": "No such turn; choose another" }
+  "ROOM_TURN_NOT_FOUND": { "zh": "没有这个回合，请重新选择", "en": "No such turn; choose another" }
 }

@@ -957,7 +957,7 @@
     "en": "This request was used to create a different conversation. Check the conversation list first."
   },
   "SESSION_MESSAGE_LIMIT": {
-    "zh": "本轮会话间消息数已达上限，收到用户的新消息后才能继续。",
+    "zh": "这一轮的自动消息已达上限，发送新消息后继续",
     "en": "The limit for messages between conversations has been reached. Wait for the next user message."
   },
   "SESSION_MESSAGE_NOT_ALLOWED": {
