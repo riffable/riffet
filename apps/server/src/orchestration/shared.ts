@@ -21,7 +21,6 @@ import type { ModelChatPredicate } from '../backends/types.js';
 import { AppError, requireString } from '../errors.js';
 import type { GitService } from '../git/index.js';
 import type { NativeDispatcher } from '../native/dispatch.js';
-import type { NoticeLog } from '../riffet-mcp/notices.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
@@ -66,6 +65,11 @@ export const MAX_WAKEUP_AHEAD_MS = 30 * 24 * 60 * 60 * 1000;
 /** Settled follow-ups are kept this long for `list_wakeups` and the conversation's own view. */
 export const FOLLOW_UP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The notice sink orchestration records missed wake-ups into; `riffet-mcp`'s `NoticeLog` satisfies it structurally. */
+export interface OrchestrationNotices {
+  add(input: { sessionId: string; title: string; body: string; source: 'wakeup' }): unknown;
+}
+
 export interface OrchestrationDeps {
   store: Store;
   settings: SettingsService;
@@ -76,7 +80,7 @@ export interface OrchestrationDeps {
   auth?: { device(id: string): unknown };
   team?: () => { get(id: string): AgentMember; resolveFor(project: Project): AgentMember | undefined } | undefined;
   schedulerIntervalMs?: number;
-  notices?: NoticeLog;
+  notices?: OrchestrationNotices;
   recordAuxiliaryCall?: AuxiliaryCallRecorder;
   /** Told of every wake-up that was scheduled or left `pending`; device leases follow it (docs/DEVICES.md §3). */
   onWakeup?: (wakeup: RiffetWakeup) => void;

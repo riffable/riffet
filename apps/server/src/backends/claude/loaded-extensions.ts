@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { LoadedExtensions } from '../../../../../packages/contracts/src/index.js';
 import { PROCESS_KIT_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { RIFFET_MCP_NAME } from '../../riffet-mcp/service.js';
+import { RIFFET_MCP_NAME } from '../../extension-toggles.js';
 
 const PROBE_TIMEOUT_MS = 20_000;
 const KILL_GRACE_MS = 1_500;

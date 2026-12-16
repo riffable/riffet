@@ -8,7 +8,7 @@ import { legacyDefaults, requestedNativeSessionId, sessionModelLimit, type Reque
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import { readTerminalAppearance, resolveTerminalAppearance } from '../terminal/appearance.js';
-import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
+import { applicableExtensionsOff, extensionsOffList } from '../extension-toggles.js';
 import { toolGroupList } from '../riffet-mcp/groups.js';
 
 export function requireSessionModel(value: unknown, discussion = false): string {

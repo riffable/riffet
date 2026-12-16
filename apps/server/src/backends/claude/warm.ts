@@ -7,7 +7,7 @@ import type { Project, Session, TerminalAppearance } from '../../../../../packag
 import { reserveWarmTerminal, WarmupRefused, type WarmStart } from '@riffet/plugin-api/kit';
 import type { AgentReservation } from '@riffet/plugin-api/experimental/agent';
 import { claudeComposerVisible } from '../../adapters/cli/claude-code.js';
-import { extensionsOffNames } from '../../extensions/toggles.js';
+import { extensionsOffNames } from '../../extension-toggles.js';
 import { ensureClaudeWorkspaceTrust } from '../shared/cli-trust.js';
 import { isVerifiedCliVersion } from '../shared/cli-version.js';
 import type { WarmTerminals } from '../shared/warm-terminals.js';

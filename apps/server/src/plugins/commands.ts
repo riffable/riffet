@@ -6,7 +6,7 @@ import { PLUGIN_COMMAND_BUDGET, type CommandMessage, type CommandSelection, type
 import { AppError, requireString } from '../errors.js';
 import { requireProjectVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
 import type { RouteDeps } from '../routes/deps.js';
-import { readParams, resolveParams } from '../tasks/service.js';
+import { readParams, resolveParams } from '../task-params.js';
 import { clientCapabilities, commandResultForClient } from './client-capabilities.js';
 import type { PluginRegistry } from './registry.js';
 

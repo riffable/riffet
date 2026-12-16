@@ -9,7 +9,7 @@ import { codexTrustArgs } from '../shared/cli-trust.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection, type NativeModelSelection } from '../shared/model-selection.js';
 import { fastServiceTier, modelBackendVariant, resolveModelSelection } from './catalog.js';
 import { credentialDirFor, executableOf, permissionOf, permissionParamsOf, probeAppServer, providerEnv, riffetMcpOverride, runtimeFingerprintFor } from './config.js';
-import { extensionsOffNames } from '../../extensions/toggles.js';
+import { extensionsOffNames } from '../../extension-toggles.js';
 import { notKeyed, sessionLaunchInput, type LaunchKeyParts } from '../shared/launch-input.js';
 import type { CodexFlavor } from './flavors.js';
 import type { CodexObservation } from './observation.js';

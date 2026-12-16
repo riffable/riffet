@@ -285,7 +285,7 @@ export interface NativeStandingHost {
 }
 
 /** Reserved for the Riffet shim. Omit it from lists of user MCP servers. */
-export const RIFFET_MCP_NAME = 'riffet';
+export { RIFFET_MCP_NAME } from '../extension-toggles.js';
 
 /**
  * How a CLI starts its Riffet MCP shim: `command` with `args` (`<shim> --credential <credentialFile>`). A CLI that cannot

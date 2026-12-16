@@ -6,7 +6,8 @@ import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItem
 import { DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
-import { RIFFET_MCP_NAME, type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
+import { type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
+import { RIFFET_MCP_NAME } from '../extension-toggles.js';
 import { AppError } from '../errors.js';
 import { parseTriggers } from '../orchestration/automation.js';
 import type { OrchestrationService } from '../orchestration/service.js';

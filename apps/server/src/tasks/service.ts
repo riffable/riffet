@@ -11,6 +11,7 @@ import type {
 import { signalOwnedGroup } from '../../../../packages/plugin-api/src/kit/child-process.js';
 import { AppError, requireString } from '../errors.js';
 import { terminalEnvironment } from '../environment.js';
+import { isRecord, PARAM_KEY, readParams, resolveParams } from '../task-params.js';
 import type { OwnedTaskProvider } from '../plugins/registry.js';
 import { isWithin, projectRoot } from '../workspace/scope.js';
 import { checkCommand, checkGlobs, diagnosticsContext, expandArtifacts, projectContext, resolveWorkingDirectory } from './files.js';
@@ -18,6 +19,8 @@ import { identify, prepareTask, readExitCode, requestHostCancel, signalExitCode,
 import { TaskStore, isOpen, type ApprovalKey, type StoredTask } from './store.js';
 import { taskTreeDrained, taskTreeRoot } from './tree.js';
 import { INSTALLED_ENV_VALUE_BYTES, installedEnvNameAllowed } from '../backends/shared/installed-env.js';
+
+export { readParams, resolveParams };
 
 const POLL_MS = 500;
 /** From SIGTERM to SIGKILL. */
@@ -35,7 +38,6 @@ const KEEP_MS = 30 * 24 * 60 * 60_000;
 
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const ACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const PARAM_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The most an installed package's plan may show the user, in characters of `file`, `args` and `env` together: what fits the confirmation without hiding a part. */
 const INSTALLED_PLAN_CHARS = 8192;
@@ -86,7 +88,6 @@ interface Watch {
 
 type Outcome = { kind: 'exit'; exitCode: number } | { kind: 'gone' } | { kind: 'other'; reason: string };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const now = (): string => new Date().toISOString();
 
 /** Provider code is not ours: its failure is a 502, and what it never answers is no longer waited for. */
@@ -102,38 +103,10 @@ async function guarded<T>(what: string, run: () => Promise<T>): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-const bad = (message: string): AppError => new AppError('TASK_PARAMS_INVALID', message);
-
-/** The values a request carries, as plain data; `fail` makes the error, since a task's parameters and a command's arguments answer with their own codes. */
-export function readParams(value: unknown, fail: (message: string) => Error = bad, name = 'params'): TaskParams {
-  if (value === undefined) return {};
-  if (!isRecord(value) || Object.keys(value).length > 32) throw fail(`${name} must be an object of at most 32 values`);
-  for (const [key, item] of Object.entries(value)) {
-    if (!PARAM_KEY.test(key) || !(typeof item === 'boolean' || (typeof item === 'number' && Number.isFinite(item)) || (typeof item === 'string' && item.length <= 4096))) throw fail(`${name}.${key} is invalid`);
-  }
-  // `fromEntries` defines an own property even for a key such as `__proto__`.
-  return Object.fromEntries(Object.entries(value)) as TaskParams;
-}
-
 /** What a request carries, as the start of one task: the same request id with the same fingerprint is the same task. */
 function fingerprint(projectId: string, providerId: string, actionId: string, params: TaskParams): string {
   const canonical = Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return createHash('sha256').update(JSON.stringify([projectId, providerId, actionId, canonical])).digest('hex');
-}
-
-/** The values the fields declare, with defaults filled in; anything else is refused before the provider plans (or the command runs). */
-export function resolveParams(declared: readonly TaskParamField[] | undefined, given: TaskParams, fail: (message: string) => Error = bad): TaskParams {
-  const fields = declared ?? [];
-  for (const key of Object.keys(given)) if (!fields.some(field => field.key === key)) throw fail(`Unknown parameter ${key}`);
-  const entries: Array<[string, string | number | boolean]> = [];
-  for (const field of fields) {
-    const value = Object.hasOwn(given, field.key) ? given[field.key] : field.default;
-    if (value === undefined) { if (field.required) throw fail(`${field.key} is required`); continue; }
-    const ok = field.kind === 'boolean' ? typeof value === 'boolean' : field.kind === 'choice' ? typeof value === 'string' && Boolean(field.options?.includes(value)) : typeof value === 'string';
-    if (!ok) throw fail(`${field.key} has the wrong type or value`);
-    entries.push([field.key, value]);
-  }
-  return Object.fromEntries(entries);
 }
 
 /** A provider's action as the host serves it; `undefined` for one that is malformed. */

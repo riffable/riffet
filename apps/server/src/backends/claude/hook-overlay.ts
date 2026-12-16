@@ -1,4 +1,4 @@
-import { extensionsOffNames } from '../../extensions/toggles.js';
+import { extensionsOffNames } from '../../extension-toggles.js';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';

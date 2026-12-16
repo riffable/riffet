@@ -3,7 +3,7 @@ import type { Project, Session } from '../../../../../packages/contracts/src/ind
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection, type NativeModelSelection } from '../shared/model-selection.js';
 import { modelSourceOf, resolveSource } from '../shared/model-source.js';
 import { AppError } from '../../errors.js';
-import { extensionsOffNames } from '../../extensions/toggles.js';
+import { extensionsOffNames } from '../../extension-toggles.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
 import { fastServiceTier, modelBackendVariant, resolveModelSelection } from './catalog.js';
 import { permissionOf, riffetMcpOverride, supportsTraeMember } from './config.js';

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import type { ExtensionRuntimeReport, LoadedExtensions, Project, Session } from '../../../../../packages/contracts/src/index.js';
 import { AppError } from '../../errors.js';
-import { RIFFET_MCP_NAME } from '../../riffet-mcp/service.js';
+import { RIFFET_MCP_NAME } from '../../extension-toggles.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import type { NativeBackendHost, NativeBackendProfileConfig } from '../types.js';
