@@ -224,6 +224,7 @@ export function parseRolloutContext(content: RolloutRows): RolloutContext | unde
   return found;
 }
 
+// perf-rules: allow bounded to 512 codexHome/thread keys with FIFO eviction in findCodexRollout
 const rolloutPaths = new Map<string, string>();
 
 /**

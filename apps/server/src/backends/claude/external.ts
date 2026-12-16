@@ -31,7 +31,9 @@ type Parsed = Omit<ExternalSessionEntry, 'updatedAt' | 'live'>;
 type Cached = { key: string; parsed: Parsed | null };
 
 /** Parsed files by path; a file is re-read only when its inode, size or mtime moved. */
+// perf-rules: allow bounded to MAX_CACHED_FILES (5000) paths with FIFO eviction in scanClaudeSessions
 const parsedFiles = new Map<string, Cached>();
+// perf-rules: allow one holder read per configured config directory; the entry is replaced on each HOLDER_TTL_MS refresh
 const holderReads = new Map<string, { at: number; read: Promise<Map<string, ExternalHolder>> }>();
 
 function text(value: unknown): string | undefined {

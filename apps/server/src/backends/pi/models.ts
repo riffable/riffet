@@ -164,7 +164,15 @@ export function piModelInfos(models: unknown[], defaultThinkingLevel?: string): 
   return items;
 }
 
+const MAX_MODEL_CACHE = 32;
+// perf-rules: allow bounded to MAX_MODEL_CACHE (32) profile keys with FIFO eviction; stale entries also expire after MODEL_CACHE_MS
 const modelCache = new Map<string, { at: number; models: ModelInfo[] }>();
+
+function rememberModelCache(key: string, models: ModelInfo[]): void {
+  modelCache.delete(key);
+  modelCache.set(key, { at: Date.now(), models });
+  while (modelCache.size > MAX_MODEL_CACHE) modelCache.delete(modelCache.keys().next().value!);
+}
 
 /** A stable cache key: another executable or agent directory is another catalog. */
 export function piProfileKey(profile: NativeBackendProfileConfig): string {
@@ -176,7 +184,7 @@ export function piProfileKey(profile: NativeBackendProfileConfig): string {
 /** A live process's answer replaces the file read, so the picker matches what pi will accept. */
 export function rememberPiModels(profile: NativeBackendProfileConfig, models: ModelInfo[]): void {
   if (!models.length) return;
-  modelCache.set(piProfileKey(profile), { at: Date.now(), models });
+  rememberModelCache(piProfileKey(profile), models);
 }
 
 export function invalidatePiModels(): void {
@@ -245,7 +253,7 @@ export async function listPiModels(profile: NativeBackendProfileConfig, live?: M
   if (cached && Date.now() - cached.at < MODEL_CACHE_MS) return cached.models;
   if (piCustomEndpoint(profile)) {
     const infos = await piProviderModels(profile, undefined, signal);
-    modelCache.set(key, { at: Date.now(), models: infos });
+    rememberModelCache(key, infos);
     return infos;
   }
   const settings = await readPiSettings(profile);
@@ -257,7 +265,7 @@ export async function listPiModels(profile: NativeBackendProfileConfig, live?: M
     const fallback = await piDefaultModel(profile, signal);
     if (fallback) infos = [{ value: fallback, name: fallback, configOptions: [] }];
   }
-  modelCache.set(key, { at: Date.now(), models: infos });
+  rememberModelCache(key, infos);
   return infos;
 }
 

@@ -117,6 +117,7 @@ function queuedInputEvents(runs: readonly Run[], session: Session, row: ClaudeRo
  * `/token` needs it too — to tell a skill from a built-in command — so both share one probe: a
  * listing younger than `maxAgeMs` is reused and a probe already running is joined.
  */
+// perf-rules: allow bounded to MAX_SLASH_CATALOGS (32) profile/project keys with FIFO eviction in claudeSlashItems
 const slashCatalogs = new Map<string, { items?: NativeSlashItem[]; at: number; request?: Promise<NativeSlashItem[]> }>();
 const MAX_SLASH_CATALOGS = 32;
 /** How stale a catalog a send may decide by; skills change when files do, not per message. */

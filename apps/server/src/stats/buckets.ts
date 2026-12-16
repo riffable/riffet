@@ -12,6 +12,7 @@ const DAY = 24 * HOUR;
 export const MAX_BUCKETS = 1_500;
 
 const WEEKDAYS: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+// perf-rules: allow one formatter per IANA time zone, a fixed finite set accepted by Intl
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /** The zone itself when `Intl` accepts it, otherwise UTC. */

@@ -51,6 +51,7 @@ interface RolloutTimes {
 }
 
 const FILES_KEPT = 8;
+// perf-rules: allow bounded to FILES_KEPT (8) rollout paths with FIFO eviction in rolloutItemSpans
 const files = new Map<string, RolloutTimes>();
 
 const TIMING_PROJECTION = {

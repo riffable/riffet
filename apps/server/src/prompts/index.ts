@@ -101,6 +101,7 @@ export function riffetPackSkills(): RiffetPackSkill[] {
 export type BriefLanguage = 'zh' | 'en';
 export type BriefPart = 'head' | 'turn' | 'continues' | 'actions' | 'replies' | 'earlier' | 'changed' | 'transcript' | 'transcriptOmitted' | 'empty';
 
+// perf-rules: allow one section cache per PromptName, a fixed key set of bundled prompt templates
 const sectioned = new Map<PromptName, Map<string, string>>();
 /** A prompt file split at its `<!-- name -->` markers. */
 function sections(name: PromptName): Map<string, string> {

@@ -91,7 +91,9 @@ type Page = { html: string; csp: string };
 type Resource = (path: string) => Promise<{ mimeType: string; data: Buffer }>;
 const MAX_EMBEDDED_IMAGE_BYTES = FILE_BUDGET.previewEmbeddedImageBytes;
 const MAX_EMBEDDED_IMAGES = 24;
+// perf-rules: allow bounded to 8 pages and FILE_BUDGET.previewCacheBytes with FIFO eviction plus a 30s freshness window
 const pages = new Map<string, { page: Page; bytes: number; at: number }>();
+// perf-rules: allow only in-flight renders; the task's finally deletes its key when the render settles
 const pending = new Map<string, Promise<Page>>();
 let cachedBytes = 0;
 

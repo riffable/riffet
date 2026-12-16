@@ -73,6 +73,7 @@ let unavailable = false;
 let lastId = 0;
 let idleMs: number = SERVER_BUDGET.execWorkerIdleMs;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
+// perf-rules: allow only in-flight commands; the reply handler deletes each id and lost() clears the table on worker exit
 const waiting = new Map<number, Waiting>();
 
 function clearIdleTimer(): void {

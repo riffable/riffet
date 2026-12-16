@@ -18,6 +18,8 @@ import type { ClaudeProcess } from './session-state.js';
 
 export const backendId: NativeBackendId = 'claude';
 
+const MAX_PROBE_ENTRIES = 16;
+// perf-rules: allow bounded to MAX_PROBE_ENTRIES (16) binary identities with FIFO eviction; failed probes delete themselves
 const probes = new Map<string, Promise<ClaudeCliProbe>>();
 /**
  * The local interaction bridge needs 2.1.200. The verification record is in the module guide.
@@ -499,6 +501,7 @@ export async function runHelp(executable: string): Promise<ClaudeCliProbe> {
     return { version, parsed, help };
   })();
   probes.set(key, task);
+  while (probes.size > MAX_PROBE_ENTRIES) probes.delete(probes.keys().next().value!);
   try { return await task; }
   catch (error) { probes.delete(key); throw error; }
 }

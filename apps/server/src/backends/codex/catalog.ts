@@ -18,6 +18,8 @@ const FAST_TIER_IDS = new Set(['priority', 'fast']);
 const DEFAULT_FAST_TIER = 'priority';
 const STANDARD_SERVICE_TIER = 'default';
 /** `<flavor>:<model slug>` -> the service tier id its Fast switch turns on, learned from `model/list`. */
+const MAX_FAST_TIER_IDS = 512;
+// perf-rules: allow bounded to MAX_FAST_TIER_IDS (512) flavor:model entries with FIFO eviction; a miss falls back to the standard tier
 const fastTierIds = new Map<string, string>();
 
 /** How long a transport's alias map may serve thread and turn requests without a fresh `model/list`. */
@@ -220,6 +222,7 @@ export async function listModels(transport: CodexAppServerClient, flavor: CodexF
       const fastTier = fastTierIdOf(model);
       if (fastTier) {
         fastTierIds.set(`${flavor.id}:${value}`, fastTier);
+        while (fastTierIds.size > MAX_FAST_TIER_IDS) fastTierIds.delete(fastTierIds.keys().next().value!);
         configOptions.push(fastConfigOption(model, fastTier));
       }
       const context = flavor.id === 'traex' ? contextConfigOption(model) : undefined;

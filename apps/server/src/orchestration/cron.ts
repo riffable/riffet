@@ -39,6 +39,7 @@ export function parseCron(expression: string): Cron {
   };
 }
 
+// perf-rules: allow one formatter per IANA time zone, a fixed finite set accepted by Intl
 const formatters = new Map<string, Intl.DateTimeFormat>();
 function formatter(timeZone: string): Intl.DateTimeFormat {
   let item = formatters.get(timeZone);

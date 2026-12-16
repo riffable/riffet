@@ -14,6 +14,8 @@ import { versionAtLeast } from '../shared/cli-version.js';
 import type { NativeBackendProfileConfig } from '../types.js';
 import { asRecord, str } from './util.js';
 
+const MAX_PROBE_ENTRIES = 16;
+// perf-rules: allow bounded to MAX_PROBE_ENTRIES (16) binary identities with FIFO eviction; failed probes delete themselves
 const probes = new Map<string, Promise<AppServerProbe>>();
 const PROFILE_PREFERENCE_FIELDS = new Set(['id', 'backendId', 'name', 'description', 'isDefault', 'defaultModel', 'enabledModels', 'modelInputModalities']);
 type CodexPermissionId = 'on-request' | 'dontAsk' | 'read-only' | 'danger-full-access';
@@ -249,6 +251,7 @@ export async function probeAppServer(executable: string): Promise<AppServerProbe
     }
   })();
   probes.set(key, task);
+  while (probes.size > MAX_PROBE_ENTRIES) probes.delete(probes.keys().next().value!);
   return await task;
 }
 

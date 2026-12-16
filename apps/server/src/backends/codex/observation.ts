@@ -74,6 +74,7 @@ export async function trustCodexHooks(
 interface Window { threadId: string; settled: boolean; failed?: boolean; done: Promise<void>; settle(): void }
 interface Route { sessionId: string; threadId(): string | undefined }
 
+// perf-rules: allow one capability probe per configured executable path; failed probes are deleted after 60s and successful booleans are a small config-keyed set
 const supports = new Map<string, Promise<boolean>>();
 /** A CLI that has hook trust (and so `hooks/list` and `hooks.state`) says so in its help. */
 function supportsHooks(executable: string): Promise<boolean> {
@@ -333,6 +334,7 @@ export class CodexObservation {
   }
 }
 
+// perf-rules: allow one observation per server stateDir (a single process-wide root), mirroring workspaceObserver
 const observations = new Map<string, CodexObservation>();
 /** The observation of a state directory; one process-wide, as `workspaceObserver` is. */
 export function codexObservation(stateDir: string): CodexObservation {

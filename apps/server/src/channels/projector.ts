@@ -321,6 +321,7 @@ export function buildModelView(input: ModelViewInput): ModelPickerView {
 }
 
 const DIFF_CACHE_LIMIT = 1000;
+// perf-rules: allow bounded to DIFF_CACHE_LIMIT (1000) session/row keys with FIFO eviction in toolDiffStats
 const diffCache = new Map<string, { added: number; removed: number } | undefined>();
 
 /** Line counts of a tool row's edits. A finished row no longer changes, so its LCS runs once, not on every push. */

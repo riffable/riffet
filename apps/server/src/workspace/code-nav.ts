@@ -56,7 +56,9 @@ const EXTENSIONS: Record<Family, { exts: string[]; groups: Group[] }> = {
   php: { exts: ['php'], groups: ['php'] },
   csharp: { exts: ['cs'], groups: ['csharp'] },
 };
+// perf-rules: allow a fixed extension->family table populated once at module load from the static EXTENSIONS record
 const FAMILY_OF = new Map<string, Family>();
+// perf-rules: allow a fixed extension->group table populated once at module load from the static EXTENSIONS record
 const GROUP_OF = new Map<string, Group>();
 for (const [family, { exts, groups }] of Object.entries(EXTENSIONS) as Array<[Family, { exts: string[]; groups: Group[] }]>) {
   for (const ext of exts) {
@@ -219,6 +221,7 @@ const namePattern = (word: string) => `${word.startsWith('$') ? '' : '\\b'}${esc
 const wordRegex = (word: string) => new RegExp(`(?<![\\w$])${escape(word)}(?![\\w$])`);
 
 interface Matcher { word: string; bare: string; rules: Array<{ re: RegExp; reject?: RegExp }>; comment: RegExp; column: RegExp }
+// perf-rules: allow compiled matchers capped at 200 entries; matcher() clears the table once the cap is crossed
 const matchers = new Map<string, Matcher>();
 
 function matcher(group: Group, word: string): Matcher {

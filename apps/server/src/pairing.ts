@@ -9,6 +9,7 @@ const DEFAULT_TTL_MS=5*60_000;
  * In memory on purpose: restarting the server invalidates every outstanding code. Codes are kept per
  * purpose, so a device pairing code can never bind a chat account, nor the reverse.
  */
+// perf-rules: allow codes expire after DEFAULT_TTL_MS and prune() removes expired codes and empty purpose pools on every access
 const pools=new Map<string,Map<string,PairingCode>>();
 const DEVICE='device';
 

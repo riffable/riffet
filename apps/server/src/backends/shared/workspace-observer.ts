@@ -817,6 +817,7 @@ export class WorkspaceObserver {
   }
 }
 
+// perf-rules: allow one observer per server stateDir (a single process-wide root); the observer is the shared owner and is not keyed by session
 const observers = new Map<string, WorkspaceObserver>();
 
 /** The one observer of a state directory: windows of every conversation in a working tree share its snapshots. */

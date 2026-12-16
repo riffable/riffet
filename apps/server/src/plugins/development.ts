@@ -16,6 +16,7 @@ const MAX_MANIFEST_BYTES = 256 * 1024;
 const SERVER_ENTRY = /\.(?:[cm]?js|[cm]?ts)$/;
 // Node retains ESM modules after uninstall. Refuse replacing an imported version's bytes in the
 // same process: query strings alone cannot invalidate that entry's relative module imports.
+// perf-rules: allow one version pin per imported plugin package root; keys are the installed development plugins and the pin must outlive the process because Node keeps ESM modules
 const importedPackages = new Map<string, string>();
 
 /** What `GET /api/integrations/:id/files/*` may serve. */

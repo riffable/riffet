@@ -44,6 +44,8 @@ const SHARE_EXTENSIONS: Record<string, string> = { 'font/woff2': '.woff2', 'imag
 /** What clients paint a plugin palette under: `plugin-` and the first 16 hex digits of its content hash (`paletteKey` in the web's `lib/appearance-select.ts`). */
 const PALETTE_KEY = /^plugin-([0-9a-f]{16})$/;
 
+const MAX_WARNED_KEYS = 512;
+// perf-rules: allow bounded to MAX_WARNED_KEYS (512) dedupe keys with FIFO eviction; eviction only repeats a warning
 const warned = new Set<string>();
 
 /**
@@ -306,7 +308,11 @@ export class AppearanceService {
     const fail = (reason: string): undefined => {
       refused?.(reason);
       const key = `${source.id}:${path}:${reason}`;
-      if (!warned.has(key)) { warned.add(key); console.warn(`[riffet] appearance asset ${path} of ${source.id} is not served: ${reason}`); }
+      if (!warned.has(key)) {
+        warned.add(key);
+        if (warned.size > MAX_WARNED_KEYS) warned.delete(warned.keys().next().value!);
+        console.warn(`[riffet] appearance asset ${path} of ${source.id} is not served: ${reason}`);
+      }
       return undefined;
     };
     // A file that cannot be read now (gone, unreadable, replaced between the checks) drops that item alone.

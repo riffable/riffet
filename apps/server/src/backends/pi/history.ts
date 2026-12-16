@@ -152,6 +152,8 @@ async function verify(path: string, nativeSessionId: string, cwd: string): Promi
   return !header.cwd || samePathSync(header.cwd, cwd);
 }
 
+const MAX_LOCATED = 512;
+// perf-rules: allow bounded to MAX_LOCATED (512) roots+cwd+session keys with FIFO eviction; a miss rescans and revalidates the file
 const located = new Map<string, string>();
 
 /**
@@ -230,6 +232,7 @@ export async function findPiTranscript(nativeSessionId: string, cwd: string, ses
     if (!roots.some(root => isWithinCanonicalSync(root, candidate))) continue;
     signal?.throwIfAborted();
     located.set(cacheKey, candidate);
+    while (located.size > MAX_LOCATED) located.delete(located.keys().next().value!);
     return candidate;
   }
   signal?.throwIfAborted();
@@ -268,6 +271,7 @@ export async function projectOversizedPiRecord(path: string, line: TranscriptLin
   return read({ ...historyProjection, content: readingContent, message: { ...historyProjection.message, content: readingContent } });
 }
 
+// perf-rules: allow bounded to 32 transcripts and SERVER_BUDGET.parsedTranscriptBytes with FIFO eviction in readPiTranscript
 const parsed = new Map<string, { stamp: TranscriptFileStamp; bytes: number; transcript: PiTranscript }>();
 
 /** Parses rows after reducing them to what the runtime or share actually needs. */
