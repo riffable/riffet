@@ -1763,6 +1763,21 @@ msgid "error.INVALID_MARK_SNAPSHOT"
 msgstr "The mark snapshot needs the message text and when it was written"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MERGE_STRATEGY"
+msgstr "The merge strategy must be merge or squash"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MESSAGE"
+msgstr "Unknown terminal message type"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_METRICS"
+msgstr "The metrics report must be an object with a clientId and a valid platform"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_MODE"
 msgstr "Choose a mode supported by this agent."
@@ -1813,6 +1828,81 @@ msgid "error.INVALID_NATIVE_SESSION_ID"
 msgstr "The agent session ID is invalid. Select the conversation again."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ORIGIN"
+msgstr "The request origin is invalid; cross-origin or cross-site access isn't allowed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OUTPUT_PATH"
+msgstr "The output file path is required"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_AVATAR"
+msgstr "The avatar type, image data or generation parameters are invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_NAME"
+msgstr "The owner name must be a string of at most 32 characters without control characters, or null"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PACKAGE_NAME"
+msgstr "packageName must name the Riffet app package"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAGE_SIZE"
+msgstr "The page size must be an integer from 1 to 200"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAIRING_CODE"
+msgstr "The pairing code is incorrect or has expired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATH"
+msgstr "The path is invalid: it is malformed, outside the allowed root, or its target is missing or the wrong type"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATHS"
+msgstr "The file path list is invalid; provide between 1 and 500 paths"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PID"
+msgstr "The process id must be a positive integer and name an existing process"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PIN_ORDER"
+msgstr "The pin order is invalid: sessionIds must be an array of session ids without repeats and may only name pinned conversations"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PINNED"
+msgstr "The pinned flag must be a boolean"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_POSITION"
+msgstr "The line and column must be positive integers"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT"
+msgstr "The project is invalid: it is missing, closed, outside the member's scope, or the chosen directory is unavailable"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT_PATH"
+msgstr "The project path must be absolute"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_PROJECT_PROMOTION"
 msgstr "Only an unassociated task can be saved as a project"
@@ -1823,9 +1913,54 @@ msgid "error.INVALID_PROMPT"
 msgstr "Enter a message"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PUSH_KEY"
+msgstr "The APNs push key is invalid: keyId and teamId must be the 10-character ids from the Apple Developer account, and the key must be a P-256 .p8 private key"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_QUERY"
+msgstr "The search query is invalid: it is empty, too long, or the regular expression is invalid"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_QUERY_SCOPE"
 msgstr "The query scope is invalid; select the project again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RANGE"
+msgstr "The range is invalid: the start can't be later than the end"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REPORT"
+msgstr "The client diagnostic report is invalid; it must be a JSON array"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST"
+msgstr "The request is invalid: scheduled must be a boolean"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST_TARGET"
+msgstr "The request target must be an absolute path"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RESTORE_PATH"
+msgstr "The restore path is invalid; choose a separate empty directory"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REV"
+msgstr "The revision is invalid; it must be HEAD or a commit hash"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REVIEW"
+msgstr "The review comments are invalid; send between 1 and 50"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1833,9 +1968,54 @@ msgid "error.INVALID_RUNTIME_CONTROL"
 msgstr "This action can't run"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SCOPE"
+msgstr "The scope is invalid: it must be project, directory, all or module, with the required projectId or cwd"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEARCH_QUERY"
+msgstr "The search query must be a non-empty string of up to 512 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SECRET_REF"
+msgstr "The secret reference kind must be provider, voice, plugin, channel or webhook"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEEN"
+msgstr "The seen report is invalid: activityAt must be a timestamp, or send all: true or a list of sessionIds"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION"
+msgstr "The session is invalid; a project is required"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_ID"
+msgstr "The session id is invalid: it must be a non-empty string of at most 200 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_KIND"
+msgstr "The session kind is invalid; choose a native conversation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_MESSAGE"
+msgstr "The session message is invalid: it needs a session and text of at most 20,000 characters, and a conversation can't message itself"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
 msgid "error.INVALID_SESSION_REFERENCES"
 msgstr "Choose at most five different conversations"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SETTINGS"
+msgstr "The settings are invalid: a field is missing, has the wrong type or value, or contains an unknown field"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1846,6 +2026,11 @@ msgstr "The share address is invalid"
 #: ../../i18n/errors/shares.json
 msgid "error.INVALID_SHARE_APPEARANCE"
 msgstr "Choose a valid share appearance"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SHARE_AUTHOR"
+msgstr "Whether to show the sharer must be a boolean"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1863,14 +2048,34 @@ msgid "error.INVALID_SHARE_SELECTION"
 msgstr "Choose a valid share range"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SITE"
+msgstr "{subject, select, file {A page preview must be an HTML file} text {A page preview must be an HTML text} other {A page preview must be HTML}}"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.INVALID_SKILL_SETTINGS"
 msgstr "Not every native setting could be read safely; no configuration was changed."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATE_DIR"
+msgstr "The state directory must be an absolute path"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATS_QUERY"
+msgstr "The stats query is invalid: a filter parameter, time range or cursor is malformed"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_SUBMISSION"
 msgstr "Check the message text and attachments."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SYMBOL"
+msgstr "The symbol must be an identifier of at most 200 characters"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -1883,9 +2088,84 @@ msgid "error.INVALID_SYNC_LANE"
 msgstr "Invalid sync request; refresh"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TAGS"
+msgstr "The tags are invalid: use at most 20 tags of up to 60 characters each"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_TASK_WORKSPACE_ROOT"
 msgstr "Choose a writable directory for task files"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL"
+msgstr "The conversation belongs to another project and can't be attached to this terminal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_APPEARANCE"
+msgstr "The terminal appearance is invalid: it requires two six-digit hexadecimal colors"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_CWD"
+msgstr "The terminal working directory is invalid: it must be an absolute path of at most 4096 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_ID"
+msgstr "The terminal id is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_INPUT"
+msgstr "The terminal input is invalid: it must be text of at most 128 KiB, and attachment paste fields must be valid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_KIND"
+msgstr "The terminal kind is invalid: only shell or login are supported, and some operations require a standalone shell terminal"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_PATCH"
+msgstr "The terminal patch is invalid: it must be an object and agentWritable must be a boolean"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_QUERY"
+msgstr "The terminal query is invalid: paging values must be safe integers, mode must be vt or plain, and screen must be primary or alternate"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIGNAL"
+msgstr "The terminal signal is invalid: the signal must be SIGINT, SIGTERM or SIGKILL and the target foreground or tree"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIZE"
+msgstr "The terminal size is invalid: columns and rows must be integers from 2 to 1000"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_STORAGE"
+msgstr "The terminal storage is invalid: the directory must be private with mode 700"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_TITLE"
+msgstr "The terminal title must be a string or null"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_THEMES"
+msgstr "The theme library update is invalid: expectedRevision is required and the themes must be valid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TIME_ZONE"
+msgstr "The time zone is invalid; it must be an IANA time zone identifier"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -1893,14 +2173,69 @@ msgid "error.INVALID_TIMELINE_POSITION"
 msgstr "Invalid sync request; refresh"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TOKEN"
+msgstr "The access token is incorrect"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_TOOL_GROUPS"
 msgstr "Choose tool groups available to this conversation."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_LANE"
+msgstr "The trace lane is invalid; it must be main or sub:<toolCallId>"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_QUERY"
+msgstr "The trace query value must be a non-negative integer"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRIGGER"
+msgstr "The trigger is invalid: it has no upcoming time, or it repeats more often than every 15 minutes"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TURN"
+msgstr "The turn id is invalid; it must be a turn key from the outline"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
 msgid "error.INVALID_VISUALIZATION"
 msgstr "{subject, select, file {A visualization preview must be an HTML file} text {A visualization preview must be an HTML text} other {A visualization preview must be HTML}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_NOTE"
+msgstr "The wake-up note is invalid: an agent note is at most 4000 characters and a user message can't be empty"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_TIME"
+msgstr "The wake-up time is invalid: it must be in the future, and agent scheduling reaches at most 30 days ahead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WARMUP"
+msgstr "The warmup reservation is invalid or expired, and only an agent process can be held ahead of its session"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WEBHOOK"
+msgstr "The webhook configuration is invalid: the name, verification, headers or event list are invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORK_ITEM"
+msgstr "The task fields are invalid: a value such as title, description, labels, status, assignee or linked task is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORKTREE_PATH"
+msgstr "The worktree path is invalid: it is required and can't be the source project directory itself"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json

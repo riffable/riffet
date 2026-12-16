@@ -1763,6 +1763,21 @@ msgid "error.INVALID_MARK_SNAPSHOT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MERGE_STRATEGY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MESSAGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_METRICS"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_MODE"
 msgstr ""
@@ -1813,6 +1828,81 @@ msgid "error.INVALID_NATIVE_SESSION_ID"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ORIGIN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OUTPUT_PATH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_AVATAR"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_NAME"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PACKAGE_NAME"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAGE_SIZE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAIRING_CODE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATHS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PIN_ORDER"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PINNED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_POSITION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT_PATH"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_PROJECT_PROMOTION"
 msgstr ""
@@ -1823,8 +1913,53 @@ msgid "error.INVALID_PROMPT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PUSH_KEY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_QUERY"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_QUERY_SCOPE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RANGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REPORT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST_TARGET"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RESTORE_PATH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REV"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REVIEW"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1833,8 +1968,53 @@ msgid "error.INVALID_RUNTIME_CONTROL"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SCOPE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEARCH_QUERY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SECRET_REF"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_ID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_KIND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_MESSAGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
 msgid "error.INVALID_SESSION_REFERENCES"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SETTINGS"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1845,6 +2025,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
 msgid "error.INVALID_SHARE_APPEARANCE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SHARE_AUTHOR"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1863,13 +2048,33 @@ msgid "error.INVALID_SHARE_SELECTION"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SITE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.INVALID_SKILL_SETTINGS"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATE_DIR"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATS_QUERY"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_SUBMISSION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SYMBOL"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1883,8 +2088,83 @@ msgid "error.INVALID_SYNC_LANE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TAGS"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_TASK_WORKSPACE_ROOT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_APPEARANCE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_CWD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_ID"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_INPUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_KIND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_PATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_QUERY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIGNAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIZE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_STORAGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_TITLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_THEMES"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TIME_ZONE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1893,13 +2173,68 @@ msgid "error.INVALID_TIMELINE_POSITION"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TOKEN"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_TOOL_GROUPS"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_LANE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_QUERY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRIGGER"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TURN"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
 msgid "error.INVALID_VISUALIZATION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_NOTE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_TIME"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WARMUP"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WEBHOOK"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORK_ITEM"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORKTREE_PATH"
 msgstr ""
 
 #. js-lingui-explicit-id

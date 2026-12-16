@@ -1763,6 +1763,21 @@ msgid "error.INVALID_MARK_SNAPSHOT"
 msgstr "收藏快照缺少消息正文或写入时间"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MERGE_STRATEGY"
+msgstr "合并策略只能是 merge 或 squash"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MESSAGE"
+msgstr "无法识别的终端消息类型"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_METRICS"
+msgstr "指标上报必须是对象，且包含 clientId 和有效平台"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_MODE"
 msgstr "当前 Agent 不支持所选模式，请重新选择。"
@@ -1813,6 +1828,81 @@ msgid "error.INVALID_NATIVE_SESSION_ID"
 msgstr "Agent 会话标识无效，请重新选择会话。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ORIGIN"
+msgstr "请求来源无效，不允许跨域或跨站访问"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OUTPUT_PATH"
+msgstr "输出文件路径不能为空"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_AVATAR"
+msgstr "头像的类型、图片数据或生成参数无效"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_OWNER_NAME"
+msgstr "所有者名称必须是不超过 32 个字符且不含控制字符的字符串，或为 null"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PACKAGE_NAME"
+msgstr "packageName 必须是 Riffet 应用的包名"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAGE_SIZE"
+msgstr "每页条数必须是 1 到 200 之间的整数"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PAIRING_CODE"
+msgstr "配对码错误或已过期"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATH"
+msgstr "路径无效：格式不合法、超出允许范围，或目标不存在、不是所需类型"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PATHS"
+msgstr "文件路径列表无效，须包含 1 到 500 个路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PID"
+msgstr "进程 ID 必须是正整数，且对应进程存在"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PIN_ORDER"
+msgstr "置顶顺序无效：sessionIds 须为会话 ID 数组、不能重复，且只能包含已置顶的会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PINNED"
+msgstr "置顶标记必须是布尔值"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_POSITION"
+msgstr "行号和列号必须是正整数"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT"
+msgstr "项目无效：项目不存在、未打开、超出成员范围，或所选目录不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PROJECT_PATH"
+msgstr "项目路径必须是绝对路径"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_PROJECT_PROMOTION"
 msgstr "只有未关联项目的任务可以保存为项目"
@@ -1823,9 +1913,54 @@ msgid "error.INVALID_PROMPT"
 msgstr "请输入消息"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_PUSH_KEY"
+msgstr "APNs 推送密钥无效：keyId 和 teamId 须为 Apple 开发者账号中的 10 位 ID，密钥须为 P-256 的 .p8 私钥"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_QUERY"
+msgstr "搜索查询无效：内容为空、过长，或正则表达式不合法"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_QUERY_SCOPE"
 msgstr "查询范围无效，请重新选择项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RANGE"
+msgstr "范围无效：起始值不能晚于结束值"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REPORT"
+msgstr "客户端诊断上报无效，必须是 JSON 数组"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST"
+msgstr "请求参数无效：scheduled 必须是布尔值"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REQUEST_TARGET"
+msgstr "请求目标必须是绝对路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_RESTORE_PATH"
+msgstr "恢复路径无效，请选择另一个空目录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REV"
+msgstr "版本引用无效，只能是 HEAD 或提交哈希"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_REVIEW"
+msgstr "审阅意见无效，一次只能发送 1 到 50 条"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1833,9 +1968,54 @@ msgid "error.INVALID_RUNTIME_CONTROL"
 msgstr "无法执行该操作"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SCOPE"
+msgstr "范围无效：须为 project、directory、all 或 module，并提供所需的 projectId 或 cwd"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEARCH_QUERY"
+msgstr "搜索内容必须是非空字符串，且不超过 512 个字符"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SECRET_REF"
+msgstr "密钥引用类型无效，只能是 provider、voice、plugin、channel 或 webhook"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SEEN"
+msgstr "已读上报无效：activityAt 须为时间戳，或发送 all: true 与 sessionIds 列表"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION"
+msgstr "会话无效，必须指定项目"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_ID"
+msgstr "会话 ID 无效：必须是非空字符串且不超过 200 个字符"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_KIND"
+msgstr "会话类型无效，只能选择原生会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SESSION_MESSAGE"
+msgstr "会话消息无效：须指定会话和内容，内容不超过 20000 个字符，且会话不能给自己发消息"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/session-references.json
 msgid "error.INVALID_SESSION_REFERENCES"
 msgstr "请选择至多 5 个不同的会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SETTINGS"
+msgstr "设置无效：字段缺失、类型或取值不正确，或包含未知字段"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1846,6 +2026,11 @@ msgstr "分享地址无效"
 #: ../../i18n/errors/shares.json
 msgid "error.INVALID_SHARE_APPEARANCE"
 msgstr "请选择有效的分享外观"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SHARE_AUTHOR"
+msgstr "是否展示分享者必须是布尔值"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/shares.json
@@ -1863,14 +2048,34 @@ msgid "error.INVALID_SHARE_SELECTION"
 msgstr "请选择有效的分享范围"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SITE"
+msgstr "{subject, select, file {页面预览必须是 HTML 文件} text {页面预览必须是 HTML 文本} other {页面预览必须是 HTML}}"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.INVALID_SKILL_SETTINGS"
 msgstr "无法安全读取全部原生设置；未修改任何配置。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATE_DIR"
+msgstr "状态目录必须是绝对路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_STATS_QUERY"
+msgstr "统计查询无效：筛选参数、时间范围或游标格式不正确"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_SUBMISSION"
 msgstr "消息内容无效，请检查正文和附件。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_SYMBOL"
+msgstr "符号必须是不超过 200 个字符的标识符"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -1883,9 +2088,84 @@ msgid "error.INVALID_SYNC_LANE"
 msgstr "同步参数无效，请刷新"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TAGS"
+msgstr "标签无效：最多 20 个，每个不超过 60 个字符"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.INVALID_TASK_WORKSPACE_ROOT"
 msgstr "无法使用此位置，请选择可写入的目录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL"
+msgstr "该会话属于其他项目，不能关联到此终端"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_APPEARANCE"
+msgstr "终端外观无效：需要两个六位十六进制颜色值"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_CWD"
+msgstr "终端工作目录无效：须为不超过 4096 个字符的绝对路径"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_ID"
+msgstr "终端 ID 无效"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_INPUT"
+msgstr "终端输入无效：必须是不超过 128 KiB 的文本，附件粘贴参数也须合法"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_KIND"
+msgstr "终端类型无效：仅支持 shell 或 login，部分操作只能用于独立 shell 终端"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_PATCH"
+msgstr "终端更新无效：必须是补丁对象，agentWritable 须为布尔值"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_QUERY"
+msgstr "终端查询参数无效：分页值须为安全整数，mode 只能是 vt 或 plain，screen 只能是 primary 或 alternate"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIGNAL"
+msgstr "终端信号无效：信号只能是 SIGINT、SIGTERM 或 SIGKILL，目标只能是 foreground 或 tree"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_SIZE"
+msgstr "终端尺寸无效：列数和行数必须是 2 到 1000 之间的整数"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_STORAGE"
+msgstr "终端存储无效：目录必须私有且权限为 700"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TERMINAL_TITLE"
+msgstr "终端标题必须是字符串或 null"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_THEMES"
+msgstr "主题库更新无效：expectedRevision 缺失，或主题数据不合法"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TIME_ZONE"
+msgstr "时区无效，必须是 IANA 时区标识"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -1893,14 +2173,69 @@ msgid "error.INVALID_TIMELINE_POSITION"
 msgstr "同步参数无效，请刷新"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TOKEN"
+msgstr "访问令牌不正确"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_TOOL_GROUPS"
 msgstr "当前会话无法使用所选工具组，请重新选择。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_LANE"
+msgstr "追踪车道无效，只能是 main 或 sub:<toolCallId>"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRACE_QUERY"
+msgstr "追踪查询参数必须是非负整数"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TRIGGER"
+msgstr "定时触发无效：没有可执行的未来时间，或重复间隔短于 15 分钟"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_TURN"
+msgstr "回合标识无效，须为大纲中的 turn key"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
 msgid "error.INVALID_VISUALIZATION"
 msgstr "{subject, select, file {交互预览必须是 HTML 文件} text {交互预览必须是 HTML 文本} other {交互预览必须是 HTML}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_NOTE"
+msgstr "唤醒内容无效：Agent 备注不超过 4000 个字符，用户消息不能为空"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WAKEUP_TIME"
+msgstr "唤醒时间无效：必须在当前时间之后，Agent 定时最远为 30 天"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WARMUP"
+msgstr "预热预留无效或已过期，且只能为 Agent 进程预留"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WEBHOOK"
+msgstr "Webhook 配置无效：名称、校验方式、请求头或事件列表不合法"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORK_ITEM"
+msgstr "任务字段无效：标题、描述、标签、状态、负责人或关联任务等取值不合法"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_WORKTREE_PATH"
+msgstr "工作树路径无效：路径不能为空，也不能是源项目目录本身"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/tasks.json
