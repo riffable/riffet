@@ -148,8 +148,43 @@ class RiffetNavigationTest {
         assertFalse(navigation.finishFavorite(server))
     }
 
-    private fun session(id: String) = Session(
-        id = id, projectId = "p", kind = SessionKind.NATIVE, title = id, tags = emptyList(),
+    @Test
+    fun panelsCarryTheirTargetProjectAndSessionEvenWhenNoOverlaySessionIsOpen() {
+        val navigation = RiffetNavigation()
+        val memberSession = session("member-topic", projectId = "member-project")
+        navigation.tab = HomeTab.ASSISTANT
+        assertNull(navigation.session)
+
+        navigation.openFiles(memberSession, "files/summary-v1-timeline.png")
+        val pngPage = assertIs<RiffetPage.Panel>(navigation.pages.current)
+        assertEquals(ProjectPanel.FILES, pngPage.panel)
+        assertEquals("member-project", pngPage.projectId)
+        assertEquals("member-topic", pngPage.sessionId)
+        assertEquals(FileTarget("files/summary-v1-timeline.png", null), pngPage.file)
+
+        // Repeated tap on the same target does not push a duplicate panel.
+        val depth = navigation.pages.entries.size
+        navigation.openFiles(memberSession, "files/summary-v1-timeline.png")
+        assertEquals(depth, navigation.pages.entries.size)
+
+        // Opening Git then jumping to a file keeps both routes with the same project/session context.
+        navigation.pages.pop()
+        navigation.openGit(memberSession)
+        val gitPage = assertIs<RiffetPage.Panel>(navigation.pages.current)
+        assertEquals(ProjectPanel.GIT, gitPage.panel)
+        assertEquals("member-project", gitPage.projectId)
+        assertEquals("member-topic", gitPage.sessionId)
+
+        navigation.openPanel(ProjectPanel.FILES, gitPage.projectId, gitPage.sessionId, FileTarget("files/summary-v1-timeline.html", null))
+        val htmlPage = assertIs<RiffetPage.Panel>(navigation.pages.current)
+        assertEquals(ProjectPanel.FILES, htmlPage.panel)
+        assertEquals("member-project", htmlPage.projectId)
+        assertEquals("member-topic", htmlPage.sessionId)
+        assertEquals(FileTarget("files/summary-v1-timeline.html", null), htmlPage.file)
+    }
+
+    private fun session(id: String, projectId: String = "p") = Session(
+        id = id, projectId = projectId, kind = SessionKind.NATIVE, title = id, tags = emptyList(),
         state = SessionState.IDLE, mode = "agent", createdAt = "", updatedAt = "",
     )
 }

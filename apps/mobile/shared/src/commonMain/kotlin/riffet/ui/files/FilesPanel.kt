@@ -89,8 +89,8 @@ import riffet.ui.theme.LocalRiffetCodeColors
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetMotion
-import riffet.ui.timeline.FlexibleImage
 import riffet.ui.timeline.ImageSource
+import riffet.ui.timeline.ZoomableProjectImage
 import riffet.ui.design.Spinner
 import riffet.ui.preview.highlightCode
 import riffet.ui.preview.languageForPath
@@ -670,7 +670,7 @@ private fun PreviewBody(
             preview.render?.kind == "pdf" -> BinaryMessage(preview, onDownload)
             renderHtml -> HtmlFilePreview(api, projectId, preview.path, visualization, Modifier.fillMaxSize(),
                 generated = preview.render != null, media = preview.render?.kind == "media", version = preview.hash)
-            preview.image != null -> ImagePreview(preview, projectId)
+            preview.image != null -> ImagePreview(preview, projectId, onDownload)
             else -> BinaryMessage(preview, onDownload)
         }
     }
@@ -827,9 +827,9 @@ private fun BinaryMessage(preview: FilePreview, onDownload: (() -> Unit)?) {
     }
 }
 
-/** The image itself, through the project's image route; tap for the zoomable viewer. */
+/** The image itself, sharing the viewer's zoomable canvas; pinch/double-tap zooms in place and tap at 1x opens full-screen. */
 @Composable
-private fun ImagePreview(preview: FilePreview, projectId: String) {
+private fun ImagePreview(preview: FilePreview, projectId: String, onDownload: (() -> Unit)?) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
@@ -837,20 +837,21 @@ private fun ImagePreview(preview: FilePreview, projectId: String) {
     // file's name (which is that same line plus the path).
     val meta = "${preview.image?.mimeType ?: "image"} · ${formatBytes(preview.size)}"
     Column(
-        modifier = Modifier.fillMaxSize().padding(designMetrics.rowPadding),
+        modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
-        FlexibleImage(
+        ZoomableProjectImage(
             source = ImageSource.ProjectFile(projectId, preview.path),
             label = preview.path,
-            maxHeight = 560.dp,
             detail = meta,
+            onDownload = onDownload,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         )
         Text(
             meta,
             style = typography.caption,
             color = colors.fg3,
+            modifier = Modifier.padding(horizontal = designMetrics.rowPadding, vertical = 10.dp),
         )
     }
 }

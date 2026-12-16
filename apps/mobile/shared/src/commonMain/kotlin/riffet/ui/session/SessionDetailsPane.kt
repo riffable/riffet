@@ -68,10 +68,12 @@ import riffet.core.SubagentEntry
 import riffet.core.SubagentState
 import riffet.core.subagentEntries
 import riffet.shared.isAssistant
+import riffet.shared.nativeSetModel
 import riffet.shared.RiffetApi
 import riffet.shared.SessionLane
 import riffet.shared.SessionUpdate
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
 import riffet.ui.page.PageBackHandler
 import riffet.ui.page.PaneAction
@@ -197,6 +199,7 @@ internal fun SessionDetailsPane(
     val resumeFailed = stringResource(Res.string.session_resume_failed)
     val operationFailed = stringResource(Res.string.app_operation_failed)
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
+    var resumingCli by remember(current.id) { mutableStateOf(false) }
     var resumeOpen by remember(current.id) { mutableStateOf(false) }
     var moreOpen by remember(current.id) { mutableStateOf(false) }
     var taskStatusOpen by remember(current.id) { mutableStateOf(false) }
@@ -496,6 +499,52 @@ internal fun SessionDetailsPane(
     }
 
     if (moreOpen) {
+        val runs by store.runs.collectAsState()
+        val interaction by store.interaction.collectAsState()
+        val conversation = conversationStatus(
+            session = current,
+            status = status,
+            connection = connection,
+            runs = runs,
+            interaction = interaction,
+            reopening = resumingCli,
+            supportsTerminal = supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR),
+            requiresLiveTerminal = detail?.capabilities?.requiresLiveTerminal == true,
+        )
+        val canReopenCli = api != null && !quickChat && !conversation.live && !conversation.archived &&
+            !conversation.starting && conversation.connectionNotice == null &&
+            detail?.capabilities?.supportsResume == true
+        val reopenCli: () -> Unit = {
+            if (api != null && !resumingCli) {
+                resumingCli = true
+                terminalScope.launch {
+                    try {
+                        val stored = current.model
+                        val catalogList = detail?.catalog.orEmpty()
+                        if (!stored.isNullOrBlank() && catalogList.isNotEmpty() && current.archivedAt == null) {
+                            val resolved = riffet.ui.pickers.resolveModelSelection(catalogList, stored)
+                            val normalized = riffet.ui.pickers.catalogSelection(catalogList, resolved.model, resolved.params)
+                            if (normalized.isNotBlank() && normalized != stored) {
+                                try {
+                                    api.forServer(api.serverOf(current.id)).nativeSetModel(current.id, normalized)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    // Non-fatal: let resumeSelected proceed with the existing model.
+                                }
+                            }
+                        }
+                        store.resumeSelected(current.id)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: resumeFailed)
+                    } finally {
+                        resumingCli = false
+                    }
+                }
+            }
+        }
         val canResume = api != null && current.nativeSessionId != null && current.terminalHold == null && current.archivedAt == null && !quickChat && !inAssistant
         val editable = writeBlocked == null && !writeBusy
         val now = platformNowMillis()
@@ -526,6 +575,7 @@ internal fun SessionDetailsPane(
                 // Restoring is how an archived session becomes writable again.
                 enabled = editable || archived,
                 onClick = { act { controller?.update(SessionUpdate(archived = !archived)) } })
+            if (canReopenCli) SheetActionRow(stringResource(Res.string.session_resume), RiffetIcons.Refresh, enabled = !resumingCli && writeBlocked == null, onClick = { act(reopenCli) })
             if (canResume) SheetActionRow(stringResource(Res.string.session_resume_title), RiffetIcons.SquareTerminal, onClick = { act { resumeOpen = true } })
             if (member != null) {
                 riffet.ui.team.MemberPinRow(member, act)

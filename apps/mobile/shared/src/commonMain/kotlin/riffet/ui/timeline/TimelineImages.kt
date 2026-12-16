@@ -41,12 +41,14 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
@@ -364,6 +366,237 @@ private fun FullScreenImageViewer(
     }
 }
 
+internal const val IMAGE_VIEWER_MIN_SCALE = 1f
+internal const val IMAGE_VIEWER_MAX_SCALE = 6f
+internal const val IMAGE_VIEWER_DOUBLE_TAP_SCALE = 2.5f
+
+internal fun clampZoomOffset(
+    offset: Offset,
+    scale: Float,
+    containerWidth: Float,
+    containerHeight: Float,
+    intrinsicWidth: Float = 0f,
+    intrinsicHeight: Float = 0f,
+): Offset {
+    if (scale <= IMAGE_VIEWER_MIN_SCALE || containerWidth <= 0f || containerHeight <= 0f) return Offset.Zero
+    val (fitWidth, fitHeight) = if (intrinsicWidth > 0f && intrinsicHeight > 0f) {
+        val imageAspect = intrinsicWidth / intrinsicHeight
+        val boxAspect = containerWidth / containerHeight
+        if (imageAspect > boxAspect) containerWidth to (containerWidth / imageAspect)
+        else (containerHeight * imageAspect) to containerHeight
+    } else {
+        containerWidth to containerHeight
+    }
+    val maxX = ((fitWidth * scale - containerWidth) / 2f).coerceAtLeast(0f)
+    val maxY = ((fitHeight * scale - containerHeight) / 2f).coerceAtLeast(0f)
+    return Offset(
+        x = if (maxX == 0f) 0f else offset.x.coerceIn(-maxX, maxX),
+        y = if (maxY == 0f) 0f else offset.y.coerceIn(-maxY, maxY),
+    )
+}
+
+internal fun doubleTapZoom(
+    currentScale: Float,
+    tap: Offset,
+    containerWidth: Float,
+    containerHeight: Float,
+    intrinsicWidth: Float = 0f,
+    intrinsicHeight: Float = 0f,
+): Pair<Float, Offset> {
+    if (currentScale > 1.05f) return IMAGE_VIEWER_MIN_SCALE to Offset.Zero
+    val target = IMAGE_VIEWER_DOUBLE_TAP_SCALE
+    val center = Offset(containerWidth / 2f, containerHeight / 2f)
+    val raw = (center - tap) * (target - 1f)
+    return target to clampZoomOffset(raw, target, containerWidth, containerHeight, intrinsicWidth, intrinsicHeight)
+}
+
+/**
+ * Shared zoomable image canvas used by both [ImageViewerPage] (full-screen lightbox) and
+ * [ZoomableProjectImage] (file preview panel).
+ *
+ * Supports pinch-to-zoom (1x–6x), bounded drag-to-pan while zoomed, and double-tap to toggle
+ * zoom around the tapped point. Single-finger panning is only claimed when zoomed (`canPan = { scale > 1f }`),
+ * so horizontal swipe-back on an embedded page continues to work at 1x.
+ */
+@Composable
+internal fun ZoomableImage(
+    url: String?,
+    bitmap: ImageBitmap? = null,
+    label: String,
+    detail: String? = null,
+    modifier: Modifier = Modifier,
+    indicatorColor: Color = Color.White,
+    onTap: ((succeeded: Boolean, zoomed: Boolean) -> Unit)? = null,
+) {
+    var scale by remember(url, bitmap) { mutableStateOf(IMAGE_VIEWER_MIN_SCALE) }
+    var offset by remember(url, bitmap) { mutableStateOf(Offset.Zero) }
+
+    // BoxWithConstraints, not WindowInfo.containerSize: the latter is a skiko-only default and
+    // does not exist on the Android target this app actually ships. The layout's own constraints
+    // are the portable, and more honest, answer.
+    BoxWithConstraints(modifier = modifier.clipToBounds()) {
+        val widthPx = constraints.maxWidth
+        val heightPx = constraints.maxHeight
+        val boxWidth = widthPx.toFloat()
+        val boxHeight = heightPx.toFloat()
+        // Decode at twice the viewport for pinch zoom. Unbounded axes use the current display.
+        val remote = if (bitmap == null && url != null) rememberRiffetPainter(
+            url,
+            widthPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
+            heightPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
+            viewer = true,
+        ) else null
+        val painter = remote ?: bitmap?.let { remember(it) { BitmapPainter(it) } }
+        val state = remote?.state?.collectAsState()?.value
+        val succeeded = bitmap != null || state is AsyncImagePainter.State.Success
+        val failed = bitmap == null && state is AsyncImagePainter.State.Error
+        val intrinsic = when {
+            bitmap != null -> androidx.compose.ui.geometry.Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+            state is AsyncImagePainter.State.Success -> state.painter.intrinsicSize
+            else -> androidx.compose.ui.geometry.Size.Unspecified
+        }
+        val intrinsicW by rememberUpdatedState(if (intrinsic.isSpecified && intrinsic.width > 0f) intrinsic.width else 0f)
+        val intrinsicH by rememberUpdatedState(if (intrinsic.isSpecified && intrinsic.height > 0f) intrinsic.height else 0f)
+        val currentBoxW by rememberUpdatedState(boxWidth)
+        val currentBoxH by rememberUpdatedState(boxHeight)
+        val currentSucceeded by rememberUpdatedState(succeeded)
+        val currentFailed by rememberUpdatedState(failed)
+        val currentRemote by rememberUpdatedState(remote)
+        val currentOnTap by rememberUpdatedState(onTap)
+
+        val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+            if (!currentSucceeded) return@rememberTransformableState
+            val previousScale = scale
+            val nextScale = (previousScale * zoomChange).coerceIn(IMAGE_VIEWER_MIN_SCALE, IMAGE_VIEWER_MAX_SCALE)
+            val ratio = if (previousScale > 0f) nextScale / previousScale else 1f
+            scale = nextScale
+            offset = clampZoomOffset(
+                offset = offset * ratio + panChange,
+                scale = nextScale,
+                containerWidth = currentBoxW,
+                containerHeight = currentBoxH,
+                intrinsicWidth = intrinsicW,
+                intrinsicHeight = intrinsicH,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .transformable(
+                    state = transformState,
+                    canPan = { scale > 1.01f },
+                    lockRotationOnZoomPan = true,
+                )
+                .pointerInput(url, bitmap) {
+                    detectTapGestures(
+                        onTap = {
+                            if (currentFailed) {
+                                currentRemote?.restart()
+                            } else {
+                                currentOnTap?.invoke(currentSucceeded, scale > 1.01f)
+                            }
+                        },
+                        onDoubleTap = { tap ->
+                            if (!currentSucceeded) return@detectTapGestures
+                            val (nextScale, nextOffset) = doubleTapZoom(
+                                currentScale = scale,
+                                tap = tap,
+                                containerWidth = currentBoxW,
+                                containerHeight = currentBoxH,
+                                intrinsicWidth = intrinsicW,
+                                intrinsicHeight = intrinsicH,
+                            )
+                            scale = nextScale
+                            offset = nextOffset
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (painter != null) {
+                Image(
+                    painter = painter,
+                    contentDescription = listOfNotNull(label, detail).joinToString(" · "),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
+                )
+            }
+            when {
+                painter == null -> Text(
+                    text = stringResource(Res.string.timeline_image_load_failed),
+                    style = TimelineTheme.type.caption,
+                    color = indicatorColor.copy(alpha = 0.85f),
+                )
+                state == null || state is AsyncImagePainter.State.Success -> Unit
+                // A spinner that never resolves is the dishonest failure this viewer must not
+                // have; say the image could not be loaded instead.
+                state is AsyncImagePainter.State.Error -> Text(
+                    text = stringResource(Res.string.timeline_image_load_failed),
+                    style = TimelineTheme.type.caption,
+                    color = indicatorColor.copy(alpha = 0.85f),
+                )
+                else -> CircularProgressIndicator(
+                    modifier = Modifier.size(28.dp),
+                    color = indicatorColor.copy(alpha = 0.7f),
+                    strokeWidth = 2.dp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-viewport zoomable preview for a project image file inside `FilesPanel`.
+ *
+ * Uses the exact same [ZoomableImage] engine as [ImageViewerPage]; pinch or double-tap zooms
+ * directly in place, and a single tap at 1x opens the edge-to-edge full-screen lightbox.
+ */
+@Composable
+internal fun ZoomableProjectImage(
+    source: ImageSource,
+    label: String,
+    detail: String? = null,
+    onDownload: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val resolved = rememberImageUrl(source)
+    val url = (resolved as? ResolvedUrl.Ready)?.url
+    val openViewer = LocalOpenImageViewer.current
+    val indicatorColor = riffet.ui.theme.LocalRiffetColors.current.fg3
+    when {
+        resolved is ResolvedUrl.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp),
+                color = indicatorColor.copy(alpha = 0.7f),
+                strokeWidth = 2.dp,
+            )
+        }
+        url == null -> Box(modifier, contentAlignment = Alignment.Center) {
+            UnavailableBox(label = label)
+        }
+        else -> ZoomableImage(
+            url = url,
+            label = label,
+            detail = detail,
+            modifier = modifier,
+            indicatorColor = indicatorColor,
+            onTap = { succeeded, zoomed ->
+                if (succeeded && !zoomed) {
+                    openViewer(ImageViewerRequest(url, label, detail, onDownload))
+                }
+            },
+        )
+    }
+}
+
 /**
  * The page itself, with no window around it, so a snapshot probe can render it off-device.
  *
@@ -382,65 +615,16 @@ internal fun ImageViewerPage(
     onDismiss: () -> Unit,
     onDownload: (() -> Unit)? = null,
 ) {
-    var scale by remember(url, bitmap) { mutableStateOf(1f) }
-    var offset by remember(url, bitmap) { mutableStateOf(Offset.Zero) }
-    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        scale = (scale * zoomChange).coerceIn(1f, 6f)
-        offset = if (scale <= 1f) Offset.Zero else offset + panChange
-    }
-
-    // BoxWithConstraints, not WindowInfo.containerSize: the latter is a skiko-only default and
-    // does not exist on the Android target this app actually ships. The layout's own constraints
-    // are the portable, and more honest, answer.
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        val widthPx = constraints.maxWidth
-        val heightPx = constraints.maxHeight
-        // Decode at twice the viewport for pinch zoom. Unbounded axes use the current display.
-        val remote = if (bitmap == null) rememberRiffetPainter(
-            checkNotNull(url),
-            widthPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
-            heightPx.takeIf { it in 1..20_000 }?.times(2) ?: riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE,
-            viewer = true,
-        ) else null
-        val painter = remote ?: remember(bitmap) { BitmapPainter(checkNotNull(bitmap)) }
-        val state = remote?.state?.collectAsState()?.value
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .transformable(state = transformState, lockRotationOnZoomPan = true)
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painter,
-                contentDescription = listOfNotNull(label, detail).joinToString(" · "),
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-            )
-            when (state) {
-                null, is AsyncImagePainter.State.Success -> Unit
-                // A spinner that never resolves is the dishonest failure this viewer must not
-                // have; say the image could not be loaded instead.
-                is AsyncImagePainter.State.Error -> Text(
-                    text = stringResource(Res.string.timeline_image_load_failed),
-                    style = TimelineTheme.type.caption,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
-                else -> CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = Color.White.copy(alpha = 0.7f),
-                    strokeWidth = 2.dp,
-                )
-            }
-        }
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        ZoomableImage(
+            url = url,
+            bitmap = bitmap,
+            label = label,
+            detail = detail,
+            modifier = Modifier.fillMaxSize(),
+            indicatorColor = Color.White,
+            onTap = { _, _ -> onDismiss() },
+        )
 
         ImageViewerInfoBar(
             onDownload = onDownload,

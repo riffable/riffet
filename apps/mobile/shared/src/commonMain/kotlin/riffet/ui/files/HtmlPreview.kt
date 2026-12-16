@@ -140,6 +140,7 @@ private class SiteState(var showing: String, var renewed: String? = null, var ve
 internal fun HtmlSitePreview(api: RiffetApi, projectId: String, entry: String, version: String?, onPage: (String) -> Unit, modifier: Modifier) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val pageBg = LocalRiffetSurfaces.current.page
+    val readFailed = stringResource(Res.string.files_html_read_failed)
     val state = remember(api, projectId, entry) { SiteState(entry, version = version) }
     var load by remember(api, projectId, entry) { mutableStateOf(SiteLoad(entry, 0)) }
     var url by remember(api, projectId, entry) { mutableStateOf<String?>(null) }
@@ -187,7 +188,7 @@ internal fun HtmlSitePreview(api: RiffetApi, projectId: String, entry: String, v
     } else Box(modifier.background(pageBg)) {
         // Keep the WebView covered with the page surface until its first main-frame load completes,
         // avoiding Android's default white WebView flash before page content paints.
-        if (url != null) PlatformSitePreview(url, Modifier.fillMaxSize(), onPage = reportPage, onError = { failure = it })
+        if (url != null) PlatformSitePreview(url, Modifier.fillMaxSize(), onPage = reportPage, onError = { failure = it.ifBlank { readFailed } })
         if (url == null || !pageReady) Box(
             Modifier.matchParentSize().background(pageBg),
             contentAlignment = Alignment.Center,

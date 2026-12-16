@@ -115,7 +115,6 @@ import riffet.ui.state.supportsNativeTerminal
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
-import riffet.shared.nativeSetModel
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
@@ -200,7 +199,6 @@ import riffet_mobile.shared.generated.resources.session_profile_restart_title
 import riffet_mobile.shared.generated.resources.session_profile_restart_effect
 import riffet_mobile.shared.generated.resources.session_profile_restart
 import riffet_mobile.shared.generated.resources.session_profile_pending
-import riffet_mobile.shared.generated.resources.session_resume
 import riffet_mobile.shared.generated.resources.session_resume_failed
 import riffet_mobile.shared.generated.resources.session_restore
 import riffet_mobile.shared.generated.resources.timeline_interaction_answer_in_terminal
@@ -384,8 +382,6 @@ fun SessionScreen(
 
     var profileRestartTarget by remember(current.id) { mutableStateOf<riffet.contracts.SessionNativeRuntime?>(null) }
     var restartingProfile by remember(current.id) { mutableStateOf(false) }
-    // Reopening and 重启并应用 both start the CLI; only one may run at a time.
-    var resuming by remember(current.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
@@ -548,7 +544,7 @@ fun SessionScreen(
         }
     }
     val stopping = sendState.interrupting || foreground?.phase == "stopping"
-    val resumingTurn = running?.native?.standing?.status == RunStatus.RESUMING || running?.native?.stage == "resuming" || (resuming && !stopping)
+    val resumingTurn = running?.native?.standing?.status == RunStatus.RESUMING || running?.native?.stage == "resuming"
     val sendingTurn = !resumingTurn && (running?.native?.standing?.status == RunStatus.SENDING || running?.native?.stage == "sending")
     val serverCompacting = status?.activity?.compacting == true || presentation?.dock?.compacting == true
     val timelineCompacting = remember(layout) { showsRunningCompaction(layout.entries) }
@@ -657,7 +653,7 @@ fun SessionScreen(
             onConfirm = {
                     val binding = profileRestartTarget
                     profileRestartTarget = null
-                    if (api != null && binding != null && !restartingProfile && !resuming) {
+                    if (api != null && binding != null && !restartingProfile) {
                         restartingProfile = true
                         scope.launch {
                             try { store.restartSelected(current.id, binding.fingerprint, binding.address) }
@@ -669,7 +665,6 @@ fun SessionScreen(
             },
         )
     }
-    // 待恢复 → 恢复: a CLI that is not running is reopened from the header, as iOS does (`needsResume`).
     rememberResourceEnvironment()
     val conversation = conversationStatus(
         session = current,
@@ -677,51 +672,11 @@ fun SessionScreen(
         connection = connection,
         runs = runs,
         interaction = interaction,
-        reopening = resuming,
+        reopening = false,
         supportsTerminal = supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR),
         requiresLiveTerminal = detail?.capabilities?.requiresLiveTerminal == true,
     )
-    // Until the status arrives, `live` is the list's guess: a session the list shows asleep gets 恢复 at once rather than
-    // after the sync, so the bar does not change as the page opens.
-    val needsResume = !conversation.live && !conversation.archived &&
-        !conversation.starting && conversation.connectionNotice == null
     val resumeFailed = stringResource(Res.string.session_resume_failed)
-    val resume: (() -> Unit)? = if (api != null && (resuming || (needsResume && detail?.capabilities?.supportsResume == true))) {
-        {
-            if (!resuming && !restartingProfile) {
-                resuming = true
-                scope.launch {
-                    try {
-                        // Align with web `useNativeLifecycle.reopen`: normalize an outdated stored model before reopening.
-                        val stored = current.model
-                        val catalogList = detail?.catalog.orEmpty()
-                        if (!stored.isNullOrBlank() && catalogList.isNotEmpty() && current.archivedAt == null) {
-                            val resolved = riffet.ui.pickers.resolveModelSelection(catalogList, stored)
-                            val normalized = riffet.ui.pickers.catalogSelection(catalogList, resolved.model, resolved.params)
-                            if (normalized.isNotBlank() && normalized != stored) {
-                                try {
-                                    api.forServer(api.serverOf(current.id)).nativeSetModel(current.id, normalized)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Throwable) {
-                                    // Non-fatal: let resumeSelected proceed with the existing model.
-                                }
-                            }
-                        }
-                        store.resumeSelected(current.id)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: resumeFailed)
-                    } finally {
-                        resuming = false
-                    }
-                }
-            }
-        }
-    } else {
-        null
-    }
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
     val canStartTerminal = api != null && current.archivedAt == null && current.terminalHold == null &&
         supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
@@ -810,7 +765,7 @@ fun SessionScreen(
                 kind = "profile",
                 text = profilePendingText,
                 tone = SettingsNoticeKind.INFO,
-                actionLabel = profileRestartLabel.takeIf { api != null && current.nativeRuntime != null && !restartingProfile && !resuming },
+                actionLabel = profileRestartLabel.takeIf { api != null && current.nativeRuntime != null && !restartingProfile },
             ),
         )
     } else {
@@ -1050,23 +1005,15 @@ fun SessionScreen(
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
                         if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else if (header != null) header.content {
-                            if (resume != null && connection !is RiffetConnectionState.Failed) {
-                                ResumeAction(resuming = resuming, enabled = !restartingProfile && serverBadge?.offline != true, onClick = resume)
-                            } else {
-                                ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
-                            }
+                            ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
                         } else SessionTopBar(
                             session = current,
-                            connection = connection,
                             connectionView = connectionView,
                             onBack = onBack,
                             onOpenMenu = onOpenMenu,
                             member = member,
                             onOpenDetails = onOpenDetails,
                             onRetry = { store.retryConnection() },
-                            onResume = resume,
-                            resuming = resuming,
-                            resumeEnabled = !restartingProfile && serverBadge?.offline != true,
                             serverBadge = serverBadge,
                             projectLine = projectLine,
                         )
@@ -1663,17 +1610,12 @@ fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfirm: (Stri
 @Composable
 private fun SessionTopBar(
     session: Session,
-    connection: RiffetConnectionState,
     connectionView: riffet.ui.state.ConnectionView,
     onBack: () -> Unit,
     onOpenMenu: (() -> Unit)?,
     member: riffet.contracts.AgentMember?,
     onOpenDetails: () -> Unit,
     onRetry: () -> Unit,
-    /** Present while the CLI is not running and can be reopened (or is being reopened). */
-    onResume: (() -> Unit)? = null,
-    resuming: Boolean = false,
-    resumeEnabled: Boolean = true,
     serverBadge: riffet.ui.home.ServerBadgeInfo? = null,
     projectLine: String? = null,
 ) {
@@ -1736,11 +1678,7 @@ private fun SessionTopBar(
                 }
             }
         }
-        if (onResume != null && connection !is RiffetConnectionState.Failed) {
-            ResumeAction(resuming = resuming, enabled = resumeEnabled, onClick = onResume)
-        } else {
-            ConnectionIndicator(view = connectionView, onRetry = onRetry)
-        }
+        ConnectionIndicator(view = connectionView, onRetry = onRetry)
         // Last in the bar: unified info entry across phone, tablet and team conversation headers.
         PageBarAction(
             icon = RiffetIcons.Info,
@@ -1748,35 +1686,6 @@ private fun SessionTopBar(
             onClick = onOpenDetails,
             tint = colors.fg2,
         )
-    }
-}
-
-/**
- * 恢复 in a conversation's bar (mobile.md「连接状态」): a calm small icon matching the adjacent
- * detail action's visual weight, not a filled pill; 恢复 is its accessible name. While the CLI
- * starts it is the bar's small spinner.
- */
-@Composable
-private fun ResumeAction(resuming: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val colors = LocalRiffetColors.current
-    val metrics = LocalInterfaceStyle.current.metrics
-    val surfaces = LocalRiffetSurfaces.current
-    if (resuming) {
-        val startingLabel = stringResource(Res.string.session_state_starting)
-        Box(Modifier.size(metrics.controlHeight).semantics { stateDescription = startingLabel }, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(modifier = Modifier.size(metrics.smallIconSize * 0.875f), color = colors.fg3, strokeWidth = metrics.hairlineWidth * 1.5f)
-        }
-    } else {
-        Box(Modifier.size(metrics.controlHeight), contentAlignment = Alignment.Center) {
-            RiffetIconButton(onClick = onClick, enabled = enabled) {
-                Icon(
-                    RiffetIcons.Refresh,
-                    contentDescription = stringResource(Res.string.session_resume),
-                    tint = if (enabled) colors.fg2 else surfaces.disabledContent,
-                    modifier = Modifier.size(metrics.smallIconSize),
-                )
-            }
-        }
     }
 }
 

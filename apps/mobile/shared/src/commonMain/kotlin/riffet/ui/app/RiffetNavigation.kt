@@ -64,23 +64,30 @@ class RiffetNavigation {
         internal set(value) = setPage(RiffetPage.Abilities, value)
     /** The project the 能力 page is scoped to; null is the assistant's. */
     internal var abilitiesProject: String? by mutableStateOf(null)
-    /** 扩展管理, opened from the drawer over the workbench. */
-    var extensionsOpen: Boolean
-        get() = pages.contains { it == RiffetPage.Extensions }
-        internal set(value) = setPage(RiffetPage.Extensions, value)
+    /** 插件中心, opened from the drawer over the workbench. */
+    var pluginsOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Plugins }
+        internal set(value) = setPage(RiffetPage.Plugins, value)
     /** The 团队 tab's page over the tabs: the new-member form. */
     internal var teamPage: TeamPage? by mutableStateOf(null)
     var pairingRequested: Boolean
         get() = pages.contains { it == RiffetPage.Pairing }
         internal set(value) = setPage(RiffetPage.Pairing, value)
-    internal var panel: ProjectPanel?
-        get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Panel)?.panel }.lastOrNull()
-        set(value) {
-            if (value == null) pages.removeFrom { it is RiffetPage.Panel }
-            else if (pages.current !is RiffetPage.Panel || panel != value) {
-                pages.push(RiffetPage.Panel(value, fileTarget))
-            }
+    internal fun openPanel(panel: ProjectPanel, projectId: String, sessionId: String, file: FileTarget? = null) {
+        val current = pages.current as? RiffetPage.Panel
+        if (current == null || current.panel != panel || current.projectId != projectId || current.sessionId != sessionId || current.file != file) {
+            pages.push(RiffetPage.Panel(panel, projectId, sessionId, file))
         }
+    }
+
+    internal fun openFiles(session: Session, path: String? = null, line: Int? = null, visualization: Boolean = false) {
+        val target = path?.let { FileTarget(it, line, visualization) }
+        openPanel(ProjectPanel.FILES, session.projectId, session.id, target)
+    }
+
+    internal fun openGit(session: Session) {
+        openPanel(ProjectPanel.GIT, session.projectId, session.id)
+    }
     internal var subagent: SubagentTarget?
         get() = pages.entries.mapNotNull { (it.route as? RiffetPage.Subagent)?.target }.lastOrNull()
         set(value) {
@@ -105,14 +112,12 @@ class RiffetNavigation {
         ownerPageRequested = false
         projectId = null
         scope = null
-        fileTarget = null
         pairingAddress = null
         pairingScan = false
         restored = skipRestore
         focus = null
     }
 
-    internal var fileTarget: FileTarget? by mutableStateOf(null)
     internal var restored = false
     /** A newer destination supersedes any link waiting for the list or folder waiting for the server. */
     internal var requested: WorkbenchRequest? by mutableStateOf(null)
@@ -158,6 +163,7 @@ class RiffetNavigation {
         restored = true
         statsOpen = false
         downloadsOpen = false
+        pluginsOpen = false
         pairingRequested = false
         if (inAssistant || member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
             close()
@@ -358,8 +364,13 @@ internal sealed interface RiffetPage {
     data object ReleaseNotes : RiffetPage
     data object Downloads : RiffetPage
     data object Abilities : RiffetPage
-    data object Extensions : RiffetPage
-    data class Panel(val panel: ProjectPanel, val file: FileTarget? = null) : RiffetPage
+    data object Plugins : RiffetPage
+    data class Panel(
+        val panel: ProjectPanel,
+        val projectId: String,
+        val sessionId: String,
+        val file: FileTarget? = null,
+    ) : RiffetPage
     data class Subagent(val target: SubagentTarget) : RiffetPage
     data class Terminal(val target: TerminalTarget) : RiffetPage
     data class AgentSettings(val session: Session, val launchOnly: Boolean) : RiffetPage

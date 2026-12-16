@@ -1,8 +1,10 @@
 package riffet.ui.preview
 
 import android.annotation.SuppressLint
+import android.net.http.SslError
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.net.Uri
@@ -287,6 +289,7 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
     val origin = remember(url) { url?.let(Uri::parse) }
     val currentOrigin by rememberUpdatedState(origin)
     val loadState = remember { WebViewLoadState() }
+    val transport = remember { AndroidSiteTransport() }
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) { AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -312,7 +315,18 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val target = request.url
                         if (target.scheme in setOf("about", "data", "blob")) return null
-                        if (target.isSiteOf(currentOrigin)) return null
+                        if (target.isSiteOf(currentOrigin)) {
+                            return transport.response(request) { message ->
+                                if (request.isForMainFrame) {
+                                    view.post {
+                                        if (!loadState.released) {
+                                            view.alpha = 1f
+                                            reportError(message)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (target.scheme == "https" && target.host?.lowercase() in previewHosts && target.port in setOf(-1, 443) && target.userInfo == null) return null
                         return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                     }
@@ -349,6 +363,14 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
                             reportError(error.description.toString())
                         }
                     }
+
+                    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                        handler.cancel()
+                        if (!loadState.released && error.url?.let(Uri::parse)?.isSiteOf(currentOrigin) == true) {
+                            view.alpha = 1f
+                            reportError("")
+                        }
+                    }
                 }
             }
         },
@@ -364,6 +386,7 @@ internal actual fun PlatformSitePreview(url: String?, modifier: Modifier, onPage
         onRelease = { view ->
             loadState.released = true
             loadState.token += 1L
+            transport.close()
             view.stopLoading()
             view.destroy()
         },

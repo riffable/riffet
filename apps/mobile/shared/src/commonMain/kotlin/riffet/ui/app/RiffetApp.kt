@@ -431,12 +431,18 @@ fun RiffetApp(
                                         onBack = back,
                                         agent = "claude",
                                     )
-                                    RiffetPage.Extensions -> if (api != null) ExtensionsPage(
+                                    RiffetPage.Plugins -> if (api != null) riffet.ui.plugins.PluginsPage(
                                         api = api,
-                                        // The project 设置's own 扩展管理 opens on.
-                                        projectId = navigation.projectId ?: store.list.collectAsState().value.projects.firstOrNull { !it.isAssistant }?.id,
-                                        title = stringResource(Res.string.settings_extra_section_extensions),
                                         onBack = back,
+                                        onOpenSession = { id ->
+                                            navigation.pluginsOpen = false
+                                            navigation.request(id)
+                                        },
+                                        sessionTitle = { id -> store.list.value.sessions.firstOrNull { it.id == id }?.shownTitle },
+                                        onOpenAgents = {
+                                            navigation.pluginsOpen = false
+                                            navigation.tab = HomeTab.SETTINGS
+                                        },
                                     )
                                     RiffetPage.Downloads -> DownloadsScreen(
                                         api = api,
@@ -444,23 +450,21 @@ fun RiffetApp(
                                         onBack = back,
                                     )
                                     is RiffetPage.Panel -> {
-                                        val open = navigation.session
-                                        if (api != null && open != null) {
+                                        if (api != null) {
                                             when (page.panel) {
                                                 ProjectPanel.GIT -> GitPanel(
-                                                    api = api, projectId = open.projectId, sessionId = open.id,
+                                                    api = api, projectId = page.projectId, sessionId = page.sessionId,
                                                     onBack = back,
                                                     writeScope = scope,
                                                     onOpenFile = { path, line ->
-                                                        navigation.fileTarget = FileTarget(path, line)
-                                                        navigation.panel = ProjectPanel.FILES
+                                                        navigation.openPanel(ProjectPanel.FILES, page.projectId, page.sessionId, FileTarget(path, line))
                                                     },
                                                 )
                                                 ProjectPanel.FILES -> FilesPanel(
                                                     cache = installed.fileCache,
                                                     api = api,
-                                                    projectId = open.projectId,
-                                                    projectName = store.list.value.projects.firstOrNull { it.id == open.projectId }?.name ?: open.projectId,
+                                                    projectId = page.projectId,
+                                                    projectName = store.list.value.projects.firstOrNull { it.id == page.projectId }?.name ?: page.projectId,
                                                     onBack = back,
                                                     initialPreviewPath = page.file?.path,
                                                     initialPreviewLine = page.file?.line,
@@ -471,6 +475,7 @@ fun RiffetApp(
                                     }
                                     is RiffetPage.Subagent -> {
                                         val parent = store.selected.collectAsState().value
+                                        val owner = navigation.session ?: parent
                                         val openTerminal: (() -> Unit)? = parent?.terminalId?.let { id ->
                                             { navigation.terminal = TerminalTarget(id, parent.title) }
                                         }
@@ -478,17 +483,15 @@ fun RiffetApp(
                                             SubagentScreen(
                                                 store = store, target = page.target,
                                                 project = store.list.collectAsState().value.projects.firstOrNull {
-                                                    it.id == (navigation.session?.projectId ?: parent?.projectId)
+                                                    it.id == owner?.projectId
                                                 },
                                                 onBack = back,
                                                 onReturnToSession = { navigation.subagent = null },
-                                                onOpenFile = { path, line ->
-                                                    navigation.fileTarget = FileTarget(path, line)
-                                                    navigation.panel = ProjectPanel.FILES
+                                                onOpenFile = owner?.let { current ->
+                                                    { path, line -> navigation.openFiles(current, path, line) }
                                                 },
-                                                onOpenVisualization = { path ->
-                                                    navigation.fileTarget = FileTarget(path, null, visualization = true)
-                                                    navigation.panel = ProjectPanel.FILES
+                                                onOpenVisualization = owner?.let { current ->
+                                                    { path -> navigation.openFiles(current, path, visualization = true) }
                                                 },
                                                 api = api,
                                             )

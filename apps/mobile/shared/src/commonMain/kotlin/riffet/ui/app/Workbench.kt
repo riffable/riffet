@@ -421,18 +421,12 @@ internal fun Workbench(
                     onOpenSession = openSession,
                     onOpenSubagent = { target -> openSubagent(target, panes) },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
-                    onOpenGit = { navigation.panel = ProjectPanel.GIT },
+                    onOpenGit = { navigation.openGit(open) },
                     onOpenAgentSettings = if (api != null && open.agent != "chat" && !list.objectServers.containsKey(open.id)) ({
                         launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
                     }) else null,
-                    onOpenFile = { path, line ->
-                        navigation.fileTarget = FileTarget(path, line)
-                        navigation.panel = ProjectPanel.FILES
-                    },
-                    onOpenVisualization = { path ->
-                        navigation.fileTarget = FileTarget(path, null, visualization = true)
-                        navigation.panel = ProjectPanel.FILES
-                    },
+                    onOpenFile = { path, line -> navigation.openFiles(open, path, line) },
+                    onOpenVisualization = { path -> navigation.openFiles(open, path, visualization = true) },
                     focus = navigation.focus
                         ?.takeIf { it.sessionId == open.id }
                         ?.let { TimelineFocusTarget(it.sequence, it.token) },
@@ -612,9 +606,9 @@ internal fun Workbench(
                         navigation.drawerOpen = false
                         importScope = ImportScope(null)
                     },
-                    onExtensions = {
+                    onPlugins = {
                         navigation.drawerOpen = false
-                        navigation.extensionsOpen = true
+                        navigation.pluginsOpen = true
                     },
                     operationScope = connectionScope,
                     connectionOperation = navigation.connectionOperation,
@@ -656,14 +650,8 @@ internal fun Workbench(
                         SubagentScreen(
                             store = store, target = child, project = list.projects.firstOrNull { it.id == open.projectId },
                             onBack = back, onReturnToSession = back, api = api,
-                            onOpenFile = { path, line ->
-                                navigation.fileTarget = FileTarget(path, line)
-                                navigation.panel = ProjectPanel.FILES
-                            },
-                            onOpenVisualization = { path ->
-                                navigation.fileTarget = FileTarget(path, null, visualization = true)
-                                navigation.panel = ProjectPanel.FILES
-                            },
+                            onOpenFile = { path, line -> navigation.openFiles(open, path, line) },
+                            onOpenVisualization = { path -> navigation.openFiles(open, path, visualization = true) },
                         )
                     }
                 } else if (open != null) {
@@ -673,15 +661,9 @@ internal fun Workbench(
                         project = list.projects.firstOrNull { it.id == open.projectId },
                         api = api,
                         controller = controller,
-                        onOpenGit = { navigation.panel = ProjectPanel.GIT },
-                        onOpenFiles = {
-                            navigation.fileTarget = null
-                            navigation.panel = ProjectPanel.FILES
-                        },
-                        onOpenFile = { path, line ->
-                            navigation.fileTarget = FileTarget(path, line)
-                            navigation.panel = ProjectPanel.FILES
-                        },
+                        onOpenGit = { navigation.openGit(open) },
+                        onOpenFiles = { navigation.openFiles(open) },
+                        onOpenFile = { path, line -> navigation.openFiles(open, path, line) },
                         onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
                         marks = installed.marks,
                         onRename = { renaming = true },
@@ -878,14 +860,8 @@ internal fun Workbench(
                                                             onOpenAgentSettings = if (api != null && main.agent != "chat" && !list.objectServers.containsKey(main.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(main, launchOnly))
                                                             }) else null,
-                                                            onOpenFile = { path, line ->
-                                                                navigation.fileTarget = FileTarget(path, line)
-                                                                navigation.panel = ProjectPanel.FILES
-                                                            },
-                                                            onOpenVisualization = { path ->
-                                                                navigation.fileTarget = FileTarget(path, null, visualization = true)
-                                                                navigation.panel = ProjectPanel.FILES
-                                                            },
+                                                            onOpenFile = { path, line -> navigation.openFiles(main, path, line) },
+                                                            onOpenVisualization = { path -> navigation.openFiles(main, path, visualization = true) },
                                                             focus = navigation.focus
                                                                 ?.takeIf { it.sessionId == main.id }
                                                                 ?.let { TimelineFocusTarget(it.sequence, it.token) },
@@ -940,6 +916,8 @@ internal fun Workbench(
                                                             onOpenAgentSettings = if (api != null && assistantMain.agent != "chat" && !list.objectServers.containsKey(assistantMain.id)) ({
                                                                 launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
                                                             }) else null,
+                                                            onOpenFile = { path, line -> navigation.openFiles(assistantMain, path, line) },
+                                                            onOpenVisualization = { path -> navigation.openFiles(assistantMain, path, visualization = true) },
                                                             focus = navigation.focus
                                                                 ?.takeIf { it.sessionId == assistantMain.id }
                                                                 ?.let { TimelineFocusTarget(it.sequence, it.token) },

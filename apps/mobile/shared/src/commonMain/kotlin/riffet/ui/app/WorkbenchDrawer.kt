@@ -160,7 +160,7 @@ internal fun WorkbenchDrawer(
     onDownloads: () -> Unit,
     onStats: () -> Unit,
     onTerminalSessions: () -> Unit,
-    onExtensions: () -> Unit,
+    onPlugins: () -> Unit,
     operationScope: CoroutineScope,
     connectionOperation: MutableState<String?>,
     onAddServer: (() -> Unit)? = null,
@@ -193,7 +193,7 @@ internal fun WorkbenchDrawer(
                         if (downloadsSupported) PageBarAction(RiffetIcons.Download, stringResource(Res.string.session_downloads), onDownloads)
                         if (api != null) {
                             PageBarAction(RiffetIcons.SquareTerminal, stringResource(Res.string.drawer_terminal_sessions), onTerminalSessions)
-                            PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.settings_extensions), onExtensions)
+                            PageBarAction(RiffetIcons.LayoutGrid, stringResource(Res.string.plugins_title), onPlugins)
                         }
                     }
                 },
@@ -249,7 +249,7 @@ internal fun WorkbenchDrawer(
                 }
                 if (api != null) {
                     PaneRow(stringResource(Res.string.drawer_terminal_sessions), leading = { PaneIcon(RiffetIcons.SquareTerminal) }, onClick = onTerminalSessions)
-                    PaneRow(stringResource(Res.string.settings_extensions), leading = { PaneIcon(RiffetIcons.Puzzle) }, onClick = onExtensions)
+                    PaneRow(stringResource(Res.string.plugins_title), leading = { PaneIcon(RiffetIcons.LayoutGrid) }, onClick = onPlugins)
                 }
             }
         }

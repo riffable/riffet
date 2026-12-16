@@ -63,7 +63,7 @@ internal class AndroidPreviewMedia(private val document: PreviewDocument.Media, 
 }
 
 /** Chromium's intercepted-stream loader seeks even on a 206. It may skip the offset locally, but reads always return server bytes. */
-private class WebViewMediaStream(
+internal class WebViewMediaStream(
     input: InputStream,
     private var offset: Long,
     private val length: Long,

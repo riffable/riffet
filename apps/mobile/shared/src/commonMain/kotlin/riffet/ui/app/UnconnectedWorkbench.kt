@@ -106,7 +106,7 @@ internal fun UnconnectedWorkbench(
                     },
                     onStats = {},
                     onTerminalSessions = {},
-                    onExtensions = {},
+                    onPlugins = {},
                     operationScope = scope,
                     connectionOperation = navigation.connectionOperation,
                     onAddServer = { navigation.drawerOpen = false; navigation.requestPairing() },

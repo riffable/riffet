@@ -1,12 +1,17 @@
 package riffet.shared
 
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.request
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.contentLength
+import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.json.buildJsonObject
@@ -121,6 +126,76 @@ suspend fun <T> RiffetApi.streamPreviewMedia(projectId: String, path: String, ra
         }
         read(PreviewMediaResponse(response.status.value, response.status.description, mimeType, headers, response.bodyAsChannel()))
     }
+
+class SiteResourceResponse internal constructor(
+    val status: Int,
+    val reason: String,
+    val mimeType: String,
+    val encoding: String?,
+    val headers: Map<String, String>,
+    val body: ByteReadChannel,
+)
+
+private val forwardedSiteRequestHeaders = setOf("accept", "range", "if-range", "sec-fetch-dest")
+private val skippedSiteResponseHeaders = setOf("content-type", "transfer-encoding", "connection", "set-cookie")
+
+/**
+ * Credential-free HTTP client for `/api/file-sites/<token>/...` responses: shares the platform's
+ * pinned TLS trust ([TransportPins]), `.local` DNS and [ServerRouting] without ever sending the
+ * device bearer token.
+ */
+private val fileSiteHttpClient: HttpClient by lazy {
+    createRiffetHttpClient().config { followRedirects = false }
+}
+
+/**
+ * Fetches one resource from a minted `/api/file-sites/<token>/...` address without device
+ * credentials, streaming its body inside [read].
+ */
+suspend fun <T> streamFileSite(
+    url: String,
+    method: String = "GET",
+    requestHeaders: Map<String, String> = emptyMap(),
+    mainFrame: Boolean = false,
+    client: HttpClient = fileSiteHttpClient,
+    read: suspend (SiteResourceResponse) -> T,
+): T {
+    require(url.contains("/api/file-sites/")) { "Only /api/file-sites/ URLs may use the file-site transport" }
+    val httpMethod = when (method.uppercase()) {
+        "GET" -> HttpMethod.Get
+        "HEAD" -> HttpMethod.Head
+        else -> throw IllegalArgumentException("Unsupported site method: $method")
+    }
+    var hasFetchDest = false
+    val forwarded = ArrayList<Pair<String, String>>(4)
+    for ((name, value) in requestHeaders) {
+        val lower = name.lowercase()
+        if (lower !in forwardedSiteRequestHeaders) continue
+        if (lower == "sec-fetch-dest") hasFetchDest = true
+        forwarded += name to value
+    }
+    if (!hasFetchDest && mainFrame) {
+        forwarded += "Sec-Fetch-Dest" to "document"
+    }
+    return client.prepareRequest(url) {
+        this.method = httpMethod
+        for ((name, value) in forwarded) header(name, value)
+    }.execute { response ->
+        val contentType = response.contentType()
+        val mimeType = contentType?.withoutParameters()?.toString() ?: "application/octet-stream"
+        val encoding = contentType?.parameter("charset")?.takeIf { it.isNotBlank() }
+        val status = response.status.value
+        val reason = response.status.description.ifBlank { "OK" }
+        val headers = buildMap {
+            response.headers.forEach { name, values ->
+                if (name.lowercase() !in skippedSiteResponseHeaders && values.isNotEmpty()) {
+                    put(name, values.joinToString(", "))
+                }
+            }
+        }
+        read(SiteResourceResponse(status, reason, mimeType, encoding, headers, response.bodyAsChannel()))
+    }
+}
 
 /**
  * The file as stored, named the way the server's `Content-Disposition` names it, written to the
