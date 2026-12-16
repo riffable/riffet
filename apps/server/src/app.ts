@@ -25,7 +25,8 @@ import { serverProfileBudget, type ServerProfile } from './memory/profile.js';
 import { startIntegrityCheck } from './storage/integrity.js';
 import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
 import { AppError } from './errors.js';
-import { agree, lifecycleOf } from './store/run-lifecycle.js';
+import { agree, executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
+import { ACTIVE_SESSION_STATES } from './store/shared.js';
 import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
 import { clearAuxiliaryAuthCache, completeForPlugin, pluginModelTargets, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
@@ -157,7 +158,7 @@ import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
 import { RiffetMcpService } from './riffet-mcp/service.js';
-import { RemoteJobDelivery } from './riffet-mcp/remote-delivery.js';
+import { RemoteJobDelivery, type RemoteJobSessionDeliveryState } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
 import { DeviceAdb, type AdbRunner } from './riffet-mcp/adb.js';
 import { registerDeviceRoutes } from './routes/devices.js';
@@ -289,8 +290,11 @@ export async function createApp(options: AppOptions = {}) {
   store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
+  let nativeBackendsRef:NativeBackendService|undefined;
+  let dispatchRef:NativeDispatcher|undefined;
   // Remote Execution 2.0 (docs/REMOTE-EXEC.md): target-side job host and environment info, plus the entry-side
-  // SSE completion delivery. `linksRef`/`orchestrationRef` are assigned further down; the closures read them lazily.
+  // SSE completion delivery. `linksRef`/`orchestrationRef`/`nativeBackendsRef`/`dispatchRef` are assigned further
+  // down; the closures read them lazily.
   const remoteJobs=new RemoteJobManager({stateDir, muxBin: muxExecutable()});
   const remoteInfo=new RemoteInfoService({
     capabilities: [
@@ -306,8 +310,59 @@ export async function createApp(options: AppOptions = {}) {
       try { return (store.getSession(sessionId).toolGroups??[]).includes(`server:${serverId}`); }
       catch { return false; }
     },
+    sessionState:(sessionId):RemoteJobSessionDeliveryState=>{
+      let session:import('../../../packages/contracts/src/index.js').Session;
+      try { session=store.getSession(sessionId); } catch { return 'unavailable'; }
+      if(session.archivedAt||session.kind!=='native')return 'unavailable';
+      const activeRuns=store.listActiveRuns(sessionId);
+      const active=ACTIVE_SESSION_STATES.has(session.state)||activeRuns.length>0;
+      if(!active)return 'idle';
+      if(session.state==='waiting'||session.state==='cancelling')return 'busy';
+      if(activeRuns.some(item=>lifecycleOf(item)?.ingress.kind==='unconfirmed_blocking'))return 'busy';
+      const status=nativeBackendsRef?.status(sessionId);
+      if(!status||status.interaction||status.phase==='attention'||!status.activeTurn)return 'busy';
+      return 'steerable';
+    },
+    deliverSteer:async(sessionId,text,commandId)=>{
+      if(!orchestrationRef)return {status:'unavailable'};
+      const attempt=await orchestrationRef.steer(sessionId,text,commandId);
+      if(attempt.status==='steered')return {status:'steered'};
+      if(attempt.status==='queued')return {status:'queued'};
+      if(attempt.status==='failed')return {status:'failed'};
+      return {status:'unavailable',reason:attempt.reason};
+    },
     deliver:(sessionId,text,commandId)=>{ orchestrationRef?.message(sessionId,text,commandId); },
+    cancelQueued:(sessionId,commandIds)=>{
+      if(!dispatchRef)return;
+      for(const commandId of commandIds){
+        const existing=store.findRunByCommand(sessionId,commandId);
+        if(!existing)continue;
+        const ingress=lifecycleOf(existing)?.ingress.kind;
+        if(ingress!=='queued'&&ingress!=='preparing')continue;
+        try { dispatchRef.cancel(sessionId,existing.id); }
+        catch(error){
+          if(error instanceof AppError&&(error.code==='RUN_ALREADY_DISPATCHED'||error.code==='RUN_NOT_FOUND'))continue;
+          throw error;
+        }
+      }
+    },
     log:(message,fields)=>console.warn(`[riffet] ${message}`,fields??{}),
+  });
+  const stopWatchingRemoteDeliveryRuns=store.onRunChanged(run=>{
+    const life=lifecycleOf(run);
+    const execution=life?executionOfLifecycle(life):undefined;
+    const stoppedByUser=Boolean(
+      (execution?.kind==='settled'&&execution.finality==='authoritative'&&execution.by==='user_stop')
+      ||(life?.ingress.kind==='unconfirmed_released'&&life.ingress.proof==='stop_confirmed'),
+    );
+    if(stoppedByUser){
+      const stoppedAt=execution?.kind==='settled'?execution.at:run.native?.timings?.interruptedAt;
+      remoteDelivery.onUserStop(run.sessionId,run.id,stoppedAt);
+    }
+    remoteDelivery.onSessionChanged(run.sessionId);
+  });
+  const stopWatchingRemoteDeliveryState=store.onSessionState(session=>{
+    remoteDelivery.onSessionChanged(session.id);
   });
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
   const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
@@ -458,7 +513,6 @@ export async function createApp(options: AppOptions = {}) {
   teamRef=team;
   const assistantStanding=new AssistantStanding({store,home:()=>assistantHome??=ensureAssistantHome(stateDir,assistantProject(store,stateDir).cwd),team:()=>team,
     compacting:sessionId=>consolidation?.compacting(sessionId)});
-  let nativeBackendsRef:NativeBackendService|undefined;
   const conversationRules=new ConversationRulesService({store,settings,resolveProfile:session=>{
     try{return nativeBackendsRef?.catalog.validateProfile(backendIdOf(session),session.backendProfileId);}catch{return undefined;}
   }});
@@ -496,6 +550,7 @@ export async function createApp(options: AppOptions = {}) {
   const beforeTurn=async(session:import('../../../packages/contracts/src/index.js').Session,run:import('../../../packages/contracts/src/index.js').Run,since:number)=>
     nativeBackends.isModelChat(session.backendId)?undefined:git.createTurnCheckpoint(store.getProject(session.projectId),{sessionId:session.id,runId:run.id,title:run.prompt.trim().split('\n')[0]!.slice(0,120)||'Turn',since});
   const dispatch=new NativeDispatcher(store,{...new DispatchFeed({service:nativeBackends,feed:journalFeed,store}).backend(),supportsTargetedStop:session=>nativeBackends.supportsTargetedStop(session)},dispatchRuntime,workspace,{beforeTurn,clock:awakeClock(),log:entry=>console.log(`[dispatch] ${JSON.stringify(entry)}`)});
+  dispatchRef=dispatch;
   terminal.onSessionInputAvailable=sessionId=>{dispatch.kick(sessionId);};
   // A provider that keeps names of its own (Codex) is told whenever the workbench or the reader names a conversation.
   const renameNative=(session:import('../../../packages/contracts/src/index.js').Session)=>{void nativeBackends.rename(session).catch(()=>undefined);};
@@ -1019,7 +1074,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

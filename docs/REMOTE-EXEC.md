@@ -119,10 +119,14 @@
 
 ### 6.3 异步完成回投（`RemoteJobDelivery`）
 
-- 与 `apps/server/src/agent-calls/delivery.ts` 保持同一并发不变量：**一个 `(sessionId, jobId)` 同一时刻只能由前台 `remote_wait` 或后台 SSE 回投二者之一交付**。
+- 与 `apps/server/src/agent-calls/delivery.ts` 保持同一并发与投递不变量：**一个 `(sessionId, jobId)` 同一时刻只能由前台 `remote_wait` / `remote_stop` / `remote_read` 或后台 SSE 回投二者之一交付**，且**不向运行中会话的用户排队队列堆积工具完成通知**。
 - 当 `remote_exec` 转入后台且 `notifyOnExit: true`：登记追踪条目，向目标机打开 `GET /api/remote/jobs/:jobId/events`（断线按指数退避重连，最多重试有限次，重连后先查终态）。
-- `remote_wait` 调用时持有前台租约；若作业在 `remote_wait` 期间结束，直接返回结果并标记已交付，彻底抑制重复消息。
-- 会话删除、移除 `server:<id>` 授权或 link 撤销时，立即关闭对应 SSE 流并丢弃追踪条目。
+- `remote_wait`、`remote_stop`、`remote_read` 调用时均持有前台租约；若调用拿到终态（或对端返回 `REMOTE_JOB_NOT_FOUND`），立即 `consume()` 抑制后台回投，并撤回同一 `jobId` 尚未派发的 `queued` Run（如 `steer_fallback` 产生的队列项）。
+- 收到 SSE `exit` 后立即关闭事件流，并按所属会话当前投递资格分流：
+  - **运行中且支持引导（`steerable`）**：经 `orchestration.steer` 以 `remote-job:<jobId>-steer` 实时注入当前回合（内联尾部预览受 `LINK_BUDGET.execSteerPreviewChars` 约束，截断处提示用 `remote_read` 读取），不进入用户排队区。
+  - **运行中但暂不可引导（`busy`，含后端不支持 steer、等待用户审批或存在未确认投递）**：先挂起在 `RemoteJobDelivery` 内存中，不提前写入 `runs` 队列；监听会话状态变化，一旦变为可引导或空闲再投递；挂起期间被前台消费或用户手动停止会话（`user_stop`）时直接丢弃，避免停止后立即被历史作业重新唤醒。
+  - **空闲（`idle`）**：经 `orchestration.message` 唤醒会话；若挂起期间积压了多条未消费完成事件，合并为一条汇总通知（`remote-job-batch:<digest>`）单次唤醒，避免连续开多轮。
+- 会话删除、归档、移除 `server:<id>` 授权或 link 撤销时，立即关闭对应 SSE 流并丢弃追踪条目。
 
 ### 6.4 所有权五问与四句核对（AIF §5.1.1–§5.1.2）
 
@@ -131,7 +135,7 @@
 1. **谁创建**：目标端 `RemoteJobManager` 创建 job 与 spool 目录；入口端 `RemoteJobDelivery` 创建后台完成订阅。
 2. **谁写**：目标端仅 `RemoteJobManager` 写 `stream.bin` 与 job 状态；入口端仅 `RemoteJobDelivery` 维护租约与执行完成回投。
 3. **按什么身份索引**：目标端按 `jobId`（UUID）主索引并绑定 `(linkServerId, origin)` 强制归属校验；入口端按 `(sessionId, serverId, jobId)` 索引。
-4. **谁释放**：目标端在终态满 `execJobRetentionMs`、总 spool 超 `execJobTotalSpoolBytes` 按最老已结束 LRU、link 撤销或服务关闭时释放；入口端在交付完成、`remote_wait` 消费、会话删除、撤权或关闭时释放。
+4. **谁释放**：目标端在终态满 `execJobRetentionMs`、总 spool 超 `execJobTotalSpoolBytes` 按最老已结束 LRU、link 撤销或服务关闭时释放；入口端在交付完成、`remote_wait` / `remote_stop` / `remote_read` 终态消费、用户手动停止会话丢弃挂起通知、会话删除/归档、撤权或关闭时释放，且单会话挂起退出上限受 `execMaxJobsTracked` 约束。
 5. **晚到的结果写给谁**：终态确立后晚到的管道数据直接丢弃；会话已删除或已撤权时晚到的 SSE 退出事件直接丢弃。
 
 **四句核对**
@@ -152,6 +156,8 @@
 | `execWaitMaxMs` | `270_000` | 单次工具调用前台等待硬上限（低于 330s MCP shim 上限） |
 | `execTimeoutMaxMs` | `60 * 60_000` | 远端后台作业最大生命周期（1 小时） |
 | `execInlinePreviewBytes` | `16 * 1024` | inline 预览上限（4 KiB 头 + 12 KiB 尾） |
+| `execDeliveryPreviewChars` | `4_000` | 空闲唤醒完成消息内联尾部预览上限 |
+| `execSteerPreviewChars` | `2_000` | 运行中 `steer` 注入完成消息内联尾部预览上限（超出提示用 `remote_read`） |
 | `execReadMaxBytes` | `128 * 1024` | `remote_read` 单次读取上限 |
 | `execJobMaxLogBytes` | `64 * 1024 * 1024` | 单作业落盘日志上限 |
 | `execJobTotalSpoolBytes` | `512 * 1024 * 1024` | 单机全部远程作业磁盘总上限 |

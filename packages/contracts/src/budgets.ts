@@ -1212,6 +1212,10 @@ export const LINK_BUDGET = {
   execOutputBytes: 256 * 1024,
   /** Inline preview byte budget (head + tail) returned by `POST /api/remote/jobs` and `wait`. */
   execInlinePreviewBytes: 16 * 1024,
+  /** Tail preview character budget included in an idle remote-job completion message. */
+  execDeliveryPreviewChars: 4_000,
+  /** Tail preview character budget injected inline when steering a running conversation; longer output points to `remote_read`. */
+  execSteerPreviewChars: 2_000,
   /** Default and maximum bytes returned by one `GET /api/remote/jobs/:id/log` call. */
   execReadDefaultBytes: 32 * 1024,
   execReadMaxBytes: 128 * 1024,

@@ -250,7 +250,7 @@ export async function callRemoteTool(
   if (name === 'remote_exec') return remoteExec(links, target, input, signal, origin, maxWait, delivery, session.id);
   if (name === 'remote_input') return remoteInput(links, target, input, signal, origin, serverRef);
   if (name === 'remote_wait') return remoteWait(links, target, input, signal, origin, maxWait, delivery, session.id, serverRef);
-  if (name === 'remote_read') return remoteRead(links, target, input, signal, origin, serverRef);
+  if (name === 'remote_read') return remoteRead(links, target, input, signal, origin, delivery, session.id, serverRef);
   if (name === 'remote_stop') return remoteStop(links, target, input, signal, origin, delivery, session.id, serverRef);
   if (name === 'remote_transfer') return remoteTransfer(links, target, input, signal, origin, options?.projectCwd, serverRef);
   if (name === 'remote_sync') return remoteSync(links, target, input, signal, origin, options?.projectCwd, serverRef);
@@ -446,6 +446,9 @@ async function remoteWait(
     });
     if (result.status !== 'running') delivery?.consume(sessionId, target.id, jobId);
     return { server: serverRef, ...result };
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'REMOTE_JOB_NOT_FOUND') delivery?.consume(sessionId, target.id, jobId);
+    throw error;
   } finally {
     releaseLease?.();
   }
@@ -459,6 +462,8 @@ async function remoteRead(
   input: Record<string, unknown>,
   signal: AbortSignal | undefined,
   origin: string,
+  delivery: RemoteJobDelivery | undefined,
+  sessionId: string,
   serverRef: { id: string; alias: string; name: string },
 ): Promise<Record<string, unknown>> {
   const jobId = requireJobId(input);
@@ -476,11 +481,20 @@ async function remoteRead(
   if (input.stripAnsi === true || input.stripAnsi === false) params.set('stripAnsi', String(input.stripAnsi));
 
   const query = params.toString();
-  const result = await links.requestJson<RemoteJobLogResult>(
-    target.id, 'GET', `/api/remote/jobs/${encodeURIComponent(jobId)}/log${query ? `?${query}` : ''}`, undefined,
-    { signal, timeoutMs: LINK_BUDGET.controlMs, origin },
-  );
-  return { server: serverRef, ...result };
+  const releaseLease = delivery?.acquireForeground(sessionId, target.id, jobId);
+  try {
+    const result = await links.requestJson<RemoteJobLogResult>(
+      target.id, 'GET', `/api/remote/jobs/${encodeURIComponent(jobId)}/log${query ? `?${query}` : ''}`, undefined,
+      { signal, timeoutMs: LINK_BUDGET.controlMs, origin },
+    );
+    if (result.status !== 'running') delivery?.consume(sessionId, target.id, jobId);
+    return { server: serverRef, ...result };
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'REMOTE_JOB_NOT_FOUND') delivery?.consume(sessionId, target.id, jobId);
+    throw error;
+  } finally {
+    releaseLease?.();
+  }
 }
 
 // --------------------------------------------------------------------------- remote_stop
@@ -498,11 +512,19 @@ async function remoteStop(
   const jobId = requireJobId(input);
   const stopSignal = parseEnum(input.signal, SIGNAL_CHOICES, 'signal');
   const body: RemoteJobStopRequest = { ...(stopSignal ? { signal: stopSignal } : {}) };
-  const result = await links.requestJson<RemoteJobStartResult>(target.id, 'POST', `/api/remote/jobs/${encodeURIComponent(jobId)}/stop`, body, {
-    signal, timeoutMs: LINK_BUDGET.controlMs + 10_000, origin,
-  });
-  if (result.status !== 'running') delivery?.consume(sessionId, target.id, jobId);
-  return { server: serverRef, ...result };
+  const releaseLease = delivery?.acquireForeground(sessionId, target.id, jobId);
+  try {
+    const result = await links.requestJson<RemoteJobStartResult>(target.id, 'POST', `/api/remote/jobs/${encodeURIComponent(jobId)}/stop`, body, {
+      signal, timeoutMs: LINK_BUDGET.controlMs + 10_000, origin,
+    });
+    if (result.status !== 'running') delivery?.consume(sessionId, target.id, jobId);
+    return { server: serverRef, ...result };
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'REMOTE_JOB_NOT_FOUND') delivery?.consume(sessionId, target.id, jobId);
+    throw error;
+  } finally {
+    releaseLease?.();
+  }
 }
 
 // --------------------------------------------------------------------------- remote_input
