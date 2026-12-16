@@ -3085,7 +3085,12 @@ fn integration_input_lease_delays_ack_and_quarantines_partial_writes() {
                 ))
                 .unwrap();
         }
-        let ack = owner.read_frame().unwrap();
+        let ack = loop {
+            let frame = owner.read_frame().unwrap();
+            if frame.req_id != 0 {
+                break frame;
+            }
+        };
         assert_eq!(ack.req_id, req_id);
         let receipt = serde_json::from_slice::<serde_json::Value>(&ack.payload).unwrap();
         if req_id == 100 {
@@ -3096,7 +3101,12 @@ fn integration_input_lease_delays_ack_and_quarantines_partial_writes() {
             assert_eq!(receipt["code"], "TERMINAL_WRITE_INCOMPLETE");
             let written = receipt["bytesWritten"].as_u64().unwrap();
             assert!((524288 - queued..524288).contains(&written));
-            let _release = owner.read_frame().unwrap();
+            let _release = loop {
+                let frame = owner.read_frame().unwrap();
+                if frame.req_id != 0 {
+                    break frame;
+                }
+            };
             let status = owner.request_json(&json!({"op":"status"})).unwrap();
             assert_eq!(status["ptyWriteQueueBytes"], 0);
             assert_eq!(status["inputIncomplete"], true);

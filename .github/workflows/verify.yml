@@ -229,6 +229,8 @@ jobs:
         run: |
           pnpm build:process
           node crates/riffet-process/smoke.cjs bin/process
+      - name: Native prose addon on Node 22.21
+        run: pnpm build:prose
       - name: Core runtime compatibility tests
         run: npx vitest run apps/server/src/store.test.ts apps/server/src/journal/journal.test.ts apps/server/src/storage/ apps/server/src/plugins-host/install.test.ts apps/server/src/links/links.test.ts apps/server/src/doctor.test.ts apps/server/src/previews/ apps/server/src/timeline/ apps/server/src/process/process.test.ts apps/server/src/tasks/tasks.test.ts
       - name: Production build on Node 22.21

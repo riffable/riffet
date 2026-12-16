@@ -155,7 +155,7 @@ mod linux {
         let mount = parent.metadata()?;
         let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
         check(unsafe { libc::fstatfs(parent.as_raw_fd(), &mut fs) })?;
-        if fs.f_type != libc::CGROUP2_SUPER_MAGIC {
+        if fs.f_type != libc::CGROUP2_SUPER_MAGIC as _ {
             return Err(io::ErrorKind::Unsupported.into());
         }
         for part in relative.components() {
