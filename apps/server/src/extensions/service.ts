@@ -244,7 +244,7 @@ export class ExtensionService {
     const relative = validateTargetPath(selected.contract, input.path);
     const scope = selected.contract.scope;
     const kind = selected.contract.kind;
-    const projection = ctx.backendId === 'claude' && selected.contract.id === 'user:mcp' ? 'claudeMcpServers' : undefined;
+    const projection = selected.projection;
     const descriptor = createTargetDocumentDescriptor(ctx, selected.root, scope, relative, kind, projection);
     const created = await createExtensionFile(descriptor, input.content, this.stateDir);
     // Re-discover the canonical item descriptor. Some providers share one JSON file for MCP and

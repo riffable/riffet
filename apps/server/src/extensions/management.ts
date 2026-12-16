@@ -8,7 +8,6 @@ import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.j
 import { resolveCliExecutable } from '../backends/shared/cli-resolve.js';
 import { versionAtLeast } from '../backends/shared/cli-version.js';
 import type { ExtensionContext } from './types.js';
-import { SKILL_SETTINGS_MIN_VERSIONS } from './skill-settings.js';
 
 type Runner = typeof runProcess;
 interface Probe { capabilities: ExtensionManagementCapabilities; help: string; at: number; }
@@ -64,13 +63,14 @@ export class ExtensionManagement {
     return this.run(spec.command, spec.args, { env: spec.env, cwd: scope === 'project' ? context.project!.cwd : homedir(), timeoutMs, maxOutputBytes: 256 * 1024 });
   }
   async supportsSkillSettings(context: ExtensionContext): Promise<boolean> {
-    if (context.backendId !== 'claude' && context.backendId !== 'droid') return false;
+    const minimumVersion = context.layout?.skillSettings?.minimumCliVersion;
+    if (!minimumVersion) return false;
     const key = this.key(context);
     const cached = this.settingsSupport.get(key);
     if (cached && Date.now() - cached.at < 60_000) return cached.value;
     const value = this.command(context, ['--version']).then(result => {
       if (result.code !== 0 || result.timedOut || result.truncated) return false;
-      return versionAtLeast(result.stdout + result.stderr, SKILL_SETTINGS_MIN_VERSIONS[context.backendId as 'claude' | 'droid']);
+      return versionAtLeast(result.stdout + result.stderr, minimumVersion);
     }).catch(() => false);
     if (this.settingsSupport.size >= 32) this.settingsSupport.clear();
     this.settingsSupport.set(key, { at: Date.now(), value });
@@ -94,7 +94,7 @@ export class ExtensionManagement {
   invalidateSkillStates(): void { this.skillReads.clear(); }
   /** Use a declared JSON format only. Human-readable CLI output is not a stable registry. */
   async installedPlugins(context: ExtensionContext): Promise<{ items: ExtensionItem[]; diagnostics: string[] }> {
-    if (context.backendId !== 'codex') return { items: [], diagnostics: [] };
+    if (!context.layout?.nativeInstalledPluginList) return { items: [], diagnostics: [] };
     const key = this.key(context);
     const cached = this.installed.get(key);
     if (cached && Date.now() - cached.at < 5_000) return cached;

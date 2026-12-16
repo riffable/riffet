@@ -5,6 +5,7 @@ import type { NativeBackendDriver, NativeBackendHost } from '../backends/types.j
 import type { ExtensionContext } from './types.js';
 import { ExtensionManagement, extensionCommand, pluginActionArgs, validateExtensionTarget } from './management.js';
 import { PI_EXTENSION_LAYOUT } from '../backends/pi/extensions-layout.js';
+import { CODEX_EXTENSION_LAYOUT } from '../backends/codex/extensions-layout.js';
 
 describe('extension management boundaries', () => {
   it('never widens a project operation into a user operation', () => {
@@ -65,7 +66,7 @@ describe('extension management boundaries', () => {
       { pluginId: 'uninstalled@team', installed: false, installPolicy: 'AVAILABLE' },
       { pluginId: 'unknown@team', installed: true },
     ] })));
-    const context: ExtensionContext = { backendId: 'codex', profile: { id: 'local', backendId: 'codex', name: 'Codex', config: {} } };
+    const context: ExtensionContext = { backendId: 'codex', profile: { id: 'local', backendId: 'codex', name: 'Codex', config: {} }, layout: CODEX_EXTENSION_LAYOUT };
     const management = new ExtensionManagement(run);
     const listing = await management.installedPlugins(context);
     expect(listing.items.map(item => [item.nativeId, item.scope, item.enabled])).toEqual([

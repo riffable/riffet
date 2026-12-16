@@ -31,5 +31,5 @@ export interface ExtensionSnapshot {
   items: Map<string, ExtensionItem>;
   details: Map<string, ExtensionDetail>;
   documents: Map<string, ExtensionDocumentDescriptor>;
-  createTargets: Map<string, { contract: ExtensionCreateTarget; root: string }>;
+  createTargets: Map<string, { contract: ExtensionCreateTarget; root: string; projection?: ExtensionDocumentDescriptor['projection'] }>;
 }

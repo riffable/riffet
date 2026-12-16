@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import { isAssistantBackend } from '../../../../packages/contracts/src/assistant-choice.js';
 import type { ExtensionItem } from '../../../../packages/contracts/src/extensions.js';
-import { codexFlavorOf } from '../backends/codex/flavors.js';
 import { riffetSkills, type SkillScenario } from '../prompts/index.js';
 import type { ExtensionContext, ExtensionDocumentDescriptor } from './types.js';
 
 export const RIFFET_SKILLS_REASON = 'Provided by Riffet. Updated with the server.';
 
-type Launch = Pick<ExtensionContext, 'backendId' | 'project'>;
+type Launch = Pick<ExtensionContext, 'backendId' | 'project' | 'layout'>;
 
 /** The 助理's conversations on the agents that isolate them: launched without the owner's own configuration (docs/ASSISTANT.md §4). */
 function standing(ctx: Launch): boolean {
@@ -29,11 +28,13 @@ export function scopeInEffect(ctx: Launch, scope: ExtensionItem['scope']): boole
 }
 
 /**
- * The project files the 助理 reads on the Codex app-server backends and Cursor, which are Claude Code's (docs/ASSISTANT.md §4.1): its skills
- * folder and `.mcp.json`. The backend's own project files are switched off in an assistant launch.
+ * The project files the 助理 reads for an isolated launch, declared by the backend's layout
+ * (`assistantIsolatedProject`). Codex-family backends and Cursor read Claude Code's convention:
+ * its skills folder and `.mcp.json` (docs/ASSISTANT.md §4.1). The backend's own project files are
+ * switched off in an assistant launch.
  */
-export function standingCodexProject(ctx: Launch): { skill: string; mcp: string } | undefined {
-  return standing(ctx) && (codexFlavorOf(ctx.backendId) || ctx.backendId === 'cursor') ? { skill: '.claude/skills', mcp: '.mcp.json' } : undefined;
+export function standingIsolatedProject(ctx: Launch): { skill: string; mcp: string } | undefined {
+  return standing(ctx) ? ctx.layout?.assistantIsolatedProject : undefined;
 }
 
 function id(ctx: ExtensionContext, part: string, scenario: SkillScenario, name: string): string {

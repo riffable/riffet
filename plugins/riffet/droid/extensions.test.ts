@@ -42,6 +42,28 @@ describe('DROID_EXTENSION_LAYOUT', () => {
     expect(DROID_EXTENSION_LAYOUT.create.project.find(target => target.id === 'mcp')).toMatchObject({ directory: '.factory', fileName: 'mcp.json' });
   });
 
+  it('declares root-level hook maps and name-array skill settings', () => {
+    expect(DROID_EXTENSION_LAYOUT.hookMapLocation).toBe('root');
+    expect(DROID_EXTENSION_LAYOUT.skillSettings).toMatchObject({
+      minimumCliVersion: '0.173.0',
+      state: { shape: 'list', key: 'disabledSkills' },
+      frontmatterEnabled: true,
+      requireName: true,
+      nameRule: 'lowercase-kebab',
+      conflict: { code: 'SKILL_STILL_DISABLED', statusCode: 409 },
+    });
+    expect(DROID_EXTENSION_LAYOUT.skillSettings?.files).toEqual([
+      { scope: 'user', relative: 'settings.json', writable: true },
+      { scope: 'project', relative: '.factory/settings.json', writable: true },
+    ]);
+  });
+
+  it('declares the shared home skill root beside .factory', () => {
+    const root = DROID_EXTENSION_LAYOUT.extraRoots?.[0];
+    expect(root?.directories?.skill).toEqual(['.agents/skills', '.agent/skills']);
+    expect(root!.root({}, undefined)).toBe(path.resolve(os.homedir()));
+  });
+
   it('maps the management command and enforces the same configDir constraint', () => {
     const spec = DROID_EXTENSION_LAYOUT.command!({ executable: '/usr/bin/droid' }, ['plugin', '--help']);
     expect(spec.command).toBe('/usr/bin/droid');

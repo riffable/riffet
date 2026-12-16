@@ -8,6 +8,8 @@ import type { RouteDeps } from './deps.js';
 import { AppError } from '../errors.js';
 import { ExtensionService } from '../extensions/service.js';
 import type { NativeBackendDriver } from '../backends/types.js';
+import { CLAUDE_EXTENSION_LAYOUT } from '../backends/claude/extensions-layout.js';
+import { TRAEX_EXTENSION_LAYOUT } from '../backends/codex/extensions-layout.js';
 
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -32,7 +34,7 @@ async function harness(backend: 'claude' | 'traex' = 'claude', driver: Partial<N
         invalidateSlashCatalogs: invalidate,
         listBackends: async () => [{ backendId: 'claude', label: 'Claude Code', available: true, profiles: [], capabilities: { supportsRiffetTools: true, extensionToggles: { mcp: true, skills: true } } }],
       },
-      registry: { require: () => driver },
+      registry: { require: () => ({ ...driver, extensions: { layout: () => (backend === 'traex' ? TRAEX_EXTENSION_LAYOUT : CLAUDE_EXTENSION_LAYOUT), ...(driver.extensions ?? {}) } }) },
       host: {},
       isModelChat: (id: string) => id === 'chat',
     },

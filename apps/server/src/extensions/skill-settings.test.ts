@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import type { AgentExtensionLayout, AgentSkillSettingsLayout } from '@riffet/plugin-api/experimental/agent';
 import * as configDocuments from '../settings/config-documents.js';
+import { CLAUDE_SKILL_SETTINGS } from '../backends/claude/extensions-layout.js';
 import { readSkillSettings, setSkillSetting } from './skill-settings.js';
 import type { ExtensionContext } from './types.js';
 
@@ -11,9 +13,34 @@ let user: string;
 let project: string;
 let state: string;
 const content = '---\nname: review\ndescription: Review code.\n---\nReview changes.\n';
+
+// Minimal isomorphic Droid skill-settings declaration; the canonical one lives in
+// plugins/riffet/droid/extensions.ts (server tests cannot import plugins/).
+const DROID_SKILL_SETTINGS: AgentSkillSettingsLayout = {
+  minimumCliVersion: '0.173.0',
+  files: [
+    { scope: 'user', relative: 'settings.json', writable: true },
+    { scope: 'project', relative: '.factory/settings.json', writable: true },
+  ],
+  state: { shape: 'list', key: 'disabledSkills' },
+  frontmatterEnabled: true,
+  requireName: true,
+  nameRule: 'lowercase-kebab',
+  missingNameMessage: 'Droid Skill 缺少可识别的 name，无法安全匹配原生设置',
+  conflict: {
+    code: 'SKILL_STILL_DISABLED',
+    message: 'disabledSkills in another scope, or enabled: false in SKILL.md, still disables this skill; no configuration was changed',
+    statusCode: 409,
+  },
+};
+const SKILL_SETTINGS: Record<'claude' | 'droid', AgentSkillSettingsLayout> = {
+  claude: CLAUDE_SKILL_SETTINGS,
+  droid: DROID_SKILL_SETTINGS,
+};
 function context(backendId: 'claude' | 'droid', withProject = true): ExtensionContext {
   return {
     backendId, profile: { id: 'test', backendId, name: 'Test', config: {} },
+    layout: { skillSettings: SKILL_SETTINGS[backendId] } as unknown as AgentExtensionLayout,
     ...(withProject ? { project: { id: 'project', name: 'Project', cwd: project, createdAt: '', updatedAt: '' } } : {}),
   };
 }
@@ -179,6 +206,7 @@ describe('native skill setting persistence', () => {
     const ctx: ExtensionContext = {
       backendId: 'claude',
       profile: { id: 'test', backendId: 'claude', name: 'Test', config: {} },
+      layout: { skillSettings: CLAUDE_SKILL_SETTINGS } as unknown as AgentExtensionLayout,
       project: { id: 'project', name: 'Project', cwd: linkedProject, createdAt: '', updatedAt: '' },
     };
 

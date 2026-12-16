@@ -23,6 +23,7 @@ import type {
 } from '../types.js';
 import { canonicalDshModelValue, closeDshProfileRuntimes, disposeDshSession, dshPermission, findDshSessionRuntime, getDshProfileRuntime, nativeDshSessionId, probeDshCli, validateDshNativeSessionId } from './runtime.js';
 import { DSH_CLI_VERSIONS } from './settings.js';
+import { createDshExtensionLayout } from './extensions-layout.js';
 
 const BACKEND_ID: NativeBackendId = 'dsh';
 const PROFILE_ID = 'local';
@@ -99,6 +100,7 @@ export const DSH_TRAITS: NativeBackendTraits = { acceptsInputWhileBusy: true, of
 
 export class DshBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
+    layout: profile => createDshExtensionLayout(profile),
     runtime: (host, project, profile) => this.extensionRuntime(host, project, profile),
     managementCapabilities: () => this.extensionManagementCapabilities(),
     manage: (host, profile, input, item) => this.manageExtension(host, profile, input, item),

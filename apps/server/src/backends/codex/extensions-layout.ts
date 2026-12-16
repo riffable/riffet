@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
@@ -36,9 +36,22 @@ function codexFamilyLayout(flavor: CodexFlavor): AgentExtensionLayout {
     : 'New Codex sessions read this file; a running app-server may need a restart.';
   return {
     userRoot: (_config, configDir) => path.resolve(
-      configDir ?? process.env[homeEnv]?.trim() ?? path.join(homedir(), homeName),
+      configDir ?? process.env[homeEnv]?.trim() ?? path.join(os.homedir(), homeName),
     ),
     applyEffect: effect,
+    // The Codex family stores MCP/hook configuration in TOML and its skill toggle writes the
+    // shared Agent configuration. An isolated assistant launch reads Claude-shaped project files.
+    tomlConfig: true,
+    skillToggleWritesConfig: true,
+    assistantIsolatedProject: { skill: '.claude/skills', mcp: '.mcp.json' },
+    ...(trae ? {} : {
+      // Codex also reads skills from the home-level `.agents/skills` shared with other Agents and
+      // can list its installed plugins as JSON.
+      nativeInstalledPluginList: true,
+      extraRoots: [
+        { root: () => os.homedir(), directories: { skill: ['.agents/skills'] } },
+      ],
+    }),
     configFiles: trae
       ? { user: [{ relative: 'traecli.toml', kind: 'config' }], project: [] }
       : {

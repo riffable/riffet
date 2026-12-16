@@ -40,6 +40,8 @@ export const CURSOR_EXTENSION_LAYOUT: AgentExtensionLayout = {
     create: [{ id: 'skill', label: 'Skill', kind: 'skill', directory: '.cursor/skills' }, { id: 'rule', label: 'Rule', kind: 'rule', directory: '.cursor/rules' }, { id: 'command', label: 'Command', kind: 'command', directory: '.cursor/commands' }],
   },
   skillsAlwaysEnabled: true,
+  // An isolated assistant launch reads Claude Code's project convention instead of Cursor's own.
+  assistantIsolatedProject: { skill: '.claude/skills', mcp: '.mcp.json' },
   command(config, args) {
     return cursorCommand(cursorLaunchProfileOf(config), args, {}, { includeApiKey: false });
   },

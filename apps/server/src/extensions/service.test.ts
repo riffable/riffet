@@ -10,12 +10,48 @@ import type { ExtensionContext } from './types.js';
 import { CODEX_EXTENSION_LAYOUT, TRAEX_EXTENSION_LAYOUT } from '../backends/codex/extensions-layout.js';
 import { CLAUDE_EXTENSION_LAYOUT } from '../backends/claude/extensions-layout.js';
 import { PI_EXTENSION_LAYOUT } from '../backends/pi/extensions-layout.js';
+import { createDshExtensionLayout } from '../backends/dsh/extensions-layout.js';
+import { AppError } from '../errors.js';
 
 const BACKEND_LAYOUTS: Partial<Record<ExtensionContext['backendId'], AgentExtensionLayout>> = {
   codex: CODEX_EXTENSION_LAYOUT,
   traex: TRAEX_EXTENSION_LAYOUT,
   claude: CLAUDE_EXTENSION_LAYOUT,
   pi: PI_EXTENSION_LAYOUT,
+};
+
+/** Minimal isomorphic Droid layout (the canonical one is a plugin, which server tests cannot import). */
+const DROID_EXTENSION_LAYOUT: AgentExtensionLayout = {
+  userRoot(_config, configDir) {
+    const factory = path.resolve(process.env.FACTORY_HOME_OVERRIDE || os.homedir(), '.factory');
+    if (configDir && configDir !== factory) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
+    return factory;
+  },
+  applyEffect: 'New Droid sessions read this file.',
+  hookMapLocation: 'root',
+  skillSettings: {
+    minimumCliVersion: '0.173.0',
+    files: [
+      { scope: 'user', relative: 'settings.json', writable: true },
+      { scope: 'project', relative: '.factory/settings.json', writable: true },
+    ],
+    state: { shape: 'list', key: 'disabledSkills' },
+    frontmatterEnabled: true,
+    requireName: true,
+    nameRule: 'lowercase-kebab',
+    conflict: { code: 'SKILL_STILL_DISABLED', message: 'disabledSkills in another scope', statusCode: 409 },
+  },
+  extraRoots: [{ root: () => path.resolve(process.env.FACTORY_HOME_OVERRIDE || os.homedir()), directories: { skill: ['.agents/skills', '.agent/skills'] } }],
+  configFiles: {
+    user: [{ relative: 'settings.json', kind: 'config' }, { relative: 'mcp.json', kind: 'mcp' }, { relative: 'hooks.json', kind: 'hook' }, { relative: 'hooks/hooks.json', kind: 'hook' }],
+    project: [{ relative: '.factory/settings.json', kind: 'config' }, { relative: '.factory/mcp.json', kind: 'mcp' }, { relative: '.factory/hooks.json', kind: 'hook' }, { relative: '.factory/hooks/hooks.json', kind: 'hook' }],
+  },
+  directories: {
+    user: { skill: ['skills'], rule: ['rules'], command: ['commands'], plugin: ['plugins'] },
+    project: { skill: ['.factory/skills', '.agents/skills', '.agent/skills'], rule: ['.factory/rules'], command: ['.factory/commands'], plugin: ['.factory/plugins'] },
+  },
+  ruleFiles: { user: ['AGENTS.md'], project: ['AGENTS.md', 'CLAUDE.md'] },
+  create: { user: [], project: [] },
 };
 
 const roots: string[] = [];
@@ -65,7 +101,10 @@ function makeContext(backendId: ExtensionContext['backendId'], userDir: string, 
   const profile: NativeBackendProfileConfig = {
     id: 'profile-test', backendId, name: 'Test profile', config: { configDir: userDir },
   };
-  const layout = backendId === 'cursor' ? CURSOR_EXTENSION_LAYOUT : BACKEND_LAYOUTS[backendId];
+  const layout = backendId === 'cursor' ? CURSOR_EXTENSION_LAYOUT
+    : backendId === 'droid' ? DROID_EXTENSION_LAYOUT
+      : backendId === 'dsh' ? createDshExtensionLayout(profile)
+        : BACKEND_LAYOUTS[backendId];
   return { backendId, profile, ...(layout ? { layout } : {}), ...(project ? { project } : {}) };
 }
 
@@ -567,6 +606,7 @@ describe('ExtensionService static discovery and documents', () => {
     const codexCtx: ExtensionContext = {
       backendId: 'codex',
       profile: { id: 'default', backendId: 'codex', name: 'Codex', config: { configDir: path.join(logicalHome, '.codex') } },
+      layout: CODEX_EXTENSION_LAYOUT,
     };
     const codexInv = await service.list(codexCtx);
     const codexShared = codexInv.items.find(item => item.kind === 'skill' && item.name === 'shared-review');
@@ -600,6 +640,7 @@ describe('ExtensionService static discovery and documents', () => {
     const piCtx: ExtensionContext = {
       backendId: 'pi',
       profile: { id: 'default', backendId: 'pi', name: 'pi', config: { configDir: path.join(logicalHome, '.pi', 'agent') } },
+      layout: PI_EXTENSION_LAYOUT,
     };
     const piInv = await service.list(piCtx);
     expect(piInv.items.find(item => item.name === 'shared-review')?.sourcePath).toBe('~/.agents/skills/shared-review/SKILL.md');
@@ -608,6 +649,7 @@ describe('ExtensionService static discovery and documents', () => {
     const claudeCtx: ExtensionContext = {
       backendId: 'claude',
       profile: { id: 'default', backendId: 'claude', name: 'Claude', config: { configDir: path.join(logicalHome, '.claude') } },
+      layout: CLAUDE_EXTENSION_LAYOUT,
     };
     const claudeInv = await service.list(claudeCtx);
     expect(claudeInv.items.find(item => item.name === 'claude-only')?.sourcePath).toBe('~/.claude/skills/claude-only/SKILL.md');

@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
 import { resolveCliExecutable } from '../shared/cli-resolve.js';
@@ -11,9 +11,15 @@ function configString(value: unknown): string | undefined {
 /** Where pi keeps its agent/user and project extensions, and how its CLI is launched. */
 export const PI_EXTENSION_LAYOUT: AgentExtensionLayout = {
   userRoot: (_config, configDir) => path.resolve(
-    configDir ?? process.env.PI_CODING_AGENT_DIR?.trim() ?? path.join(homedir(), '.pi', 'agent'),
+    configDir ?? process.env.PI_CODING_AGENT_DIR?.trim() ?? path.join(os.homedir(), '.pi', 'agent'),
   ),
   applyEffect: 'New pi sessions read this file; a running session may need /reload or a restart.',
+  // pi also reads shared skills from the home-level `.agents/skills` and loads code extensions
+  // (`extensions/*.ts` at user level, `.pi/extensions` per project) that the manifest scanner handles.
+  extraRoots: [
+    { root: () => os.homedir(), directories: { skill: [PI_SKILL_DIRECTORIES.shared] } },
+  ],
+  codeExtensions: { user: 'extensions', project: '.pi/extensions' },
   configFiles: {
     user: [
       { relative: 'settings.json', kind: 'config' },
@@ -52,7 +58,7 @@ export const PI_EXTENSION_LAYOUT: AgentExtensionLayout = {
   command(config, args) {
     const env = { ...process.env };
     const configDir = configString(config.configDir);
-    if (configDir) env.PI_CODING_AGENT_DIR = path.resolve(configDir.replace(/^~(?=\/|$)/, homedir()));
+    if (configDir) env.PI_CODING_AGENT_DIR = path.resolve(configDir.replace(/^~(?=\/|$)/, os.homedir()));
     const executable = configString(config.executable) ?? process.env.PI_CLI ?? 'pi';
     return { command: resolveCliExecutable({ command: executable }).executable, args, env };
   },

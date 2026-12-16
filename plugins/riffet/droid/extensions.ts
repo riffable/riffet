@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { AppError, resolveCliExecutable, samePathSync } from '@riffet/plugin-api/kit';
-import type { AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
+import type { AgentExtensionLayout, AgentSkillSettingsLayout } from '@riffet/plugin-api/experimental/agent';
 
 // Mirrors apps/server/src/backends/shared/skill-files.ts#DROID_SKILL_DIRECTORIES; the plugin cannot
 // import the core, so these path literals stay the plugin's own declaration.
@@ -10,6 +10,25 @@ const PROJECT_SKILLS = '.factory/skills';
 const SHARED_SKILLS = ['.agents/skills', '.agent/skills'];
 
 const HOOK_TEMPLATE = '{}\n';
+
+/** Droid records disabled skills as a name array and also honors `enabled: false` in SKILL.md. */
+export const DROID_SKILL_SETTINGS: AgentSkillSettingsLayout = {
+  minimumCliVersion: '0.173.0',
+  files: [
+    { scope: 'user', relative: 'settings.json', writable: true },
+    { scope: 'project', relative: '.factory/settings.json', writable: true },
+  ],
+  state: { shape: 'list', key: 'disabledSkills' },
+  frontmatterEnabled: true,
+  requireName: true,
+  nameRule: 'lowercase-kebab',
+  missingNameMessage: 'Droid Skill 缺少可识别的 name，无法安全匹配原生设置',
+  conflict: {
+    code: 'SKILL_STILL_DISABLED',
+    message: 'disabledSkills in another scope, or enabled: false in SKILL.md, still disables this skill; no configuration was changed',
+    statusCode: 409,
+  },
+};
 
 function configString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
@@ -29,6 +48,13 @@ export const DROID_EXTENSION_LAYOUT: AgentExtensionLayout = {
     return factory;
   },
   applyEffect: 'New Droid sessions read this file.',
+  // Droid's hook documents may carry the event map at the root instead of under `hooks`.
+  hookMapLocation: 'root',
+  skillSettings: DROID_SKILL_SETTINGS,
+  // Shared skills are read from the home directory (or the Factory home override), beside `.factory`.
+  extraRoots: [
+    { root: () => path.resolve(process.env.FACTORY_HOME_OVERRIDE || homedir()), directories: { skill: SHARED_SKILLS } },
+  ],
   configFiles: {
     user: [
       { relative: 'settings.json', kind: 'config' },

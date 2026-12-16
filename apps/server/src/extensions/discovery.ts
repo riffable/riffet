@@ -1,7 +1,6 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionDetail, ExtensionItem, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
-import { codexFlavorOf } from '../backends/codex/flavors.js';
 import { AppError } from '../errors.js';
 import { assertWithin, canonicalPath, isWithin } from '../workspace/scope.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
@@ -19,17 +18,27 @@ import type { ExtensionContext, ExtensionDocumentDescriptor, ExtensionSnapshot }
 
 export { createTargetDocumentDescriptor, userRootFor };
 
+/** Reads a dotted path (e.g. `dsh.profile.bundles`) from a parsed JSON object. */
+function readDotPath(value: unknown, dotted: string): unknown {
+  let current: unknown = value;
+  for (const segment of dotted.split('.').filter(Boolean)) {
+    if (!record(current)) return undefined;
+    current = current[segment];
+  }
+  return current;
+}
+
 export async function discoverExtensions(ctx: ExtensionContext): Promise<ExtensionSnapshot> {
   if (ctx.profile.backendId !== ctx.backendId) throw new AppError('EXTENSION_BACKEND_MISMATCH', 'Extension backend and profile do not match', 400);
   const diagnostics: string[] = [];
   const sources = await sourceRoots(ctx, diagnostics);
-  const skillSettings = ['claude', 'droid'].includes(ctx.backendId)
+  const skillSettings = ctx.layout?.skillSettings
     ? await readSkillSettings(ctx, sources.find(source => source.scope === 'user' && source.role === 'agent')!.root)
     : undefined;
   const docs = new Map<string, ExtensionDocumentDescriptor>();
   const items = new Map<string, ExtensionItem>();
   const details = new Map<string, ExtensionDetail>();
-  const createTargets = new Map<string, { contract: ExtensionCreateTarget; root: string }>();
+  const createTargets = new Map<string, { contract: ExtensionCreateTarget; root: string; projection?: ExtensionDocumentDescriptor['projection'] }>();
   const pluginRoots: PluginRoot[] = [];
   const configFiles: Array<{ source: SourceRoot; absolute: string; relative: string; descriptor: ExtensionDocumentDescriptor; kind: ExtensionKind; content: string }> = [];
   const realRoots = new Map<string, string>();
@@ -53,7 +62,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
   const itemId = (scope: ExtensionScope, kind: ExtensionKind, absolutePath: string, suffix = ''): string => sha([ctx.backendId, ctx.profile.id, scope, absolutePath, kind, suffix].join('\0')).slice(0, 40);
   const fileDescriptor = (source: SourceRoot, absolute: string, relative: string, scope: ExtensionScope, kind: ExtensionKind, symlink = false): ExtensionDocumentDescriptor => {
     const id = sha([ctx.backendId, ctx.profile.id, scope, source.root, kind === 'skill' ? skillIdentityPath(relative) : relative, kind].join('\0')).slice(0, 40);
-    const managed = scope === 'managed' || managedPath(relative, ctx.backendId);
+    const managed = scope === 'managed' || managedPath(relative, ctx.layout);
     const effectiveScope: ExtensionScope = managed ? 'managed' : scope;
     const reason = symlink ? '共享链接的内容只读，不能在此删除链接目标。' : scope === 'builtin' ? 'Agent 内置 Skill，随 Agent 安装维护。' : managed ? '此文件由 Agent 或所属插件维护。' : undefined;
     return {
@@ -70,7 +79,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
     };
   };
   const addDoc = (source: SourceRoot, absolute: string, relative: string, kind: ExtensionKind, symlink = false): ExtensionDocumentDescriptor => {
-    const scope: ExtensionScope = builtinSkillPath(relative) ? 'builtin' : symlink || managedPath(relative, ctx.backendId) ? 'managed' : source.scope;
+    const scope: ExtensionScope = builtinSkillPath(relative) ? 'builtin' : symlink || managedPath(relative, ctx.layout) ? 'managed' : source.scope;
     const probe = fileDescriptor(source, absolute, relative, scope, kind, symlink);
     const existing = docs.get(probe.id);
     if (existing) return existing;
@@ -90,7 +99,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
   };
 
   const addDocumentItem = async (input: { source: SourceRoot; absolute: string; relative: string; kind: ExtensionKind; name: string; description?: string; effectNote?: string; ownerPluginId?: string; nativeId?: string; enabled?: boolean; symlink?: boolean; content?: string }): Promise<ExtensionItem | undefined> => {
-    const sourceScope = builtinSkillPath(input.relative) ? 'builtin' : input.symlink || managedPath(input.relative, ctx.backendId) ? 'managed' : input.source.scope;
+    const sourceScope = builtinSkillPath(input.relative) ? 'builtin' : input.symlink || managedPath(input.relative, ctx.layout) ? 'managed' : input.source.scope;
     const descriptor = addDoc(input.source, input.absolute, input.relative, input.kind, input.symlink);
     let description = input.description;
     let name = input.name;
@@ -138,7 +147,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
 
   const scanConfig = async (source: SourceRoot): Promise<void> => {
     const seen = new Set<string>();
-    for (const candidate of configTargets(ctx, source.scope, source.role)) {
+    for (const candidate of configTargets(ctx, source)) {
       const absolute = path.resolve(source.root, candidate.relative);
       if (!isWithin(source.root, absolute) || seen.has(absolute)) continue;
       seen.add(absolute);
@@ -160,7 +169,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
       const sharedSymlink = info.isSymbolicLink() || await hasSymlinkAncestor(source.root, absolute);
       if (sharedSymlink) diagnostics.push(`Extension config is reached through a shared symlink and is read-only: ${displayPath(source.root, absolute, source.scope)}`);
       const descriptor = addDoc(source, absolute, relative, candidate.kind, sharedSymlink);
-      if (source.role === 'claude-global' && relative === '.claude.json') descriptor.projection = 'claudeMcpServers';
+      if (candidate.projection) descriptor.projection = candidate.projection;
       configFiles.push({ source, absolute, relative, descriptor, kind: candidate.kind, content: data.content });
       const name = path.basename(relative);
       const id = itemId(descriptor.scope, 'config', descriptor.absolutePath, candidate.kind);
@@ -171,17 +180,17 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
       };
       descriptor.itemId ??= id;
       addItem(item, [descriptor]);
-      if (ctx.backendId === 'dsh' && relative === 'package.json') {
+      const packageProjection = ctx.layout?.packagePlugins;
+      if (packageProjection && relative === 'package.json') {
         let parsed: unknown;
         try { parsed = JSON.parse(data.content); }
         catch { diagnostics.push(`Invalid DSH profile package manifest JSON: ${descriptor.path}`); continue; }
         if (!record(parsed)) { diagnostics.push(`DSH profile package manifest is not a JSON object: ${descriptor.path}`); continue; }
-        const dsh = record(parsed.dsh) ? parsed.dsh : undefined;
-        const profileSection = dsh && record(dsh.profile) ? dsh.profile : undefined;
-        const bundles = Array.isArray(profileSection?.bundles) ? profileSection.bundles.filter((value): value is string => typeof value === 'string') : [];
-        const dependencies = record(parsed.dependencies) ? parsed.dependencies : {};
+        const bundleValue = readDotPath(parsed, packageProjection.bundlesPath ?? '');
+        const bundles = Array.isArray(bundleValue) ? bundleValue.filter((value): value is string => typeof value === 'string') : [];
+        const dependencies = packageProjection.dependencies && record(parsed.dependencies) ? parsed.dependencies : {};
         const names = new Set([...bundles, ...Object.keys(dependencies)]);
-        const managedBundles = new Set(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-experimental-auto-review', '@riffet/dsh-native-bridge']);
+        const managedBundles = new Set(packageProjection.managedIds ?? []);
         for (const nativeId of names) {
           const isManaged = managedBundles.has(nativeId);
           const pluginScope: ExtensionScope = isManaged ? 'managed' : 'user';
@@ -245,9 +254,10 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
     }
   };
 
-  const scanPiExtensions = async (source: SourceRoot): Promise<void> => {
-    if (ctx.backendId !== 'pi' || source.role !== 'agent') return;
-    const directory = source.scope === 'project' ? '.pi/extensions' : 'extensions';
+  const scanCodeExtensions = async (source: SourceRoot): Promise<void> => {
+    const codeExtensions = ctx.layout?.codeExtensions;
+    if (!codeExtensions || source.role !== 'agent') return;
+    const directory = source.scope === 'project' ? codeExtensions.project : codeExtensions.user;
     const base = path.resolve(source.root, directory);
     if (!isWithin(source.root, base)) return;
     let entries;
@@ -378,7 +388,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
         else if (skillSettings && !item.ownerPluginId && item.scope !== 'builtin') item.enabled = skillSettings.enabled(fallback, data.content);
         if (descriptor.editable && !item.ownerPluginId) {
           item.actions = ['enable', 'disable', 'uninstall'];
-          item.managementNote = codexFlavorOf(ctx.backendId)
+          item.managementNote = ctx.layout?.skillToggleWritesConfig
             ? '开关写入当前 Agent 配置，其他项目也可能受影响。删除会移走整个 Skill 目录，并保留备份。'
             : '开关按当前 Agent 的能力应用。文件停用或删除会影响共用此目录的 Agent；删除会保留整个目录的备份。';
         } else if (item.ownerPluginId) item.managementNote = '由插件提供；可通过所属插件统一启停和卸载。';
@@ -479,7 +489,7 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
           addItem(item, [file.descriptor]);
         }
       }
-      const hookMap = record(parsed.hooks) ? parsed.hooks : ctx.backendId === 'droid' && file.kind === 'hook' ? parsed : undefined;
+      const hookMap = record(parsed.hooks) ? parsed.hooks : ctx.layout?.hookMapLocation === 'root' && file.kind === 'hook' ? parsed : undefined;
       if (record(hookMap)) {
         for (const [event, value] of Object.entries(hookMap)) {
           const hooks = Array.isArray(value) ? value : record(value) && Array.isArray(value.hooks) ? value.hooks : undefined;
@@ -537,9 +547,9 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
   for (const source of sources) {
     await scanConfig(source);
     await scanPlugins(source);
-    await scanPiExtensions(source);
+    await scanCodeExtensions(source);
   }
-  if (codexFlavorOf(ctx.backendId)) {
+  if (ctx.layout?.tomlConfig) {
     for (const file of configFiles.filter(item => ['config.toml', 'traecli.toml'].includes(path.basename(item.absolute)))) {
       for (const kind of ['mcp', 'hook'] as const) {
         const nativeId = `${kind}:config.toml`;
@@ -586,7 +596,8 @@ export async function discoverExtensions(ctx: ExtensionContext): Promise<Extensi
           }
         }
       }
-      createTargets.set(target.id, { contract: target, root: source.root });
+      const { projection, ...contract } = target;
+      createTargets.set(target.id, { contract, root: source.root, ...(projection ? { projection } : {}) });
     }
   }
 
