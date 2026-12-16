@@ -9,8 +9,8 @@ options:
   developmentLanguage: zh-Hans
 settings:
   base:
-    MARKETING_VERSION: 0.14.0
-    CURRENT_PROJECT_VERSION: 26121101
+    MARKETING_VERSION: 0.15.0
+    CURRENT_PROJECT_VERSION: 26121601
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     ARCHS: arm64

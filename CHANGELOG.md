@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-16
+
 ### Upgrade notes
 
 - All terminals now run on Riffet's built-in terminal host; the legacy tmux runtime is removed, so tmux no longer has to be installed.
