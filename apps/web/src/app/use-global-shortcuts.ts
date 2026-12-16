@@ -43,7 +43,8 @@ export function useGlobalShortcuts(desktop: boolean, newSession: () => Promise<b
       if (!desktop) return;
       if (matches(event, 'sessionInfo')) {
         event.preventDefault();
-        const targetId = activeSessionIdOf(workspace.get()) || nav.get().sessionId;
+        const currentSessionId = nav.get().sessionId;
+        const targetId = currentSessionId ? (activeSessionIdOf(workspace.get()) || currentSessionId) : '';
         if (!event.repeat && targetId && !isPageOpen(nav.get())) {
           ui.setSessionInfoOpen(targetId, ui.get().sessionInfoSessionId !== targetId);
         }
@@ -51,9 +52,10 @@ export function useGlobalShortcuts(desktop: boolean, newSession: () => Promise<b
       }
       if (matches(event, 'newSession')) return once(() => focusNewSessionComposer(newSession()));
       const pageOpen = isPageOpen(nav.get());
-      if (!pageOpen && matches(event, 'paneSplit')) return once(() => workspace.splitCurrent());
-      if (!pageOpen && matches(event, 'paneFocusPrev')) return once(() => workspace.stepPane(-1));
-      if (!pageOpen && matches(event, 'paneFocusNext')) return once(() => workspace.stepPane(1));
+      const onSession = Boolean(nav.get().sessionId);
+      if (!pageOpen && onSession && matches(event, 'paneSplit')) return once(() => workspace.splitCurrent());
+      if (!pageOpen && onSession && matches(event, 'paneFocusPrev')) return once(() => workspace.stepPane(-1));
+      if (!pageOpen && onSession && matches(event, 'paneFocusNext')) return once(() => workspace.stepPane(1));
       const state = workspace.get();
       const activePane = state.panes.find((pane) => pane.id === state.activePaneId) ?? state.panes[0];
       const tabsVisible = Boolean(activePane && shouldShowPaneTabs(state, activePane));
@@ -64,7 +66,7 @@ export function useGlobalShortcuts(desktop: boolean, newSession: () => Promise<b
       if (matches(event, 'tabPrevious')) { event.preventDefault(); workspace.step(-1); return; }
       if (matches(event, 'tabNext')) { event.preventDefault(); workspace.step(1); return; }
       if (matches(event, 'tabClose')) return once(() => {
-        if (pageOpen || !activePane) return;
+        if (pageOpen || !onSession || !activePane) return;
         if (activePane.activeTabId) workspace.closeTab(activePane.id, activePane.activeTabId);
         else if (nav.get().sessionId) workspace.close(nav.get().sessionId);
       });

@@ -9,7 +9,6 @@ import {
   IconGitCompare,
   IconLink,
   IconMessageSquareText,
-  IconPlus,
   IconServer,
   IconX,
 } from '@/components/icons';
@@ -324,73 +323,6 @@ export function ReviewTabItem({
         <IconGitCompare className="size-3.5 text-accent" aria-hidden />
       </span>
       <span className={cn('min-w-0 flex-1 truncate', tab.preview && 'italic')}>{title}</span>
-      <span className="grid size-5 shrink-0 place-items-center">
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={t`关闭${title}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onCloseTab(tab.id);
-          }}
-          className="hidden size-5 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg group-hover/tab:grid group-data-[active=true]/tab:grid"
-        >
-          <IconX className="size-3" />
-        </button>
-      </span>
-    </div>
-  );
-}
-
-export function HomeTabItem({
-  tab,
-  active,
-  stop,
-  paneFocused,
-  onFocusPane,
-  onActivateTab,
-  onKeepTab,
-  onCloseTab,
-  onMenu,
-}: SharedTabEvents & {
-  tab: Extract<WorkspaceTab, { kind: 'home' }>;
-}) {
-  const { t } = useLingui();
-  const title = t`新会话`;
-  return (
-    <div
-      role="tab"
-      aria-selected={active}
-      tabIndex={stop ? 0 : -1}
-      data-tab-id={tab.id}
-      data-active={active}
-      onClick={(event) => {
-        onFocusPane();
-        if (event.detail === 2 && tab.preview) onKeepTab(tab.id);
-        else if (!active) onActivateTab(tab.id);
-      }}
-      onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
-      onAuxClick={(event) => {
-        if (event.button === 1) {
-          event.preventDefault();
-          event.stopPropagation();
-          onCloseTab(tab.id);
-        }
-      }}
-      onContextMenu={(event) => onMenu(event, tab.id)}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-        event.preventDefault();
-        onFocusPane();
-        onActivateTab(tab.id);
-      }}
-      className={paneTabClass({ active, preview: tab.preview, paneFocused })}
-    >
-      <span className="grid size-3.5 shrink-0 place-items-center">
-        <IconPlus className="size-3.5 text-fg-3" aria-hidden />
-      </span>
-      <span className={cn('min-w-0 flex-1 truncate', tab.preview && 'italic')}>{title}</span>
-      <ServerInlineMark objectId={tab.projectId} />
       <span className="grid size-5 shrink-0 place-items-center">
         <button
           type="button"

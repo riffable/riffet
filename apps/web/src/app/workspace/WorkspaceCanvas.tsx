@@ -41,7 +41,6 @@ export interface WorkspaceCanvasProps {
   onExpandSidebar: () => void;
   onNewSession: () => void;
   renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string) => ReactNode;
-  renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onError: (message: string) => void;
 }
 
@@ -59,7 +58,6 @@ export function WorkspaceCanvas({
   onExpandSidebar,
   onNewSession,
   renderSession,
-  renderHome,
   onError,
 }: WorkspaceCanvasProps) {
   const { t } = useLingui();
@@ -292,7 +290,6 @@ export function WorkspaceCanvas({
                 onExpandSidebar={onExpandSidebar}
                 onNewSession={onNewSession}
                 renderSession={renderSession}
-                renderHome={renderHome}
                 onSendReference={sendReferenceToActiveSession}
                 onSendComment={sendCommentToSession}
                 onError={onError}
@@ -361,7 +358,6 @@ interface WorkspacePaneSlotProps {
   onExpandSidebar: () => void;
   onNewSession: () => void;
   renderSession: (session: Session, pane: WorkspacePane, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string) => ReactNode;
-  renderHome: (pane: WorkspacePane, isActivePane: boolean) => ReactNode;
   onSendReference: (projectId: string, reference: PromptContextReference) => void;
   onSendComment: (sessionId: string, comment: string) => void;
   onError: (message: string) => void;
@@ -390,7 +386,6 @@ function WorkspacePaneSlot({
   onExpandSidebar,
   onNewSession,
   renderSession,
-  renderHome,
   onSendReference,
   onSendComment,
   onError,
@@ -412,8 +407,8 @@ function WorkspacePaneSlot({
   }, [pane.id, workspace]);
 
   let body: ReactNode;
-  if (!activeTab || activeTab.kind === 'home') {
-    body = renderHome(pane, isActivePane);
+  if (!activeTab) {
+    body = loadingPane;
   } else if (activeTab.kind === 'session') {
     const session = sessionById.get(activeTab.sessionId);
     body = session

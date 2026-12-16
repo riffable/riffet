@@ -14,10 +14,9 @@ import { NO_PAGE, type NavStore } from '../state/navStore';
 import type { WorkbenchHandlers } from '../state/stores';
 import type { UiStore } from '../state/uiStore';
 import { isPageOpen, type TabEntry, type TabNewMode, type TabOpenMode, type TabStyle } from '../tabs/tabsStore';
-import { activeCall, forgetActiveCall, readCallSplits, reconcileClosedCalls, rememberCall, restoreCall, showsCall, suspendCall } from './callSplits';
+import { activeCall, forgetActiveCall, isScopedChild, readCallSplits, reconcileClosedCalls, rememberCall, restoreCall, showsCall, suspendCall } from './callSplits';
 import {
   fileTabId,
-  homeTabId,
   REVIEW_TAB_ID,
   sessionTabId,
   type DiffScope,
@@ -224,9 +223,6 @@ function parseTab(value: unknown): WorkspaceTab | undefined {
       preview: false,
     };
   }
-  if (value.kind === 'home' && typeof value.projectId === 'string') {
-    return { id: value.id, kind: 'home', projectId: value.projectId, preview };
-  }
   return undefined;
 }
 
@@ -323,7 +319,10 @@ function readWorkspace(): { state: WorkspaceState; migrated: boolean } {
           if (Array.isArray(item.tabs)) {
             for (const candidate of item.tabs) {
               const tab = parseTab(candidate);
-              if (!tab) continue;
+              if (!tab) {
+                if (isRecord(candidate) && candidate.kind === 'home') migrated = true;
+                continue;
+              }
               if (isRecord(candidate) && typeof candidate.id === 'string') {
                 migratedTabIds.set(candidate.id, tab.id);
                 if (candidate.kind === 'diff' || (candidate.kind === 'file' && candidate.view === undefined) || candidate.id !== tab.id) {
@@ -425,7 +424,6 @@ function anchorTabOf(pane: WorkspacePane | undefined): WorkspaceTab | undefined 
 export function activeSessionIdOf(state: WorkspaceState): string {
   const activePane = state.panes.find((pane) => pane.id === state.activePaneId);
   const active = activeTabOf(activePane);
-  if (active?.kind === 'home') return '';
   if (active?.kind === 'session') return active.sessionId;
   const sessionPane = state.panes.find((pane) => pane.id === state.activeSessionPaneId);
   const sessionActive = activeTabOf(sessionPane);
@@ -561,8 +559,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     const call = state.callSplits.find((item) => item.callerId === tab.sessionId);
     if (!call) return;
     const callee = sessionOf(call.calleeId);
-    if (!callee || callee.archivedAt || isMain(call.calleeId)
-      || callee.origin?.kind !== 'call' || callee.origin.sessionId !== call.callerId) return;
+    if (!callee || callee.archivedAt || isMain(call.calleeId) || !isScopedChild(callee, call.callerId)) return;
     update(() => restoreCall(state, call, nextPaneId(state.panes)));
   };
   const syncFocusedSession = () => {
@@ -574,12 +571,6 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       const session = sessionOf(nextSessionId);
       if (!session || session.archivedAt || (current.projectId === session.projectId && current.sessionId === session.id)) return;
       void nav.navigate(() => nav.set({ ...nav.resolveSelection(session), ...NO_PAGE }));
-      return;
-    }
-    const activeTab = activeTabOf(state.panes.find((pane) => pane.id === state.activePaneId));
-    if (activeTab?.kind === 'home') {
-      if (current.sessionId === '' && current.projectId === activeTab.projectId) return;
-      void nav.navigate(() => nav.set({ projectId: activeTab.projectId, sessionId: '', memberId: '', ...NO_PAGE }));
       return;
     }
     if (current.sessionId === '') return;
@@ -614,9 +605,8 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     if (!pane) return;
     const target = tabId ? pane.tabs.find((tab) => tab.id === tabId) : undefined;
     const call = activeCall(store.get());
-    const origin = call && target?.kind === 'session' ? sessionOf(target.sessionId)?.origin : undefined;
     const sibling = call && pane.activeTabId === sessionTabId(call.calleeId)
-      && origin?.kind === 'call' && origin.sessionId === call.callerId;
+      && target?.kind === 'session' && isScopedChild(sessionOf(target.sessionId), call.callerId);
     if (call && target?.kind === 'session' && !sibling) {
       leaveCall(target.sessionId);
       paneId = sessionLocation(target.sessionId)?.pane.id ?? paneId;
@@ -790,9 +780,9 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       if (!session || session.archivedAt || isMain(sessionId)) return false;
       const state = store.get();
       const source = options.fromPaneId ? activeTabOf(paneOf(options.fromPaneId)) : undefined;
-      // The call opener supplies the source pane. Room seats share that path, so verify the origin too.
-      const automatic = options.split && source?.kind === 'session' && session.origin?.kind === 'call'
-        && session.origin.sessionId === source.sessionId && (state.panes.length === 1 || activeCall(state));
+      // The call opener supplies the source pane (shared by agent calls and room seats).
+      const automatic = options.split && source?.kind === 'session'
+        && isScopedChild(session, source.sessionId) && (state.panes.length === 1 || activeCall(state));
       if (!options.split && !options.side) leaveCall(sessionId);
       else if (!automatic && activeCall(state)) store.set({ callSplits: forgetActiveCall(state) });
       const opened = openSessionTab(sessionId, options);
@@ -1020,7 +1010,6 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       if (weights.length !== state.panes.length || weights.some((weight) => !Number.isFinite(weight) || weight <= 0)) return;
       const total = weights.reduce((sum, weight) => sum + weight, 0);
       store.set({
-        callSplits: forgetActiveCall(state),
         panes: state.panes.map((pane, index) => ({ ...pane, weight: weights[index]! / total })),
       });
     },
@@ -1076,7 +1065,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       store.set({ newMode });
     },
     setSplitOrientation(splitOrientation: SplitOrientation) {
-      store.set({ splitOrientation, callSplits: forgetActiveCall(store.get()) });
+      store.set({ splitOrientation });
     },
     toggleSplitOrientation(currentResolved: ResolvedSplitOrientation) {
       actions.setSplitOrientation(currentResolved === 'vertical' ? 'horizontal' : 'vertical');
@@ -1262,70 +1251,33 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     persisted = { workspace, tabStyle: state.tabStyle, openMode: state.openMode, newMode: state.newMode, splitOrientation: state.splitOrientation };
   });
 
-  const clearPreviewHomeTabs = () => {
-    update((state) => ({
-      panes: state.panes.map((pane) => {
-        if (!pane.tabs.some((tab) => tab.kind === 'home' && tab.preview)) return pane;
-        const tabs = pane.tabs.filter((tab) => !(tab.kind === 'home' && tab.preview));
-        if (!tabs.length) return pane;
-        const activeTabId = tabs.some((tab) => tab.id === pane.activeTabId)
-          ? pane.activeTabId
-          : (pane.anchorTabId && tabs.some((tab) => tab.id === pane.anchorTabId) ? pane.anchorTabId : tabs[0]!.id);
-        return { ...pane, tabs, activeTabId };
-      }),
-    }));
-  };
-
   nav.captureVisit(() => {
     const current = store.get();
-    const { projectId, sessionId } = nav.get();
-    if (isPageOpen(nav.get()) || activeSessionIdOf(current) !== sessionId) return;
+    const { sessionId } = nav.get();
+    if (!sessionId || isPageOpen(nav.get()) || activeSessionIdOf(current) !== sessionId) return;
     const pane = paneOf(current.activePaneId);
-    const active = activeTabOf(pane);
-    if (active?.kind === 'home' && active.projectId !== projectId) return;
     return pane && { workspace: { paneId: pane.id, tabId: pane.activeTabId } };
   });
 
   const revealVisit = () => {
-    const { projectId, sessionId, visit } = nav.get();
+    const { sessionId, visit } = nav.get();
     if (isPageOpen(nav.get()) || (sessionId && isMain(sessionId))) return;
     leaveCall(sessionId);
+    if (!sessionId) return;
     const saved = visit.state.workspace;
     const pane = saved && paneOf(saved.paneId);
     const savedTab = pane && saved.tabId ? pane.tabs.find((tab) => tab.id === saved.tabId) : undefined;
-    if (pane && savedTab
-      && (savedTab.kind !== 'home' || (!sessionId && savedTab.projectId === projectId))
-      && sessionIdForTabFocus(store.get(), pane.id, savedTab.id) === sessionId) {
+    if (pane && savedTab && sessionIdForTabFocus(store.get(), pane.id, savedTab.id) === sessionId) {
       focus(pane.id, savedTab.id);
-      if (sessionId) clearPreviewHomeTabs();
       return;
     }
-    if (!sessionId) {
-      if (isPageOpen(nav.get())) return;
-      update((state) => {
-        const target = (pane && state.panes.find((item) => item.id === pane.id))
-          ?? state.panes.find((item) => item.id === state.activePaneId)
-          ?? state.panes[0];
-        if (!target) return {};
-        const id = homeTabId(target.id);
-        const existing = target.tabs.find((tab) => tab.id === id);
-        const homeTab: WorkspaceTab = { id, kind: 'home', projectId, preview: existing ? existing.preview : true };
-        const tabs = existing
-          ? target.tabs.map((tab) => (tab.id === id ? homeTab : tab))
-          : [...target.tabs, homeTab].slice(-WORKSPACE_PANE_BUDGET.maxTabsPerPane);
-        return {
-          panes: state.panes.map((item) => (item.id === target.id ? { ...item, tabs, activeTabId: id } : item)),
-          activePaneId: target.id,
-        };
-      });
+    if (activeSessionIdOf(store.get()) === sessionId) {
+      restoreCaller();
       return;
     }
-    if (activeSessionIdOf(store.get()) === sessionId) return;
     const keep = takeLaunched(sessionId) || pendingKeep === sessionId;
     pendingKeep = '';
     actions.openSession(sessionId, { keep, ...(pane && !sessionLocation(sessionId) ? { paneId: pane.id } : {}) });
-    // Creating a new conversation from a home tab replaces that temporary home tab.
-    if (activeSessionIdOf(store.get()) === sessionId) clearPreviewHomeTabs();
   };
   let lastVisit = nav.get().visit;
   let lastSession = nav.get().sessionId;
@@ -1381,7 +1333,6 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     const selected = isPageOpen(nav.get()) ? '' : nav.get().sessionId;
     if (selected && !isMain(selected) && activeSessionIdOf(store.get()) !== selected) {
       actions.openSession(selected, { keep: takeLaunched(selected) });
-      if (activeSessionIdOf(store.get()) === selected) clearPreviewHomeTabs();
     }
   };
   lists.subscribe(onLists);

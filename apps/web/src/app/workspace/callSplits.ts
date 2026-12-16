@@ -15,6 +15,11 @@ export function readCallSplits(value: unknown): CallSplit[] {
   return result;
 }
 
+export function isScopedChild(session: Session | undefined, callerId: string): boolean {
+  const origin = session?.origin;
+  return (origin?.kind === 'call' || origin?.kind === 'room') && origin.sessionId === callerId;
+}
+
 export function activeCall(state: WorkspaceState) {
   const first = state.callSplits[0];
   return first?.active ? first : undefined;
@@ -77,8 +82,7 @@ export function reconcileClosedCalls(
   if (closed.has(call.callerId)) return { ...next, ...foldCall(next, pane) };
   const tab = pane.tabs.find((item) => item.id === pane.activeTabId);
   if (!closed.has(call.calleeId) || tab?.kind !== 'session') return next;
-  const origin = sessionOf(tab.sessionId)?.origin;
-  return origin?.kind === 'call' && origin.sessionId === call.callerId
+  return isScopedChild(sessionOf(tab.sessionId), call.callerId)
     ? { ...next, callSplits: rememberCall(next, call.callerId, tab.sessionId) }
     : next;
 }

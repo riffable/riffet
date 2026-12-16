@@ -7,7 +7,7 @@ import type { WorkbenchHandlers } from '../state/stores';
 import type { UiState, UiStore } from '../state/uiStore';
 import { fileDrafts } from '../panels/fileDrafts';
 import { activeSessionIdOf, createWorkspaceStore, resolveSplitOrientation, shouldShowPaneTabs } from './workspaceStore';
-import { fileTabId, homeTabId, REVIEW_TAB_ID } from './types';
+import { fileTabId, REVIEW_TAB_ID } from './types';
 
 const storage = new Map<string, string>();
 
@@ -27,6 +27,10 @@ function session(id: string, projectId = 'project'): Session {
 
 function called(id: string, caller = 'caller'): Session {
   return { ...session(id), origin: { kind: 'call', sessionId: caller } };
+}
+
+function seated(id: string, room = 'caller'): Session {
+  return { ...session(id), origin: { kind: 'room', sessionId: room } };
 }
 
 function dependencies(sessions = [session('one')], selected = sessions[0]?.id ?? '') {
@@ -537,99 +541,28 @@ describe('workspace invariants', () => {
     expect(storage.get('riffet.workspaceSplitOrientation')).toBeUndefined();
   });
 
-  it('returns to the same session after visiting home without capturing home into the session visit', () => {
-    const deps = dependencies([session('one')]);
+  it('keeps home outside workspace panes without disrupting manual splits or capturing home into visits', () => {
+    const deps = dependencies([session('one'), session('two')]);
     const workspace = createWorkspaceStore(deps);
     const readVisit = vi.mocked(deps.nav.captureVisit).mock.calls[0]?.[0];
     expect(readVisit).toBeTypeOf('function');
 
+    const fileId = fileTabId('project', 'src/index.ts');
+    workspace.openFile({ projectId: 'project', path: 'src/index.ts', split: true, keep: true });
+
+    // Visiting New Session leaves manual panes untouched underneath and captures no workspace tab.
     deps.nav.set({
       sessionId: '',
       visit: { id: 'home', route: { kind: 'project', projectId: 'project' }, state: {} },
     });
-    expect(workspace.get().panes[0]!.activeTabId).toBe(homeTabId('pane-1'));
-    expect(activeSessionIdOf(workspace.get())).toBe('');
-    expect(readVisit?.()).toEqual({ workspace: { paneId: 'pane-1', tabId: homeTabId('pane-1') } });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one', fileId]);
+    expect(readVisit?.()).toBeUndefined();
 
+    // Returning to the original session or starting a new one keeps the file pane intact.
     deps.nav.set({
       sessionId: 'one',
       visit: { id: 'revisit-one', route: { kind: 'session', sessionId: 'one' }, state: {} },
     });
-    expect(workspace.get().panes[0]!.activeTabId).toBe('session:one');
-    expect(workspace.get().panes[0]!.tabs.some((tab) => tab.kind === 'home')).toBe(false);
-    expect(activeSessionIdOf(workspace.get())).toBe('one');
-
-    // Focusing a kept home tab while nav is still on session 'one' must not capture home into session 'one'.
-    deps.nav.set({
-      sessionId: '',
-      visit: { id: 'home-kept', route: { kind: 'project', projectId: 'project' }, state: {} },
-    });
-    workspace.keepTab('pane-1', homeTabId('pane-1'));
-    workspace.focusTab('pane-1', 'session:one');
-    expect(deps.nav.get().sessionId).toBe('one');
-
-    let capturedBeforeLeave: ReturnType<NonNullable<typeof readVisit>> = { workspace: { paneId: 'sentinel' } };
-    vi.spyOn(deps.nav, 'navigate').mockImplementation((change) => {
-      capturedBeforeLeave = readVisit?.();
-      change();
-      return Promise.resolve(true);
-    });
-    workspace.focusTab('pane-1', homeTabId('pane-1'));
-
-    expect(capturedBeforeLeave).toBeUndefined();
-    expect(deps.nav.get().sessionId).toBe('');
-  });
-
-  it('ignores mismatched saved home or session tabs when restoring history visits', () => {
-    const deps = dependencies([session('one')]);
-    const workspace = createWorkspaceStore(deps);
-
-    deps.nav.set({
-      sessionId: '',
-      visit: { id: 'home', route: { kind: 'project', projectId: 'project' }, state: {} },
-    });
-    workspace.keepTab('pane-1', homeTabId('pane-1'));
-
-    deps.nav.set({
-      sessionId: 'one',
-      visit: {
-        id: 'stale-session-visit',
-        route: { kind: 'session', sessionId: 'one' },
-        state: { workspace: { paneId: 'pane-1', tabId: homeTabId('pane-1') } },
-      },
-    });
-    expect(workspace.get().panes[0]!.activeTabId).toBe('session:one');
-
-    deps.nav.set({
-      sessionId: '',
-      visit: {
-        id: 'stale-home-visit',
-        route: { kind: 'project', projectId: 'project' },
-        state: { workspace: { paneId: 'pane-1', tabId: 'session:one' } },
-      },
-    });
-    expect(workspace.get().panes[0]!.activeTabId).toBe(homeTabId('pane-1'));
-  });
-
-  it('recovers from home in split panes and on list refresh without disrupting active file or review tabs', () => {
-    const deps = dependencies([session('one'), session('two')]);
-    const workspace = createWorkspaceStore(deps);
-    const fileId = fileTabId('project', 'src/index.ts');
-    workspace.openFile({ projectId: 'project', path: 'src/index.ts', split: true, keep: true });
-
-    // Home opened from the secondary file pane, then selecting the original session restores session focus and cleans preview home.
-    deps.nav.set({
-      sessionId: '',
-      visit: { id: 'split-home', route: { kind: 'project', projectId: 'project' }, state: {} },
-    });
-    expect(workspace.get().panes[1]!.activeTabId).toBe(homeTabId('pane-2'));
-    expect(activeSessionIdOf(workspace.get())).toBe('');
-
-    deps.nav.set({
-      sessionId: 'one',
-      visit: { id: 'split-one', route: { kind: 'session', sessionId: 'one' }, state: {} },
-    });
-    expect(workspace.get().activePaneId).toBe('pane-1');
     expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one', fileId]);
 
     // List refreshes keep active file or review tabs in place when they belong to the selected session.
@@ -642,15 +575,15 @@ describe('workspace invariants', () => {
     deps.lists.set({ sessions: [session('one'), session('two')] });
     expect(workspace.get().panes[0]!.activeTabId).toBe(REVIEW_TAB_ID);
 
-    // Persisted active home tab is replaced with the selected session on bootstrap/list load.
+    // Legacy persisted home tabs are dropped on load and migrated out of storage.
     storage.set('riffet.workspace.v1', JSON.stringify({
       panes: [{
         id: 'pane-1',
         tabs: [
           { id: 'session:one', kind: 'session', sessionId: 'one', preview: false },
-          { id: homeTabId('pane-1'), kind: 'home', projectId: 'project', preview: true },
+          { id: 'home:pane-1', kind: 'home', projectId: 'project', preview: true },
         ],
-        activeTabId: homeTabId('pane-1'),
+        activeTabId: 'home:pane-1',
         anchorTabId: 'session:one',
         weight: 1,
       }],
@@ -659,7 +592,7 @@ describe('workspace invariants', () => {
     }));
     const reloaded = createWorkspaceStore(dependencies([session('one')], 'one'));
     expect(reloaded.get().panes[0]!.activeTabId).toBe('session:one');
-    expect(reloaded.get().panes[0]!.tabs.some((tab) => tab.kind === 'home')).toBe(false);
+    expect(storage.get('riffet.workspace.v1')).not.toContain('"kind":"home"');
   });
 
   it('opens called sessions beside a specified source pane and declines excluded sessions', () => {
@@ -714,19 +647,33 @@ describe('workspace invariants', () => {
     expect(reloaded.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
   });
 
-  it('preserves manual panes when opening a call or taking over an automatic split', () => {
-    const deps = dependencies([session('caller'), called('call'), session('other')]);
+  it('preserves manual panes when opening a call, while keeping room seats and resized automatic splits scoped', () => {
+    const deps = dependencies([session('caller'), called('call'), seated('seat'), session('other')]);
     const workspace = createWorkspaceStore(deps);
     workspace.openSession('other', { split: true, keep: true });
     workspace.openSession('call', { split: true, fromPaneId: 'pane-1' });
     deps.nav.set({ sessionId: 'other' });
     expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:other']);
 
+    // Resizing or toggling split orientation during an automatic call split still collapses on navigation.
     workspace.closePane('pane-2');
     workspace.openSession('call', { split: true, fromPaneId: 'pane-1' });
     workspace.resizePanes([3, 2]);
+    workspace.setSplitOrientation('vertical');
     deps.nav.set({ sessionId: 'other' });
-    expect(workspace.get().panes.map((pane) => pane.weight)).toEqual([0.6, 0.4]);
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
+    deps.nav.set({ sessionId: 'caller' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:call']);
+
+    // Room seats share the same automatic lifecycle, including folding on New Session and restoring on return.
+    workspace.openSession('seat', { split: true, fromPaneId: 'pane-1' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:seat']);
+    deps.nav.set({ sessionId: '' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller']);
+    deps.nav.set({ sessionId: 'caller' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:caller', 'session:seat']);
+    deps.nav.set({ sessionId: 'other' });
+    expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:other']);
   });
 
   it('keeps the remaining call scoped when closing a sibling and respects an explicit close after folding', () => {

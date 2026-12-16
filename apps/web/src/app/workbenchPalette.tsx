@@ -90,7 +90,7 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       ...(!pageOpen && !attemptsGroupId && !session?.archivedAt && runnerFits() ? [{ id: 'open-runner', label: t`黑马跑酷`, keywords: 'game runner horse dino 游戏 小游戏 跑酷 黑马', icon: <BrandMark forceDefault className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => openRunner() }] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'toggle-color-mode', label: t`切换浅色 / 深色`, keywords: 'theme dark light appearance 主题 明暗 深色 浅色', icon: <IconMoon className="size-4 shrink-0 text-fg-3" />, run: () => setThemeMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark') },
-      ...(desktop && !anyPageOpen && !assistantPage ? [
+      ...(desktop && !anyPageOpen && !assistantPage && Boolean(session) ? [
         // i18n-ignore: search keywords in both languages, not interface text
         { id: 'pane-split', label: t`分屏打开当前标签`, keywords: 'split pane right bottom 分屏 拆分 窗格 上下 左右', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
         ...(workspaceMultiPane ? (() => {

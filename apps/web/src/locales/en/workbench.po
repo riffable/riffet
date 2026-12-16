@@ -1993,7 +1993,6 @@ msgstr "File too large; showing only the first part"
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
-#: src/app/workspace/PaneTabItems.tsx
 msgid "新会话"
 msgstr "New session"
 

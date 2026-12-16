@@ -1993,7 +1993,6 @@ msgstr "文件过大，仅显示前一部分"
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
-#: src/app/workspace/PaneTabItems.tsx
 msgid "新会话"
 msgstr "新会话"
 

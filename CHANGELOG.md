@@ -12,6 +12,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Fixed Web desktop splits opened from `@Agent` room replies or resized during an Agent call staying stuck as permanent side-by-side panes, and made New Session always open full-page without disrupting manual splits underneath.
+
 - Fixed Cursor messages timing out after `/summarize` or a free-text answer to a question.
 
 - Fixed the first message getting stuck or failing to send while Cursor restored a conversation’s history.

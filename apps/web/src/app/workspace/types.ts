@@ -39,12 +39,6 @@ export type WorkspaceTab =
       scope: DiffScope;
       path?: string;
       preview: boolean;
-    }
-  | {
-      id: string;
-      kind: 'home';
-      projectId: string;
-      preview: boolean;
     };
 
 export interface WorkspacePane {
@@ -82,4 +76,3 @@ export interface WorkspaceState {
 export const sessionTabId = (sessionId: string) => `session:${sessionId}`;
 export const fileTabId = (projectId: string, path: string) => `file:${projectId}:${path}`;
 export const REVIEW_TAB_ID = 'review:follow';
-export const homeTabId = (paneId: string) => `home:${paneId}`;

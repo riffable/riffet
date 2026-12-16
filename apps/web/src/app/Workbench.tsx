@@ -428,11 +428,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const sidebarSessions = useSidebarSessions(sidebarProjects, sessions, sidebarSelectedSessionId, t`未关联项目`, t`模型对话`);
   /** On the 助理 or a team member's page: with no overlay page open, never tabbed or listed in the sidebar. */
   const assistantPage = Boolean((activeMember || isAssistantProject(project)) && !anyPageOpen);
+  const useWorkspaceCanvas = desktop && !missingHome && Boolean(session) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   const workspaceMultiPane = desktop && workspacePanes.length > 1;
   const workspaceHasNonSession = desktop && workspacePanes.some((pane) => pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review'));
   const stripTabs = tabbed && tabStyle === 'strip' && !workspaceMultiPane && !workspaceHasNonSession;
+  const inlineTabs = tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas;
   // On the 助理 page the inline style has no tab bar to host the header's actions, so the header keeps its own row.
-  const tabChrome = useMemo(() => (tabbed && stripTabs) ? { actions: tabActions } : null, [tabbed, stripTabs, tabActions]);
+  const tabChrome = useMemo(() => (tabbed && (stripTabs || inlineTabs)) ? { actions: tabActions } : null, [tabbed, stripTabs, inlineTabs, tabActions]);
   useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件中心` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
 
   const upsertSession = lists.upsertSession;
@@ -653,11 +655,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   const memberDraft = activeMember && !session && !anyPageOpen ? creationDraftKey(activeMember.id) : undefined;
   const addReference = useCallback((reference: PromptContextReference) => {
-    const targetSessionId = memberDraft || activeWorkspaceSessionId || nav.get().sessionId;
+    const targetSessionId = memberDraft || (useWorkspaceCanvas ? activeWorkspaceSessionId : nav.get().sessionId);
     if (targetSessionId) ui.addReferenceFor(targetSessionId, reference);
     else ui.addReference(reference);
     if (window.matchMedia(MOBILE_LAYOUT_QUERY).matches) ui.setPanelOpen(false);
-  }, [memberDraft, activeWorkspaceSessionId, nav, ui]);
+  }, [memberDraft, useWorkspaceCanvas, activeWorkspaceSessionId, nav, ui]);
 
   /**
    * Switches provider because a model belonging to it was chosen, so the model is saved in the
@@ -741,7 +743,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   });
 
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
-  const useWorkspaceCanvas = desktop && !missingHome && (!selectedSessionId || Boolean(session)) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   const terminalQuoteTarget = memberDraft || (useWorkspaceCanvas && activeWorkspaceSessionId)
     || ((isModelChatSession || session?.kind === 'native') && session?.id) || creationDraftKey();
   const addTerminalQuote = useCallback((quote: string) => {
@@ -1274,7 +1275,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onExpandSidebar={expandSidebar}
       onNewSession={newSession}
       renderSession={renderWorkspaceSession}
-      renderHome={() => renderHome()}
       onError={pushError}
     />
   ) : content;
@@ -1373,7 +1373,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         aria-hidden={panelMaximized || undefined}
         inert={panelMaximized}
       >
-        {tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas && (
+        {inlineTabs && (
           <TabBar variant="inline" activeId={session?.id ?? ''} sidebarCollapsed={sidebarCollapsed} onExpandSidebar={expandSidebar} onNewSession={newSession} actionsRef={setTabActions} />
         )}
         {/* Scoped to the conversation/home region so a bad row cannot take the sidebar or the

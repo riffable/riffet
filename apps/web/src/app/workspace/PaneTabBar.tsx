@@ -49,7 +49,7 @@ import { useShortcutHint } from '../shortcuts';
 import { useLists, useStores } from '../state/stores';
 import { canToggleCallListed } from '../useSidebarSessions';
 import { ServerTag } from '../useServerLabel';
-import { FileTabItem, HomeTabItem, ReviewTabItem, SessionHoverCard, SessionTabItem, SessionTabLead, type SharedTabEvents } from './PaneTabItems';
+import { FileTabItem, ReviewTabItem, SessionHoverCard, SessionTabItem, SessionTabLead, type SharedTabEvents } from './PaneTabItems';
 import type { ResolvedSplitOrientation, WorkspacePane, WorkspaceTab } from './types';
 
 export interface PaneTabBarProps {
@@ -351,10 +351,7 @@ export const PaneTabBar = memo(function PaneTabBar({
         />
       );
     }
-    if (tab.kind === 'review') {
-      return <ReviewTabItem key={tab.id} {...shared} tab={tab} />;
-    }
-    return <HomeTabItem key={tab.id} {...shared} tab={tab} />;
+    return <ReviewTabItem key={tab.id} {...shared} tab={tab} />;
   };
 
   const tabSummary = (tab: WorkspaceTab): { title: string; lead: ReactNode; objectId: string | undefined } => {
@@ -374,17 +371,10 @@ export const PaneTabBar = memo(function PaneTabBar({
         objectId: tab.projectId,
       };
     }
-    if (tab.kind === 'review') {
-      return {
-        title: t`文件改动`,
-        lead: <IconGitCompare className="size-3.5 text-accent" aria-hidden />,
-        objectId: undefined,
-      };
-    }
     return {
-      title: t`新会话`,
-      lead: <IconPlus className="size-3.5 text-fg-3" aria-hidden />,
-      objectId: tab.projectId,
+      title: t`文件改动`,
+      lead: <IconGitCompare className="size-3.5 text-accent" aria-hidden />,
+      objectId: undefined,
     };
   };
 
