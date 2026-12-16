@@ -16,6 +16,38 @@ use std::time::{Duration, Instant};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+struct TempSocket {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl TempSocket {
+    fn new(rel: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        // macOS limits Unix domain socket paths (`sun_path`) to 104 bytes, while GitHub Actions
+        // `TMPDIR` (`/var/folders/.../T/`) consumes ~50 bytes on its own. Keep socket paths short
+        // under `/tmp` on Unix so daemon tests never fail with EINVAL on macOS.
+        #[cfg(unix)]
+        let base = PathBuf::from("/tmp");
+        #[cfg(not(unix))]
+        let base = std::env::temp_dir();
+        let dir = base.join(format!("ri-{:x}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(rel);
+        TempSocket { dir, path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempSocket {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 struct TempRoot {
     path: PathBuf,
 }
@@ -684,14 +716,14 @@ fn daemon_unix_socket_end_to_end() {
     t.file(".env", "SECRET=1\n");
 
     let state = TempRoot::new("daemon-state");
-    let socket = t.path().join("index.sock");
+    let socket = TempSocket::new("idx.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
 
     let mut child = Command::new(bin)
         .args([
             "serve",
             "--socket",
-            socket.to_str().unwrap(),
+            socket.path().to_str().unwrap(),
             "--state-dir",
             state.path().to_str().unwrap(),
             "--idle-exit-ms",
@@ -711,6 +743,9 @@ fn daemon_unix_socket_end_to_end() {
         ready.clear();
         let n = reader.read_line(&mut ready).unwrap_or(0);
         if n == 0 {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -718,12 +753,15 @@ fn daemon_unix_socket_end_to_end() {
             break;
         }
     }
-    assert!(
-        ready.starts_with("READY"),
-        "daemon never printed READY: {ready:?}"
-    );
+    if !ready.starts_with("READY") {
+        let mut err = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = std::io::Read::read_to_string(&mut stderr, &mut err);
+        }
+        panic!("daemon never printed READY: {ready:?}, stderr: {err:?}");
+    }
 
-    let mut client = IndexClient::connect(&socket).expect("connect");
+    let mut client = IndexClient::connect(socket.path()).expect("connect");
 
     let hello = client.call("hello", serde_json::json!({})).unwrap();
     assert_eq!(hello["ok"], true);
@@ -830,7 +868,7 @@ fn daemon_unix_socket_end_to_end() {
 
     // Socket permissions are 0600 while live.
     {
-        let meta = fs::metadata(&socket).unwrap();
+        let meta = fs::metadata(socket.path()).unwrap();
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     }
@@ -855,7 +893,7 @@ fn daemon_unix_socket_end_to_end() {
     }
 
     // Shutdown unlinks the socket immediately so no stale socket lingers.
-    assert!(!socket.exists(), "shutdown must unlink socket file");
+    assert!(!socket.path().exists(), "shutdown must unlink socket file");
     let _ = reader;
 }
 
@@ -1244,7 +1282,7 @@ fn rpc_ensure_symbols_only_post_restart_status_and_word_files_within_limit() {
     }
 
     let state = TempRoot::new("rpc-m10-state");
-    let socket = state.path().join("nested-sock/daemon.sock");
+    let socket = TempSocket::new("n/d.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
 
     let spawn_daemon = |sock: &Path| {
@@ -1270,6 +1308,9 @@ fn rpc_ensure_symbols_only_post_restart_status_and_word_files_within_limit() {
             ready.clear();
             let n = reader.read_line(&mut ready).unwrap_or(0);
             if n == 0 {
+                if child.try_wait().ok().flatten().is_some() {
+                    break;
+                }
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
@@ -1277,7 +1318,13 @@ fn rpc_ensure_symbols_only_post_restart_status_and_word_files_within_limit() {
                 break;
             }
         }
-        assert!(ready.starts_with("READY"), "daemon not ready: {ready:?}");
+        if !ready.starts_with("READY") {
+            let mut err = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut err);
+            }
+            panic!("daemon not ready: {ready:?}, stderr: {err:?}");
+        }
         // Drop pipes immediately like the Node parent does to exercise `/dev/null` redirect.
         drop(reader);
         drop(child.stderr.take());
@@ -1285,8 +1332,8 @@ fn rpc_ensure_symbols_only_post_restart_status_and_word_files_within_limit() {
     };
 
     // Daemon 1: build symbols ONLY (`trigram: false, symbols: true`).
-    let mut child1 = spawn_daemon(&socket);
-    let mut client1 = IndexClient::connect(&socket).unwrap();
+    let mut child1 = spawn_daemon(socket.path());
+    let mut client1 = IndexClient::connect(socket.path()).unwrap();
     let sym_only = client1
         .call(
             "ensure_index",
@@ -1335,11 +1382,11 @@ fn rpc_ensure_symbols_only_post_restart_status_and_word_files_within_limit() {
     }
     let _ = child1.kill();
     let _ = child1.wait();
-    assert!(!socket.exists());
+    assert!(!socket.path().exists());
 
     // Daemon 2 (post-restart): `index_status` immediately loads on-disk indexes.
-    let mut child2 = spawn_daemon(&socket);
-    let mut client2 = IndexClient::connect(&socket).unwrap();
+    let mut child2 = spawn_daemon(socket.path());
+    let mut client2 = IndexClient::connect(socket.path()).unwrap();
     let status = client2
         .call("index_status", serde_json::json!({"root": t.path()}))
         .unwrap();

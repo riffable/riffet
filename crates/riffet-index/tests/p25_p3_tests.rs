@@ -17,6 +17,36 @@ use std::time::{Duration, Instant};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
+struct TempSocket {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl TempSocket {
+    fn new(rel: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        // Keep Unix domain socket paths well below macOS's 104-byte `sun_path` limit.
+        #[cfg(unix)]
+        let base = PathBuf::from("/tmp");
+        #[cfg(not(unix))]
+        let base = std::env::temp_dir();
+        let dir = base.join(format!("rp-{:x}-{n}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(rel);
+        TempSocket { dir, path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempSocket {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 struct Tmp {
     path: PathBuf,
 }
@@ -524,13 +554,13 @@ fn word_files_rpc_and_hello_hash() {
     t.file("src/c.txt", "wordfilesunique\n");
 
     let state = Tmp::new("wordfiles-state");
-    let socket = t.path().join("idx.sock");
+    let socket = TempSocket::new("idx.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
     let mut child = Command::new(bin)
         .args([
             "serve",
             "--socket",
-            socket.to_str().unwrap(),
+            socket.path().to_str().unwrap(),
             "--state-dir",
             state.path().to_str().unwrap(),
             "--idle-exit-ms",
@@ -549,6 +579,9 @@ fn word_files_rpc_and_hello_hash() {
         ready.clear();
         let n = reader.read_line(&mut ready).unwrap_or(0);
         if n == 0 {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -558,7 +591,7 @@ fn word_files_rpc_and_hello_hash() {
     }
     assert!(ready.starts_with("READY"), "daemon not ready: {ready:?}");
 
-    let mut client = IndexClient::connect(&socket).unwrap();
+    let mut client = IndexClient::connect(socket.path()).unwrap();
     let hello = client.call("hello", serde_json::json!({})).unwrap();
     assert_eq!(hello["buildHash"], riffet_index::BUILD_HASH);
     assert_eq!(hello["protocolVersion"], 1);
@@ -638,13 +671,13 @@ fn outline_rpc_returns_tree() {
     let t = Tmp::new("outline-rpc");
     t.file("Svc.kt", "package x\nclass Svc { fun go() {} }\n");
     let state = Tmp::new("outline-rpc-state");
-    let socket = t.path().join("o.sock");
+    let socket = TempSocket::new("o.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
     let mut child = Command::new(bin)
         .args([
             "serve",
             "--socket",
-            socket.to_str().unwrap(),
+            socket.path().to_str().unwrap(),
             "--state-dir",
             state.path().to_str().unwrap(),
             "--idle-exit-ms",
@@ -655,10 +688,10 @@ fn outline_rpc_returns_tree() {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && !socket.exists() {
+    while Instant::now() < deadline && !socket.path().exists() {
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut client = IndexClient::connect(&socket).unwrap();
+    let mut client = IndexClient::connect(socket.path()).unwrap();
     let out = client
         .call(
             "outline",
@@ -1039,13 +1072,13 @@ fn rpc_ensure_index_worktree_shares_symbol_base_and_writes_zero_bytes() {
     main.file("src/A.kt", "package d\nclass CommittedA { fun a() {} }\nclass RpcMainDirty {}\n");
     main.file("src/RpcDirtyNew.kt", "class RpcDirtyNew {}\n");
 
-    let socket = main.path().join("idx.sock");
+    let socket = TempSocket::new("idx.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
     let mut child = Command::new(bin)
         .args([
             "serve",
             "--socket",
-            socket.to_str().unwrap(),
+            socket.path().to_str().unwrap(),
             "--state-dir",
             state.path().to_str().unwrap(),
             "--idle-exit-ms",
@@ -1063,6 +1096,9 @@ fn rpc_ensure_index_worktree_shares_symbol_base_and_writes_zero_bytes() {
         ready.clear();
         let n = reader.read_line(&mut ready).unwrap_or(0);
         if n == 0 {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -1072,7 +1108,7 @@ fn rpc_ensure_index_worktree_shares_symbol_base_and_writes_zero_bytes() {
     }
     assert!(ready.starts_with("READY"), "daemon not ready: {ready:?}");
 
-    let mut client = IndexClient::connect(&socket).unwrap();
+    let mut client = IndexClient::connect(socket.path()).unwrap();
     let main_ensure = client
         .call(
             "ensure_index",
@@ -1168,13 +1204,13 @@ fn subscribe_changes_pushes_events_and_cleans_up() {
     let t = Tmp::new("p4a-events");
     t.file("a.ts", "export const p4a = 1;\n");
     let state = Tmp::new("p4a-events-state");
-    let socket = t.path().join("p4a.sock");
+    let socket = TempSocket::new("p4a.sock");
     let bin = env!("CARGO_BIN_EXE_riffet-index");
     let mut child = Command::new(bin)
         .args([
             "serve",
             "--socket",
-            socket.to_str().unwrap(),
+            socket.path().to_str().unwrap(),
             "--state-dir",
             state.path().to_str().unwrap(),
             "--idle-exit-ms",
@@ -1194,6 +1230,9 @@ fn subscribe_changes_pushes_events_and_cleans_up() {
         ready.clear();
         let n = reader.read_line(&mut ready).unwrap_or(0);
         if n == 0 {
+            if child.try_wait().ok().flatten().is_some() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -1204,8 +1243,8 @@ fn subscribe_changes_pushes_events_and_cleans_up() {
     assert!(ready.starts_with("READY"), "daemon not ready: {ready:?}");
 
     // Subscriber A and trigger B are separate connections.
-    let mut sub = IndexClient::connect(&socket).unwrap();
-    let mut trig = IndexClient::connect(&socket).unwrap();
+    let mut sub = IndexClient::connect(socket.path()).unwrap();
+    let mut trig = IndexClient::connect(socket.path()).unwrap();
     let root_str = t.path().to_str().unwrap();
 
     let subscribed = sub

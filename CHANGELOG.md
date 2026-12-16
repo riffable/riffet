@@ -69,6 +69,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - iPhone scrolling and interactions are smoother: 120Hz ProMotion is unlocked for lists and transcripts, and multi-second stalls and idle battery drain are removed. The brand mark settles when idle, server, project and task lookups and frequent preference writes no longer block the interface or keep it busy, and list, transcript and usage views are cached.
 - iPhone now matches Android and web on session behavior: bidirectional history paging, full outline turns and out-of-window subagent transcripts, direct send that resumes a sleeping session, workbench slash commands, steer-to-queue fallback, failed-turn retry, one-tap choice and confirmation cards with previews, session outputs, a context breakdown, compaction and marks, projectless tasks, and lists prepared in the background.
 - The new-session page, iPad composer and settings cover lose their accent gradients; server and device settings are unified with quick pairing from the sidebar.
+- Edit task status from the session list menu or conversation details, view Agent calls from conversation details, open a terminal from the New Session header, and jump back to live output with the terminal corner button; session rows restore colored Agent marks and task badges, and the search bar collapses while scrolling.
+- Plugins replace the sidebar Extensions shortcut and can host responsive web plugin views inside the app; file previews now stream audio and video with seeking, support authenticated HTML pages and linked-server images, and dismiss text selection cleanly.
 
 ### Android
 
