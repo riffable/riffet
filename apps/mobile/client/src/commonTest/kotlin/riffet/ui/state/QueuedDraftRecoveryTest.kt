@@ -2,6 +2,7 @@ package riffet.ui.state
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -10,6 +11,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
@@ -30,35 +33,47 @@ class QueuedDraftRecoveryTest {
         mode = "agent", createdAt = "2026-10-15T08:00:00Z", updatedAt = "2026-10-15T08:00:00Z")
 
     @Test fun metadataFailureNeverCancelsTheAcceptedQueueEntry() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val requests = mutableListOf<String>()
-        val http = HttpClient(MockEngine { request ->
-            requests += request.url.encodedPath
-            if (request.url.encodedPath.contains("attachment-two")) respond("""{"error":{"code":"READ_FAILED","message":"offline"}}""", HttpStatusCode.ServiceUnavailable, headers)
-            else respond("""{"id":"attachment-one","name":"one.png","mimeType":"image/png","size":10,"path":"one.png"}""", headers = headers)
-        }) { installRiffetClient() }
-        val store = SessionStore(RiffetApi(http, "http://mac:8080"), CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        val requestsLock = Mutex()
+        val http = HttpClient(MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                requestsLock.withLock { requests += request.url.encodedPath }
+                if (request.url.encodedPath.contains("attachment-two")) respond("""{"error":{"code":"READ_FAILED","message":"offline"}}""", HttpStatusCode.ServiceUnavailable, headers)
+                else respond("""{"id":"attachment-one","name":"one.png","mimeType":"image/png","size":10,"path":"one.png"}""", headers = headers)
+            }
+        })) { installRiffetClient() }
+        val store = SessionStore(RiffetApi(http, "http://mac:8080", parseContext = dispatcher), CoroutineScope(dispatcher),
             background = EmptyCoroutineContext)
         try {
             store.select(session)
             assertFailsWith<RiffetHttpException> { store.takeBackQueued(queued) }
             // Opening the conversation also dials its sync stream; only the draft's requests count here.
-            assertEquals(listOf("/api/attachments/attachment-one/metadata", "/api/attachments/attachment-two/metadata"), requests.filter { it.startsWith("/api/attachments/") || it.endsWith("/cancel") })
-            assertFalse(requests.any { it.endsWith("/cancel") })
+            val snapshot = requestsLock.withLock { requests.toList() }
+            assertEquals(listOf("/api/attachments/attachment-one/metadata", "/api/attachments/attachment-two/metadata"), snapshot.filter { it.startsWith("/api/attachments/") || it.endsWith("/cancel") })
+            assertFalse(snapshot.any { it.endsWith("/cancel") })
         } finally { store.clear(); http.close() }
     }
 
     @Test fun resolvesAllAttachmentsBeforeCancellingAndPreservesContext() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val requests = mutableListOf<String>()
-        val http = HttpClient(MockEngine { request ->
-            val path = request.url.encodedPath; requests += path
-            val json = if (path.endsWith("/cancel")) RiffetJson.instance.encodeToString(queued.copy(state = RunState.CANCELLED, native = queued.native!!.copy(standing = standingOfStatus(RunStatus.CANCELLED))))
-            else {
-                val id = if (path.contains("attachment-one")) "attachment-one" else "attachment-two"
-                """{"id":"$id","name":"$id.png","mimeType":"image/png","size":10,"path":"$id.png"}"""
+        val requestsLock = Mutex()
+        val http = HttpClient(MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                val path = request.url.encodedPath
+                requestsLock.withLock { requests += path }
+                val json = if (path.endsWith("/cancel")) RiffetJson.instance.encodeToString(queued.copy(state = RunState.CANCELLED, native = queued.native!!.copy(standing = standingOfStatus(RunStatus.CANCELLED))))
+                else {
+                    val id = if (path.contains("attachment-one")) "attachment-one" else "attachment-two"
+                    """{"id":"$id","name":"$id.png","mimeType":"image/png","size":10,"path":"$id.png"}"""
+                }
+                respond(json, headers = headers)
             }
-            respond(json, headers = headers)
-        }) { installRiffetClient() }
-        val store = SessionStore(RiffetApi(http, "http://mac:8080"), CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        })) { installRiffetClient() }
+        val store = SessionStore(RiffetApi(http, "http://mac:8080", parseContext = dispatcher), CoroutineScope(dispatcher),
             background = EmptyCoroutineContext)
         try {
             store.select(session)
@@ -66,7 +81,8 @@ class QueuedDraftRecoveryTest {
             assertEquals("original queued text", restored.text)
             assertEquals(listOf("attachment-one", "attachment-two"), restored.attachments.map { it.id })
             assertEquals(listOf(PromptContextReference("src/login.swift", 17)), restored.context)
-            assertEquals(listOf("/api/attachments/attachment-one/metadata", "/api/attachments/attachment-two/metadata", "/api/sessions/session-one/native/runs/run-one/cancel"), requests.filter { it.startsWith("/api/attachments/") || it.endsWith("/cancel") })
+            val snapshot = requestsLock.withLock { requests.toList() }
+            assertEquals(listOf("/api/attachments/attachment-one/metadata", "/api/attachments/attachment-two/metadata", "/api/sessions/session-one/native/runs/run-one/cancel"), snapshot.filter { it.startsWith("/api/attachments/") || it.endsWith("/cancel") })
         } finally { store.clear(); http.close() }
     }
 
@@ -80,11 +96,16 @@ class QueuedDraftRecoveryTest {
         assertEquals(emptyList(), busy.copy(status = NativeStatus(NativeStatusPhase.IDLE)).queued)
 
         val requests = mutableListOf<String>()
-        val http = HttpClient(MockEngine { request ->
-            requests += request.url.encodedPath
-            respond("""{"error":{"code":"RUN_NOT_FOUND","message":"no run"}}""", HttpStatusCode.NotFound, headers)
-        }) { installRiffetClient() }
-        val store = SessionStore(RiffetApi(http, "http://mac:8080"), CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        val requestsLock = Mutex()
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val http = HttpClient(MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                requestsLock.withLock { requests += request.url.encodedPath }
+                respond("""{"error":{"code":"RUN_NOT_FOUND","message":"no run"}}""", HttpStatusCode.NotFound, headers)
+            }
+        })) { installRiffetClient() }
+        val store = SessionStore(RiffetApi(http, "http://mac:8080", parseContext = dispatcher), CoroutineScope(dispatcher),
             background = EmptyCoroutineContext)
         try {
             store.select(session)
@@ -92,7 +113,11 @@ class QueuedDraftRecoveryTest {
             assertNull(store.takeBackQueued(submitting))
             assertFalse(store.cancelRun(submitting))
             assertFalse(store.sendQueuedNow(submitting))
-            assertEquals(emptyList(), requests.filter { it.startsWith("/api/attachments/") || it.contains("/native/runs/") })
+            // Stop the background sync/health coroutines before snapshotting so a late decode hop
+            // cannot append to the list while the assertion iterates it.
+            store.clear()
+            val snapshot = requestsLock.withLock { requests.toList() }
+            assertEquals(emptyList(), snapshot.filter { it.startsWith("/api/attachments/") || it.contains("/native/runs/") })
         } finally { store.clear(); http.close() }
     }
 

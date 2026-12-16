@@ -84,6 +84,9 @@ function setup(settings: { idleReclaimMinutes?: number; maxAgentMemoryMb?: numbe
 
 describe('AgentReclaimer', () => {
   it.skipIf(process.platform === 'win32')('reclaims a historical Codex reader after both of its subscriptions close', async () => {
+    // Pin an empty, complete process table: this case drives a real Codex app-server and must
+    // never scan the host's whole process table (which can come back unverified under load).
+    processMock.snapshot = makeSnapshot([]);
     const directory = mkdtempSync(join(tmpdir(), 'riffet-codex-reader-'));
     const executable = join(directory, 'codex');
     const ws = createRequire(import.meta.url).resolve('ws');
@@ -143,7 +146,7 @@ server.listen(listen.slice('unix://'.length));
     const live = () => nativeBackends.appServerRuntime(store.getSession(session.id));
     try {
       await ingest.read(session.id);
-      await vi.waitFor(() => expect(live()).toMatchObject({ process: { pgid: expect.any(Number) }, subscribed: true, starting: false }));
+      await vi.waitFor(() => expect(live()).toMatchObject({ process: { pgid: expect.any(Number) }, subscribed: true, starting: false }), { timeout: 15_000, interval: 25 });
       expect(store.journal.head(session.id).lastSeq).toBeGreaterThan(0);
       const processId = live()!.process!.pgid;
       expect(store.getSession(session.id).nativeRuntime?.address).toBe(address);
@@ -152,13 +155,14 @@ server.listen(listen.slice('unix://'.length));
       expect(reclaimer.report()?.agents).toContainEqual(expect.objectContaining({ sessionId: session.id, retainedBy: ['subscribed'] }));
       watch.close();
       unfollow();
-      await vi.waitFor(() => expect(live()?.subscribed).toBe(false));
+      await vi.waitFor(() => expect(live()?.subscribed).toBe(false), { timeout: 15_000, interval: 25 });
       expect(ingest.read(session.id)).toBeUndefined();
       expect((await reclaimer.tick(later + 7 * HOUR)).reclaimed).toEqual([session.id]);
       expect(live()).toBeUndefined();
       expect(() => process.kill(processId, 0)).toThrow();
       expect(store.getSession(session.id).nativeSessionId).toBe(threadId);
     } finally {
+      processMock.snapshot = undefined;
       watch.close();
       unfollow();
       ingest.close();

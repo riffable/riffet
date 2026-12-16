@@ -40,7 +40,19 @@ export interface PluginProcessOptions {
   egress?: PluginEgress;
 }
 
-interface Waiting { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout; detach?: () => void; redact?: (text: string) => string; request?: string }
+interface Waiting {
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timer: NodeJS.Timeout;
+  /** The call's original budget; a sandbox fallback re-arms the timer with this same value. */
+  timeoutMs: number;
+  method: string;
+  /** The timer was re-armed after the launch fell back from systemd-run to bwrap. */
+  fellBack?: boolean;
+  detach?: () => void;
+  redact?: (text: string) => string;
+  request?: string;
+}
 type PluginChild = ChildProcessByStdio<Writable, Readable, Readable>;
 
 /**
@@ -172,6 +184,7 @@ export class PluginProcess {
         this.logDiscarding = false;
         try {
           this.child = this.start(command.fallback, args, env, resolveExit);
+          this.rearmPendingTimers();
           this.flushRequests();
           return;
         } catch (error) {
@@ -211,8 +224,11 @@ export class PluginProcess {
     return new Promise<HostToChild[M]['result']>((resolve, reject) => {
       const id = this.nextId++;
       const request = JSON.stringify({ id, method, params });
-      const timer = setTimeout(() => this.fail(`${method} did not answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
-      const entry: Waiting = { resolve: resolve as (value: unknown) => void, reject, timer };
+      const entry: Waiting = {
+        resolve: resolve as (value: unknown) => void, reject,
+        method, timeoutMs,
+        timer: setTimeout(() => this.fail(this.timeoutMessage(method, timeoutMs, false, this.lastLine())), timeoutMs),
+      };
       // Model-source RPCs can carry a profile key that differs from the plugin's stored secrets.
       const key = 'overrides' in params ? params.overrides.apiKey : undefined;
       if (key) entry.redact = text => text.replaceAll(key, '[REDACTED]');
@@ -226,6 +242,26 @@ export class PluginProcess {
       if (this.scopePending) entry.request = request;
       else this.write(request);
     });
+  }
+
+  /**
+   * A fallback spends the first wave's startup budget without answering. Re-arm every still-pending
+   * request with its original budget so the two spawns do not share one deadline.
+   */
+  private rearmPendingTimers(): void {
+    for (const entry of this.waiting.values()) {
+      clearTimeout(entry.timer);
+      entry.fellBack = true;
+      entry.timer = setTimeout(
+        () => this.fail(this.timeoutMessage(entry.method, entry.timeoutMs, true, this.lastLine())),
+        entry.timeoutMs,
+      );
+    }
+  }
+
+  private timeoutMessage(method: string, timeoutMs: number, fellBack: boolean, lastLine: string): string {
+    const fallback = fellBack ? ' (after a sandbox launch fallback)' : '';
+    return `${method} did not answer within ${Math.round(timeoutMs / 1000)}s${fallback}${lastLine}`;
   }
 
   /** Asks the child to finish (its stdin closes), then ends it if it has not gone within `graceMs`. */

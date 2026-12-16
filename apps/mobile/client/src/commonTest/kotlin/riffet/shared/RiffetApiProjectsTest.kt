@@ -2,6 +2,7 @@ package riffet.shared
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
@@ -12,6 +13,11 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import riffet.contracts.FILE_BUDGET_ATTACHMENT_CHUNK_BYTES
 import riffet.ui.composer.UploadableFile
@@ -19,6 +25,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
+
+@OptIn(ExperimentalCoroutinesApi::class)
 
 /**
  * The project/directory endpoints the phone needs to bind a directory nobody registered before.
@@ -74,37 +82,54 @@ class RiffetApiProjectsTest {
     fun uploadPinsThePeerUntilTheFinalAcknowledgementOrAbort() = runTest {
         val chunk = FILE_BUDGET_ATTACHMENT_CHUNK_BYTES
         val video = Video(chunk + 1)
+        // Pin the mock engine and every decode hop to this test scheduler so the abort's
+        // withTimeout(3s) cannot be advanced by a different clock and request records never
+        // race across dispatchers.
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val seen = mutableListOf<HttpRequestData>()
+        val seenLock = Mutex()
+        // Deterministic barrier: the abort request is published by the handler itself, so the
+        // assertion waits on the event instead of guessing `seen.last()` after the failure.
+        val abortRequest = CompletableDeferred<HttpRequestData>()
         val locator = ObjectServerLocator()
         locator.locateOne("proj", "peer")
-        val engine = MockEngine { request ->
-            seen += request
-            locator.forgetServer("peer")
-            when {
-                request.headers["X-Riffet-Upload-Abort"] == "1" -> respond("", HttpStatusCode.NoContent)
-                request.headers["X-Riffet-Upload-Offset"] == "0" -> respond("""{"offset":$chunk}""")
-                else -> respond("""{"id":"a","name":"clip","path":"clip","size":${video.size},"mimeType":"video/mp4"}""")
+        val engine = MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                seenLock.withLock { seen += request }
+                locator.forgetServer("peer")
+                when {
+                    request.headers["X-Riffet-Upload-Abort"] == "1" -> {
+                        abortRequest.complete(request)
+                        respond("", HttpStatusCode.NoContent)
+                    }
+                    request.headers["X-Riffet-Upload-Offset"] == "0" -> respond("""{"offset":$chunk}""")
+                    else -> respond("""{"id":"a","name":"clip","path":"clip","size":${video.size},"mimeType":"video/mp4"}""")
+                }
             }
-        }
+        })
         val client = HttpClient(engine) { installRiffetClient() }
-        val api = RiffetApi(client, "http://127.0.0.1:9", locator = locator)
+        val api = RiffetApi(client, "http://127.0.0.1:9", locator = locator, parseContext = dispatcher)
         try {
             val progress = mutableListOf<Long>()
             val attachment = api.uploadFile(video, "proj") { progress += it }
             assertEquals(listOf(chunk, video.size), progress)
             assertEquals("peer", api.serverOf(attachment.id))
-            assertEquals(listOf(chunk, 1L), seen.map { it.body.contentLength })
-            assertEquals("%E7%89%87%20%2B.mp4", seen.first().headers["X-Riffet-File-Name"])
+            val firstUpload = seenLock.withLock { seen.toList() }
+            assertEquals(listOf(chunk, 1L), firstUpload.map { it.body.contentLength })
+            assertEquals("%E7%89%87%20%2B.mp4", firstUpload.first().headers["X-Riffet-File-Name"])
             locator.locateOne("proj", "peer")
             val cancelled = Video(chunk + 1)
             assertFailsWith<CancellationException> {
                 api.uploadFile(cancelled, "proj") { throw CancellationException("cancel") }
             }
+            val abort = abortRequest.await()
             assertEquals(chunk, cancelled.read)
-            assertEquals("1", seen.last().headers["X-Riffet-Upload-Abort"])
-            assertEquals(4, seen.size)
-            assertTrue(seen.all { it.url.encodedPath == "/api/servers/peer/projects/proj/attachments" })
-            val ids = seen.map { it.headers["X-Riffet-Upload-Id"] }
+            assertEquals("1", abort.headers["X-Riffet-Upload-Abort"])
+            val all = seenLock.withLock { seen.toList() }
+            assertEquals(4, all.size)
+            assertTrue(all.all { it.url.encodedPath == "/api/servers/peer/projects/proj/attachments" })
+            val ids = all.map { it.headers["X-Riffet-Upload-Id"] }
             assertEquals(ids[0], ids[1])
             assertEquals(ids[2], ids[3])
             assertTrue(ids[0] != ids[2])
@@ -115,18 +140,33 @@ class RiffetApiProjectsTest {
 
     @Test
     fun aWrongFinalSizeAbortsWithoutPublishingTheAttachment() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val seen = mutableListOf<HttpRequestData>()
-        val engine = MockEngine { request ->
-            seen += request
-            if (seen.size == 1) respond("""{"id":"a","name":"clip","path":"clip","size":1,"mimeType":"video/mp4"}""")
-            else respond("", HttpStatusCode.NoContent)
-        }
+        val seenLock = Mutex()
+        val abortRequest = CompletableDeferred<HttpRequestData>()
+        val engine = MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                val count = seenLock.withLock {
+                    seen += request
+                    seen.size
+                }
+                if (request.headers["X-Riffet-Upload-Abort"] == "1") {
+                    abortRequest.complete(request)
+                    respond("", HttpStatusCode.NoContent)
+                } else if (count == 1) {
+                    respond("""{"id":"a","name":"clip","path":"clip","size":1,"mimeType":"video/mp4"}""")
+                } else respond("", HttpStatusCode.NoContent)
+            }
+        })
         val client = HttpClient(engine) { installRiffetClient() }
         try {
-            val api = RiffetApi(client, "http://127.0.0.1:9", targetServerId = "peer")
+            val api = RiffetApi(client, "http://127.0.0.1:9", targetServerId = "peer", parseContext = dispatcher)
             assertFailsWith<IllegalStateException> { api.uploadFile(Video(0), null) { throw AssertionError() } }
-            assertEquals(0L, seen.first().body.contentLength)
-            assertEquals("1", seen.last().headers["X-Riffet-Upload-Abort"])
+            val abort = abortRequest.await()
+            val snapshot = seenLock.withLock { seen.toList() }
+            assertEquals(0L, snapshot.first().body.contentLength)
+            assertEquals("1", abort.headers["X-Riffet-Upload-Abort"])
             assertEquals(null, api.serverOf("a"))
         } finally {
             client.close()
