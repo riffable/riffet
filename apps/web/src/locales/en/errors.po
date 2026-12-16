@@ -1313,14 +1313,54 @@ msgid "error.INTERACTIVE_OPERATION_REQUIRED"
 msgstr "Complete this action in the conversation terminal."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_AGENT_MEMBER"
+msgstr "The agent member id must be a string of 1 to 100 characters"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_AGENT_MENTIONS"
 msgstr "Choose the mentioned agents again. The current mentions are invalid."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_APPROVAL"
+msgstr "The approval request's actions, fields or expiry are invalid"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_APPROVAL_MODE"
 msgstr "Choose an approval mode supported by this agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ARCHIVED"
+msgstr "The archived flag must be a boolean"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ARGUMENT"
+msgstr "An argument is missing or invalid, or the change isn't allowed here"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ARGUMENTS"
+msgstr "The command-line arguments are invalid; check the subcommand and options"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ATTACHMENT"
+msgstr "The attachment name, type or content is invalid, or the upload changed or expired"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ATTACHMENTS"
+msgstr "Use at most 20 attachments per message"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ATTEMPTS"
+msgstr "Parallel attempts require between 2 and 4 backends"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1333,9 +1373,59 @@ msgid "error.INVALID_BACKEND_PROFILE"
 msgstr "Check the provider settings for this agent. Its profile is invalid."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_BACKUP"
+msgstr "The backup can't be read, has an invalid format, or contains unsafe files"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_BASE"
+msgstr "The base reference is invalid and doesn't identify a commit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_BLOB_HASH"
+msgstr "The blob hash must be 64 lowercase hexadecimal characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_BRANCH"
+msgstr "The branch name is invalid or does not exist"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CHANNEL_CARD"
+msgstr "The channel card settings are invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CHANNEL_FIELD"
+msgstr "A channel account field is missing, immutable or invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CHANNEL_KIND"
+msgstr "This channel kind isn't supported"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CHANNEL_RULES"
+msgstr "A channel rule's trigger, handler or card settings are invalid"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_CLAUDE_PERMISSION"
 msgstr "Choose a permission mode supported by Claude Code."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CLAUDE_SESSION_ID"
+msgstr "The Claude session id must be a UUID"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CLEANUP"
+msgstr "Choose how to handle the other attempts: keep, archive or remove"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1348,14 +1438,149 @@ msgid "error.INVALID_COMMAND_ID"
 msgstr "The message request ID is invalid."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COMMIT"
+msgstr "The commit reference is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CONFIG"
+msgstr "The config content is invalid or missing, or exceeds the 1 MB limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CONFIG_PATH"
+msgstr "The config path must be a normalized project-relative path matching the config kind"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CONFIG_REVISION"
+msgstr "The configuration revision must be a non-negative integer"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CONTENT"
+msgstr "The file content must be a string"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_CONTEXT"
 msgstr "The message context is invalid. Add it again."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COOKIE_SECRET"
+msgstr "The workbench cookie secret is invalid; it must be at least 40 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COUNCIL_DOCUMENT"
+msgstr "The review document is too long"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COUNCIL_FORMAT"
+msgstr "Unknown discussion format"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COUNCIL_SEATS"
+msgstr "A discussion seat doesn't exist, or the model counts don't match this format's requirements"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COUNCIL_SUPPLEMENT"
+msgstr "The supplement is invalid: it is empty, too long, or there are too many notes"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_COUNCIL_TOPIC"
+msgstr "The discussion topic or review document is empty or too long"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CRON"
+msgstr "The cron expression is invalid; it needs minute, hour, day, month and weekday fields"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CSRF"
+msgstr "The security token is stale; refresh the page and retry"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CURSOR"
+msgstr "The pagination cursor is invalid; reload the list"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_CWD"
+msgstr "The working directory must be absolute and currently available"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_DEVICE_NAME"
+msgstr "The device name is required and must be at most 64 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_DEVICE_PROOF"
+msgstr "The device proof is missing the device id, or the nonce isn't 16 to 128 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_DEVICE_REPORT"
+msgstr "The reported platform, version, capabilities or push details are invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_DEVICE_RESULT"
+msgstr "The device result is invalid; file ids must name files uploaded for this call"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_DRAIN"
+msgstr "The drain parameters are invalid: on must be a boolean and holder a string of 1 to 100 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EDITOR_COMMAND"
+msgstr "The editor command is invalid; a quote or escape is unfinished"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXPECTED_CHANGES"
+msgstr "The checkpoint's expected changes are invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXPORT"
+msgstr "The export content cannot be empty"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXTENSION_ACTION"
+msgstr "The extension action is missing or unsupported"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXTENSION_DOCUMENT"
+msgstr "The extension document is invalid or exceeds the 1 MB limit"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.INVALID_EXTENSION_HASH"
 msgstr "Read the skill's current content before managing it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXTENSION_JSON"
+msgstr "The extension JSON is invalid; it must be a valid JSON object before saving"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_EXTENSION_PATH"
+msgstr "The extension path is invalid; it must stay inside the selected root and follow the type's naming rules"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
@@ -1371,6 +1596,51 @@ msgstr "{subject, select, mcp {Choose an MCP server from the current runtime} cr
 #: ../../i18n/errors/native.json
 msgid "error.INVALID_EXTENSIONS_OFF"
 msgstr "The selected extension settings cannot be applied to this conversation."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_FAVORITE_ORDER"
+msgstr "The folder favorites order is invalid; list every favorite folder in this scope exactly once"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_FIND_QUERY"
+msgstr "The search text must be at most 200 characters"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_HASH"
+msgstr "The current file hash is required to verify the version"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_HOST"
+msgstr "The Host header is missing or malformed, or the hostname isn't allowed"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_ID"
+msgstr "The deletion id is invalid, so this deletion can't be undone"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_IMPORT"
+msgstr "Importing a conversation requires both backendId and nativeSessionId"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_INPUT"
+msgstr "The submitted content is invalid; check the fields and values and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_INTEGRATION_SECRET"
+msgstr "The integration secret name or value is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_INTEGRATION_UPDATE"
+msgstr "The integration update is invalid; it contains an unknown field or a bad value"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1393,6 +1663,26 @@ msgid "error.INVALID_INTERACTION_REQUEST_ID"
 msgstr "The interaction ID is invalid. Check the current request."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_KEYS"
+msgstr "The key list is invalid; only keys supported by this backend are accepted"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_KIND"
+msgstr "The kind must be file or directory"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_LINE"
+msgstr "The line number must be a positive integer"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_LINE_CHANGES"
+msgstr "The line changes are invalid: ranges can't overlap and 1 to 2000 changes may be selected"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.INVALID_LINK"
 msgstr "This is not a complete Riffet link string; copy it again"
@@ -1408,9 +1698,69 @@ msgid "error.INVALID_LINK_URL"
 msgstr "The address must start with http:// or https://"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_LISTED"
+msgstr "The listed flag must be a boolean"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_LOG"
+msgstr "The log content is required"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK"
+msgstr "A saved reply or a change is required"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_ANCHOR"
+msgstr "The mark anchor is invalid: missing message, more than 20 aliases, or a negative sequence"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_ASSET"
+msgstr "The mark asset is invalid; an image must be a raster image with its data"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_COLOR"
+msgstr "The mark color must be yellow, green, blue or red"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_CURSOR"
+msgstr "The marks pagination cursor is invalid"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_FILTER"
+msgstr "The mark filter contains an unknown kind or value"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_IDS"
+msgstr "At most 500 saved replies can be selected at once"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_KIND"
+msgstr "The mark kind must be message, span, image or file"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.INVALID_MARK_NOTE"
 msgstr "The note exceeds 4 KiB"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_QUOTE"
+msgstr "The mark quote is invalid: a highlight needs exact text, string prefix and suffix, and non-negative offsets"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/validation.json
+msgid "error.INVALID_MARK_SNAPSHOT"
+msgstr "The mark snapshot needs the message text and when it was written"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
