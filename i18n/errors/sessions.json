@@ -215,5 +215,105 @@
   "WEBHOOK_NOT_FOUND": {
     "zh": "找不到这个 Webhook",
     "en": "No such webhook endpoint"
+  },
+  "ACTIVITY_ENDED": {
+    "zh": "这个活动已经结束",
+    "en": "This activity has already ended"
+  },
+  "ACTIVITY_NOT_FOUND": {
+    "zh": "当前会话中找不到这个活动",
+    "en": "This activity is not known to this conversation"
+  },
+  "ACTIVITY_NOT_STOPPABLE": {
+    "zh": "这个活动不能从这里停止",
+    "en": "This activity cannot be stopped from here"
+  },
+  "ACTIVITY_STOP_FAILED": {
+    "zh": "未能停止这个活动，请重试",
+    "en": "The activity could not be stopped; try again"
+  },
+  "ACTIVITY_STOP_UNSUPPORTED": {
+    "zh": "当前 Agent 不支持停止这类后台活动",
+    "en": "This agent cannot stop this kind of background activity"
+  },
+  "ASSISTANT_CONVERSATION_EXISTS": {
+    "zh": "该助理已有进行中的会话，请继续那条会话",
+    "en": "This assistant already has an active conversation; continue that one"
+  },
+  "ASSISTANT_UNAVAILABLE": {
+    "zh": "没有可运行该团队成员的 Agent",
+    "en": "No agent can run this team member"
+  },
+  "CALL_ABORTED": {
+    "zh": "调用在开始前已被取消",
+    "en": "The call was cancelled before it started"
+  },
+  "CALL_BUSY": {
+    "zh": "调用正忙，请等待当前回合结束，或先停止该调用",
+    "en": "This call is busy; wait for the current turn to finish or stop it first"
+  },
+  "CALL_FAILED": {
+    "zh": "被调用的会话没有接收第一条消息，请重试",
+    "en": "The called conversation did not take its first message; try again"
+  },
+  "CALL_LIMIT": {
+    "zh": "Agent 调用已达上限，请等待已有调用结束后再试",
+    "en": "The agent call limit is reached; wait for an active call to finish"
+  },
+  "CALL_NOT_FOUND": {
+    "zh": "找不到这个调用",
+    "en": "No such call"
+  },
+  "CALL_TURN_LIMIT": {
+    "zh": "一次调用最多 20 个回合，请新建调用",
+    "en": "A call can take at most 20 turns; start another call"
+  },
+  "COMPARE_MODEL_LIMIT": {
+    "zh": "一次最多对比 3 个模型",
+    "en": "At most 3 models can be compared at once"
+  },
+  "CONSULT_UNAVAILABLE": {
+    "zh": "当前 Agent 不支持只读咨询，请更换 Agent",
+    "en": "This agent does not support read-only consultation; choose another agent"
+  },
+  "MEMBER_CALL_FORBIDDEN": {
+    "zh": "共享会话中不能调用团队成员",
+    "en": "Team members can't be called from a shared conversation"
+  },
+  "MEMBER_NOT_FOUND": {
+    "zh": "找不到这个团队成员，或该成员已归档",
+    "en": "No such team member; it may be archived"
+  },
+  "MEMBER_PROJECT_MISMATCH": {
+    "zh": "该团队成员只能在自己负责的项目中工作",
+    "en": "This team member only works in its own projects"
+  },
+  "MEMORY_NOT_FOUND": {
+    "zh": "找不到这条记忆",
+    "en": "No such memory"
+  },
+  "TOO_MANY_ATTACHMENTS": {
+    "zh": "附件或进行中的上传过多，请等待部分上传完成或减少附件",
+    "en": "Too many attachments or uploads in progress; wait for some uploads to finish or remove attachments"
+  },
+  "TOO_MANY_AUTOMATIONS": {
+    "zh": "自动化数量已达上限，请先删除部分自动化",
+    "en": "The automation limit is reached; delete some automations first"
+  },
+  "TOO_MANY_DELEGATIONS": {
+    "zh": "进行中的委托最多 50 项，请先结束部分委托",
+    "en": "At most 50 delegations can be open; end some first"
+  },
+  "TOO_MANY_QUESTIONS": {
+    "zh": "等待处理的问题已达 50 个，请先回复现有问题",
+    "en": "50 questions are already waiting; answer the existing ones first"
+  },
+  "TOO_MANY_WAKEUPS": {
+    "zh": "定时唤醒数量已达上限，请先取消部分定时唤醒",
+    "en": "The wake-up limit is reached; cancel some pending wake-ups first"
+  },
+  "TOO_MANY_WEBHOOKS": {
+    "zh": "Webhook 端点最多 20 个，请先删除部分端点",
+    "en": "At most 20 webhook endpoints; delete one first"
   }
 }

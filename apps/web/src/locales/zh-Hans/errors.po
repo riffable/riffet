@@ -8,6 +8,46 @@ msgstr ""
 "Language: zh-Hans\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_DENIED"
+msgstr "该提供商的 Codex 额度已不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_PENDING"
+msgstr "账号操作正在处理中，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_USAGE_UNAVAILABLE"
+msgstr "Codex 额度暂时无法读取，请稍后重试，或在「设置 › 模型提供商」中连接 Codex"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_ENDED"
+msgstr "这个活动已经结束"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_FOUND"
+msgstr "当前会话中找不到这个活动"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_STOPPABLE"
+msgstr "这个活动不能从这里停止"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_FAILED"
+msgstr "未能停止这个活动，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_UNSUPPORTED"
+msgstr "当前 Agent 不支持停止这类后台活动"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.ADB_GRANT_FAILED"
 msgstr "ADB 授权失败：{message}"
@@ -31,6 +71,21 @@ msgstr "默认 Agent 或提供商不可用，请重新选择。"
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_HOST_REVOKED"
 msgstr "Agent 已停用，请在设置中检查启用状态。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.AGENT_ICON_NOT_FOUND"
+msgstr "该 Agent 未声明图标"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_ALLOWED"
+msgstr "当前会话未被允许调用该 Agent，请 @ 提及它，或开启「调用其他 Agent」"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_FOUND"
+msgstr "找不到这个可调用的 Agent"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -123,6 +178,11 @@ msgid "error.AGY_UPDATE_REQUIRED"
 msgstr "{versionKnown, select, yes {agy {currentVersion} 无法与另一个会话共用数据目录，请升级到 {minimumVersion} 或更高版本，或退出另一个 agy 会话后重发。} other {当前版本的 agy 无法与另一个会话共用数据目录，请升级到 1.5.25 或更高版本，或退出另一个 agy 会话后重发。}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.APPEARANCE_ASSET_NOT_FOUND"
+msgstr "找不到这个外观资源"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.ARCHIVE_TOO_LARGE"
 msgstr "文件夹超过下载上限（最多 20,000 个条目或 2 GiB），请缩小范围后重试"
@@ -141,6 +201,16 @@ msgstr "会话已归档"
 #: ../../i18n/errors/native.json
 msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
 msgstr "当前 Agent 或其版本不支持团队成员，请检查版本或更换 Agent。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_CONVERSATION_EXISTS"
+msgstr "该助理已有进行中的会话，请继续那条会话"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_UNAVAILABLE"
+msgstr "没有可运行该团队成员的 Agent"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -256,6 +326,36 @@ msgstr "未检测到可用的浏览器，请在浏览器插件设置中下载，
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_STALE_REF"
 msgstr "页面已变化，请重新读取页面后再操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_ABORTED"
+msgstr "调用在开始前已被取消"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_BUSY"
+msgstr "调用正忙，请等待当前回合结束，或先停止该调用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_FAILED"
+msgstr "被调用的会话没有接收第一条消息，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_LIMIT"
+msgstr "Agent 调用已达上限，请等待已有调用结束后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_NOT_FOUND"
+msgstr "找不到这个调用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_TURN_LIMIT"
+msgstr "一次调用最多 20 个回合，请新建调用"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -468,6 +568,11 @@ msgid "error.COMMIT_NOT_FOUND"
 msgstr "这个提交不在当前仓库中"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.COMPARE_MODEL_LIMIT"
+msgstr "一次最多对比 3 个模型"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_CONFLICT"
 msgstr "{subject, select, skill {Skill 已被修改，请刷新后重试} manifestExists {另一份 Skill 清单已存在，未覆盖任何文件} other {配置已被修改，请重新载入后再编辑}}"
@@ -511,6 +616,11 @@ msgstr "配置超过 1 MB 读取上限"
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {模型正在切换，请稍后补充} other {模型正在切换，请稍后发送}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CONSULT_UNAVAILABLE"
+msgstr "当前 Agent 不支持只读咨询，请更换 Agent"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -1108,9 +1218,59 @@ msgid "error.ICON_NOT_PORTABLE"
 msgstr "该图标无法转换为矢量路径，当前端不能绘制"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INPUT_TOO_LARGE"
+msgstr "单次输入或粘贴的内容不能超过 128 KiB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "连接未加密，只能查看。请用 App、本机网页或 HTTPS 地址操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_FAILED"
+msgstr "插件操作失败，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_NOT_FOUND"
+msgstr "找不到这个插件操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_DISABLED"
+msgstr "插件已停用或暂停，请启用后再操作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FILE_NOT_FOUND"
+msgstr "找不到这个插件文件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FLOW_NOT_FOUND"
+msgstr "授权流程已过期或已结束，请重新发起"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_NOT_FOUND"
+msgstr "找不到这个插件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_PAGE_NOT_FOUND"
+msgstr "这个插件没有页面"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_STATE_CORRUPT"
+msgstr "插件配置记录已损坏或无法读取，请修复或删除该记录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_WRITE_FAILED"
+msgstr "插件配置保存失败，请重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1518,6 +1678,31 @@ msgid "error.MARK_NOT_FOUND"
 msgstr "收藏已不存在"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MCP_QUERY_UNAVAILABLE"
+msgstr "暂时无法读取当前会话的 MCP 状态"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_CALL_FORBIDDEN"
+msgstr "共享会话中不能调用团队成员"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_NOT_FOUND"
+msgstr "找不到这个团队成员，或该成员已归档"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_PROJECT_MISMATCH"
+msgstr "该团队成员只能在自己负责的项目中工作"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_NOT_FOUND"
+msgstr "找不到这条记忆"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_CONFLICT"
 msgstr "合并发生冲突，未执行合并"
@@ -1556,6 +1741,11 @@ msgstr "模型的提供商尚未配置，请检查提供商设置。"
 #: ../../i18n/errors/native.json
 msgid "error.MODEL_SOURCE_UNAVAILABLE"
 msgstr "模型来源不可用，请检查当前提供商的连接和凭据。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_USAGE_UNAVAILABLE"
+msgstr "无法读取模型用量，请检查提供商连接后重试"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2213,6 +2403,16 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr "当前提供商下找不到这个 pi 会话，请核对所选提供商。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOC_TOO_LARGE"
+msgstr "单份钉住材料不能超过 200,000 字符，请缩短后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOCS_LIMIT"
+msgstr "钉住材料最多 16 份"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_ACTIVATION_FAILED"
 msgstr "插件激活失败：{message}"
@@ -2688,6 +2888,11 @@ msgid "error.QUERY_UNAVAILABLE"
 msgstr "这个插件查询当前不可用"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.QUESTION_NOT_FOUND"
+msgstr "这个问题已结束或不存在"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_CAPABILITY_UNSUPPORTED"
 msgstr "对方服务器不支持这项远端能力，请升级后重试"
@@ -2846,6 +3051,16 @@ msgstr "{phase, select, delivering {服务器在发送这条消息时重启，�
 #: ../../i18n/errors/native.json
 msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr "任务已停止，补充消息是否收到仍无法确认。"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_STALE"
+msgstr "运行时状态已变化，请刷新后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_UNKNOWN"
+msgstr "不支持的运行时操作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3203,6 +3418,11 @@ msgid "error.STEER_UNSUPPORTED"
 msgstr "当前 Agent 不支持补充消息"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SUMMARY_TOO_LARGE"
+msgstr "摘要不能超过 16,000 字符，请精简后保存"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "会话记录已重建，请重新载入"
@@ -3463,9 +3683,54 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_ATTACHMENTS"
+msgstr "附件或进行中的上传过多，请等待部分上传完成或减少附件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_AUTOMATIONS"
+msgstr "自动化数量已达上限，请先删除部分自动化"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_DELEGATIONS"
+msgstr "进行中的委托最多 50 项，请先结束部分委托"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.TOO_MANY_DEVICE_FILES"
 msgstr "一次设备调用最多附带 10 个文件"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_QUESTIONS"
+msgstr "等待处理的问题已达 50 个，请先回复现有问题"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WAKEUPS"
+msgstr "定时唤醒数量已达上限，请先取消部分定时唤醒"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WEBHOOKS"
+msgstr "Webhook 端点最多 20 个，请先删除部分端点"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_GENERATION_CHANGED"
+msgstr "追踪车道已重新开始，请重新加载"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_LANE_NOT_FOUND"
+msgstr "找不到这条追踪车道"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_ROW_NOT_FOUND"
+msgstr "找不到这条追踪记录行"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -3511,6 +3776,16 @@ msgstr "当前 CLI 无法取消已经选中的多选 Other；请保留或修改�
 #: ../../i18n/errors/previews.json
 msgid "error.UNSUPPORTED_PREVIEW"
 msgstr "此格式可下载后查看"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.USAGE_UNAVAILABLE"
+msgstr "Cursor 用量暂时不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.VIEW_ICON_NOT_FOUND"
+msgstr "该视图未声明图标"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json

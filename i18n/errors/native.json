@@ -1087,5 +1087,65 @@
   "WARMUP_NOT_READY": {
     "zh": "终端尚未就绪，请稍后再试。",
     "en": "The terminal is not ready yet. Try again shortly."
+  },
+  "AGENT_NOT_ALLOWED": {
+    "zh": "当前会话未被允许调用该 Agent，请 @ 提及它，或开启「调用其他 Agent」",
+    "en": "This conversation is not allowed to call that Agent; @-mention it or turn on \"Call other Agents\""
+  },
+  "AGENT_NOT_FOUND": {
+    "zh": "找不到这个可调用的 Agent",
+    "en": "No such callable Agent"
+  },
+  "INPUT_TOO_LARGE": {
+    "zh": "单次输入或粘贴的内容不能超过 128 KiB",
+    "en": "A single input or paste can't exceed 128 KiB"
+  },
+  "MCP_QUERY_UNAVAILABLE": {
+    "zh": "暂时无法读取当前会话的 MCP 状态",
+    "en": "The MCP status for this conversation is unavailable right now"
+  },
+  "MODEL_USAGE_UNAVAILABLE": {
+    "zh": "无法读取模型用量，请检查提供商连接后重试",
+    "en": "Model usage could not be read; check the provider connection and try again"
+  },
+  "PINNED_DOCS_LIMIT": {
+    "zh": "钉住材料最多 16 份",
+    "en": "At most 16 pinned docs are allowed"
+  },
+  "PINNED_DOC_TOO_LARGE": {
+    "zh": "单份钉住材料不能超过 200,000 字符，请缩短后重试",
+    "en": "A pinned doc can't exceed 200,000 characters; shorten it and try again"
+  },
+  "QUESTION_NOT_FOUND": {
+    "zh": "这个问题已结束或不存在",
+    "en": "This question is no longer open or does not exist"
+  },
+  "RUNTIME_ACTION_STALE": {
+    "zh": "运行时状态已变化，请刷新后重试",
+    "en": "The runtime state changed; refresh and try again"
+  },
+  "RUNTIME_ACTION_UNKNOWN": {
+    "zh": "不支持的运行时操作",
+    "en": "Unknown runtime action"
+  },
+  "SUMMARY_TOO_LARGE": {
+    "zh": "摘要不能超过 16,000 字符，请精简后保存",
+    "en": "The summary can't exceed 16,000 characters; shorten it before saving"
+  },
+  "TRACE_GENERATION_CHANGED": {
+    "zh": "追踪车道已重新开始，请重新加载",
+    "en": "The trace lane restarted under a new generation; reload it"
+  },
+  "TRACE_LANE_NOT_FOUND": {
+    "zh": "找不到这条追踪车道",
+    "en": "This trace lane was not found"
+  },
+  "TRACE_ROW_NOT_FOUND": {
+    "zh": "找不到这条追踪记录行",
+    "en": "This trace row was not found"
+  },
+  "USAGE_UNAVAILABLE": {
+    "zh": "Cursor 用量暂时不可用",
+    "en": "Cursor usage is unavailable right now"
   }
 }

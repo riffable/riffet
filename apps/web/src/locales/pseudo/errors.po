@@ -8,6 +8,46 @@ msgstr ""
 "Language: pseudo\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_DENIED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_PENDING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_USAGE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_ENDED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_STOPPABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.ADB_GRANT_FAILED"
 msgstr ""
@@ -30,6 +70,21 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_HOST_REVOKED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.AGENT_ICON_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_ALLOWED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -123,6 +178,11 @@ msgid "error.AGY_UPDATE_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.APPEARANCE_ASSET_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.ARCHIVE_TOO_LARGE"
 msgstr ""
@@ -140,6 +200,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_CONVERSATION_EXISTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -255,6 +325,36 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_STALE_REF"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_ABORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_TURN_LIMIT"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -468,6 +568,11 @@ msgid "error.COMMIT_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.COMPARE_MODEL_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_CONFLICT"
 msgstr ""
@@ -510,6 +615,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CONSULT_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1108,8 +1218,58 @@ msgid "error.ICON_NOT_PORTABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INPUT_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_DISABLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FILE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FLOW_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_PAGE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_STATE_CORRUPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_WRITE_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1518,6 +1678,31 @@ msgid "error.MARK_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MCP_QUERY_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_CALL_FORBIDDEN"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_PROJECT_MISMATCH"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_CONFLICT"
 msgstr ""
@@ -1555,6 +1740,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.MODEL_SOURCE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_USAGE_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2213,6 +2403,16 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOC_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOCS_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_ACTIVATION_FAILED"
 msgstr ""
@@ -2688,6 +2888,11 @@ msgid "error.QUERY_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.QUESTION_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_CAPABILITY_UNSUPPORTED"
 msgstr ""
@@ -2845,6 +3050,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.RUN_STEER_UNCONFIRMED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_UNKNOWN"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3203,6 +3418,11 @@ msgid "error.STEER_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SUMMARY_TOO_LARGE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr ""
@@ -3463,8 +3683,53 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_ATTACHMENTS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_AUTOMATIONS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_DELEGATIONS"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.TOO_MANY_DEVICE_FILES"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_QUESTIONS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WAKEUPS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WEBHOOKS"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_GENERATION_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_LANE_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_ROW_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -3510,6 +3775,16 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
 msgid "error.UNSUPPORTED_PREVIEW"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.USAGE_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.VIEW_ICON_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id

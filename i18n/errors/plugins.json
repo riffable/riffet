@@ -318,5 +318,65 @@
   "PLUGIN_VERSION_SELECTED": {
     "zh": "这是当前使用中的版本，请先切换到其他版本再删除",
     "en": "Select another version before removing this one"
+  },
+  "ACCOUNT_ACTION_DENIED": {
+    "zh": "该提供商的 Codex 额度已不可用",
+    "en": "Codex usage for this provider is no longer available"
+  },
+  "ACCOUNT_ACTION_PENDING": {
+    "zh": "账号操作正在处理中，请稍后再试",
+    "en": "An account action is already in progress; try again shortly"
+  },
+  "ACCOUNT_USAGE_UNAVAILABLE": {
+    "zh": "Codex 额度暂时无法读取，请稍后重试，或在「设置 › 模型提供商」中连接 Codex",
+    "en": "Could not read Codex usage; try again, or connect Codex in Settings › Model Providers"
+  },
+  "AGENT_ICON_NOT_FOUND": {
+    "zh": "该 Agent 未声明图标",
+    "en": "This Agent does not declare an icon"
+  },
+  "APPEARANCE_ASSET_NOT_FOUND": {
+    "zh": "找不到这个外观资源",
+    "en": "This appearance asset does not exist"
+  },
+  "INTEGRATIONS_STATE_CORRUPT": {
+    "zh": "插件配置记录已损坏或无法读取，请修复或删除该记录",
+    "en": "The plugin configuration record is unreadable; fix or remove it"
+  },
+  "INTEGRATIONS_WRITE_FAILED": {
+    "zh": "插件配置保存失败，请重试",
+    "en": "The plugin settings could not be saved; try again"
+  },
+  "INTEGRATION_ACTION_FAILED": {
+    "zh": "插件操作失败，请重试",
+    "en": "The plugin action failed; try again"
+  },
+  "INTEGRATION_ACTION_NOT_FOUND": {
+    "zh": "找不到这个插件操作",
+    "en": "No such plugin action"
+  },
+  "INTEGRATION_DISABLED": {
+    "zh": "插件已停用或暂停，请启用后再操作",
+    "en": "This plugin is off or paused; enable it before trying again"
+  },
+  "INTEGRATION_FILE_NOT_FOUND": {
+    "zh": "找不到这个插件文件",
+    "en": "The plugin file does not exist"
+  },
+  "INTEGRATION_FLOW_NOT_FOUND": {
+    "zh": "授权流程已过期或已结束，请重新发起",
+    "en": "This sign-in flow expired or is no longer pending; start it again"
+  },
+  "INTEGRATION_NOT_FOUND": {
+    "zh": "找不到这个插件",
+    "en": "No such plugin"
+  },
+  "INTEGRATION_PAGE_NOT_FOUND": {
+    "zh": "这个插件没有页面",
+    "en": "This plugin has no page"
+  },
+  "VIEW_ICON_NOT_FOUND": {
+    "zh": "该视图未声明图标",
+    "en": "This view does not declare an icon"
   }
 }

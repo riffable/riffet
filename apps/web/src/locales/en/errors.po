@@ -8,6 +8,46 @@ msgstr ""
 "Language: en\n"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_DENIED"
+msgstr "Codex usage for this provider is no longer available"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_ACTION_PENDING"
+msgstr "An account action is already in progress; try again shortly"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.ACCOUNT_USAGE_UNAVAILABLE"
+msgstr "Could not read Codex usage; try again, or connect Codex in Settings › Model Providers"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_ENDED"
+msgstr "This activity has already ended"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_FOUND"
+msgstr "This activity is not known to this conversation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_NOT_STOPPABLE"
+msgstr "This activity cannot be stopped from here"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_FAILED"
+msgstr "The activity could not be stopped; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ACTIVITY_STOP_UNSUPPORTED"
+msgstr "This agent cannot stop this kind of background activity"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.ADB_GRANT_FAILED"
 msgstr "ADB grant failed: {message}"
@@ -31,6 +71,21 @@ msgstr "The default agent or provider is unavailable. Choose another one."
 #: ../../i18n/errors/native.json
 msgid "error.AGENT_HOST_REVOKED"
 msgstr "This agent has been disabled. Check its status in Settings."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.AGENT_ICON_NOT_FOUND"
+msgstr "This Agent does not declare an icon"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_ALLOWED"
+msgstr "This conversation is not allowed to call that Agent; @-mention it or turn on \"Call other Agents\""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.AGENT_NOT_FOUND"
+msgstr "No such callable Agent"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -123,6 +178,11 @@ msgid "error.AGY_UPDATE_REQUIRED"
 msgstr "{versionKnown, select, yes {agy {currentVersion} cannot share its data directory with another running conversation. Upgrade to {minimumVersion} or later, or exit the other agy session before sending again.} other {This version of agy cannot share its data directory with another running conversation. Upgrade to 1.5.25 or later, or exit the other agy session before sending again.}}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.APPEARANCE_ASSET_NOT_FOUND"
+msgstr "This appearance asset does not exist"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.ARCHIVE_TOO_LARGE"
 msgstr "The folder exceeds the download limit (20,000 entries or 2 GiB); narrow the selection and try again"
@@ -141,6 +201,16 @@ msgstr "This conversation is archived"
 #: ../../i18n/errors/native.json
 msgid "error.ASSISTANT_BACKEND_UNSUPPORTED"
 msgstr "This agent or version cannot run team members. Check its version or choose another agent."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_CONVERSATION_EXISTS"
+msgstr "This assistant already has an active conversation; continue that one"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.ASSISTANT_UNAVAILABLE"
+msgstr "No agent can run this team member"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -256,6 +326,36 @@ msgstr "No browser is available; download one in the Browser plugin settings or 
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_STALE_REF"
 msgstr "The page changed; take a fresh snapshot before acting"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_ABORTED"
+msgstr "The call was cancelled before it started"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_BUSY"
+msgstr "This call is busy; wait for the current turn to finish or stop it first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_FAILED"
+msgstr "The called conversation did not take its first message; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_LIMIT"
+msgstr "The agent call limit is reached; wait for an active call to finish"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_NOT_FOUND"
+msgstr "No such call"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CALL_TURN_LIMIT"
+msgstr "A call can take at most 20 turns; start another call"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -468,6 +568,11 @@ msgid "error.COMMIT_NOT_FOUND"
 msgstr "That commit is not in this repository"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.COMPARE_MODEL_LIMIT"
+msgstr "At most 3 models can be compared at once"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/extensions.json
 msgid "error.CONFIG_CONFLICT"
 msgstr "{subject, select, skill {The skill has changed; reload it and try again} manifestExists {The other skill manifest already exists; no file was overwritten} other {The configuration has changed; reload it before editing}}"
@@ -511,6 +616,11 @@ msgstr "The config exceeds the 1 MB read limit"
 #: ../../i18n/errors/sessions.json
 msgid "error.CONFIGURATION_CHANGING"
 msgstr "{action, select, steer {The model is switching; add your follow-up after it finishes} other {The model is switching; send after it finishes}}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.CONSULT_UNAVAILABLE"
+msgstr "This agent does not support read-only consultation; choose another agent"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
@@ -1108,9 +1218,59 @@ msgid "error.ICON_NOT_PORTABLE"
 msgstr "The icon can't be converted to drawable paths on this client"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.INPUT_TOO_LARGE"
+msgstr "A single input or paste can't exceed 128 KiB"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.INSECURE_CONNECTION_READ_ONLY"
 msgstr "This connection isn't encrypted, so it can only read. Use the app, this computer's own page, or an HTTPS address"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_FAILED"
+msgstr "The plugin action failed; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_ACTION_NOT_FOUND"
+msgstr "No such plugin action"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_DISABLED"
+msgstr "This plugin is off or paused; enable it before trying again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FILE_NOT_FOUND"
+msgstr "The plugin file does not exist"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_FLOW_NOT_FOUND"
+msgstr "This sign-in flow expired or is no longer pending; start it again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_NOT_FOUND"
+msgstr "No such plugin"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATION_PAGE_NOT_FOUND"
+msgstr "This plugin has no page"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_STATE_CORRUPT"
+msgstr "The plugin configuration record is unreadable; fix or remove it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.INTEGRATIONS_WRITE_FAILED"
+msgstr "The plugin settings could not be saved; try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -1518,6 +1678,31 @@ msgid "error.MARK_NOT_FOUND"
 msgstr "This saved reply no longer exists"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MCP_QUERY_UNAVAILABLE"
+msgstr "The MCP status for this conversation is unavailable right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_CALL_FORBIDDEN"
+msgstr "Team members can't be called from a shared conversation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_NOT_FOUND"
+msgstr "No such team member; it may be archived"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMBER_PROJECT_MISMATCH"
+msgstr "This team member only works in its own projects"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_NOT_FOUND"
+msgstr "No such memory"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_CONFLICT"
 msgstr "The merge conflicts; nothing was merged"
@@ -1556,6 +1741,11 @@ msgstr "The model provider is not configured. Check the provider settings."
 #: ../../i18n/errors/native.json
 msgid "error.MODEL_SOURCE_UNAVAILABLE"
 msgstr "The model source is unavailable. Check the connection and credentials for this provider."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.MODEL_USAGE_UNAVAILABLE"
+msgstr "Model usage could not be read; check the provider connection and try again"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2213,6 +2403,16 @@ msgid "error.PI_SESSION_NOT_FOUND"
 msgstr "This pi conversation was not found under the selected provider. Check which provider you selected."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOC_TOO_LARGE"
+msgstr "A pinned doc can't exceed 200,000 characters; shorten it and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.PINNED_DOCS_LIMIT"
+msgstr "At most 16 pinned docs are allowed"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_ACTIVATION_FAILED"
 msgstr "The plugin failed to activate: {message}"
@@ -2688,6 +2888,11 @@ msgid "error.QUERY_UNAVAILABLE"
 msgstr "This plugin query is currently unavailable"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.QUESTION_NOT_FOUND"
+msgstr "This question is no longer open or does not exist"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/terminal.json
 msgid "error.REMOTE_CAPABILITY_UNSUPPORTED"
 msgstr "The linked server doesn't support this remote capability; upgrade the peer server"
@@ -2846,6 +3051,16 @@ msgstr "{phase, select, delivering {The server restarted while this message was 
 #: ../../i18n/errors/native.json
 msgid "error.RUN_STEER_UNCONFIRMED"
 msgstr "The task was stopped; whether the follow-up message was received is still unknown."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_STALE"
+msgstr "The runtime state changed; refresh and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.RUNTIME_ACTION_UNKNOWN"
+msgstr "Unknown runtime action"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -3203,6 +3418,11 @@ msgid "error.STEER_UNSUPPORTED"
 msgstr "This agent does not support follow-up messages during a task"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.SUMMARY_TOO_LARGE"
+msgstr "The summary can't exceed 16,000 characters; shorten it before saving"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
 msgid "error.SYNC_GENERATION_CHANGED"
 msgstr "The conversation was rebuilt; reload it"
@@ -3463,9 +3683,54 @@ msgid "error.TITLE_MODEL_FAILED"
 msgstr "{message}"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_ATTACHMENTS"
+msgstr "Too many attachments or uploads in progress; wait for some uploads to finish or remove attachments"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_AUTOMATIONS"
+msgstr "The automation limit is reached; delete some automations first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_DELEGATIONS"
+msgstr "At most 50 delegations can be open; end some first"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.TOO_MANY_DEVICE_FILES"
 msgstr "A device call can take at most 10 files"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_QUESTIONS"
+msgstr "50 questions are already waiting; answer the existing ones first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WAKEUPS"
+msgstr "The wake-up limit is reached; cancel some pending wake-ups first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.TOO_MANY_WEBHOOKS"
+msgstr "At most 20 webhook endpoints; delete one first"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_GENERATION_CHANGED"
+msgstr "The trace lane restarted under a new generation; reload it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_LANE_NOT_FOUND"
+msgstr "This trace lane was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.TRACE_ROW_NOT_FOUND"
+msgstr "This trace row was not found"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sync.json
@@ -3511,6 +3776,16 @@ msgstr "The CLI cannot deselect a selected Other option; keep or change it, or s
 #: ../../i18n/errors/previews.json
 msgid "error.UNSUPPORTED_PREVIEW"
 msgstr "Download this format to view it"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/native.json
+msgid "error.USAGE_UNAVAILABLE"
+msgstr "Cursor usage is unavailable right now"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.VIEW_ICON_NOT_FOUND"
+msgstr "This view does not declare an icon"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json
