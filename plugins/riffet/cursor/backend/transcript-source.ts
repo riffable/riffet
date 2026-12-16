@@ -81,7 +81,7 @@ export interface CursorTranscriptOptions {
 const DEFAULT_LIMITS: CursorTranscriptLimits = { stepMessages: 512, stepBytes: CURSOR_RUNTIME_BUDGET.stepBytes, tailTurns: 8, tailMessages: 512, sliceMs: 40 };
 const STATE_VERSION = 1;
 /** Normalized events can be upgraded without clearing turn ends or changing lane generations. */
-const MAPPING_VERSION = 4;
+const MAPPING_VERSION = 5;
 /** Events per commit while a lane reads on. */
 const COMMIT_EVENTS = 256;
 /** Turn ids opened lately; a request id seen among them again opens a turn of its own instead. */
@@ -436,10 +436,13 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
             if (pos < copiedPrefix) continue;
             const read = view.reader.readMessage(blob);
             if (read.status !== 'ok') continue;
+            const turnSteer = read.message.providerOptions?.cursor?.turnSteer === true;
             const mapped = expandMessage(mapper, pos, blob, read.message, undefined, this.options.additionalContext);
             mapped.forEach(({ event, aliasPart, extraAlias }, part) => {
               const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
+              let opened = false;
               if (opens && event.runId !== activeTurn?.run) {
+                opened = true;
                 if (activeTurn) { flushBatch(); w.turnEnded(activeTurn.id, 'completed', activeTurn.at || new Date().toISOString()); }
                 // A request id is the turn id the run of that prompt is paired by, so it stays as the chat wrote it.
                 activeTurn = { id: event.nativeTurnId ?? `${prefix}${event.runId ?? `turn:${pos}:${blob}`}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
@@ -447,7 +450,8 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
                 activeTurn = { id: `${prefix}turn:${pos}:${blob}`, ...(event.runId ? { run: event.runId } : {}), at: event.createdAt };
               }
               if (event.createdAt) activeTurn.at = event.createdAt;
-              const aliases = [`${prefix}${pos}:${blob}:${aliasPart}`, ...(extraAlias ? [extraAlias] : [])];
+              const claims = opened && !turnSteer && event.type === 'user_message_chunk' && Boolean(event.nativeTurnId) && activeTurn.id === event.nativeTurnId;
+              const aliases = [`${prefix}${pos}:${blob}:${aliasPart}`, ...(claims ? [cursorPromptAlias(activeTurn.id)] : []), ...(extraAlias ? [extraAlias] : [])];
               batch.push({
                 sequence: 0, sessionId: this.sessionId, nativeId: `${prefix}${pos}:${part}`,
                 nativeAliases: aliases,
@@ -465,6 +469,56 @@ export class CursorTranscriptSource implements AgentTranscriptSource {
       state = { ...state, earlierDone: index + 1 };
       w.commit({ events: [], cursor: JSON.stringify(state) });
     }
+    return true;
+  }
+
+  /**
+   * Reprojects opening user prompts of already-imported archived chats in place so lanes written
+   * before `MAPPING_VERSION` 5 gain `request:<turnId>` aliases without rebuilding the journal.
+   */
+  async reprojectEarlierChats(w: AgentLaneWriter, current: ChatView, count: number, cursor: string, slice: Slice): Promise<boolean> {
+    const previous = (this.options.previousChatIds?.() ?? []).filter(id => id && id !== current.chatId && CHAT_ID.test(id)).slice(0, count);
+    if (!previous.length) return true;
+    const batch: NativeWorkbenchEvent[] = [];
+    for (const prevId of previous) {
+      if (slice.stopped) return false;
+      const view = new ChatView(this.storePath(prevId), prevId);
+      try {
+        const snapshot = view.snapshot();
+        if (!snapshot?.rootAvailable) continue;
+        const mapper = new TranscriptMapper();
+        const prefix = `prev:${prevId}:`;
+        let activeRun: string | undefined;
+        for (let pos = 0; pos < snapshot.messageIds.length; pos += 1) {
+          const blob = snapshot.messageIds[pos]!;
+          const read = view.reader.readMessage(blob);
+          if (read.status !== 'ok' || read.message.role !== 'user') continue;
+          const turnSteer = read.message.providerOptions?.cursor?.turnSteer === true;
+          const mapped = expandMessage(mapper, pos, blob, read.message, undefined, undefined);
+          mapped.forEach(({ event, aliasPart, extraAlias }, part) => {
+            const opens = event.type === 'user_message_chunk' || event.type === 'task_notification';
+            const opened = opens && event.runId !== activeRun;
+            if (opened) activeRun = event.runId;
+            if (!opened || turnSteer || event.type !== 'user_message_chunk' || !event.nativeTurnId) return;
+            const candidate: NativeWorkbenchEvent = {
+              sequence: 0, sessionId: this.sessionId, nativeId: `${prefix}${pos}:${part}`,
+              nativeAliases: [`${prefix}${pos}:${blob}:${aliasPart}`, cursorPromptAlias(event.nativeTurnId), ...(extraAlias ? [extraAlias] : [])],
+              ...(event.runId ? { runId: event.runId } : {}), nativeTurnId: event.nativeTurnId,
+              type: event.type, data: event.data, createdAt: event.createdAt,
+            };
+            if (w.canReproject(candidate)) batch.push(candidate);
+          });
+          if (batch.length >= COMMIT_EVENTS) {
+            w.commit({ events: batch.splice(0), cursor, reproject: true });
+          }
+          if (slice.due && await slice.yield()) {
+            if (batch.length) w.commit({ events: batch.splice(0), cursor, reproject: true });
+            return false;
+          }
+        }
+      } finally { view.close(); }
+    }
+    if (batch.length) w.commit({ events: batch, cursor, reproject: true });
     return true;
   }
 
@@ -943,6 +997,13 @@ class LaneRead {
       if (this.options.slice.due && await this.options.slice.yield()) return false;
     }
     if (progress.n === end) {
+      if (this.options.depth === 0 && (this.state.earlierDone ?? 0) > 0) {
+        if (events.length) flush();
+        else this.state.reproject = { n: progress.n, mapper: mapper.state(), tasks: [...tasks] };
+        if (!await this.source.reprojectEarlierChats(this.w, this.view, this.state.earlierDone!, this.encode(), this.options.slice)) {
+          return false;
+        }
+      }
       if (end === ids.length) {
         const pending = snapshot.pending && !sameStep(snapshot.pending, ids.length ? this.view.reader.message(ids.at(-1)!) : undefined) ? snapshot.pending : undefined;
         this.draft(ids.length, pending);

@@ -974,4 +974,76 @@ describe('timeline projection contract', () => {
       startedAt: undefined,
     });
   });
+
+  it('pairs archived-chat runs and pins /new before a later chat even when later rows have minute-rounded timestamps', () => {
+    const prevPrompt = {
+      ...ev(1, 'user_message_chunk', text('妙搭可以改一下\n\n/tmp/image.png'), {
+        nativeId: 'prev:chat-1:2:0', nativeAliases: ['prev:chat-1:2:blob:0', 'request:req-prev'], nativeTurnId: 'req-prev',
+      }),
+      createdAt: '2026-12-16T13:44:00.000Z',
+    };
+    const prevAnswer = {
+      ...ev(2, 'agent_message_chunk', text('已精简并重新发布上线'), {
+        nativeId: 'prev:chat-1:3:0', nativeTurnId: 'req-prev',
+      }),
+      createdAt: '2026-12-16T13:44:00.000Z',
+    };
+    const nextPrompt = {
+      ...ev(3, 'user_message_chunk', text('话说为啥 riffet 要选择阿帕奇协议'), {
+        nativeId: '2:0', nativeAliases: ['2:blob:0', 'request:req-next'], nativeTurnId: 'req-next',
+      }),
+      createdAt: '2026-12-16T15:43:00.000Z',
+    };
+    const nextAnswer = {
+      ...ev(4, 'agent_message_chunk', text('先查一下仓库的 LICENSE'), {
+        nativeId: '3:0', nativeTurnId: 'req-next',
+      }),
+      createdAt: '2026-12-16T15:43:00.000Z',
+    };
+    const nextTool = {
+      ...ev(5, 'tool_call', { toolCallId: 'tool-1', title: 'Search *LICENSE*', kind: 'search', status: 'in_progress' }, {
+        nativeId: '3:1', nativeTurnId: 'req-next',
+      }),
+      createdAt: '2026-12-16T15:43:00.000Z',
+    };
+    const runs: Run[] = [
+      {
+        ...nativeRun('run-prev', 'completed', '妙搭可以改一下', 1, {
+          backendId: 'cursor', nativeSessionId: 'chat-1', nativeTurnId: 'req-prev', nativeMessageId: 'request:req-prev',
+          inputEntry: { generation: 'old-gen', seq: 10 },
+          timings: { dispatchAt: Date.parse('2026-12-16T13:44:47.260Z') },
+        }),
+        createdAt: '2026-12-16T13:44:47.071Z',
+      },
+      {
+        ...nativeRun('run-new', 'completed', '/new', 2, {
+          backendId: 'cursor', nativeSessionId: 'chat-1', delivery: 'input_sent', stage: 'command_sent',
+          slashCommand: true, renderedText: '/new', inputEntry: { generation: 'old-gen', seq: 20 },
+          timings: { dispatchAt: Date.parse('2026-12-16T15:43:17.543Z'), inputSentAt: Date.parse('2026-12-16T15:43:17.744Z') },
+        }),
+        createdAt: '2026-12-16T15:43:17.461Z',
+      },
+      {
+        ...nativeRun('run-next', 'running', '话说为啥 riffet 要选择阿帕奇协议', 3, {
+          backendId: 'cursor', nativeSessionId: 'chat-2', nativeTurnId: 'req-next', nativeMessageId: 'request:req-next',
+          inputEntry: { generation: 'new-gen', seq: 3 },
+          timings: { dispatchAt: Date.parse('2026-12-16T15:43:44.250Z') },
+        }),
+        createdAt: '2026-12-16T15:43:37.105Z',
+      },
+    ];
+    const events = [prevPrompt, prevAnswer, nextPrompt, nextAnswer, nextTool];
+    const items = buildTimeline(projectEvents(events), runs, undefined, undefined, 'chat-2', { generation: 'new-gen', from: 1 }, ['chat-1']);
+    expect(items.map(item => [item.kind, item.kind === 'user' || item.kind === 'assistant' ? item.text : item.key])).toEqual([
+      ['user', '妙搭可以改一下'],
+      ['assistant', '已精简并重新发布上线'],
+      ['user', '/new'],
+      ['user', '话说为啥 riffet 要选择阿帕奇协议'],
+      ['assistant', '先查一下仓库的 LICENSE'],
+      ['tool', 'tool:tool-1'],
+    ]);
+    // IncrementalTimeline must agree with full buildTimeline across the multi-chat chain.
+    const incremental = new IncrementalTimeline({ log: { generation: 'new-gen', from: 1 } });
+    expect(incremental.build(projectEvents(events), runs, undefined, 'chat-2', ['chat-1'])).toEqual(items);
+  });
 });

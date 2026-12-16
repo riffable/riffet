@@ -225,7 +225,7 @@ describe('Cursor transcript source', () => {
     expect(JSON.parse(writer.cursor!).reproject.n).toBeLessThanOrEqual(4);
     writer.child = bindChild;
     for (let tries = 0; tries < 100; tries++) if ((await pullLane(source(), writer, new AbortController().signal)).caughtUp) break;
-    expect(JSON.parse(writer.cursor!).mapping).toBe(4);
+    expect(JSON.parse(writer.cursor!).mapping).toBe(5);
     expect(writer.generation).toBe(generation);
     expect(rowsOf(lanes).filter(row => row.kind === 'meta.turn_ended' && ['req-image', 'req-cancelled'].includes(row.turnId!))).toEqual(originalEnds);
     const repaired = rowsOf(lanes);
@@ -927,6 +927,60 @@ describe('Cursor transcript source', () => {
     const tailSteer = rowsOf(tail.lanes, scratch!.key).find(row => row.kind === 'user_message_chunk');
     expect(tailSteer).toBeDefined();
     expect((tailSteer!.payload as { nativeAliases?: string[] }).nativeAliases).not.toContain('request:req-1');
+  });
+
+  it('stamps request:<turnId> on archived-chat opening prompts and reprojects pre-v5 earlier chats in place', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cursor-earlier-alias-'));
+    dirs.push(dir);
+    const steer: ChatMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: query('mid-turn steer') }],
+      providerOptions: { cursor: { requestId: 'req-prev', turnSteer: true } },
+    };
+    writeChat(dir, 'chat-prev', {
+      messages: [
+        ...SYSTEM,
+        ask('archived question', 'req-prev'),
+        call('t1', 'Shell', { command: 'echo hi' }),
+        result('t1', 'Shell', 'hi'),
+        steer,
+        say('Archived answer.'),
+      ],
+    });
+    writeChat(dir, 'chat-next', {
+      messages: [...SYSTEM, ask('fresh topic', 'req-next'), say('Fresh answer.')],
+    });
+
+    const { lanes, writer } = openLanes();
+    const source = new CursorTranscriptSource({
+      chatsDir: () => dir,
+      chatId: () => 'chat-next',
+      previousChatIds: () => ['chat-prev'],
+      sessionId: 's',
+    });
+    await catchUp(source, writer);
+    const opening = writer.entity('prev:chat-prev:2:0')!.payload as { nativeAliases?: string[] };
+    const midTurn = writer.entity('prev:chat-prev:5:0')!.payload as { nativeAliases?: string[] };
+    expect(opening.nativeAliases).toContain('request:req-prev');
+    expect(midTurn.nativeAliases).not.toContain('request:req-prev');
+    checkSession(lanes);
+
+    // Simulate a journal imported under MAPPING_VERSION 4 (missing request:req-prev on archived opening prompt).
+    const legacy = openLanes();
+    await catchUp(source, legacy.writer);
+    const prevRow = legacy.writer.entity('prev:chat-prev:2:0')!;
+    const stripped = { ...(prevRow.payload as Record<string, unknown>), nativeAliases: ((prevRow.payload as { nativeAliases?: string[] }).nativeAliases ?? []).filter(a => a !== 'request:req-prev') };
+    legacy.lanes.append('main', [{ kind: 'user_message_chunk', nativeId: 'prev:chat-prev:2:0', turnId: 'req-prev', at: prevRow.at, payload: stripped }], {
+      cursor: JSON.stringify({ ...JSON.parse(legacy.writer.cursor!), mapping: 4 }),
+    });
+    const legacyGeneration = legacy.writer.generation;
+    expect((legacy.writer.entity('prev:chat-prev:2:0')!.payload as { nativeAliases?: string[] }).nativeAliases).not.toContain('request:req-prev');
+
+    await catchUp(source, legacy.writer);
+    expect(legacy.writer.generation).toBe(legacyGeneration);
+    expect(JSON.parse(legacy.writer.cursor!).mapping).toBe(5);
+    expect((legacy.writer.entity('prev:chat-prev:2:0')!.payload as { nativeAliases?: string[] }).nativeAliases).toContain('request:req-prev');
+    expect((legacy.writer.entity('prev:chat-prev:5:0')!.payload as { nativeAliases?: string[] }).nativeAliases).not.toContain('request:req-prev');
   });
 });
 

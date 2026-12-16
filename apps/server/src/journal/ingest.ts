@@ -280,7 +280,7 @@ export class JournalLaneWriter implements LaneWriter {
             ? [...new Set([...(saved.nativeAliases ?? []), ...event.nativeAliases])]
             : saved.nativeAliases;
           const repaired: NativeWorkbenchEvent = known.kind === event.type
-            ? { ...saved, sequence: 0, sessionId: event.sessionId, data: { ...saved.data, ...event.data } }
+            ? { ...saved, sequence: 0, sessionId: event.sessionId, ...(aliases?.length ? { nativeAliases: aliases } : {}), data: { ...saved.data, ...event.data } }
             : {
                 ...saved, sequence: 0, sessionId: event.sessionId, type: event.type,
                 ...(event.runId ? { runId: event.runId } : {}),

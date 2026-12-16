@@ -660,6 +660,25 @@ describe('transcript mapping', () => {
     expect(userQuery({ role: 'user', content: 'Your previous response was interrupted. Continue from where you left off.' })).toBeUndefined();
   });
 
+  it('keeps second-accurate live seenAt within a minute-rounded prompt timestamp', () => {
+    const prompt: ChatMessage = { role: 'user', content: query('why apache'), providerOptions: { cursor: { requestId: 'req-1' } } };
+    const reply: ChatMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking LICENSE.' }] };
+    // Live read within the same minute (2026-09-30T16:14:00.000Z .. 16:14:59.999Z) keeps seenAt precision.
+    const liveMapper = new TranscriptMapper();
+    const [liveUser] = liveMapper.map({ id: 'm1', message: prompt, seenAt: '2026-09-30T16:14:37.250Z' });
+    const [liveReply] = liveMapper.map({ id: 'm2', message: reply });
+    expect(liveUser?.createdAt).toBe('2026-09-30T16:14:37.250Z');
+    expect(liveReply?.createdAt).toBe('2026-09-30T16:14:37.250Z');
+
+    // Offline history import (no seenAt, or seenAt in a later minute) preserves the prompt's own timestamp.
+    const historyMapper = new TranscriptMapper();
+    const [historyUser] = historyMapper.map({ id: 'm1', message: prompt });
+    expect(historyUser?.createdAt).toBe('2026-09-30T16:14:00.000Z');
+    const laterMapper = new TranscriptMapper();
+    const [laterUser] = laterMapper.map({ id: 'm1', message: prompt, seenAt: '2026-09-30T16:18:05.000Z' });
+    expect(laterUser?.createdAt).toBe('2026-09-30T16:14:00.000Z');
+  });
+
   it('maps structural CLI task notifications without inventing a user turn and starts a new assistant boundary', () => {
     const command = "cd /tmp/project && cat > cw.mjs <<'EOF'\ndetail: this is part of the script\nstatus: still script content\ntitle: a literal title\nEOF\nnode cw.mjs";
     const notification = [

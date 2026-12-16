@@ -54,6 +54,7 @@ function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: Tim
   const samePrompt = (sent: string) => samePromptText(sent, stored);
   const clearEcho = stored.trim() === '/clear' && event.type === 'user_message_chunk' && event.data.commandId === undefined
     && chunkText(event).trim() === '/clear' && nativeSourceIds(event).some(id => id.startsWith('claude:'));
+  const prevPrefixChat = nativeSourceIds(event).map(id => id.startsWith('prev:') ? id.slice(5).split(':', 1)[0] : undefined).find(Boolean);
   let receiptUploadIds: string[] | undefined;
   let match: Run | undefined;
   let matchAt = Number.NEGATIVE_INFINITY;
@@ -68,7 +69,7 @@ function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: Tim
       && native.renderedText?.trim() === '/clear' && run.prompt.trim() === '/new';
     if (newTopic) {
       if (!clearEcho || !chat || !previousNativeChatIds?.includes(chat) || run.state !== 'completed') continue;
-    } else if ((nativeChatId && chat && chat !== nativeChatId) || !samePrompt(native.renderedText ?? run.prompt)) continue;
+    } else if ((prevPrefixChat && chat && chat !== prevPrefixChat) || !chatInLane(chat, nativeChatId, previousNativeChatIds) || !samePrompt(native.renderedText ?? run.prompt)) continue;
     const dispatchedAt = native.timings?.dispatchAt ?? Date.parse(run.createdAt);
     if (!Number.isFinite(dispatchedAt)) continue;
     if (newTopic) {
@@ -102,6 +103,20 @@ function runChatId(native: NonNullable<Run['native']>): string | undefined {
   return native.nativeSessionId ?? native.cursorSessionId;
 }
 
+/** Whether a run's native chat belongs to this lane: the active chat or an archived topic in its chain. */
+function chatInLane(chat: string | undefined, nativeChatId: string | undefined, previousNativeChatIds: readonly string[] | undefined): boolean {
+  if (!nativeChatId || !chat) return true;
+  return chat === nativeChatId || previousNativeChatIds?.includes(chat) === true;
+}
+
+function buildChatRank(nativeChatId: string | undefined, previousNativeChatIds: readonly string[] | undefined): Map<string, number> | undefined {
+  if (!previousNativeChatIds?.length) return undefined;
+  const ranks = new Map<string, number>();
+  for (const id of previousNativeChatIds) if (id && !ranks.has(id)) ranks.set(id, ranks.size);
+  if (nativeChatId && !ranks.has(nativeChatId)) ranks.set(nativeChatId, ranks.size);
+  return ranks.size > 1 ? ranks : undefined;
+}
+
 /**
  * The row key of a user turn, keyed by `commandId` rather than `run.id`.
  *
@@ -133,11 +148,18 @@ function timelineContext(runs: Run[], jobs: Map<string, NativeJob> | undefined, 
     if (!run.prompt || run.native) continue;
     if (!fileReferenceRuns.has(run.prompt)) fileReferenceRuns.set(run.prompt, run);
   }
+  const nativeRunByMessageId = new Map<string, Run>();
+  for (const run of runs) {
+    const id = run.native?.nativeMessageId;
+    const chat = run.native ? runChatId(run.native) : undefined;
+    if (!id || !chatInLane(chat, nativeChatId, previousNativeChatIds)) continue;
+    const prior = nativeRunByMessageId.get(id);
+    if (!prior || chat === nativeChatId) nativeRunByMessageId.set(id, run);
+  }
   return {
     runs, jobs, nativeChatId, previousNativeChatIds, fileReferenceRuns,
     runById: new Map(runs.map((run) => [run.id, run])),
-    nativeRunByMessageId: new Map(runs.flatMap((run) => run.native?.nativeMessageId
-      && (!nativeChatId || runChatId(run.native) === nativeChatId) ? [[run.native.nativeMessageId, run] as const] : [])),
+    nativeRunByMessageId,
   };
 }
 
@@ -230,7 +252,7 @@ type ReceiptLocator = (run: Run) => TimelineItem | undefined;
 /** A turn's own output, which a prompt is placed before; status and activity rows are reports about a turn, not its output. */
 const isTurnOutput = (row: TimelineItem) => row.kind !== 'user' && row.kind !== 'status' && row.kind !== 'activity';
 
-function receiptLocator(rows: TimelineItem[], runs: Run[], nativeChatId: string | undefined): ReceiptLocator {
+function receiptLocator(rows: TimelineItem[], runs: Run[], nativeChatId: string | undefined, previousNativeChatIds?: readonly string[]): ReceiptLocator {
   let byRun: Map<string, TimelineItem> | undefined;
   let claims: Map<string, number> | undefined;
   let chats: Set<string> | undefined;
@@ -240,7 +262,7 @@ function receiptLocator(rows: TimelineItem[], runs: Run[], nativeChatId: string 
     if (!native || !isDispatched(run)) return undefined;
     if (!hasEchoId(run) && !hasReceivedInput(run)) return undefined;
     const chat = runChatId(native);
-    if (nativeChatId && chat && chat !== nativeChatId) return undefined;
+    if (!chatInLane(chat, nativeChatId, previousNativeChatIds)) return undefined;
     if (!byRun) {
       byRun = new Map();
       for (const row of rows) if (isTurnOutput(row) && row.event.runId && !byRun.has(row.event.runId)) byRun.set(row.event.runId, row);
@@ -523,12 +545,24 @@ function manualCompactionSince(items: readonly TimelineItem[], since: number): T
 function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: TimelineContext, pass: TimelinePass, previous: PreviousRow, placed?: Map<string, TimelineItem>, log?: TimelineLog): TimelineItem[] {
   items = reconcileInputReceipts(items);
   commandsBeforeCompaction(items, log);
-  const locate = receiptLocator(items, context.runs, context.nativeChatId);
+  const locate = receiptLocator(items, context.runs, context.nativeChatId, context.previousNativeChatIds);
   const compacted = compactedTurn(events, context, pass, previous, locate);
   if (compacted) {
     items.unshift(compacted);
     placed?.set(compacted.key, compacted);
   }
+  const chatRank = buildChatRank(context.nativeChatId, context.previousNativeChatIds);
+  const turnChatRank = new Map<string, number>();
+  if (chatRank) {
+    for (const run of context.runs) {
+      const turnId = run.native?.nativeTurnId;
+      const chat = run.native ? runChatId(run.native) : undefined;
+      const rank = chat ? chatRank.get(chat) : undefined;
+      if (turnId && rank !== undefined) turnChatRank.set(turnId, rank);
+    }
+  }
+  const currentChatRank = chatRank && context.nativeChatId ? chatRank.get(context.nativeChatId) : undefined;
+  const hasPrevPrefix = Boolean(chatRank) && items.some(item => nativeSourceIds(item.event).some(id => id.startsWith('prev:')));
   const recordedAt = new Map<TimelineItem, number>();
   const turnStarts = log ? turnStartsIn(items) : undefined;
   for (const run of context.runs) {
@@ -590,7 +624,7 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
       const end = targetTurnEndIndex(items, native);
       items.splice(end >= 0 ? end + 1 : chronologicalIndex(items, Date.parse(run.createdAt)), 0, resolved);
     }
-    else items.splice(chronologicalIndex(items, native?.timings?.dispatchAt ?? Date.parse(run.createdAt)), 0, resolved);
+    else items.splice(chronologicalInChat(items, run, native?.timings?.dispatchAt ?? Date.parse(run.createdAt), chatRank, turnChatRank, hasPrevPrefix ? currentChatRank : undefined, context.previousNativeChatIds), 0, resolved);
   }
   return items;
 }
@@ -793,4 +827,68 @@ export function chronologicalIndex(items: TimelineItem[], at: number): number {
     if (Number.isFinite(time) && time > at) return index;
   }
   return items.length;
+}
+
+function itemChatRank(
+  item: TimelineItem,
+  chatRank: ReadonlyMap<string, number>,
+  turnChatRank: ReadonlyMap<string, number>,
+  activeCursorRank: number | undefined,
+): number | undefined {
+  if (item.kind === 'user' && item.run?.native) {
+    const chat = runChatId(item.run.native);
+    const rank = chat ? chatRank.get(chat) : undefined;
+    if (rank !== undefined) return rank;
+  }
+  const turnId = (item.event as Partial<NativeWorkbenchEvent>).nativeTurnId;
+  if (turnId) {
+    const rank = turnChatRank.get(turnId);
+    if (rank !== undefined) return rank;
+  }
+  for (const id of nativeSourceIds(item.event)) {
+    const body = id.startsWith('prev:') ? id.slice(5) : id.startsWith('claude:') ? id.slice(7) : id;
+    const colon = body.indexOf(':');
+    if (colon > 0) {
+      const rank = chatRank.get(body.slice(0, colon));
+      if (rank !== undefined) return rank;
+    }
+  }
+  if (activeCursorRank !== undefined && item.event.sequence !== Number.MAX_SAFE_INTEGER) {
+    const nativeId = (item.event as Partial<NativeWorkbenchEvent>).nativeId;
+    if (nativeId && /^\d+:\d+$/.test(nativeId)) return activeCursorRank;
+  }
+  return undefined;
+}
+
+/**
+ * Timestamp fallback clamped to the chat's own slice of a multi-topic lane (`previousNativeChatIds`
+ * + `nativeChatId`), so an unechoed `/new` or earlier-chat run never crosses into a later chat whose
+ * transcript carries coarser (e.g. minute-rounded) timestamps.
+ */
+function chronologicalInChat(
+  items: TimelineItem[],
+  run: Run,
+  at: number,
+  chatRank: ReadonlyMap<string, number> | undefined,
+  turnChatRank: ReadonlyMap<string, number>,
+  activeCursorRank: number | undefined,
+  previousNativeChatIds: readonly string[] | undefined,
+): number {
+  const index = chronologicalIndex(items, at);
+  if (!chatRank || !run.native) return index;
+  const chat = runChatId(run.native);
+  const rank = chat ? chatRank.get(chat) : undefined;
+  if (rank === undefined) return index;
+  const closesEarlierChat = run.native.slashCommand === true && run.prompt.trim() === '/new'
+    && previousNativeChatIds?.includes(chat!) === true;
+  let lower = 0;
+  let upper = items.length;
+  for (let i = 0; i < items.length; i += 1) {
+    const itemRank = itemChatRank(items[i]!, chatRank, turnChatRank, activeCursorRank);
+    if (itemRank === undefined) continue;
+    if (itemRank < rank || (closesEarlierChat && itemRank === rank)) lower = i + 1;
+    else if (itemRank > rank && upper === items.length) upper = i;
+  }
+  if (lower > upper) return upper;
+  return Math.min(upper, Math.max(lower, index));
 }

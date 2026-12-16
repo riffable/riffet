@@ -659,6 +659,22 @@ function parseUnifiedDiffBlocks(diff: string, path: string, status: 'created' | 
     }));
 }
 
+/**
+ * Cursor's injected `<timestamp>` only carries minute precision (`:00.000Z`). When a turn is read
+ * live within that same minute, keep the second-accurate `seenAt` instead of stepping backwards to
+ * the minute boundary. Historical imports (no `seenAt`, or `seenAt` in a later minute) keep `promptAt`.
+ */
+function refineTurnAt(promptAt: string | undefined, seenAt: string | undefined): string {
+  if (!promptAt) return seenAt ?? '';
+  if (!seenAt) return promptAt;
+  const promptMs = Date.parse(promptAt);
+  const seenMs = Date.parse(seenAt);
+  if (Number.isFinite(promptMs) && Number.isFinite(seenMs) && promptMs % 60_000 === 0 && seenMs >= promptMs && seenMs < promptMs + 60_000) {
+    return seenAt;
+  }
+  return promptAt;
+}
+
 /** `Thursday, Oct 1, 2026, 12:14 AM (UTC+8)` → ISO, or undefined when the CLI changes its format. */
 export function parsePromptTimestamp(value: string): string | undefined {
   const match = /^(?:[A-Za-z]+,\s*)?([A-Za-z]{3,9} \d{1,2}, \d{4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?\s*[AP]M)\s*\(UTC([+-]\d{1,2})(?::?(\d{2}))?\)$/.exec(value.trim());
@@ -1388,7 +1404,7 @@ export class TranscriptMapper {
       // to the first user turn; the extra input must not steal tool/usage ownership.
       if (!requestId || requestId !== this.nativeTurnId) this.turn = `turn:${id}`;
       this.nativeTurnId = requestId;
-      this.turnAt = query.at ?? record.seenAt ?? '';
+      this.turnAt = refineTurnAt(query.at, record.seenAt);
       const attachments = userImageAttachments(message);
       return [{ type: 'user_message_chunk', runId: this.turn, ...(requestId ? { nativeTurnId: requestId } : {}), createdAt: this.turnAt, data: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: query.text }, ...(attachments.length ? { attachments } : {}) } }];
     }
