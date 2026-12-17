@@ -13,6 +13,8 @@ export interface BrowserTab {
   title: string;
   url: string;
   active: boolean;
+  /** True when the tab belongs to a session-isolated ephemeral context rather than the shared default profile. */
+  isolated?: boolean;
 }
 
 /** What the agent is waiting on the user for. `confirm` is a risky step (docs/BROWSER.md §6); `handoff` is `browser_handoff`. */
@@ -52,5 +54,6 @@ export type BrowserLiveClientMessage =
   | { type: 'back' } | { type: 'forward' } | { type: 'reload' }
   | { type: 'select'; tab: string }
   | { type: 'close'; tab: string }
+  | { type: 'newTab'; url?: string }
   | { type: 'done' }
   | { type: 'answer'; id: string; allow: boolean };

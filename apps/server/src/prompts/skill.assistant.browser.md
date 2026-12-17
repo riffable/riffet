@@ -1,11 +1,11 @@
 ---
 name: browser
-description: 用 Riffet 的浏览器查资料和办事：打开网页、读页面、填表单、点按钮、截图。用户说「帮我查一下某个网站」「在网页上填/订/提交」「看看这个页面」时使用。
+description: 用 Riffet 的浏览器查资料、办事和调试网页：打开网页、读页面、填表单、点按钮、截图、看控制台与网络请求。用户说「帮我查一下某个网站」「在网页上填/订/提交」「看看这个页面」「帮我验一下 localhost」时使用。
 ---
 
 # 用浏览器
 
-Riffet 为这个对话托管一个浏览器，和用户自己的浏览器是分开的：没有用户的登录状态。用户可以在 Riffet 的侧边面板里实时看到它，也可以自己上手操作。
+Riffet 托管一个独立于用户日常 Chrome 的浏览器：登录过的站点在所有对话里自动复用；需要干净环境（如测试注册/登录或同站点多账号）时，可在 `browser_open` 传 `isolated: true` 开无痕标签页。用户可以在侧边面板里实时看到并一起操作。
 
 ## 先确认有没有
 
@@ -13,10 +13,11 @@ Riffet 为这个对话托管一个浏览器，和用户自己的浏览器是分�
 
 ## 怎么用
 
-1. `browser_open` 打开地址，返回页面的快照：每个可操作的元素一行，带 `ref`。
-2. `browser_act` 按 `ref` 操作：点击、填写、按键，一次可以连着做几步。每次操作后 `ref` 都会变，用最新一次快照里的。
-3. 页面内容多时 `browser_snapshot`（`full: true` 读全文）；要看版面或图片时 `browser_screenshot`。
-4. `browser_tabs` 管理标签页。
+1. `browser_open` 打开地址（支持 `viewport`、`emulate` 深浅色/移动端仿真、`isolated` 无痕），返回页面快照和视口滚动信息。
+2. `browser_act` 按 `ref` 批量操作：点击、填写、`insertText`（大段文本/富文本）、上传、滚动、等待（`text`/`hidden`/`selector`/`loadState`）、处理原生弹窗（`dialog`）。每次操作后 `ref` 会更新，用最新一次快照里的；点开新标签页时会自动切到新页并返回它的快照。
+3. 读长文或查资料用 `browser_snapshot` 的 `mode: "readable"`；连续操作长页面可用 `diff: true` 只看变化；需要看版面、图标按钮或 Canvas 元素时用 `browser_screenshot`（`annotate: true` 叠加 `[eN]` 编号框与坐标，必要时用 `clickAt` 回退）。
+4. 验证开发中的网页时，用 `browser_inspect` 查 `console`、`errors`、`network`（可用 `requestId` 读脱敏请求头与响应体）、`storage` 和 `metrics`。
+5. `browser_tabs` 管理标签页。
 
 ## 需要用户自己来的
 

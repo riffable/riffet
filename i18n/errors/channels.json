@@ -11,8 +11,10 @@
   "BROWSER_BLOCKED_SITE": { "zh": "该网站已被浏览器插件阻止，可在插件设置中放行", "en": "This site is blocked in the Browser plugin settings; allow it there" },
   "BROWSER_CONFIRM_TIMEOUT": { "zh": "等待确认超时（2 分钟），请在浏览器面板中允许后重试", "en": "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry" },
   "BROWSER_DENIED": { "zh": "你已拒绝这项浏览器操作", "en": "You declined this browser action" },
+  "BROWSER_FAILED": { "zh": "浏览器操作失败，请重试", "en": "Browser action failed; try again" },
   "BROWSER_HANDOFF_REQUIRED": { "zh": "该步骤疑似支付，需要你在 Riffet 浏览器中亲自完成", "en": "This step looks like a payment; complete it yourself in the Riffet browser" },
   "BROWSER_NOT_INSTALLED": { "zh": "未检测到可用的浏览器，请在浏览器插件设置中下载，或选择本机 Chrome", "en": "No browser is available; download one in the Browser plugin settings or choose Chrome on this machine" },
+  "BROWSER_NO_DIALOG": { "zh": "当前标签页没有打开的浏览器弹窗", "en": "No browser dialog is currently open on this tab" },
   "BROWSER_NO_TAB": { "zh": "没有打开的浏览器标签页，请先打开网页", "en": "No browser tab is open; open a page first" },
   "BROWSER_STALE_REF": { "zh": "页面已变化，请重新读取页面后再操作", "en": "The page changed; take a fresh snapshot before acting" }
 }

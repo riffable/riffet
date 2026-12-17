@@ -1,10 +1,11 @@
-// The conversations' browsers (docs/BROWSER.md §3, §5): one persistent context per project, a set of tabs per
-// conversation, what the agent waits on the user for, and the viewers of the live panel. The user and the agent share
-// the page: either may act at any time, and the agent is told when the user did.
+// The conversations' browsers (docs/BROWSER.md §3, §5): one shared default persistent profile (like a dedicated Chrome
+// profile so sign-ins work across every conversation and project), optional per-session ephemeral isolated contexts
+// (`isolated: true`), per-conversation tab ownership, native dialog tracking, full network ring buffer, and live frames.
 
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import type { BrowserContext, Page } from 'playwright-core';
+import { basename, extname, join } from 'node:path';
+import type { BrowserContext, CDPSession, Dialog, Page, Request } from 'playwright-core';
 import { BROWSER_PLUGIN_BUDGET } from '@contracts';
 import type { PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
 import { browserChoice, Engine } from './engine.js';
@@ -12,9 +13,14 @@ import type { BrowserLiveState, BrowserPending, BrowserTab } from './protocol.js
 import { hostMatches, sitePatterns } from './risk.js';
 
 const IDLE_MS = 15 * 60_000;
-
-/** A project's profile directory under `profiles/`. */
-const profileName = (projectId: string) => projectId.replace(/[^A-Za-z0-9_-]/g, '_');
+const RING = 200;
+const MAX_BODY_CAPTURE_BYTES = 64 * 1024;
+const MAX_BODY_PREVIEW_CHARS = 4000;
+const SENSITIVE_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)$/i;
+const TEXT_CONTENT_TYPE = /\b(json|text|xml|javascript|ecmascript|html|x-www-form-urlencoded)\b/i;
+const VIEWER_BUFFER_LIMIT = BROWSER_PLUGIN_BUDGET.viewerBufferBytes;
+export const DEFAULT_PROFILE = 'default';
+export const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 
 /** Bytes under `path`, symbolic links not followed; 0 when it is not there. */
 async function sizeOf(path: string): Promise<number> {
@@ -30,24 +36,94 @@ async function sizeOf(path: string): Promise<number> {
   await walk(path);
   return total;
 }
-const RING = 200;
-const VIEWER_BUFFER_LIMIT = BROWSER_PLUGIN_BUDGET.viewerBufferBytes;
-export const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
+
+/** Pick a non-colliding path inside `dir` so repeated downloads with the same filename never overwrite each other. */
+export function uniqueDownloadPath(dir: string, suggestedFilename: string, exists: (path: string) => boolean = existsSync): string {
+  const safeName = basename(suggestedFilename || '').trim() || 'download';
+  const candidate = join(dir, safeName);
+  if (!exists(candidate)) return candidate;
+  const ext = extname(safeName);
+  const stem = ext ? safeName.slice(0, -ext.length) : safeName;
+  for (let index = 1; index < 10_000; index++) {
+    const next = join(dir, `${stem} (${index})${ext}`);
+    if (!exists(next)) return next;
+  }
+  return join(dir, `${stem}-${Date.now()}${ext}`);
+}
+
+export function redactHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    out[key] = SENSITIVE_HEADER.test(key) ? '[redacted]' : value.slice(0, 1000);
+  }
+  return out;
+}
 
 export interface LogEntry { at: string; [key: string]: unknown }
 
-class Ring {
-  readonly items: LogEntry[] = [];
-  push(item: Omit<LogEntry, 'at'>): void { this.items.push({ at: new Date().toISOString(), ...item }); if (this.items.length > RING) this.items.shift(); }
+export interface NetworkEntry {
+  id: string;
+  at: string;
+  method: string;
+  url: string;
+  resourceType: string;
+  status?: number;
+  ok?: boolean;
+  failure?: string;
+  durationMs?: number;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  responseBody?: string;
 }
 
-export interface Tab { id: string; page: Page; console: Ring; network: Ring; errors: Ring }
+export interface PendingDialog {
+  type: string;
+  message: string;
+  defaultValue: string;
+  dialog: Dialog;
+}
+
+export interface PageEmulation {
+  colorScheme?: 'light' | 'dark' | 'no-preference';
+  mobile?: boolean;
+  deviceScaleFactor?: number;
+  locale?: string;
+  timezone?: string;
+  offline?: boolean;
+}
+
+class Ring<T> {
+  readonly items: T[] = [];
+  push(item: T): void {
+    this.items.push(item);
+    if (this.items.length > RING) this.items.shift();
+  }
+}
+
+export interface Tab {
+  id: string;
+  page: Page;
+  isolated: boolean;
+  console: Ring<LogEntry>;
+  network: Ring<NetworkEntry>;
+  errors: Ring<LogEntry>;
+  nextRequest: number;
+  pendingDialog?: PendingDialog;
+  dialogListeners: Set<() => void>;
+  lastSnapshots: Map<string, string>;
+  cdp?: CDPSession;
+}
 
 interface Waiter { resolve: (value: boolean) => void }
 
+interface ManagedContext {
+  context: Promise<BrowserContext>;
+  blocked: string;
+}
+
 export interface SessionBrowser {
   id: string;
-  projectId: string;
+  projectId?: string;
   tabs: Map<string, Tab>;
   active?: string;
   nextTab: number;
@@ -60,24 +136,26 @@ export interface SessionBrowser {
   /** Hides the action labels while the user's own input arrives: they show what the agent does. */
   quietUntil?: NodeJS.Timeout;
   downloads: Array<{ path: string; url: string }>;
+  pendingDownloads: Set<Promise<void>>;
+  /** Optional ephemeral incognito context created when the agent asks for `isolated: true`. */
+  isolated?: ManagedContext;
   viewers: Set<PluginChannelSocket>;
   stream?: { page: Page; dispose: () => Promise<void>; actions: (on: boolean) => Promise<void> };
   lastFrame?: Buffer;
   lastUsed: number;
 }
 
-interface ProjectBrowser { context: Promise<BrowserContext>; blocked: string }
-
 export class Browsers {
   readonly engine: Engine;
-  private readonly projects = new Map<string, ProjectBrowser>();
+  private shared?: ManagedContext;
   private readonly sessions = new Map<string, SessionBrowser>();
   private readonly owners = new WeakMap<Page, SessionBrowser>();
+  private readonly isolatedPages = new WeakSet<Page>();
   private readonly timer: NodeJS.Timeout;
   private broadcastTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly host: PluginHost, readonly stateDir: string) {
-    this.engine = new Engine(join(stateDir, 'browsers'));
+    this.engine = new Engine(join(stateDir, 'browsers'), join(stateDir, 'user-agents.json'));
     this.timer = setInterval(() => void this.closeIdle(), 60_000);
     this.timer.unref();
   }
@@ -85,11 +163,24 @@ export class Browsers {
   get choice() { return browserChoice(this.host.settings()); }
   installed(): boolean { return this.engine.installed(this.choice); }
 
-  session(id: string, projectId: string): SessionBrowser {
+  session(id: string, projectId?: string): SessionBrowser {
     let session = this.sessions.get(id);
     if (!session) {
-      session = { id, projectId, tabs: new Map(), nextTab: 1, wakeOnDone: false, touched: false, downloads: [], viewers: new Set(), lastUsed: Date.now() };
+      session = {
+        id,
+        ...(projectId ? { projectId } : {}),
+        tabs: new Map(),
+        nextTab: 1,
+        wakeOnDone: false,
+        touched: false,
+        downloads: [],
+        pendingDownloads: new Set(),
+        viewers: new Set(),
+        lastUsed: Date.now(),
+      };
       this.sessions.set(id, session);
+    } else if (projectId && !session.projectId) {
+      session.projectId = projectId;
     }
     return session;
   }
@@ -98,30 +189,52 @@ export class Browsers {
 
   // ── Contexts ───────────────────────────────────────────────────────────────
 
-  private context(projectId: string): Promise<BrowserContext> {
-    const found = this.projects.get(projectId);
-    if (found) return found.context;
-    const entry: ProjectBrowser = { blocked: '', context: (async () => {
-      if (!this.installed()) throw this.host.error('BROWSER_NOT_INSTALLED', 'No browser is installed for Riffet. In Riffet, open Plugins › Browser › Settings and download it, or choose Chrome there.', 409);
-      const profile = join(this.stateDir, 'profiles', profileName(projectId));
-      await mkdir(profile, { recursive: true, mode: 0o700 });
-      const path = [...this.sessions.values()].filter(item => item.projectId === projectId).map(item => this.host.sessions?.get(item.id)?.projectPath).find(Boolean);
-      if (path) await this.rememberProject(projectId, path).catch(() => undefined);
-      const context = await this.engine.launch(this.choice, profile);
-      // Persistent contexts start with a blank page nobody owns.
-      for (const page of context.pages()) void page.close().catch(() => undefined);
-      context.on('page', page => void this.adoptPopup(page));
-      context.on('close', () => this.dropProject(projectId));
-      return context;
-    })() };
-    this.projects.set(projectId, entry);
-    entry.context.catch(() => { if (this.projects.get(projectId) === entry) this.projects.delete(projectId); });
+  /** The global default persistent Chromium profile shared across conversations so logins carry over. */
+  private sharedContext(): Promise<BrowserContext> {
+    if (this.shared) return this.shared.context;
+    const entry: ManagedContext = {
+      blocked: '',
+      context: (async () => {
+        if (!this.installed()) throw this.host.error('BROWSER_NOT_INSTALLED', 'No browser is installed for Riffet. In Riffet, open Plugins › Browser › Settings and download it, or choose Chrome there.', 409);
+        const profile = join(this.stateDir, 'profiles', DEFAULT_PROFILE);
+        await mkdir(profile, { recursive: true, mode: 0o700 });
+        const context = await this.engine.launch(this.choice, profile);
+        // Persistent contexts start with a blank page nobody owns.
+        for (const page of context.pages()) void page.close().catch(() => undefined);
+        context.on('page', page => void this.adoptPopup(page, false));
+        context.on('close', () => this.dropShared());
+        return context;
+      })(),
+    };
+    this.shared = entry;
+    entry.context.catch(() => { if (this.shared === entry) this.shared = undefined; });
+    return entry.context;
+  }
+
+  /** An ephemeral incognito context for one conversation (`isolated: true`), sharing the running Chromium process. */
+  private isolatedContext(session: SessionBrowser): Promise<BrowserContext> {
+    if (session.isolated) return session.isolated.context;
+    const entry: ManagedContext = {
+      blocked: '',
+      context: (async () => {
+        const base = await this.sharedContext();
+        const browser = base.browser();
+        if (!browser) throw this.host.error('BROWSER_FAILED', 'Unable to open an isolated context on this browser', 500);
+        const context = await browser.newContext({ viewport: DEFAULT_VIEWPORT, acceptDownloads: true });
+        context.on('page', page => void this.adoptPopup(page, true));
+        context.on('close', () => {
+          if (session.isolated === entry) session.isolated = undefined;
+        });
+        return context;
+      })(),
+    };
+    session.isolated = entry;
+    entry.context.catch(() => { if (session.isolated === entry) session.isolated = undefined; });
     return entry.context;
   }
 
   /** Blocked sites are refused at the network layer, redirects included. Routing disables the HTTP cache, so it is set only when there is a list. */
-  private async applySitePolicy(projectId: string, context: BrowserContext): Promise<void> {
-    const entry = this.projects.get(projectId);
+  private async applySitePolicy(entry: ManagedContext | undefined, context: BrowserContext): Promise<void> {
     const blocked = this.host.settings().blockSites ?? '';
     if (!entry || entry.blocked === blocked) return;
     entry.blocked = blocked;
@@ -138,44 +251,71 @@ export class Browsers {
     try { return hostMatches(new URL(url).hostname, sitePatterns(this.host.settings().blockSites)); } catch { return false; }
   }
 
-  private dropProject(projectId: string): void {
-    this.projects.delete(projectId);
+  private dropShared(): void {
+    this.shared = undefined;
     for (const session of this.sessions.values()) {
-      if (session.projectId !== projectId) continue;
-      session.tabs.clear(); session.active = undefined; session.stream = undefined; session.lastFrame = undefined;
+      session.isolated = undefined;
+      session.tabs.clear();
+      session.active = undefined;
+      session.stream = undefined;
+      session.lastFrame = undefined;
       this.changed(session);
     }
   }
 
-  private async closeIdle(): Promise<void> {
-    const now = Date.now();
-    for (const projectId of [...this.projects.keys()]) {
-      const sessions = [...this.sessions.values()].filter(item => item.projectId === projectId);
-      if (sessions.some(item => item.viewers.size || item.waiter || now - item.lastUsed < IDLE_MS)) continue;
-      await this.closeProject(projectId);
-    }
+  private async closeIsolated(session: SessionBrowser): Promise<void> {
+    const entry = session.isolated;
+    if (!entry) return;
+    session.isolated = undefined;
+    try { await (await entry.context).close(); } catch { /* already gone */ }
   }
 
-  private async closeProject(projectId: string): Promise<void> {
-    const entry = this.projects.get(projectId);
+  private async closeShared(): Promise<void> {
+    const entry = this.shared;
     if (!entry) return;
-    this.projects.delete(projectId);
+    this.shared = undefined;
+    await Promise.all([...this.sessions.values()].map(session => this.closeIsolated(session)));
     try { await (await entry.context).close(); } catch { /* already gone */ }
-    this.dropProject(projectId);
+    this.dropShared();
+  }
+
+  private async closeIdle(): Promise<void> {
+    const now = Date.now();
+    // Reclaim idle isolated contexts and abandoned session records individually first.
+    for (const [id, session] of [...this.sessions.entries()]) {
+      const busy = session.viewers.size > 0 || Boolean(session.waiter) || now - session.lastUsed < IDLE_MS;
+      if (busy) continue;
+      if (session.isolated) await this.closeIsolated(session);
+      if (!session.tabs.size && !session.wakeOnDone) {
+        if (session.quietUntil) clearTimeout(session.quietUntil);
+        const timer = this.broadcastTimers.get(id);
+        if (timer) { clearTimeout(timer); this.broadcastTimers.delete(id); }
+        this.sessions.delete(id);
+      }
+    }
+    if (!this.shared) return;
+    const anyBusy = [...this.sessions.values()].some(item => item.viewers.size > 0 || Boolean(item.waiter) || now - item.lastUsed < IDLE_MS);
+    if (!anyBusy) await this.closeShared();
   }
 
   async dispose(): Promise<void> {
     clearInterval(this.timer);
     for (const timer of this.broadcastTimers.values()) clearTimeout(timer);
-    for (const session of this.sessions.values()) { session.waiter?.resolve(false); for (const viewer of session.viewers) viewer.close(4503, 'Browser plugin turned off'); }
-    await Promise.all([...this.projects.keys()].map(id => this.closeProject(id)));
+    this.broadcastTimers.clear();
+    for (const session of this.sessions.values()) {
+      if (session.quietUntil) clearTimeout(session.quietUntil);
+      session.waiter?.resolve(false);
+      for (const viewer of session.viewers) viewer.close(4503, 'Browser plugin turned off');
+    }
+    await this.closeShared();
+    this.sessions.clear();
   }
 
   // ── Data (the plugin's page) ───────────────────────────────────────────────
 
   private projectPaths?: Promise<Record<string, string>>;
 
-  /** Which project each profile belongs to, by profile name, kept beside the profiles so the page can name them. */
+  /** Legacy project paths from before profiles were unified into `default`, kept so existing directories can be named and cleared. */
   private paths(): Promise<Record<string, string>> {
     this.projectPaths ??= readFile(join(this.stateDir, 'projects.json'), 'utf8').then(text => {
       const parsed: unknown = JSON.parse(text);
@@ -184,30 +324,32 @@ export class Browsers {
     return this.projectPaths;
   }
 
-  private async rememberProject(projectId: string, path: string): Promise<void> {
-    const paths = await this.paths();
-    if (paths[profileName(projectId)] === path) return;
-    paths[profileName(projectId)] = path;
-    await writeFile(join(this.stateDir, 'projects.json'), JSON.stringify(paths), { mode: 0o600 });
-  }
-
-  /** Each project's profile: its name on disk, the project's directory when known, and its size. */
-  async profiles(): Promise<Array<{ name: string; path?: string; bytes: number; open: boolean }>> {
+  /** Profiles on disk: `default` (the active shared profile) plus any legacy per-project profiles left from older versions. */
+  async profiles(): Promise<Array<{ name: string; path?: string; bytes: number; open: boolean; isDefault: boolean }>> {
     const paths = await this.paths();
     const names = await readdir(join(this.stateDir, 'profiles'), { withFileTypes: true }).then(items => items.filter(item => item.isDirectory()).map(item => item.name)).catch(() => [] as string[]);
-    const open = new Set([...this.projects.keys()].map(profileName));
-    return Promise.all(names.map(async name => ({ name, ...(paths[name] ? { path: paths[name] } : {}), bytes: await sizeOf(join(this.stateDir, 'profiles', name)), open: open.has(name) })));
+    const sharedOpen = Boolean(this.shared);
+    return Promise.all(names.map(async name => ({
+      name,
+      ...(paths[name] ? { path: paths[name] } : {}),
+      bytes: await sizeOf(join(this.stateDir, 'profiles', name)),
+      open: name === DEFAULT_PROFILE && sharedOpen,
+      isDefault: name === DEFAULT_PROFILE,
+    })));
   }
 
   downloadsSize(): Promise<number> { return sizeOf(join(this.stateDir, 'downloads')); }
 
-  /** Closes the project's browser, then removes its profile: cookies, logins, history and cache. */
+  /** Closes the browser if clearing the active profile, then removes the profile directory: cookies, logins, history and cache. */
   async clearProfile(name: string): Promise<void> {
-    await Promise.all([...this.projects.keys()].filter(id => profileName(id) === name).map(id => this.closeProject(id)));
     if (!/^[A-Za-z0-9_-]+$/.test(name)) return;
+    if (name === DEFAULT_PROFILE) await this.closeShared();
     await rm(join(this.stateDir, 'profiles', name), { recursive: true, force: true });
     const paths = await this.paths();
-    if (paths[name]) { delete paths[name]; await writeFile(join(this.stateDir, 'projects.json'), JSON.stringify(paths), { mode: 0o600 }).catch(() => undefined); }
+    if (paths[name]) {
+      delete paths[name];
+      await writeFile(join(this.stateDir, 'projects.json'), JSON.stringify(paths), { mode: 0o600 }).catch(() => undefined);
+    }
   }
 
   async clearDownloads(): Promise<void> {
@@ -217,29 +359,140 @@ export class Browsers {
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
 
-  private adopt(session: SessionBrowser, page: Page): Tab {
-    const tab: Tab = { id: `t${session.nextTab++}`, page, console: new Ring(), network: new Ring(), errors: new Ring() };
+  private adopt(session: SessionBrowser, page: Page, isolated: boolean): Tab {
+    const tab: Tab = {
+      id: `t${session.nextTab++}`,
+      page,
+      isolated,
+      console: new Ring(),
+      network: new Ring(),
+      errors: new Ring(),
+      nextRequest: 1,
+      dialogListeners: new Set(),
+      lastSnapshots: new Map(),
+    };
     session.tabs.set(tab.id, tab);
     this.owners.set(page, session);
-    page.on('console', message => tab.console.push({ type: message.type(), text: message.text().slice(0, 4000), location: message.location().url || undefined }));
-    page.on('pageerror', error => tab.errors.push({ message: error.message.slice(0, 4000), stack: error.stack?.slice(0, 4000) }));
-    page.on('requestfailed', request => tab.network.push({ method: request.method(), url: request.url(), failure: request.failure()?.errorText }));
-    page.on('response', response => { if (response.status() >= 400) tab.network.push({ method: response.request().method(), url: response.url(), status: response.status() }); });
-    page.on('download', download => void (async () => {
-      const dir = join(this.stateDir, 'downloads', session.id);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const path = join(dir, basename(download.suggestedFilename()) || 'download');
-      await download.saveAs(path);
-      session.downloads.push({ path, url: download.url() });
-    })().catch(() => undefined));
-    page.on('framenavigated', frame => { if (frame === page.mainFrame()) this.changed(session); });
+    if (isolated) this.isolatedPages.add(page);
+
+    const requestMap = new WeakMap<Request, { entry: NetworkEntry; startedAt: number }>();
+
+    page.on('console', message => tab.console.push({ at: new Date().toISOString(), type: message.type(), text: message.text().slice(0, 4000), location: message.location().url || undefined }));
+    page.on('pageerror', error => tab.errors.push({ at: new Date().toISOString(), message: error.message.slice(0, 4000), stack: error.stack?.slice(0, 4000) }));
+
+    page.on('request', request => {
+      const entry: NetworkEntry = {
+        id: `r${tab.nextRequest++}`,
+        at: new Date().toISOString(),
+        method: request.method(),
+        url: request.url().slice(0, 2000),
+        resourceType: request.resourceType(),
+        requestHeaders: redactHeaders(request.headers()),
+      };
+      requestMap.set(request, { entry, startedAt: Date.now() });
+      tab.network.push(entry);
+    });
+
+    page.on('requestfailed', request => {
+      const tracked = requestMap.get(request);
+      const failure = request.failure()?.errorText ?? 'failed';
+      if (tracked) {
+        tracked.entry.ok = false;
+        tracked.entry.failure = failure;
+        tracked.entry.durationMs = Date.now() - tracked.startedAt;
+      } else {
+        tab.network.push({
+          id: `r${tab.nextRequest++}`,
+          at: new Date().toISOString(),
+          method: request.method(),
+          url: request.url().slice(0, 2000),
+          resourceType: request.resourceType(),
+          ok: false,
+          failure,
+        });
+      }
+    });
+
+    page.on('response', response => {
+      const request = response.request();
+      const tracked = requestMap.get(request);
+      const status = response.status();
+      const headers = redactHeaders(response.headers());
+      const entry = tracked?.entry ?? (() => {
+        const created: NetworkEntry = {
+          id: `r${tab.nextRequest++}`,
+          at: new Date().toISOString(),
+          method: request.method(),
+          url: response.url().slice(0, 2000),
+          resourceType: request.resourceType(),
+        };
+        tab.network.push(created);
+        return created;
+      })();
+      entry.status = status;
+      entry.ok = status < 400;
+      entry.responseHeaders = headers;
+      if (tracked) entry.durationMs = Date.now() - tracked.startedAt;
+
+      const contentType = headers['content-type'] ?? '';
+      const contentLength = Number(headers['content-length'] ?? '0');
+      if (TEXT_CONTENT_TYPE.test(contentType) && (!Number.isFinite(contentLength) || contentLength <= MAX_BODY_CAPTURE_BYTES)) {
+        void response.body().then(buffer => {
+          if (buffer.byteLength <= MAX_BODY_CAPTURE_BYTES) {
+            entry.responseBody = buffer.toString('utf8').slice(0, MAX_BODY_PREVIEW_CHARS);
+          }
+        }).catch(() => undefined);
+      }
+    });
+
+    page.on('dialog', dialog => {
+      const previous = tab.pendingDialog;
+      tab.pendingDialog = {
+        type: dialog.type(),
+        message: dialog.message().slice(0, 2000),
+        defaultValue: dialog.defaultValue().slice(0, 1000),
+        dialog,
+      };
+      for (const listener of [...tab.dialogListeners]) listener();
+      tab.dialogListeners.clear();
+      if (previous && previous.dialog !== dialog) void previous.dialog.dismiss().catch(() => undefined);
+      this.changed(session);
+    });
+
+    page.on('download', download => {
+      const task = (async () => {
+        const dir = join(this.stateDir, 'downloads', session.id);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        const path = uniqueDownloadPath(dir, download.suggestedFilename());
+        await download.saveAs(path);
+        session.downloads.push({ path, url: download.url() });
+      })().catch(() => undefined).finally(() => {
+        session.pendingDownloads.delete(task);
+      });
+      session.pendingDownloads.add(task);
+    });
+
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) { tab.lastSnapshots.clear(); this.changed(session); } });
     page.on('load', () => this.changed(session));
     page.on('close', () => {
+      if (tab.pendingDialog) {
+        void tab.pendingDialog.dialog.dismiss().catch(() => undefined);
+        tab.pendingDialog = undefined;
+      }
+      if (tab.cdp) {
+        void tab.cdp.detach().catch(() => undefined);
+        tab.cdp = undefined;
+      }
       session.tabs.delete(tab.id);
       if (session.active === tab.id) session.active = [...session.tabs.keys()].pop();
+      // When the last isolated tab of a session closes, close its ephemeral context right away.
+      if (isolated && ![...session.tabs.values()].some(item => item.isolated)) {
+        void this.closeIsolated(session);
+      }
       void this.syncStream(session);
       this.changed(session);
     });
+
     session.active = tab.id;
     void this.syncStream(session);
     this.changed(session);
@@ -247,18 +500,58 @@ export class Browsers {
   }
 
   /** A page opened by a conversation's page (a popup, `target=_blank`) belongs to that conversation. */
-  private async adoptPopup(page: Page): Promise<void> {
+  private async adoptPopup(page: Page, isolated: boolean): Promise<void> {
     const opener = await page.opener().catch(() => null);
     const session = opener ? this.owners.get(opener) : undefined;
-    if (session && !this.owners.has(page)) this.adopt(session, page);
+    if (session && !this.owners.has(page)) this.adopt(session, page, isolated || (opener ? this.isolatedPages.has(opener) : false));
   }
 
-  async newTab(session: SessionBrowser, viewport = DEFAULT_VIEWPORT): Promise<Tab> {
-    const context = await this.context(session.projectId);
-    await this.applySitePolicy(session.projectId, context);
+  async newTab(session: SessionBrowser, options: { viewport?: { width: number; height: number }; isolated?: boolean } = {}): Promise<Tab> {
+    const isolated = options.isolated === true;
+    const context = isolated ? await this.isolatedContext(session) : await this.sharedContext();
+    await this.applySitePolicy(isolated ? session.isolated : this.shared, context);
     const page = await context.newPage();
-    await page.setViewportSize(viewport);
-    return this.adopt(session, page);
+    await page.setViewportSize(options.viewport ?? DEFAULT_VIEWPORT);
+    return this.adopt(session, page, isolated);
+  }
+
+  /** Applies per-tab emulation using Playwright Page APIs + Target-scoped CDP so sibling sessions are never affected. */
+  async applyEmulation(tab: Tab, emulate: PageEmulation, viewport?: { width: number; height: number }): Promise<void> {
+    const { page } = tab;
+    if (emulate.colorScheme) await page.emulateMedia({ colorScheme: emulate.colorScheme });
+    const needsCdp = emulate.mobile !== undefined || emulate.deviceScaleFactor !== undefined || emulate.locale !== undefined || emulate.timezone !== undefined || emulate.offline !== undefined;
+    if (!needsCdp) return;
+    const cdp = tab.cdp ?? await page.context().newCDPSession(page);
+    tab.cdp = cdp;
+    if (emulate.mobile !== undefined || emulate.deviceScaleFactor !== undefined) {
+      const size = viewport ?? page.viewportSize() ?? DEFAULT_VIEWPORT;
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: size.width,
+        height: size.height,
+        deviceScaleFactor: emulate.deviceScaleFactor ?? (emulate.mobile ? 2 : 1),
+        mobile: emulate.mobile ?? false,
+      });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: emulate.mobile ?? false });
+    }
+    if (emulate.timezone) await cdp.send('Emulation.setTimezoneOverride', { timezoneId: emulate.timezone });
+    if (emulate.locale) await cdp.send('Emulation.setLocaleOverride', { locale: emulate.locale });
+    if (emulate.offline !== undefined) {
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: emulate.offline,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      });
+    }
+  }
+
+  /** Wait briefly for downloads triggered during a tool call so the file path is returned immediately. */
+  async settleDownloads(session: SessionBrowser, timeoutMs = 400): Promise<void> {
+    if (!session.pendingDownloads.size) return;
+    await Promise.race([
+      Promise.allSettled([...session.pendingDownloads]),
+      new Promise(resolve => setTimeout(resolve, timeoutMs)),
+    ]);
   }
 
   /** The named tab, or the active one; `BROWSER_NO_TAB` when there is none. */
@@ -270,7 +563,8 @@ export class Browsers {
 
   async prepare(session: SessionBrowser): Promise<void> {
     session.lastUsed = Date.now();
-    if (this.projects.has(session.projectId)) await this.applySitePolicy(session.projectId, await this.context(session.projectId));
+    if (this.shared) await this.applySitePolicy(this.shared, await this.shared.context);
+    if (session.isolated) await this.applySitePolicy(session.isolated, await session.isolated.context);
   }
 
   select(session: SessionBrowser, id: string): void {
@@ -344,17 +638,30 @@ export class Browsers {
   private readonly titles = new WeakMap<Page, string>();
 
   state(session: SessionBrowser): BrowserLiveState {
-    const tabs: BrowserTab[] = [...session.tabs.values()].map(tab => ({ id: tab.id, title: this.titles.get(tab.page) ?? '', url: tab.page.url(), active: tab.id === session.active }));
+    const tabs: BrowserTab[] = [...session.tabs.values()].map(tab => ({
+      id: tab.id,
+      title: this.titles.get(tab.page) ?? '',
+      url: tab.page.url(),
+      active: tab.id === session.active,
+      ...(tab.isolated ? { isolated: true } : {}),
+    }));
     const active = session.active ? session.tabs.get(session.active) : undefined;
     return {
-      type: 'state', installed: this.installed(), running: this.projects.has(session.projectId), tabs,
+      type: 'state',
+      installed: this.installed(),
+      running: Boolean(this.shared),
+      tabs,
       viewport: active?.page.viewportSize() ?? DEFAULT_VIEWPORT,
       ...(session.pending ? { pending: session.pending } : {}),
     };
   }
 
   private async refreshTitles(session: SessionBrowser): Promise<void> {
-    await Promise.all([...session.tabs.values()].map(async tab => { try { this.titles.set(tab.page, await tab.page.title()); } catch { /* closing */ } }));
+    await Promise.all([...session.tabs.values()].map(async tab => {
+      // A modal JS dialog blocks main-thread IPC such as `page.title()`; keep the last known title until dismissed.
+      if (tab.pendingDialog) return;
+      try { this.titles.set(tab.page, await tab.page.title()); } catch { /* closing */ }
+    }));
   }
 
   /** Sends the state to the conversation's viewers, coalescing bursts (navigation fires several events). */

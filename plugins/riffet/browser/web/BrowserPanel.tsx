@@ -35,6 +35,7 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const m = useMessages(catalogs);
   const { ui, navigation } = usePluginHost();
   const [state, setState] = useState<BrowserLiveState>();
+  const [error, setError] = useState<string>();
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
   const socket = useRef<WebSocket | undefined>(undefined);
@@ -81,7 +82,8 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
         if (typeof event.data !== 'string') { draw(event.data as ArrayBuffer); return; }
         let message: BrowserLiveServerMessage;
         try { message = JSON.parse(event.data) as BrowserLiveServerMessage; } catch { return; }
-        if (message.type === 'state') setState(message);
+        if (message.type === 'state') { setState(message); setError(undefined); }
+        else if (message.type === 'error') setError(message.message);
       };
       ws.onclose = (event) => {
         if (socket.current === ws) socket.current = undefined;
@@ -166,6 +168,9 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const ReloadIcon = Icon('refresh-cw');
   const GlobeIcon = Icon('globe');
   const CloseIcon = Icon('x');
+  const PlusIcon = Icon('plus');
+  const LockIcon = Icon('lock');
+  const AlertIcon = Icon('circle-alert');
   const navButton = (label: string, onClick: () => void, icon: ReactNode, disabled = false) => (
     <ui.Tip label={label}><ui.Button variant="ghost" size="icon-xs" aria-label={label} disabled={disabled} onClick={onClick}>{icon}</ui.Button></ui.Tip>
   );
@@ -173,6 +178,16 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {error && (
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-line bg-danger-soft px-3 py-1.5 text-xs">
+          <AlertIcon className="size-3.5 shrink-0 text-danger" />
+          <span className="min-w-0 flex-1 truncate text-fg">{error}</span>
+          <button type="button" aria-label={m.close} onClick={() => setError(undefined)}
+            className="grid size-4 shrink-0 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg">
+            <CloseIcon className="size-3" />
+          </button>
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
         {navButton(m.back, () => send({ type: 'back' }), <BackIcon className="size-4 rotate-180" />, !running)}
         {navButton(m.forward, () => send({ type: 'forward' }), <BackIcon className="size-4" />, !running)}
@@ -188,6 +203,7 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
             className="h-7 w-full text-xs"
           />
         </form>
+        {state?.installed && navButton(m.newTab, () => send({ type: 'newTab' }), <PlusIcon className="size-4" />)}
       </div>
       {(state?.tabs.length ?? 0) > 1 && (
         <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-2 py-1">
@@ -198,6 +214,13 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
               <button type="button" onClick={() => send({ type: 'select', tab: tab.id })} className="min-w-0 truncate py-0.5 pl-2 text-left">
                 {tab.title || tab.url}
               </button>
+              {tab.isolated === true && (
+                <ui.Tip label={m.isolatedTab}>
+                  <span className="mx-0.5 flex shrink-0 items-center" role="img" aria-label={m.isolatedTab}>
+                    <LockIcon className="size-3 text-fg-4" />
+                  </span>
+                </ui.Tip>
+              )}
               <button type="button" aria-label={m.closeTab} onClick={() => send({ type: 'close', tab: tab.id })}
                 className={`mx-0.5 grid size-4 shrink-0 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg ${tab.active ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
                 <CloseIcon className="size-3" />

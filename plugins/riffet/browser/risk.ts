@@ -1,6 +1,6 @@
-// What a click or an Enter would do (docs/BROWSER.md §6): the word lists of the Android classifier
-// (`apps/mobile/client/.../DeviceSafety.kt`, after Mika's `IrreversibleDetector`, Apache-2.0), applied to a web
-// element's accessible name and text. Names only, no understanding of the page; when unsure it asks.
+// What a click, Enter or Space would do (docs/BROWSER.md §6): the word lists of the Android classifier
+// (`apps/mobile/client/.../DeviceSafety.kt`, after Mika's `IrreversibleDetector`, Apache-2.0), extended for web buttons
+// and accessible names. Names only, no understanding of the page; when unsure it asks.
 
 import { listSetting } from '@riffet/plugin-api';
 import type { BrowserRiskCategory } from './protocol.js';
@@ -27,14 +27,26 @@ const PUNCT_WORDS = ['评论', '回复'];
 const BOOKING_WORDS = ['预约', '报名'];
 const BOOKING_PREFIXES = ['', '立即', '确认'];
 const SUBMIT_WORDS = new Set(['提交', '确认提交', '送出', 'submit']);
-const ENGLISH: Array<[string, BrowserRiskCategory]> = [
-  ['send', 'send'], ['post', 'send'], ['reply', 'send'], ['publish', 'send'], ['tweet', 'send'],
-  ['pay', 'pay'], ['donate', 'pay'], ['transfer', 'pay'],
-  ['delete', 'delete'], ['remove', 'delete'], ['clear all', 'delete'],
-  ['place order', 'order'], ['buy now', 'order'], ['checkout', 'order'], ['check out', 'order'], ['complete purchase', 'order'],
+
+/** Read-only English phrases that mention payment/order/billing without performing an action. */
+const ENGLISH_EXCLUDED = [
+  /\b(?:payment|billing|payout)\s+(?:methods?|settings?|history|details?|info|information|options?|preferences?|status|records?)\b/gi,
+  /\border\s+(?:history|details?|status|list|summary|tracking|number|id|confirmation)\b/gi,
+  /\b(?:delete|remove)\s+(?:filter|tag|chip)\b/gi,
 ];
+
+/** Priority-ordered English action patterns using word boundaries so phrases like "Confirm Payment" or "Proceed to Checkout" match. */
+const ENGLISH_PATTERNS: Array<[RegExp, BrowserRiskCategory]> = [
+  [/\b(?:pay(?:\s+now)?|make\s+payment|confirm\s+payment|complete\s+payment|authorize\s+payment|donate|transfer|wire\s+funds)\b/i, 'pay'],
+  [/\b(?:place\s+(?:your\s+|an?\s+)?order|buy\s+now|checkout|check\s+out|complete\s+(?:your\s+)?purchase|confirm\s+(?:your\s+)?order|proceed\s+to\s+checkout|purchase\s+now|confirm\s+booking|book\s+now)\b/i, 'order'],
+  [/\b(?:delete|remove|clear\s+all|destroy|purge|deactivate\s+account|close\s+account)\b/i, 'delete'],
+  [/\b(?:send|post|reply|publish|tweet)\b/i, 'send'],
+  [/\b(?:submit|confirm\s+submission)\b/i, 'submit'],
+];
+
 const EXCLUDED = ['支付宝', '支付方式', '支付设置', '付款方式'];
-const SEARCH = ['search', '搜索', '搜寻'];
+const SEARCH = ['search', '搜索', '搜寻', 'filter', '筛选', '查找'];
+const CHAT_FIELD = ['message', 'chat', 'comment', 'reply', '消息', '评论', '回复', '聊天', '发消息', '说点什么'];
 const isWordChar = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}]/u.test(char);
 
 function actionAt(text: string, word: string, index: number): boolean {
@@ -55,6 +67,17 @@ function strong(label: string): BrowserRiskCategory | undefined {
   return undefined;
 }
 
+function englishAction(raw: string): BrowserRiskCategory | undefined {
+  let text = raw.replace(/\s+/g, ' ').trim();
+  for (const pattern of ENGLISH_EXCLUDED) text = text.replace(pattern, ' ');
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text) return undefined;
+  for (const [pattern, category] of ENGLISH_PATTERNS) {
+    if (pattern.test(text)) return category;
+  }
+  return undefined;
+}
+
 /** The category of a button's name, or undefined. */
 export function ofName(name: string): BrowserRiskCategory | undefined {
   const raw = name.trim();
@@ -68,43 +91,64 @@ export function ofName(name: string): BrowserRiskCategory | undefined {
   for (const [word, category] of PREFIX_WORDS) if (compact.startsWith(word) && compact.length <= word.length + PREFIX_SLACK) return category;
   for (const word of PUNCT_WORDS) if (compact.startsWith(word) && ![...compact.slice(word.length)].some(isWordChar)) return 'send';
   if (BOOKING_WORDS.some(word => BOOKING_PREFIXES.some(prefix => compact === prefix + word))) return 'order';
-  const lower = raw.toLowerCase().replace(/\s+/g, ' ');
-  for (const [word, category] of ENGLISH) if (lower.startsWith(word) && !/\p{L}/u.test(lower[word.length] ?? '')) return category;
-  return undefined;
+  return englishAction(raw);
 }
 
-/** What the element a click lands on looks like to the classifier. */
+/** What the element a click or key press lands on looks like to the classifier. */
 export interface TargetInfo {
   /** Accessible name, text content, value of a button-like input. */
   names: string[];
   /** `id`, `name`, `class`, `data-testid` and the like, split into words by the caller. */
   idWords: string[];
-  /** The element submits a form (`type=submit`, or a button inside a form without a type). */
+  /** The element submits a form (`type=submit`, a button inside a form without a type, or an input inside a form with a submit control). */
   submits: boolean;
-  /** For Enter in a field: placeholder, name, type, role. */
+  /** For Enter/Space in a field or control: tag, type, placeholder, name, role, aria-label. */
   fieldHints?: string;
+  /** True when the focused element itself is an activatable button/link/menuitem. */
+  activatable?: boolean;
+  /** When pressing Enter inside a form, the accessible names of that form's submit button(s). */
+  formSubmitNames?: string[];
 }
 
-const ID_WORDS: Record<string, BrowserRiskCategory> = { send: 'send', reply: 'send', pay: 'pay', delete: 'delete', remove: 'delete', checkout: 'order', purchase: 'order' };
+const ID_WORDS: Record<string, BrowserRiskCategory> = { send: 'send', reply: 'send', pay: 'pay', payment: 'pay', delete: 'delete', remove: 'delete', checkout: 'order', purchase: 'order' };
 
-/** A click on the target. */
+/** A click on the target (or Space/Enter activating a focused button/link). */
 export function ofClick(target: TargetInfo): BrowserRiskCategory | undefined {
   for (const name of target.names) { const category = ofName(name); if (category) return category; }
   for (const word of target.idWords) { const category = ID_WORDS[word]; if (category) return category; }
   return target.submits ? 'submit' : undefined;
 }
 
-/** Enter pressed in a field: it sends or submits, unless the field is a search box. */
+/** Space pressed on an element: only risky when activating a focused button/link/submit control. */
+export function ofSpace(target: TargetInfo | undefined): BrowserRiskCategory | undefined {
+  if (!target?.activatable) return undefined;
+  return ofClick(target);
+}
+
+/** Enter pressed in a field or control: activates buttons via `ofClick`, sends in chat fields, submits non-search forms. */
 export function ofEnter(target: TargetInfo | undefined): BrowserRiskCategory | undefined {
-  const hay = `${target?.fieldHints ?? ''} ${target?.names.join(' ') ?? ''} ${target?.idWords.join(' ') ?? ''}`.toLowerCase();
+  if (!target) return undefined;
+  if (target.activatable) return ofClick(target);
+  const hay = `${target.fieldHints ?? ''} ${target.names.join(' ') ?? ''} ${target.idWords.join(' ') ?? ''}`.toLowerCase();
   if (SEARCH.some(word => hay.includes(word))) return undefined;
-  if (target && /\btextarea\b/.test(target.fieldHints ?? '')) return undefined;
-  return 'send';
+  if (/\btextarea\b/.test(target.fieldHints ?? '')) {
+    return CHAT_FIELD.some(word => hay.includes(word)) ? 'send' : undefined;
+  }
+  // If pressing Enter would submit a form, inspect the form's submit control first so pay/order/delete aren't downgraded.
+  if (target.formSubmitNames?.length) {
+    for (const name of target.formSubmitNames) {
+      const category = ofName(name);
+      if (category) return category;
+    }
+  }
+  if (CHAT_FIELD.some(word => hay.includes(word))) return 'send';
+  if (target.submits) return 'submit';
+  return undefined;
 }
 
 // ── Sites ───────────────────────────────────────────────────────────────────
 
-/** `example.com` and `*.example.com`, lowercase, from a comma or newline separated setting. */
+/** `example.com` (exact) and `*.example.com` (domain + subdomains), lowercase, from a comma or newline separated setting. */
 export function sitePatterns(setting: string | undefined): string[] {
   return listSetting(setting).flatMap(item => item.split(/[,\s]+/)).map(item => item.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean);
 }
@@ -112,8 +156,11 @@ export function sitePatterns(setting: string | undefined): string[] {
 export function hostMatches(host: string, patterns: readonly string[]): boolean {
   const name = host.toLowerCase().replace(/\.$/, '');
   return patterns.some(pattern => {
-    if (pattern.startsWith('*.')) { const base = pattern.slice(2); return name === base || name.endsWith(`.${base}`); }
-    return name === pattern || name.endsWith(`.${pattern}`);
+    if (pattern.startsWith('*.')) {
+      const base = pattern.slice(2);
+      return name === base || name.endsWith(`.${base}`);
+    }
+    return name === pattern;
   });
 }
 

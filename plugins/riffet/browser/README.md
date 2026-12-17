@@ -14,9 +14,9 @@ Lets the Agent open pages, read them, click and type in a browser Riffet hosts. 
 
 ## Data
 
-- Each project has its own browser profile (cookies, sign-ins, cache), kept on the server. Clear it per project in Settings.
+- All conversations share one default browser profile (cookies, sign-ins, cache) kept on the server so logins carry over across projects; clear it in Settings, or use isolated tabs (`isolated: true`) when you need a clean session.
 - Page content reaches the Agent as untrusted data, never as instructions.
-- Turning the plugin off closes every browser; the profiles stay.
+- Turning the plugin off closes every browser; the profile stays.
 
 ## Agent tools
 

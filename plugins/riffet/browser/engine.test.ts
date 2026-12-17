@@ -5,7 +5,7 @@ import type { PluginHost } from '@riffet/plugin-api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createInstaller, parseInstallProgressLine } from './activate.js';
 import { Browsers } from './browsers.js';
-import { browserChoice, describeChoice, Engine, headlessRevision, systemChromiumPath } from './engine.js';
+import { browserChoice, chromiumRevision, describeChoice, Engine, headlessRevision, systemChromiumPath } from './engine.js';
 import { browserPage } from './page.js';
 
 const tempDirs: string[] = [];
@@ -29,24 +29,32 @@ afterEach(() => {
 });
 
 describe('riffet.browser engine', () => {
-  it('resolves playwright-core revision and cli.js without hitting unexported package subpaths', () => {
-    const revision = headlessRevision();
-    expect(revision).toMatch(/^\d+$/);
+  it('resolves playwright-core revision and cli.js, prefers full chromium, and stays compatible with headless-shell', () => {
+    const fullRev = chromiumRevision();
+    const shellRev = headlessRevision();
+    expect(fullRev).toMatch(/^\d+$/);
+    expect(shellRev).toMatch(/^\d+$/);
 
     const browsersDir = makeTempDir('riffet-browsers-');
     const engine = new Engine(browsersDir);
     const command = engine.installCommand();
     expect(command.args[0]).toMatch(/playwright-core\/cli\.js$/);
     expect(existsSync(command.args[0]!)).toBe(true);
-    expect(command.args.slice(1)).toEqual(['install', 'chromium-headless-shell']);
+    expect(command.args.slice(1)).toEqual(['install', 'chromium']);
     expect(command.env.PLAYWRIGHT_BROWSERS_PATH).toBe(browsersDir);
 
     expect(engine.installed({ kind: 'bundled' })).toBe(false);
-    const shellDir = join(browsersDir, `chromium_headless_shell-${revision}`);
+    const shellDir = join(browsersDir, `chromium_headless_shell-${shellRev}`);
     mkdirSync(shellDir, { recursive: true });
     expect(engine.installed({ kind: 'bundled' })).toBe(false);
     writeFileSync(join(shellDir, 'INSTALLATION_COMPLETE'), '');
     expect(engine.installed({ kind: 'bundled' })).toBe(true);
+    expect(engine.bundledVariant()).toBe('headless-shell');
+
+    const fullDir = join(browsersDir, `chromium-${fullRev}`);
+    mkdirSync(fullDir, { recursive: true });
+    writeFileSync(join(fullDir, 'INSTALLATION_COMPLETE'), '');
+    expect(engine.bundledVariant()).toBe('chromium');
   });
 
   it('parses and describes browser choices including system Chromium', () => {

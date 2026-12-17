@@ -1,5 +1,6 @@
 // The browser's page in the plugin's details (docs/PLUGIN_ARCHITECTURE.md「插件页」, docs/BROWSER.md §8): which
-// browser runs, which sites need no confirmation or are refused, and each project's browsing data.
+// browser runs, which sites need no confirmation or are refused, and browsing data (the shared default profile plus
+// any legacy per-project profiles left on disk).
 
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -21,9 +22,9 @@ const EN = {
   path: 'Path', pathPlaceholder: DEFAULT_PATH_PLACEHOLDER, pathMissing: 'Nothing at this path',
   sites: 'Sites', allow: 'No confirmation needed', block: 'Blocked', sitePlaceholder: 'example.com',
   sitesFooter: 'Payments are always left to you, and orders are always confirmed.',
-  data: 'Browsing data', downloads: 'Downloaded files', none: 'No browsing data', clear: 'Clear', inUse: 'In use',
-  clearProfile: 'Clear this project’s browsing data?', clearProfileDetail: 'Its sites will need signing in again.', clearDownloads: 'Delete the files the browser downloaded?',
-  dataFooter: 'Kept per project on the server.', failed: 'Download failed',
+  data: 'Browsing data', defaultProfile: 'Default profile', legacyProfile: 'Legacy project profile', downloads: 'Downloaded files', none: 'No browsing data', clear: 'Clear', inUse: 'In use',
+  clearDefaultProfile: 'Clear browsing data?', clearProfile: 'Clear this profile’s browsing data?', clearProfileDetail: 'Signed-in sites will need signing in again.', clearDownloads: 'Delete the files the browser downloaded?',
+  dataFooter: 'Shared across conversations on this server. Agents can still use isolated tabs when needed.', failed: 'Download failed',
 };
 const ZH: Words = {
   browser: '浏览器', bundled: 'Chromium（由 Riffet 下载）', chrome: 'Google Chrome', msedge: 'Microsoft Edge', chromium: 'Chromium', custom: '其他浏览器',
@@ -31,9 +32,9 @@ const ZH: Words = {
   path: '路径', pathPlaceholder: DEFAULT_PATH_PLACEHOLDER, pathMissing: '这个路径下没有文件',
   sites: '网站', allow: '无需确认', block: '禁止访问', sitePlaceholder: 'example.com',
   sitesFooter: '付款总由你完成，下单总会先确认。',
-  data: '浏览数据', downloads: '下载的文件', none: '没有浏览数据', clear: '清除', inUse: '使用中',
-  clearProfile: '清除这个项目的浏览数据？', clearProfileDetail: '其中的网站需要重新登录。', clearDownloads: '删除浏览器下载的文件？',
-  dataFooter: '按项目分开保存在服务器上。', failed: '下载失败',
+  data: '浏览数据', defaultProfile: '默认浏览资料', legacyProfile: '旧版项目资料', downloads: '下载的文件', none: '没有浏览数据', clear: '清除', inUse: '使用中',
+  clearDefaultProfile: '清除浏览数据？', clearProfile: '清除这份浏览数据？', clearProfileDetail: '其中的网站需要重新登录。', clearDownloads: '删除浏览器下载的文件？',
+  dataFooter: '保存在服务器上，所有对话共用；需要干净环境时可使用无痕标签页。', failed: '下载失败',
 };
 
 function bytes(value: number): string {
@@ -121,11 +122,28 @@ export function browserPage(browsers: Browsers, host: PluginHost, installer: Ins
       }
 
       const { profiles, downloads } = await data();
-      const dataItems: PluginPageItem[] = profiles.sort((a, b) => b.bytes - a.bytes).map(profile => ({
-        kind: 'row', id: `profile:${profile.name}`, label: profile.path ? basename(profile.path) : profile.name, value: bytes(profile.bytes),
-        ...(profile.path ? { detail: profile.open ? `${profile.path} · ${t.inUse}` : profile.path } : profile.open ? { detail: t.inUse } : {}),
-        buttons: [{ action: 'clear-profile', item: profile.name, label: t.clear, destructive: true, confirm: t.clearProfile, confirmDetail: t.clearProfileDetail }],
-      }));
+      const sorted = [...profiles].sort((a, b) => (a.isDefault === b.isDefault ? b.bytes - a.bytes : a.isDefault ? -1 : 1));
+      const dataItems: PluginPageItem[] = sorted.map(profile => {
+        const label = profile.isDefault ? t.defaultProfile : (profile.path ? basename(profile.path) : profile.name);
+        const detail = profile.isDefault
+          ? (profile.open ? t.inUse : undefined)
+          : (profile.path ? `${t.legacyProfile} · ${profile.path}` : t.legacyProfile);
+        return {
+          kind: 'row',
+          id: `profile:${profile.name}`,
+          label,
+          value: bytes(profile.bytes),
+          ...(detail ? { detail } : {}),
+          buttons: [{
+            action: 'clear-profile',
+            item: profile.name,
+            label: t.clear,
+            destructive: true,
+            confirm: profile.isDefault ? t.clearDefaultProfile : t.clearProfile,
+            confirmDetail: t.clearProfileDetail,
+          }],
+        };
+      });
       if (downloads > 0) dataItems.push({ kind: 'row', id: 'downloads', label: t.downloads, value: bytes(downloads), buttons: [{ action: 'clear-downloads', label: t.clear, destructive: true, confirm: t.clearDownloads }] });
       if (!dataItems.length) dataItems.push({ kind: 'row', id: 'empty', label: t.none });
 

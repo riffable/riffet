@@ -1,8 +1,8 @@
-// Chromium through playwright-core (docs/BROWSER.md §3): which browser, where it is installed, and one persistent
-// context per project. Playwright is loaded on first use, so turning the plugin on costs nothing until a browser is
-// needed.
+// Chromium through playwright-core (docs/BROWSER.md §3): which browser, where it is installed, and a single global
+// persistent context (like a dedicated Chrome profile) plus optional ephemeral isolated contexts. Playwright is loaded
+// on first use, so turning the plugin on costs nothing until a browser is needed.
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { BrowserContext } from 'playwright-core';
@@ -17,6 +17,8 @@ export type BrowserChoice =
   | { kind: 'channel'; channel: 'chrome' | 'msedge' }
   | { kind: 'system'; browser: 'chromium' }
   | { kind: 'path'; path: string };
+
+export type BundledVariant = 'chromium' | 'headless-shell';
 
 export function browserChoice(settings: Readonly<Record<string, string>>): BrowserChoice {
   const value = (settings.browser ?? '').trim();
@@ -37,12 +39,21 @@ function playwrightCoreDir(): string {
   return dirname(require.resolve('playwright-core/package.json'));
 }
 
-/** The headless shell revision this playwright-core drives. */
-export function headlessRevision(): string | undefined {
+function browserRevision(name: 'chromium' | 'chromium-headless-shell'): string | undefined {
   try {
     const browsers = JSON.parse(readFileSync(join(playwrightCoreDir(), 'browsers.json'), 'utf8')) as { browsers: Array<{ name: string; revision: string }> };
-    return browsers.browsers.find(item => item.name === 'chromium-headless-shell')?.revision;
+    return browsers.browsers.find(item => item.name === name)?.revision;
   } catch { return undefined; }
+}
+
+/** The full Chromium revision this playwright-core drives. */
+export function chromiumRevision(): string | undefined {
+  return browserRevision('chromium');
+}
+
+/** The headless shell revision this playwright-core drives (legacy bundled installs). */
+export function headlessRevision(): string | undefined {
+  return browserRevision('chromium-headless-shell');
 }
 
 /** Default install locations of the channels; Playwright knows them too, this only answers "is it there". */
@@ -71,24 +82,37 @@ export function systemChromiumPath(platform: NodeJS.Platform = process.platform,
 
 export class Engine {
   private playwright?: Promise<Playwright>;
+  private readonly userAgents = new Map<string, string>();
+  private cacheLoaded = false;
 
-  constructor(readonly browsersDir: string) {}
+  constructor(readonly browsersDir: string, readonly userAgentCachePath?: string) {}
+
+  /** Which bundled Chromium variant is installed: prefers full `chromium` (--headless=new), falls back to legacy `chromium-headless-shell`. */
+  bundledVariant(): BundledVariant | undefined {
+    let entries: string[];
+    try { entries = readdirSync(this.browsersDir); } catch { return undefined; }
+    const fullRev = chromiumRevision();
+    if (fullRev && entries.some(name => name === `chromium-${fullRev}` && existsSync(join(this.browsersDir, name, 'INSTALLATION_COMPLETE')))) {
+      return 'chromium';
+    }
+    const shellRev = headlessRevision();
+    if (shellRev && entries.some(name => name === `chromium_headless_shell-${shellRev}` && existsSync(join(this.browsersDir, name, 'INSTALLATION_COMPLETE')))) {
+      return 'headless-shell';
+    }
+    return undefined;
+  }
 
   /** Whether the chosen browser is on this machine. */
   installed(choice: BrowserChoice): boolean {
     if (choice.kind === 'path') return Boolean(choice.path) && existsSync(choice.path);
     if (choice.kind === 'channel') return (CHANNEL_PATHS[choice.channel]?.[process.platform] ?? []).some(path => existsSync(path));
     if (choice.kind === 'system') return Boolean(systemChromiumPath());
-    const revision = headlessRevision();
-    if (!revision) return false;
-    try {
-      return readdirSync(this.browsersDir).some(name => name === `chromium_headless_shell-${revision}` && existsSync(join(this.browsersDir, name, 'INSTALLATION_COMPLETE')));
-    } catch { return false; }
+    return this.bundledVariant() !== undefined;
   }
 
-  /** `node <playwright-core>/cli.js install chromium-headless-shell`, into this plugin's own directory. */
+  /** `node <playwright-core>/cli.js install chromium`, into this plugin's own directory (full Chromium with `--headless=new`). */
   installCommand(): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
-    return { file: process.execPath, args: [join(playwrightCoreDir(), 'cli.js'), 'install', 'chromium-headless-shell'], env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.browsersDir } };
+    return { file: process.execPath, args: [join(playwrightCoreDir(), 'cli.js'), 'install', 'chromium'], env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: this.browsersDir } };
   }
 
   /**
@@ -110,30 +134,59 @@ export class Engine {
     return this.playwright;
   }
 
-  /** The browser's own user agent with `HeadlessChrome` read as `Chrome`, by executable; learnt on its first launch. */
-  private readonly userAgents = new Map<string, string>();
+  private loadUserAgentCache(): void {
+    if (this.cacheLoaded) return;
+    this.cacheLoaded = true;
+    if (!this.userAgentCachePath) return;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.userAgentCachePath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value === 'string' && value.length > 0 && value.length < 512) this.userAgents.set(key, value);
+      }
+    } catch { /* cache missing or unreadable */ }
+  }
+
+  private saveUserAgentCache(): void {
+    if (!this.userAgentCachePath) return;
+    try {
+      mkdirSync(dirname(this.userAgentCachePath), { recursive: true, mode: 0o700 });
+      writeFileSync(this.userAgentCachePath, JSON.stringify(Object.fromEntries(this.userAgents)), { mode: 0o600 });
+    } catch { /* best-effort cache */ }
+  }
 
   /**
    * A persistent, headless context on `profileDir`. CDP runs over a pipe (Playwright's default): no debugging port is opened.
    *
    * Sign-in pages (Google's among them) refuse a browser that announces automation, so it does not: no
    * `--enable-automation`, `navigator.webdriver` stays false, and the user agent is the one a windowed Chrome of the same
-   * version sends.
-   * The user agent is only known once the browser runs, so the first launch of each browser in the server's life is
-   * done twice.
+   * version sends. The discovered user agent is cached on disk so subsequent server restarts launch only once.
    */
   async launch(choice: BrowserChoice, profileDir: string): Promise<BrowserContext> {
+    this.loadUserAgentCache();
     const { chromium } = await this.load();
+    const variant = choice.kind === 'bundled' ? this.bundledVariant() : undefined;
     const executablePath = choice.kind === 'path' ? choice.path : choice.kind === 'system' ? systemChromiumPath() : undefined;
     if (choice.kind === 'system' && !executablePath) throw new Error('Chromium was not found on this machine');
-    const key = choice.kind === 'bundled' ? 'bundled' : choice.kind === 'channel' ? choice.channel : choice.kind === 'system' ? `system:${choice.browser}` : choice.path;
+    const channel = choice.kind === 'channel'
+      ? choice.channel
+      : choice.kind === 'bundled' && variant === 'chromium'
+        ? 'chromium'
+        : undefined;
+    const key = choice.kind === 'bundled'
+      ? `bundled:${variant ?? 'headless-shell'}`
+      : choice.kind === 'channel'
+        ? choice.channel
+        : choice.kind === 'system'
+          ? `system:${choice.browser}`
+          : choice.path;
     const open = (userAgent?: string) => chromium.launchPersistentContext(profileDir, {
       headless: true,
       viewport: { width: 1280, height: 800 },
       acceptDownloads: true,
       ignoreDefaultArgs: ['--enable-automation'],
       args: ['--disable-blink-features=AutomationControlled', ...(userAgent ? [`--user-agent=${userAgent}`] : [])],
-      ...(choice.kind === 'channel' ? { channel: choice.channel } : executablePath ? { executablePath } : {}),
+      ...(channel ? { channel } : executablePath ? { executablePath } : {}),
     });
     const known = this.userAgents.get(key);
     const context = await open(known);
@@ -145,10 +198,17 @@ export class Engine {
       userAgent = known.replace(/Chrome\/\d+/, `Chrome/${major}`);
     } else {
       const own = await context.pages()[0]?.evaluate(() => navigator.userAgent).catch(() => undefined);
-      if (!own || !own.includes('HeadlessChrome/')) return context;
+      if (!own || !own.includes('HeadlessChrome/')) {
+        if (own) {
+          this.userAgents.set(key, own);
+          this.saveUserAgentCache();
+        }
+        return context;
+      }
       userAgent = own.replace('HeadlessChrome/', 'Chrome/');
     }
     this.userAgents.set(key, userAgent);
+    this.saveUserAgentCache();
     await context.close().catch(() => undefined);
     return open(userAgent);
   }

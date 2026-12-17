@@ -32,6 +32,9 @@ private struct BrowserContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let errorMessage = live.errorMessage {
+                errorBar(errorMessage)
+            }
             toolbar
             if let tabs = state?.tabs, tabs.count > 1 {
                 tabStrip(tabs)
@@ -69,6 +72,13 @@ private struct BrowserContent: View {
                 .frame(height: 26)
                 .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
+            Button(action: { live.newTab() }) {
+                Image(icon: "plus").font(RiffetFont.caption)
+            }
+            .buttonStyle(IconButtonStyle())
+            .disabled(!(state?.installed ?? false))
+            .tip(Text("新标签页"))
+            .accessibilityLabel(Text("新标签页"))
         }
         .padding(.horizontal, Space.sm)
         .frame(height: InspectorMetrics.headerHeight)
@@ -92,6 +102,29 @@ private struct BrowserContent: View {
             .padding(.horizontal, Space.sm)
             .padding(.vertical, Space.xs)
         }
+    }
+
+    private func errorBar(_ message: String) -> some View {
+        HStack(spacing: Space.sm) {
+            Image(icon: "xmark.octagon")
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.danger)
+            Text(verbatim: message)
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.fg)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            Button(action: { live.dismissError() }) {
+                Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
+            }
+            .buttonStyle(IconButtonStyle(size: 22))
+            .tip(Text("关闭"))
+            .accessibilityLabel(Text("关闭"))
+        }
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.sm)
+        .background(palette.danger.opacity(0.12))
     }
 
     private func pendingBar(_ pending: BrowserPending) -> some View {
@@ -160,6 +193,12 @@ private struct BrowserTabChip: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if tab.isolated == true {
+                Image(icon: "lock")
+                    .font(RiffetFont.text(RiffetTextSize.x2xs))
+                    .foregroundStyle(palette.fg4)
+                    .padding(.leading, Space.xxs)
+            }
             Button(action: close) { Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold)) }
                 .buttonStyle(IconButtonStyle(size: 16))
                 .opacity(tab.active || hovering ? 1 : 0)

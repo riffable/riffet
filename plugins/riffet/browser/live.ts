@@ -50,6 +50,16 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
     if (message.type === 'answer') { if (typeof message.id === 'string' && typeof message.allow === 'boolean') browsers.answer(session, message.id, message.allow); return; }
     if (message.type === 'done') { browsers.done(session); return; }
     browsers.userInput(session, !(message.type === 'mouse' && message.action === 'move') && message.type !== 'select');
+    if (message.type === 'newTab') {
+      const tab = await browsers.newTab(session);
+      if (typeof message.url === 'string' && message.url.trim() && message.url.length <= 8000) {
+        const url = withScheme(message.url);
+        if ((/^https?:/i.test(url) || url === 'about:blank') && !browsers.isBlocked(url)) {
+          await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+        }
+      }
+      return;
+    }
     if (message.type === 'navigate') {
       if (typeof message.url !== 'string' || message.url.length > 8000) return;
       const url = withScheme(message.url);
@@ -97,7 +107,6 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
 
   return {
     open(context, socket) {
-      if (!context.projectId) { socket.close(4400, 'No project'); return; }
       const session = browsers.session(context.sessionId, context.projectId);
       void browsers.addViewer(session, socket);
       context.signal.addEventListener('abort', () => void browsers.removeViewer(session, socket), { once: true });
@@ -114,6 +123,8 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
             return handle(session, message);
           }).catch(error => {
             socket.send(JSON.stringify({ type: 'error', code: (error as { code?: string }).code ?? 'BROWSER_FAILED', message: String((error as Error).message ?? error).split('\n')[0] }));
+          }).finally(() => {
+            if (chains.get(session.id) === next) chains.delete(session.id);
           });
           chains.set(session.id, next);
         },

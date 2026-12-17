@@ -10,6 +10,8 @@ struct BrowserLiveTab: Decodable, Equatable, Identifiable {
     let title: String
     let url: String
     let active: Bool
+    /// Session-isolated ephemeral context rather than the shared default profile; absent from older servers.
+    let isolated: Bool?
 }
 
 struct BrowserViewport: Decodable, Equatable {
@@ -52,9 +54,13 @@ final class BrowserLive {
     let sessionId: String
     private(set) var state: BrowserLiveState?
     private(set) var frame: CGImage?
+    private(set) var errorMessage: String?
 
     @ObservationIgnored private var task: URLSessionWebSocketTask?
     @ObservationIgnored private var lastMove = Date.distantPast
+    /// Newest binary frame waiting for a decode; while one decode runs, arriving frames overwrite it.
+    @ObservationIgnored private var pendingFrameData: Data?
+    @ObservationIgnored private var isDecoding = false
 
     init(sessionId: String) { self.sessionId = sessionId }
 
@@ -84,11 +90,18 @@ final class BrowserLive {
             do { message = try await socket.receive() } catch { return socket.closeCode.rawValue == 4404 }
             if first { first = false; connected() }
             switch message {
-            case .data(let data): await decode(data)
+            case .data(let data): queueFrame(data)
             case .string(let text):
-                guard let data = text.data(using: .utf8), let value = try? JSONDecoder().decode(Envelope.self, from: data), value.type == "state",
-                      let state = try? JSONDecoder().decode(BrowserLiveState.self, from: data) else { continue }
-                if state != self.state { self.state = state }
+                guard let data = text.data(using: .utf8), let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { continue }
+                switch envelope.type {
+                case "state":
+                    guard let state = try? JSONDecoder().decode(BrowserLiveState.self, from: data) else { continue }
+                    if state != self.state { self.state = state }
+                    errorMessage = nil
+                case "error":
+                    if let error = try? JSONDecoder().decode(BrowserLiveError.self, from: data), !error.message.isEmpty { errorMessage = error.message }
+                default: continue
+                }
             @unknown default: continue
             }
         }
@@ -97,13 +110,29 @@ final class BrowserLive {
 
     private struct Envelope: Decodable { let type: String }
 
-    /// Decodes off the main thread; only the newest frame is kept.
-    private func decode(_ data: Data) async {
-        let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        }.value
-        if let image { frame = image }
+    private struct BrowserLiveError: Decodable {
+        let code: String?
+        let message: String
+    }
+
+    /// Keeps only the newest frame: a frame that arrives while one decodes overwrites the pending one.
+    private func queueFrame(_ data: Data) {
+        pendingFrameData = data
+        guard !isDecoding else { return }
+        isDecoding = true
+        Task { await decodePendingFrames() }
+    }
+
+    private func decodePendingFrames() async {
+        while let data = pendingFrameData {
+            pendingFrameData = nil
+            let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+                return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+            }.value
+            if let image { frame = image }
+        }
+        isDecoding = false
     }
 
     /// The channel URL with this Mac's token, as every other request to the server carries it.
@@ -146,9 +175,11 @@ final class BrowserLive {
         send(["type": "key", "action": action, "key": key].merging(code.map { ["code": $0] } ?? [:]) { $1 }.merging(modifiers(flags)) { $1 })
     }
     func text(_ text: String) { if !text.isEmpty { send(["type": "text", "text": text]) } }
-    func navigate(_ url: String) { send(["type": "navigate", "url": url]) }
-    func command(_ type: String) { send(["type": type]) }
-    func select(_ tab: String) { send(["type": "select", "tab": tab]) }
-    func close(_ tab: String) { send(["type": "close", "tab": tab]) }
-    func answer(_ id: String, allow: Bool) { send(["type": "answer", "id": id, "allow": allow]) }
+    func navigate(_ url: String) { errorMessage = nil; send(["type": "navigate", "url": url]) }
+    func newTab() { errorMessage = nil; send(["type": "newTab"]) }
+    func command(_ type: String) { errorMessage = nil; send(["type": type]) }
+    func select(_ tab: String) { errorMessage = nil; send(["type": "select", "tab": tab]) }
+    func close(_ tab: String) { errorMessage = nil; send(["type": "close", "tab": tab]) }
+    func answer(_ id: String, allow: Bool) { errorMessage = nil; send(["type": "answer", "id": id, "allow": allow]) }
+    func dismissError() { errorMessage = nil }
 }

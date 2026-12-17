@@ -4,6 +4,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Workbench
+
+- The built-in Browser plugin now shares one default profile across projects and quick chats so sign-ins carry over automatically, while letting agents open ephemeral isolated tabs with per-tab dark mode, mobile and network emulation. It also adds readable article snapshots, incremental diffs, Set-of-Mark annotated screenshots with coordinate fallback, native dialog and file-chooser support, full network and performance inspection, and live error banners, new-tab buttons and non-blocking frame decoding in the web and Mac panels.
+
 ## 0.15.0 - 2026-12-16
 
 ### Upgrade notes

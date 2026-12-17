@@ -1,6 +1,6 @@
 # 浏览器
 
-日期：2026-11-12，2026-11-13 修订。状态：B1、B2 已实现（服务端插件、Web 与 Mac 面板、各端「技能与工具」条目）；B3 未做。
+日期：2026-11-12，2026-12-17 修订。状态：B1、B2 及核心能力升级已实现（单全局默认资料 + 无痕隔离、混合感知与复杂交互、深度开发诊断、Web 与 Mac 面板）；B3 未做。
 
 Agent 在对话里操作一个由 Riffet 托管的浏览器：打开网页、读页面、点击输入、截图、看控制台。用户在 Riffet 里实时看到这个浏览器，也可以随时直接操作；需要用户处理的事（登录、验证码）由 Agent 提出，用户做完点「完成」。典型场景有两类：验证自己正在开发的 Web 应用（localhost），以及替用户在网站上查资料或办事。
 
@@ -13,14 +13,14 @@ Agent CLI ─stdio─▶ riffet MCP shim ─HTTP─▶ 服务端 riffet-mcp：�
                                               │ 插件工具组 riffet.browser/browser
                                               ▼
                                riffet.browser（服务进程内）：playwright-core
-                               ├─ Chromium（无头，CDP 走管道，不开端口）
-                               ├─ 按项目的持久资料目录，按会话的标签页
+                               ├─ Chromium（无头 `--headless=new`，CDP 走管道，不开端口）
+                               ├─ 单一全局持久资料（跨会话复用登录）+ 按需会话无痕上下文，按会话隔离标签页
                                └─ 画面帧 / 输入回灌 ─WebSocket─▶ Web 右侧区 · Mac 原生面板
 ```
 
 - **引擎**：Chromium，由服务端的插件经 `playwright-core`（≥ 1.64）驱动。WKWebView 不作引擎，App 内嵌的是「画面加输入」的视图，不是浏览器内核。
 - **位置**：浏览器跑在服务所在的机器上，也就是 Agent 所在的机器。本机 Mac 托管服务时，它就在用户的 Mac 上；连远程服务器时，它在那台服务器上，各端看到的是同一个浏览器。
-- **页面表示**：AI 模式的无障碍快照加 ref（`ariaSnapshot({ mode: 'ai' })` 和 `getByRef`），截图是补充手段，不靠坐标。
+- **页面表示**：AI 模式的无障碍快照加 ref（`ariaSnapshot({ mode: 'ai' })` 和 `getByRef`）为主，支持增量 `diff`、正文 `readable` 提取、视口滚动元数据与原生 `dialog` 状态；`browser_screenshot` 可选 `annotate: true`（Set-of-Mark）叠加编号框，并配受控坐标回退 `clickAt` 覆盖 Canvas/无语义元素。
 - **入口**：输入框「技能与工具」里的「Riffet 浏览器」（与 Agent 自带的其他浏览器工具区分开），按对话选择（DECISIONS 2026-11-10）。不勾选就没有浏览器工具，也不占上下文。
 
 ## 2. 插件形态
@@ -61,27 +61,29 @@ apps/macos/Riffet/Features/Browser/   Mac 原生面板（按插件启用与否�
 
 ## 3. 引擎与资料
 
-- **浏览器来源**：默认用插件自己下载的 Chrome Headless Shell，放在 `<stateDir>/plugin-data/riffet.browser/browsers/`，版本与 `playwright-core` 配套，不碰用户日常的 Chrome，也不受它自动更新的影响。没有下载时，状态显示「需要下载浏览器」。插件页「设置」里的浏览器单选给出每个来源的检测结果：内置 Chromium 是否已下载（未下载时带「下载」按钮，在后台运行 `playwright-core install chromium-headless-shell`，页面显示进度），Chrome / Edge 是否已安装（未找到的不能选），以及「其他浏览器」加可执行文件路径。设置键是 `browser`（`bundled`、`chrome`、`msedge`、`custom`）和 `executablePath`，资料目录始终独立。首次调用工具时如果没有可用的浏览器，返回 `BROWSER_NOT_INSTALLED` 并指向这个页面，不在后台静默下载。
+- **浏览器来源**：默认下载完整 Chromium（`playwright-core install chromium`，以 `--headless=new` 运行），放在 `<stateDir>/plugin-data/riffet.browser/browsers/`，同时兼容旧版已下载的 `chromium-headless-shell`。不碰用户日常的 Chrome，也不受它自动更新的影响。没有下载时，状态显示「需要下载浏览器」。插件页「设置」里的浏览器单选给出每个来源的检测结果，支持一键下载与进度条，以及 Chrome / Edge / 系统 Chromium / 自定义路径。设置键是 `browser`（`bundled`、`chrome`、`msedge`、`chromium`、`custom`）和 `executablePath`，资料目录始终独立。首次调用工具时如果没有可用的浏览器，返回 `BROWSER_NOT_INSTALLED` 并指向这个页面，不在后台静默下载。
 - **`PLAYWRIGHT_BROWSERS_PATH`**：Playwright 只在注册表初始化时读一次。插件在首次加载 Playwright 的那一刻设置它，随即恢复，所以服务之后启动的 Agent 和终端不会继承 Riffet 的浏览器目录。
-- **自动化标记**：登录页（Google 等）会拒绝声明了自动化的浏览器，提示「此浏览器或应用可能不安全」。启动时去掉 `--enable-automation`、关闭 `AutomationControlled`（`navigator.webdriver` 为 false），并把用户代理里的 `HeadlessChrome` 换成 `Chrome`，客户端提示（`Sec-CH-UA`）保持浏览器自己的值。用户代理要等浏览器跑起来才知道，所以服务启动后每种浏览器的第一次启动会重启一次。这只是让用户能登录，不是反检测：站点仍可能凭其他特征拒绝，那时交给用户在自己的浏览器里完成。
-- **进程**：每个项目一个持久上下文（`launchPersistentContext`，资料目录 `profiles/<projectId>`），首次调用时才启动，空闲 15 分钟关闭。CDP 走管道（Playwright 的默认方式），不开 TCP 端口，本机其他进程接不进来。
-- **会话与标签页**：每个会话有自己的一组标签页，Agent 只看得到、只操作得到本会话的标签页。同一项目的会话共享 cookie 和登录状态，这是有意的：登录一次，整个项目都能用。快速对话和没有项目的会话用临时上下文，结束即丢。
-- **视口**：每个标签页固定视口，默认 1280×800，`browser_open` 可以指定。面板按比例缩放显示，不跟面板尺寸重排页面，以免 Agent 看到的布局和截图对不上。
-- **下载与上传**：下载落在 `plugin-data/riffet.browser/downloads/<sessionId>/`，结果里给出路径；上传只接受项目目录内的文件。
-- **数据**：插件页按项目列出资料目录和大小，项目名取自 `projects.json`（首次启动该项目的浏览器时记下项目目录）。可以逐个清除，也可以删除下载的文件；两者都不可撤销，执行前先确认。
+- **自动化标记**：登录页（Google 等）会拒绝声明了自动化的浏览器。启动时去掉 `--enable-automation`、关闭 `AutomationControlled`（`navigator.webdriver` 为 false），并把用户代理里的 `HeadlessChrome` 换成 `Chrome`，客户端提示（`Sec-CH-UA`）保持浏览器自己的值。探测到的用户代理按浏览器类型持久化缓存在 `<stateDir>/user-agents.json`，后续服务重启无需重复冷启两次。
+- **进程与资料模型（类似独立 Chrome）**：
+  - **单一全局默认持久资料**（`profiles/default`）：首次调用时启动一个 Chromium 进程，空闲 15 分钟且无观看者/等待者时关闭。CDP 走管道（Playwright 默认），不开 TCP 端口。所有项目和快速对话（无需 `projectId`）共享同一份登录态，用户登录一次即可跨所有会话复用，无需手动管理同步或按项目反复登录。
+  - **会话级运行隔离**：每个会话只看得到、只操作得到本会话的标签页（`owners` 映射）；视口尺寸、深浅色/移动端/时区/离线仿真、Console/Network/Dialog/Download、画面流与输入全部是 Page / CDP Target 级隔离，多会话并行操作互不冲突。
+  - **按需无痕隔离（`isolated: true`）**：当 Agent 需要干净环境测试登录/注册或同站点多账号并测（如 `localhost`）时，`browser_open` / `browser_tabs` 支持 `isolated: true`，从同一 Chromium 进程零额外进程开销派生临时无痕上下文，最后一个隔离标签页关闭或会话空闲时销毁。
+- **视口**：每个标签页固定视口，默认 1280×800，`browser_open` 可指定 `viewport` 与 `emulate`（深浅色、移动端、DPR、语言/时区、离线）。面板按比例缩放显示，不跟面板尺寸重排页面。
+- **下载与上传**：下载落在 `plugin-data/riffet.browser/downloads/<sessionId>/`，同名自动追加序号防覆盖，步骤结束前短暂等待落盘并在结果返回路径；上传只接受项目目录内的文件，自动兼容原生 `<input type="file">` 与按钮触发的 `filechooser`。
+- **数据**：插件页展示默认浏览资料及旧版遗留的项目资料与下载大小，均可单独确认后清除。
 
 ## 4. 工具
 
-保持稳定、数量少（7 个）；详细用法写进工具描述，必要时再配一个 skill，规则同设备（DEVICES §2）。所有读到的页面内容都标 `untrusted: true`，并用定界符包起来。
+保持稳定、数量少（7 个）；详细用法写进工具描述，配一个内置 skill（`skill.assistant.browser.md`）。所有读到的页面内容都标 `untrusted: true`，并用定界符包起来。
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
-| `browser_open` | `url`、`tab?`（`new` / 标签 ID）、`viewport?` | 标签 ID、标题、URL、可交互元素快照 |
-| `browser_snapshot` | `tab?`、`ref?`（只看某个子树）、`depth?`、`full?` | AI 模式快照。默认只保留可交互元素和标题、地标；`full` 给全量 |
-| `browser_act` | `tab?`、`steps[]`，每步 `{ action, … }`：`click {ref}` / `fill {ref, text}` / `type {ref, text}` / `press {key, ref?}` / `select {ref, values}` / `check {ref, checked?}` / `hover {ref}` / `scroll {ref?, deltaY?}` / `drag {ref, to}` / `upload {ref, paths}` / `wait {text? url? ms?}` / `back` / `forward` / `reload`，最多 30 步，多余的键直接拒绝 | 逐步结果。在第一个失败处停下（`stoppedAt`，`isError: true`），并附上执行后的快照。批量设计同 `device_act` |
-| `browser_screenshot` | `tab?`、`ref?`、`fullPage?` | JPEG，长边 1024（复用 `service.ts` 里的缩放） |
-| `browser_tabs` | `action`：`list` / `select` / `close` | 本会话的标签页 |
-| `browser_inspect` | `tab?`、`kind`：`console` / `network` / `errors`、`since?` | 控制台、失败的请求、页面异常。验证 localhost 应用时最常用 |
+| `browser_open` | `url`、`tab?`（`new` / 标签 ID）、`isolated?`、`viewport?`、`emulate?`、`waitUntil?` | 标签 ID、标题、URL、视口/滚动指标、可交互元素快照（默认 `domcontentloaded` + 短暂 SPA 首屏等待） |
+| `browser_snapshot` | `tab?`、`ref?`、`depth?`、`mode?`（`interactive` / `full` / `readable`）、`full?`、`diff?` | 无障碍快照、增量差异或正文 Markdown，附视口/滚动指标与待处理原生 `dialog` 提示 |
+| `browser_act` | `tab?`、`steps[]`（最多 30 步）、`snapshot?`、`diff?`：`click` / `clickAt {x,y}` / `fill` / `type` / `insertText` / `press` / `select` / `check` / `hover` / `scroll {ref?, deltaX?, deltaY?, scrollTo?}` / `drag` / `upload` / `dialog {accept, promptText?}` / `wait {text?, hidden?, selector?, url?, loadState?, ms?}` / `back` / `forward` / `reload` | 逐步结果。失败处停下（`stoppedAt`）；若步骤弹出新标签页，自动回报 `openedTabs` 并附新活跃页快照 |
+| `browser_screenshot` | `tab?`、`ref?`、`fullPage?`、`annotate?` | JPEG（长边 1024）。`annotate=true` 临时叠加 `[eN]` Set-of-Mark 框并返回坐标映射 |
+| `browser_tabs` | `action`：`list` / `new` / `select` / `close`、`tab?`、`isolated?` | 本会话的标签页（含 `isolated` 标记） |
+| `browser_inspect` | `tab?`、`kind`：`console` / `errors` / `network` / `storage` / `metrics`、`since?`、`filter?`、`failedOnly?`、`requestId?` | 控制台、异常、全量网络请求摘要或单条脱敏详情（头+截断响应体）、Storage、性能与导航指标 |
 | `browser_handoff` | `reason`、`tab?` | 请用户亲自处理（登录、验证码、付款），见 §5 |
 
 不提供执行任意 JS 的工具。Agent 有 shell，真需要脚本可以自己写 Playwright 脚本；浏览器工具只负责常见的、可审计的动作。
@@ -101,7 +103,7 @@ apps/macos/Riffet/Features/Browser/   Mac 原生面板（按插件启用与否�
 前提：Agent 和浏览器在同一台机器上，Agent 有 shell，完全可以绕开插件，自己启动浏览器。所以这里的规则是防误操作和防 prompt injection 的安全带，不是隔离边界。真正限制影响范围的，是资料目录与用户日常的 Chrome 分开：默认情况下，Agent 碰不到用户自己的登录状态和标签页。
 
 - **页面内容不可信**：所有快照、文本、控制台输出都标 `untrusted: true`，工具描述里写明不要执行页面里出现的指令。
-- **风险判定**（`plugins/riffet/browser/risk.ts`）：根据点击或回车目标的可访问名称、文字、`id`/`name` 和是否提交表单分类：`send`、`submit`、`delete`、`order`、`pay`。词表移植自 Android 的 `RiskClassifier`。
+- **风险判定**（`plugins/riffet/browser/risk.ts`）：根据点击、`clickAt`、回车或焦点按钮上按空格的目标可访问名称、文字、`id`/`name` 和所在表单的提交控件分类：`send`、`submit`、`delete`、`order`、`pay`（英文采用词边界匹配并排除只读词组；域名匹配区分精确域名与 `*.` 通配子域）。
   - `pay`：拒绝执行（`BROWSER_HANDOFF_REQUIRED`），要求 Agent 调 `browser_handoff`。
   - `order`：每次都要本人确认。
   - 其余类别：`localhost`、`127.0.0.1`、`*.localhost` 和插件页「无需确认」里的站点（设置 `allowSites`）直接放行，否则请本人确认。
@@ -138,7 +140,7 @@ apps/macos/Riffet/Features/Browser/   Mac 原生面板（按插件启用与否�
 
 ## 10. 待定与风险
 
-- 资料目录按项目共享还是按会话隔离：按项目更省事（登录一次），按会话更干净。当前选按项目。
+- 资料目录默认全局共享（类似独立 Chrome，登录一次跨项目和快速对话复用），需要干净环境或同站点多账号并测时走会话级无痕上下文（`isolated: true`）。
 - 无头 Chromium 不支持 passkey 和浏览器扩展，碰到这类网站只能交接给用户，在用户自己的浏览器里完成。
 - `page.screencast` 是 1.59 起的公开 API，帧率与延迟要实测；不够时再退回 CDP 的 `Page.startScreencast`（只限 Chromium）。
 - Droid、Pi 的 MCP 调用超时未确认（DEVICES §2 同样待确认），影响 `browser_handoff` 的等待时长。
