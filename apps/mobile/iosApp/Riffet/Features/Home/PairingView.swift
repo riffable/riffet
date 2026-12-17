@@ -22,14 +22,19 @@ struct PairingView: View {
     @State private var code = ""
     @State private var scanning = false
     @State private var scannerError: String?
-    @State private var serviceName: String?
-    @State private var namedAddress = ""
-    /// The scanned QR's other addresses, tried when the one in the field does not answer.
-    @State private var alternates: [String] = []
+    @State private var scannedPayload: PairingPayload?
     /// The fields are filled once: coming back from the scanner must not put the old address back.
     @State private var prefilled = false
 
-    private var insecure: Bool { address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://") }
+    private var activePayload: PairingPayload? {
+        guard let scannedPayload, address.trimmingCharacters(in: .whitespacesAndNewlines) == scannedPayload.baseUrl,
+              code.trimmingCharacters(in: .whitespacesAndNewlines) == scannedPayload.code else { return nil }
+        return scannedPayload
+    }
+
+    private var insecure: Bool {
+        activePayload?.fingerprint == nil && address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://")
+    }
 
     var body: some View {
         RiffetForm {
@@ -87,8 +92,6 @@ struct PairingView: View {
             guard !prefilled else { return }
             prefilled = true
             address = initialServer?.baseUrl ?? initialAddress ?? model.address
-            serviceName = initialServer?.name ?? initialName
-            namedAddress = initialServer?.baseUrl ?? initialAddress ?? ""
             model.error = nil
             if initialScan { scanning = true }
         }
@@ -96,9 +99,9 @@ struct PairingView: View {
             PairingScanner(onDecoded: { raw in
                 scanning = false
                 do {
-                    let value = try model.decodePairing(raw)
-                    address = value.address; code = value.code
-                    serviceName = value.name; namedAddress = value.address; alternates = value.alternates
+                    let payload = try model.host.parsePairing(raw: raw)
+                    scannedPayload = payload
+                    address = payload.baseUrl; code = payload.code
                     scannerError = nil; model.error = nil
                     // Opened by 扫码配对: the code is the whole input, so scanning it pairs.
                     if initialScan { pair() }
@@ -112,7 +115,18 @@ struct PairingView: View {
 
     private func pair() {
         guard !model.connectionBusy, !address.isEmpty, !code.isEmpty else { return }
-        let scanned = address == namedAddress
-        Task { if await model.pair(address: address, code: code, name: scanned ? serviceName : nil, alternates: scanned ? alternates : []) { code = ""; dismiss() } }
+        let payload = activePayload
+        let namedAddress = scannedPayload?.baseUrl ?? initialServer?.baseUrl ?? initialAddress
+        let serviceName = scannedPayload != nil ? scannedPayload?.name : initialServer?.name ?? initialName
+        let name = address == namedAddress ? serviceName : nil
+        Task { [address, code] in
+            let paired: Bool
+            if let payload {
+                paired = await model.pair(payload: payload)
+            } else {
+                paired = await model.pair(address: address, code: code, name: name)
+            }
+            if paired { self.code = ""; dismiss() }
+        }
     }
 }

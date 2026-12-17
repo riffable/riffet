@@ -12,6 +12,7 @@ import platform.CoreFoundation.CFRelease
 import platform.Foundation.NSURLAuthenticationMethodClientCertificate
 import platform.Foundation.NSURLAuthenticationMethodServerTrust
 import platform.Foundation.NSURLCredential
+import platform.Foundation.NSURLSessionAuthChallengeCancelAuthenticationChallenge
 import platform.Foundation.NSURLSessionAuthChallengePerformDefaultHandling
 import platform.Foundation.NSURLSessionAuthChallengeUseCredential
 import platform.Foundation.credentialForTrust
@@ -37,28 +38,42 @@ object DeviceCredentials {
 internal actual val presentsDeviceCertificate: Boolean get() = DeviceCredentials.provider != null
 
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun platformHttpClient(block: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient(Darwin) {
-    engine {
-        handleChallenge { _, _, challenge, completionHandler ->
-            val space = challenge.protectionSpace
-            val trust = space.serverTrust
-            val device = if (space.authenticationMethod == NSURLAuthenticationMethodClientCertificate) DeviceCredentials.provider?.credential() else null
-            if (space.authenticationMethod == NSURLAuthenticationMethodServerTrust && trust != null && pinned(trust)) {
-                completionHandler(NSURLSessionAuthChallengeUseCredential, NSURLCredential.credentialForTrust(trust))
-            } else if (device != null) {
-                completionHandler(NSURLSessionAuthChallengeUseCredential, device)
-            } else {
-                // Anything else, a CA-signed front door included, is judged by the system as before.
-                completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, null)
+internal actual fun platformHttpClient(
+    pairingFingerprint: String?,
+    block: HttpClientConfig<*>.() -> Unit,
+): HttpClient {
+    val pin = pairingFingerprint?.let(::normalFingerprint)
+    return HttpClient(Darwin) {
+        engine {
+            if (pin != null) {
+                configureSession {
+                    setURLCache(null)
+                    setURLCredentialStorage(null)
+                }
+            }
+            handleChallenge { _, _, challenge, completionHandler ->
+                val space = challenge.protectionSpace
+                val trust = space.serverTrust
+                val serverChallenge = space.authenticationMethod == NSURLAuthenticationMethodServerTrust
+                val device = if (space.authenticationMethod == NSURLAuthenticationMethodClientCertificate) DeviceCredentials.provider?.credential() else null
+                when {
+                    serverChallenge && trust != null && pinned(trust, pin) ->
+                        completionHandler(NSURLSessionAuthChallengeUseCredential, NSURLCredential.credentialForTrust(trust))
+                    serverChallenge && pin != null ->
+                        completionHandler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, null)
+                    device != null ->
+                        completionHandler(NSURLSessionAuthChallengeUseCredential, device)
+                    else -> completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, null)
+                }
             }
         }
+        block()
     }
-    block()
 }
 
 /** Whether the leaf certificate of [trust] is a paired server's pinned one. */
 @OptIn(ExperimentalForeignApi::class)
-internal fun pinned(trust: SecTrustRef): Boolean {
+internal fun pinned(trust: SecTrustRef, pairingFingerprint: String? = null): Boolean {
     @Suppress("DEPRECATION")
     val leaf = SecTrustGetCertificateAtIndex(trust, 0) ?: return false
     val data = SecCertificateCopyData(leaf) ?: return false
@@ -66,7 +81,7 @@ internal fun pinned(trust: SecTrustRef): Boolean {
         val length = CFDataGetLength(data).toInt()
         val bytes = ByteArray(length)
         if (length > 0) bytes.usePinned { memcpy(it.addressOf(0), CFDataGetBytePtr(data), length.toULong()) }
-        return TransportPins.trusts(bytes)
+        return TransportPins.trusts(bytes, pairingFingerprint)
     } finally {
         CFRelease(data)
     }

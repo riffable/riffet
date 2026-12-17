@@ -148,9 +148,15 @@ class IOSHost {
     }
 
     @Throws(Exception::class)
-    suspend fun pair(payload: PairingPayload): IssuedDevice {
-        val pairing = RiffetConnection(tokens, config = clientConfig)
-        return try { pairing.pair(payload) } finally { pairing.close() }
+    suspend fun pairAndInstall(payload: PairingPayload): SessionStore {
+        val next = RiffetConnection(tokens, config = clientConfig)
+        try {
+            next.pair(payload)
+        } catch (error: Throwable) {
+            next.close()
+            throw error
+        }
+        return install(next, next.requireApi())
     }
 
     @Throws(Exception::class)
@@ -159,23 +165,11 @@ class IOSHost {
     }
 
     @Throws(Exception::class)
-    suspend fun pair(baseUrl: String, code: String, deviceName: String, name: String?): IssuedDevice =
-        pair(baseUrl, code, deviceName, name, emptyList())
-
-    /** [alternates] are the scanned QR's other addresses, kept for when [baseUrl] stops answering. */
-    @Throws(Exception::class)
-    suspend fun pair(baseUrl: String, code: String, deviceName: String, name: String?, alternates: List<String>): IssuedDevice {
+    suspend fun pair(baseUrl: String, code: String, deviceName: String, name: String?): IssuedDevice {
         val pairing = RiffetConnection(tokens, config = clientConfig)
         return try {
-            pairing.pair(baseUrl, code, deviceName, name, alternates)
+            pairing.pair(baseUrl, code, deviceName, name)
         } finally { pairing.close() }
-    }
-
-    /** The first of [baseUrls], in order, where a Riffet server answers; null when none does. */
-    @Throws(Exception::class)
-    suspend fun firstReachable(baseUrls: List<String>): String? {
-        val probe = RiffetConnection(tokens, config = clientConfig)
-        return try { probe.firstReachable(baseUrls) } finally { probe.close() }
     }
 
     @Throws(Exception::class)

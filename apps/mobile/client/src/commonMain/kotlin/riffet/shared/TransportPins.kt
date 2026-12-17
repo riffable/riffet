@@ -25,14 +25,13 @@ object TransportPins {
         fingerprints = normal.values.toSet()
     }
 
-    internal fun put(origin: String, fingerprint: String) = replace(byOrigin + (origin to fingerprint))
-
-    internal fun remove(origin: String) = replace(byOrigin - origin)
-
     fun fingerprintFor(origin: String?): String? = origin?.let { byOrigin[it] }
 
-    /** Whether the DER certificate [certificate] is a paired server's; the engines trust only these without a CA. */
-    fun trusts(certificate: ByteArray): Boolean = fingerprints.contains(hex(sha256(certificate)))
+    /** A scan accepts only its normalized [pairingFingerprint]. Ordinary connections use the saved pins. */
+    fun trusts(certificate: ByteArray, pairingFingerprint: String? = null): Boolean {
+        val fingerprint = hex(sha256(certificate))
+        return if (pairingFingerprint == null) fingerprint in fingerprints else fingerprint == pairingFingerprint
+    }
 }
 
 /** Uppercase hex without separators, the form pins are compared in. */
@@ -43,8 +42,14 @@ internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { (it.toInt(
 /** Whether this platform's engine presents a device certificate of its own on TLS (docs/TRANSPORT-SECURITY.md §2). */
 internal expect val presentsDeviceCertificate: Boolean
 
-/** The platform's client with [TransportPins] in its TLS trust decision: OkHttp on Android, Darwin on Apple. */
-internal expect fun platformHttpClient(block: HttpClientConfig<*>.() -> Unit): HttpClient
+/**
+ * The platform's client with [TransportPins] in its TLS trust decision. A [pairingFingerprint] isolates trust and
+ * connections for one pairing attempt. Its caller owns closing the client.
+ */
+internal expect fun platformHttpClient(
+    pairingFingerprint: String? = null,
+    block: HttpClientConfig<*>.() -> Unit,
+): HttpClient
 
 /**
  * [url] as it goes out, as [ServerRouting] sends the client's own requests: over TLS when its server's certificate is

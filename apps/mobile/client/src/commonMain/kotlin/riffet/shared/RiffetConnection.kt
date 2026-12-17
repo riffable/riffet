@@ -115,18 +115,21 @@ class RiffetConnection(
         val pending = pairingChanges.withLock { tokens.pairings().servers.filter { it.tlsFingerprint == null && !it.baseUrl.startsWith("https") } }
         if (pending.isEmpty()) return bindCertificates()
         for (credential in pending) {
-            val fingerprint = http.proveDevice(credential.route ?: credential.baseUrl, credential.token)?.tlsFingerprint ?: continue
-            TransportPins.put(credential.origin, fingerprint)
-            // Asked where its requests now go, over the route, so the pin is tried where it will be used.
-            val routed = RiffetApi(http = http, baseUrl = credential.baseUrl, config = config, parseContext = parseContext)
-            val answers = runCatching { withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { routed.authStatus(); true } == true }.getOrDefault(false)
+            val address = credential.route ?: credential.baseUrl
+            val fingerprint = http.proveDevice(address, credential.token)?.tlsFingerprint ?: continue
+            // An unavailable TLS engine or an unreachable peer must not stop upgrades of other saved servers.
+            try {
+                if (!withPairingClient(fingerprint) { client -> answers(pairingProbe(address, client)) }) continue
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                AppLog.log("pair", "TLS upgrade deferred: ${error::class.simpleName}")
+                continue
+            }
             pairingChanges.withLock {
                 val state = tokens.pairings()
                 val current = state.servers.firstOrNull { it.origin == credential.origin && it.token == credential.token }
-                if (!answers || current == null) {
-                    state.applyRoutes()
-                    return@withLock
-                }
+                if (current == null || current.route != credential.route || current.tlsFingerprint != null) return@withLock
                 val next = state.copy(servers = state.servers.map { if (it === current) it.copy(tlsFingerprint = fingerprint) else it })
                 withContext(NonCancellable) {
                     tokens.savePairings(next.encoded())
@@ -271,47 +274,51 @@ class RiffetConnection(
     fun requireApi(): RiffetApi = api ?: throw RiffetNotConnectedException()
     fun apiOrNull(): RiffetApi? = api
 
-    /** Pairs at the first of the payload's addresses that answers; the rest stay as [PairedCredential.alternates]. */
+    // Probing and redemption must use the same trust decision. Never publish an unverified QR pin
+    // to other connections, even temporarily. Only the successful save below changes the shared pins.
+    private suspend fun <T> withPairingClient(fingerprint: String, block: suspend (HttpClient) -> T): T {
+        val client = platformHttpClient(fingerprint) {
+            installRiffetClient(config)
+            followRedirects = false
+        }
+        return try { block(client) } finally { client.close() }
+    }
+
+    // The stored origin stays stable. Only the wire request uses TLS on the same explicit port.
+    private fun pairingProbe(address: String, client: HttpClient?): RiffetApi {
+        if (client == null) return probe(address)
+        return RiffetApi(http = client, baseUrl = "https://" + address.substringAfter("://"),
+            config = config, parseContext = parseContext, direct = true)
+    }
+
     @Throws(Exception::class)
     suspend fun pair(payload: PairingPayload): IssuedDevice {
         val urls = payload.baseUrls
-        // A QR that names the server's certificate pairs over TLS: every address it lists is that server's.
-        payload.fingerprint?.let { fingerprint -> urls.mapNotNull(::serverOrigin).forEach { TransportPins.put(it, fingerprint) } }
-        AppLog.log("pair", "addresses ${urls.joinToString()} tls=${payload.fingerprint != null}")
-        val base = if (urls.size == 1) payload.baseUrl else firstReachable(urls)
-        if (base == null) {
-            AppLog.log("pair", "no address answered")
-            throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered"))
+        val fingerprint = payload.fingerprint
+        AppLog.log("pair", "addresses ${urls.joinToString()} tls=${fingerprint != null}")
+        suspend fun redeem(client: HttpClient?): IssuedDevice {
+            // Only the primary probe records its failure. If every probe fails, keep the OS error
+            // (including denied local network access) without trying to redeem at a failed address.
+            var primaryFailure: RiffetNetworkException? = null
+            val base = urls.singleOrNull() ?: firstProven(urls) { url ->
+                try {
+                    answers(pairingProbe(url, client))
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    if (url == urls.first() && error is RiffetNetworkException) primaryFailure = error
+                    false
+                }
+            } ?: throw (primaryFailure ?: RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("No pairing address answered")))
+            AppLog.log("pair", "pairing at $base")
+            return if (client == null) pair(base, payload.code, deviceInfo.deviceName, payload.name, urls - base)
+            else pairLocked(base, payload.code, deviceInfo.deviceName, payload.name, urls - base, fingerprint, client)
         }
-        AppLog.log("pair", "pairing at $base")
-        return pair(base, payload.code, deviceInfo.deviceName, payload.name, alternates = urls - base, tlsFingerprint = payload.fingerprint)
+        return if (fingerprint == null) redeem(null) else withPairingClient(fingerprint, ::redeem)
     }
 
-    /**
-     * The first of [baseUrls], in their order, whose server answers the public `GET /api/auth/status`.
-     * All are asked at once, so an address the network drops costs one timeout, not one each.
-     */
-    @Throws(Exception::class)
-    suspend fun firstReachable(baseUrls: List<String>, timeoutMillis: Long = REACH_TIMEOUT_MILLIS): String? = coroutineScope {
-        val probes = baseUrls.map { url -> async { withTimeoutOrNull(timeoutMillis) { answers(url) } == true } }
-        try {
-            baseUrls.zip(probes).firstOrNull { (_, answered) -> answered.await() }?.first
-        } finally {
-            probes.forEach { it.cancel() }
-        }
-    }
-
-    private suspend fun answers(baseUrl: String): Boolean = try {
-        probe(baseUrl).authStatus()
-        true
-    } catch (cancellation: CancellationException) {
-        throw cancellation
-    } catch (http: RiffetHttpException) {
-        // A typed error is still a Riffet server answering; a bare status is something else.
-        http.code != null
-    } catch (_: Throwable) {
-        false
-    }
+    private suspend fun answers(target: RiffetApi): Boolean =
+        withTimeoutOrNull(REACH_TIMEOUT_MILLIS) { target.authStatus() } != null
 
     @Throws(Exception::class)
     suspend fun pair(
@@ -320,18 +327,15 @@ class RiffetConnection(
         deviceName: String,
         name: String? = null,
         alternates: List<String> = emptyList(),
-        tlsFingerprint: String? = null,
     ): IssuedDevice {
-        val issued = pairLocked(baseUrl, code, deviceName, name, alternates, tlsFingerprint)
-        // Paired without the certificate (an older QR, an address typed in): moved to TLS now, once the server proves it.
-        if (tlsFingerprint == null) {
-            try {
-                withTimeoutOrNull(2 * REACH_TIMEOUT_MILLIS) { securePairings() }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Stays on plain HTTP until the next start tries again.
-            }
+        val issued = pairLocked(baseUrl, code, deviceName, name, alternates, null, null)
+        // An older QR or a typed address can upgrade after the server proves it holds the record.
+        try {
+            withTimeoutOrNull(2 * REACH_TIMEOUT_MILLIS) { securePairings() }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // The next start tries again.
         }
         return issued
     }
@@ -343,18 +347,20 @@ class RiffetConnection(
         name: String?,
         alternates: List<String>,
         tlsFingerprint: String?,
+        client: HttpClient?,
     ): IssuedDevice =
         pairingChanges.withLock {
             val state = tokens.pairings()
-            val target = probe(baseUrl)
-            val origin = serverOrigin(target.baseUrl)
+            val address = baseUrl.trim().trimEnd('/')
+            val target = pairingProbe(address, client)
+            val origin = serverOrigin(address)
                 ?: throw IllegalArgumentException(L10n.uiText("connection.invalidAddress"))
             val issued = withTimeoutOrNull(10_000) { target.pairDevice(code.trim(), deviceName) }
                 ?: throw RiffetNetworkException(L10n.uiText("connection.pairingTimeout"), IllegalStateException("Device pairing timed out"))
             val previous = state.servers.firstOrNull { it.origin == origin }
             val saved = PairedCredential(
                 origin = origin,
-                baseUrl = target.baseUrl,
+                baseUrl = address,
                 token = issued.token,
                 name = previous?.name ?: name?.trim()?.takeIf { it.isNotEmpty() },
                 deviceId = issued.device.id,
@@ -362,15 +368,14 @@ class RiffetConnection(
                 alternates = alternates.map { it.trim().trimEnd('/') }.filter { serverOrigin(it) != origin }.distinct()
                     .ifEmpty { previous?.alternates.orEmpty() },
                 tlsFingerprint = tlsFingerprint,
-                // Paired over TLS, the device presented its certificate and the server bound it then.
-                certificateBound = tlsFingerprint != null && presentsDeviceCertificate,
+                certificateBound = !issued.device.certFingerprint.isNullOrBlank(),
             )
             withContext(NonCancellable) {
                 val next = state.copy(activeOrigin = origin, servers = state.servers.filterNot { it.origin == origin } + saved)
                 tokens.savePairings(next.encoded())
                 publishBindings(next)
                 next.applyRoutes()
-                connect(target.baseUrl)
+                connect(address)
             }
             issued
         }
@@ -427,7 +432,7 @@ internal suspend fun firstProven(urls: List<String>, prove: suspend (String) -> 
             var best = proven()
             while (best == null) {
                 val waiting = proofs.indices.filter { !proofs[it].isCompleted }
-                if (waiting.isEmpty()) return@coroutineScope null
+                if (waiting.isEmpty()) return@coroutineScope proven()?.let { ordered[it] }
                 awaitAny(waiting)
                 best = proven()
             }

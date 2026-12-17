@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Phones can now pair from a linked server’s web page. The web app and `riffet pair` share a more compact QR code that adapts to the terminal width. Android and iPhone check the server certificate when scanning a direct connection code.
 - Conversations with background tasks running no longer stall in Sending and time out when an earlier steer or unconfirmed message was previously released.
 
 ## 0.15.0 - 2026-12-16

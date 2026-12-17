@@ -42,9 +42,9 @@ const server = http.createServer(async (req, res) => {
       if (input.code !== '123456') return failure(res, 'INVALID_PAIRING_CODE', 'Invalid fixture pairing code', 400);
       return json(res, { device: { id: 'device-e2e', name: input.name, createdAt }, token });
     }
+    if (path === '/api/auth/status') return json(res, { authenticated, tokenRequired: true });
     if (!authenticated) return failure(res, 'UNAUTHENTICATED', 'A fixture device credential is required', 401);
     if (path === '/api/bootstrap') return json(res, { projects: [project], sessions: [], terminals: [], settings });
-    if (path === '/api/auth/status') return json(res, { authenticated: true });
     if (path === '/api/settings') return json(res, settings);
     if (path === '/api/projects') return json(res, [project]);
     if (['/api/sessions', '/api/terminals', '/api/backends'].includes(path)) return json(res, []);

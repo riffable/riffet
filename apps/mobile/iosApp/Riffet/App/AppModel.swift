@@ -104,22 +104,24 @@ final class AppModel {
         landOnNewTask = true
         onboarding = false
     }
-    func pair(address: String, code: String, name: String? = nil, alternates: [String] = []) async -> Bool {
+    func pair(address: String, code: String, name: String?) async -> Bool {
+        await connectForPairing {
+            let url = try ServerAddress.normalized(address)
+            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ClientFailure(String(localized: "请输入 Mac 上显示的配对码", bundle: .riffet)) }
+            _ = try await host.pair(baseUrl: url.absoluteString, code: code, deviceName: UIDevice.current.name, name: name)
+            return try host.install(baseUrl: url.absoluteString)
+        }
+    }
+    func pair(payload: PairingPayload) async -> Bool {
+        await connectForPairing { try await host.pairAndInstall(payload: payload) }
+    }
+    private func connectForPairing(_ connect: () async throws -> SessionStore) async -> Bool {
         guard !connectionBusy else { return false }
         pairing = true; error = nil; needsNetworkSettings = false
         defer { pairing = false }
         do {
-            let entered = try ServerAddress.normalized(address)
-            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ClientFailure(String(localized: "请输入 Mac 上显示的配对码", bundle: .riffet)) }
-            // A scanned QR lists every address of the server; pair at the first that answers.
-            let candidates = [entered.absoluteString] + alternates
-            var url = entered
-            if !alternates.isEmpty, let reached = try await host.firstReachable(baseUrls: candidates), let reachedURL = URL(string: reached) {
-                url = reachedURL
-            }
-            _ = try await host.pair(baseUrl: url.absoluteString, code: code, deviceName: UIDevice.current.name, name: name,
-                                    alternates: candidates.filter { $0 != url.absoluteString })
-            let store = try host.install(baseUrl: url.absoluteString)
+            let store = try await connect()
+            let url = try ServerAddress.normalized(host.api?.baseUrl ?? "")
             install(store: store, url: url)
             await refreshPairedServers()
             if let server = pairedServers.first(where: { ServerAddress.sameOrigin(URL(string: $0.baseUrl) ?? url, url) }) {
@@ -147,10 +149,6 @@ final class AppModel {
             return String(localized: "网络连接未能完成。请检查服务器地址与网络后重试。", bundle: .riffet)
         }
         return message
-    }
-    func decodePairing(_ raw: String) throws -> (address: String, code: String, name: String?, alternates: [String]) {
-        let payload = try host.parsePairing(raw: raw)
-        return (payload.baseUrl, payload.code, payload.name, Array(payload.baseUrls.dropFirst()))
     }
     private func install(store: SessionStore, url: URL) {
         if let previous = workbench, !ServerAddress.sameOrigin(previous.baseURL, url) {

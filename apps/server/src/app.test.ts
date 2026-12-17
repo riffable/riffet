@@ -268,7 +268,7 @@ describe('API authentication boundary', () => {
     const { code, fp } = JSON.parse(pairing.payload) as { code: string; fp: string };
     const paired = await call('/api/devices/pair', { method: 'POST', body: { code, name: 'Phone' }, cert: true });
     expect(paired.status).toBe(200);
-    expect(paired.server).toBe(fp);
+    expect(paired.server.replaceAll(':','')).toBe(fp);
     const token = paired.json.token as string;
     // Its token works over TLS with its certificate, and nowhere else.
     expect((await call('/api/sessions', { bearer: token, cert: true })).status).toBe(200);

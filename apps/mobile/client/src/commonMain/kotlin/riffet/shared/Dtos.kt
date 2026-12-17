@@ -237,6 +237,8 @@ data class PublicDevice(
     val allowControl: Boolean = false,
     /** Absent from a server without background push. */
     val push: DevicePushRoute? = null,
+    /** Present when the server actually bound this device certificate during pairing. */
+    val certFingerprint: String? = null,
 )
 
 @Serializable

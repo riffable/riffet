@@ -93,7 +93,7 @@
     <string name="settings_extra_pair_device_revoked_title">设备已被撤销</string>
     <string name="settings_extra_pair_device_revoked_body">这台设备在服务器已被移除。请重新配对；若反复出现，请在服务器检查设备列表后重启服务器。</string>
     <string name="settings_extra_pair_unreachable_title">连接不上服务器</string>
-    <string name="settings_extra_pair_unreachable_body">无法连接到 %1$s。请确认手机与服务器在同一网络、服务器已启动（riffet start --host 0.0.0.0），以及地址与端口正确。</string>
+    <string name="settings_extra_pair_unreachable_body">请确认服务器已启动，且手机能访问 %1$s。</string>
     <string name="settings_extra_pair_not_riffet_title">这个地址不是 Riffet 服务器</string>
     <string name="settings_extra_pair_not_riffet_body">该地址有响应，但返回的不是 Riffet 的接口。请检查地址与端口是否指向正在运行的 Riffet 服务器。</string>
     <string name="settings_extra_pair_failed_title">配对失败</string>

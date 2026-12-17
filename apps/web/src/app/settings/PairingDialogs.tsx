@@ -46,7 +46,7 @@ export function ConnectServerDialog({ open, onOpenChange }: { open: boolean; onO
   </>;
 }
 
-interface PairingCode { code: string; expiresAt: number; qr: string; baseUrl: string; localOnly: boolean }
+type PairingCode = Awaited<ReturnType<typeof api.pairingCode>>;
 
 /** A pairing QR for the server this browser is signed in to, so another device can join it. */
 export function PairDeviceDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -80,7 +80,7 @@ export function PairDeviceDialog({ open, onOpenChange }: { open: boolean; onOpen
       <DialogBody className="flex flex-col items-center gap-3 pb-5">
         {error && <Notice tone="danger" className="w-full" action={<Button size="xs" disabled={busy} onClick={() => void generate()}><Trans>重试</Trans></Button>}>{error}</Notice>}
         {pairing ? <>
-          <img alt={t`配对码`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.qr)}`} className={`size-52 rounded-card bg-white p-3 transition-opacity ${expired ? 'opacity-30' : ''}`} />
+          {!pairing.localOnly && <img alt={t`配对码`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(pairing.qr)}`} className={`size-52 rounded-card bg-white p-3 transition-opacity ${expired ? 'opacity-30' : ''}`} />}
           <div className="flex items-center gap-1.5">
             <span className="select-all font-mono text-2xl font-semibold tracking-wider text-fg">{pairing.code}</span>
             <Button size="icon-sm" variant="quiet" aria-label={t`复制配对码`} onClick={() => void copyWithToast(pairing.code)}><IconCopy /></Button>

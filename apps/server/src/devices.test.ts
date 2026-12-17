@@ -89,7 +89,7 @@ describe('device pairing over HTTP',()=>{
       expect(body.localOnly).toBe(true);
       expect(body.port).toBe((app.server.address() as {port:number}).port);
       expect(body.baseUrl).toBe(`http://127.0.0.1:${body.port}`);
-      expect(JSON.parse(String(qr.mock.calls[0]?.[0]))).toMatchObject({v:1,host:body.host,port:body.port,scheme:'http',code:body.code});
+      expect(JSON.parse(String(qr.mock.calls[0]?.[0]))).toMatchObject({v:1,host:body.host,port:body.port,code:body.code});
       expect(body.payload).toBe(String(qr.mock.calls[0]?.[0]));
       // A device token is what pairing hands out; the master access token must never leave this route.
       const master=readFileSync(join(stateDir,'access-token'),'utf8').trim();
@@ -109,6 +109,7 @@ describe('device pairing over HTTP',()=>{
       const response=await app.inject({method:'POST',url:'/api/pairing/code',headers,payload:{}});
       expect(response.statusCode).toBe(200);
       expect(response.json()).toMatchObject({host:'riffet.example.test',hosts:['riffet.example.test'],port:443,scheme:'https',baseUrl:'https://riffet.example.test:443',localOnly:false});
+      expect(JSON.parse(response.json().payload)).not.toHaveProperty('fp');
       expect(response.body).not.toContain('attacker.invalid');
       const denied=await app.inject({method:'POST',url:'/api/pairing/code',headers:{...headers,host:'attacker.invalid'},payload:{}});
       expect(denied.statusCode).toBe(403);

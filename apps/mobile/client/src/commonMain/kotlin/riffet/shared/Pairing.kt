@@ -10,8 +10,8 @@ import riffet.contracts.RiffetJson
 
 /**
  * The JSON a pairing QR carries, exactly as `POST /api/pairing/code` builds it:
- * `{"v":1,"scheme":"http","host":"…","port":1234,"code":"…","name":"…"}`. `scheme` is optional in
- * the parser so a QR from an older server still pairs.
+ * `{"v":1,"host":"…","port":1234,"code":"…","name":"…","fp":"…"}`.
+ * Older servers may repeat the primary host in `hosts` or explicitly send the default scheme.
  *
  * The QR contains a short-lived one-time **pairing code**, never the long-lived access token: a
  * screenshot of the code must not become a permanent credential. The code is redeemed at
@@ -30,14 +30,7 @@ data class PairingPayload(
     val code: String,
     /** The server machine's name; display only. */
     val name: String? = null,
-    /**
-     * `http` or `https`. The server reports it, because only it can know: the recommended remote
-     * topology is a TLS-terminating front door (`tailscale serve`, a reverse proxy) in front of a
-     * server that itself has no certificate, and that front door forwards the original scheme.
-     *
-     * Defaults to `http` so a QR printed by a server too old to send the field still pairs — over
-     * plain HTTP, which is what such a server is serving.
-     */
+    /** The advertised origin. With a fingerprint, even an HTTP origin uses TLS on that same port. */
     val scheme: String = HTTP,
     /**
      * Every address the server listens on, [host] first. A network can block one of them (Wi-Fi
@@ -51,15 +44,13 @@ data class PairingPayload(
      */
     val fingerprint: String? = null,
 ) {
-    /**
-     * Plain HTTP over a LAN is the documented tradeoff (`docs/MOBILE.md`, 网络接入): the token
-     * crosses the network in the clear. HTTPS is what a TLS front door provides, and it is why the
-     * scheme travels with the pairing payload instead of being assumed here.
-     */
-    val baseUrl: String get() = "$scheme://$host:$port"
+    private fun url(address: String): String {
+        val authority = if (':' in address && !address.startsWith('[')) "[$address]" else address
+        return "$scheme://$authority:$port"
+    }
 
-    /** [hosts] as base URLs, [baseUrl] first. */
-    val baseUrls: List<String> get() = (listOf(host) + hosts).distinct().map { "$scheme://$it:$port" }
+    val baseUrl: String get() = url(host)
+    val baseUrls: List<String> get() = (listOf(host) + hosts).distinct().map(::url)
 
     companion object {
         /** The only protocol version this build can redeem. */
@@ -69,6 +60,14 @@ data class PairingPayload(
         const val HTTPS: String = "https"
 
         private const val MAX_HOSTS = 8
+
+        // A host must not supply credentials, its own port, a path, or a query.
+        private fun hostOf(value: JsonPrimitive?): String? {
+            val text = value?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (':' !in text) return text.takeIf { it.all { ch -> ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch in ".-_" } }
+            val ip = text.removeSurrounding("[", "]")
+            return ip.takeIf { it.count { ch -> ch == ':' } >= 2 && it.all { ch -> ch in "0123456789abcdefABCDEF:." } }
+        }
 
         fun parse(json: String): PairingPayload {
             val element = try {
@@ -83,26 +82,25 @@ data class PairingPayload(
             val version = (rawVersion as? JsonPrimitive)?.intOrNull
             if (version != CURRENT_VERSION) throw PairingPayloadException.UnknownVersion(version, rawVersion)
 
-            val host = (payload["host"] as? JsonPrimitive)?.contentOrNull
+            val host = hostOf(payload["host"] as? JsonPrimitive)
             val port = (payload["port"] as? JsonPrimitive)?.intOrNull
             val code = (payload["code"] as? JsonPrimitive)?.contentOrNull
             if (host.isNullOrBlank() || port == null || port !in 1..65535 || code.isNullOrBlank()) {
                 throw PairingPayloadException.Invalid("The pairing code is missing its host, port or code.")
             }
             val name = (payload["name"] as? JsonPrimitive)?.contentOrNull
-            // Only the two schemes are ever accepted, so nothing a server sends can be spliced into
-            // the URL as something else. Anything unrecognised means plain HTTP.
-            val scheme = (payload["scheme"] as? JsonPrimitive)?.contentOrNull
-                ?.trim()?.lowercase()?.takeIf { it == HTTP || it == HTTPS } ?: HTTP
-            // Only plain host names and IPv4 literals: anything else could reshape the URL it is put into.
-            val hosts = (payload["hosts"] as? JsonArray).orEmpty()
-                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                .filter { it.isNotEmpty() && it.all { char -> char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in ".-_" } }
-                .take(MAX_HOSTS)
-            val fingerprint = (payload["fp"] as? JsonPrimitive)?.contentOrNull?.let(::normalFingerprint)?.takeIf { it.length == 64 }
+            val scheme = if ("scheme" !in payload) HTTP else (payload["scheme"] as? JsonPrimitive)?.contentOrNull
+                ?.trim()?.lowercase()?.takeIf { it == HTTP || it == HTTPS }
+                ?: throw PairingPayloadException.Invalid("Invalid pairing scheme.")
+            val hosts = (payload["hosts"] as? JsonArray).orEmpty().asSequence()
+                .mapNotNull { hostOf(it as? JsonPrimitive) }.filter { it != host }.distinct().take(MAX_HOSTS - 1)
+            val fingerprint = if ("fp" !in payload) null else (payload["fp"] as? JsonPrimitive)
+                ?.takeIf { it.isString }?.content?.replace(":", "")?.uppercase()
+                ?.takeIf { it.length == 64 && it.all { ch -> ch in "0123456789ABCDEF" } }
+                ?: throw PairingPayloadException.Invalid("Invalid pairing fingerprint.")
             return PairingPayload(
                 v = version, host = host, port = port, code = code, name = name, scheme = scheme,
-                hosts = (listOf(host) + hosts).distinct(), fingerprint = fingerprint,
+                hosts = listOf(host) + hosts, fingerprint = fingerprint,
             )
         }
     }

@@ -93,7 +93,7 @@
     <string name="settings_extra_pair_device_revoked_title">Device revoked</string>
     <string name="settings_extra_pair_device_revoked_body">This device was removed on the server. Pair again; if it keeps happening, check the device list on the server and restart it.</string>
     <string name="settings_extra_pair_unreachable_title">Cannot reach the server</string>
-    <string name="settings_extra_pair_unreachable_body">Could not connect to %1$s. Make sure the phone and server are on the same network, the server is running (riffet start --host 0.0.0.0), and the address and port are correct.</string>
+    <string name="settings_extra_pair_unreachable_body">Check that the server is running and your phone can reach %1$s.</string>
     <string name="settings_extra_pair_not_riffet_title">This address is not a Riffet server</string>
     <string name="settings_extra_pair_not_riffet_body">The address responded, but not as a Riffet API. Check that the address and port point to a running Riffet server.</string>
     <string name="settings_extra_pair_failed_title">Pairing failed</string>

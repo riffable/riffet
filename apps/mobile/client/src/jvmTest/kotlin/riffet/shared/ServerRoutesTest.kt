@@ -42,6 +42,18 @@ class ServerRoutesTest {
     }
 
     @Test
+    fun aScanTrustsOnlyItsOwnCertificateAndLeavesSavedTrustUntouched() {
+        val saved = "saved".encodeToByteArray()
+        val scanned = "scanned".encodeToByteArray()
+        fun fingerprint(bytes: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        TransportPins.replace(mapOf("http://10.0.0.5:4337" to fingerprint(saved)))
+        assertTrue(TransportPins.trusts(scanned, fingerprint(scanned)))
+        assertFalse(TransportPins.trusts(saved, fingerprint(scanned)))
+        assertFalse(TransportPins.trusts(scanned))
+        assertTrue(TransportPins.trusts(saved))
+    }
+
+    @Test
     fun aProofVouchesForTheServersCertificateAndAPinnedServerIsReachedOverTls() = runTest {
         val fingerprint = "AB".repeat(32)
         var vouched = fingerprint

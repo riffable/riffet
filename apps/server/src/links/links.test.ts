@@ -205,7 +205,7 @@ describe('server links', () => {
     const url = new URL(localWebUrl!);
     expect(url.hostname).toMatch(/\.localhost$/);
     // `*.localhost` is not resolved the same everywhere, so the request goes to 127.0.0.1 and names the host itself.
-    const send = (path: string, options: { method?: string; host?: string; headers?: Record<string, string>; body?: unknown } = {}) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: { error?: { code?: string }; csrfToken?: string } }>((resolve, reject) => {
+    const send = (path: string, options: { method?: string; host?: string; headers?: Record<string, string>; body?: unknown } = {}) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: { error?: { code?: string }; csrfToken?: string; payload?: string; localOnly?: boolean } }>((resolve, reject) => {
       const payload = options.body === undefined ? undefined : JSON.stringify(options.body);
       const request = http.request({ host: '127.0.0.1', port: Number(url.port), method: options.method ?? 'GET', path, headers: { host: options.host ?? url.host, ...(payload ? { 'content-type': 'application/json' } : {}), ...options.headers } }, response => {
         const chunks: Buffer[] = [];
@@ -225,6 +225,14 @@ describe('server links', () => {
     expect(cookie).toMatch(/^cw_session=/);
     // Encrypted all the way, so the browser is not held to an unencrypted one's reads; B's own settings are reachable.
     expect((await send('/api/links', { headers: { cookie } })).status).toBe(200);
+    // The browser's relay is never a phone address. This peer only listens on loopback, so the web
+    // page must get the same local-only result and certificate as a request made on the peer itself.
+    const relayed = await send('/api/pairing/code', { method: 'POST', headers: { cookie, 'x-csrf-token': login.body.csrfToken!, origin: url.origin }, body: {} });
+    const direct = await b.call<{ payload: string }>('POST', '/api/pairing/code', {});
+    expect(relayed.body.localOnly).toBe(true);
+    const qr = JSON.parse(relayed.body.payload!);
+    expect(qr).toEqual({ ...JSON.parse(direct.body.payload), code: qr.code });
+    expect(qr).toMatchObject({ host: '127.0.0.1', port: b.port, fp: expect.any(String) });
     const created = await send('/api/projects', { method: 'POST', headers: { cookie, 'x-csrf-token': login.body.csrfToken!, origin: `http://${url.host}` }, body: { cwd: tmpdir() } });
     expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
   });

@@ -15,6 +15,7 @@ import java.security.Principal
 import java.security.PrivateKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
+import java.security.cert.CertificateException
 import javax.net.ssl.X509KeyManager
 import javax.security.auth.x500.X500Principal
 import java.security.cert.X509Certificate
@@ -22,25 +23,35 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 
-internal actual fun platformHttpClient(block: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient(OkHttp) {
-    engine {
-        config {
-            dns(RiffetAndroidDns)
-            val trust = PinnedTrustManager(systemTrustManager())
-            // The device's own key, which never leaves the Keystore, answers a server that asks for a certificate.
-            val context = SSLContext.getInstance("TLS").apply { init(arrayOf(DeviceKeyManager), arrayOf(trust), null) }
-            sslSocketFactory(context.socketFactory, trust)
-            // A pinned certificate names no host; one a CA signed must still match the host it was asked for.
-            val system = HttpsURLConnection.getDefaultHostnameVerifier()
-            hostnameVerifier { host, session ->
-                val leaf = runCatching { session.peerCertificates.firstOrNull()?.encoded }.getOrNull()
-                (leaf != null && TransportPins.trusts(leaf)) || system.verify(host, session)
+internal actual fun platformHttpClient(
+    pairingFingerprint: String?,
+    block: HttpClientConfig<*>.() -> Unit,
+): HttpClient {
+    val pin = pairingFingerprint?.let(::normalFingerprint)
+    // Ktor derives its OkHttp clients from a shared prototype. A scan gets its own pool.
+    val pairingPool = pin?.let { ConnectionPool() }
+    return HttpClient(OkHttp) {
+        engine {
+            config {
+                dns(RiffetAndroidDns)
+                pairingPool?.let { connectionPool(it) }
+                val trust = PinnedTrustManager(systemTrustManager(), pin)
+                // The device's own key, which never leaves the Keystore, answers a server that asks for a certificate.
+                val context = SSLContext.getInstance("TLS").apply { init(arrayOf(DeviceKeyManager), arrayOf(trust), null) }
+                sslSocketFactory(context.socketFactory, trust)
+                // A pinned certificate names no host. Ordinary CA-signed certificates must match the host.
+                val system = HttpsURLConnection.getDefaultHostnameVerifier()
+                hostnameVerifier { host, session ->
+                    val leaf = runCatching { session.peerCertificates.firstOrNull()?.encoded }.getOrNull()
+                    (leaf != null && TransportPins.trusts(leaf, pin)) || (pin == null && system.verify(host, session))
+                }
             }
         }
+        block()
     }
-    block()
 }
 
 /** Clears cached `.local` IPv4 resolutions when the device changes or loses its default network. */
@@ -146,11 +157,15 @@ private fun systemTrustManager(): X509TrustManager {
     return factory.trustManagers.filterIsInstance<X509TrustManager>().first()
 }
 
-/** A paired server's own certificate by its pin; every other one through the system's CAs. */
-private class PinnedTrustManager(private val system: X509TrustManager) : X509TrustManager {
+/** When scanning, the QR supplies the one allowed certificate. Otherwise the saved pins and system CAs apply. */
+private class PinnedTrustManager(
+    private val system: X509TrustManager,
+    private val pairingFingerprint: String?,
+) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
-        val leaf = chain.firstOrNull() ?: return system.checkServerTrusted(chain, authType)
-        if (TransportPins.trusts(leaf.encoded)) return
+        val leaf = chain.firstOrNull()
+        if (leaf != null && TransportPins.trusts(leaf.encoded, pairingFingerprint)) return
+        if (pairingFingerprint != null) throw CertificateException("Server certificate does not match the pairing code")
         system.checkServerTrusted(chain, authType)
     }
 

@@ -34,6 +34,8 @@ verify:
 
 ## 排障
 
+- 默认 `riffet pair` 原样绘制 `/api/pairing/code` 的 `payload`，保留服务器证书指纹和候选地址。仅显式 `--url` 或旧服务缺少载荷时用 `pairing.ts#pairingPayload` 组码。v1 缺省协议为 HTTP，读取时合并 `host` 和 `hosts` 再去重。
+
 - 进程列表为空或任务恢复时长期占锁：先用 `riffet doctor --json` 看 riffet-process，再核对任务目录的 exit、lifetime 和 cancel。任务宿主和主命令是不同实例，宿主退出或系统查询失败时不能据此释放主命令的锁；源码开发环境用 `pnpm build:process` 刷新原生模块和任务宿主。
 - WSL 下 Agent 命中 Windows npm 脚本：先看 `riffet doctor --json` 的 `environment.pathSource`。自动解析的 PATH 把默认挂载盘排在 Linux 目录后，显式 `RIFFET_PATH` 保留用户顺序。
 - 丢弃尝试后会话已归档、工作树仍在：查看接口返回的 `warnings`。`git/worktrees.ts#removeWorktree` 用 C locale 区分分支尚未设置上游和上游损坏：未设上游时与主工作树比较，上游损坏时保留工作树。

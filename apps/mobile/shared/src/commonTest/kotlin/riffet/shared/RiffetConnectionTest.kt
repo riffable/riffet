@@ -91,7 +91,10 @@ class RiffetConnectionTest {
             // Network responses and the switch deadline must share the test's virtual clock.
             dispatcher = StandardTestDispatcher(testScheduler)
             addHandler { request ->
-                if (request.url.host in unreachable) throw IllegalStateException("no route to ${request.url.host}")
+                if (request.url.host in unreachable) {
+                    seen += request
+                    throw IllegalStateException("no route to ${request.url.host}")
+                }
                 if (request.url.encodedPath == "/api/devices/prove") {
                     assertNull(request.authorization(), "TLS proof probe must never carry a device token")
                     return@addHandler respond("""{"error":{"code":"DEVICE_NOT_FOUND","message":"not found"}}""", HttpStatusCode.NotFound, jsonHeaders)
@@ -202,6 +205,19 @@ class RiffetConnectionTest {
         assertEquals("home.lan", seen.last { it.url.encodedPath == "/api/devices/pair" }.url.host)
         assertEquals("http://home.lan:4317", connection.baseUrl)
         assertEquals(NEW_TOKEN, store.tokenFor("http://home.lan:4317"))
+    }
+
+    @Test
+    fun `when all scanned addresses fail the primary network error survives and no code is redeemed`() = runTest {
+        val hosts = listOf("office.lan", "home.lan")
+        val connection = connectionFor(MemoryTokenStore(), unreachable = hosts.toSet())
+        val error = assertFailsWith<RiffetNetworkException> {
+            connection.pair(payload(hosts.first()).copy(hosts = hosts))
+        }
+        assertEquals("no route to office.lan", error.message)
+        assertTrue(seen.none { it.url.encodedPath == "/api/devices/pair" })
+        assertNull(connection.apiOrNull())
+        connection.close()
     }
 
     @Test

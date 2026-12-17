@@ -1,11 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { hostname } from 'node:os';
 import { isIP } from 'node:net';
 import QRCode from 'qrcode';
 import { connectionAddresses } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
 import { requireDeviceName } from '../auth.js';
-import { createPairingCode, redeemPairingCode } from '../pairing.js';
+import { createPairingCode, pairingPayload, redeemPairingCode } from '../pairing.js';
 import { peerCertificateFingerprint } from '../access/tls.js';
 import { linkWebOfRequest } from '../links/socket.js';
 import { PROTOCOL_INFO, summarizeWorkItem } from '../../../../packages/contracts/src/index.js';
@@ -92,13 +91,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
   app.post<{Body:{name?:string}}>('/api/pairing/code',async(request)=>{
     auth.authenticate(request,true);
     const listener=app.server.address();
+    // The browser's *.localhost port belongs to the relaying computer. A phone must dial this server itself.
+    const relayed=linkWebOfRequest(request.raw);
     const connection=connectionAddresses({bindHost:typeof listener==='object'&&listener?listener.address:'127.0.0.1',
-      port:typeof listener==='object'&&listener?listener.port:0,scheme:pairingScheme(request),authority:request.headers.host,allowedHosts:auth.allowedHosts});
+      port:typeof listener==='object'&&listener?listener.port:0,scheme:relayed?'http':pairingScheme(request),
+      authority:relayed?undefined:request.headers.host,allowedHosts:auth.allowedHosts});
     const pairing=createPairingCode();
-    // `hosts` lists every address on this listener, `host` first: a network can isolate one interface
-    // (wireless clients from each other) while another is reachable, and the phone tries them all.
-    // `fp` is this server's TLS certificate: an app that knows it connects over TLS on the same port and pins it (docs/TRANSPORT-SECURITY.md §5).
-    const payload=JSON.stringify({v:1,scheme:connection.scheme,host:connection.host,...(connection.hosts.length>1?{hosts:connection.hosts}:{}),port:connection.port,code:pairing.code,name:request.body?.name?.trim()||hostname(),fp:deps.tlsFingerprint});
+    // A proxy can terminate TLS itself. Its certificate cannot be inferred from the listener's.
+    const frontDoor=connection.scheme==='https'&&request.protocol!=='https';
+    const payload=pairingPayload(connection,pairing.code,frontDoor?undefined:deps.tlsFingerprint,request.body?.name);
     // Only the short-lived code travels in the QR; the master access token is never handed out here.
     // `payload` is the exact string `qr` encodes, so a native client can draw its own QR instead of parsing the SVG.
     return {code:pairing.code,expiresAt:pairing.expiresAt,qr:await QRCode.toString(payload,{type:'svg'}),payload,tlsFingerprint:deps.tlsFingerprint,...connection};

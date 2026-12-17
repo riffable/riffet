@@ -135,6 +135,7 @@ fun PairingScreen(
     var address by remember(initialAddress) { mutableStateOf(initialAddress) }
     var serverName by remember(initialAddress) { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf("") }
+    var scanned by remember(initialAddress) { mutableStateOf<PairingPayload?>(null) }
     var discovered by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
     var discovering by remember { mutableStateOf(true) }
     val pairing = connectionOperation.value != null
@@ -183,11 +184,14 @@ fun PairingScreen(
         if (connectionOperation.value != null) return
         val target = normalizeServerAddress(address) ?: return
         val cleanCode = normalizePairingCode(code)
+        // Retrying the same scan must still check its certificate and try the other addresses.
+        val payload = scanned?.takeIf { it.baseUrl.equals(target.baseUrl, ignoreCase = true) && normalizePairingCode(it.code) == cleanCode }
         connectionOperation.value = target.baseUrl
         error = null
         scope.launch {
             try {
-                when (val outcome = attemptPair(connection, target, cleanCode, serverName)) {
+                val outcome = if (payload != null) redeemPayload(connection, payload) else attemptPair(connection, target, cleanCode, serverName)
+                when (outcome) {
                     is PairingOutcome.Success -> paired(connection.requireApi())
                     is PairingOutcome.Failure -> error = outcome.error
                 }
@@ -223,26 +227,11 @@ fun PairingScreen(
             return
         }
 
-        // Prefill *before* pairing, not after: if the pair fails, the fields already hold what was
-        // scanned and one edit plus 配对 is all a retry costs. A payload that says https keeps its
-        // scheme in the field, because the field is what a by-hand retry would use.
-        address = formatServerAddress(payload.host, payload.port).let {
-            if (payload.scheme == PairingPayload.HTTPS) "https://$it" else it
-        }
+        scanned = payload
+        address = payload.baseUrl.removePrefix("http://")
         serverName = payload.name
-        code = normalizePairingCode(payload.code).take(PAIRING_CODE_LENGTH)
-
-        connectionOperation.value = payload.baseUrl
-        scope.launch {
-            try {
-                when (val outcome = redeemPayload(connection, payload)) {
-                    is PairingOutcome.Success -> paired(connection.requireApi())
-                    is PairingOutcome.Failure -> error = outcome.error
-                }
-            } finally {
-                connectionOperation.value = null
-            }
-        }
+        code = normalizePairingCode(payload.code)
+        submit()
     }
 
     PageHost(pages, modifier) { route, back ->

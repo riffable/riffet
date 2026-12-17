@@ -98,8 +98,15 @@ final class HostedConnectionTests: XCTestCase {
                 alternate.host = host == "localhost" ? "127.0.0.1" : "localhost"
                 let alternateAddress = alternate.url!.absoluteString
                 secondAddress = alternateAddress
-                _ = try await restored.pair(baseUrl: alternateAddress, code: "123456", deviceName: "Second origin", name: "Fixture Remote")
-                _ = try restored.install(baseUrl: alternateAddress)
+                let qrFields: [String: Any] = [
+                    "v": 1, "scheme": try XCTUnwrap(endpoint.scheme), "host": "127.0.0.2",
+                    "hosts": [try XCTUnwrap(alternate.host)], "port": try XCTUnwrap(endpoint.port),
+                    "code": "123456", "name": "Fixture Remote"
+                ]
+                let qr = try JSONSerialization.data(withJSONObject: qrFields)
+                let payload = try restored.parsePairing(raw: String(decoding: qr, as: UTF8.self))
+                _ = try await restored.pairAndInstall(payload: payload)
+                XCTAssertEqual(restored.api?.baseUrl, alternateAddress)
                 let both = try await restored.pairedServers()
                 XCTAssertEqual(both.count, 2)
                 let original = try XCTUnwrap(both.first { $0.baseUrl == address })

@@ -52,8 +52,8 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 - WSL 项目目录在目标服务器经 `wslHostPath` 转换再取真实路径；仅添加/浏览/收藏宿主目录时转换，项目内相对路径仍走原边界检查。
 - 旧客户端整页报错或看不到会话：确认 `CLIENT_FEATURES_HEADER`，再看 `apps/server/src/native/client-features.ts#sessionVisibleToClient`；多半是新 Agent 没进过滤。
-- 令牌模式被拒、反代后无法登录：查 `apps/server/src/auth.ts#proxiedRequest` 与 `apps/server/src/routes/auth.ts` 的 Host 校验，错误码在响应体 `code`。
-- 手机换地址后找不到服务：`POST /api/devices/prove`（`apps/server/src/routes/devices.ts`），以及配对二维码里的 `hosts`（`apps/server/src/routes/auth.ts`）。
+- 反代登录失败查 `../auth.ts#proxiedRequest`、Host 校验及响应 `code`。
+- 手机换地址查 `auth.ts` 的 `/api/devices/prove` 和二维码 `hosts`。有 `linkWebOfRequest` 标记时用服务监听地址，跳过浏览器的 `*.localhost` 转发端口。
 - 文件面板 HTML 预览样式/脚本/链接 401：令牌过期（约 13 小时，导航时自动换新）或签发登录已退出，重开文件即重签（`apps/server/src/auth.ts#issueFileSite`）；404 先看路径是否以 `.` 开头或跳出页面文件夹（`apps/server/src/workspace/index.ts#siteFile`）。
 - 改了「技能与工具」Agent 仍说没有：工具列表只在 CLI 启动时读一次（Riffet MCP 声明 `listChanged: false`）。`sessions.ts#patchSession` 对带 `relaunchesForPendingConfig` 的后端置 `configPending`，其余调 `restartWhenRested` 等空闲停 CLI；查 CLI 是否真重启，Codex 看 rollout 最近 `additional_tools`。
 - 自动化页「最近运行」出现无名记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 的 `listedAutomations` 过滤；已执行唤醒和稍后发送不入列表，其运行记录也不返回。

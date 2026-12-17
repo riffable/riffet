@@ -1,6 +1,15 @@
+import { hostname } from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 export interface PairingCode { code: string; expiresAt: number }
+
+// v1 readers default to HTTP and prepend host to the alternatives. Keep the API's full hosts list
+// outside the QR, and encode the entire SHA-256 without its human-readable separators.
+export function pairingPayload(connection: {scheme: 'http' | 'https'; hosts: string[]; port: number}, code: string, fp?: string, name?: string): string {
+  const {scheme,hosts:[host,...alternates],port}=connection;
+  return JSON.stringify({v:1,scheme:scheme==='http'?undefined:scheme,host,hosts:alternates.length?alternates:undefined,
+    port,code,name:name?.trim()||hostname(),fp:fp?.replaceAll(':','')});
+}
 
 /** Crockford-ish base32: no I, L, O or U, so a code read aloud is unambiguous. */
 const ALPHABET='23456789ABCDEFGHJKMNPQRSTVWXYZ';
