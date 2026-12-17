@@ -55,6 +55,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @State private var toolsSlot = ComposerToolsSlot()
     @State private var attachAnchor = MenuAnchor()
     @State private var focusBoundary = ComposerFocusBoundary()
+    @State private var dictation = MacDictationSession()
 
     private let lineHeight: CGFloat = 21
     private let fullscreenButtonSize: CGFloat = 28
@@ -158,12 +159,13 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, status: statusMessage))
             // Opening the new-session page or a conversation leaves the keyboard where it was: the
             // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
-            .onAppear { shownDraft = model }
+            .onAppear { shownDraft = model; claimGlobalDictation() }
             .onChange(of: ObjectIdentifier(model)) { _, _ in
+                dictation.close()
                 shownDraft?.cancelUploads()
                 shownDraft = model
             }
-            .onDisappear { shownDraft?.cancelUploads() }
+            .onDisappear { dictation.close(); shownDraft?.cancelUploads() }
             .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
                 if note.targets(scope), !covered { model.focus() }
             }
@@ -171,6 +173,12 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 guard note.targets(scope), !covered,
                       let quote = note.userInfo?["text"] as? String, !quote.isEmpty else { return }
                 model.quote(quote)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .riffetStartDictation)) { note in
+                if note.targets(scope), !covered { claimGlobalDictation() }
+            }
+            .onChange(of: covered) { _, isCovered in
+                if !isCovered { claimGlobalDictation() }
             }
             .onChange(of: trigger) { old, new in
                 highlight = 0
@@ -249,6 +257,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .padding(.horizontal, Space.lg)
             .padding(.top, Space.md + 2)
             .contentShape(Rectangle())
+            .allowsHitTesting(!dictation.isRecording && !dictation.isFinishing)
             .onTapGesture { model.focus() }
 
             FeedbackRegion(value: statusMessage.map { StatusFeedback(text: $0, error: statusError != nil) }) { message, live in
@@ -265,15 +274,34 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .transition(.opacity)
             }
             .id(ObjectIdentifier(model))
-            HStack(spacing: Space.xxs) {
-                attachButton
-                sendLaterButton
-                barView
-                actionButton.padding(.leading, Space.xs)
+            Group {
+                if let barModel = dictation.barModel {
+                    MacDictationBar(
+                        model: barModel,
+                        onCancel: { dictation.cancel(); model.focus() },
+                        onFinish: { dictation.finish(); model.focus() },
+                        onRetry: { dictation.retry() }
+                    )
+                    .transition(.opacity)
+                } else {
+                    HStack(spacing: Space.xxs) {
+                        attachButton
+                        if MacDictationSession.isAvailable(in: scope) {
+                            MacDictationButton(disabled: model.schedulingLater) {
+                                if let scope { dictation.start(workbench: scope, model: model, focused: focused) }
+                            }
+                        }
+                        sendLaterButton
+                        barView
+                        actionButton.padding(.leading, Space.xs)
+                    }
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, Space.sm)
             .padding(.top, Space.xs)
             .padding(.bottom, Space.sm)
+            .animation(reduceMotion ? nil : Motion.fast, value: dictation.active)
         }
         .frame(maxHeight: isFullscreen ? .infinity : nil)
         // The user bubble's radius: what is typed and what was sent share one shape.
@@ -465,7 +493,19 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         filesLoading = false
     }
 
+    private func claimGlobalDictation() {
+        guard !covered, let scope, GlobalDictation.shared.consumePendingStart(for: scope) else { return }
+        let wasFocused = focused
+        model.focus()
+        dictation.start(workbench: scope, model: model, focused: wasFocused)
+    }
+
     private func handle(_ key: ComposerKey) -> Bool {
+        if dictation.active {
+            if key == .dismiss { dictation.cancel(); return true }
+            if key == .accept, dictation.isRecording { dictation.finish(); return true }
+            return false
+        }
         if key == .dismiss, !menuOpen, let fullscreen, fullscreen.wrappedValue {
             withAnimation(reduceMotion ? nil : Motion.standard) { fullscreen.wrappedValue = false }
             return true

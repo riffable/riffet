@@ -27490,6 +27490,76 @@
           }
         }
       }
+    },
+    "放弃" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
+          }
+        }
+      }
+    },
+    "放弃 (esc)" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard (esc)"
+          }
+        }
+      }
+    },
+    "取消 (esc)" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel (esc)"
+          }
+        }
+      }
+    },
+    "完成 (↩)" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done (↩)"
+          }
+        }
+      }
+    },
+    "正在转写…" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing…"
+          }
+        }
+      }
+    },
+    "麦克风权限被拒绝，需要在系统设置里允许" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone access was denied; allow it in System Settings"
+          }
+        }
+      }
+    },
+    "与服务器的连接中断" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lost the connection to the server"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

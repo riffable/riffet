@@ -99,6 +99,9 @@ struct ShortcutSettings: View {
                 SettingsRow("打开快速对话") {
                     KeyboardShortcuts.Recorder(for: .quickPrompt)
                 }
+                SettingsRow("语音输入") {
+                    KeyboardShortcuts.Recorder(for: .dictation)
+                }
             }
 
             block(String(localized: "工作台"), scope: .workbench)

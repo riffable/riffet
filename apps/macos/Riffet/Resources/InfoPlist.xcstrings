@@ -19,6 +19,24 @@
         }
       }
     },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "Privacy - Microphone Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riffet uses the microphone to capture speech and transcribe it into the composer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Riffet 在你使用语音输入时采集麦克风音频，转写为输入框文字。"
+          }
+        }
+      }
+    },
     "NSUserNotificationsUsageDescription" : {
       "comment" : "Privacy - User Notifications Usage Description",
       "extractionState" : "extracted_with_value",

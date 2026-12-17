@@ -119,7 +119,8 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 | Quick Look、拖出、在本机编辑器中打开 | 已有 |
 | Mac 作为设备，T0：窗口截图、打开链接、剪贴板、通知 | 已有，未在运行中的 App 里验收（DEVICES.md「实现（Mac，T0）」） |
 | 收件箱进菜单栏与通知：插件审批、`ask_user` 提问、待验收/推不动提醒与待确认会话统一呈现并就地处理；Dock 角标按 `InboxStore` 统一口径计数；新审批/提问发可操作通知 | 已有，未在运行中的 App 里验收 |
-| Mac 作为设备 T1、桌面上下文、语音 | 未做，见 §5 |
+| 语音输入：输入框录音听写条与全局快捷键按住说话 | 已有，未在运行中的 App 里验收（VOICE.md §7、§5 第 4 项） |
+| Mac 作为设备 T1、桌面上下文 | 未做，见 §5 |
 
 **W 工作路径**
 
@@ -175,4 +176,4 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 - 全局快捷提问会把主窗口带到前台（`Features/QuickPrompt/QuickPrompt.swift` 调 `WindowRouter.shared.showMain()`），不是浮窗，也不带桌面上下文。
 - Agent 调用（W 类，[AGENT-CALLS.md](../AGENT-CALLS.md)）的主侧栏过滤已与其他端对齐。输入框的 @ Agent 和时间线里的专用调用行待实现。
 - 工作室（W 类，[CODE-STUDIO.md](../CODE-STUDIO.md)）在 Mac 上没有原生页面，视图只声明 `web`。
-- Mac 作为设备只到 T0。代码里没有辅助功能、事件注入和音频采集的调用（§5 第 2、4 项）。
+- Mac 作为设备只到 T0。代码里没有辅助功能与事件注入的调用（§5 第 2 项）；语音输入（§5 第 4 项）已实现，待在运行中的 App 里验收。

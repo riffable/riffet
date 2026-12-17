@@ -80,6 +80,8 @@ targets:
       properties:
         # The in-process JavaScriptCore (code highlighting, the canvas layout) only JITs with this.
         com.apple.security.cs.allow-jit: true
+        # Voice input records through AVAudioEngine under hardened runtime (docs/VOICE.md).
+        com.apple.security.device.audio-input: true
     info:
       path: Riffet/Resources/Info.plist
       properties:
@@ -91,6 +93,7 @@ targets:
         NSHumanReadableCopyright: "Copyright © 2026 The Riffet Authors"
         NSUserNotificationsUsageDescription: Riffet 在会话完成、失败或等待确认时提醒你。
         NSAppleEventsUsageDescription: Riffet 用它在你选择的编辑器里打开文件。
+        NSMicrophoneUsageDescription: Riffet 在你使用语音输入时采集麦克风音频，转写为输入框文字。
         CFBundleURLTypes:
           - CFBundleURLName: io.github.riffable.mac
             CFBundleURLSchemes: [riffet]

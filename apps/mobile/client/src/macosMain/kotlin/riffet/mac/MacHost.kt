@@ -36,6 +36,8 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
 import riffet.shared.serverOrigin
+import riffet.ui.composer.DictationController
+import riffet.ui.composer.DictationMicrophone
 import riffet.ui.plugins.PluginHub
 import riffet.ui.state.InboxStore
 import riffet.ui.state.ListPolling
@@ -200,6 +202,9 @@ class MacHost(private val secrets: SecretStore) {
 
     @Throws(Exception::class)
     suspend fun setAppearanceAllowed(api: RiffetApi, enabled: Boolean): Boolean = appearance.setAllowed(api, enabled)
+
+    /** A composer's voice input on the current connection; null when not connected. */
+    fun dictation(microphone: DictationMicrophone): DictationController? = api?.let { DictationController(it, scope, microphone) }
 
     var terminalAppearance: TerminalAppearance? = null
         set(value) { field = value; api?.terminalAppearance = value }

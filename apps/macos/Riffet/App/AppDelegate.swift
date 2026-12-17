@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DisplayPreferences.shared.applyAppearance()
             DisplayPreferences.shared.applyIcon()
             QuickPrompt.install()
+            GlobalDictation.install()
             MenuBarController.shared.install()
             Updater.shared.start()
             WidgetSnapshotWriter.start()
