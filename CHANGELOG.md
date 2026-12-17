@@ -9,6 +9,18 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Existing conversations now show models added in provider settings. Claude Code and Codex can switch model families across compatible providers without starting a new conversation. On the web, model search covers all those providers.
 - Floating panels now show a quiet grab bar in a slim strip above the tab row, marking the panel as draggable. Dragging and resizing the floating panel also move it on the compositor instead of relaying out the heavy panel and its shadow each frame, so it follows the pointer more smoothly.
 - The built-in Browser plugin now shares one default profile across projects and quick chats so sign-ins carry over automatically, while letting agents open ephemeral isolated tabs with per-tab dark mode, mobile and network emulation. It also adds readable article snapshots, incremental diffs, Set-of-Mark annotated screenshots with coordinate fallback, native dialog and file-chooser support, full network and performance inspection, and live error banners, new-tab buttons and non-blocking frame decoding in the web and Mac panels.
+- The built-in Phone Screen plugin in the web side panel lets you view and control a paired Android phone on either its main screen or a hidden background virtual screen, with real-time H.264 streaming, live latency display, direct touch and drag, Chinese and Unicode text paste, a searchable app launcher, and quick hardware controls (back, home, recents, volume, rotation, screenshot, and power). Finance and payment apps remain blocked from background control.
+- Paired Android devices now support on-device plugins bridged to the workbench and Agents, including notification forwarding, automatic ad-skipping and screen-rule automation (with GKD subscription import, presets, and per-app rules), and numbered Set-of-Mark overlays on phone screenshots.
+
+### Android
+
+- Pair wireless debugging right in the app so background screen control works without USB.
+- Manage notification forwarding and automatic skip rules from a dedicated Plugins page.
+- A floating status capsule shows when background automation or screen control is active and lets you pause it.
+
+### Fixes
+
+- Fixed multi-second freezes when switching web side-panel tabs, such as leaving an active terminal or Changes view, by keeping terminal rendering, Changes, and opened plugin views warm while hidden.
 
 ### Fixes
 
