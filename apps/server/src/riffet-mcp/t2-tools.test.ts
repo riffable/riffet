@@ -24,6 +24,8 @@ async function sampleJpeg(width = 120, height = 240): Promise<Buffer> {
 
 function fakeBridge(overrides: Partial<Record<keyof T2Bridge, ReturnType<typeof vi.fn>>> = {}): T2Bridge {
   return {
+    authorize: vi.fn(async () => ({ id: 'dev1', name: 'Pixel', platform: 'android', allowControl: true })),
+    connectWireless: vi.fn(async () => ({ paired: true, connected: true, output: 'Successfully paired\nconnected to 192.168.1.10:5555' })),
     getStatus: vi.fn(async () => ({
       adbState: 'ready', serial: 'emulator-5554', dexPath: '/bin/t2/riffet-t2.dex', dexReady: true,
       running: true, session: { deviceId: 'dev1', serial: 'emulator-5554', localPort: 12345, displayId: 42, width: 1080, height: 2400, dpi: 420, trusted: true, ownFocus: false, frameReady: true, inputReady: true, uptimeMs: 9 },
@@ -41,8 +43,8 @@ function fakeBridge(overrides: Partial<Record<keyof T2Bridge, ReturnType<typeof 
   } as unknown as T2Bridge;
 }
 
-async function call(name: string, args: Record<string, unknown> = {}, bridge = fakeBridge(), devices: readonly string[] = DEVICES) {
-  return callT2Tool({ bridge, devices, name, args });
+async function call(name: string, args: Record<string, unknown> = {}, bridge = fakeBridge(), devices: readonly string[] = DEVICES, sessionId?: string) {
+  return callT2Tool({ bridge, devices, name, args, ...(sessionId ? { sessionId } : {}) });
 }
 
 function textOf(result: { content: Array<{ type: string; text?: string }> }): string {
@@ -50,7 +52,7 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 }
 
 describe('t2ToolDefinitions', () => {
-  it('exposes the five stable tools and makes device required only with several devices', () => {
+  it('exposes the six stable tools and makes device required only with several devices', () => {
     const one = t2ToolDefinitions(['dev1'], { dev1: 'Pixel' });
     expect(one.map(tool => tool.name)).toEqual([
       'device_virtual_status',
@@ -58,7 +60,11 @@ describe('t2ToolDefinitions', () => {
       'device_virtual_observe',
       'device_virtual_act',
       'device_virtual_stop',
+      'device_virtual_connect',
     ]);
+    const connect = one.find(tool => tool.name === 'device_virtual_connect')!;
+    expect((connect.inputSchema as { required?: string[] }).required).toEqual(['address']);
+    expect((connect.inputSchema as { properties: Record<string, unknown> }).properties.pairingCode).toBeDefined();
     const schema1 = one[0]!.inputSchema as { required?: string[] };
     expect(schema1.required ?? []).not.toContain('device');
 
@@ -289,5 +295,70 @@ describe('callT2Tool dispatch', () => {
     const result = await callT2Tool({ bridge: fakeBridge(), devices: DEVICES, name: 'nope', args: {} });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('TOOL_NOT_FOUND');
+  });
+
+  it('connect authorizes, pairs/connects, then returns output plus refreshed status', async () => {
+    const bridge = fakeBridge();
+    const result = await call('device_virtual_connect', {
+      address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:37123', pairingCode: '123456',
+    }, bridge, DEVICES, 'sess-9');
+    expect(result.isError).toBeUndefined();
+    expect(bridge.authorize).toHaveBeenCalledWith('dev1', DEVICES);
+    expect(bridge.connectWireless).toHaveBeenCalledWith({
+      address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:37123', pairingCode: '123456',
+    });
+    expect(bridge.getStatus).toHaveBeenCalledWith('dev1', DEVICES, 'sess-9');
+    expect(result.structuredContent).toMatchObject({
+      device: 'dev1', paired: true, connected: true,
+      output: expect.stringContaining('connected to'),
+      status: { running: true, dexReady: true },
+    });
+  });
+
+  it('connect without pairing omits the optional keys and still probes status', async () => {
+    const bridge = fakeBridge();
+    await call('device_virtual_connect', { address: '10.0.0.1:5555' }, bridge);
+    expect(bridge.connectWireless).toHaveBeenCalledWith({ address: '10.0.0.1:5555' });
+    expect(bridge.getStatus).toHaveBeenCalledWith('dev1', DEVICES);
+  });
+
+  it('rejects malformed connect arguments with INVALID_ARGUMENT before touching the bridge', async () => {
+    const bridge = fakeBridge();
+    for (const bad of [
+      { address: 'not-an-endpoint' },
+      { address: '192.168.1.10:99999' },
+      { address: '-evil:5555' },
+      { address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:37123', pairingCode: '12345' },
+      { address: '192.168.1.10:5555', pairingCode: 'abcdef' },
+    ]) {
+      const result = await call('device_virtual_connect', bad, bridge);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain('INVALID_ARGUMENT');
+    }
+    expect(bridge.connectWireless).not.toHaveBeenCalled();
+  });
+
+  it('maps an authorize rejection on connect to an error result without connecting', async () => {
+    const bridge = fakeBridge({
+      authorize: vi.fn(async () => { throw new AppError('DEVICE_NOT_ALLOWED', 'control off', 403); }),
+    });
+    const result = await call('device_virtual_connect', { address: '192.168.1.10:5555' }, bridge);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('DEVICE_NOT_ALLOWED');
+    expect(bridge.connectWireless).not.toHaveBeenCalled();
+  });
+
+  it('threads sessionId through status/launch/observe/act/stop only when provided', async () => {
+    const bridge = fakeBridge();
+    await call('device_virtual_status', {}, bridge, DEVICES, 's1');
+    expect(bridge.getStatus).toHaveBeenLastCalledWith('dev1', DEVICES, 's1');
+    await call('device_virtual_stop', {}, bridge, DEVICES, 's1');
+    expect(bridge.stop).toHaveBeenLastCalledWith('dev1', 's1');
+    await call('device_virtual_launch', { packageName: 'com.example.app' }, bridge, DEVICES, 's1');
+    expect(bridge.launch).toHaveBeenLastCalledWith('dev1', DEVICES, { packageName: 'com.example.app' }, { width: undefined, height: undefined, dpi: undefined }, 's1');
+    await call('device_virtual_observe', {}, bridge, DEVICES, 's1');
+    expect(bridge.capture).toHaveBeenLastCalledWith('dev1', DEVICES, { maxEdge: 1024, quality: 80 }, 's1');
+    await call('device_virtual_act', { steps: [{ type: 'home' }] }, bridge, DEVICES, 's1');
+    expect(bridge.key).toHaveBeenLastCalledWith('dev1', DEVICES, { keyCode: 3 }, 's1');
   });
 });

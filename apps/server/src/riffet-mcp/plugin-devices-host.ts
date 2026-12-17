@@ -148,7 +148,7 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
         return {
           async status(sessionId, requested) {
             const { deviceId, bound } = resolveAndroid(sessionId, requested);
-            const st = await t2.getStatus(deviceId, bound);
+            const st = await t2.getStatus(deviceId, bound, sessionId);
             return {
               deviceId,
               adbState: st.adbState,
@@ -170,7 +170,7 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
               ...(req.width !== undefined ? { width: req.width } : {}),
               ...(req.height !== undefined ? { height: req.height } : {}),
               ...(req.dpi !== undefined ? { dpi: req.dpi } : {}),
-            });
+            }, sessionId);
             return { deviceId, displayId: res.displayId, packageName: req.packageName };
           },
           async capture(sessionId, req) {
@@ -178,24 +178,24 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
             const cap = await t2.capture(deviceId, bound, {
               ...(req?.maxEdge !== undefined ? { maxEdge: req.maxEdge } : {}),
               ...(req?.quality !== undefined ? { quality: req.quality } : {}),
-            });
+            }, sessionId);
             return { deviceId, displayId: cap.displayId, width: cap.width, height: cap.height, jpegBase64: cap.jpegBase64, timestampMs: cap.timestampMs, secure: cap.secure };
           },
           async tap(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.tap(deviceId, bound, { x: req.x, y: req.y, ...(req.holdMs !== undefined ? { holdMs: req.holdMs } : {}) });
+            await t2.tap(deviceId, bound, { x: req.x, y: req.y, ...(req.holdMs !== undefined ? { holdMs: req.holdMs } : {}) }, sessionId);
           },
           async drag(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.drag(deviceId, bound, { points: req.points, ...(req.durationMs !== undefined ? { durationMs: req.durationMs } : {}) });
+            await t2.drag(deviceId, bound, { points: req.points, ...(req.durationMs !== undefined ? { durationMs: req.durationMs } : {}) }, sessionId);
           },
           async key(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.key(deviceId, bound, { keyCode: req.keyCode });
+            await t2.key(deviceId, bound, { keyCode: req.keyCode }, sessionId);
           },
           async stop(sessionId, requested) {
             const { deviceId } = resolveAndroid(sessionId, requested);
-            await t2.stop(deviceId);
+            await t2.stop(deviceId, sessionId);
           },
         };
       })(),

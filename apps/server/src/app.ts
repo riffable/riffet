@@ -397,7 +397,7 @@ export async function createApp(options: AppOptions = {}) {
   let linksRef:LinkService|undefined;
   const pendingLinkChangeListeners=new Set<{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}>();
   const requireLinks=():LinkService=>{if(!linksRef)throw new AppError('SERVICE_STARTING','Server links are starting',503);return linksRef;};
-  const t2=new T2Bridge({auth});
+  const t2=new T2Bridge({auth,deviceChannel:devices});
   const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,

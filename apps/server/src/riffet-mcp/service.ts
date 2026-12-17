@@ -131,7 +131,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
 
   /** One T2 bridge for this server, lazily built so sessions without Android phones pay nothing. */
   private t2Bridge(): T2Bridge {
-    if (!this.t2) this.t2 = this.deps.t2 ?? new T2Bridge({ auth: this.deps.auth });
+    if (!this.t2) this.t2 = this.deps.t2 ?? new T2Bridge({ auth: this.deps.auth, deviceChannel: this.deps.devices });
     return this.t2;
   }
 
@@ -576,7 +576,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires a paired Android phone in this conversation`);
       }
       try {
-        return await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal });
+        return await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal, sessionId: session.id });
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;

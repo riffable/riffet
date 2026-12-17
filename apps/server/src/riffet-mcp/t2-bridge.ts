@@ -36,6 +36,9 @@ const T2_READY_TIMEOUT_MS = 20_000;
 const T2_AUTH_TIMEOUT_MS = 10_000;
 const T2_REQUEST_TIMEOUT_MS = 30_000;
 const T2_SHUTDOWN_TIMEOUT_MS = 2_500;
+/** On-device plugin relay deadlines: frames/launch are heavy, input ops are quick. */
+const T2_PLUGIN_SLOW_TIMEOUT_MS = 30_000;
+const T2_PLUGIN_FAST_TIMEOUT_MS = 15_000;
 
 /**
  * Finance / payment packages the virtual display may never launch. Mirrors
@@ -97,6 +100,8 @@ export interface T2Status {
   dexReady: boolean;
   running: boolean;
   session?: T2SessionInfo & { uptimeMs?: number };
+  /** Which transport answered: server-side adb or the on-device plugin relay. */
+  transport?: 'adb' | 'wireless-plugin';
 }
 
 export interface T2LaunchInput { packageName: string; component?: string }
@@ -115,6 +120,96 @@ export interface T2CaptureResult {
   timestampMs: number;
   secure: boolean;
   displayId: number;
+}
+
+/** Server-side LAN wireless debugging inputs for `adb pair` / `adb connect`. */
+export interface T2WirelessConnectInput {
+  address: string;
+  pairingAddress?: string;
+  pairingCode?: string;
+}
+
+export interface T2WirelessConnectResult {
+  paired: boolean;
+  connected: boolean;
+  output: string;
+}
+
+/**
+ * The narrow `DeviceChannel.call` surface the bridge needs to relay ops to the on-device
+ * `riffet.mobile.virtual-screen` plugin. Structurally matches `DeviceChannel.call` in devices.ts;
+ * the call settles with a receipt (or an error) rather than rejecting for the device's sake.
+ */
+export interface T2DeviceChannel {
+  call(req: {
+    sessionId: string;
+    deviceId: string;
+    capability: string;
+    args?: Record<string, unknown>;
+    timeoutMs?: number;
+  }): Promise<{
+    receipt?: { outcome: { ok: true; result?: Record<string, unknown> } | { ok: false; code: string; message?: string } };
+    error?: { code: string; message: string };
+  }>;
+}
+
+/** Last-argument session id: a plain string or an options bag (`{ sessionId }`). */
+export type T2SessionIdArg = string | { sessionId?: string } | undefined;
+
+/** The mobile plugin that hosts T2 on the phone itself when no server-side adb link exists. */
+export const T2_VIRTUAL_SCREEN_PLUGIN = 'riffet.mobile.virtual-screen';
+export const T2_WIRELESS_SERIAL = 'wireless:on-device';
+
+/** `host:port` (host may be an IPv6 literal in brackets); port is 1..65535, never a leading dash. */
+const WIRELESS_ENDPOINT_RE = /^[A-Za-z0-9._:[\]-]+:\d{1,5}$/;
+const PAIRING_CODE_RE = /^\d{6}$/;
+
+/** Validate one `host:port` wireless-debugging endpoint. Pure; throws INVALID_ARGUMENT. */
+export function parseWirelessEndpoint(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.startsWith('-') || !WIRELESS_ENDPOINT_RE.test(value)) {
+    throw new AppError('INVALID_ARGUMENT', `${label} must be host:port (e.g. 192.168.1.10:5555)`, 400);
+  }
+  const port = Number(value.slice(value.lastIndexOf(':') + 1));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new AppError('INVALID_ARGUMENT', `${label} port must be an integer from 1 to 65535`, 400);
+  }
+  return value;
+}
+
+/** Validate the wireless-connect arguments; the bridge re-checks these before spawning adb. */
+export function parseWirelessConnectInput(raw: unknown): T2WirelessConnectInput {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_ARGUMENT', 'connect input must be an object', 400);
+  const input = raw as Record<string, unknown>;
+  const address = parseWirelessEndpoint(input.address, 'address');
+  let pairingAddress: string | undefined;
+  if (input.pairingAddress !== undefined && input.pairingAddress !== null) {
+    pairingAddress = parseWirelessEndpoint(input.pairingAddress, 'pairingAddress');
+  }
+  let pairingCode: string | undefined;
+  if (input.pairingCode !== undefined && input.pairingCode !== null) {
+    if (typeof input.pairingCode !== 'string' || !PAIRING_CODE_RE.test(input.pairingCode)) {
+      throw new AppError('INVALID_ARGUMENT', 'pairingCode must be the 6-digit code shown on the phone', 400);
+    }
+    pairingCode = input.pairingCode;
+  }
+  return { address, ...(pairingAddress ? { pairingAddress } : {}), ...(pairingCode ? { pairingCode } : {}) };
+}
+
+function normalizeSessionId(arg: T2SessionIdArg): string | undefined {
+  if (typeof arg === 'string') return arg || undefined;
+  if (arg && typeof arg === 'object' && typeof arg.sessionId === 'string') return arg.sessionId || undefined;
+  return undefined;
+}
+
+/** adb `pair` printed success: the explicit success phrase, or a bare `ok` with no failure wording. */
+function pairOutputSucceeded(output: string): boolean {
+  if (/failed|error/i.test(output)) return false;
+  return /successfully paired/i.test(output) || /\bok\b/i.test(output);
+}
+
+/** adb `connect` printed one of the accepted connected phrases. */
+function connectOutputSucceeded(output: string): boolean {
+  return /connected to|already connected/i.test(output);
 }
 
 /** The auth surface T2Bridge needs; `Auth` satisfies it. */
@@ -143,12 +238,21 @@ export interface T2BridgeDeps {
   auth: T2Auth;
   adbExecutor?: T2AdbExecutor;
   spawnProcess?: T2SpawnProcess;
+  /**
+   * Routes T2 ops to the phone's on-device `riffet.mobile.virtual-screen` plugin when no
+   * server-side adb transport can reach it. `app.ts` passes the live `DeviceChannel`.
+   */
+  deviceChannel?: T2DeviceChannel;
   /** Overrides `RIFFET_T2_DEX` and the source-checkout default. */
   dexPath?: string;
   locateAdb?: () => string | undefined;
   idleTimeoutMs?: number;
   requestTimeoutMs?: number;
   readyTimeoutMs?: number;
+  /** Plugin-relay deadline for launch/capture; defaults to 30 s. */
+  pluginSlowTimeoutMs?: number;
+  /** Plugin-relay deadline for status/tap/drag/key/stop; defaults to 15 s. */
+  pluginFastTimeoutMs?: number;
 }
 
 interface T2Pending {
@@ -255,22 +359,28 @@ export class T2Bridge {
   private readonly auth: T2Auth;
   private readonly adbExecutor: T2AdbExecutor;
   private readonly spawnProcess: T2SpawnProcess;
+  private readonly deviceChannel: T2DeviceChannel | undefined;
   private readonly dexPath: string;
   private readonly locate: () => string | undefined;
   private readonly idleTimeoutMs: number;
   private readonly requestTimeoutMs: number;
   private readonly readyTimeoutMs: number;
+  private readonly pluginSlowTimeoutMs: number;
+  private readonly pluginFastTimeoutMs: number;
   private readonly offRevoked: () => void;
 
   constructor(deps: T2BridgeDeps) {
     this.auth = deps.auth;
     this.adbExecutor = deps.adbExecutor ?? defaultAdbExecutor;
     this.spawnProcess = deps.spawnProcess ?? defaultSpawnProcess;
+    this.deviceChannel = deps.deviceChannel;
     this.dexPath = deps.dexPath ?? defaultT2DexPath();
     this.locate = deps.locateAdb ?? (() => locateAdb());
     this.idleTimeoutMs = deps.idleTimeoutMs ?? T2_DEFAULT_IDLE_MS;
     this.requestTimeoutMs = deps.requestTimeoutMs ?? T2_REQUEST_TIMEOUT_MS;
     this.readyTimeoutMs = deps.readyTimeoutMs ?? T2_READY_TIMEOUT_MS;
+    this.pluginSlowTimeoutMs = deps.pluginSlowTimeoutMs ?? T2_PLUGIN_SLOW_TIMEOUT_MS;
+    this.pluginFastTimeoutMs = deps.pluginFastTimeoutMs ?? T2_PLUGIN_FAST_TIMEOUT_MS;
     this.offRevoked = this.auth.onDeviceRevoked(id => { void this.stop(id); });
   }
 
@@ -306,7 +416,8 @@ export class T2Bridge {
     try { return statSync(this.dexPath).isFile(); } catch { return false; }
   }
 
-  private async authorize(deviceId: string, allowedDeviceIds: readonly string[]): Promise<PublicDevice> {
+  /** Conversation allowlist + pairing + control gate. Public so the connect tool can gate before adb. */
+  async authorize(deviceId: string, allowedDeviceIds: readonly string[]): Promise<PublicDevice> {
     if (!allowedDeviceIds.includes(deviceId)) {
       throw new AppError('DEVICE_NOT_ALLOWED', `${deviceId} is not one of this conversation's granted devices`, 403);
     }
@@ -320,14 +431,62 @@ export class T2Bridge {
     return device;
   }
 
+  /**
+   * Pair and/or connect the server's adb to a phone over LAN wireless debugging. Every adb argument
+   * is an execFile array element (never a shell string); the pairing code is never logged.
+   * adb-level failures resolve with `paired:false`/`connected:false` and the raw output so the caller
+   * can report it; only invalid input or a missing adb binary throws.
+   */
+  async connectWireless(input: T2WirelessConnectInput): Promise<T2WirelessConnectResult> {
+    const parsed = parseWirelessConnectInput(input);
+    const adb = this.locate();
+    if (!adb) throw new AppError('T2_ADB_UNAVAILABLE', 'adb is not available on this server', 409);
+
+    const outputParts: string[] = [];
+    let paired = false;
+    if (parsed.pairingAddress && parsed.pairingCode) {
+      const pairingCode = parsed.pairingCode;
+      const pair = await this.adbExecutor(adb, ['pair', parsed.pairingAddress, pairingCode]);
+      outputParts.push(this.redactCode(pair.output, pairingCode));
+      if (!pairOutputSucceeded(pair.output)) {
+        return { paired: false, connected: false, output: outputParts.join('\n').trim() };
+      }
+      paired = true;
+    }
+
+    const connect = await this.adbExecutor(adb, ['connect', parsed.address]);
+    outputParts.push(this.redactCode(connect.output, parsed.pairingCode));
+    const output = outputParts.map(part => part.trim()).filter(Boolean).join('\n');
+    if (!connectOutputSucceeded(connect.output)) {
+      return { paired, connected: false, output };
+    }
+    return { paired, connected: true, output };
+  }
+
+  private redactCode(output: string, code: string | undefined): string {
+    return code ? output.split(code).join('******') : output;
+  }
+
+  /** Whether the on-device plugin relay can carry T2 for this device right now. */
+  canRelayViaPlugin(device: PublicDevice): boolean {
+    if (!this.deviceChannel) return false;
+    if (device.allowControl !== true) return false;
+    if (!(device.capabilities ?? []).includes('plugin.call')) return false;
+    return (device.mobilePlugins ?? []).some(plugin => plugin.id === T2_VIRTUAL_SCREEN_PLUGIN && plugin.enabled === true);
+  }
+
   /** Probe adb / dex / running session without starting anything. */
-  async getStatus(deviceId: string, allowedDeviceIds: readonly string[]): Promise<T2Status> {
-    await this.authorize(deviceId, allowedDeviceIds);
+  async getStatus(deviceId: string, allowedDeviceIds: readonly string[], sessionIdArg?: T2SessionIdArg): Promise<T2Status> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const device = await this.authorize(deviceId, allowedDeviceIds);
     const found = await this.resolveSerial(deviceId);
     const dexReady = this.dexReady();
     const serial = found.state === 'ready' ? found.serial : undefined;
     const session = this.sessions.get(deviceId);
     if (!session || session.stopped) {
+      if (found.state !== 'ready' && sessionId && this.canRelayViaPlugin(device)) {
+        return this.pluginStatus(device, sessionId);
+      }
       return { adbState: found.state === 'ready' ? 'ready' : found.state, serial, dexPath: this.dexPath, dexReady, running: false };
     }
     try {
@@ -339,8 +498,87 @@ export class T2Bridge {
       };
     } catch {
       await this.stop(deviceId);
+      if (found.state !== 'ready' && sessionId && this.canRelayViaPlugin(device)) {
+        return this.pluginStatus(device, sessionId);
+      }
       return { adbState: found.state === 'ready' ? 'ready' : found.state, serial, dexPath: this.dexPath, dexReady, running: false };
     }
+  }
+
+  /** Map the plugin's status payload onto the server T2Status shape. */
+  private async pluginStatus(device: PublicDevice, sessionId: string): Promise<T2Status> {
+    const status = await this.relayPluginOp(device, sessionId, 'status', {}, this.pluginFastTimeoutMs);
+    const running = status.running === true;
+    const paired = status.paired === true;
+    const result: T2Status = {
+      adbState: paired || running ? 'ready' : 'absent',
+      dexPath: this.dexPath,
+      dexReady: true,
+      serial: T2_WIRELESS_SERIAL,
+      running,
+      transport: 'wireless-plugin',
+    };
+    if (running) {
+      result.session = {
+        deviceId: device.id,
+        serial: T2_WIRELESS_SERIAL,
+        localPort: 0,
+        displayId: Number(status.displayId ?? 0),
+        width: Number(status.width ?? T2_DEFAULT_WIDTH),
+        height: Number(status.height ?? T2_DEFAULT_HEIGHT),
+        dpi: Number(status.dpi ?? T2_DEFAULT_DPI),
+        trusted: status.trusted === true,
+        ownFocus: status.ownFocus === true,
+        frameReady: status.frameReady === true,
+        inputReady: status.inputReady === true,
+      };
+    }
+    return result;
+  }
+
+  /**
+   * Decide the transport for one op: a live adb session or a ready installation-id-matched serial
+   * wins; otherwise the on-device plugin relay is used when the caller supplied a session and the
+   * device advertises the virtual-screen plugin.
+   */
+  private async adbTransportReady(deviceId: string): Promise<boolean> {
+    const session = this.sessions.get(deviceId);
+    if (session && !session.stopped) return true;
+    const found = await this.resolveSerial(deviceId);
+    return found.state === 'ready';
+  }
+
+  /** Call one `riffet.mobile.virtual-screen` op through DeviceChannel and settle its receipt. */
+  private async relayPluginOp(
+    device: PublicDevice,
+    sessionId: string,
+    op: string,
+    args: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<Record<string, unknown>> {
+    const channel = this.deviceChannel;
+    if (!channel) throw new AppError('T2_PLUGIN_UNAVAILABLE', 'The on-device virtual-screen channel is not configured', 503);
+    let call: Awaited<ReturnType<T2DeviceChannel['call']>>;
+    try {
+      call = await channel.call({
+        sessionId,
+        deviceId: device.id,
+        capability: 'plugin.call',
+        args: { pluginId: T2_VIRTUAL_SCREEN_PLUGIN, op, args },
+        timeoutMs,
+      });
+    } catch (error) {
+      throw new AppError('T2_PLUGIN_CALL_FAILED', error instanceof Error ? error.message : 'The device plugin call failed', 502);
+    }
+    if (call.error) {
+      throw new AppError(call.error.code || 'T2_PLUGIN_FAILED', call.error.message || 'The device could not run the virtual-screen op', 502);
+    }
+    const outcome = call.receipt?.outcome;
+    if (!outcome) throw new AppError('T2_PLUGIN_NO_RECEIPT', 'The on-device virtual-screen plugin did not answer', 502);
+    if (!outcome.ok) {
+      throw new AppError(outcome.code || 'T2_PLUGIN_FAILED', outcome.message || 'The on-device virtual-screen plugin rejected the op', 502);
+    }
+    return outcome.result ?? {};
   }
 
   /** Start (or reuse) the hidden virtual display and complete the NDJSON auth handshake. */
@@ -415,7 +653,13 @@ export class T2Bridge {
     }
   }
 
-  async launch(deviceId: string, allowedDeviceIds: readonly string[], input: T2LaunchInput, dims: { width?: number; height?: number; dpi?: number } = {}): Promise<{ displayId: number; packageName: string }> {
+  async launch(
+    deviceId: string,
+    allowedDeviceIds: readonly string[],
+    input: T2LaunchInput,
+    dims: { width?: number; height?: number; dpi?: number; sessionId?: string } = {},
+    sessionIdArg?: T2SessionIdArg,
+  ): Promise<{ displayId: number; packageName: string }> {
     const packageName = input.packageName.trim();
     if (!packageName || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName)) {
       throw new AppError('INVALID_ARGUMENT', 'packageName must be a valid Android package name');
@@ -423,7 +667,19 @@ export class T2Bridge {
     if (isT2BlockedPackage(packageName)) {
       throw new AppError('DEVICE_NOT_ALLOWED', `Launching finance/payment package ${packageName} on the virtual display is blocked`, 403);
     }
-    await this.start(deviceId, allowedDeviceIds, dims);
+    const sessionId = normalizeSessionId(sessionIdArg) ?? dims.sessionId;
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      const result = await this.relayPluginOp(device, sessionId, 'launch', {
+        packageName,
+        ...(input.component ? { component: input.component } : {}),
+        ...(dims.width !== undefined ? { width: dims.width } : {}),
+        ...(dims.height !== undefined ? { height: dims.height } : {}),
+        ...(dims.dpi !== undefined ? { dpi: dims.dpi } : {}),
+      }, this.pluginSlowTimeoutMs);
+      return { displayId: Number(result.displayId ?? 0), packageName: String(result.packageName ?? packageName) };
+    }
+    await this.start(deviceId, allowedDeviceIds, { width: dims.width, height: dims.height, dpi: dims.dpi });
     return this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'launch', {
       packageName, ...(input.component ? { component: input.component } : {}),
     }).then(response => ({
@@ -432,21 +688,39 @@ export class T2Bridge {
     })));
   }
 
-  async capture(deviceId: string, allowedDeviceIds: readonly string[], input: T2CaptureInput = {}): Promise<T2CaptureResult> {
-    await this.start(deviceId, allowedDeviceIds);
+  async capture(deviceId: string, allowedDeviceIds: readonly string[], input: T2CaptureInput = {}, sessionIdArg?: T2SessionIdArg): Promise<T2CaptureResult> {
+    const sessionId = normalizeSessionId(sessionIdArg) ?? (typeof (input as { sessionId?: unknown }).sessionId === 'string'
+      ? (input as { sessionId?: string }).sessionId : undefined);
     const maxEdge = input.maxEdge ?? 1024;
     const quality = input.quality ?? 80;
     if (!Number.isInteger(maxEdge) || maxEdge < 64 || maxEdge > 4096) throw new AppError('INVALID_ARGUMENT', 'maxEdge must be an integer from 64 to 4096');
     if (!Number.isInteger(quality) || quality < 10 || quality > 100) throw new AppError('INVALID_ARGUMENT', 'quality must be an integer from 10 to 100');
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      const response = await this.relayPluginOp(device, sessionId, 'capture', {
+        maxEdge, quality, includeLuma: input.includeLuma === true,
+      }, this.pluginSlowTimeoutMs);
+      return this.normalizeCapture(response, 0);
+    }
+    await this.start(deviceId, allowedDeviceIds);
     const response = await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'capture', {
       maxEdge, quality, includeLuma: input.includeLuma === true,
     }));
+    const session = this.sessions.get(deviceId)!;
+    return this.normalizeCapture(response, session.ready.displayId, session.ready.width, session.ready.height);
+  }
+
+  private normalizeCapture(
+    response: Record<string, unknown>,
+    fallbackDisplayId: number,
+    fallbackWidth?: number,
+    fallbackHeight?: number,
+  ): T2CaptureResult {
     const jpegBase64 = typeof response.jpegBase64 === 'string' ? response.jpegBase64 : '';
     if (!jpegBase64) throw new AppError('T2_CAPTURE_EMPTY', 'The virtual display returned no JPEG frame');
-    const session = this.sessions.get(deviceId)!;
     return {
-      width: Number(response.width ?? session.ready.width),
-      height: Number(response.height ?? session.ready.height),
+      width: Number(response.width ?? fallbackWidth ?? 0),
+      height: Number(response.height ?? fallbackHeight ?? 0),
       jpegBase64,
       ...(typeof response.lumaBase64 === 'string' ? {
         lumaBase64: response.lumaBase64,
@@ -455,42 +729,70 @@ export class T2Bridge {
       } : {}),
       timestampMs: Number(response.timestampMs ?? Date.now()),
       secure: response.secure === true,
-      displayId: session.ready.displayId,
+      displayId: Number(response.displayId ?? fallbackDisplayId),
     };
   }
 
-  async tap(deviceId: string, allowedDeviceIds: readonly string[], input: T2TapInput): Promise<void> {
+  async tap(deviceId: string, allowedDeviceIds: readonly string[], input: T2TapInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
     const point = parseNormPoint(input, 'tap');
     const holdMs = input.holdMs ?? 50;
     if (!Number.isInteger(holdMs) || holdMs < 0 || holdMs > 5_000) throw new AppError('INVALID_ARGUMENT', 'holdMs must be an integer from 0 to 5000');
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      await this.relayPluginOp(device, sessionId, 'tap', { x: point.x, y: point.y, holdMs }, this.pluginFastTimeoutMs);
+      return;
+    }
     await this.start(deviceId, allowedDeviceIds);
     await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'tap', { x: point.x, y: point.y, holdMs }));
   }
 
-  async drag(deviceId: string, allowedDeviceIds: readonly string[], input: T2DragInput): Promise<void> {
+  async drag(deviceId: string, allowedDeviceIds: readonly string[], input: T2DragInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
     if (!Array.isArray(input.points) || input.points.length < 2 || input.points.length > 64) {
       throw new AppError('INVALID_ARGUMENT', 'drag needs 2 to 64 points');
     }
     const points = input.points.map((point, index) => parseNormPoint(point, `points[${index}]`));
     const durationMs = input.durationMs ?? 300;
     if (!Number.isInteger(durationMs) || durationMs < 0 || durationMs > 10_000) throw new AppError('INVALID_ARGUMENT', 'durationMs must be an integer from 0 to 10000');
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      await this.relayPluginOp(device, sessionId, 'drag', { points, durationMs }, this.pluginFastTimeoutMs);
+      return;
+    }
     await this.start(deviceId, allowedDeviceIds);
     await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'drag', { points, durationMs }));
   }
 
-  async key(deviceId: string, allowedDeviceIds: readonly string[], input: T2KeyInput): Promise<void> {
+  async key(deviceId: string, allowedDeviceIds: readonly string[], input: T2KeyInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
     if (!Number.isInteger(input.keyCode) || input.keyCode < 0 || input.keyCode > 1000) {
       throw new AppError('INVALID_ARGUMENT', 'keyCode must be a valid Android key code integer');
+    }
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      await this.relayPluginOp(device, sessionId, 'key', { keyCode: input.keyCode }, this.pluginFastTimeoutMs);
+      return;
     }
     await this.start(deviceId, allowedDeviceIds);
     await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'key', { keyCode: input.keyCode }));
   }
 
   /** Explicit teardown: best-effort shutdown, socket close, process kill, forward removal. Idempotent. */
-  async stop(deviceId: string): Promise<void> {
+  async stop(deviceId: string, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
     const session = this.sessions.get(deviceId);
-    if (!session) return;
-    await this.closeSession(session, { sendShutdown: true });
+    if (session) {
+      await this.closeSession(session, { sendShutdown: true });
+      return;
+    }
+    // No server-side session: ask the on-device daemon through the plugin relay when available.
+    if (sessionId && this.deviceChannel) {
+      const device = this.auth.device(deviceId);
+      if (device && this.canRelayViaPlugin(device)) {
+        await this.relayPluginOp(device, sessionId, 'stop', {}, this.pluginFastTimeoutMs);
+      }
+    }
   }
 
   private sessionInfo(session: T2Session): T2SessionInfo {

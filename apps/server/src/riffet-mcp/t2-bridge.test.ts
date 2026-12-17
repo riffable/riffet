@@ -11,6 +11,7 @@ import {
   T2Bridge,
   type T2Auth,
   type T2ChildProcess,
+  type T2DeviceChannel,
 } from './t2-bridge.js';
 
 const SERIAL = 'emulator-5554';
@@ -121,8 +122,11 @@ interface Harness {
   daemon: DaemonHandle;
   dexPath: string;
   dir: string;
+  deviceChannel: ReturnType<typeof vi.fn> | undefined;
   cleanup: () => Promise<void>;
 }
+
+const VIRTUAL_SCREEN_PLUGIN = { id: 'riffet.mobile.virtual-screen', enabled: true };
 
 async function harness(options: {
   authFail?: boolean;
@@ -131,6 +135,9 @@ async function harness(options: {
   initialAllowControl?: boolean;
   locateAdb?: () => string | undefined;
   installationId?: string;
+  deviceChannel?: T2DeviceChannel;
+  capabilities?: string[];
+  mobilePlugins?: Array<{ id: string; enabled: boolean }>;
 } = {}): Promise<Harness> {
   const daemon = await startFakeDaemon({ authFail: options.authFail, delayMs: options.delayMs });
   const dir = mkdtempSync(join(tmpdir(), 't2-bridge-'));
@@ -164,7 +171,11 @@ async function harness(options: {
   const deviceState = { allowControl: options.initialAllowControl ?? true };
   const auth: Harness['auth'] = {
     device: vi.fn((id: string) => id === 'dev1'
-      ? { id, name: 'Pixel Test', platform: 'android', allowControl: deviceState.allowControl } as never
+      ? {
+        id, name: 'Pixel Test', platform: 'android', allowControl: deviceState.allowControl,
+        capabilities: options.capabilities ?? ['plugin.call'],
+        mobilePlugins: options.mobilePlugins ?? [VIRTUAL_SCREEN_PLUGIN],
+      } as never
       : undefined),
     installationIdOf: vi.fn((id: string) => (id === 'dev1' ? (options.installationId ?? INSTALLATION_ID) : undefined)),
     onDeviceRevoked: vi.fn((listener: (id: string) => void) => { listeners.add(listener); return () => listeners.delete(listener); }),
@@ -176,6 +187,7 @@ async function harness(options: {
     auth,
     adbExecutor,
     spawnProcess,
+    ...(options.deviceChannel ? { deviceChannel: options.deviceChannel } : {}),
     dexPath,
     locateAdb: options.locateAdb ?? (() => '/usr/bin/adb'),
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
@@ -190,7 +202,7 @@ async function harness(options: {
   return {
     bridge, auth, adbCalls, spawnCalls,
     get proc() { return current!; },
-    daemon, dexPath, dir, cleanup,
+    daemon, dexPath, dir, deviceChannel: options.deviceChannel?.call as ReturnType<typeof vi.fn> | undefined, cleanup,
   } as Harness;
 }
 
@@ -373,5 +385,253 @@ describe('T2Bridge lifecycle over a real fake NDJSON daemon', () => {
     const fresh = await makeHarness();
     await expect(fresh.bridge.start('dev1', ALLOWED, { width: 100, height: 2400, dpi: 420 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(fresh.bridge.start('dev1', ALLOWED, { width: 1080, height: 2400, dpi: 9 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// connectWireless: LAN adb pair + connect
+// ---------------------------------------------------------------------------
+
+function wirelessBridge(handler: (args: string[]) => { ok: boolean; output: string }) {
+  const executor = vi.fn(async (_adb: string, args: string[]) => handler(args));
+  const auth = {
+    device: vi.fn(() => ({ id: 'dev1', name: 'Pixel', platform: 'android', allowControl: true })),
+    installationIdOf: vi.fn(() => INSTALLATION_ID),
+    onDeviceRevoked: vi.fn(() => () => undefined),
+  } as unknown as T2Auth;
+  const bridge = new T2Bridge({ auth, adbExecutor: executor, locateAdb: () => '/usr/bin/adb' });
+  return { bridge, executor };
+}
+
+describe('T2Bridge.connectWireless', () => {
+  it('validates endpoints and pairing code before invoking adb', async () => {
+    const { bridge, executor } = wirelessBridge(() => ({ ok: true, output: '' }));
+    const badAddresses = ['', 'plain', '192.168.1.10', '192.168.1.10:0', '192.168.1.10:65536', '192.168.1.10:99999', '-evil:5555', '192.168.1.10:abc'];
+    for (const address of badAddresses) {
+      await expect(bridge.connectWireless({ address })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    await expect(bridge.connectWireless({ address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:0' }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    for (const pairingCode of ['12345', '1234567', 'abcdef', '123 456']) {
+      await expect(bridge.connectWireless({ address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:37123', pairingCode }))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    expect(executor).not.toHaveBeenCalled();
+  });
+
+  it('accepts IPv6 literals and valid ports', async () => {
+    const { bridge } = wirelessBridge(args => ({ ok: true, output: args[0] === 'connect' ? 'connected to [::1]:5555' : 'ok' }));
+    const res = await bridge.connectWireless({ address: '[::1]:5555' });
+    expect(res.connected).toBe(true);
+  });
+
+  it('runs pair then connect as execFile argument arrays and reports success', async () => {
+    const { bridge, executor } = wirelessBridge(args => {
+      if (args[0] === 'pair') return { ok: true, output: 'Successfully paired to 192.168.1.10:37123 [guid: abc]' };
+      return { ok: true, output: 'connected to 192.168.1.10:5555' };
+    });
+    const res = await bridge.connectWireless({
+      address: '192.168.1.10:5555', pairingAddress: '192.168.1.10:37123', pairingCode: '123456',
+    });
+    expect(res).toEqual({ paired: true, connected: true, output: expect.stringContaining('Successfully paired') });
+    expect(executor.mock.calls[0]![1]).toEqual(['pair', '192.168.1.10:37123', '123456']);
+    expect(executor.mock.calls[1]![1]).toEqual(['connect', '192.168.1.10:5555']);
+    // The code is passed as a distinct argument, never interpolated into a shell string.
+    expect(executor.mock.calls[0]![1]![0]).toBe('pair');
+  });
+
+  it('connects without pairing when no pairing material is given and accepts already connected', async () => {
+    const { bridge, executor } = wirelessBridge(args => ({ ok: true, output: `already connected to ${args[1]}` }));
+    const res = await bridge.connectWireless({ address: '10.0.0.2:5555' });
+    expect(res.paired).toBe(false);
+    expect(res.connected).toBe(true);
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(executor.mock.calls[0]![1]![0]).toBe('connect');
+  });
+
+  it('treats an ok pair response without failure wording as success', async () => {
+    const { bridge } = wirelessBridge(args => ({ ok: true, output: args[0] === 'pair' ? 'ok' : 'connected to x:5555' }));
+    const res = await bridge.connectWireless({ address: 'x:5555', pairingAddress: 'x:37123', pairingCode: '000000' });
+    expect(res.paired).toBe(true);
+    expect(res.connected).toBe(true);
+  });
+
+  it('short-circuits connect when pairing output reports failure and keeps the output', async () => {
+    const { bridge, executor } = wirelessBridge(args => {
+      if (args[0] === 'pair') return { ok: false, output: 'Failed: wrong code' };
+      return { ok: true, output: 'connected to x:5555' };
+    });
+    const res = await bridge.connectWireless({ address: 'x:5555', pairingAddress: 'x:37123', pairingCode: '123456' });
+    expect(res).toMatchObject({ paired: false, connected: false });
+    expect(res.output).toContain('Failed');
+    expect(executor).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports connected:false when connect output lacks a success phrase', async () => {
+    const { bridge } = wirelessBridge(() => ({ ok: false, output: 'cannot connect to 192.168.1.10:5555: No route to host' }));
+    const res = await bridge.connectWireless({ address: '192.168.1.10:5555' });
+    expect(res).toMatchObject({ paired: false, connected: false });
+    expect(res.output).toContain('No route to host');
+  });
+
+  it('redacts the pairing code from returned output and rejects when adb is missing', async () => {
+    const executor = vi.fn(async () => ({ ok: true, output: 'paired with code 654321 echoed' }));
+    const auth = { device: vi.fn(), installationIdOf: vi.fn(), onDeviceRevoked: vi.fn(() => () => undefined) } as unknown as T2Auth;
+    const bridge = new T2Bridge({ auth, adbExecutor: executor, locateAdb: () => '/usr/bin/adb' });
+    const res = await bridge.connectWireless({ address: 'x:5555', pairingAddress: 'x:37123', pairingCode: '654321' });
+    expect(res.output).not.toContain('654321');
+
+    const noAdb = new T2Bridge({ auth, adbExecutor: executor, locateAdb: () => undefined });
+    await expect(noAdb.connectWireless({ address: 'x:5555' })).rejects.toMatchObject({ code: 'T2_ADB_UNAVAILABLE' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Untethered on-device plugin relay (riffet.mobile.virtual-screen)
+// ---------------------------------------------------------------------------
+
+interface PluginCallRequest {
+  sessionId: string;
+  deviceId: string;
+  capability: string;
+  args: { pluginId: string; op: string; args: Record<string, unknown> };
+  timeoutMs?: number;
+}
+
+function pluginResult(result: Record<string, unknown>) {
+  const call = vi.fn(async (_req: PluginCallRequest) => ({ receipt: { outcome: { ok: true as const, result } } }));
+  return { call, channel: { call } as unknown as T2DeviceChannel };
+}
+
+function pluginOutcomeFailure(code: string, message?: string) {
+  const call = vi.fn(async (_req: PluginCallRequest) => ({ receipt: { outcome: { ok: false as const, code, message } } }));
+  return { call, channel: { call } as unknown as T2DeviceChannel };
+}
+
+function pluginChannelError(code: string, message: string) {
+  const call = vi.fn(async (_req: PluginCallRequest) => ({ error: { code, message } }));
+  return { call, channel: { call } as unknown as T2DeviceChannel };
+}
+
+describe('T2Bridge.canRelayViaPlugin', () => {
+  it('requires channel, control, plugin.call capability and an enabled virtual-screen plugin', async () => {
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call: vi.fn() } });
+    const device = h.auth.device('dev1')!;
+    expect(h.bridge.canRelayViaPlugin(device)).toBe(true);
+
+    const noChannel = await makeHarness({ locateAdb: () => undefined });
+    expect(noChannel.bridge.canRelayViaPlugin(device)).toBe(false);
+
+    const controlOff = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call: vi.fn() }, initialAllowControl: false });
+    expect(controlOff.bridge.canRelayViaPlugin(controlOff.auth.device('dev1')!)).toBe(false);
+
+    const noCapability = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call: vi.fn() }, capabilities: ['notify'] });
+    expect(noCapability.bridge.canRelayViaPlugin(noCapability.auth.device('dev1')!)).toBe(false);
+
+    const disabledPlugin = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call: vi.fn() }, mobilePlugins: [{ id: 'riffet.mobile.virtual-screen', enabled: false }] });
+    expect(disabledPlugin.bridge.canRelayViaPlugin(disabledPlugin.auth.device('dev1')!)).toBe(false);
+
+    const otherPlugin = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call: vi.fn() }, mobilePlugins: [{ id: 'riffet.mobile.reflex', enabled: true }] });
+    expect(otherPlugin.bridge.canRelayViaPlugin(otherPlugin.auth.device('dev1')!)).toBe(false);
+  });
+});
+
+describe('T2Bridge plugin relay fallback', () => {
+  it('maps plugin status to the wireless-plugin T2Status with a session', async () => {
+    const { call, channel } = pluginResult({
+      running: true, paired: true, phase: 'running', displayId: 7, width: 1080, height: 2400, dpi: 420,
+      trusted: true, ownFocus: false, frameReady: true, inputReady: true,
+    });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const status = await h.bridge.getStatus('dev1', ALLOWED, 'sess-1');
+    expect(status).toMatchObject({
+      adbState: 'ready', dexReady: true, serial: 'wireless:on-device', running: true, transport: 'wireless-plugin',
+    });
+    expect(status.session).toMatchObject({ deviceId: 'dev1', serial: 'wireless:on-device', displayId: 7, trusted: true, frameReady: true });
+    expect(call).toHaveBeenCalledWith({
+      sessionId: 'sess-1', deviceId: 'dev1', capability: 'plugin.call',
+      args: { pluginId: 'riffet.mobile.virtual-screen', op: 'status', args: {} }, timeoutMs: 15_000,
+    });
+  });
+
+  it('reports absent when the plugin is neither paired nor running', async () => {
+    const { channel } = pluginResult({ running: false, paired: false });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const status = await h.bridge.getStatus('dev1', ALLOWED, 'sess-1');
+    expect(status).toMatchObject({ adbState: 'absent', running: false, transport: 'wireless-plugin' });
+    expect(status.session).toBeUndefined();
+  });
+
+  it('does not relay status without a sessionId', async () => {
+    const { call, channel } = pluginResult({ running: true });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const status = await h.bridge.getStatus('dev1', ALLOWED);
+    expect(status.adbState).toBe('no-adb');
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('relays launch with a 30s timeout and blocks finance packages first', async () => {
+    const { call, channel } = pluginResult({ displayId: 11, packageName: 'com.example.app' });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const launched = await h.bridge.launch('dev1', ALLOWED, { packageName: 'com.example.app', component: 'com.example.app/.Main' }, { width: 720 }, 'sess-1');
+    expect(launched).toEqual({ displayId: 11, packageName: 'com.example.app' });
+    expect(call.mock.calls[0]![0]).toMatchObject({
+      capability: 'plugin.call', timeoutMs: 30_000,
+      args: { pluginId: 'riffet.mobile.virtual-screen', op: 'launch', args: { packageName: 'com.example.app', component: 'com.example.app/.Main', width: 720 } },
+    });
+
+    await expect(h.bridge.launch('dev1', ALLOWED, { packageName: 'com.eg.android.AlipayGphone' }, {}, 'sess-1'))
+      .rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+    // The blocked call never reached the channel.
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('relays capture and normalizes the frame with a 30s timeout', async () => {
+    const { call, channel } = pluginResult({
+      width: 120, height: 240, jpegBase64: FAKE_JPEG, timestampMs: 4242, secure: true, displayId: 8,
+    });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const frame = await h.bridge.capture('dev1', ALLOWED, { maxEdge: 800 }, 'sess-1');
+    expect(frame).toMatchObject({ width: 120, height: 240, jpegBase64: FAKE_JPEG, timestampMs: 4242, secure: true, displayId: 8 });
+    expect(call.mock.calls[0]![0]).toMatchObject({ timeoutMs: 30_000, args: { op: 'capture', args: { maxEdge: 800, quality: 80, includeLuma: false } } });
+  });
+
+  it('relays tap/drag/key/stop with the fast timeout and wire args', async () => {
+    const { call, channel } = pluginResult({ ok: true });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    await h.bridge.tap('dev1', ALLOWED, { x: 10, y: 20, holdMs: 70 }, 'sess-1');
+    await h.bridge.drag('dev1', ALLOWED, { points: [{ x: 1, y: 1 }, { x: 2, y: 2 }], durationMs: 120 }, 'sess-1');
+    await h.bridge.key('dev1', ALLOWED, { keyCode: 4 }, 'sess-1');
+    await h.bridge.stop('dev1', 'sess-1');
+    const ops = call.mock.calls.map(c => c[0].args.op);
+    expect(ops).toEqual(['tap', 'drag', 'key', 'stop']);
+    for (const c of call.mock.calls) expect(c[0]).toMatchObject({ sessionId: 'sess-1', deviceId: 'dev1', timeoutMs: 15_000 });
+    expect(call.mock.calls[0]![0].args.args).toEqual({ x: 10, y: 20, holdMs: 70 });
+    expect(call.mock.calls[3]![0].args.args).toEqual({});
+  });
+
+  it('maps plugin outcome and channel errors to AppError codes', async () => {
+    const rejected = pluginOutcomeFailure('T2_NO_DISPLAY', 'daemon not running');
+    const h1 = await makeHarness({ locateAdb: () => undefined, deviceChannel: rejected.channel });
+    await expect(h1.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 }, 's1')).rejects.toMatchObject({ code: 'T2_NO_DISPLAY', message: 'daemon not running' });
+
+    const errored = pluginChannelError('DEVICE_TIMEOUT', 'late');
+    const h2 = await makeHarness({ locateAdb: () => undefined, deviceChannel: errored.channel });
+    await expect(h2.bridge.key('dev1', ALLOWED, { keyCode: 3 }, 's1')).rejects.toMatchObject({ code: 'DEVICE_TIMEOUT' });
+  });
+
+  it('prefers a ready server-side adb transport over the plugin relay', async () => {
+    const { call, channel } = pluginResult({ ok: true });
+    const h = await makeHarness({ deviceChannel: channel }); // default adb fixture reports the serial ready
+    await h.bridge.tap('dev1', ALLOWED, { x: 100, y: 200 }, 'sess-1');
+    expect(call).not.toHaveBeenCalled();
+    expect(h.daemon.requests.map(m => m.op)).toContain('tap');
+  });
+
+  it('without sessionId or adb, the old T2_ADB_UNAVAILABLE failure is preserved', async () => {
+    const { call, channel } = pluginResult({ ok: true });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    await expect(h.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 })).rejects.toMatchObject({ code: 'T2_ADB_UNAVAILABLE' });
+    expect(call).not.toHaveBeenCalled();
   });
 });

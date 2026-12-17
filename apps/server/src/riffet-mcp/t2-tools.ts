@@ -2,6 +2,7 @@ import { toolObject as object, type ToolDefinition } from '../assistant-capabili
 import { AppError } from '../errors.js';
 import {
   buildArcPoints,
+  parseWirelessConnectInput,
   T2Bridge,
   type T2Point,
 } from './t2-bridge.js';
@@ -20,6 +21,7 @@ export const T2_TOOL_NAMES: ReadonlySet<string> = new Set([
   'device_virtual_observe',
   'device_virtual_act',
   'device_virtual_stop',
+  'device_virtual_connect',
 ]);
 
 const PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
@@ -104,6 +106,16 @@ export const T2_TOOL_SPECS: readonly T2ToolSpec[] = [
     name: 'device_virtual_stop',
     description: `Destroy the hidden virtual display, shut down the T2 daemon and release the adb forward for the phone. Idempotent.`,
     properties: {},
+  },
+  {
+    name: 'device_virtual_connect',
+    description: `Connect this server's adb to the phone over LAN wireless debugging: supply the phone's IP:port from Wireless debugging (and, when prompted to pair, the pairing IP:port plus the 6-digit code from "Pair device with pairing code"). Runs adb pair then adb connect, then re-probes the phone so you can see whether its riffet-installation-id matched. Use this only when the phone is reachable on the server's LAN; otherwise the on-device plugin relay is used automatically. ${ERRORS}`,
+    properties: {
+      address: { type: 'string', description: 'The phone\'s wireless debugging address as host:port, e.g. 192.168.1.10:5555.' },
+      pairingAddress: { type: 'string', description: 'Optional pairing address host:port shown by "Pair device with pairing code".' },
+      pairingCode: { type: 'string', description: 'Optional 6-digit pairing code shown on the phone.' },
+    },
+    required: ['address'],
   },
 ];
 
@@ -308,6 +320,13 @@ export interface CallT2ToolOptions {
   name: string;
   args: Record<string, unknown>;
   signal?: AbortSignal;
+  /** Conversation/session id used to relay T2 ops through the on-device plugin channel. */
+  sessionId?: string;
+}
+
+/** Pass sessionId as a trailing bridge argument only when known (keeps legacy call shapes exact). */
+function sessionArgs(sessionId: string | undefined): [sessionId?: string] {
+  return sessionId ? [sessionId] : [];
 }
 
 /** Resolve the target device with the same rule as the other device tools. */
@@ -333,8 +352,8 @@ function imageResult(structured: Record<string, unknown>, jpegBase64: string): M
   };
 }
 
-async function observeFrame(bridge: T2Bridge, deviceId: string, devices: readonly string[], args: { maxEdge: number; drawGrid: boolean }): Promise<McpToolResult> {
-  const frame = await bridge.capture(deviceId, devices, { maxEdge: args.maxEdge, quality: 80 });
+async function observeFrame(bridge: T2Bridge, deviceId: string, devices: readonly string[], args: { maxEdge: number; drawGrid: boolean }, sessionId?: string): Promise<McpToolResult> {
+  const frame = await bridge.capture(deviceId, devices, { maxEdge: args.maxEdge, quality: 80 }, ...sessionArgs(sessionId));
   let data = frame.jpegBase64;
   let grid = false;
   if (args.drawGrid) {
@@ -363,7 +382,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function runSteps(bridge: T2Bridge, deviceId: string, devices: readonly string[], steps: ParsedT2Step[], signal?: AbortSignal) {
+async function runSteps(bridge: T2Bridge, deviceId: string, devices: readonly string[], steps: ParsedT2Step[], signal?: AbortSignal, sessionId?: string) {
   const outcomes: Array<Record<string, unknown>> = [];
   let stoppedAt: number | undefined;
   for (let index = 0; index < steps.length; index += 1) {
@@ -371,21 +390,21 @@ async function runSteps(bridge: T2Bridge, deviceId: string, devices: readonly st
     try {
       switch (step.type) {
         case 'tap':
-          await bridge.tap(deviceId, devices, { x: step.x, y: step.y, holdMs: step.holdMs });
+          await bridge.tap(deviceId, devices, { x: step.x, y: step.y, holdMs: step.holdMs }, ...sessionArgs(sessionId));
           break;
         case 'drag':
-          await bridge.drag(deviceId, devices, { points: step.points, durationMs: step.durationMs });
+          await bridge.drag(deviceId, devices, { points: step.points, durationMs: step.durationMs }, ...sessionArgs(sessionId));
           break;
         case 'drag_card': {
           const points = buildArcPoints(step.from, step.to, step.arcHeight, step.segments);
-          await bridge.drag(deviceId, devices, { points, durationMs: step.durationMs });
+          await bridge.drag(deviceId, devices, { points, durationMs: step.durationMs }, ...sessionArgs(sessionId));
           break;
         }
         case 'back':
-          await bridge.key(deviceId, devices, { keyCode: 4 });
+          await bridge.key(deviceId, devices, { keyCode: 4 }, ...sessionArgs(sessionId));
           break;
         case 'home':
-          await bridge.key(deviceId, devices, { keyCode: 3 });
+          await bridge.key(deviceId, devices, { keyCode: 3 }, ...sessionArgs(sessionId));
           break;
         case 'delay':
           await sleep(step.ms, signal);
@@ -403,35 +422,35 @@ async function runSteps(bridge: T2Bridge, deviceId: string, devices: readonly st
   return { outcomes, stoppedAt };
 }
 
-/** Dispatch one of the five T2 tools; expected failures become MCP error results. */
+/** Dispatch one of the six T2 tools; expected failures become MCP error results. */
 export async function callT2Tool(options: CallT2ToolOptions): Promise<McpToolResult> {
-  const { bridge, devices, name, args, signal } = options;
+  const { bridge, devices, name, args, signal, sessionId } = options;
   try {
     const deviceId = resolveT2DeviceId(args, devices);
     switch (name) {
       case 'device_virtual_status': {
-        const status = await bridge.getStatus(deviceId, devices);
+        const status = await bridge.getStatus(deviceId, devices, ...sessionArgs(sessionId));
         const value = { ...status };
         return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value };
       }
       case 'device_virtual_launch': {
         const parsed = parseLaunchArgs(args);
-        const launched = await bridge.launch(deviceId, devices, { packageName: parsed.packageName, component: parsed.component }, parsed.dims);
+        const launched = await bridge.launch(deviceId, devices, { packageName: parsed.packageName, component: parsed.component }, parsed.dims, ...sessionArgs(sessionId));
         const value = { device: deviceId, ...launched };
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
       }
       case 'device_virtual_observe': {
         const parsed = parseObserveArgs(args);
-        return await observeFrame(bridge, deviceId, devices, parsed);
+        return await observeFrame(bridge, deviceId, devices, parsed, sessionId);
       }
       case 'device_virtual_act': {
         const parsed = parseActArgs(args);
-        const { outcomes, stoppedAt } = await runSteps(bridge, deviceId, devices, parsed.steps, signal);
+        const { outcomes, stoppedAt } = await runSteps(bridge, deviceId, devices, parsed.steps, signal, sessionId);
         const value: Record<string, unknown> = { device: deviceId, steps: outcomes };
         let image: { data: string; mimeType: string } | undefined;
         if (parsed.observeAfter) {
           try {
-            const observed = await observeFrame(bridge, deviceId, devices, { maxEdge: 1024, drawGrid: parsed.drawGrid });
+            const observed = await observeFrame(bridge, deviceId, devices, { maxEdge: 1024, drawGrid: parsed.drawGrid }, sessionId);
             value.observation = observed.structuredContent;
             const block = observed.content.find(item => item.type === 'image');
             if (block && block.type === 'image') image = { data: block.data, mimeType: block.mimeType };
@@ -449,9 +468,18 @@ export async function callT2Tool(options: CallT2ToolOptions): Promise<McpToolRes
         };
       }
       case 'device_virtual_stop': {
-        await bridge.stop(deviceId);
+        await bridge.stop(deviceId, ...sessionArgs(sessionId));
         const value = { device: deviceId, stopped: true };
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+      }
+      case 'device_virtual_connect': {
+        const input = parseWirelessConnectInput(args);
+        // Gate allowControl before touching adb; optional call keeps plain test doubles working.
+        await bridge.authorize?.(deviceId, devices);
+        const connection = await bridge.connectWireless(input);
+        const status = await bridge.getStatus(deviceId, devices, ...sessionArgs(sessionId));
+        const value = { device: deviceId, ...connection, status };
+        return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value };
       }
       default:
         return errorResult('TOOL_NOT_FOUND', `${name} is not a virtual-display tool`);
