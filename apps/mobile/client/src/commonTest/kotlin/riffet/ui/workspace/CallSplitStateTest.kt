@@ -32,7 +32,7 @@ class CallSplitStateTest {
     )
 
     @Test
-    fun `call split suspends on switching away, restores on returning to caller, and forgets on manual close`() {
+    fun `call split suspends on switching away restores on returning to caller and forgets on manual close`() {
         var splits = emptyList<CallSplitEntry>()
         splits = rememberCallSplit(splits, "caller-1", "callee-1")
         assertEquals("callee-1", activeCallSplit(splits)?.calleeId)

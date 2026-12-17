@@ -304,6 +304,11 @@ struct ComposerTextView: NSViewRepresentable {
             layoutChevrons(in: textView, palette: parent.palette)
         }
 
+        @MainActor func refreshHighlights() {
+            guard let textView, !textView.hasMarkedText() else { return }
+            applyHighlights(in: textView, palette: parent.palette)
+        }
+
         @MainActor func applyFont(_ textView: NSTextView, size: CGFloat) {
             fontSize = size
             fontKey = parent.fontKey
@@ -518,9 +523,7 @@ final class SubmitTextView: NSTextView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if !hasMarkedText(), let coordinator {
-            coordinator.applyHighlights(in: self, palette: coordinator.parent.palette)
-        }
+        coordinator?.refreshHighlights()
     }
 
     override func viewDidMoveToWindow() {

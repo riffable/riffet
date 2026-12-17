@@ -70,7 +70,7 @@ class AgentMentionRulesTest {
     }
 
     @Test
-    fun `mentionRanges and picker slot restoration handle wrapped, repeated, and adjacent mentions`() {
+    fun `mentionRanges and picker slot restoration handle wrapped repeated and adjacent mentions`() {
         val mentions = listOf(
             AgentMention(backendId = "claude", label = "Claude Code", model = "claude-opus-4"),
             AgentMention(backendId = "codex", label = "Codex"),
