@@ -1,9 +1,8 @@
-import { isAbsolute } from 'node:path';
 import type { FileSnapshotRecord, NativeModelFallback, NativeWorkbenchEvent, Session } from '../../../../../packages/contracts/src/index.js';
 import { describeCommandActions } from '../../../../../packages/timeline/src/toolTitle.js';
 import { canServeSessionImage } from '../../timeline/media.js';
 import { commandActions } from '../shared/command-actions.js';
-import { isImagePath, toolImageContent } from '../shared/tool-images.js';
+import { isImagePath, savedScreenshot, savedScreenshotFromBlocks, toolImageContent } from '../shared/tool-images.js';
 import { ClaudeActivities, commandArgsOf, commandNameOf, exitCodeOf, localCommandOutput, noticeRowKind, shellInputOf, shellOutputOf, taskNotification, type ClaudeActivityHooks } from './activity.js';
 import { sameConcreteClaudeModel } from './models.js';
 import { clip, record, recordedImageBytes, string, INTERRUPTED_MARKER, claudeApiFailure, claudeModelFallback, isClaudeSyntheticPlaceholder, readableThinking, isNarration, type ClaudeRow, isTranscriptOnly, promptIdOf, hiddenTurnPrompt, subagentWake, rowText, stripPastedContent, commandPrompt, toolResultImages, toolResultsOf } from './rows.js';
@@ -213,13 +212,7 @@ export function describeTool(name: string, input: Record<string, unknown>, unbou
   };
 }
 
-/** The absolute `screenshot` path in a `browser_screenshot` result's JSON text, if it named one. */
-export function savedScreenshot(text: string): string | undefined {
-  try {
-    const value = string(record(JSON.parse(text))?.screenshot);
-    return value && isAbsolute(value) && !/[\r\n]/.test(value) ? value : undefined;
-  } catch { return undefined; }
-}
+export { savedScreenshot };
 
 /** What an `AskUserQuestion` call asks, the way Codex titles its question rows: the first question's header, else its first line. */
 function questionLabel(input: Record<string, unknown>): string | undefined {
@@ -263,7 +256,9 @@ export function toolResultContent(value: unknown, call: ToolCall | undefined, fa
   const blocks = value.map(record).filter((item): item is Record<string, unknown> => Boolean(item));
   const text = rowText(blocks);
   // The browser's screenshot saves the picture as an attachment and names its path in the JSON text; the row then loads it by that path.
-  const savedPath = call && /(?:^|__)browser_screenshot$/.test(call.name) ? savedScreenshot(text) : undefined;
+  const savedPath = call && /(?:^|__)browser_screenshot$/.test(call.name)
+    ? savedScreenshotFromBlocks(blocks) ?? savedScreenshot(text)
+    : undefined;
   const sourcePath = string(call?.input.file_path);
   const images = failed ? [] : toolResultImages(blocks).slice(0, unbounded ? undefined : 4).map((block, index) => {
     const source = record(block.source);
@@ -275,7 +270,9 @@ export function toolResultContent(value: unknown, call: ToolCall | undefined, fa
     // A saved screenshot's path is an attachment object (`<id>.bin`); the row names the picture instead.
     const item = toolImageContent({ ...(path ? { path } : {}), ...(path && path === savedPath ? { name: 'screenshot.jpg' } : {}), ...(data ? { data } : {}), ...(omitted ? { bytes: omitted } : {}), ...(mimeType ? { mimeType } : {}) }, { unbounded });
     const image = record(item.content);
-    const snapshot = call?.name === 'Read' && image && snapshotRef && readImageSnapshot(source, () => snapshotRef(index), image);
+    // Read keeps a transcript snapshot beside its file path; other tools fall back to one when no path or inline data survived (`slim`).
+    const needsSnapshot = call?.name === 'Read' || Boolean(image && !string(image.path) && !string(image.data));
+    const snapshot = needsSnapshot && image && snapshotRef && readImageSnapshot(source, () => snapshotRef(index), image);
     return snapshot ? { ...item, content: snapshot } : item;
   });
   return [...(text ? [{ type: 'content', content: { type: 'text', text: unbounded ? text : clip(text) } }] : []), ...images];
@@ -475,7 +472,7 @@ export function mapRow(row: ClaudeRow, line: number, session: Session, state: Ma
         ? [{ type: 'diff', path: editPath, oldText: '', newText: clip(string(call.input.content)!, hooks.unbounded ? Infinity : EDIT_LIMIT), status: 'modified', created: false }]
         : undefined;
       const result = resultBase(index, call);
-      const snapshotRef = call?.name === 'Read' ? hooks.imageSnapshotRef : undefined;
+      const snapshotRef = !failed ? hooks.imageSnapshotRef : undefined;
       const baseResultContent = receipt ? [] : answered ?? toolResultContent(part.content, call, failed, hooks.unbounded,
         snapshotRef ? imageIndex => snapshotRef(uuid, toolUseId, imageIndex, result.nativeId) : undefined);
       const resultContent = [...(patchedDiffs ?? overwriteDiff ?? []), ...baseResultContent, ...observed];

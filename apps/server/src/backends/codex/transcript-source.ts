@@ -623,6 +623,7 @@ export class CodexTranscriptSource implements TranscriptSource {
     const runId = (commandId ? this.options.runOf(commandId) : undefined) ?? turnRun ?? turn.id;
     return projectCodexItem(item, turn, {
       sessionId: this.options.sessionId, threadId, runId, createdAt, ...(span ? { span } : {}), ...(commandId ? { commandId } : {}), questions: this.questions,
+      captureImages: true,
       ...(this.options.observedChanges ? { observedChanges: this.options.observedChanges } : {}),
       ...(this.options.fileSnapshots ? { fileSnapshots: this.options.fileSnapshots } : {}),
       ...(main ? { phase: (itemId: string) => this.intake.phaseOf(itemId) } : {}),

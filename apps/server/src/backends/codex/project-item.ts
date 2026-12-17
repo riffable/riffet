@@ -33,6 +33,8 @@ export interface CodexItemContext {
   observedChanges?: ObservedChanges;
   /** Exact before/after snapshots recorded around a command or fileChange (`file-snapshots.ts`). */
   fileSnapshots?: import('./transcript.js').ObservedSnapshots;
+  /** Keep oversized MCP image payloads until `sessionToolImages` moves them into session blobs. */
+  captureImages?: boolean;
   /** The text of a user message, for the conversation's first-message title. */
   onUserText?(text: string): void;
 }
@@ -120,7 +122,7 @@ export function projectCodexItem(item: RpcItem, turn: Pick<RpcTurn, 'id' | 'star
     const activity = context.compaction(item, turn, isFinalTurnStatus(turn.status));
     return [event(activity.id, ACTIVITY_EVENT_TYPE, { sessionUpdate: 'activity', activity })];
   }
-  if (isCodexToolItem(item)) return projectToolItem(item, event, base, context.observedChanges, context.fileSnapshots);
+  if (isCodexToolItem(item)) return projectToolItem(item, event, base, context.observedChanges, context.fileSnapshots, { captureImages: context.captureImages });
   // TRAE CLI items Codex does not have. Each becomes the notice row other backends already use for
   // background work, rather than a turn that silently loses part of what happened.
   if (item.type === 'taskNotification') {

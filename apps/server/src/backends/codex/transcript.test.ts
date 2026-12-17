@@ -246,4 +246,52 @@ describe('Codex tool item projection', () => {
       content: [{ type: 'content', content: { type: 'text', text: 'Image generation usage limit exceeded' } }],
     });
   });
+
+  it('extracts browser_screenshot paths and keeps oversized MCP images only when captureImages is enabled', () => {
+    const largeBase64 = 'A'.repeat(60_000);
+    const savedPath = '/tmp/riffet-attachments/shot-1.bin';
+    const browserCall: RpcItem = {
+      type: 'mcpToolCall',
+      id: 'mcp-browser',
+      server: 'riffet',
+      tool: 'browser_screenshot',
+      status: 'completed',
+      arguments: { tab: 't1' },
+      result: {
+        content: [
+          { type: 'text', text: JSON.stringify({ untrusted: true, tab: 't1', screenshot: savedPath }) },
+          { type: 'image', data: largeBase64, mimeType: 'image/jpeg' },
+        ],
+      },
+    };
+    const [, shareBrowserResult] = projectToolItem(browserCall, event, 'thread:turn:mcp-browser');
+    expect(shareBrowserResult?.data.content).toEqual([
+      { type: 'content', content: { type: 'text', text: JSON.stringify({ untrusted: true, tab: 't1', screenshot: savedPath }) } },
+      { type: 'content', content: { type: 'image', path: savedPath, name: 'screenshot.jpg', mimeType: 'image/jpeg' } },
+    ]);
+    const [, journalBrowserResult] = projectToolItem(browserCall, event, 'thread:turn:mcp-browser', undefined, undefined, { captureImages: true });
+    expect(journalBrowserResult?.data.content).toEqual([
+      { type: 'content', content: { type: 'text', text: JSON.stringify({ untrusted: true, tab: 't1', screenshot: savedPath }) } },
+      { type: 'content', content: { type: 'image', path: savedPath, name: 'screenshot.jpg', mimeType: 'image/jpeg', data: largeBase64 } },
+    ]);
+
+    const genericMcpCall: RpcItem = {
+      type: 'mcpToolCall',
+      id: 'mcp-device',
+      server: 'riffet',
+      tool: 'device_observe',
+      status: 'completed',
+      arguments: { includeScreenshot: true },
+      result: {
+        content: [
+          { type: 'text', text: '{"device":{"id":"d1"},"result":{}}' },
+          { type: 'image', data: largeBase64, mimeType: 'image/jpeg' },
+        ],
+      },
+    };
+    const [, shareGenericResult] = projectToolItem(genericMcpCall, event, 'thread:turn:mcp-device');
+    expect((shareGenericResult?.data.content as unknown[] | undefined)?.[1]).toMatchObject({ type: 'content', content: { type: 'image', omitted: true, mimeType: 'image/jpeg' } });
+    const [, journalGenericResult] = projectToolItem(genericMcpCall, event, 'thread:turn:mcp-device', undefined, undefined, { captureImages: true });
+    expect((journalGenericResult?.data.content as unknown[] | undefined)?.[1]).toEqual({ type: 'content', content: { type: 'image', data: largeBase64, mimeType: 'image/jpeg' } });
+  });
 });

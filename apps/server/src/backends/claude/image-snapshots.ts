@@ -24,7 +24,7 @@ export async function readClaudeImage(journal: Journal | undefined, session: Ses
     || typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= 4) return undefined;
   if (lane !== 'main' && (typeof lane !== 'string' || !lane.startsWith('sub:'))) return undefined;
   const event = journal.entity(servingKey(journal, session.id, lane as SyncLane).key, eventId)?.payload as NativeWorkbenchEvent | undefined;
-  if (event?.type !== 'tool_call_update' || event.data.toolCallId !== toolUseId || event.data.toolName !== 'Read'
+  if (event?.type !== 'tool_call_update' || event.data.toolCallId !== toolUseId || event.data.status !== 'completed'
     || !Array.isArray(event.data.content) || !event.data.content.some(item => {
       const image = record(record(item)?.content);
       return image?.type === 'image' && image.snapshot === snapshot;

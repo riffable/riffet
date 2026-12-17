@@ -1,6 +1,6 @@
 import type { NativeContext, NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { describeCommandActions } from '../../../../../packages/timeline/src/toolTitle.js';
-import { INLINE_IMAGE_LIMIT, toolImageContent } from '../shared/tool-images.js';
+import { INLINE_IMAGE_LIMIT, savedScreenshotFromBlocks, toolImageContent } from '../shared/tool-images.js';
 import type { RpcTurn, RpcItem } from './types.js';
 import { firstLine, str, finiteToken, asRecord, asArray } from './util.js';
 import { splitUnifiedDiff, type DiffHunk } from '../shared/unified-diff.js';
@@ -85,13 +85,19 @@ export function isProvisionalItemId(value: string | undefined): boolean {
   return value !== undefined && /^item-\d+$/.test(value);
 }
 
-/** MCP results are content blocks; images arrive as base64 with no file behind them. */
-function mcpResultContent(result: unknown): Array<Record<string, unknown>> {
+/** MCP results are content blocks; `browser_screenshot` also names an attachment path, and `capture` retains inline bytes for journal blob storage. */
+function mcpResultContent(result: unknown, toolName?: string, capture = false): Array<Record<string, unknown>> {
   const blocks = asArray<unknown>(asRecord(result)?.content).map(asRecord).filter((block): block is Record<string, unknown> => Boolean(block));
   const text = blocks.flatMap(block => block.type === 'text' && str(block.text) ? [str(block.text)!] : []).join('\n').trim();
-  const images = blocks.filter(block => block.type === 'image').slice(0, 4).map(block => toolImageContent({
-    ...(str(block.data) ? { data: str(block.data) } : {}), ...(str(block.mimeType) ? { mimeType: str(block.mimeType) } : {}),
-  }));
+  const savedPath = toolName && /(?:^|__)browser_screenshot$/.test(toolName) ? savedScreenshotFromBlocks(blocks) : undefined;
+  const images = blocks.filter(block => block.type === 'image').slice(0, 4).map((block, index) => {
+    const path = index === 0 ? savedPath : undefined;
+    return toolImageContent({
+      ...(path ? { path, name: 'screenshot.jpg' } : {}),
+      ...(str(block.data) ? { data: str(block.data) } : {}),
+      ...(str(block.mimeType) ? { mimeType: str(block.mimeType) } : {}),
+    }, { capture });
+  });
   return [...(text ? [{ type: 'content', content: { type: 'text', text } }] : []), ...images];
 }
 
@@ -186,6 +192,7 @@ export function projectToolItem(
   base: string,
   observedChanges?: ObservedChanges,
   fileSnapshots?: ObservedSnapshots,
+  options: { captureImages?: boolean } = {},
 ): NativeWorkbenchEvent[] {
   const toolCallId = subagentToolCallId(item) ?? base;
   const status = toolStatus(item.status);
@@ -270,7 +277,7 @@ export function projectToolItem(
     } } : {}),
   });
   if (status === 'in_progress') return [call];
-  const mcpContent = item.type === 'mcpToolCall' ? mcpResultContent(item.result) : [];
+  const mcpContent = item.type === 'mcpToolCall' ? mcpResultContent(item.result, str(item.tool), options.captureImages === true) : [];
   const generatedFailure = item.type === 'imageGeneration' ? imageGenerationFailureText(item.failure) : undefined;
   const generatedResult = item.type === 'imageGeneration' && !generatedFailure ? str(item.result) : undefined;
   const generatedContent: Array<Record<string, unknown>> = item.type === 'imageGeneration' ? [

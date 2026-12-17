@@ -16,6 +16,7 @@ import * as transcriptFile from '../shared/transcript-file.js';
 import { readClaudeShare } from './share-read.js';
 import * as transcriptFiles from './transcript-files.js';
 import { readClaudeImage } from './image-snapshots.js';
+import { sessionToolImages, toolImageBlobHash } from '../../timeline/tool-images.js';
 import { RETAIN_ENDED } from './lane-read.js';
 import { readClaudeMeasurements } from './step-meter.js';
 import { ClaudeTranscriptChanges, ClaudeTranscriptSource } from './transcript-source.js';
@@ -230,6 +231,49 @@ describe('Claude transcript source', () => {
     const settled = snapshot(journal, 'wb');
     await importAll(source(), journal);
     assertUnchanged(settled, snapshot(journal, 'wb'), 'image references after a restart');
+  });
+
+  it('shows browser_screenshot with trailing Claude image-source text and falls back to transcript snapshots for other MCP screenshots', async () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'riffet-claude-mcp-images-'));
+    dirs.push(configDir);
+    const project = join(configDir, 'projects', 'project');
+    mkdirSync(project, { recursive: true });
+    const file = new SessionFile(project, '22222222-3333-4444-8555-666666666666');
+    const savedPath = join(configDir, 'attachment.bin');
+    const screenshotBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(46 * 1024, 9)]);
+    const deviceBytes = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), Buffer.alloc(48 * 1024, 5)]);
+    writeFileSync(savedPath, screenshotBytes);
+    file.turn('mcp', current => current
+      .call('shot', 'mcp__riffet__browser_screenshot', { tab: 't1' })
+      .result('shot', [
+        { type: 'text', text: JSON.stringify({ untrusted: true, tab: 't1', screenshot: savedPath }) },
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: screenshotBytes.toString('base64') } },
+        { type: 'text', text: '[Image: source: /tmp/claude/tool-results/mcp-riffet-blob-1.jpg]' },
+      ])
+      .call('obs', 'mcp__riffet__device_observe', { includeScreenshot: true })
+      .result('obs', [
+        { type: 'text', text: '{"device":{"id":"d1"},"result":{}}\nSoM overlay: 2 @eN boxes drawn on the screenshot.' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: deviceBytes.toString('base64') } },
+        { type: 'text', text: '[Image: source: /tmp/claude/tool-results/mcp-riffet-blob-2.jpg]' },
+      ]));
+
+    const source = new ClaudeTranscriptSource({ sessionId: 'wb', nativeSessionId: () => file.id, locate: async () => file.path });
+    const journal = new Journal(new DatabaseSync(':memory:'));
+    const writer = JournalLaneWriter.open(journal, 'wb', sessionToolImages(journal, 'wb'));
+    for (let pulls = 0; !(await pullLane(source, writer, new AbortController().signal)).caughtUp; pulls += 1) expect(pulls).toBeLessThan(20);
+
+    const shotContent = (writer.event(`claude:${file.id}:r-shot:0`)?.data.content as Array<{ content: Record<string, unknown> }>).find(item => item.content.type === 'image')!.content;
+    expect(shotContent).toMatchObject({ type: 'image', path: savedPath, name: 'screenshot.jpg', mimeType: 'image/jpeg', bytes: screenshotBytes.length });
+    expect(String(shotContent.snapshot)).toMatch(/^blob:[0-9a-f]{64}$/);
+    const shotBlob = journal.sessionBlob('wb', toolImageBlobHash(String(shotContent.snapshot))!)?.bytes();
+    expect(shotBlob).toEqual(screenshotBytes);
+
+    const obsContent = (writer.event(`claude:${file.id}:r-obs:0`)?.data.content as Array<{ content: Record<string, unknown> }>).find(item => item.content.type === 'image')!.content;
+    expect(obsContent).toMatchObject({ type: 'image', omitted: true, mimeType: 'image/jpeg', bytes: deviceBytes.length });
+    expect(typeof obsContent.snapshot).toBe('string');
+    const session = { id: 'wb', nativeSessionId: file.id } as Session;
+    await expect(readClaudeImage(journal, session, configDir, String(obsContent.snapshot), deviceBytes.length)).resolves.toEqual(deviceBytes);
+    await expect(readClaudeImage(journal, { ...session, id: 'other' }, configDir, String(obsContent.snapshot), deviceBytes.length)).resolves.toBeUndefined();
   });
 
   it.each(['running', 'finished', 'stopped'] as const)('recovers a %s fork beyond an old cursor without reopening finished work or duplicating lanes', async (outcome) => {
