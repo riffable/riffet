@@ -28,6 +28,9 @@ object DeviceCapability {
     /** T0 on a Mac only (Screen Recording permission); not part of [T0], which Android reports. */
     const val WINDOW_CAPTURE = "window.capture"
 
+    /** Generic mobile-plugin bridge: a plugin answers `{ pluginId, op, args }` calls. */
+    const val PLUGIN_CALL = "plugin.call"
+
     val T0: List<String> = listOf(NOTIFY, CLIPBOARD_READ, CLIPBOARD_WRITE, LOCATION, PHOTO, OPEN_URL, ALARM)
     val T1: List<String> = listOf(SCREEN_OBSERVE, SCREEN_ACT, APP_LAUNCH)
 }
@@ -54,6 +57,23 @@ object DeviceErrorCode {
 }
 
 /**
+ * One generic mobile plugin the device hosts and exposes over [DeviceCapability.PLUGIN_CALL].
+ * [permissions] and [ops] are the plugin's own ids; [appScope] is `all` or `allowlist` and
+ * [allowedPackages] lists the packages an allowlist plugin may act in.
+ */
+@Serializable
+data class DeviceMobilePluginInfo(
+    val id: String,
+    val name: String,
+    val version: String,
+    val enabled: Boolean,
+    val permissions: List<String>,
+    val ops: List<String>,
+    val appScope: String? = null,
+    val allowedPackages: List<String>? = null,
+)
+
+/**
  * `PUT /api/devices/me`, sent before each dial of the device stream and whenever any part changes.
  * [installationId] is random and kept on the device, so pairing again replaces the earlier record.
  */
@@ -66,6 +86,8 @@ data class DeviceReport(
     val installationId: String? = null,
     /** Absent leaves the saved registration as it is; an explicit `null` on the wire removes it. */
     val push: DevicePushRegistration? = null,
+    /** Generic mobile plugins this build hosts; omitted by older clients. */
+    val mobilePlugins: List<DeviceMobilePluginInfo>? = null,
 )
 
 /**

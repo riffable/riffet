@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { DEVICE_CAPABILITIES, DEVICE_PLATFORMS, type DeviceCall, type DeviceCallReceipt, type DeviceCapability, type DeviceFile, type DeviceInfo, type DeviceLease, type DevicePlatform, type DevicePushRegistration, type DevicePushRoute, type DeviceReport, type Session, type RiffetWakeup } from '../../../../packages/contracts/src/index.js';
-import { DeviceCallOutcomeSchema, DevicePushRegistrationSchema } from '../../../../packages/contracts/src/schema/devices.js';
+import { DEVICE_CAPABILITIES, DEVICE_PLATFORMS, type DeviceCall, type DeviceCallReceipt, type DeviceCapability, type DeviceFile, type DeviceInfo, type DeviceLease, type DeviceMobilePluginInfo, type DevicePlatform, type DevicePushRegistration, type DevicePushRoute, type DeviceReport, type Session, type RiffetWakeup } from '../../../../packages/contracts/src/index.js';
+import { DeviceCallOutcomeSchema, DeviceMobilePluginListSchema, DevicePushRegistrationSchema } from '../../../../packages/contracts/src/schema/devices.js';
 import type { Auth, PublicDevice } from '../auth.js';
 import { AppError, parseInput } from '../errors.js';
 import type { Store } from '../store.js';
@@ -141,6 +141,7 @@ export class DeviceChannel {
       createdAt: device.createdAt, ...(device.lastSeenAt ? { lastSeenAt: device.lastSeenAt } : {}),
       online: this.online(device.id) || this.presence.has(device.id), capabilities: device.capabilities ?? [], allowControl: device.allowControl === true,
       ...(push ? { push } : {}),
+      ...(device.mobilePlugins ? { mobilePlugins: device.mobilePlugins } : {}),
       ...(device.certFingerprint && this.deps.tlsFingerprint ? { verificationCode: verificationCode(DEVICE_SAS_LABEL, this.deps.tlsFingerprint, device.certFingerprint) } : {}),
     };
   }
@@ -164,6 +165,7 @@ export class DeviceChannel {
       report.installationId = body.installationId;
     }
     if (body.push !== undefined) report.push = body.push === null ? null : pushRegistration(body.push);
+    if (body.mobilePlugins !== undefined) report.mobilePlugins = mobilePlugins(body.mobilePlugins);
     const info = this.info(this.deps.auth.reportDevice(deviceId, report, features));
     if (!info.allowControl || !capabilities.includes('riffet.appearance')) {
       for (const [callId, target] of this.appearanceWriters) if (target.deviceId === deviceId) this.appearanceInterrupted(callId);
@@ -371,6 +373,11 @@ function pushRegistration(raw: unknown): DevicePushRegistration {
   }
   if (!/^[A-Za-z0-9.-]{1,155}$/.test(push.topic)) throw new AppError('INVALID_DEVICE_REPORT', 'push.topic must be the app\'s bundle id');
   return push;
+}
+
+/** `DeviceReport.mobilePlugins`: the generic plugin inventory; unknown plugin fields are stripped by the schema. */
+function mobilePlugins(raw: unknown): DeviceMobilePluginInfo[] {
+  return parseInput(DeviceMobilePluginListSchema, raw, 'INVALID_DEVICE_REPORT');
 }
 
 function leaseOf(wakeup: RiffetWakeup): DeviceLease {

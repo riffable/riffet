@@ -112,6 +112,8 @@ export interface PluginRegistryOptions {
   agents?: Parameters<typeof createPluginHost>[1]['agents'];
   /** `host.links` of an in-process plugin: manages and tunnels through peer server links. */
   links?: Parameters<typeof createPluginHost>[1]['links'];
+  /** `host.devices` of an in-process plugin: calls paired phones bound to the conversation. */
+  devices?: Parameters<typeof createPluginHost>[1]['devices'];
 }
 
 /**
@@ -149,6 +151,7 @@ export class PluginRegistry {
   private readonly approvals?: Parameters<typeof createPluginHost>[1]['approvals'];
   private readonly agents?: Parameters<typeof createPluginHost>[1]['agents'];
   private readonly links?: Parameters<typeof createPluginHost>[1]['links'];
+  private readonly devices?: Parameters<typeof createPluginHost>[1]['devices'];
   private readonly modelTargets?: Parameters<typeof createPluginHost>[1]['modelTargets'];
   /** Why a plugin's capability pack is not installed, by plugin id; set by whoever installs packs (`setAssistantPackProblem`). */
   private readonly packProblems = new Map<string, string>();
@@ -187,6 +190,7 @@ export class PluginRegistry {
     if (options.approvals) this.approvals = options.approvals;
     if (options.agents) this.agents = options.agents;
     if (options.links) this.links = options.links;
+    if (options.devices) this.devices = options.devices;
     this.modelTargets = options.modelTargets;
     this.runningTasks = options.runningTasks ?? (() => 0);
     this.statusTimeoutMs = options.statusTimeoutMs ?? STATUS_TIMEOUT_MS;
@@ -845,6 +849,7 @@ export class PluginRegistry {
       ...(this.approvals ? { approvals: this.approvals } : {}),
       ...(this.agents ? { agents: this.agents } : {}),
       ...(this.links ? { links: this.links } : {}),
+      ...(this.devices ? { devices: this.devices } : {}),
       ...(this.modelTargets ? { modelTargets: this.modelTargets } : {}),
       ...(this.emitAssistantEvent ? { emitAssistantEvent: this.emitAssistantEvent, ownAssistantEvents: (manifest.contributes?.assistantEvents ?? []).map(declared => declared.id) } : {}),
       service: (pluginId, name, range) => this.serviceOf(manifest.id, pluginId, name, range),

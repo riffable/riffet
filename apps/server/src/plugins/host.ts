@@ -56,6 +56,8 @@ export function createPluginHost(id: PluginManifest['id'], options: {
   agents?: (pluginId: PluginManifest['id']) => NonNullable<PluginHost['agents']>;
   /** Peer server links (`host.links`); offered to trusted in-process plugins only. */
   links?: PluginHost['links'];
+  /** Paired phones bound to the calling conversation (`host.devices`); offered to in-process plugins. */
+  devices?: PluginHost['devices'];
   /** Loopback ports owned by this Riffet server; refused by `gateway.fetchText`. */
   serverPorts?: () => readonly number[];
 }): PluginHost {
@@ -147,6 +149,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
     } } : {}),
     ...(options.agents ? { agents: options.agents(id) } : {}),
     ...(options.links ? { links: options.links } : {}),
+    ...(options.devices ? { devices: options.devices } : {}),
     ...(options.invalidateViews ? { views: { invalidate: topic => options.invalidateViews!(topic) } } : {}),
     error: pluginError,
   };

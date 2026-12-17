@@ -13,6 +13,8 @@ import { codexAccount } from './riffet/codex-account/index.js';
 import { cursor } from './riffet/cursor/index.js';
 import { droid } from './riffet/droid/index.js';
 import { grok } from './riffet/grok/index.js';
+import { mobileReflex } from './riffet/mobile-reflex/index.js';
+import { mobileTurnGame } from './riffet/mobile-turn-game/index.js';
 import { trace } from './riffet/trace/index.js';
 import { translate } from './riffet/translate/index.js';
 
@@ -21,6 +23,8 @@ export const builtinPlugins: Plugin[] = [
   antigravity,
   grok,
   droid,
+  mobileReflex,
+  mobileTurnGame,
   canvas,
   trace,
   codeStudio,

@@ -68,7 +68,7 @@ export interface InboxNoticeList { notices: RiffetNotice[] }
 export const DEVICE_PLATFORMS = ['android', 'ios', 'mac'] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** T0 first, then T1. A device reports only those it can serve right now. */
-export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'app.launch', 'riffet.appearance', 'window.capture'] as const;
+export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'app.launch', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;
 export type DeviceCapability = typeof DEVICE_CAPABILITIES[number];
 /** One paired client's own local workbench preferences. An empty request reads them. */
 export interface DeviceAppearanceRequest {
@@ -80,6 +80,24 @@ export interface DeviceAppearanceResult {
   interfaceStyles?: Array<{ id: string; name: string }>;
 }
 /**
+ * One generic mobile plugin the device hosts and exposes over the `plugin.call` capability. The ids,
+ * permissions and ops are the plugin's own; the server stays generic and forwards them to the device,
+ * whose plugin gate decides what may run.
+ */
+export interface DeviceMobilePluginInfo {
+  /** e.g. "riffet.mobile.reflex", "riffet.mobile.turn-game". */
+  id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+  /** e.g. ["events.read", "nodes.query", "act.discrete", "vision.capture"]. */
+  permissions: string[];
+  /** Supported remote ops, e.g. ["snapshot", "rules.list", "rules.propose"]. */
+  ops: string[];
+  appScope?: 'all' | 'allowlist';
+  allowedPackages?: string[];
+}
+/**
  * `PUT /api/devices/me`, sent by the device before it opens its stream and whenever any of it changes.
  * `installationId` is random, made once per app installation: pairing again from the same installation
  * replaces the earlier record instead of adding another.
@@ -88,6 +106,8 @@ export interface DeviceReport {
   platform: DevicePlatform; appVersion: string; capabilities: DeviceCapability[]; allowControl: boolean; installationId?: string;
   /** Absent leaves the stored registration as it is; `null` removes it. */
   push?: DevicePushRegistration | null;
+  /** Generic mobile plugins this build hosts; omitted by older clients. */
+  mobilePlugins?: DeviceMobilePluginInfo[];
 }
 /**
  * APNs registration an iOS device sends in `PUT /api/devices/me`. `topic` is the app's bundle id. The Live
@@ -107,6 +127,8 @@ export interface DeviceInfo {
   online: boolean; capabilities: DeviceCapability[]; allowControl: boolean;
   /** Present for iOS devices and any device that registered for push. */
   push?: DevicePushRoute;
+  /** The generic mobile plugins the device reported, if any. */
+  mobilePlugins?: DeviceMobilePluginInfo[];
   /** Six digits from this server's and the device's certificates, for a device paired over TLS; the app shows the same. */
   verificationCode?: string;
 }

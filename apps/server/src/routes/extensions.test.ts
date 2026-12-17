@@ -51,6 +51,7 @@ async function harness(backend: 'claude' | 'traex' = 'claude', driver: Partial<N
         device: [],
         screen: [],
         window: [],
+        pluginCall: [],
         assistant: [],
         capabilities: [{ id: 'workbench.status', domain: 'workbench', description: 'Read workbench status' }],
         plugins: [],

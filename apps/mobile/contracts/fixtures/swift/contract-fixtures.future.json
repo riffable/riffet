@@ -9728,6 +9728,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.platform=ios": {
@@ -9746,6 +9765,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.platform=mac": {
@@ -9764,6 +9802,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=clipboard.read": {
@@ -9782,6 +9839,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=clipboard.write": {
@@ -9800,6 +9876,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=location": {
@@ -9818,6 +9913,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=photo": {
@@ -9836,6 +9950,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=open_url": {
@@ -9854,6 +9987,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=alarm": {
@@ -9872,6 +10024,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=screen.observe": {
@@ -9890,6 +10061,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=screen.act": {
@@ -9908,6 +10098,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=app.launch": {
@@ -9926,6 +10135,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=riffet.appearance": {
@@ -9944,6 +10172,25 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.capabilities[]=window.capture": {
@@ -9962,6 +10209,62 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "futureField": 4
+  },
+  "DeviceReport#$.capabilities[]=plugin.call": {
+    "platform": "android",
+    "appVersion": "text",
+    "capabilities": [
+      "plugin.call"
+    ],
+    "allowControl": true,
+    "installationId": "text",
+    "push": {
+      "token": "text",
+      "topic": "text",
+      "environment": "production",
+      "activityStartToken": "text",
+      "activityToken": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.push=branch1": {
@@ -9973,6 +10276,25 @@
     "allowControl": true,
     "installationId": "text",
     "push": null,
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceReport#$.push.environment=sandbox": {
@@ -9991,6 +10313,62 @@
       "activityToken": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "futureField": 4
+  },
+  "DeviceReport#$.mobilePlugins[].appScope=allowlist": {
+    "platform": "android",
+    "appVersion": "text",
+    "capabilities": [
+      "notify"
+    ],
+    "allowControl": true,
+    "installationId": "text",
+    "push": {
+      "token": "text",
+      "topic": "text",
+      "environment": "production",
+      "activityStartToken": "text",
+      "activityToken": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "allowlist",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "futureField": 4
   },
   "DeviceCallOutcome": {
@@ -10024,6 +10402,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10045,6 +10442,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10066,6 +10482,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10087,6 +10522,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10108,6 +10562,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10129,6 +10602,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10150,6 +10642,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10171,6 +10682,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10192,6 +10722,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10213,6 +10762,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10234,6 +10802,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10255,6 +10842,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10276,6 +10882,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10297,6 +10922,65 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "verificationCode": "text",
+    "futureField": 4
+  },
+  "DeviceInfo#$.capabilities[]=plugin.call": {
+    "id": "text",
+    "name": "text",
+    "platform": "android",
+    "appVersion": "text",
+    "createdAt": "text",
+    "lastSeenAt": "text",
+    "online": true,
+    "capabilities": [
+      "plugin.call"
+    ],
+    "allowControl": true,
+    "push": {
+      "route": "direct",
+      "reason": "no_key",
+      "detail": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10318,6 +11002,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10339,6 +11042,25 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10360,6 +11082,65 @@
       "detail": "text",
       "futureField": 4
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "verificationCode": "text",
+    "futureField": 4
+  },
+  "DeviceInfo#$.mobilePlugins[].appScope=allowlist": {
+    "id": "text",
+    "name": "text",
+    "platform": "android",
+    "appVersion": "text",
+    "createdAt": "text",
+    "lastSeenAt": "text",
+    "online": true,
+    "capabilities": [
+      "notify"
+    ],
+    "allowControl": true,
+    "push": {
+      "route": "direct",
+      "reason": "no_key",
+      "detail": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "allowlist",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
     "verificationCode": "text",
     "futureField": 4
   },
@@ -10488,6 +11269,17 @@
     "callId": "text",
     "sessionId": "text",
     "capability": "window.capture",
+    "args": {
+      "key": null
+    },
+    "deadline": "text",
+    "createdAt": "text",
+    "futureField": 4
+  },
+  "DeviceCall#$.capability=plugin.call": {
+    "callId": "text",
+    "sessionId": "text",
+    "capability": "plugin.call",
     "args": {
       "key": null
     },
@@ -12692,7 +13484,25 @@
       "environment": "production",
       "activityStartToken": "text",
       "activityToken": "text"
-    }
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ]
   },
   "DeviceInfo#unknown-enum": {
     "id": "text",
@@ -12711,6 +13521,24 @@
       "reason": "future-value",
       "detail": "text"
     },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ],
     "verificationCode": "text"
   },
   "DeviceCall#unknown-enum": {

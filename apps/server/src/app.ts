@@ -160,6 +160,7 @@ import { NoticeLog } from './riffet-mcp/notices.js';
 import { RiffetMcpService } from './riffet-mcp/service.js';
 import { RemoteJobDelivery, type RemoteJobSessionDeliveryState } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
+import { createPluginDevicesHost } from './riffet-mcp/plugin-devices-host.js';
 import { DeviceAdb, type AdbRunner } from './riffet-mcp/adb.js';
 import { registerDeviceRoutes } from './routes/devices.js';
 import { ApnsClient, type ApnsTransport } from './push/apns.js';
@@ -449,6 +450,8 @@ export async function createApp(options: AppOptions = {}) {
       requestStream:(serverId,method,path,options)=>requireLinks().requestStream(serverId,method,path,options),
       openLoopback:(serverId,port)=>requireLinks().openLoopback(serverId,port),
     },
+    // In-process mobile plugins (reflex / turn-game) call the conversation's bound phones through the same gated bridge as device_* tools.
+    devices: createPluginDevicesHost({ store, auth, devices, workspace }),
     // docs/PLUGINS.md「代码导航」: read-only, through the same scoped paths the project routes use.
     code:{
       status:id=>workspace.codeIndexStatus(store.getProject(id)),

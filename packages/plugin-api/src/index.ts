@@ -10,7 +10,7 @@
 
 import type {
   AccountUsageSummary, UsageWindow, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
-  CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams,
+  CommandMessage, CommandSelection, DeviceInfo, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams,
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
@@ -377,7 +377,55 @@ export interface GatewayTextResponse {
   text: string;
 }
 
+// ── Paired devices (proposed host member) ────────────────────────────────────
+
+/** One file the phone uploaded for a plugin call, materialized onto this server's disk. */
+export interface PluginDeviceCallFile {
+  fileId: string;
+  /** Absolute path of a durable, named copy the plugin may read or pass on. */
+  path: string;
+  mimeType: string;
+  name: string;
+}
+
+/** The settled outcome of a `plugin.call` forwarded to a paired phone. */
+export interface PluginDeviceCallResult {
+  ok: boolean;
+  /** The device the call actually went to, even when the request named none. */
+  deviceId: string;
+  /** The plugin's JSON result when the call succeeded. */
+  result?: Record<string, unknown>;
+  /** Machine code for a refused, unreachable or failed call. */
+  code?: string;
+  message?: string;
+  /** Files the device attached; their bytes are already materialized at `path`. */
+  files?: PluginDeviceCallFile[];
+}
+
+/** What an in-process plugin may ask of the paired phones bound to a conversation. */
+export interface PluginDevicesHost {
+  /** The snapshot's devices that are still paired; a revoked device is dropped. */
+  listForSession(sessionId: string): DeviceInfo[];
+  /**
+   * Forwards a generic `plugin.call` to a phone the conversation selected and that allows control.
+   * `deviceId` omitted selects the only bound device; with several it is required. The host rejects a
+   * device the session did not bind or one with control off, and materializes attached files through
+   * the same attachment path as every other device tool.
+   */
+  invokePlugin(request: {
+    sessionId: string;
+    deviceId?: string;
+    pluginId: string;
+    op: string;
+    args?: Record<string, unknown>;
+    timeoutSeconds?: number;
+    signal?: AbortSignal;
+  }): Promise<PluginDeviceCallResult>;
+}
+
 export interface PluginHost {
+  /** Paired phones bound to the calling conversation; in-process packages only. */
+  devices?: PluginDevicesHost;
   /** Available only to the built-in account plugin explicitly bound to this backend. */
   accountUsage?: {
     targets(): Array<{ id: string; name: string }>;

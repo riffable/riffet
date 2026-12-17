@@ -21,6 +21,7 @@ import { deviceGroupIds, type DeviceChannel } from './devices.js';
 import type { NoticeLog } from './notices.js';
 import { isWindowDevice, WINDOW_TOOLS } from './window.js';
 import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHelp } from './screen.js';
+import { isPluginCallDevice, PLUGIN_CALL_TOOLS } from './plugin-call.js';
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
 import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
@@ -105,6 +106,7 @@ export interface RiffetMcpCatalogSnapshot {
   device: readonly ToolDefinition[];
   screen: readonly ToolDefinition[];
   window: readonly ToolDefinition[];
+  pluginCall: readonly ToolDefinition[];
   terminal: readonly ToolDefinition[];
   assistant: readonly ToolDefinition[];
   capabilities: ReadonlyArray<{ id: string; domain: string; description: string; inputSchema?: Record<string, unknown> }>;
@@ -125,7 +127,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
 
   registerCapabilities(catalog: CapabilityCatalog): void {
     const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...TERMINAL_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
-      ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name]);
+      ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name,
+      ...PLUGIN_CALL_TOOLS.map(tool => tool.name)]);
     for (const name of catalog.commands.keys()) {
       if (reserved.has(name)) throw new Error(`Duplicate Riffet tool: ${name}`);
     }
@@ -172,6 +175,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       device: [...DEVICE_TOOLS.map(deviceDef), deviceAppearanceTool],
       screen: [...SCREEN_TOOLS.map(deviceDef), SCREEN_HELP_TOOL],
       window: WINDOW_TOOLS.map(deviceDef),
+      pluginCall: PLUGIN_CALL_TOOLS.map(deviceDef),
       terminal: TERMINAL_TOOLS,
       assistant: assistantTools,
       capabilities: this.catalog?.entries().map(entry => ({
@@ -299,6 +303,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return this.devicesOf(session).some(id => isWindowDevice(this.deps.auth.device(id)!));
   }
 
+  /** Whether the snapshot has an Android phone (or a device reporting `plugin.call`); by platform, so stable while a CLI runs. */
+  private pluginCallTools(session: Session): boolean {
+    return this.devicesOf(session).some(id => isPluginCallDevice(this.deps.auth.device(id)!));
+  }
+
   /** The snapshot's plugin groups whose plugin is on now, in the snapshot's order. */
   private pluginGroupsOf(session: Session) {
     const selected = session.toolGroups ?? [];
@@ -415,7 +424,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       device: { type: 'string', enum: devices, description: `Which device: ${devices.map(id => `${id} (${names[id]})`).join(', ')}.${devices.length === 1 ? ' May be omitted.' : ''}` },
       timeoutSeconds: { type: 'number', description: 'How long to wait for the device, in seconds.' },
     };
-    const screen = this.screenTools(session), windows = this.windowTools(session);
+    const screen = this.screenTools(session), windows = this.windowTools(session), pluginCalls = this.pluginCallTools(session);
     const listed = (tool: DeviceTool, errors: string) => ({
       name: tool.name,
       description: `${tool.description} Errors: ${errors}.`,
@@ -425,6 +434,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       ...core, ...DEVICE_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)),
       ...(windows ? WINDOW_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
       ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
+      ...(pluginCalls ? PLUGIN_CALL_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
     ];
   }
 
@@ -549,7 +559,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     }
     const screenTool = SCREEN_TOOLS.find(item => item.name === raw.name);
     const windowTool = WINDOW_TOOLS.find(item => item.name === raw.name);
-    const deviceTool = DEVICE_TOOLS.find(item => item.name === raw.name) ?? windowTool ?? screenTool;
+    const pluginCallTool = PLUGIN_CALL_TOOLS.find(item => item.name === raw.name);
+    const deviceTool = DEVICE_TOOLS.find(item => item.name === raw.name) ?? windowTool ?? screenTool ?? pluginCallTool;
     const tool = TOOLS.find(item => item.name === raw.name);
     if (raw.name === 'schedule_task' && this.inAssistant(session)) return errorResult('TOOL_NOT_AVAILABLE', 'schedule_task is not available to the assistant; use schedule_wakeup');
     if (raw.name === 'agent_member' && !this.canManageMember(session)) return errorResult('TOOL_NOT_AVAILABLE', 'agent_member is only available in interactive conversations');
@@ -663,6 +674,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A group removed from the conversation stops working at once, even in a CLI launched with it.
     const available = screenTool || raw.name === SCREEN_HELP_TOOL.name ? this.screenTools(session)
       : windowTool ? this.windowTools(session)
+      : pluginCallTool ? this.pluginCallTools(session)
       : deviceTool ? this.devicesOf(session).length > 0 : Boolean(tool);
     if (!available) return errorResult('TOOL_NOT_AVAILABLE', `${String(raw.name)} is not available in this conversation`);
     try {

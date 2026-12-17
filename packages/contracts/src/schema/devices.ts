@@ -34,6 +34,17 @@ export const DevicePushRegistrationSchema = z.object({
   activityStartToken: ApnsTokenSchema.optional(),
   activityToken: ApnsTokenSchema.optional(),
 });
+export const DeviceMobilePluginInfoSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+  version: z.string().min(1).max(64),
+  enabled: z.boolean(),
+  permissions: z.array(z.string().min(1).max(120)).max(64),
+  ops: z.array(z.string().min(1).max(120)).max(64),
+  appScope: z.enum(['all', 'allowlist']).optional(),
+  allowedPackages: z.array(z.string().min(1).max(255)).max(128).optional(),
+});
+export const DeviceMobilePluginListSchema = z.array(DeviceMobilePluginInfoSchema).max(32);
 export const DeviceReportSchema = z.object({
   platform: DevicePlatformSchema,
   appVersion: z.string().max(64),
@@ -41,6 +52,7 @@ export const DeviceReportSchema = z.object({
   allowControl: z.boolean(),
   installationId: z.string().max(100).regex(/^[A-Za-z0-9-]+$/).optional(),
   push: DevicePushRegistrationSchema.nullable().optional(),
+  mobilePlugins: z.array(DeviceMobilePluginInfoSchema).max(32).optional(),
 });
 export const DevicePushRouteSchema = z.object({
   route: z.enum(['direct', 'none']).meta({ open: true }),
@@ -51,7 +63,8 @@ export const DeviceInfoSchema = z.object({
   id: z.string(), name: z.string(), platform: DevicePlatformSchema.optional(), appVersion: z.string().optional(),
   createdAt: z.string(), lastSeenAt: z.string().optional(),
   online: z.boolean(), capabilities: z.array(DeviceCapabilitySchema), allowControl: z.boolean(),
-  push: DevicePushRouteSchema.optional(), verificationCode: z.string().optional(),
+  push: DevicePushRouteSchema.optional(), mobilePlugins: z.array(DeviceMobilePluginInfoSchema).max(32).optional(),
+  verificationCode: z.string().optional(),
 });
 export const DeviceCallSchema = z.object({
   callId: z.string(), sessionId: z.string(), capability: DeviceCapabilitySchema,
