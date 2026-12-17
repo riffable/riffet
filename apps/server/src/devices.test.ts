@@ -236,7 +236,8 @@ describe('device channel',()=>{
       const target = booted.auth.issueDevice('Target Riffet');
       const reported = await booted.app.inject({
         method: 'PUT', url: '/api/devices/me', headers: booted.headers(target.token),
-        payload: { ...REPORT, platform: 'mac', capabilities: ['riffet.appearance'] },
+        // Appearance is its own switch: it must work with control explicitly off.
+        payload: { ...REPORT, platform: 'mac', capabilities: ['riffet.appearance'], allowControl: false },
       });
       expect(reported.statusCode, reported.body).toBe(200);
       const connection = await booted.stream(target.token);
@@ -291,7 +292,7 @@ describe('device channel',()=>{
         payload: { ...REPORT, platform: 'mac', capabilities: [], allowControl: false },
       });
       expect(disabled.statusCode, disabled.body).toBe(200);
-      expect((await call()).content[0].text).toContain('DEVICE_NOT_ALLOWED');
+      expect((await call()).content[0].text).toContain('DEVICE_CAPABILITY_MISSING');
 
       const cleared = await select([]);
       expect(cleared.statusCode, cleared.body).toBe(200);

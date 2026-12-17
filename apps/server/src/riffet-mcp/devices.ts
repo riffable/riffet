@@ -185,7 +185,9 @@ export class DeviceChannel {
     if (body.push !== undefined) report.push = body.push === null ? null : pushRegistration(body.push);
     if (body.mobilePlugins !== undefined) report.mobilePlugins = mobilePlugins(body.mobilePlugins);
     const info = this.info(this.deps.auth.reportDevice(deviceId, report, features));
-    if (!info.allowControl || !capabilities.includes('riffet.appearance')) {
+    // Appearance is independent of allowControl; only a report that drops the capability ends an
+    // in-flight appearance write.
+    if (!capabilities.includes('riffet.appearance')) {
       for (const [callId, target] of this.appearanceWriters) if (target.deviceId === deviceId) this.appearanceInterrupted(callId);
     }
     this.changed();

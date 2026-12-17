@@ -14,14 +14,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import riffet.contracts.DeviceCapability
+import riffet.contracts.FILE_BUDGET_INLINE_ATTACHMENT_BYTES
+import riffet.shared.DeviceAppearanceSnapshot
 import riffet.shared.ForegroundAppearance
 import riffet.shared.RiffetApi
 import riffet.shared.installRiffetClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** The Mac's control switch decides whether T0 capabilities are reported at all (docs/DEVICES.md「实现（Mac，T0）」). */
+/** The Mac's control switch decides `allowControl` and the T0 capabilities (docs/DEVICES.md「实现（Mac，T0）」). */
 class MacDeviceTest {
     private class Actions : MacDeviceActions {
         var started = 0
@@ -50,7 +54,7 @@ class MacDeviceTest {
     private suspend fun until(done: () -> Boolean) = withTimeout(10_000) { while (!done()) delay(10) }
 
     @Test
-    fun noT0CapabilityIsReportedOrServedWhileTheSwitchIsOff() = runBlocking {
+    fun controlOffStillReportsOnlineWithAllowControlFalseAndNoT0() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val actions = Actions()
         val device = MacDevice(scope, ForegroundAppearance(scope, "mac"))
@@ -58,21 +62,61 @@ class MacDeviceTest {
         device.install(api) { true }
         try {
             device.setControlAllowed(api, false)
-            delay(500)
-            assertEquals(emptyList(), reports)
+            until { reports.isNotEmpty() }
+            // The stream stays up and the device registers even with control off.
+            assertTrue(reports.last().contains("\"allowControl\":false"), reports.last())
+            assertFalse(reports.last().contains("clipboard"), reports.last())
 
             device.setControlAllowed(api, true)
-            until { reports.isNotEmpty() }
-            assertTrue(reports.last().contains("clipboard.read") && reports.last().contains("\"allowControl\":true"), reports.last())
+            until { reports.last().contains("clipboard.read") && reports.last().contains("\"allowControl\":true") }
 
             device.setControlAllowed(api, false)
-            until { reports.size >= 2 }
-            assertTrue(!reports.last().contains("clipboard") && reports.last().contains("\"allowControl\":false"), reports.last())
+            until { reports.last().contains("\"allowControl\":false") && !reports.last().contains("clipboard") }
             assertEquals(0, actions.started)
         } finally {
             device.setControlAllowed(api, false)
             device.clear()
             scope.cancel()
         }
+    }
+
+    @Test
+    fun appearanceIsReportedIndependentlyOfControl() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val appearance = ForegroundAppearance(scope, "mac")
+        appearance.configure("test", "installation-1") { _, _, _ ->
+            DeviceAppearanceSnapshot(themeId = "paper", mode = "light", themes = emptyList())
+        }
+        val device = MacDevice(scope, appearance)
+        device.configure("test", Actions())
+        try {
+            appearance.install(api) { true }
+            assertTrue(appearance.setAllowed(api, true))
+            appearance.foreground(true)
+            device.install(api) { true }
+            device.setControlAllowed(api, false)
+            until { reports.any { it.contains(DeviceCapability.RIFFET_APPEARANCE) } }
+            val report = reports.last { it.contains(DeviceCapability.RIFFET_APPEARANCE) }
+            assertTrue(report.contains("\"allowControl\":false"), report)
+            assertTrue(report.contains(DeviceCapability.RIFFET_APPEARANCE), report)
+            assertFalse(report.contains("window.capture"), report)
+            assertFalse(report.contains("clipboard.read"), report)
+        } finally {
+            device.clear()
+            appearance.clear()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun windowCaptureBudgetAccountsForBase64ExpansionAndEnvelope() {
+        val budget = FILE_BUDGET_INLINE_ATTACHMENT_BYTES
+        // Largest raw size whose base64 (4/3) plus the envelope reserve still fits exactly.
+        val maxRaw = 3 * ((budget - WindowCaptureBudget.ENVELOPE_RESERVE_BYTES) / 4)
+        assertTrue(WindowCaptureBudget.fits(maxRaw))
+        assertFalse(WindowCaptureBudget.fits(maxRaw + 1))
+        // The budget itself as raw bytes already expands past the ceiling.
+        assertFalse(WindowCaptureBudget.fits(budget))
+        assertTrue(WindowCaptureBudget.fits(0))
     }
 }

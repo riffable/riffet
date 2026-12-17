@@ -22,7 +22,7 @@ import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.contracts.DeviceFileUpload
 import riffet.contracts.DeviceLease
-import riffet.contracts.DeviceReport
+import riffet.contracts.FILE_BUDGET_INLINE_ATTACHMENT_BYTES
 import riffet.shared.AppLog
 import riffet.shared.DeviceCallJournal
 import riffet.shared.DeviceChannel
@@ -53,7 +53,7 @@ internal sealed interface MacOutcome {
     data object Done : MacOutcome
     data class Text(val value: String?) : MacOutcome
     data class Windows(val list: List<MacWindow>) : MacOutcome
-    class Image(val bytes: NSData, val mimeType: String, val width: Int, val height: Int) : MacOutcome
+    class Image(val bytes: NSData, val mimeType: String, val width: Int, val height: Int, val rung: Int) : MacOutcome
     data class Failed(val message: String) : MacOutcome
 }
 
@@ -64,7 +64,9 @@ class MacActionReply internal constructor() {
     fun done() { outcome.complete(MacOutcome.Done) }
     fun text(value: String?) { outcome.complete(MacOutcome.Text(value)) }
     fun windows(list: List<MacWindow>) { outcome.complete(MacOutcome.Windows(list)) }
-    fun image(bytes: NSData, mimeType: String, width: Int, height: Int) { outcome.complete(MacOutcome.Image(bytes, mimeType, width, height)) }
+    fun image(bytes: NSData, mimeType: String, width: Int, height: Int, rung: Int) {
+        outcome.complete(MacOutcome.Image(bytes, mimeType, width, height, rung))
+    }
 
     /** Could not, or does not do this (`DEVICE_FAILED`); [message] tells the agent which. */
     fun failed(message: String) { outcome.complete(MacOutcome.Failed(message)) }
@@ -109,21 +111,32 @@ private object NoLeases : DeviceLeaseScheduler {
  * and the T0 capabilities (served whenever connected, switch [controlAllowed]) are reported together
  * from here. [ForegroundAppearance] only says whether appearance is usable.
  *
+ * `allowControl` is strictly the control switch; appearance is expressed only through
+ * `riffet.appearance` in [capabilities]. The stream stays open for a registered, authorized Mac
+ * even with both switches off, so the device keeps its online presence and reports
+ * `allowControl = false` with its installation id instead of disappearing.
+ *
  * Everything runs on the host's main-thread scope, so the state read by the channel's callbacks is
  * never raced.
  */
 class MacDevice internal constructor(private val scope: CoroutineScope, private val appearance: ForegroundAppearance) {
     private class Target(val api: RiffetApi, val authorized: () -> Boolean)
 
-    /** What is served right now. [capabilities] is what is reported; the channel reads it, it is not recomputed per call. */
+    /**
+     * What is served right now. [capabilities] is what is reported; the channel reads it, it is not
+     * recomputed per call. [allowControl] is the report field and binds only to the control switch;
+     * [serving] is whether the stream carries any call (T0 or appearance).
+     */
     private class State(
         val pairId: String?,
+        val live: Boolean,
         val control: Boolean,
         val appearance: DeviceExecutor?,
         val capabilities: List<String>,
     ) {
-        val allow get() = control || appearance != null
-        fun withoutControl() = State(pairId, false, appearance, capabilities.filter { it == DeviceCapability.RIFFET_APPEARANCE })
+        val allowControl get() = control
+        val serving get() = control || appearance != null
+        fun withoutControl() = State(pairId, live, false, appearance, capabilities.filter { it == DeviceCapability.RIFFET_APPEARANCE })
     }
 
     private val preferences by lazy { createAppPreferences() }
@@ -135,7 +148,7 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
     /** The supervisor [clear] cancelled, kept so the next [install] opens its stream only after this one closed. */
     private var retiring: Job? = null
     private var channel: DeviceChannel? = null
-    private var state = State(null, false, null, emptyList())
+    private var state = State(null, false, false, null, emptyList())
     private val wakes = Channel<Unit>(Channel.CONFLATED)
 
     init {
@@ -166,7 +179,7 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         supervisor = null
         actions?.cancelAll()
         channel = null
-        state = State(null, false, null, emptyList())
+        state = State(null, false, false, null, emptyList())
     }
 
     /** Permissions or preferences changed (Swift calls this), or the appearance conditions did. */
@@ -214,33 +227,35 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         val usableAppearance = if (live) appearance.usableExecutor() else null
         val t0 = if (control) actions?.capabilities().orEmpty().filter { it in T0 } else emptyList()
         val capabilities = t0 + listOfNotNull(usableAppearance?.let { DeviceCapability.RIFFET_APPEARANCE })
-        return State(id, control, usableAppearance, capabilities)
+        return State(id, live, control, usableAppearance, capabilities)
     }
 
     /**
-     * Opens the stream while either switch lets a call through, closes it when neither does, and
-     * otherwise just re-reports. The stream is restarted when the pairing changes or the control switch
-     * goes off, which also stops the calls it was running.
+     * Holds the device stream for as long as this pairing is live (token + authorization), so the Mac
+     * stays online even with both switches off and reports `allowControl = false` plus its
+     * installation id. Switch or capability changes are re-reported in place; only a pairing change
+     * restarts the stream. Losing authorization closes it.
      */
     private suspend fun supervise(selected: Target) = coroutineScope {
         var serving: Job? = null
         var servingPair: String? = null
-        var listened = false
         var control = false
         try {
             while (true) {
                 if (serving?.isActive == false) serving = null
                 val next = snapshot(selected)
-                if (serving != null && (!next.allow || next.pairId != servingPair || (control && !next.control))) {
-                    serving.cancelAndJoin()
-                    serving = null
-                }
                 state = next
+                // Turning control off restarts the stream once so the gate's in-flight T0 jobs are
+                // cancelled promptly; the replacement stream stays up in the new steady state.
+                val controlTurnedOff = control && !next.control
                 control = next.control
-                if (next.allow) {
+                if (next.live) {
+                    if (serving != null && (servingPair != next.pairId || controlTurnedOff)) {
+                        serving.cancelAndJoin()
+                        serving = null
+                    }
                     if (serving == null) {
                         servingPair = next.pairId
-                        listened = true
                         serving = launch {
                             try {
                                 serve(selected)
@@ -253,9 +268,11 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
                     } else {
                         channel?.reportIfChanged()
                     }
-                } else if (listened) {
-                    // A report that did not arrive is sent again on the next wake.
-                    listened = !reportOff(selected)
+                } else if (serving != null) {
+                    // Unauthorized or pairing gone: drop the stream; the server marks it offline.
+                    serving.cancelAndJoin()
+                    serving = null
+                    servingPair = null
                 }
                 wakes.receive()
             }
@@ -266,10 +283,10 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
 
     private suspend fun serve(selected: Target) = coroutineScope {
         val router = Router(selected)
-        val gate = DeviceGate(selected.api, router, journal, this, allowed = { state.allow })
+        val gate = DeviceGate(selected.api, router, journal, this, allowed = { state.serving })
         val next = DeviceChannel(
             selected.api, router, gate, NoLeases, platform = "mac", appVersion = appVersion,
-            allowed = { state.allow }, installationId = { DeviceControl.installationId },
+            allowed = { state.allowControl }, installationId = { DeviceControl.installationId },
         )
         channel = next
         try {
@@ -279,20 +296,8 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         }
     }
 
-    /** Tells the server once that nothing is served, so its tools fail early instead of waiting out a deadline. */
-    private suspend fun reportOff(selected: Target): Boolean =
-        try {
-            selected.api.reportDevice(DeviceReport("mac", appVersion, emptyList(), allowControl = false, installationId = DeviceControl.installationId))
-            true
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: Throwable) {
-            AppLog.log("device", "mac report off failed ${failure::class.simpleName}")
-            false
-        }
-
     /**
-     * Routes a call the gate let through. The gate has already checked [State.allow] and that the
+     * Routes a call the gate let through. The gate has already checked [State.serving] and that the
      * capability is reported; T0 is checked again here against the stored switch, so no T0 call reaches
      * [MacDeviceActions] unless the switch for this pairing is on right now.
      */
@@ -346,13 +351,19 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         while (true) {
             val outcome = await(call, actions) { actions.captureWindow(call.callId, windowId, attempt, it) }
             if (outcome !is MacOutcome.Image) return outcome(outcome)
+            // Swift already walked the ladder to a budget-fitting rung; the rung it actually used
+            // keeps the next attempt monotonic. This check is the upload-boundary backstop.
+            if (!WindowCaptureBudget.fits(outcome.bytes.length.toLong())) {
+                attempt = outcome.rung + 1
+                continue
+            }
             try {
                 val file = api.uploadDeviceCallFile(call.callId, upload(outcome))
                 return DeviceCallOutcome.success(buildJsonObject { put("fileIds", buildJsonArray { add(JsonPrimitive(file.fileId)) }) })
             } catch (failure: RiffetHttpException) {
-                // The server's size limit is its own; a smaller encoding is asked for until it takes one.
+                // The server's size limit is its own; ask for the next smaller rung until it takes one.
                 if (failure.status != 413) throw failure
-                attempt++
+                attempt = outcome.rung + 1
             }
         }
     }
@@ -406,4 +417,23 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
             DeviceCapability.OPEN_URL, DeviceCapability.WINDOW_CAPTURE,
         )
     }
+}
+
+/**
+ * Local admission for one window-capture encoding before it is base64-JSON uploaded. The shared
+ * [FILE_BUDGET_INLINE_ATTACHMENT_BYTES] is the ceiling the server applies to inline attachments;
+ * base64 expands the encoded bytes by 4/3 and the JSON envelope (field names, file name, mime,
+ * dimensions) adds a little framing, so the estimate is the encoded request size plus a reserve.
+ * A rung over the ceiling is descended locally instead of being sent and rejected (the server's
+ * 413 remains the fallback for stricter or older servers).
+ */
+internal object WindowCaptureBudget {
+    /** Comfortably above the fixed JSON envelope around the base64 payload. */
+    const val ENVELOPE_RESERVE_BYTES: Long = 256L
+
+    fun base64Length(rawBytes: Long): Long = (rawBytes + 2L) / 3L * 4L
+
+    fun estimatedRequestBytes(rawBytes: Long): Long = base64Length(rawBytes) + ENVELOPE_RESERVE_BYTES
+
+    fun fits(rawBytes: Long): Boolean = estimatedRequestBytes(rawBytes) <= FILE_BUDGET_INLINE_ATTACHMENT_BYTES
 }

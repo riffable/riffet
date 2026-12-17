@@ -345,8 +345,8 @@ T2 后端按顺序接入：
 ### 实现（Mac，T0）
 
 - **文件**：Kotlin `riffet/mac/MacDevice.kt`（接入与门禁）、`ForegroundAppearance.kt`（外观开关，Mac 上不再自己开流）；Swift `Services/MacDeviceActions.swift`（执行）、`Services/WindowCapture.swift`（ScreenCaptureKit）、`Services/Notifications.swift`（通用通知）；开关在设置 › 连接。
-- **一个写入方、一条流**：`PUT /api/devices/me` 整体替换能力表，所以 `MacDevice` 是 Mac 上唯一的上报方和设备流持有者：能力 = 「控制开关开启时当前可用的 T0」∪「`riffet.appearance`（主窗口在前台且外观开关开启）」；`allowControl` = 控制开关开启或外观可用。只要任一开关放行就保持连接，主窗口全关、只剩菜单栏或 App 在后台时照常服务；两个开关都不放行时上报一次空能力并断开。外观开关、权限、通知偏好、App 激活变化时重报（`reportIfChanged`）。iOS 仍由 `ForegroundAppearance` 自己持有流。
-- **开关**：「允许 Agent 操作这台 Mac」，默认关，存在本机 `UserDefaults` 的 `riffet.pref.mac.device-control.allowed-devices`，值是设备令牌里的设备 id 列表，按配对分别保存，连接另一台服务器不继承。开启前 Swift 先做 Touch ID（`TouchID.confirm`），关闭不需要验证；关闭立即生效：同步取消 Swift 里进行中的动作（每个动作在产生效果前再查一次取消），并重启设备流。本机没有可用的验证方式（未设登录密码）时不验证，与 Android 相同。调用经 `DeviceGate`（截止时间 → 去重 → 开关 → 能力可用 → 执行 → 记录 → 回传），`Router` 在到达 Swift 前再按存储的开关核对一次。
+- **一个写入方、一条流**：`PUT /api/devices/me` 整体替换能力表，所以 `MacDevice` 是 Mac 上唯一的上报方和设备流持有者：能力 = 「控制开关开启时当前可用的 T0」∪「`riffet.appearance`（主窗口在前台且外观开关开启）」；`allowControl` 只等于控制开关，外观独立由 `riffet.appearance` 表达。只要仍配对且已授权就保持设备流与在线状态：两个开关都关时上报 `allowControl: false`、空能力和 `installationId`，不再断流造成离线假象。主窗口全关、只剩菜单栏或 App 在后台时照常服务。外观开关、权限、通知偏好、App 激活变化时重报（`reportIfChanged`）。iOS 仍由 `ForegroundAppearance` 自己持有流。
+- **开关**：「允许 Agent 操作这台 Mac」，默认关，存在本机 `UserDefaults` 的 `riffet.pref.mac.device-control.allowed-devices`，值是设备令牌里的设备 id 列表，按配对分别保存，连接另一台服务器不继承。开启前 Swift 先做 Touch ID（`TouchID.confirm`），关闭不需要验证；关闭立即生效：同步取消 Swift 里进行中的动作（每个动作在产生效果前再查一次取消），下一次上报把 `allowControl` 置 false 并摘掉 T0 能力（设备流保持连接，只更新报告）。本机没有可用的验证方式（未设登录密码）时不验证，与 Android 相同。调用经 `DeviceGate`（截止时间 → 去重 → 开关 → 能力可用 → 执行 → 记录 → 回传），`Router` 在到达 Swift 前再按存储的开关核对一次。
 - **Kotlin 与 Swift 的边界**：`MacDeviceActions` 由 Swift 实现且不含 `suspend`，Kotlin 传能力对应的类型化参数，Swift 通过一次性的 `MacActionReply` 回答（完成、文本、窗口列表、图片字节、失败）；协议信封、文件上传（`uploadDeviceCallFile`）、取消（调用被撤回或到期时 `cancel(callId)`）都在 Kotlin。
 - **上报哪些能力**：`window.capture` 仅当 `CGPreflightScreenCaptureAccess()` 为真；`notify` 仅当系统通知已授权且 App 的通知偏好开启；`clipboard.read`、`clipboard.write`、`open_url` 在开关开启时都报。
 - **各能力**：
@@ -427,4 +427,4 @@ T1 的设备侧规则，全部在手机上判定，不信任 Agent 的任何参�
 
 ## 个人助理读取和修改配对客户端的外观
 
-个人助理主对话的 `device_riffet_appearance` 通过 `riffet.appearance` 能力投递。用户先在该实例配对的目标设备上启用本机控制，再把设备工具组给助理会话。每次调用必须指定设备 ID 并提供本次用户消息的来源。空变更读取目标端支持的主题、明暗和界面风格。写入按该端的可选值校验并回读，只影响目标设备上的 Riffet。离线、授权撤销、切换实例或断开连接时结束本次调用，重新连接不会补做旧的设置命令。[工作台设置](ASSISTANT-CAPABILITIES.md)
+个人助理主对话的 `device_riffet_appearance` 通过 `riffet.appearance` 能力投递。用户先在该实例配对的目标设备上开启外观权限（Mac 的「允许助理修改本机外观」独立于「允许 Agent 操作这台 Mac」控制开关，只报外观能力即可），再把设备工具组给助理会话。每次调用必须指定设备 ID 并提供本次用户消息的来源。空变更读取目标端支持的主题、明暗和界面风格。写入按该端的可选值校验并回读，只影响目标设备上的 Riffet。离线、授权撤销、切换实例或断开连接时结束本次调用，重新连接不会补做旧的设置命令。[工作台设置](ASSISTANT-CAPABILITIES.md)

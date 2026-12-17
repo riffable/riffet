@@ -23,8 +23,9 @@ export async function deviceAppearance(
   authorize();
   if (!deviceGroupIds(session).includes(deviceId)) throw new AppError('DEVICE_NOT_ALLOWED','That Riffet client was not granted to this conversation.',403);
   const device = auth.device(deviceId);
-  if (!device?.allowControl) throw new AppError('DEVICE_NOT_ALLOWED','The paired client has not enabled control.',403);
-  if (!device.capabilities?.includes('riffet.appearance')) throw new AppError('DEVICE_CAPABILITY_MISSING','The paired client has not offered Riffet appearance controls.',409);
+  // Appearance is its own device-side switch and is expressed through the capability, independent
+  // of `allowControl` (which gates the control/T0 tools). The device still enforces its own switch.
+  if (!device?.capabilities?.includes('riffet.appearance')) throw new AppError('DEVICE_CAPABILITY_MISSING','The paired client has not offered Riffet appearance controls.',409);
   if (!channel.online(deviceId) || signal?.aborted) throw new AppError('DEVICE_UNREACHABLE','Open Riffet on the selected device before sending a setting.',409);
   const call = await channel.call({ sessionId:session.id, deviceId, capability:'riffet.appearance', args:change, timeoutMs:WORKBENCH_APPEARANCE_BUDGET.callMs, signal });
   const outcome = call.receipt?.outcome;

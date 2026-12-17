@@ -150,7 +150,7 @@ final class MacDeviceService: NSObject, MacDeviceActions, @unchecked Sendable {
                     reply.failed(message: "The window image is too large to send")
                     return
                 }
-                reply.image(bytes: image.data, mimeType: image.mimeType, width: Int32(image.width), height: Int32(image.height))
+                reply.image(bytes: image.data, mimeType: image.mimeType, width: Int32(image.width), height: Int32(image.height), rung: Int32(image.rung))
             } catch let failure as WindowCapture.Failure {
                 reply.failed(message: failure.message)
             } catch {

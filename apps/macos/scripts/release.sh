@@ -28,12 +28,34 @@ ARCHIVE="$MACOS/build/Riffet.xcarchive"
 cd "$MACOS"
 REPO="$(cd "$MACOS/../.." && pwd)"
 mkdir -p "$MACOS/build"
+# A public release must ship the bundled arm64 mux/index binaries; never silently skip them.
+export RIFFET_BUNDLE_MUX=1
+export RIFFET_BUNDLE_INDEX=1
 if [[ -z "${RIFFET_BUILD_INFO_FILE:-}" ]]; then
   export RIFFET_BUILD_INFO_FILE="$MACOS/build/RiffetBuildInfo.json"
   node "$REPO/scripts/build-info.mjs" --output "$RIFFET_BUILD_INFO_FILE"
 else
   node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 fi
+
+# Native RiffetProse XCFramework. Release builds stage it from source when absent so the app links
+# RiffetProseC instead of quietly falling back to swift-markdown. RIFFET_PROSE_DISABLE=1 is the
+# explicit opt-out (e.g. a machine without the Rust toolchain); the output check then skips.
+PROSE_XCFRAMEWORK="$REPO/bin/prose/RiffetProse.xcframework"
+PROSE_DISABLED="${RIFFET_PROSE_DISABLE:-0}"
+if [[ "$PROSE_DISABLED" == "1" ]]; then
+  echo "release: RIFFET_PROSE_DISABLE=1; building without native RiffetProse"
+elif [[ -d "$PROSE_XCFRAMEWORK/macos-arm64" ]]; then
+  echo "release: using staged RiffetProse.xcframework"
+else
+  echo "release: building RiffetProse.xcframework (node scripts/build-prose.mjs --xcframework)"
+  (cd "$REPO" && node scripts/build-prose.mjs --xcframework)
+  if [[ ! -d "$PROSE_XCFRAMEWORK/macos-arm64" ]]; then
+    echo "error: RiffetProse.xcframework was not produced at $PROSE_XCFRAMEWORK; set RIFFET_PROSE_DISABLE=1 to ship the markdown fallback" >&2
+    exit 1
+  fi
+fi
+
 # A release payload must be built from this exact checkout and exclusion set, never reused from a
 # cache that another configuration produced.
 export RIFFET_PAYLOAD_FORCE=1
@@ -49,6 +71,9 @@ xcodegen generate --quiet
 settings=(RIFFET_CODE_SIGN_IDENTITY="$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then
   settings+=(RIFFET_TEAM_ID="${RIFFET_TEAM_ID:?set RIFFET_TEAM_ID}" RIFFET_CODE_SIGN_FLAGS="--timestamp" RIFFET_HARDENED_RUNTIME=YES)
+fi
+if [[ "$PROSE_DISABLED" != "1" ]]; then
+  settings+=(RIFFET_PROSE_LDFLAGS=-lriffet_prose)
 fi
 if [[ -n "${RIFFET_SPARKLE_PUBLIC_KEY:-}" ]]; then settings+=(RIFFET_SPARKLE_PUBLIC_KEY="$RIFFET_SPARKLE_PUBLIC_KEY"); fi
 if [[ -n "${RIFFET_APPCAST_URL:-}" ]]; then settings+=(RIFFET_APPCAST_URL="$RIFFET_APPCAST_URL"); fi
@@ -66,6 +91,20 @@ plist() { /usr/libexec/PlistBuddy -c "Print $1" "$APP/Contents/Info.plist"; }
 SHORT_VERSION="$(plist CFBundleShortVersionString)"
 BUILD="$(plist CFBundleVersion)"
 [[ "$SHORT_VERSION" == "${VERSION%%-*}" ]] || { echo "release: the app is $SHORT_VERSION, package.json is $VERSION; run pnpm version:check" >&2; exit 1; }
+
+# Fail loudly if the native prose engine did not actually link: a release must not silently ship the
+# old swift-markdown fallback. The symbol survives normal -S stripping; the archive dSYM is the fallback.
+if [[ "$PROSE_DISABLED" != "1" ]]; then
+  BIN="$APP/Contents/MacOS/Riffet"
+  if ! nm "$BIN" 2>/dev/null | grep -q 'riffet_prose'; then
+    DSYM="$(find "$ARCHIVE/dSYMs" -path '*/Riffet.app.dSYM/Contents/Resources/DWARF/Riffet' 2>/dev/null | head -1 || true)"
+    if [[ -z "$DSYM" ]] || ! nm "$DSYM" 2>/dev/null | grep -q 'riffet_prose'; then
+      echo "error: RiffetProse is not linked into $BIN; refusing to ship the swift-markdown fallback" >&2
+      exit 1
+    fi
+  fi
+  echo "release: RiffetProse linked"
+fi
 
 notary=()
 if [[ -n "${RIFFET_NOTARY_KEY:-}" ]]; then
