@@ -16,5 +16,6 @@ export const builtinWebPlugins: BuiltinWebPlugin[] = [
   { id: 'riffet.trace', load: () => import('./riffet/trace/web/index.js') },
   { id: 'riffet.code-studio', load: () => import('./riffet/code-studio/web/index.js') },
   { id: 'riffet.browser', load: () => import('./riffet/browser/web/index.js') },
+  { id: 'riffet.mobile-virtual-screen', load: () => import('./riffet/mobile-virtual-screen/web/index.js') },
   { id: 'riffet.cursor', load: () => import('./riffet/cursor/web/index.js') },
 ];

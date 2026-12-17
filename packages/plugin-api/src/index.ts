@@ -402,6 +402,42 @@ export interface PluginDeviceCallResult {
   files?: PluginDeviceCallFile[];
 }
 
+/** Live status of an Android phone's R4/T2 hidden background virtual display. */
+export interface PluginVirtualDisplayStatus {
+  deviceId: string;
+  adbState: 'ready' | 'no-adb' | 'absent' | 'unauthorized';
+  dexReady: boolean;
+  running: boolean;
+  displayId?: number;
+  width?: number;
+  height?: number;
+  dpi?: number;
+  trusted?: boolean;
+  ownFocus?: boolean;
+}
+
+/** One captured frame from an Android phone's hidden background virtual display. */
+export interface PluginVirtualDisplayFrame {
+  deviceId: string;
+  displayId: number;
+  width: number;
+  height: number;
+  jpegBase64: string;
+  timestampMs: number;
+  secure: boolean;
+}
+
+/** Session-scoped R4/T2 background virtual display controls exposed to in-process plugins. */
+export interface PluginVirtualDisplayHost {
+  status(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayStatus>;
+  launch(sessionId: string, req: { deviceId?: string; packageName: string; component?: string; width?: number; height?: number; dpi?: number }): Promise<{ deviceId: string; displayId: number; packageName: string }>;
+  capture(sessionId: string, req?: { deviceId?: string; maxEdge?: number; quality?: number }): Promise<PluginVirtualDisplayFrame>;
+  tap(sessionId: string, req: { deviceId?: string; x: number; y: number; holdMs?: number }): Promise<void>;
+  drag(sessionId: string, req: { deviceId?: string; points: Array<{ x: number; y: number }>; durationMs?: number }): Promise<void>;
+  key(sessionId: string, req: { deviceId?: string; keyCode: number }): Promise<void>;
+  stop(sessionId: string, deviceId?: string): Promise<void>;
+}
+
 /** What an in-process plugin may ask of the paired phones bound to a conversation. */
 export interface PluginDevicesHost {
   /** The snapshot's devices that are still paired; a revoked device is dropped. */
@@ -421,6 +457,8 @@ export interface PluginDevicesHost {
     timeoutSeconds?: number;
     signal?: AbortSignal;
   }): Promise<PluginDeviceCallResult>;
+  /** R4/T2 hidden background virtual display controls for paired Android phones bound to the session. */
+  virtualDisplay?: PluginVirtualDisplayHost;
 }
 
 export interface PluginHost {

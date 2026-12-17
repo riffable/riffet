@@ -15,6 +15,7 @@ import { droid } from './riffet/droid/index.js';
 import { grok } from './riffet/grok/index.js';
 import { mobileReflex } from './riffet/mobile-reflex/index.js';
 import { mobileTurnGame } from './riffet/mobile-turn-game/index.js';
+import { mobileVirtualScreen } from './riffet/mobile-virtual-screen/index.js';
 import { trace } from './riffet/trace/index.js';
 import { translate } from './riffet/translate/index.js';
 
@@ -25,6 +26,7 @@ export const builtinPlugins: Plugin[] = [
   droid,
   mobileReflex,
   mobileTurnGame,
+  mobileVirtualScreen,
   canvas,
   trace,
   codeStudio,

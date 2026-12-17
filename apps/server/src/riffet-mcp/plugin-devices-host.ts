@@ -1,9 +1,11 @@
-import type { PluginDeviceCallFile, PluginDeviceCallResult, PluginDevicesHost } from '@riffet/plugin-api';
+import type { PluginDeviceCallFile, PluginDeviceCallResult, PluginDevicesHost, PluginVirtualDisplayHost } from '@riffet/plugin-api';
 import { materializeAttachment } from '../backends/attachments.js';
 import type { Auth } from '../auth.js';
+import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { deviceGroupIds, type DeviceChannel, type StoredDeviceCall } from './devices.js';
+import type { T2Bridge } from './t2-bridge.js';
 
 /*
  * The `host.devices` port for in-process plugins: the same session-bound, control-gated `plugin.call`
@@ -22,6 +24,7 @@ export interface PluginDevicesHostDeps {
   auth: Auth;
   devices: DeviceChannel;
   workspace: WorkspaceService;
+  t2?: T2Bridge;
 }
 
 const failure = (deviceId: string, code: string, message: string): PluginDeviceCallResult => ({ ok: false, deviceId, code, message });
@@ -123,5 +126,79 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
         return failure(deviceId, 'DEVICE_CALL_FAILED', error instanceof Error ? error.message : 'The device call failed');
       }
     },
+
+    ...(deps.t2 ? {
+      virtualDisplay: ((): PluginVirtualDisplayHost => {
+        const t2 = deps.t2!;
+        const resolveAndroid = (sessionId: string, requested?: string): { deviceId: string; bound: string[] } => {
+          const bound = boundDeviceIds(deps, sessionId);
+          const android = bound.filter(id => deps.auth.device(id)?.platform === 'android');
+          let deviceId = typeof requested === 'string' && requested.trim() ? requested.trim() : undefined;
+          if (!deviceId) {
+            if (android.length === 0) throw new AppError('DEVICE_NOT_ALLOWED', 'No Android device bound to this conversation', 403);
+            if (android.length > 1) throw new AppError('DEVICE_REQUIRED', `deviceId is required: one of ${android.join(', ')}`, 400);
+            deviceId = android[0]!;
+          }
+          if (!bound.includes(deviceId)) throw new AppError('DEVICE_NOT_ALLOWED', `${deviceId} is not bound to this conversation`, 403);
+          const dev = deps.auth.device(deviceId);
+          if (!dev || dev.platform !== 'android') throw new AppError('DEVICE_NOT_ALLOWED', 'Virtual display requires a paired Android device', 403);
+          if (dev.allowControl !== true) throw new AppError('DEVICE_NOT_ALLOWED', `${dev.name} does not allow being controlled`, 403);
+          return { deviceId, bound };
+        };
+        return {
+          async status(sessionId, requested) {
+            const { deviceId, bound } = resolveAndroid(sessionId, requested);
+            const st = await t2.getStatus(deviceId, bound);
+            return {
+              deviceId,
+              adbState: st.adbState,
+              dexReady: st.dexReady,
+              running: st.running,
+              ...(st.session ? {
+                displayId: st.session.displayId,
+                width: st.session.width,
+                height: st.session.height,
+                dpi: st.session.dpi,
+                trusted: st.session.trusted,
+                ownFocus: st.session.ownFocus,
+              } : {}),
+            };
+          },
+          async launch(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            const res = await t2.launch(deviceId, bound, { packageName: req.packageName, ...(req.component ? { component: req.component } : {}) }, {
+              ...(req.width !== undefined ? { width: req.width } : {}),
+              ...(req.height !== undefined ? { height: req.height } : {}),
+              ...(req.dpi !== undefined ? { dpi: req.dpi } : {}),
+            });
+            return { deviceId, displayId: res.displayId, packageName: req.packageName };
+          },
+          async capture(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req?.deviceId);
+            const cap = await t2.capture(deviceId, bound, {
+              ...(req?.maxEdge !== undefined ? { maxEdge: req.maxEdge } : {}),
+              ...(req?.quality !== undefined ? { quality: req.quality } : {}),
+            });
+            return { deviceId, displayId: cap.displayId, width: cap.width, height: cap.height, jpegBase64: cap.jpegBase64, timestampMs: cap.timestampMs, secure: cap.secure };
+          },
+          async tap(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            await t2.tap(deviceId, bound, { x: req.x, y: req.y, ...(req.holdMs !== undefined ? { holdMs: req.holdMs } : {}) });
+          },
+          async drag(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            await t2.drag(deviceId, bound, { points: req.points, ...(req.durationMs !== undefined ? { durationMs: req.durationMs } : {}) });
+          },
+          async key(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            await t2.key(deviceId, bound, { keyCode: req.keyCode });
+          },
+          async stop(sessionId, requested) {
+            const { deviceId } = resolveAndroid(sessionId, requested);
+            await t2.stop(deviceId);
+          },
+        };
+      })(),
+    } : {}),
   };
 }

@@ -84,7 +84,7 @@ export interface RoomReadTools {
 
 /** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; t2?: T2Bridge; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   terminal?: () => TerminalMcpHost | undefined;
@@ -131,7 +131,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
 
   /** One T2 bridge for this server, lazily built so sessions without Android phones pay nothing. */
   private t2Bridge(): T2Bridge {
-    if (!this.t2) this.t2 = new T2Bridge({ auth: this.deps.auth });
+    if (!this.t2) this.t2 = this.deps.t2 ?? new T2Bridge({ auth: this.deps.auth });
     return this.t2;
   }
 
