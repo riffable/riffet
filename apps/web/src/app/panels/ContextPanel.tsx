@@ -84,11 +84,25 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
   /** Shells of the project without a tab here: started on another device, or whose tab was closed in another project's view. */
   const untabbed = useMemo(() => terminals.filter((terminal) => !panelTabs.includes(terminalTab(terminal.id))), [terminals, panelTabs]);
 
-  /** Own views that keep their state once shown until the panel closes or the project changes. */
+  /** Views that keep their mounted shell once opened until their tab is closed or the project changes. */
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
-    if (hostSidebarBodies[current]?.keepAlive) setKept((previous) => previous.has(current) ? previous : new Set(previous).add(current));
-  }, [current]);
+    const own = hostSidebarBodies[current];
+    const isPluginView = !own && current !== START_TAB && !terminalOfTab(current) && views.some((view) => view.id === current);
+    if (own?.keepAlive || isPluginView) {
+      setKept((previous) => (previous.has(current) ? previous : new Set(previous).add(current)));
+    }
+  }, [current, views]);
+  // Release any kept view whose tab was closed so its resources unmount cleanly.
+  useEffect(() => {
+    const open = new Set(tabs);
+    setKept((previous) => {
+      let stale = false;
+      for (const id of previous) { if (!open.has(id)) { stale = true; break; } }
+      if (!stale) return previous;
+      return new Set([...previous].filter((id) => open.has(id)));
+    });
+  }, [tabs]);
 
   // Shells in the same folder read alike; the second and later get a number, in the order they started.
   const shellNames = useMemo(() => {
@@ -205,7 +219,12 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
             </Suspense>
           );
         }
-        return shown ? <PluginView key={view.id} entry={view} projectId={project.id} sessionId={sessionId} visible={panelOpen} /> : null;
+        if (!shown && !kept.has(view.id)) return null;
+        return (
+          <div key={view.id} className={shown ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            <PluginView entry={view} projectId={project.id} sessionId={sessionId} visible={panelOpen && shown} />
+          </div>
+        );
       })}
       {shells && terminals.length > 0 && (
         <TerminalPane

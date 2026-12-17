@@ -50,6 +50,11 @@ export function deviceGroupIds(session: Pick<Session, 'toolGroups'>): string[] {
   return (session.toolGroups ?? []).filter(group => group.startsWith('device:')).map(group => group.slice('device:'.length));
 }
 
+/** High-frequency live-stream plugin calls never persist to SQLite or replay after a restart. */
+function isEphemeralCall(capability: DeviceCapability, args: Record<string, unknown>): boolean {
+  return capability === 'plugin.call' && args.pluginId === 'riffet.mobile.virtual-screen';
+}
+
 /**
  * The device channel (docs/DEVICES.md §3): who is connected, the persisted call queue and the
  * leases derived from pending wake-ups. A call is written to the settings table before it is sent,
@@ -64,6 +69,8 @@ export class DeviceChannel {
   private readonly waiters = new Map<string, Set<(call: StoredDeviceCall) => void>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly appearanceWriters = new Map<string, { deviceId: string; writer: Writer }>();
+  /** In-memory table for high-frequency virtual-screen frames/touches (zero SQLite I/O). */
+  private readonly ephemeral = new Map<string, StoredDeviceCall>();
   private readonly offRevoked: () => void;
   /** What conversations did on device screens; written by the MCP service, read by the session route. */
   readonly audit: DeviceAuditLog;
@@ -72,13 +79,24 @@ export class DeviceChannel {
 
   constructor(private readonly deps: DeviceChannelDeps) {
     this.audit = new DeviceAuditLog(deps.store);
-    for (const call of Object.values(this.read())) {
+    const existing = this.read();
+    let prunedLegacy = false;
+    for (const call of Object.values(existing)) {
+      if (isEphemeralCall(call.capability, call.args)) {
+        delete existing[call.callId];
+        prunedLegacy = true;
+        continue;
+      }
       if (call.status !== 'pending') continue;
       if (call.capability === 'riffet.appearance') this.appearanceInterrupted(call.callId);
       else this.arm(call);
     }
+    if (prunedLegacy) this.write(existing);
     // Its streams are already closed; nobody can answer its calls any more.
     this.offRevoked = deps.auth.onDeviceRevoked(id => {
+      for (const call of [...this.ephemeral.values()]) {
+        if (call.deviceId === id && call.status === 'pending') this.settle(call.callId, { status: 'cancelled', error: { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' } });
+      }
       for (const call of Object.values(this.read())) {
         if (call.deviceId === id && call.status === 'pending') this.settle(call.callId, { status: 'cancelled', error: { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' } });
       }
@@ -242,7 +260,7 @@ export class DeviceChannel {
     this.deps.store.setSetting(CALLS, { ...all });
   }
 
-  get(callId: string): StoredDeviceCall | undefined { return this.read()[callId]; }
+  get(callId: string): StoredDeviceCall | undefined { return this.ephemeral.get(callId) ?? this.read()[callId]; }
 
   /**
    * Queues a call for a device and resolves once it is settled: answered, past its deadline, or
@@ -255,8 +273,9 @@ export class DeviceChannel {
       deadline: new Date(created.getTime() + input.timeoutMs).toISOString(), createdAt: created.toISOString(), deviceId: input.deviceId, status: 'pending',
     };
     const appearance = call.capability === 'riffet.appearance';
+    const ephemeral = isEphemeralCall(call.capability, call.args);
     const writer = appearance ? [...this.streams.get(call.deviceId) ?? []].at(-1) : undefined;
-    if (appearance && (!writer || input.signal?.aborted)) return Promise.resolve({
+    if ((appearance || ephemeral) && (!this.online(call.deviceId) || input.signal?.aborted)) return Promise.resolve({
       ...call, status: 'cancelled', settledAt: call.createdAt,
       error: input.signal?.aborted ? { code: 'DEVICE_CALL_CANCELLED', message: 'The call was cancelled' }
         : { code: 'DEVICE_UNREACHABLE', message: 'The Riffet device is offline' },
@@ -265,7 +284,8 @@ export class DeviceChannel {
       const listeners = new Set<(call: StoredDeviceCall) => void>([resolve]);
       this.waiters.set(call.callId, listeners);
     });
-    this.write({ ...this.read(), [call.callId]: call });
+    if (ephemeral) this.ephemeral.set(call.callId, call);
+    else this.write({ ...this.read(), [call.callId]: call });
     this.arm(call);
     if (writer) this.appearanceWriters.set(call.callId, { deviceId: call.deviceId, writer });
     this.deliver(call, writer ? [writer] : undefined);
@@ -282,7 +302,7 @@ export class DeviceChannel {
     clearTimeout(this.timers.get(call.callId));
     const timer = setTimeout(() => {
       this.timers.delete(call.callId);
-      const current = this.read()[call.callId];
+      const current = this.ephemeral.get(call.callId) ?? this.read()[call.callId];
       if (!current || current.status !== 'pending') return;
       const seconds = Math.round((Date.parse(current.deadline) - Date.parse(current.createdAt)) / 1000);
       this.settle(call.callId, current.deliveredAt
@@ -303,6 +323,11 @@ export class DeviceChannel {
     if (!writers.length) return;
     for (const writer of writers) { try { writer('call', deviceCall(call)); } catch { /* a broken stream closes on its own */ } }
     if (call.deliveredAt) return;
+    const mem = this.ephemeral.get(call.callId);
+    if (mem) {
+      if (mem.status === 'pending' && !mem.deliveredAt) this.ephemeral.set(call.callId, { ...mem, deliveredAt: new Date().toISOString() });
+      return;
+    }
     const all = this.read(), current = all[call.callId];
     if (!current || current.status !== 'pending' || current.deliveredAt) return;
     this.write({ ...all, [call.callId]: { ...current, deliveredAt: new Date().toISOString() } });
@@ -310,10 +335,18 @@ export class DeviceChannel {
 
   /** Ends a pending call once; read and write are synchronous, so two endings cannot both apply. */
   private settle(callId: string, patch: Pick<StoredDeviceCall, 'status'> & Partial<StoredDeviceCall>): StoredDeviceCall | undefined {
-    const all = this.read(), current = all[callId];
-    if (!current || current.status !== 'pending') return current;
-    const next: StoredDeviceCall = { ...current, ...patch, settledAt: new Date().toISOString() };
-    this.write({ ...all, [callId]: next });
+    const mem = this.ephemeral.get(callId);
+    let next: StoredDeviceCall;
+    if (mem) {
+      if (mem.status !== 'pending') return mem;
+      next = { ...mem, ...patch, settledAt: new Date().toISOString() };
+      this.ephemeral.delete(callId);
+    } else {
+      const all = this.read(), current = all[callId];
+      if (!current || current.status !== 'pending') return current;
+      next = { ...current, ...patch, settledAt: new Date().toISOString() };
+      this.write({ ...all, [callId]: next });
+    }
     this.appearanceWriters.delete(callId);
     clearTimeout(this.timers.get(callId));
     this.timers.delete(callId);
@@ -326,7 +359,7 @@ export class DeviceChannel {
 
   /** The device's own call, or 404 for anyone else's: a device cannot learn of another's calls. */
   private own(deviceId: string, callId: string): StoredDeviceCall {
-    const call = this.read()[callId];
+    const call = this.ephemeral.get(callId) ?? this.read()[callId];
     if (!call || call.deviceId !== deviceId) throw new AppError('DEVICE_CALL_NOT_FOUND', 'No such call for this device', 404);
     return call;
   }
@@ -359,7 +392,9 @@ export class DeviceChannel {
     open();
     const attachment = await this.deps.workspace.upload(undefined, body as Parameters<WorkspaceService['upload']>[1]);
     const call = open();
-    this.write({ ...this.read(), [callId]: { ...call, fileIds: [...call.fileIds ?? [], attachment.id] } });
+    const updated = { ...call, fileIds: [...call.fileIds ?? [], attachment.id] };
+    if (this.ephemeral.has(callId)) this.ephemeral.set(callId, updated);
+    else this.write({ ...this.read(), [callId]: updated });
     return { fileId: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size };
   }
 }

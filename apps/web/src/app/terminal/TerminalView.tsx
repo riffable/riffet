@@ -744,13 +744,16 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   }, [terminal.passwordInput, clientId, send, stores]);
 
   /**
-   * Attach WebGL only while this terminal and the document are visible, and dispose it when hidden
-   * (e.g. inactive keep-alive dock tabs or backgrounded browser tabs) so scrollback and socket state
-   * stay intact without holding GPU contexts and glyph atlases.
+   * Attach WebGL once the terminal becomes visible and keep it alive across hidden keep-alive
+   * dock tab switches (bounded by `TERMINAL_BUDGET.keepAliveLimit`). Disposing `WebglAddon` on
+   * every tab switch forces xterm.js to fall back to `DomRenderer` and synchronously rebuild every
+   * row into DOM spans (`_innerRefresh` -> `_renderRows`), stalling tab switches for >1 s.
+   * WebGL is still released when the user chooses DOM rendering, when the browser tab itself is
+   * backgrounded, or on terminal unmount (line 685).
    */
   useEffect(() => {
     const term = termRef.current;
-    if (!term || !visible) return;
+    if (!term) return;
     let rafId: number | undefined;
     const cancelRefresh = () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId);
@@ -770,13 +773,13 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       webglRef.current = null;
       if (webgl) disposeWebgl(webgl);
     };
-    const updateRenderer = () => {
-      if (document.visibilityState === 'hidden') {
-        cancelRefresh();
-        detach();
-        return;
-      }
-      if (!webglRef.current && terminalRenderer !== 'dom' && useWebgl()) {
+    if (terminalRenderer === 'dom') {
+      detach();
+      if (visible) scheduleRefresh();
+      return cancelRefresh;
+    }
+    const ensureWebgl = () => {
+      if (!webglRef.current && useWebgl()) {
         let webgl: WebglAddon | undefined;
         try {
           const addon = new WebglAddon();
@@ -784,7 +787,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           addon.onContextLoss(() => {
             if (webglRef.current !== addon) return;
             detach();
-            scheduleRefresh();
+            if (visible) scheduleRefresh();
           });
           term.loadAddon(addon);
           webglRef.current = addon;
@@ -792,14 +795,26 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           if (webgl) disposeWebgl(webgl);
         }
       }
-      scheduleRefresh();
     };
-    updateRenderer();
-    document.addEventListener('visibilitychange', updateRenderer);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        cancelRefresh();
+        detach();
+        return;
+      }
+      if (visible) {
+        ensureWebgl();
+        scheduleRefresh();
+      }
+    };
+    if (visible && document.visibilityState !== 'hidden') {
+      ensureWebgl();
+      scheduleRefresh();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      document.removeEventListener('visibilitychange', updateRenderer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       cancelRefresh();
-      detach();
     };
   }, [visible, terminalRenderer, clientId, send, stores]);
 

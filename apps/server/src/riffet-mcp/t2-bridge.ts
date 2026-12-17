@@ -200,6 +200,7 @@ export interface T2WirelessConnectResult {
  * the call settles with a receipt (or an error) rather than rejecting for the device's sake.
  */
 export interface T2DeviceChannel {
+  online?(deviceId: string): boolean;
   call(req: {
     sessionId: string;
     deviceId: string;
@@ -589,9 +590,8 @@ export class T2Bridge {
 
   /** Whether the on-device plugin relay can carry T2 for this device right now. */
   canRelayViaPlugin(device: PublicDevice): boolean {
-    if (!this.deviceChannel) return false;
-    if (device.allowControl !== true) return false;
-    if (!(device.capabilities ?? []).includes('plugin.call')) return false;
+    if (!this.deviceChannel || this.deviceChannel.online?.(device.id) === false) return false;
+    if (device.allowControl !== true || !(device.capabilities ?? []).includes('plugin.call')) return false;
     return (device.mobilePlugins ?? []).some(plugin => plugin.id === T2_VIRTUAL_SCREEN_PLUGIN && plugin.enabled === true);
   }
 
@@ -627,7 +627,7 @@ export class T2Bridge {
 
   /** Map the plugin's status payload onto the server T2Status shape. */
   private async pluginStatus(device: PublicDevice, sessionId: string): Promise<T2Status> {
-    const status = await this.relayPluginOp(device, sessionId, 'status', {}, this.pluginFastTimeoutMs);
+    const status = await this.relayPluginOp(device, sessionId, 'status', {}, Math.min(this.pluginFastTimeoutMs, 4_000));
     const running = status.running === true;
     const paired = status.paired === true;
     const result: T2Status = {

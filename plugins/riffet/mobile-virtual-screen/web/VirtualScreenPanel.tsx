@@ -171,10 +171,9 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     send({ type: 'list_apps' });
   }, [send]);
 
-  const reportViewport = useCallback(() => {
-    const element = stageRef.current;
-    if (!element || !element.clientWidth || !element.clientHeight) return;
-    const edge = quantizeViewportEdge(element.clientWidth, element.clientHeight);
+  const reportViewportSize = useCallback((width: number, height: number) => {
+    if (!width || !height) return;
+    const edge = quantizeViewportEdge(width, height);
     if (viewportEdge.current === edge) return;
     viewportEdge.current = edge;
     send({ type: 'viewport', maxEdge: edge });
@@ -184,6 +183,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     if (!visible) return;
     let closed = false;
     let retry: number | undefined;
+    let openRaf: number | undefined;
     let delay = 1000;
 
     const videoStage = new VideoStage(() => canvasRef.current, {
@@ -274,6 +274,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         send({ type: 'ping', sentAt: performance.now() });
       };
       ws.onmessage = (event) => {
+        if (closed) return;
         if (event.data instanceof ArrayBuffer) {
           if (isVs2Frame(event.data)) {
             setError(null);
@@ -333,46 +334,61 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
       };
       ws.onclose = (event) => {
         if (socket.current === ws) socket.current = undefined;
+        if (closed) return;
         setLinkDown(true);
         setLatency(null);
         // Require a fresh media-info confirmation before using the pointer fast lane again.
         updateMediaCodec('jpeg');
         // 4404 (no such conversation) and 4503 (plugin off) do not improve with a quick retry.
-        if (closed || event.code === 4404) return;
+        if (event.code === 4404) return;
         retry = window.setTimeout(connect, event.code === 4503 ? 10_000 : delay);
         delay = Math.min(delay * 2, 10_000);
       };
     };
-    connect();
+    // Defer opening the socket past the tab-switch paint frame so clicking the tab never hitches.
+    openRaf = window.requestAnimationFrame(() => {
+      openRaf = undefined;
+      if (!closed) connect();
+    });
     const stop = () => {
       closed = true;
+      if (openRaf !== undefined) window.cancelAnimationFrame(openRaf);
       window.clearTimeout(retry);
-      socket.current?.close();
+      const ws = socket.current;
       socket.current = undefined;
-      videoStage.dispose();
       videoStageRef.current = null;
+      // Release WebSocket + hardware VideoDecoder off the synchronous tab-switch commit frame.
+      window.setTimeout(() => {
+        ws?.close();
+        videoStage.dispose();
+      }, 0);
     };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
   }, [sessionId, visible, signal, send, applyTarget, updateMediaCodec]);
 
-  // Match the capture edge to the actual stage long edge, debounced and quantized.
+  // Match the capture edge to the actual stage long edge using ResizeObserver's contentRect (zero forced reflow).
   useEffect(() => {
     if (!visible) return;
     const element = stageRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     let debounce: number | undefined;
-    const observer = new ResizeObserver(() => {
+    let lastWidth = 0;
+    let lastHeight = 0;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[entries.length - 1]?.contentRect;
+      if (!rect) return;
+      lastWidth = rect.width;
+      lastHeight = rect.height;
       window.clearTimeout(debounce);
-      debounce = window.setTimeout(reportViewport, VIEWPORT_DEBOUNCE_MS);
+      debounce = window.setTimeout(() => reportViewportSize(lastWidth, lastHeight), VIEWPORT_DEBOUNCE_MS);
     });
     observer.observe(element);
-    reportViewport();
     return () => {
       observer.disconnect();
       window.clearTimeout(debounce);
     };
-  }, [visible, reportViewport]);
+  }, [visible, reportViewportSize]);
 
   // Fetch the app list when the launcher popover opens or the empty virtual stage is shown.
   useEffect(() => {

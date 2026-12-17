@@ -562,8 +562,17 @@ describe('T2Bridge plugin relay fallback', () => {
     expect(status.session).toMatchObject({ deviceId: 'dev1', serial: 'wireless:on-device', displayId: 7, trusted: true, frameReady: true });
     expect(call).toHaveBeenCalledWith({
       sessionId: 'sess-1', deviceId: 'dev1', capability: 'plugin.call',
-      args: { pluginId: 'riffet.mobile.virtual-screen', op: 'status', args: {} }, timeoutMs: 15_000,
+      args: { pluginId: 'riffet.mobile.virtual-screen', op: 'status', args: {} }, timeoutMs: 4_000,
     });
+  });
+
+  it('short-circuits getStatus immediately without calling deviceChannel when the device is offline', async () => {
+    const { call, channel } = pluginResult({ running: true });
+    const offlineChannel = { ...channel, online: () => false };
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: offlineChannel });
+    const status = await h.bridge.getStatus('dev1', ALLOWED, 'sess-1');
+    expect(status).toMatchObject({ adbState: 'no-adb', running: false });
+    expect(call).not.toHaveBeenCalled();
   });
 
   it('reports absent when the plugin is neither paired nor running', async () => {

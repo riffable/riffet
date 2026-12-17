@@ -28,9 +28,13 @@ export interface SidebarBodyProps {
 const FilesPanel = lazy(() => import('./FilesPanel').then((module) => ({ default: module.FilesPanel })));
 const GitPanel = lazy(() => import('./GitPanel').then((module) => ({ default: module.GitPanel })));
 
-function ChangesBody({ project, sessionId, onError, onOpenWorktree, onWorktreeMerged }: SidebarBodyProps) {
+function ChangesBody({ project, sessionId, shown, onError, onOpenWorktree, onWorktreeMerged }: SidebarBodyProps) {
   const panelOpen = useUi((state) => state.panelOpen);
-  return <GitPanel key={project.id} project={project} sessionId={sessionId} active={panelOpen} onError={onError} onOpenWorktree={onOpenWorktree} onMerged={onWorktreeMerged} />;
+  return (
+    <div className={shown ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+      <GitPanel key={project.id} project={project} sessionId={sessionId} active={panelOpen && shown} onError={onError} onOpenWorktree={onOpenWorktree} onMerged={onWorktreeMerged} />
+    </div>
+  );
 }
 
 /**
@@ -40,5 +44,5 @@ function ChangesBody({ project, sessionId, onError, onOpenWorktree, onWorktreeMe
  */
 export const hostSidebarBodies: Readonly<Record<string, { Body: ComponentType<SidebarBodyProps>; keepAlive?: boolean }>> = {
   files: { Body: FilesPanel, keepAlive: true },
-  changes: { Body: ChangesBody },
+  changes: { Body: ChangesBody, keepAlive: true },
 };
