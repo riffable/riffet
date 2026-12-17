@@ -1,7 +1,7 @@
 {
   "name": "riffet",
   "version": "0.15.0",
-  "buildNumber": 26121601,
+  "buildNumber": 26121701,
   "private": true,
   "type": "module",
   "description": "A self-hosted workbench and personal assistant for Cursor, Codex, Claude Code, Antigravity, TRAE CLI, Factory Droid, DeepSeek Harness and pi, reachable from a browser, Mac, phone or Feishu",
