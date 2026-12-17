@@ -85,6 +85,8 @@ crates/riffet-index/dist/
 crates/riffet-prose/target/
 crates/riffet-prose/dist/
 /bin/prose/
+# R4/T2 Android shell VirtualDisplay daemon dex (built via scripts/build-t2-dex.mjs)
+/bin/t2/
 apps/web/src/lib/generated/riffet_prose.wasm
 apps/mobile/shared/src/androidMain/jniLibs/
 

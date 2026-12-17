@@ -22,6 +22,8 @@ import type { NoticeLog } from './notices.js';
 import { isWindowDevice, WINDOW_TOOLS } from './window.js';
 import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHelp } from './screen.js';
 import { isPluginCallDevice, PLUGIN_CALL_TOOLS } from './plugin-call.js';
+import { T2Bridge } from './t2-bridge.js';
+import { callT2Tool, T2_TOOL_NAMES, t2ToolDefinitions } from './t2-tools.js';
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
 import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
@@ -107,6 +109,7 @@ export interface RiffetMcpCatalogSnapshot {
   screen: readonly ToolDefinition[];
   window: readonly ToolDefinition[];
   pluginCall: readonly ToolDefinition[];
+  virtual: readonly ToolDefinition[];
   terminal: readonly ToolDefinition[];
   assistant: readonly ToolDefinition[];
   capabilities: ReadonlyArray<{ id: string; domain: string; description: string; inputSchema?: Record<string, unknown> }>;
@@ -123,12 +126,19 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   /** Provisional credentials not yet adopted, by owner: the project whose new conversation they list tools for. */
   private readonly drafts = new Map<string, string>();
   private catalog?: CapabilityCatalog;
+  private t2?: T2Bridge;
   constructor(private readonly deps: RiffetMcpDeps) {}
+
+  /** One T2 bridge for this server, lazily built so sessions without Android phones pay nothing. */
+  private t2Bridge(): T2Bridge {
+    if (!this.t2) this.t2 = new T2Bridge({ auth: this.deps.auth });
+    return this.t2;
+  }
 
   registerCapabilities(catalog: CapabilityCatalog): void {
     const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...TERMINAL_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
       ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name,
-      ...PLUGIN_CALL_TOOLS.map(tool => tool.name)]);
+      ...PLUGIN_CALL_TOOLS.map(tool => tool.name), ...T2_TOOL_NAMES]);
     for (const name of catalog.commands.keys()) {
       if (reserved.has(name)) throw new Error(`Duplicate Riffet tool: ${name}`);
     }
@@ -176,6 +186,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       screen: [...SCREEN_TOOLS.map(deviceDef), SCREEN_HELP_TOOL],
       window: WINDOW_TOOLS.map(deviceDef),
       pluginCall: PLUGIN_CALL_TOOLS.map(deviceDef),
+      virtual: t2ToolDefinitions([], {}),
       terminal: TERMINAL_TOOLS,
       assistant: assistantTools,
       capabilities: this.catalog?.entries().map(entry => ({
@@ -308,6 +319,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return this.devicesOf(session).some(id => isPluginCallDevice(this.deps.auth.device(id)!));
   }
 
+  /** Whether the snapshot has an Android phone the T2 adb virtual-display bridge can drive. */
+  private virtualTools(session: Session): boolean {
+    return this.devicesOf(session).some(id => this.deps.auth.device(id)?.platform === 'android');
+  }
+
   /** The snapshot's plugin groups whose plugin is on now, in the snapshot's order. */
   private pluginGroupsOf(session: Session) {
     const selected = session.toolGroups ?? [];
@@ -317,7 +333,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   }
 
   private reserved(name: string): boolean {
-    return CORE_NAMES.has(name) || TERMINAL_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
+    return CORE_NAMES.has(name) || TERMINAL_NAMES.has(name) || T2_TOOL_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
   }
 
   pluginToolGroups(session: Session): Array<{ id: string; tools: string[] }> {
@@ -424,7 +440,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       device: { type: 'string', enum: devices, description: `Which device: ${devices.map(id => `${id} (${names[id]})`).join(', ')}.${devices.length === 1 ? ' May be omitted.' : ''}` },
       timeoutSeconds: { type: 'number', description: 'How long to wait for the device, in seconds.' },
     };
-    const screen = this.screenTools(session), windows = this.windowTools(session), pluginCalls = this.pluginCallTools(session);
+    const screen = this.screenTools(session), windows = this.windowTools(session), pluginCalls = this.pluginCallTools(session), virtual = this.virtualTools(session);
     const listed = (tool: DeviceTool, errors: string) => ({
       name: tool.name,
       description: `${tool.description} Errors: ${errors}.`,
@@ -435,6 +451,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       ...(windows ? WINDOW_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
       ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
       ...(pluginCalls ? PLUGIN_CALL_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
+      ...(virtual ? t2ToolDefinitions(devices, names) : []),
     ];
   }
 
@@ -550,6 +567,18 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         return textResult({ ...result });
       } catch (error) {
         if (error instanceof AppError) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if (typeof raw.name === 'string' && T2_TOOL_NAMES.has(raw.name)) {
+      const t2Devices = this.devicesOf(session);
+      if (!t2Devices.some(id => this.deps.auth.device(id)?.platform === 'android')) {
+        return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires a paired Android phone in this conversation`);
+      }
+      try {
+        return await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal });
+      } catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;
       }
     }

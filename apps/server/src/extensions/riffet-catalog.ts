@@ -29,6 +29,7 @@ export interface RiffetCatalogMcp {
   screen: readonly RiffetCatalogTool[];
   window: readonly RiffetCatalogTool[];
   pluginCall?: readonly RiffetCatalogTool[];
+  virtual?: readonly RiffetCatalogTool[];
   assistant: readonly RiffetCatalogTool[];
   capabilities: ReadonlyArray<{ id: string; domain: string; description: string; inputSchema?: Record<string, unknown> }>;
   plugins: ReadonlyArray<{ id: string; owner: string; toolPrefix: string; enabled: boolean; tools: readonly RiffetCatalogTool[] }>;
@@ -270,7 +271,7 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
     }],
   });
 
-  const deviceToolCount = input.mcp.device.length + input.mcp.screen.length + input.mcp.window.length + (input.mcp.pluginCall?.length ?? 0);
+  const deviceToolCount = input.mcp.device.length + input.mcp.screen.length + input.mcp.window.length + (input.mcp.pluginCall?.length ?? 0) + (input.mcp.virtual?.length ?? 0);
   const deviceRows = input.devices.length
     ? [
         '| 设备名称 | 平台 | 在线 | 允许控制 | 能力 |',
@@ -310,6 +311,9 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
         '## 手机插件桥接工具',
         '',
         renderToolsMarkdown(input.mcp.pluginCall ?? []),
+        '## 后台虚拟屏工具（T2）',
+        '',
+        renderToolsMarkdown(input.mcp.virtual ?? []),
       ].join('\n'),
     }],
   });
