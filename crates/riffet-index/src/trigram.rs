@@ -838,6 +838,18 @@ struct TrigramState {
     shared_base: bool,
 }
 
+type FailedLoadStamp = (
+    Option<(u64, u64)>,
+    Option<(u64, u64)>,
+    Option<String>,
+    u64,
+);
+
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let md = fs::metadata(path).ok()?;
+    Some((md.len(), metadata_mtime_ns(&md)))
+}
+
 pub struct TrigramIndex {
     root: PathBuf,
     state_dir: PathBuf,
@@ -851,6 +863,13 @@ pub struct TrigramIndex {
     /// `base` paired with stale `tombstone`/`delta` or an uninitialized overlay.
     state: RwLock<TrigramState>,
     git: RwLock<GitInfo>,
+    /// Serializes cold `load_if_exists` attempts so concurrent RPCs never mmap
+    /// and diff the same on-disk segment in parallel.
+    load_lock: Mutex<()>,
+    /// Remembers the `(wt_stamp, shared_stamp, head_oid, index_mtime_ns)` of a
+    /// failed `load_if_exists` so repeated `index_status` polls do not keep
+    /// reloading a diverged on-disk segment before a rebuild replaces it.
+    last_failed_load: Mutex<Option<FailedLoadStamp>>,
     /// Set when a shared base is present but too divergent to overlay; the
     /// next build then publishes a private per-root `wt-*` segment.
     diverged: AtomicBool,
@@ -883,6 +902,15 @@ fn build_overlay_for_paths(
     segment: &BaseSegment,
     rel_paths: &[String],
 ) -> (DeltaOverlay, Tombstone) {
+    build_overlay_for_paths_with_table(root, segment, rel_paths, None)
+}
+
+fn build_overlay_for_paths_with_table(
+    root: &Path,
+    segment: &BaseSegment,
+    rel_paths: &[String],
+    table: Option<&PathTable>,
+) -> (DeltaOverlay, Tombstone) {
     let mut normalized: Vec<String> = rel_paths
         .iter()
         .filter_map(|p| {
@@ -897,7 +925,12 @@ fn build_overlay_for_paths(
         .par_iter()
         .map(|rel| {
             let doc = segment.doc_for_path(rel);
-            let delta = read_delta_file(root, rel);
+            let allowed = table.is_none_or(|t| t.contains_file(rel));
+            let delta = if allowed {
+                read_delta_file(root, rel)
+            } else {
+                None
+            };
             (rel.clone(), doc, delta)
         })
         .collect();
@@ -997,6 +1030,8 @@ impl TrigramIndex {
                 shared_base: false,
             }),
             git: RwLock::new(git),
+            load_lock: Mutex::new(()),
+            last_failed_load: Mutex::new(None),
             diverged: AtomicBool::new(false),
         }
     }
@@ -1134,12 +1169,31 @@ impl TrigramIndex {
         if self.state.read().unwrap().base.is_some() {
             return true;
         }
+        let _load_guard = self.load_lock.lock().unwrap();
+        if self.state.read().unwrap().base.is_some() {
+            return true;
+        }
 
-        // 1. Per-root private base wins.
+        let current_git = detect_git_info(&self.root);
+        let load_stamp: FailedLoadStamp = (
+            file_stamp(&self.wt_base_path),
+            self.shared_base_path.as_deref().and_then(file_stamp),
+            current_git.head_oid.clone(),
+            current_git.index_mtime_ns,
+        );
+        if load_stamp.0.is_none() && load_stamp.1.is_none() {
+            return false;
+        }
+        if self.last_failed_load.lock().unwrap().as_ref() == Some(&load_stamp) {
+            return false;
+        }
+
+        // 1. Per-root private base wins when fresh; if stale/diverged, fall
+        // through to the shared git-common base instead of stranding callers.
+        let mut wt_was_stale = false;
         if self.wt_base_path.exists() {
             match BaseSegment::load(&self.wt_base_path) {
                 Ok(segment) => {
-                    let current_git = detect_git_info(&self.root);
                     *self.git.write().unwrap() = current_git.clone();
                     let reconciled = if current_git.git_dir.is_some() {
                         let base_oid = if segment.header.head_oid.is_empty() {
@@ -1174,11 +1228,12 @@ impl TrigramIndex {
                         st.delta = delta;
                         st.tombstone = tombstone;
                         st.shared_base = false;
+                        *self.last_failed_load.lock().unwrap() = None;
                         return true;
                     }
                     // Private base diverged past SHARED_MOUNT_LIMIT or git failed:
-                    // caller will rebuild a fresh private segment.
-                    return false;
+                    // fall through to try the shared base before forcing a rebuild.
+                    wt_was_stale = true;
                 }
                 Err(e) => {
                     if e.kind() == io::ErrorKind::InvalidData {
@@ -1191,7 +1246,10 @@ impl TrigramIndex {
         // 2. Shared git-common base.
         let shared_path = match &self.shared_base_path {
             Some(p) if p.exists() => p.clone(),
-            _ => return false,
+            _ => {
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
+                return false;
+            }
         };
         let segment = match load_shared_segment_cached(&shared_path) {
             Ok(s) => s,
@@ -1200,11 +1258,11 @@ impl TrigramIndex {
                 if e.kind() == io::ErrorKind::InvalidData {
                     let _ = fs::remove_file(&shared_path);
                 }
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
                 return false;
             }
         };
 
-        let current_git = detect_git_info(&self.root);
         *self.git.write().unwrap() = current_git.clone();
         let base_oid = if segment.header.head_oid.is_empty() {
             segment.header.git.head_oid.clone()
@@ -1226,6 +1284,7 @@ impl TrigramIndex {
             if root_differs {
                 self.diverged.store(true, Ordering::SeqCst);
             }
+            *self.last_failed_load.lock().unwrap() = Some(load_stamp);
             return false;
         }
 
@@ -1248,12 +1307,75 @@ impl TrigramIndex {
                 st.delta = delta;
                 st.tombstone = tombstone;
                 st.shared_base = is_overlay_mount;
+                drop(st);
+                *self.last_failed_load.lock().unwrap() = None;
+                if wt_was_stale && self.wt_base_path != self.base_path() {
+                    let _ = fs::remove_file(&self.wt_base_path);
+                }
                 true
             }
             _ => {
                 // Diverged too far (or git unavailable / untracked dir overflow):
                 // build a private per-root base (or owner rebuild).
                 if is_overlay_mount {
+                    self.diverged.store(true, Ordering::SeqCst);
+                }
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
+                false
+            }
+        }
+    }
+
+    /// Re-diff any mounted git base (primary checkout or linked worktree) against
+    /// the current working tree and swap in fresh overlays without rewriting the
+    /// immutable `base.tidx`. Respects `table` so newly ignored files are
+    /// tombstoned instead of re-indexed. Returns `false` if not ready, not a git
+    /// repo, or diverged past [`SHARED_MOUNT_LIMIT`].
+    pub fn refresh_git_overlay(&self, table: &PathTable) -> bool {
+        let (base_arc, is_shared) = {
+            let st = self.state.read().unwrap();
+            match st.base.as_ref() {
+                Some(b) => (Arc::clone(b), st.shared_base),
+                None => return false,
+            }
+        };
+        let current_git = detect_git_info(&self.root);
+        *self.git.write().unwrap() = current_git.clone();
+        if current_git.git_dir.is_none() {
+            return false;
+        }
+        let base_oid = if base_arc.header.head_oid.is_empty() {
+            base_arc.header.git.head_oid.clone()
+        } else {
+            Some(base_arc.header.head_oid.clone())
+        };
+        if base_oid.is_none() && current_git.head_oid.is_some() {
+            if is_shared {
+                self.diverged.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        match self.shared_diff_paths(base_oid.as_deref(), &base_arc.header.base_dirty_paths) {
+            Some(diffs) if diffs.len() <= SHARED_MOUNT_LIMIT => {
+                let (delta, tombstone) = if diffs.is_empty() {
+                    (DeltaOverlay::default(), Tombstone::new())
+                } else {
+                    build_overlay_for_paths_with_table(&self.root, &base_arc, &diffs, Some(table))
+                };
+                let mut st = self.state.write().unwrap();
+                if st
+                    .base
+                    .as_ref()
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &base_arc))
+                {
+                    st.delta = delta;
+                    st.tombstone = tombstone;
+                    return true;
+                }
+                false
+            }
+            _ => {
+                if is_shared {
                     self.diverged.store(true, Ordering::SeqCst);
                 }
                 false
@@ -1534,6 +1656,7 @@ impl TrigramIndex {
         }
         // Atomically install the new base with empty overlays so readers never
         // observe stale doc-id tombstones against the fresh segment.
+        let remove_stale_wt = target_shared && self.wt_base_path != target_base;
         self.publish_state(
             arc,
             target_base,
@@ -1541,6 +1664,10 @@ impl TrigramIndex {
             Tombstone::new(),
             false,
         );
+        if remove_stale_wt {
+            let _ = fs::remove_file(&self.wt_base_path);
+        }
+        *self.last_failed_load.lock().unwrap() = None;
         // A successful build clears any divergence latch.
         self.diverged.store(false, Ordering::SeqCst);
         release_allocator_memory();

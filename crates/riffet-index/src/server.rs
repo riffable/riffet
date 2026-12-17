@@ -34,6 +34,13 @@ pub struct Workspace {
     watcher: Mutex<Option<WatcherHandle>>,
     last_used: Mutex<Instant>,
     last_degraded_sync: Mutex<Option<Instant>>,
+    /// Elapsed ms of the last degraded reconciliation, used to adapt the TTL
+    /// and avoid blocking interactive queries on huge monorepos.
+    last_degraded_sync_ms: AtomicU64,
+    /// Serializes degraded reconciliation so concurrent queries share one scan.
+    degraded_sync_lock: Mutex<()>,
+    /// Guards the single-flight background refresh thread for huge workspaces.
+    bg_refresh_in_flight: AtomicBool,
 }
 
 impl Workspace {
@@ -41,6 +48,72 @@ impl Workspace {
         if let Ok(mut t) = self.last_used.lock() {
             *t = Instant::now();
         }
+    }
+
+    fn degraded_sync_ttl(&self, file_count: usize) -> Duration {
+        if file_count <= 5_000 {
+            return Duration::from_millis(250);
+        }
+        let last_ms = self.last_degraded_sync_ms.load(Ordering::Relaxed);
+        let adaptive = last_ms.saturating_mul(4).clamp(1_000, 30_000);
+        if file_count > 50_000 {
+            Duration::from_millis(adaptive.max(15_000))
+        } else {
+            Duration::from_millis(adaptive)
+        }
+    }
+
+    /// Reconcile degraded watchers for interactive symbol queries (`symbol_search`,
+    /// `declarations`, `resources`). Small/medium workspaces reconcile synchronously
+    /// (single-flight) for immediate consistency; huge monorepos (`> 50k` files or
+    /// slow `git status >= 500ms`) use stale-while-revalidate in a background thread
+    /// so interactive queries never time out waiting on `git status`.
+    pub fn ensure_fresh_for_symbols(self: &Arc<Self>) {
+        let degraded = self
+            .watcher
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|w| w.is_degraded())
+            .unwrap_or(true);
+        if !degraded {
+            return;
+        }
+        let file_count = self.table_snapshot().file_count();
+        let ttl = self.degraded_sync_ttl(file_count);
+        if let Some(last) = *self.last_degraded_sync.lock().unwrap() {
+            if last.elapsed() < ttl {
+                return;
+            }
+        }
+        let last_ms = self.last_degraded_sync_ms.load(Ordering::Relaxed);
+        if file_count > 50_000 || last_ms >= 500 {
+            if self
+                .bg_refresh_in_flight
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let ws = Arc::clone(self);
+                if std::thread::Builder::new()
+                    .name("riffet-index-refresh".into())
+                    .spawn(move || {
+                        struct Reset<'a>(&'a AtomicBool);
+                        impl Drop for Reset<'_> {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::SeqCst);
+                            }
+                        }
+                        let _reset = Reset(&ws.bg_refresh_in_flight);
+                        let _ = ws.ensure_fresh_for_index();
+                    })
+                    .is_err()
+                {
+                    self.bg_refresh_in_flight.store(false, Ordering::SeqCst);
+                }
+            }
+            return;
+        }
+        let _ = self.ensure_fresh_for_index();
     }
 
     /// Acquire a cheap `Arc` snapshot of the current `PathTable` without
@@ -82,16 +155,21 @@ impl Workspace {
             return true;
         }
         let file_count = self.table_snapshot().file_count();
-        let ttl = if file_count > 5_000 {
-            Duration::from_millis(1_000)
-        } else {
-            Duration::from_millis(250)
-        };
+        let ttl = self.degraded_sync_ttl(file_count);
         if let Some(last) = *self.last_degraded_sync.lock().unwrap() {
             if last.elapsed() < ttl {
                 return true;
             }
         }
+        let _sync_guard = self.degraded_sync_lock.lock().unwrap();
+        let file_count = self.table_snapshot().file_count();
+        let ttl = self.degraded_sync_ttl(file_count);
+        if let Some(last) = *self.last_degraded_sync.lock().unwrap() {
+            if last.elapsed() < ttl {
+                return true;
+            }
+        }
+        let started = Instant::now();
         let prev_git = self.index.git_info();
         if prev_git.git_dir.is_some() {
             let cur_git = trigram::detect_git_info(&self.root);
@@ -155,10 +233,16 @@ impl Workspace {
                     if head_changed {
                         self.index.set_git_info(cur_git);
                     }
+                    self.last_degraded_sync_ms
+                        .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
                     *self.last_degraded_sync.lock().unwrap() = Some(Instant::now());
                     return true;
                 }
-                _ => return false,
+                _ => {
+                    self.last_degraded_sync_ms
+                        .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+                    return false;
+                }
             }
         }
         if file_count <= 5_000 {
@@ -176,6 +260,8 @@ impl Workspace {
             if self.symbols.is_ready() {
                 self.symbols.reconcile_small_stat_with_table(&fresh_table);
             }
+            self.last_degraded_sync_ms
+                .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
             *self.last_degraded_sync.lock().unwrap() = Some(Instant::now());
             return true;
         }
@@ -396,6 +482,9 @@ impl ManagerInner {
             watcher: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
             last_degraded_sync: Mutex::new(None),
+            last_degraded_sync_ms: AtomicU64::new(0),
+            degraded_sync_lock: Mutex::new(()),
+            bg_refresh_in_flight: AtomicBool::new(false),
         });
 
         // Start the filesystem watcher, forwarding messages to the reconciler.
@@ -870,7 +959,15 @@ fn native_index_status(ws: &Workspace) -> Value {
 }
 
 fn reconcile_loop(mgr: Manager, rx: std::sync::mpsc::Receiver<(PathBuf, WatchMsg)>) {
-    while let Ok((root, msg)) = rx.recv() {
+    let mut deferred: VecDeque<(PathBuf, WatchMsg)> = VecDeque::new();
+    loop {
+        let (root, msg) = match deferred.pop_front() {
+            Some(item) => item,
+            None => match rx.recv() {
+                Ok(item) => item,
+                Err(_) => break,
+            },
+        };
         if mgr.shutdown.load(Ordering::SeqCst) {
             break;
         }
@@ -913,22 +1010,25 @@ fn reconcile_loop(mgr: Manager, rx: std::sync::mpsc::Receiver<(PathBuf, WatchMsg
                 mgr.emit_workspace_changed(&root, "dirty", Some(&safe_paths));
             }
             WatchMsg::Rescan => {
+                // Coalesce any back-to-back queued Rescan/Dirty events for the
+                // same root while preserving events for other workspaces.
+                while let Ok((next_root, next_msg)) = rx.try_recv() {
+                    if next_root != root {
+                        deferred.push_back((next_root, next_msg));
+                    }
+                }
+                deferred.retain(|(r, _)| r != &root);
+
                 if let Ok(scanned) = scan_workspace_paths(&root, Some(&mgr.state_dir)) {
                     let table = Arc::new(scanned);
                     *ws.table.write().unwrap() = Arc::clone(&table);
-                    if ws.index.is_ready() {
-                        // On a shared worktree mount, re-diff and refresh the
-                        // overlay without writing a duplicate private `wt-*`
-                        // segment; only fall back to private on divergence.
-                        if !ws.index.is_shared_base() || !ws.index.refresh_shared_overlay() {
-                            let _ = ws.index.rebuild(&table);
-                        }
+                    if ws.index.is_ready() && !ws.index.refresh_git_overlay(&table) {
+                        let _ = ws.index.rebuild(&table);
                     }
-                    if ws.symbols.is_ready() {
-                        if !ws.symbols.is_shared_base() || !ws.symbols.refresh_shared_overlay() {
-                            let _ = ws.symbols.rebuild_for_rescan(&table);
-                        }
+                    if ws.symbols.is_ready() && !ws.symbols.refresh_git_overlay(&table) {
+                        let _ = ws.symbols.rebuild_for_rescan(&table);
                     }
+                    *ws.last_degraded_sync.lock().unwrap() = Some(Instant::now());
                     mgr.emit_workspace_changed(&root, "rescan", None);
                 }
             }
@@ -1446,7 +1546,7 @@ fn dispatch_request(
                 Err(e) => return err(&e.code, e.message),
             };
             if ws.symbols.load_if_exists() {
-                ws.ensure_fresh_for_index();
+                ws.ensure_fresh_for_symbols();
             }
             let items = ws.symbols.search(&query, types_only, limit);
             let index = ws.symbols.status();
@@ -1472,7 +1572,7 @@ fn dispatch_request(
                 Err(e) => return err(&e.code, e.message),
             };
             if ws.symbols.load_if_exists() {
-                ws.ensure_fresh_for_index();
+                ws.ensure_fresh_for_symbols();
             }
             let ready = ws.symbols.is_ready();
             let items = ws.symbols.declarations(&name, limit);
@@ -1498,7 +1598,7 @@ fn dispatch_request(
                 Err(e) => return err(&e.code, e.message),
             };
             if ws.symbols.load_if_exists() {
-                ws.ensure_fresh_for_index();
+                ws.ensure_fresh_for_symbols();
             }
             let ready = ws.symbols.is_ready();
             let rows = ws.symbols.resources(&rtype, &name, limit);

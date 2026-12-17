@@ -501,10 +501,18 @@ fn run_linux(
                 }
 
                 // Events on a dedicated git admin watcher (including an
-                // external linked-worktree gitdir) always request a rescan and
-                // are not treated as workspace file changes.
+                // external linked-worktree gitdir) request a rescan unless they
+                // are transient lock/fetch bookkeeping files that never alter
+                // HEAD, the index, or the working tree.
                 if git_wds.contains(&header.wd) {
-                    git_changed = true;
+                    let transient_git_admin = name.ends_with(".lock")
+                        || matches!(
+                            name.as_str(),
+                            "FETCH_HEAD" | "ORIG_HEAD" | "COMMIT_EDITMSG" | "gc.pid"
+                        );
+                    if !transient_git_admin {
+                        git_changed = true;
+                    }
                     off = name_start + name_len;
                     continue;
                 }

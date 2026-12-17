@@ -1506,3 +1506,139 @@ export interface ApiClient {
         "non-ASCII char truncated to '/' falsely triggered later_words: {bad_later:?}"
     );
 }
+
+#[test]
+fn primary_checkout_refresh_git_overlay_updates_incrementally_without_rebuild() {
+    let repo = Tmp::new("primary-refresh");
+    let state = Tmp::new("primary-refresh-state");
+    git(repo.path(), &["init"]);
+    git(repo.path(), &["config", "commit.gpgsign", "false"]);
+    repo.file("src/A.kt", "package d\nfun oldFn() {}\n");
+    repo.file("src/Removed.kt", "package d\nfun removedFn() {}\n");
+    repo.file("src/Temp.kt", "package d\nfun ignoredLaterFn() {}\n");
+    git(repo.path(), &["add", "src/A.kt", "src/Removed.kt"]);
+    git(repo.path(), &["commit", "-m", "init"]);
+
+    let table = scan_workspace_paths(repo.path(), Some(state.path())).unwrap();
+    let trigram = TrigramIndex::new(repo.path(), state.path());
+    let symbols = SymbolIndex::new(repo.path(), state.path());
+    trigram.ensure_built(&table).unwrap();
+    symbols.ensure_built(&table).unwrap();
+    assert!(!trigram.is_shared_base());
+    assert!(!symbols.is_shared_base());
+
+    let tri_built_at = trigram.status().built_at_ms;
+    let sym_built_at = symbols.status().built_at;
+
+    // Fast-forward-like commit: modify A.kt, delete Removed.kt, add B.kt, ignore Temp.kt.
+    repo.file("src/A.kt", "package d\nfun updatedFn() {}\n");
+    fs::remove_file(repo.path().join("src/Removed.kt")).unwrap();
+    repo.file(
+        "src/B.kt",
+        "package d\ninternal fun trackTransTapClick() {}\n",
+    );
+    repo.file(".gitignore", "src/Temp.kt\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "ff-update"]);
+
+    let next_table = scan_workspace_paths(repo.path(), Some(state.path())).unwrap();
+    assert!(
+        trigram.refresh_git_overlay(&next_table),
+        "primary checkout trigram must refresh incrementally without full rebuild"
+    );
+    assert!(
+        symbols.refresh_git_overlay(&next_table),
+        "primary checkout symbols must refresh incrementally without full rebuild"
+    );
+
+    // Underlying immutable bases must NOT have been rebuilt.
+    assert_eq!(trigram.status().built_at_ms, tri_built_at);
+    assert_eq!(symbols.status().built_at, sym_built_at);
+
+    // New and updated symbols/trigrams are visible; deleted & newly ignored ones are gone.
+    assert_eq!(symbols.declarations("trackTransTapClick", 10).len(), 1);
+    assert_eq!(symbols.declarations("updatedFn", 10).len(), 1);
+    assert!(symbols.declarations("oldFn", 10).is_empty());
+    assert!(symbols.declarations("removedFn", 10).is_empty());
+    assert!(
+        symbols.declarations("ignoredLaterFn", 10).is_empty(),
+        "newly gitignored file must be tombstoned in symbol overlay"
+    );
+
+    let tri_hits = trigram
+        .candidate_paths("trackTransTapClick", false, false)
+        .unwrap()
+        .unwrap();
+    assert!(tri_hits.iter().any(|p| p == "src/B.kt"), "{tri_hits:?}");
+    let ignored_hits = trigram
+        .candidate_paths("ignoredLaterFn", false, false)
+        .unwrap()
+        .unwrap();
+    assert!(
+        ignored_hits.is_empty(),
+        "newly gitignored file must be tombstoned in trigram overlay: {ignored_hits:?}"
+    );
+}
+
+#[test]
+fn stale_wt_base_falls_through_to_fresh_shared_base_and_cleans_up() {
+    let repo = Tmp::new("stale-wt-fallback");
+    let state = Tmp::new("stale-wt-fallback-state");
+    git(repo.path(), &["init"]);
+    git(repo.path(), &["config", "commit.gpgsign", "false"]);
+    repo.file("src/A.kt", "package d\nfun initialFn() {}\n");
+
+    // 1. Unborn HEAD forces builds into the private `wt-*` fallback segment.
+    let table0 = scan_workspace_paths(repo.path(), Some(state.path())).unwrap();
+    let tri0 = TrigramIndex::new(repo.path(), state.path());
+    let sym0 = SymbolIndex::new(repo.path(), state.path());
+    tri0.ensure_built(&table0).unwrap();
+    sym0.ensure_built(&table0).unwrap();
+    let wt_tidx = tri0.wt_base_path().to_path_buf();
+    let wt_sidx = sym0.active_path();
+    assert!(wt_tidx.exists(), "expected unborn-HEAD fallback wt base.tidx");
+    assert!(wt_sidx.exists(), "expected unborn-HEAD fallback wt symbols.sidx");
+
+    // Save copies of the stale unborn-HEAD `wt-*` files to simulate pre-existing stale files.
+    let backup = Tmp::new("stale-wt-backup");
+    let saved_tidx = backup.path().join("base.tidx");
+    let saved_sidx = backup.path().join("symbols.sidx");
+    fs::copy(&wt_tidx, &saved_tidx).unwrap();
+    fs::copy(&wt_sidx, &saved_sidx).unwrap();
+
+    // 2. Commit and build into the shared `git-*` base; build() must clean stale `wt-*`.
+    repo.file("src/B.kt", "package d\nfun trackTransTapClick() {}\n");
+    git(repo.path(), &["add", "-A"]);
+    git(repo.path(), &["commit", "-m", "first"]);
+    let table1 = scan_workspace_paths(repo.path(), Some(state.path())).unwrap();
+    let tri1 = TrigramIndex::new(repo.path(), state.path());
+    let sym1 = SymbolIndex::new(repo.path(), state.path());
+    tri1.rebuild(&table1).unwrap();
+    sym1.rebuild(&table1).unwrap();
+    assert!(
+        !wt_tidx.exists(),
+        "building shared base.tidx must remove stale wt base.tidx"
+    );
+    assert!(
+        !wt_sidx.exists(),
+        "building shared symbols.sidx must remove stale wt symbols.sidx"
+    );
+
+    // 3. Re-plant stale unborn-HEAD `wt-*` alongside the fresh `git-*` shared base:
+    // `load_if_exists` must fall through to `git-*`, mount it, and delete stale `wt-*`.
+    fs::copy(&saved_tidx, &wt_tidx).unwrap();
+    fs::copy(&saved_sidx, &wt_sidx).unwrap();
+    let tri2 = TrigramIndex::new(repo.path(), state.path());
+    let sym2 = SymbolIndex::new(repo.path(), state.path());
+    assert!(
+        tri2.load_if_exists(),
+        "trigram load_if_exists must fall through from stale wt-* to fresh git-*"
+    );
+    assert!(
+        sym2.load_if_exists(),
+        "symbols load_if_exists must fall through from stale wt-* to fresh git-*"
+    );
+    assert_eq!(sym2.declarations("trackTransTapClick", 10).len(), 1);
+    assert!(!wt_tidx.exists(), "stale wt base.tidx must be removed after shared mount");
+    assert!(!wt_sidx.exists(), "stale wt symbols.sidx must be removed after shared mount");
+}

@@ -106,8 +106,16 @@ export function SearchDialog({ api, projectId, messages: m, open, onOpenChange, 
                 : Promise.allSettled([api.symbols(name, true, signal), api.files(name, signal), api.symbols(name, false, signal)]).then(([types, files, symbols]) => {
                   // A kind that failed is left out with a note; the others still answer.
                   const failed = [types, files, symbols].find((result) => result.status === 'rejected');
+                  const index = types.status === 'fulfilled' && symbols.status === 'fulfilled'
+                    ? (symbols.value.index.state === 'failed' ? symbols.value.index : types.value.index)
+                    : types.status === 'fulfilled'
+                      ? types.value.index
+                      : symbols.status === 'fulfilled'
+                        ? symbols.value.index
+                        : undefined;
                   return {
-                    ...(types.status === 'fulfilled' ? { types: types.value.items, index: types.value.index } : {}),
+                    ...(types.status === 'fulfilled' ? { types: types.value.items } : {}),
+                    ...(index ? { index } : {}),
                     ...(files.status === 'fulfilled' ? { files: files.value } : {}),
                     ...(symbols.status === 'fulfilled' ? { symbols: symbols.value.items.filter((item) => !KIND_TYPES.has(item.kind)) } : {}),
                     ...(failed ? { error: errorText(failed.reason) } : {}),
@@ -142,7 +150,8 @@ export function SearchDialog({ api, projectId, messages: m, open, onOpenChange, 
     }
     const current = found?.key === fetchKey ? found : undefined;
     if (!current) return out;
-    const pending = current.index && current.index.state !== 'ready' && (tab === 'classes' || tab === 'symbols' || tab === 'all');
+    const indexFailed = current.index?.state === 'failed' && (tab === 'classes' || tab === 'symbols' || tab === 'all');
+    const pending = current.index && current.index.state !== 'ready' && !indexFailed && (tab === 'classes' || tab === 'symbols' || tab === 'all');
     const section = (label: string, items: Row[]) => {
       if (!items.length) return;
       if (tab === 'all') out.push({ key: `h:${label}`, type: 'heading', label });
@@ -155,8 +164,9 @@ export function SearchDialog({ api, projectId, messages: m, open, onOpenChange, 
     if (current.text?.incomplete) out.push({ key: 'incomplete', type: 'note', label: m.findIncomplete[current.text.incomplete] });
     else if (current.text?.more) out.push({ key: 'more', type: 'note', label: m.moreMatches(MOD_ENTER) });
     if (pending) out.push({ key: 'pending', type: 'note', label: m.index.pending });
+    if (indexFailed) out.push({ key: 'index-failed', type: 'note', label: current.index?.error ? `${m.index.failed}: ${current.index.error}` : m.index.failed, error: true });
     if (current.error) out.push({ key: 'error', type: 'note', label: `${m.searchFailed}: ${current.error}`, error: true });
-    if (!out.some(selectable) && !pending && !current.error) out.push({ key: 'none', type: 'note', label: m.noMatches });
+    if (!out.some(selectable) && !pending && !indexFailed && !current.error) out.push({ key: 'none', type: 'note', label: m.noMatches });
     return out;
   }, [tab, parsed.name, parsed.line, parsed.column, needle, fetchKey, found, recent, actions, activeFile, m]);
 

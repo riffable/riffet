@@ -2179,6 +2179,18 @@ struct SymbolState {
     shared_base: bool,
 }
 
+type FailedSymbolLoadStamp = (
+    Option<(u64, u64)>,
+    Option<(u64, u64)>,
+    Option<String>,
+    u64,
+);
+
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let md = fs::metadata(path).ok()?;
+    Some((md.len(), metadata_mtime_ns(&md)))
+}
+
 pub struct SymbolIndex {
     root: PathBuf,
     wt_dir: PathBuf,
@@ -2189,6 +2201,13 @@ pub struct SymbolIndex {
     /// installed base paired with an unbuilt or stale overlay.
     state: RwLock<SymbolState>,
     git: RwLock<crate::trigram::GitInfo>,
+    /// Serializes cold `load_if_exists` attempts so concurrent RPCs never
+    /// decompress and diff `symbols.sidx` in parallel.
+    load_lock: Mutex<()>,
+    /// Remembers `(wt_stamp, shared_stamp, head_oid, index_mtime_ns)` of a
+    /// failed `load_if_exists` so `index_status` polls do not repeatedly
+    /// decompress a diverged segment before a rebuild replaces it.
+    last_failed_load: Mutex<Option<FailedSymbolLoadStamp>>,
     diverged: AtomicBool,
 }
 
@@ -2326,6 +2345,14 @@ fn parse_file_delta(root: &Path, norm: &str) -> FileDelta {
 /// Build an overlay map outside any state lock so it can be published
 /// atomically with `base`.
 fn build_overlay_for_paths(root: &Path, rel_paths: &[String]) -> HashMap<String, FileDelta> {
+    build_overlay_for_paths_with_table(root, rel_paths, None)
+}
+
+fn build_overlay_for_paths_with_table(
+    root: &Path,
+    rel_paths: &[String],
+    table: Option<&PathTable>,
+) -> HashMap<String, FileDelta> {
     let mut normalized: Vec<String> = rel_paths
         .iter()
         .filter_map(|p| {
@@ -2338,7 +2365,15 @@ fn build_overlay_for_paths(root: &Path, rel_paths: &[String]) -> HashMap<String,
 
     normalized
         .par_iter()
-        .map(|rel| (rel.clone(), parse_file_delta(root, rel)))
+        .map(|rel| {
+            let allowed = table.is_none_or(|t| t.contains_file(rel));
+            let delta = if allowed {
+                parse_file_delta(root, rel)
+            } else {
+                FileDelta::default()
+            };
+            (rel.clone(), delta)
+        })
         .collect()
 }
 
@@ -2396,6 +2431,8 @@ impl SymbolIndex {
                 shared_base: false,
             }),
             git: RwLock::new(git),
+            load_lock: Mutex::new(()),
+            last_failed_load: Mutex::new(None),
             diverged: AtomicBool::new(false),
         }
     }
@@ -2483,10 +2520,29 @@ impl SymbolIndex {
         if self.state.read().unwrap().base.is_some() {
             return true;
         }
+        let _load_guard = self.load_lock.lock().unwrap();
+        if self.state.read().unwrap().base.is_some() {
+            return true;
+        }
+
+        let current = detect_git_info(&self.root);
+        let load_stamp: FailedSymbolLoadStamp = (
+            file_stamp(&self.wt_path),
+            self.shared_path.as_deref().and_then(file_stamp),
+            current.head_oid.clone(),
+            current.index_mtime_ns,
+        );
+        if load_stamp.0.is_none() && load_stamp.1.is_none() {
+            return false;
+        }
+        if self.last_failed_load.lock().unwrap().as_ref() == Some(&load_stamp) {
+            return false;
+        }
+
+        let mut wt_was_stale = false;
         if self.wt_path.exists() {
             match SymbolBase::load(&self.wt_path) {
                 Ok(base) => {
-                    let current = detect_git_info(&self.root);
                     *self.git.write().unwrap() = current.clone();
                     let reconciled = if current.git_dir.is_some() {
                         let base_oid = (!base.head_oid.is_empty()).then(|| base.head_oid.clone());
@@ -2512,33 +2568,39 @@ impl SymbolIndex {
                         st.active_path = self.wt_path.clone();
                         st.overlay = overlay;
                         st.shared_base = false;
+                        *self.last_failed_load.lock().unwrap() = None;
                         return true;
                     }
-                    return false;
+                    // Private `wt-*` base diverged past SHARED_MOUNT_LIMIT:
+                    // fall through to try `shared_path` before forcing a rebuild.
+                    wt_was_stale = true;
                 }
                 Err(SymbolLoadError::Corrupt(_)) => {
                     let _ = fs::remove_file(&self.wt_path);
                 }
                 Err(SymbolLoadError::Io(_)) => {
+                    *self.last_failed_load.lock().unwrap() = Some(load_stamp);
                     return false;
                 }
             }
         }
 
         let Some(shared_path) = self.shared_path.clone().filter(|p| p.exists()) else {
+            *self.last_failed_load.lock().unwrap() = Some(load_stamp);
             return false;
         };
         let base = match load_shared_symbol_base(&shared_path) {
             Ok(b) => b,
             Err(SymbolLoadError::Corrupt(_)) => {
                 let _ = fs::remove_file(&shared_path);
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
                 return false;
             }
             Err(SymbolLoadError::Io(_)) => {
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
                 return false;
             }
         };
-        let current = detect_git_info(&self.root);
         *self.git.write().unwrap() = current.clone();
 
         // Canonicalize both roots so a symlinked checkout alias (e.g.
@@ -2560,6 +2622,7 @@ impl SymbolIndex {
             if root_differs {
                 self.diverged.store(true, Ordering::SeqCst);
             }
+            *self.last_failed_load.lock().unwrap() = Some(load_stamp);
             return false;
         }
 
@@ -2582,10 +2645,69 @@ impl SymbolIndex {
                 st.active_path = shared_path;
                 st.overlay = overlay;
                 st.shared_base = is_overlay_mount;
+                let active_path = st.active_path.clone();
+                drop(st);
+                *self.last_failed_load.lock().unwrap() = None;
+                if wt_was_stale && self.wt_path != active_path {
+                    let _ = fs::remove_file(&self.wt_path);
+                }
                 true
             }
             _ => {
                 if is_overlay_mount {
+                    self.diverged.store(true, Ordering::SeqCst);
+                }
+                *self.last_failed_load.lock().unwrap() = Some(load_stamp);
+                false
+            }
+        }
+    }
+
+    /// Re-diff any mounted git symbol base (primary checkout or linked worktree)
+    /// against the current working tree and swap in a fresh overlay without
+    /// rewriting `symbols.sidx`. Respects `table` so newly ignored files are
+    /// tombstoned instead of re-indexed. Returns `false` if not ready, not a
+    /// git repo, or diverged past [`SHARED_MOUNT_LIMIT`].
+    pub fn refresh_git_overlay(&self, table: &PathTable) -> bool {
+        let (base_arc, is_shared) = {
+            let st = self.state.read().unwrap();
+            match st.base.as_ref() {
+                Some(b) => (Arc::clone(b), st.shared_base),
+                None => return false,
+            }
+        };
+        let current = detect_git_info(&self.root);
+        *self.git.write().unwrap() = current.clone();
+        if current.git_dir.is_none() {
+            return false;
+        }
+        let base_oid = (!base_arc.head_oid.is_empty()).then(|| base_arc.head_oid.clone());
+        if base_oid.is_none() && current.head_oid.is_some() {
+            if is_shared {
+                self.diverged.store(true, Ordering::SeqCst);
+            }
+            return false;
+        }
+        match compute_shared_diff(&self.root, base_oid.as_deref(), &base_arc.base_dirty) {
+            Some(diffs) if diffs.len() <= SHARED_MOUNT_LIMIT => {
+                let overlay = if diffs.is_empty() {
+                    HashMap::new()
+                } else {
+                    build_overlay_for_paths_with_table(&self.root, &diffs, Some(table))
+                };
+                let mut st = self.state.write().unwrap();
+                if st
+                    .base
+                    .as_ref()
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &base_arc))
+                {
+                    st.overlay = overlay;
+                    return true;
+                }
+                false
+            }
+            _ => {
+                if is_shared {
                     self.diverged.store(true, Ordering::SeqCst);
                 }
                 false
@@ -2929,6 +3051,7 @@ impl SymbolIndex {
                     .insert(key, Arc::downgrade(&arc));
             }
         }
+        let remove_stale_wt = target_shared && self.wt_path != target_path;
         {
             let mut st = self.state.write().unwrap();
             st.base = Some(arc);
@@ -2936,6 +3059,10 @@ impl SymbolIndex {
             st.overlay.clear();
             st.shared_base = false;
         }
+        if remove_stale_wt {
+            let _ = fs::remove_file(&self.wt_path);
+        }
+        *self.last_failed_load.lock().unwrap() = None;
         self.diverged.store(false, Ordering::SeqCst);
         let status = self.status();
         // Return the large temporary AST/parse arenas to the OS.

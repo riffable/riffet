@@ -399,6 +399,63 @@ describe('WorkspaceIndexEngine abort, failure state, and non-JVM CodeNav fallbac
     }
   });
 
+  it('serves ready daemon symbol results even while buildingRoots is active and surfaces symbolSearch timeouts as failed instead of cooling down', async () => {
+    const base = tempDir('riffet-sym-ready-timeout-');
+    const socketPath = path.join(base, 'riffet-index.sock');
+    let mode: 'ready' | 'timeout' = 'ready';
+    const mock = await startMockIndexServer(socketPath, (req, reqId, socket) => {
+      if (req.op === 'hello') {
+        socket.write(encodeTestFrame(0x02, reqId, { ok: true, protocolVersion: INDEX_PROTOCOL_VERSION }));
+        return;
+      }
+      if (req.op === 'index_status') {
+        socket.write(encodeTestFrame(0x02, reqId, {
+          ok: true, state: 'idle', symbolState: 'ready', files: 10, indexedFiles: 0, trigramBytes: 0, deltaFiles: 0, symbolCount: 42,
+        }));
+        return;
+      }
+      if (req.op === 'ensure_index') {
+        // Hold ensure_index open so buildingRoots stays populated (e.g. trigram building while symbols are already ready).
+        return;
+      }
+      if (req.op === 'symbol_search') {
+        if (mode === 'ready') {
+          socket.write(encodeTestFrame(0x02, reqId, {
+            ok: true,
+            items: [{ name: 'trackTransTapClick', kind: 'function', path: 'src/Tracker.kt', line: 302, column: 14 }],
+            index: { state: 'ready', files: 10, done: 10, symbols: 42 },
+          }));
+        } else {
+          socket.write(encodeTestFrame(0x02, reqId, {
+            ok: false,
+            code: 'INDEX_ERROR',
+            error: 'riffet-index RPC symbol_search timed out after 10000ms',
+          }));
+        }
+      }
+    });
+
+    const engine = new WorkspaceIndexEngine({ stateDir: base, backend: 'native', bin: '/nonexistent' });
+    try {
+      await engine.watchCodeIndex(base, true);
+      // 1. Daemon reports ready symbol index while ensure_index is in flight -> items must NOT be discarded.
+      const res = await engine.symbolSearch(base, 'trackTransTapClick', { types: false, limit: 10 });
+      expect(res?.index.state).toBe('ready');
+      expect(res?.items.map(item => item.name)).toEqual(['trackTransTapClick']);
+
+      // 2. Timeout error surfaces as state: 'failed' without disabling the native engine for subsequent calls.
+      mode = 'timeout';
+      const timedOut = await engine.symbolSearch(base, 'trackTransTapClick', { types: false, limit: 10 });
+      expect(timedOut?.items).toEqual([]);
+      expect(timedOut?.index.state).toBe('failed');
+      expect(timedOut?.index.error).toMatch(/timed out/i);
+      expect(engine.active).toBe(true);
+    } finally {
+      await engine.close(false);
+      await mock.close();
+    }
+  });
+
   it('never returns false-empty for non-JVM definitions or references when legacy JVM SQLite is ready, and scopes JVM changed files by within', async () => {
     const base = tempDir('riffet-nonjvm-nav-');
     const root = path.join(base, 'repo');

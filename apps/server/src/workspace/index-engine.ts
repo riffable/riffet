@@ -175,6 +175,11 @@ export class WorkspaceIndexEngine {
     const key = path.resolve(root);
     try {
       const result = await this.client.symbolSearch(root, query, options);
+      // If the daemon already has a ready symbol index, serve its matches even
+      // while a background ensure/rebuild (e.g. trigram-only) is still in flight.
+      if (result.index.state === 'ready') {
+        return { items: result.items, index: result.index };
+      }
       const building = this.buildingRoots.has(key);
       const failure = this.failedRoots.get(key);
       const statusLike = {
@@ -194,6 +199,12 @@ export class WorkspaceIndexEngine {
       }
       return { items: result.items, index };
     } catch (error) {
+      if (error instanceof Error && /timed out/i.test(error.message)) {
+        return {
+          items: [],
+          index: { state: 'failed', files: 0, done: 0, symbols: 0, error: error.message },
+        };
+      }
       return this.handleFailure(error);
     }
   }
