@@ -2,7 +2,7 @@ import type { BuildInfo, UpdateCheck } from '@contracts';
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { parse as parseToml } from 'smol-toml';
@@ -243,14 +243,52 @@ export function stablePath(real: string): string {
   try { return realpathSync(candidate) === real ? candidate : real; } catch { return real; }
 }
 
+/** The npm prefix owning an installed package root (`<prefix>/lib/node_modules/riffet` on POSIX, `<prefix>/node_modules/riffet` on Windows). */
+export function npmInstallPrefix(root: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  const clean = root.replace(/[\\/]+$/, '');
+  const nodeModules = dirname(clean);
+  if (basename(nodeModules) !== 'node_modules') return undefined;
+  const parent = dirname(nodeModules);
+  if (platform === 'win32') return parent || undefined;
+  if (basename(parent) !== 'lib') return undefined;
+  return dirname(parent) || undefined;
+}
+
+export async function configuredNpmPrefix(
+  options: { env?: NodeJS.ProcessEnv; exec?: (command: string, args: string[]) => Promise<string> } = {},
+): Promise<string | undefined> {
+  const env = options.env ?? process.env;
+  const envPrefix = env.npm_config_prefix?.trim() || env.NPM_CONFIG_PREFIX?.trim();
+  if (envPrefix) return envPrefix;
+  const run = options.exec ?? (async (command: string, args: string[]) => {
+    const { stdout } = await execFileAsync(command, args, { env, timeout: CONFIG_TIMEOUT_MS, encoding: 'utf8' });
+    return stdout;
+  });
+  try {
+    const prefix = (await run('npm', ['prefix', '-g'])).trim();
+    return prefix || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function installedPackageVersion(root: string): string | undefined {
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: unknown };
+    return typeof manifest.version === 'string' && manifest.version.trim() ? manifest.version.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The package manager that owns a global install, and the command that replaces it with `version`. */
-export interface NpmInstaller { manager: 'npm' | 'pnpm' | 'bun' | 'yarn'; command: string; args: string[]; root: string; writable: boolean }
+export interface NpmInstaller { manager: 'npm' | 'pnpm' | 'bun' | 'yarn'; command: string; args: string[]; root: string; writable: boolean; prefix?: string }
 
 /**
  * Which tool installed this package globally, read off where it lives: pnpm, bun and Yarn keep their
  * global packages in directories of their own; anything else is npm's (`<prefix>/lib/node_modules`).
  */
-export function npmInstaller(version: string, from: URL = new URL('..', import.meta.url), registry?: string): NpmInstaller {
+export function npmInstaller(version: string, from: URL = new URL('..', import.meta.url), registry?: string, prefix?: string): NpmInstaller {
   const real = realpathSync(fileURLToPath(from)).replace(/[\\/]$/, '');
   const root = stablePath(real);
   const spec = `riffet@${version}`;
@@ -259,14 +297,19 @@ export function npmInstaller(version: string, from: URL = new URL('..', import.m
     : parts.includes('.bun') ? 'bun'
     : parts.includes('.yarn') || parts.includes('yarn') ? 'yarn'
     : 'npm';
-  const baseArgs = manager === 'npm' ? ['install', '-g', spec] : manager === 'pnpm' ? ['add', '-g', spec] : manager === 'bun' ? ['add', '-g', spec] : ['global', 'add', spec];
+  const trimmedPrefix = prefix?.trim() || undefined;
+  const baseArgs = manager === 'npm'
+    ? ['install', '-g', ...(trimmedPrefix ? ['--prefix', trimmedPrefix] : []), spec]
+    : manager === 'pnpm' ? ['add', '-g', spec]
+    : manager === 'bun' ? ['add', '-g', spec]
+    : ['global', 'add', spec];
   const normalized = normalizeRegistry(registry);
   const args = normalized ? [...baseArgs, `--registry=${normalized}`] : baseArgs;
   // The package directory and the directory holding it are replaced; both have to be writable.
   // `root` is where the next version will be found, so a restart runs `root/dist/cli.js`.
   let writable = true;
   try { accessSync(root, constants.W_OK); accessSync(dirname(root), constants.W_OK); } catch { writable = false; }
-  return { manager, command: manager, args, root, writable };
+  return { manager, command: manager, args, root, writable, ...(manager === 'npm' && trimmedPrefix ? { prefix: trimmedPrefix } : {}) };
 }
 
 export function isMissingNpmTargetOutput(output: string): boolean {

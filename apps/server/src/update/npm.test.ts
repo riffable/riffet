@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BuildInfo } from '@contracts';
-import { OFFICIAL_NPM_REGISTRY, candidateNpmRegistries, configuredNpmRegistry, displayRegistry, inspectNpmUpdate, isMissingNpmTargetOutput, normalizeRegistry, npmInstaller } from './npm.js';
+import { OFFICIAL_NPM_REGISTRY, candidateNpmRegistries, configuredNpmPrefix, configuredNpmRegistry, displayRegistry, inspectNpmUpdate, installedPackageVersion, isMissingNpmTargetOutput, normalizeRegistry, npmInstallPrefix, npmInstaller } from './npm.js';
 
 const cleanups: string[] = [];
 afterEach(async () => {
@@ -122,6 +122,16 @@ describe('npm multi-registry update check', () => {
     expect(npmInstaller('0.9.0', url, 'https://registry.npmjs.org/').args).toEqual([
       'install', '-g', 'riffet@0.9.0', '--registry=https://registry.npmjs.org',
     ]);
+    expect(npmInstaller('0.9.0', url, 'https://registry.npmjs.org/', dir).args).toEqual([
+      'install', '-g', '--prefix', dir, 'riffet@0.9.0', '--registry=https://registry.npmjs.org',
+    ]);
+    expect(npmInstallPrefix(pkgRoot, 'linux')).toBe(dir);
+    expect(npmInstallPrefix(join(dir, 'node_modules', 'riffet'), 'win32')).toBe(dir);
+    expect(npmInstallPrefix(join(dir, 'node_modules', 'riffet'), 'linux')).toBeUndefined();
+    expect(await configuredNpmPrefix({ env: { NPM_CONFIG_PREFIX: '/tmp/custom-prefix' }, exec: async () => { throw new Error('skip'); } })).toBe('/tmp/custom-prefix');
+    expect(await configuredNpmPrefix({ env: {}, exec: async () => '/usr/local\n' })).toBe('/usr/local');
+    await writeFile(join(pkgRoot, 'package.json'), JSON.stringify({ name: 'riffet', version: '0.15.0' }));
+    expect(installedPackageVersion(pkgRoot)).toBe('0.15.0');
     expect(isMissingNpmTargetOutput('npm error code ETARGET\nnpm error notarget No matching version found for riffet@0.9.0.')).toBe(true);
     expect(isMissingNpmTargetOutput('error: No version matching "0.9.0" found for specifier "riffet"')).toBe(true);
     expect(isMissingNpmTargetOutput('error Couldn\'t find any versions for "riffet" that matches "0.9.0"')).toBe(true);

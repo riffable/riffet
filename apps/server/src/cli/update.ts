@@ -7,7 +7,7 @@ import { runProcess } from '../../../../packages/plugin-api/src/kit/exec.js';
 import { xmlEscape, systemdValue } from '../service-files.js';
 import { COMPACTION_WAIT_MS, compactionRunning } from '../storage/compaction.js';
 import { checkForUpdates } from '../update/git.js';
-import { OFFICIAL_NPM_REGISTRY, displayRegistry, inspectNpmUpdate, isMissingNpmTargetOutput, isNpmInstall, npmInstaller } from '../update/npm.js';
+import { OFFICIAL_NPM_REGISTRY, configuredNpmPrefix, displayRegistry, inspectNpmUpdate, installedPackageVersion, isMissingNpmTargetOutput, isNpmInstall, npmInstallPrefix, npmInstaller } from '../update/npm.js';
 import { writeCachedCheck } from '../update/status.js';
 import { SERVER_BUILD, SOURCE_ROOT } from '../version.js';
 import { APP_MANAGED_HINT, accessToken, active, appAgentLoaded, entry, installRoot, ownsPid, pidExists, signalCli, readDaemon, serverUrl, stateDir, type DaemonRecord, type Health } from './context.js';
@@ -87,15 +87,22 @@ function printCheck(current: BuildInfo, result: UpdateCheck, what: string): void
 }
 
 /** Waits until the server on `dir` is a new instance reporting `version`. */
-async function waitForVersion(dir: string, previous: DaemonRecord, version: string): Promise<boolean> {
+async function waitForVersion(dir: string, previous: DaemonRecord, version: string): Promise<{ ok: true } | { ok: false; actualVersion?: string }> {
+  let actualVersion: string | undefined;
+  const compactionLimit = Date.now() + COMPACTION_WAIT_MS;
   for (let attempt = 0; attempt < 150; attempt++) {
+    if (attempt > 0 && Date.now() < compactionLimit && compactionRunning(dir)) { attempt -= 1; await sleep(1000); continue; }
     const next = readDaemon(dir);
     if (next && next.instanceId !== previous.instanceId) {
-      try { if ((await verifiedHealth(next)).version === version) return true; } catch { /* still starting */ }
+      try {
+        const ready = await verifiedHealth(next);
+        if (ready.version === version) return { ok: true };
+        actualVersion = ready.version;
+      } catch { /* still starting */ }
     }
     await sleep(200);
   }
-  return false;
+  return { ok: false, ...(actualVersion ? { actualVersion } : {}) };
 }
 
 /**
@@ -133,8 +140,19 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
   if (record && !await ownsPid(record)) throw new CliError('The server on this state directory comes from another installation; this one cannot update it', ['riffet status']);
   if (health?.managedBy === 'launchd' && !serviceRunsThis(dir)) throw new CliError('The login service runs another installation or state directory; nothing was changed', ['riffet service status']);
 
-  const installer = npmInstaller(target, undefined, inspected.registry);
-  const rollback = `\`${[installer.command, ...npmInstaller(running.version).args].join(' ')}\``;
+  const baseInstaller = npmInstaller(target, undefined, inspected.registry);
+  const installPrefix = npmInstallPrefix(baseInstaller.root);
+  let targetPrefix: string | undefined;
+  if (baseInstaller.manager === 'npm' && installPrefix) {
+    const activePrefix = await configuredNpmPrefix();
+    const samePrefix = Boolean(activePrefix && (() => {
+      try { return realpathSync(activePrefix) === realpathSync(installPrefix); }
+      catch { return activePrefix === installPrefix; }
+    })());
+    if (!samePrefix) targetPrefix = installPrefix;
+  }
+  const installer = targetPrefix ? npmInstaller(target, undefined, inspected.registry, targetPrefix) : baseInstaller;
+  const rollback = `\`${[installer.command, ...npmInstaller(running.version, undefined, undefined, targetPrefix).args].join(' ')}\``;
   process.stderr.write(`Updating v${running.version} ${MARK.arrow} ${err.accent(`v${target}`)}\n`);
   // Installed earlier, but the server still runs the old version: only the restart is left.
   if (SERVER_BUILD.version !== target) {
@@ -150,12 +168,20 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
       `Installing riffet@${target} with ${installer.manager}${inspected.registry ? ` (${displayRegistry(inspected.registry)})` : ''}`,
     );
     if ((installed.code !== 0 || installed.timedOut) && inspected.registry !== OFFICIAL_NPM_REGISTRY && isMissingNpmTargetOutput(`${installed.stderr}\n${installed.stdout}`)) {
-      const fallback = npmInstaller(target, undefined, OFFICIAL_NPM_REGISTRY);
+      const fallback = npmInstaller(target, undefined, OFFICIAL_NPM_REGISTRY, targetPrefix);
       installed = await runInstall(fallback, `Mirror does not carry riffet@${target} yet; installing from ${OFFICIAL_NPM_REGISTRY}`);
     }
     if (installed.code !== 0 || installed.timedOut) {
       const tail = `${installed.stderr || installed.stdout}`.trim().split('\n').slice(-8).join('\n');
       throw new CliError(`${installer.manager} could not install riffet@${target}${tail ? '\n' + err.dim(tail) : ''}`, ['Nothing was restarted; Riffet keeps running the current version']);
+    }
+    const actualInstalled = installedPackageVersion(installer.root);
+    if (actualInstalled !== target) {
+      const detail = actualInstalled ? `found v${actualInstalled}` : 'package manifest is missing';
+      throw new CliError(
+        `${installer.manager} finished, but ${tilde(installer.root)} is still not v${target} (${detail})`,
+        ['Nothing was restarted; Riffet keeps running the current version'],
+      );
     }
     process.stderr.write(`${err.ok(MARK.ok)} Installed riffet@${target} ${err.dim(`(${duration(Date.now() - began)})`)}\n`);
   }
@@ -186,9 +212,14 @@ async function updateNpm(options: UpdateOptions, dir: string, waitSeconds: numbe
     if (restarted !== 0) throw new CliError('Riffet did not restart on the new version; the new version is installed', ['riffet update', `To go back: ${rollback}, then \`riffet restart\``]);
   }
   const confirming = spinner('Waiting for the new version to answer');
-  let ready = false;
-  try { ready = await waitForVersion(dir, record, target); } finally { confirming.stop(); }
-  if (!ready) throw new CliError(`The restarted server does not report v${target}`, ['riffet status', `To go back: ${rollback}, then \`riffet restart\``]);
+  let waited: Awaited<ReturnType<typeof waitForVersion>>;
+  try { waited = await waitForVersion(dir, record, target); } finally { confirming.stop(); }
+  if (!waited.ok) {
+    const message = waited.actualVersion
+      ? `The restarted server reports v${waited.actualVersion} instead of v${target}`
+      : `The restarted server did not answer as v${target} in time`;
+    throw new CliError(message, ['riffet status', ...(waited.actualVersion ? [] : ['riffet logs']), `To go back: ${rollback}, then \`riffet restart\``]);
+  }
   success(`Riffet v${target} is running`);
 }
 
