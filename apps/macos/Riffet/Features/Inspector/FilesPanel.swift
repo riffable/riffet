@@ -699,6 +699,7 @@ struct FilePreviewPage: View {
     /// The file changed on disk under the edits: the preview now holds the disk version, the draft is still the user's.
     @State private var conflict = false
     @State private var confirmEndEditing = false
+    @State private var pluginFileViewId: String?
 
     /// Documents the system previews natively; the server's pages cover the rest.
     private var systemPreviewed: Bool { ["pdf", "document", "presentation", "spreadsheet"].contains(preview?.render?.kind ?? "") }
@@ -732,6 +733,8 @@ struct FilePreviewPage: View {
 
     private func moreEntries() -> [NativeMenuEntry] {
         var entries: [NativeMenuEntry] = []
+        let fileViews = FilePluginSlot.availableViews(for: effectivePath, in: workbench, project: project)
+        entries.append(contentsOf: FilePluginSlot.menuEntries(views: fileViews, selectedViewId: pluginFileViewId) { pluginFileViewId = $0 })
         if workbench.local, preview != nil, error == nil {
             let targetPath: String = if effectivePath == "~" || effectivePath.hasPrefix("~/") {
                 (effectivePath as NSString).expandingTildeInPath
@@ -815,7 +818,7 @@ struct FilePreviewPage: View {
             }
         }
         .onChange(of: target?.1) { _, _ in if target != nil { htmlRendered = false } }
-        .onChange(of: path) { _, _ in sitePage = nil }
+        .onChange(of: path) { _, _ in sitePage = nil; pluginFileViewId = nil }
         .onChange(of: isDirty) { _, value in unsaved = value }
         .onChange(of: discards) { _, _ in if editing { endEditing() } }
         .discardConfirmation(isPresented: $confirmEndEditing) { endEditing() }
@@ -851,7 +854,9 @@ struct FilePreviewPage: View {
         if let error {
             ContentUnavailableView("无法预览", icon: "exclamationmark.triangle", description: Text(error))
         } else if let preview {
-            if preview.image != nil {
+            if let pluginView = FilePluginSlot.availableViews(for: preview.path, in: workbench, project: project).first(where: { $0.id == pluginFileViewId }) {
+                FilePluginSlotHost(entry: pluginView, workbench: workbench, project: project, path: preview.path) { pluginFileViewId = nil }
+            } else if preview.image != nil {
                 ScrollView {
                     TimelineImageView(source: .projectFile(projectId: project.id, path: preview.path), label: preview.path, maxHeight: 2000, projectId: project.id)
                         .padding(Space.md)
