@@ -307,7 +307,7 @@ msgstr ""
 msgid "定时检查"
 msgstr ""
 
-#: src/app/work-items/ApprovalRow.tsx
+#: src/app/work-items/CollapsibleBody.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "展开"
 msgstr ""
@@ -372,6 +372,10 @@ msgstr ""
 #: src/app/work-items/parts.tsx
 msgctxt "work-item-status"
 msgid "待验收"
+msgstr ""
+
+#: src/app/work-items/QuestionCard.tsx
+msgid "忽略"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
@@ -459,7 +463,7 @@ msgstr ""
 msgid "收件箱为空"
 msgstr ""
 
-#: src/app/work-items/ApprovalRow.tsx
+#: src/app/work-items/CollapsibleBody.tsx
 #: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "收起"
@@ -505,6 +509,7 @@ msgid "无法发送回答"
 msgstr ""
 
 #: src/app/work-items/ApprovalRow.tsx
+#: src/app/work-items/QuestionCard.tsx
 msgid "无法完成这项操作"
 msgstr ""
 

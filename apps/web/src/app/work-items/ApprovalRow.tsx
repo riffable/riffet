@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { i18n } from '@lingui/core';
 import { useLingui } from '@lingui/react/macro';
 import type { PluginApproval, PluginApprovalAction } from '@contracts';
@@ -7,12 +7,12 @@ import { IconMessageSquareText, IconShieldCheck } from '@/components/icons';
 import { relativeTime } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
 import { toast } from '@/lib/toast';
-import { cn, errorMessage } from '@/lib/utils';
+import { errorMessage } from '@/lib/utils';
 import { Markdown } from '../session/Markdown';
 import { useStores } from '../state/stores';
+import { CollapsibleBody } from './CollapsibleBody';
 
 const BUTTON_VARIANT = { primary: 'primary', danger: 'danger', neutral: 'secondary' } as const;
-const COLLAPSED_BODY = 'max-h-[4.5rem] overflow-hidden';
 
 /**
  * A plugin's pending write, waiting in the inbox's 要你回答 for a button (docs/TASK-BOARD.md §7). The plugin does the
@@ -22,13 +22,6 @@ export function ApprovalRow({ approval, onOpenSession }: { approval: PluginAppro
   const { t } = useLingui();
   const { approvals } = useStores();
   const [busy, setBusy] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = bodyRef.current;
-    if (element && !expanded) setOverflows(element.scrollHeight > element.clientHeight + 1);
-  }, [approval.body, expanded]);
 
   const decide = async (action: PluginApprovalAction) => {
     if (busy) return;
@@ -51,18 +44,11 @@ export function ApprovalRow({ approval, onOpenSession }: { approval: PluginAppro
         <span className="hidden max-w-40 shrink-0 truncate text-xs text-fg-4 sm:inline">{approval.pluginName}</span>
         <span className="shrink-0 whitespace-nowrap text-2xs tabular-nums text-fg-4">{relativeTime(approval.createdAt)}</span>
       </div>
-      <div className="flex min-w-0 flex-col gap-1.5 pl-6">
+      <div className="flex min-w-0 flex-col gap-2 pl-6">
         {approval.body && (
-          <>
-            <div ref={bodyRef} className={cn('min-w-0 text-fg-2', !expanded && COLLAPSED_BODY)}>
-              <Markdown className="text-sm select-text" text={approval.body} />
-            </div>
-            {(overflows || expanded) && (
-              <Button size="xs" variant="quiet" className="-ml-2 self-start" aria-expanded={expanded} onClick={() => setExpanded((open) => !open)}>
-                {expanded ? t`收起` : t`展开`}
-              </Button>
-            )}
-          </>
+          <CollapsibleBody className="text-fg-2">
+            <Markdown className="md-inbox text-sm select-text" text={approval.body} />
+          </CollapsibleBody>
         )}
         <div className="flex flex-wrap items-center gap-2">
           {approval.actions.map((action) => (

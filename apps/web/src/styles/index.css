@@ -1274,6 +1274,39 @@ html:root {
   border: 0;
   border-top: 1px solid var(--line);
 }
+/* Inbox card Markdown rhythm (approvals, notices): preserves text-sm readability while tightening block/rule gaps so metadata + rule + leading body stay clear. */
+.md.md-inbox p,
+.md.md-inbox ul,
+.md.md-inbox ol,
+.md.md-inbox blockquote,
+.md.md-inbox .md-quote-block,
+.md.md-inbox .md-table-wrap,
+.md.md-inbox .md-list-row:where(:not(:has(+ .md-list-row))) {
+  margin-bottom: calc(8px * var(--text-scale));
+}
+.md.md-inbox hr {
+  margin: calc(10px * var(--text-scale)) 0;
+}
+.md.md-inbox h1,
+.md.md-inbox h2,
+.md.md-inbox h3,
+.md.md-inbox h4,
+.md.md-inbox h5,
+.md.md-inbox h6 {
+  margin: calc(10px * var(--text-scale)) 0 calc(4px * var(--text-scale));
+}
+.md.md-inbox > :first-child {
+  margin-top: 0;
+}
+.md.md-inbox > :last-child {
+  margin-bottom: 0;
+}
+.inbox-collapsed {
+  max-height: 10rem;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.25rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.25rem), transparent);
+}
 /* Riffet style's `inlineCode: plain`: no chip, the monospace face and one ink step lighter set it apart. */
 .md :not(pre) > code {
   color: var(--fg-2);
@@ -1530,6 +1563,9 @@ html:root {
 .md-compact ol,
 .md-compact blockquote {
   margin-bottom: 6px;
+}
+.md-compact hr {
+  margin: 10px 0;
 }
 .md-compact h1,
 .md-compact h2,

@@ -340,8 +340,29 @@ describe('Riffet MCP tools', () => {
     expect(foreign.result.content[0]!.text).toContain('WAKEUP_NOT_FOUND');
     expect(((await rpc(other, 'tools/call', { name: 'list_wakeups', arguments: {} })).json() as { result: { structuredContent: { wakeups: unknown[] } } }).result.structuredContent.wakeups).toEqual([]);
 
-    // Archiving revokes the credential and removes its file.
+    // Sub-call conversations cannot push standalone questions to the owner's inbox.
+    const subCall = store.createSession({ projectId: project.id, kind: 'native', title: 'sub-call', origin: { kind: 'call', sessionId: 'plain' }, toolGroups: ['riffet.core'] });
+    const subToken = await credentialOf(riffetMcp.server(subCall.id)!.args.at(-1)!);
+    expect(((await rpc(subToken, 'tools/list')).json() as { result: { tools: Array<{ name: string }> } }).result.tools.map(tool => tool.name)).not.toContain('ask_user');
+    const refusedAsk = (await rpc(subToken, 'tools/call', { name: 'ask_user', arguments: { question: 'Need network?' } })).json() as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    expect(refusedAsk.result.isError).toBe(true);
+    expect(refusedAsk.result.content[0]!.text).toContain('TOOL_NOT_AVAILABLE');
+
+    // Inbox questions can be dismissed without messaging the conversation, and archiving withdraws any remaining open question.
+    const firstAsk = (await rpc(token, 'tools/call', { name: 'ask_user', arguments: { question: 'Proceed?', options: ['Yes', 'No'] } })).json() as { result: { structuredContent: { asked: { id: string } } } };
+    expect((await call('GET', '/api/inbox/questions')).json().questions.map((q: { id: string }) => q.id)).toContain(firstAsk.result.structuredContent.asked.id);
+    const runsBeforeDismiss = store.listRuns('plain').length;
+    expect((await call('DELETE', `/api/inbox/questions/${firstAsk.result.structuredContent.asked.id}`)).statusCode).toBe(200);
+    expect(store.listRuns('plain')).toHaveLength(runsBeforeDismiss);
+    expect((await call('GET', '/api/inbox/questions')).json().questions).toEqual([]);
+
+    const secondAsk = (await rpc(token, 'tools/call', { name: 'ask_user', arguments: { question: 'Still there?' } })).json() as { result: { structuredContent: { asked: { id: string } } } };
+    expect((await call('GET', '/api/inbox/questions')).json().questions.map((q: { id: string }) => q.id)).toEqual([secondAsk.result.structuredContent.asked.id]);
+
+    // Archiving revokes the credential, removes its file, and withdraws any open inbox question.
     expect((await call('PATCH', '/api/sessions/plain', { archived: true })).statusCode).toBe(200);
+    expect((await call('GET', '/api/inbox/questions')).json().questions).toEqual([]);
+    expect((await call('DELETE', `/api/inbox/questions/${secondAsk.result.structuredContent.asked.id}`)).statusCode).toBe(404);
     expect((await rpc(token, 'tools/list')).statusCode).toBe(401);
     await expect(readFile(file, 'utf8')).rejects.toThrow();
   });

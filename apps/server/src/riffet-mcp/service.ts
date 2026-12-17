@@ -1,4 +1,4 @@
-import { isPublicSession } from '../session-audience.js';
+import { canSessionAskUser, isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
@@ -405,9 +405,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const project = this.deps.store.getProject(session.projectId);
     const hideScheduleTask = assistant && project.system === 'assistant';
     const allowManageMember = this.canManageMember(session);
+    const allowAskUser = canSessionAskUser(session);
     const baseTools = TOOLS.filter(tool => {
       if (hideScheduleTask && tool.name === 'schedule_task') return false;
       if (!allowManageMember && tool.name === 'agent_member') return false;
+      if (!allowAskUser && tool.name === 'ask_user') return false;
       return true;
     });
     const assistantTools = assistant
@@ -811,6 +813,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         return textResult({ delivered: { id: notice.id, createdAt: notice.createdAt } });
       }
       case 'ask_user': {
+        if (!canSessionAskUser(session)) return errorResult('TOOL_NOT_AVAILABLE', 'ask_user is not available in this conversation; report the blocker back to your caller instead');
         // A task's conversation asks on its task, so the question shows there and the answer follows the task's rules.
         if (session.workItemId && this.deps.workItems?.()) return this.callTask(session, 'task_ask', args);
         const questions = this.deps.questions?.();

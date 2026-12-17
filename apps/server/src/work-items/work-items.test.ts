@@ -176,7 +176,18 @@ describe('work items', () => {
     // Rework goes back to doing and sends the reasons once.
     for (let i = 0; i < 2; i++) expect((await call('POST', `/api/work-items/${id}/rework`, { text: 'Lint still fails', commandId: 'r1' })).json()).toMatchObject({ status: 'doing' });
     expect(store.listRuns('s1')).toHaveLength(runs + 2);
+    expect((await call('GET', '/api/work-items')).json().items[0].questions).toBeUndefined();
     expect((await call('GET', `/api/work-items/${id}/brief`)).json().text).toContain('Fixed it; all green');
+
+    // A stale task question can be dismissed without messaging the conversation, and closing the task clears remaining ones.
+    const dismissed = workItems.ask('s1', { question: 'Still relevant?' });
+    const runsBeforeDismiss = store.listRuns('s1').length;
+    expect((await call('DELETE', `/api/work-items/${id}/questions/${dismissed.id}`)).statusCode).toBe(200);
+    expect(store.listRuns('s1')).toHaveLength(runsBeforeDismiss);
+    expect((await call('GET', '/api/work-items')).json().items[0].questions).toBeUndefined();
+
+    workItems.ask('s1', { question: 'Leftover before done?' });
+    expect((await call('PATCH', `/api/work-items/${id}`, { status: 'done' })).json().questions).toBeUndefined();
   });
 
   it('records what held the owner up, from the conversations\' own state changes', async () => {

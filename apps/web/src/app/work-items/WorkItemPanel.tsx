@@ -197,8 +197,14 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
 
           {item.questions?.map((question) => (
             <div key={question.id} className="mb-4">
-              <QuestionCard question={question} label={t({ message: '提问', context: 'work-item-question' })} onOpenSession={onOpenSession}
-                onAnswer={(text) => api.answerWorkItem(item.id, question.id, { text, commandId: question.id })} />
+              <QuestionCard
+                question={question}
+                live={liveOf(sessions.filter((session) => session.id === question.sessionId)).live}
+                label={t({ message: '提问', context: 'work-item-question' })}
+                onOpenSession={onOpenSession}
+                onAnswer={(text) => api.answerWorkItem(item.id, question.id, { text, commandId: question.id })}
+                onDismiss={async () => { workItems.accept(await api.dismissWorkItemQuestion(item.id, question.id)); }}
+              />
             </div>
           ))}
 

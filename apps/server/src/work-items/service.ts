@@ -329,6 +329,7 @@ export class WorkItemService {
     if (to !== 'watching') delete item.watch;
     if (to !== 'doing') delete item.startQueued;
     // Done, closed or intentionally parked in watching means its conversations are no longer waiting on the owner.
+    if (to === 'done' || to === 'cancelled') delete item.questions;
     if (to === 'done' || to === 'cancelled' || to === 'watching') this.attention.settle(this.sessionsOf(item.id), Date.parse(stamp));
   }
 
@@ -582,6 +583,20 @@ export class WorkItemService {
       else this.record(id, { kind: 'answer', questionId, text: reply });
       const next: WorkItem = { ...current, updatedAt: now() };
       if (!by) delete next.stuck;
+      if (questions.length) next.questions = questions; else delete next.questions;
+      this.items.update(next);
+      return next;
+    });
+  }
+
+  /** Dismisses an open task question without sending a message to its conversation. */
+  dismissQuestion(id: string, questionId: string): WorkItem {
+    return this.write(() => {
+      const current = this.get(id);
+      const existing = current.questions ?? [];
+      if (!existing.some(entry => entry.id === questionId)) throw new AppError('QUESTION_NOT_FOUND', 'This question does not exist', 404);
+      const questions = existing.filter(entry => entry.id !== questionId);
+      const next: WorkItem = { ...current, updatedAt: now() };
       if (questions.length) next.questions = questions; else delete next.questions;
       this.items.update(next);
       return next;

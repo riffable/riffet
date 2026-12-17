@@ -77,6 +77,12 @@ export function createApprovalsStore(lists: Pick<ListsStore, 'onPluginApprovals'
       ticket += 1;
       store.set((current) => ({ questions: current.questions.filter((entry) => entry.id !== question.id) }));
     },
+    /** Closes an open question without messaging or waking its conversation. */
+    async dismissQuestion(id: string) {
+      await api.dismissInboxQuestion(id);
+      ticket += 1;
+      store.set((current) => ({ questions: current.questions.filter((entry) => entry.id !== id) }));
+    },
     async markNoticeRead(id: string) {
       ticket += 1;
       const now = new Date().toISOString();

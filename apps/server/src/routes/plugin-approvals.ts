@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { InboxNoticeList, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, SessionQuestion, SessionQuestionList } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { canSessionAskUser } from '../session-audience.js';
 import type { RouteDeps } from './deps.js';
 
 /**
@@ -29,13 +30,20 @@ export function registerPluginApprovalRoutes(app: FastifyInstance, deps: RouteDe
   app.post<{ Params: { pluginId: string; id: string }; Body: Partial<PluginApprovalDecision> }>('/api/plugin-approvals/:pluginId/:id/decide',
     async (request): Promise<PluginApprovalResult> => pluginApprovals.decide(request.params.pluginId, request.params.id, request.body?.actionId));
 
-  // A question of an archived conversation waits hidden: answering it would reopen what the owner put away.
+  // A question of an archived or disallowed conversation waits hidden: answering it would reopen put-away or sub-call work.
   const visible = (question: SessionQuestion): boolean => {
-    try { return !store.getSession(question.sessionId).archivedAt; } catch { return false; }
+    try {
+      const session = store.getSession(question.sessionId);
+      return !session.archivedAt && canSessionAskUser(session);
+    } catch { return false; }
   };
   app.get('/api/inbox/questions', async (): Promise<SessionQuestionList> => ({ questions: deps.questions.list().filter(visible) }));
   app.post<{ Params: { id: string }; Body: { text?: unknown; commandId?: unknown } }>('/api/inbox/questions/:id/answer',
     async (request): Promise<{ question: SessionQuestion }> => ({ question: await deps.questions.answer(request.params.id, request.body?.text, request.body?.commandId) }));
+  app.delete<{ Params: { id: string } }>('/api/inbox/questions/:id', async (request) => {
+    if (!deps.questions.dismiss(request.params.id)) throw new AppError('QUESTION_NOT_FOUND', 'This question is no longer open', 404);
+    return { ok: true };
+  });
 
   app.get('/api/inbox/notices', async (): Promise<InboxNoticeList> => ({ notices: notices.listAll().map(enrichNotice) }));
   app.post<{ Params: { id: string } }>('/api/inbox/notices/:id/read', async (request) => {

@@ -129,6 +129,25 @@ export class SessionQuestions {
     if (Number(this.db.prepare('DELETE FROM session_questions WHERE session_id=? AND answered_at IS NULL').run(sessionId).changes) > 0) this.changed();
   }
 
+  /** Dismisses an open question without sending any message to its conversation. */
+  dismiss(id: string): boolean {
+    const removed = Number(this.db.prepare('DELETE FROM session_questions WHERE id=? AND answered_at IS NULL').run(id).changes) > 0;
+    if (removed) this.changed();
+    return removed;
+  }
+
+  /** Drops open questions whose conversation no longer qualifies (deleted, archived, or disallowed origin). */
+  prune(keep: (sessionId: string) => boolean): number {
+    const open = this.db.prepare('SELECT id, session_id FROM session_questions WHERE answered_at IS NULL').all() as Array<{ id: string; session_id: string }>;
+    const stale = open.filter(row => !keep(row.session_id));
+    if (!stale.length) return 0;
+    const del = this.db.prepare('DELETE FROM session_questions WHERE id=? AND answered_at IS NULL');
+    let removed = 0;
+    for (const row of stale) removed += Number(del.run(row.id).changes);
+    if (removed > 0) this.changed();
+    return removed;
+  }
+
   /** The conversation was deleted: nothing of it stays. */
   forget(sessionId: string): void {
     const open = this.isOpen(sessionId);

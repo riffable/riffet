@@ -10,9 +10,11 @@ import { relativeTime } from '@/lib/i18n/format';
 import { cn } from '@/lib/utils';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { Markdown } from '../session/Markdown';
-import { useApprovals, useStores } from '../state/stores';
-import { SectionHeading } from './parts';
+import { useApprovals, useLists, useStores } from '../state/stores';
 import { ApprovalRow } from './ApprovalRow';
+import { CollapsibleBody } from './CollapsibleBody';
+import { liveOf } from './model';
+import { SectionHeading } from './parts';
 import { QuestionCard } from './QuestionCard';
 
 type FilterMode = 'unread' | 'all';
@@ -41,6 +43,8 @@ export function InboxPage({
   const allNotices = useApprovals((state) => state.notices);
   const allQuestions = useApprovals((state) => state.questions);
   const loaded = useApprovals((state) => state.loaded);
+  const sessions = useLists((state) => state.sessions);
+  const sessionById = useMemo(() => new Map(sessions.map((session) => [session.id, session])), [sessions]);
   const visit = usePageVisit('inbox');
   const { filter = 'unread', query = '' } = visit.state.inbox ?? {};
   const scroll = useRef<HTMLDivElement>(null);
@@ -129,10 +133,20 @@ export function InboxPage({
         {questions.length > 0 && (
           <section className="flex flex-col gap-2">
             <SectionHeading icon={<IconMessageCircleQuestion />} count={questions.length}><Trans>要你回答</Trans></SectionHeading>
-            {questions.map((question) => (
-              <QuestionCard key={question.id} question={question} label={question.senderName || t({ message: '会话', context: 'inbox-question-sender' })} onOpenSession={onOpenSession}
-                onAnswer={(text) => inboxStore.answerQuestion(question, text)} />
-            ))}
+            {questions.map((question) => {
+              const session = sessionById.get(question.sessionId);
+              return (
+                <QuestionCard
+                  key={question.id}
+                  question={question}
+                  live={liveOf(session ? [session] : []).live}
+                  label={question.senderName || t({ message: '会话', context: 'inbox-question-sender' })}
+                  onOpenSession={onOpenSession}
+                  onAnswer={(text) => inboxStore.answerQuestion(question, text)}
+                  onDismiss={() => inboxStore.dismissQuestion(question.id)}
+                />
+              );
+            })}
           </section>
         )}
 
@@ -202,7 +216,9 @@ function NoticeRow({
         <span className="shrink-0 whitespace-nowrap text-2xs tabular-nums text-fg-4">{relativeTime(notice.createdAt)}</span>
       </div>
       <div className="flex min-w-0 flex-col gap-2 pl-6">
-        <Markdown className="text-sm text-fg-2 select-text" text={notice.body} />
+        <CollapsibleBody className="text-fg-2">
+          <Markdown className="md-inbox text-sm select-text" text={notice.body} />
+        </CollapsibleBody>
         <div className="flex flex-wrap items-center gap-1.5">
           {notice.sessionId && (
             <Button size="xs" variant="secondary" onClick={openSource}>

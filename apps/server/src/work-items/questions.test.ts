@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { canSessionAskUser } from '../session-audience.js';
 import { SessionQuestions } from './questions.js';
 
 function setup(fail?: () => boolean) {
@@ -44,5 +45,40 @@ describe('SessionQuestions', () => {
     expect(questions.isOpen('s1')).toBe(true);
     questions.noteMessage('s1', 'typed', Date.parse(second.at) + 1);
     expect(questions.isOpen('s1')).toBe(false);
+  });
+
+  it('dismisses an open question without messaging its conversation and prunes stale sessions', async () => {
+    const { questions, sent } = setup();
+    let changes = 0;
+    questions.onChange(() => { changes += 1; });
+
+    const q1 = questions.ask('s1', 'Still needed?', undefined);
+    const q2 = questions.ask('s2', 'Stale sub-call?', undefined);
+    const q3 = questions.ask('s3', 'Keep me?', undefined);
+    const beforeDismiss = changes;
+
+    expect(questions.dismiss(q1.id)).toBe(true);
+    expect(questions.dismiss(q1.id)).toBe(false);
+    expect(sent).toEqual([]);
+    expect(changes).toBe(beforeDismiss + 1);
+    expect(questions.isOpen('s1')).toBe(false);
+
+    expect(questions.prune(sessionId => sessionId === 's3')).toBe(1);
+    expect(questions.list().map(item => item.id)).toEqual([q3.id]);
+    expect(questions.isOpen('s2')).toBe(false);
+    expect(questions.prune(sessionId => sessionId === 's3')).toBe(0);
+    await expect(questions.answer(q2.id, 'late', 'c-late')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('limits ask_user to direct owner conversations and rejects sub-calls, council, rooms, links, and public chats', () => {
+    expect(canSessionAskUser({})).toBe(true);
+    expect(canSessionAskUser({ origin: { kind: 'assistant', job: 'delegation' } })).toBe(true);
+    expect(canSessionAskUser({ origin: { kind: 'channel', channel: { kind: 'feishu', account: 'a', chatId: 'c' } } })).toBe(true);
+
+    expect(canSessionAskUser({ origin: { kind: 'call', sessionId: 'parent' } })).toBe(false);
+    expect(canSessionAskUser({ origin: { kind: 'council' } })).toBe(false);
+    expect(canSessionAskUser({ origin: { kind: 'room' } })).toBe(false);
+    expect(canSessionAskUser({ origin: { kind: 'link' } })).toBe(false);
+    expect(canSessionAskUser({ origin: { kind: 'channel', channel: { kind: 'feishu', account: 'a', chatId: 'g', audience: 'public' } } })).toBe(false);
   });
 });

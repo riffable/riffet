@@ -134,6 +134,7 @@ import { registerQueryRoutes } from './plugins/queries.js';
 import { AppearanceService } from './appearance/index.js';
 import { attentionRead } from './work-items/assistant-tools.js';
 import { SessionQuestions } from './work-items/questions.js';
+import { canSessionAskUser } from './session-audience.js';
 import { CapabilityCatalog } from './riffet-mcp/capability-catalog.js';
 import { WorkbenchAppearance } from './riffet-mcp/workbench-appearance.js';
 import { registerWorkbenchAppearanceRoutes } from './routes/workbench-appearance.js';
@@ -291,7 +292,8 @@ export async function createApp(options: AppOptions = {}) {
       orchestration.message(sessionId,text,commandId);
     },
     opened:question=>{void push.notice(question.sessionId,question.text,`question-${question.id}`).catch(()=>undefined);}});
-  store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
+  questions.prune(id=>{try{const session=store.getSession(id);return !session.archivedAt&&canSessionAskUser(session);}catch{return false;}});
+  store.onRunChanged(run=>{if(runStateIs(run,'app.questions.queued','queued')||runStateIs(run,'app.questions.running','running'))questions.noteMessage(run.sessionId,run.commandId,Date.parse(run.createdAt));});
   riffetMcpCredentials.prune(id=>{try{return !store.getSession(id).archivedAt;}catch{return false;}});
   let orchestrationRef:OrchestrationService|undefined;
   let nativeBackendsRef:NativeBackendService|undefined;

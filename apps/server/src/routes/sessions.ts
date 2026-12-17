@@ -440,8 +440,8 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
       }else{patch.archivedAt=undefined;patch.state='idle';}
     }
     const session=store.updateSession(id,patch);store.appendEvent(id,'session',{session});
-    // An archived conversation keeps no Riffet MCP credential.
-    if(session.archivedAt)deps.riffetMcp.revoke(id);
+    // An archived conversation keeps no Riffet MCP credential and no open inbox question.
+    if(session.archivedAt){deps.riffetMcp.revoke(id);deps.questions.withdraw(id);}
     if(body.title!==undefined&&!session.archivedAt)renameNative(session);
     if(restartAfterPatch&&!session.archivedAt)deps.restartWhenRested?.(id);
     return session;

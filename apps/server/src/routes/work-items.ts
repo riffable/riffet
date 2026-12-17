@@ -52,6 +52,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
   });
   app.get<{Params:{id:string}}>('/api/work-items/:id/brief',async(request):Promise<WorkItemBrief>=>({text:workItems.brief(request.params.id)}));
   app.post<{Params:{id:string;questionId:string};Body:Partial<WorkItemAnswer>}>('/api/work-items/:id/questions/:questionId/answer',async(request)=>workItems.answer(request.params.id,request.params.questionId,request.body?.text,request.body?.commandId));
+  app.delete<{Params:{id:string;questionId:string}}>('/api/work-items/:id/questions/:questionId',async(request)=>workItems.dismissQuestion(request.params.id,request.params.questionId));
   /** 开始 done by the server, as the 助理 does it; the board starts a task from the client (docs/TASK-BOARD.md §5). */
   app.post<{Params:{id:string}}>('/api/work-items/:id/start',async(request)=>{memberLocal(request.headers,undefined,workItems.get(request.params.id).assignee);return workItems.start(request.params.id);});
   // The 助理's AGENTS.md; a new conversation reads it, one already running keeps what it read.
