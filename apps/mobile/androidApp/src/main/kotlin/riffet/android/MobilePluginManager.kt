@@ -28,6 +28,7 @@ import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.DeviceEventEnvelope
 import riffet.mobile.plugin.notifications.NotificationsPlugin
 import riffet.mobile.plugin.reflex.ReflexPlugin
+import riffet.mobile.plugin.screenagent.ScreenAgentPlugin
 import riffet.mobile.plugin.turngame.TurnGamePlugin
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -52,11 +53,13 @@ internal object MobilePluginManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleLock = Mutex()
 
+    val screenAgentPlugin = ScreenAgentPlugin()
     val reflexPlugin = ReflexPlugin()
     val turnGamePlugin = TurnGamePlugin()
     val notificationsPlugin = NotificationsPlugin()
 
     private val plugins: List<MobilePlugin> = listOf(
+        screenAgentPlugin,
         reflexPlugin,
         turnGamePlugin,
         notificationsPlugin,
