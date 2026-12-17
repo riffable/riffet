@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Floating panels now show a quiet grab bar in a slim strip above the tab row, marking the panel as draggable. Dragging and resizing the floating panel also move it on the compositor instead of relaying out the heavy panel and its shadow each frame, so it follows the pointer more smoothly.
 - The built-in Browser plugin now shares one default profile across projects and quick chats so sign-ins carry over automatically, while letting agents open ephemeral isolated tabs with per-tab dark mode, mobile and network emulation. It also adds readable article snapshots, incremental diffs, Set-of-Mark annotated screenshots with coordinate fallback, native dialog and file-chooser support, full network and performance inspection, and live error banners, new-tab buttons and non-blocking frame decoding in the web and Mac panels.
 
 ## 0.15.0 - 2026-12-16

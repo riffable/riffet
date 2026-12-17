@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import type { PanelFrame } from '../state/uiStore';
 
@@ -110,6 +110,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
 }) {
   const element = useRef<HTMLElement>(null);
   const gesture = useRef<Gesture | undefined>(undefined);
+  const [dragging, setDragging] = useState(false);
   const latest = useRef({ frame, defaultWidth, onCommit });
   latest.current = { frame, defaultWidth, onCommit };
   const offset = useRef({ dx: 0, dy: 0 });
@@ -134,6 +135,19 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     style.width = `${resolved.w}px`;
     style.height = `${resolved.h}px`;
   };
+  /** Move the frame on the compositor: left/top would lay out and repaint the heavy subtree and its blurred shadow every frame. */
+  const paintTranslate = (next: PanelFrame) => {
+    const style = element.current?.style;
+    const start = gesture.current?.frame;
+    if (!style || !start) return;
+    style.transform = `translate3d(${next.x - start.x}px, ${next.y - start.y}px, 0)`;
+  };
+  const resetGesturePaint = () => {
+    const style = element.current?.style;
+    if (!style) return;
+    style.transform = '';
+    style.willChange = '';
+  };
   const place = () => {
     if (!floating) return;
     const size = box();
@@ -156,7 +170,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     if (!floating) {
       gesture.current = undefined;
       const style = element.current?.style;
-      if (style) { style.left = ''; style.top = ''; style.width = ''; style.height = ''; }
+      if (style) { style.left = ''; style.top = ''; style.width = ''; style.height = ''; style.transform = ''; style.willChange = ''; }
       return;
     }
     place();
@@ -181,6 +195,9 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     const size = box();
     const target = element.current;
     if (!size || !target) return;
+    // Clear any settled translate before measuring so the start box is the untransformed layout box.
+    target.style.transform = '';
+    target.style.willChange = mode === 'move' ? 'transform' : 'auto';
     const rect = target.getBoundingClientRect();
     const parent = target.parentElement!.getBoundingClientRect();
     const start: PanelFrame = { x: Math.round(rect.left - parent.left), y: Math.round(rect.top - parent.top), w: Math.round(rect.width), h: Math.round(rect.height) };
@@ -189,6 +206,9 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     // Dragging over the page would otherwise select the text it passes.
     window.getSelection()?.removeAllRanges();
     document.documentElement.style.userSelect = 'none';
+    // Bake the settled box as left/top and promote a layer before the first move, so the heavy subtree
+    // and its shadow are rasterized once and shifted by the compositor.
+    paint(start);
     gesture.current = { mode, x: from.x, y: from.y, frame: start, box: size, next: start, moved: false };
   };
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
@@ -230,13 +250,21 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
     next = { ...next, x: Math.round(next.x), y: Math.round(next.y) };
     current.next = next;
     current.moved = true;
-    paint(next);
+    setDragging(true);
+    if (mode === 'move') paintTranslate(next);
+    else paint(next);
   };
   const finish = () => {
     const current = gesture.current;
     if (!current) return;
     gesture.current = undefined;
+    setDragging(false);
     document.documentElement.style.userSelect = '';
+    if (current.mode === 'move') {
+      // Bake the translated position back into left/top and drop the compositor layer.
+      paint(current.next);
+    }
+    resetGesturePaint();
     if (!current.moved) return;
     // Spanning both side insets attaches to the left.
     latest.current.onCommit(attach(current.next, current.box));
@@ -258,8 +286,20 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
       onPointerCancel={finish}
       onLostPointerCapture={finish}
     >
-      <div className={floating ? 'relative flex size-full overflow-hidden rounded-card border border-line bg-bg shadow-pop' : dockedInnerClassName}>
-        <div className={cn('flex size-full', !floating && 'bg-card')}>{children}</div>
+      <div className={floating ? 'group/grip relative flex size-full flex-col overflow-hidden rounded-card border border-line bg-bg shadow-pop' : dockedInnerClassName}>
+        {floating && (
+          // A dedicated grab strip above the tab row; the tab strip below drags too. The bar rests faint and
+          // strengthens while a drag region is hovered or the frame is being dragged.
+          <div data-panel-drag aria-hidden className="flex h-3 shrink-0 touch-none cursor-grab items-start justify-center pt-1.5 active:cursor-grabbing">
+            <span className={cn(
+              'h-[3px] w-10 rounded-full transition-colors duration-[var(--duration-base)]',
+              dragging
+                ? 'bg-fg/35'
+                : 'bg-fg/10 group-has-[[data-panel-drag]:hover]/grip:bg-fg/25',
+            )} />
+          </div>
+        )}
+        <div className={cn('flex', floating ? 'min-h-0 flex-1' : 'size-full bg-card')}>{children}</div>
       </div>
       {floating && zones.map(({ edge, className }) => <div key={edge} data-edge={edge} aria-hidden className={cn('absolute z-10 touch-none', className)} />)}
     </aside>
