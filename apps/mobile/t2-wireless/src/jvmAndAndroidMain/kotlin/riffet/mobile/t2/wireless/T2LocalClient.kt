@@ -31,6 +31,8 @@ class T2LocalClient private constructor(
     private val reader: BufferedReader,
     private val writer: BufferedWriter,
     val ready: T2DaemonReady,
+    /** Loopback daemon token for the media/input sockets; never log it. */
+    val token: String,
 ) : Closeable {
     private val lock = Mutex()
     private var nextId = 1
@@ -96,7 +98,7 @@ class T2LocalClient private constructor(
                 socket.soTimeout = readTimeoutMs
                 val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
                 val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
-                val client = T2LocalClient(socket, reader, writer, ready)
+                val client = T2LocalClient(socket, reader, writer, ready, token)
                 client.request("auth", mapOf("token" to token))
                 client
             } catch (e: Throwable) {

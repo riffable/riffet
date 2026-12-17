@@ -1,10 +1,21 @@
 package riffet.android
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -37,8 +48,16 @@ internal class VirtualScreenPlugin : MobilePlugin {
     @Volatile
     private var appContext: Context? = null
 
+    /** Resolves the current server base URL + device token per stream start; never logs the token. */
+    @Volatile
+    private var connectionProvider: (suspend () -> VirtualStreamRelay.ServerConnection?)? = null
+
     fun attachContext(context: Context) {
         appContext = context.applicationContext
+    }
+
+    fun attachConnectionProvider(provider: suspend () -> VirtualStreamRelay.ServerConnection?) {
+        connectionProvider = provider
     }
 
     override val manifest: MobilePluginManifest = MobilePluginManifest(
@@ -48,7 +67,10 @@ internal class VirtualScreenPlugin : MobilePlugin {
         defaultEnabled = true,
         permissions = setOf(HostPermission.SERVER_BRIDGE),
         appScope = AppScope.AllNonBlocked,
-        ops = setOf("status", "launch", "capture", "tap", "drag", "key", "text", "rotate", "action", "stop"),
+        ops = setOf(
+            "status", "launch", "capture", "tap", "drag", "key", "text", "rotate", "action",
+            "stream_start", "stream_stop", "list_apps", "stop",
+        ),
     )
 
     override suspend fun onActivate(host: MobilePluginHost) {
@@ -56,6 +78,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
     }
 
     override suspend fun onDeactivate() {
+        VirtualStreamRelay.stop()
         WirelessAdbBootstrap.stopDaemon()
     }
 
@@ -71,7 +94,11 @@ internal class VirtualScreenPlugin : MobilePlugin {
             "text" -> handleText(context, ctx.args)
             "rotate" -> handleRotate(context, ctx.args)
             "action" -> handleAction(context, ctx.args)
+            "stream_start" -> handleStreamStart(context, ctx.args)
+            "stream_stop" -> handleStreamStop()
+            "list_apps" -> handleListApps(context)
             "stop" -> {
+                VirtualStreamRelay.stop()
                 WirelessAdbBootstrap.stopDaemon()
                 PluginCallResult.Ok(buildJsonObject { put("stopped", true) })
             }
@@ -297,9 +324,68 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val client = ensureClient(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
-        return runDaemonOp {
-            client.request("text", mapOf("target" to target, "text" to text))
-            buildJsonObject { put("ok", true) }
+        // Pure printable ASCII uses the daemon's fast `input text` path. Anything else (Chinese,
+        // Emoji, Unicode) is injected via the clipboard + KEYCODE_PASTE, which needs no third-party IME.
+        val printableAscii = text.all { it.code in 0x20..0x7E }
+        if (printableAscii) {
+            return runDaemonOp {
+                client.request("text", mapOf("target" to target, "text" to text))
+                buildJsonObject { put("ok", true) }
+            }
+        }
+        return pasteTextViaClipboard(context, client, target, text)
+    }
+
+    /**
+     * Writes [text] to the system clipboard on the main thread, waits for the ClipboardManager to
+     * commit, sends KEYCODE_PASTE (279) through the daemon, then restores the owner's previous
+     * clipboard entry after a short delay so the paste has time to read it. The prior clip is
+     * preserved best-effort and never logged.
+     */
+    private suspend fun pasteTextViaClipboard(
+        context: Context,
+        client: T2LocalClient,
+        target: String,
+        text: String,
+    ): PluginCallResult {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return PluginCallResult.Error("T2_TEXT_FAILED", "Clipboard unavailable")
+
+        val previousClip = withContext(Dispatchers.Main) {
+            runCatching { clipboard.primaryClip }.getOrNull()
+        }
+        val written = withContext(Dispatchers.Main) {
+            runCatching {
+                clipboard.setPrimaryClip(ClipData.newPlainText("riffet", text))
+                true
+            }.getOrDefault(false)
+        }
+        if (!written) {
+            return PluginCallResult.Error("T2_TEXT_FAILED", "Could not write clipboard")
+        }
+        // Let the clipboard commit before the paste key lands.
+        delay(CLIPBOARD_COMMIT_MS)
+        return try {
+            client.request("key", mapOf("target" to target, "keyCode" to KEYCODE_PASTE))
+            // Restore the user's clipboard asynchronously after the paste consumes it.
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching {
+                    when {
+                        previousClip != null -> clipboard.setPrimaryClip(previousClip)
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> clipboard.clearPrimaryClip()
+                    }
+                }
+            }, CLIPBOARD_RESTORE_MS)
+            PluginCallResult.Ok(
+                buildJsonObject {
+                    put("ok", true)
+                    put("method", "clipboard_paste")
+                },
+            )
+        } catch (e: T2LocalClient.T2LocalException) {
+            PluginCallResult.Error(e.code, e.message)
+        } catch (e: Throwable) {
+            PluginCallResult.Error("T2_TEXT_FAILED", e.message ?: "Clipboard paste failed")
         }
     }
 
@@ -334,6 +420,98 @@ internal class VirtualScreenPlugin : MobilePlugin {
         }
     }
 
+    private suspend fun handleStreamStart(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
+        val maxEdge = ((args["maxEdge"] as? JsonPrimitive)?.intOrNull ?: 720).coerceIn(160, 1920)
+        val fps = ((args["fps"] as? JsonPrimitive)?.intOrNull ?: 30).coerceIn(1, 60)
+        val bitrate = ((args["bitrate"] as? JsonPrimitive)?.intOrNull ?: 1_500_000).coerceIn(100_000, 12_000_000)
+
+        val connection = connectionProvider?.invoke()
+            ?: return PluginCallResult.Error("T2_STREAM_FAILED", "No authenticated server connection")
+
+        val client = ensureClient(context).getOrElse { err ->
+            // Any daemon/codec inability is a stream-start failure so the server falls back to P1 JPEG.
+            VirtualStreamRelay.stop()
+            return PluginCallResult.Error("T2_STREAM_FAILED", err.message ?: "H.264 stream unavailable")
+        }
+        return try {
+            val meta = VirtualStreamRelay.start(
+                connection = connection,
+                daemonPort = client.ready.port,
+                daemonToken = client.token,
+                target = target,
+                maxEdge = maxEdge,
+                fps = fps,
+                bitrate = bitrate,
+            )
+            PluginCallResult.Ok(
+                buildJsonObject {
+                    put("streaming", true)
+                    put("target", meta.target)
+                    put("width", meta.width)
+                    put("height", meta.height)
+                    put("codec", meta.codec)
+                    put("fps", meta.fps)
+                    put("bitrate", meta.bitrate)
+                },
+            )
+        } catch (e: T2LocalClient.T2LocalException) {
+            VirtualStreamRelay.stop()
+            PluginCallResult.Error(e.code, e.message)
+        } catch (e: Throwable) {
+            VirtualStreamRelay.stop()
+            PluginCallResult.Error("T2_STREAM_FAILED", e.message ?: "H.264 stream unavailable")
+        }
+    }
+
+    private fun handleStreamStop(): PluginCallResult {
+        VirtualStreamRelay.stop()
+        return PluginCallResult.Ok(buildJsonObject { put("stopped", true) })
+    }
+
+    /**
+     * Lists launchable apps for the unified picker. Excludes this package and finance/payment
+     * packages, de-duplicates by package, sorts by localized label, and caps at 200.
+     */
+    private fun handleListApps(context: Context): PluginCallResult {
+        val pm = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        val apps = resolved
+            .map { info ->
+                val pkg = info.activityInfo.packageName
+                val label = runCatching { info.loadLabel(pm).toString() }.getOrNull().orEmpty()
+                    .ifEmpty { pkg }
+                pkg to label
+            }
+            .filter { (pkg, _) -> pkg != context.packageName && !isBlockedPackage(pkg) }
+            .distinctBy { it.first }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+            .take(MAX_LIST_APPS)
+        return PluginCallResult.Ok(
+            buildJsonObject {
+                put(
+                    "apps",
+                    buildJsonArray {
+                        apps.forEach { (pkg, label) ->
+                            add(
+                                buildJsonObject {
+                                    put("packageName", pkg)
+                                    put("label", label)
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+        )
+    }
+
     private suspend fun runDaemonOp(block: suspend () -> JsonObject): PluginCallResult = try {
         PluginCallResult.Ok(block())
     } catch (e: T2LocalClient.T2LocalException) {
@@ -352,5 +530,11 @@ internal class VirtualScreenPlugin : MobilePlugin {
         const val PLUGIN_ID = "riffet.mobile.virtual-screen"
         private val PACKAGE_RE = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
         private val EXTRA_BLOCKED = setOf("com.android.vending")
+
+        /** Android `KeyEvent.KEYCODE_PASTE`. */
+        private const val KEYCODE_PASTE = 279
+        private const val CLIPBOARD_COMMIT_MS = 40L
+        private const val CLIPBOARD_RESTORE_MS = 400L
+        private const val MAX_LIST_APPS = 200
     }
 }

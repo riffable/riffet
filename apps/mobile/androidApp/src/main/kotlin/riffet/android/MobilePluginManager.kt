@@ -49,7 +49,12 @@ internal object MobilePluginManager {
     // capture/input ops stream at 10-15 FPS; their successful calls must not trigger full
     // plugin-status and platform snapshot refreshes. Lifecycle ops (launch/stop/status) still do.
     // text/rotate/action are interactive toolbar operations and share the same fast path.
-    private val HIGH_FREQ_VIRTUAL_SCREEN_OPS = setOf("capture", "tap", "drag", "key", "text", "rotate", "action")
+    // stream_start/stream_stop/list_apps join the fast path so the web panel can toggle the push
+    // stream and enumerate launcher apps without a capabilities refresh storm.
+    private val HIGH_FREQ_VIRTUAL_SCREEN_OPS = setOf(
+        "capture", "tap", "drag", "key", "text", "rotate", "action",
+        "stream_start", "stream_stop", "list_apps",
+    )
 
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -81,6 +86,7 @@ internal object MobilePluginManager {
         reflexPlugin.attachStorage(AndroidPluginStorage(appContext, reflexPlugin.manifest.id)) { System.currentTimeMillis() }
         notificationsPlugin.attachStorage(AndroidPluginStorage(appContext, notificationsPlugin.manifest.id))
         virtualScreenPlugin.attachContext(appContext)
+        virtualScreenPlugin.attachConnectionProvider { RiffetDevice.streamServerConnection() }
         WirelessAdbBootstrap.initialize(appContext)
         initialized = true
         refreshStatuses()

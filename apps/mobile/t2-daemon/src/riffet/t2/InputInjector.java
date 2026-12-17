@@ -8,6 +8,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Injects touch and key events directly to a target `displayId` via shell UID 2000's
@@ -19,6 +21,8 @@ final class InputInjector {
     private final Object inputManager;
     private final Method injectMethod;
     private final Method setDisplayIdMethod;
+    /** Active gesture's DOWN time per display, so a drag's MOVE/UP share one MotionEvent timeline. */
+    private final Map<Integer, Long> pointerDownTime = new HashMap<>();
 
     InputInjector() throws Exception {
         Object mgr = null;
@@ -57,6 +61,56 @@ final class InputInjector {
         boolean ok2 = inject(up, displayId);
         up.recycle();
         return ok2;
+    }
+
+    /**
+     * Real-time pointer lane. All four phases are synchronized on this injector and share the
+     * DOWN timestamp recorded for the display, so a browser-driven drag is one continuous gesture
+     * with no per-event sleep. Coordinates are already in physical pixels.
+     */
+    synchronized boolean pointerDown(int displayId, float x, float y) {
+        long downTime = SystemClock.uptimeMillis();
+        pointerDownTime.put(displayId, downTime);
+        MotionEvent down = obtainTouch(downTime, downTime, MotionEvent.ACTION_DOWN, x, y);
+        boolean ok = inject(down, displayId);
+        down.recycle();
+        return ok;
+    }
+
+    synchronized boolean pointerMove(int displayId, float x, float y) {
+        long downTime = currentDownTime(displayId);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent move = obtainTouch(downTime, now, MotionEvent.ACTION_MOVE, x, y);
+        boolean ok = inject(move, displayId);
+        move.recycle();
+        return ok;
+    }
+
+    synchronized boolean pointerUp(int displayId, float x, float y) {
+        long downTime = currentDownTime(displayId);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent up = obtainTouch(downTime, now, MotionEvent.ACTION_UP, x, y);
+        boolean ok = inject(up, displayId);
+        up.recycle();
+        pointerDownTime.remove(displayId);
+        return ok;
+    }
+
+    synchronized boolean pointerCancel(int displayId, float x, float y) {
+        long downTime = currentDownTime(displayId);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = obtainTouch(downTime, now, MotionEvent.ACTION_CANCEL, x, y);
+        boolean ok = inject(cancel, displayId);
+        cancel.recycle();
+        pointerDownTime.remove(displayId);
+        return ok;
+    }
+
+    private long currentDownTime(int displayId) {
+        Long t = pointerDownTime.get(displayId);
+        // A MOVE/UP without a preceding DOWN on this lane (reconnect / lost event) still gets a
+        // valid monotonic timeline rather than a zero downTime.
+        return t != null ? t : SystemClock.uptimeMillis();
     }
 
     boolean drag(int displayId, float[] xs, float[] ys, long durationMs) throws InterruptedException {
@@ -140,7 +194,8 @@ final class InputInjector {
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
         coords[0].x = x;
         coords[0].y = y;
-        coords[0].pressure = action == MotionEvent.ACTION_UP ? 0.0f : 1.0f;
+        coords[0].pressure = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+            ? 0.0f : 1.0f;
         coords[0].size = 1.0f;
         return MotionEvent.obtain(
             downTime, eventTime, action, 1, props, coords,

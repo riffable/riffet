@@ -46,6 +46,7 @@ import riffet.shared.createAppPreferences
 import riffet.shared.createDeviceTokenStore
 import riffet.shared.activeDeviceBinding
 import riffet.shared.reportDevice
+import riffet.shared.tokenFor
 import riffet.ui.plugins.PluginApprovalIntentExtras
 import riffet.ui.plugins.PluginHub
 import riffet.ui.state.ListsFeed
@@ -97,6 +98,19 @@ internal object RiffetDevice {
         activeBinding?.let(leases.book::pause)
         activeBinding = null
         installedApi = api
+    }
+
+    /**
+     * Current server base URL plus the device token bound to that origin for the H.264 relay
+     * WebSockets. Resolved per stream start so a rotated/revoked token is picked up; the token is
+     * never logged. Null when no authenticated pairing is available.
+     */
+    suspend fun streamServerConnection(): VirtualStreamRelay.ServerConnection? {
+        val api = RiffetHost.connection.apiOrNull() ?: installedApi ?: return null
+        val baseUrl = api.baseUrl.trimEnd('/')
+        val token = runCatching { createDeviceTokenStore().tokenFor(baseUrl) }.getOrNull()
+        if (token.isNullOrEmpty()) return null
+        return VirtualStreamRelay.ServerConnection(baseUrl = baseUrl, token = token)
     }
 
     fun uninstalled() {

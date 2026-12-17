@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Base64;
 import android.view.Display;
+import android.view.Surface;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -62,6 +63,10 @@ final class VirtualScreen {
     private final Rect cropSrc = new Rect();
     private final Rect cropDst = new Rect();
     private long latestTimestampMs;
+    /** Encoder input Surface currently owning the display output, or null when the ImageReader owns it. */
+    private volatile Surface encoderSurface;
+    /** Fired after a temporary ImageReader grab re-attaches the encoder so it can request an IDR. */
+    private volatile Runnable encoderReattachCallback;
 
     VirtualScreen(Context systemContext, int width, int height, int dpi) {
         this.width = width;
@@ -149,6 +154,16 @@ final class VirtualScreen {
 
     Map<String, Object> capture(int maxEdge, int quality, boolean includeLuma, long sinceTimestampMs) {
         synchronized (bitmapUseLock) {
+            if (encoderSurface != null) {
+                // The encoder owns the display surface, so the ImageReader receives no new frames.
+                // Serve the last cached still; only briefly borrow the ImageReader when we have
+                // never produced a bitmap (e.g. observe before the first pull during streaming).
+                boolean hasRetained;
+                synchronized (frameLock) {
+                    hasRetained = cachedBitmap != null || latestImage != null;
+                }
+                if (!hasRetained) temporaryGrabStill();
+            }
             // Pull once synchronously in case the listener hasn't drained yet.
             onImageAvailable(reader);
             Bitmap frame;
@@ -235,6 +250,84 @@ final class VirtualScreen {
     }
 
     /**
+     * Points the virtual display at the encoder's input Surface. Serialized against
+     * {@link #capture} bitmap conversion and {@link #rotate} via {@link #bitmapUseLock}. The
+     * display is NOT resized: SurfaceFlinger scales the native viewport into the encoder buffer.
+     */
+    void attachEncoderSurface(Surface surface) {
+        if (surface == null) throw new IllegalArgumentException("encoder surface is null");
+        synchronized (bitmapUseLock) {
+            try {
+                virtualDisplay.setSurface(surface);
+            } catch (Throwable t) {
+                throw new IllegalStateException("setSurface(encoder) failed: " + t.getMessage(), t);
+            }
+            encoderSurface = surface;
+        }
+    }
+
+    /** Restores the ImageReader surface so pull-capture / JPEG fallback works again. */
+    void detachEncoderSurface() {
+        synchronized (bitmapUseLock) {
+            encoderSurface = null;
+            try {
+                virtualDisplay.setSurface(reader.getSurface());
+            } catch (Throwable ignored) {
+                // Display/reader torn down concurrently; close() releases everything anyway.
+            }
+        }
+    }
+
+    void setEncoderReattachCallback(Runnable callback) {
+        encoderReattachCallback = callback;
+    }
+
+    /**
+     * Rare fallback for {@link #capture} while streaming with no retained bitmap: briefly switch
+     * the display back to the ImageReader, wait for one frame, convert it, then hand the encoder
+     * surface back. Never throws — callers fall back to NO_FRAME / the cached bitmap.
+     */
+    private void temporaryGrabStill() {
+        Surface enc = encoderSurface;
+        if (enc == null) return;
+        try {
+            try {
+                virtualDisplay.setSurface(reader.getSurface());
+            } catch (Throwable ignored) {
+                return;
+            }
+            long deadline = System.currentTimeMillis() + 700L;
+            while (System.currentTimeMillis() < deadline) {
+                onImageAvailable(reader);
+                boolean have;
+                synchronized (frameLock) {
+                    have = latestImage != null;
+                }
+                if (have) break;
+                try { Thread.sleep(30L); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            synchronized (frameLock) {
+                if (latestImage != null) {
+                    try { convertLatestImageLocked(); } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {
+            // Surface race; keep any previous cached frame.
+        } finally {
+            try {
+                virtualDisplay.setSurface(enc);
+            } catch (Throwable ignored) {}
+            Runnable cb = encoderReattachCallback;
+            if (cb != null) {
+                try { cb.run(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /**
      * Swaps the virtual display's orientation live: resizes the {@link VirtualDisplay}, recreates
      * the {@link ImageReader} at the new geometry and re-attaches its surface. Geometry-bound
      * cached bitmaps are dropped so the next capture rebuilds them at the swapped dimensions.
@@ -243,6 +336,10 @@ final class VirtualScreen {
      */
     int[] rotate() {
         synchronized (bitmapUseLock) {
+            // The daemon stops any active media stream before rotating, which detaches the encoder
+            // surface. If a stream somehow remains, the new-reader setSurface() below supersedes it;
+            // drop the stale binding so capture() stays on the ImageReader path.
+            encoderSurface = null;
             final int newWidth = height;
             final int newHeight = width;
             ImageReader newReader = ImageReader.newInstance(newWidth, newHeight, PixelFormat.RGBA_8888, 3);
@@ -348,6 +445,8 @@ final class VirtualScreen {
 
     void close() {
         synchronized (bitmapUseLock) {
+            encoderSurface = null;
+            encoderReattachCallback = null;
             try { virtualDisplay.release(); } catch (Throwable ignored) {}
             try { reader.close(); } catch (Throwable ignored) {}
             synchronized (frameLock) {

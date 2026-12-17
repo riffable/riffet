@@ -7,6 +7,7 @@ import android.view.Display;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
 import java.net.InetAddress;
@@ -18,6 +19,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Riffet R4/T2 shell-privilege background VirtualDisplay daemon (Apache-2.0).
@@ -46,6 +49,13 @@ public final class T2Daemon {
     private final long startedAtMs = System.currentTimeMillis();
     private volatile boolean running = true;
     private ServerSocket serverSocket;
+
+    /** Monotonic VS2 streamId; incremented for every encoder start and masked to u16. */
+    private final AtomicInteger streamIdSeq = new AtomicInteger(0);
+    /** Single active media push stream; a new media socket replaces and closes the old one. */
+    private volatile MediaSession activeMedia;
+    private final Object mediaLock = new Object();
+    private final AtomicBoolean cleanedUp = new AtomicBoolean(false);
 
     /** Lazily created on the first main-target op; its mirror itself is lazy until capture. */
     private volatile MainScreen mainScreen;
@@ -129,6 +139,7 @@ public final class T2Daemon {
         ready.put("ownFocus", screen.ownFocus);
         ready.put("frameReady", screen.hasFrame());
         ready.put("inputReady", inputReady);
+        ready.put("vstreamV2", true);
         System.out.println("RIFFET_T2_READY " + MiniJson.stringify(ready));
         System.out.flush();
 
@@ -141,18 +152,90 @@ public final class T2Daemon {
             } catch (Throwable ignored) {
                 break;
             }
-            handleClient(client);
+            // Control / media / input roles run on independent threads so a long-lived binary
+            // media push never blocks the NDJSON control session or the real-time input lane.
+            Thread conn = new Thread(() -> handleConnection(client), "riffet-t2-conn");
+            conn.setDaemon(true);
+            conn.start();
         }
         cleanup();
     }
 
-    private void handleClient(Socket client) {
-        try (Socket s = client;
-             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-             BufferedWriter out = new BufferedWriter(new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+    /** Reads the mandatory first JSON line, verifies the token and routes by {@code op}. */
+    private void handleConnection(Socket client) {
+        try {
+            try { client.setTcpNoDelay(true); } catch (Throwable ignored) {}
+            try (Socket s = client;
+                 BufferedReader in = new BufferedReader(
+                     new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))) {
+                String firstLine = in.readLine();
+                if (firstLine == null) return;
+                Map<String, Object> first;
+                try {
+                    first = MiniJson.parseObject(firstLine);
+                } catch (Throwable parseErr) {
+                    // Preserve the legacy control handshake retry behavior for a malformed first line.
+                    handleControl(s, in, firstLine);
+                    return;
+                }
+                String op = MiniJson.str(first, "op");
+                String providedToken = MiniJson.str(first, "token");
+                boolean tokenOk = constantTimeEquals(token, providedToken);
+
+                if ("media".equals(op)) {
+                    if (!tokenOk) {
+                        writeUnauthorized(s);
+                        return;
+                    }
+                    handleMedia(s, in, first);
+                } else if ("input".equals(op)) {
+                    if (!tokenOk) {
+                        writeUnauthorized(s);
+                        return;
+                    }
+                    handleInput(s, in);
+                } else {
+                    // auth and every legacy op keep the original first-line auth contract.
+                    handleControl(s, in, firstLine);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Client disconnected; keep virtual display alive until shutdown.
+        }
+    }
+
+    private static void writeUnauthorized(Socket s) {
+        String line = "{\"ok\":false,\"code\":\"UNAUTHORIZED\","
+            + "\"message\":\"Invalid T2 daemon token\"}\n";
+        try {
+            OutputStream os = s.getOutputStream();
+            os.write(line.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Legacy NDJSON control session. The first line has already been read by
+     * {@link #handleConnection}; it is replayed here so the original auth/retry contract is intact.
+     */
+    private void handleControl(Socket s, BufferedReader in, String firstLine) {
+        try (BufferedWriter out = new BufferedWriter(
+                 new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
             boolean authed = false;
-            String line;
-            while (running && (line = in.readLine()) != null) {
+            boolean first = true;
+            while (running) {
+                String line;
+                if (first) {
+                    line = firstLine;
+                    first = false;
+                } else {
+                    try {
+                        line = in.readLine();
+                    } catch (Throwable ignored) {
+                        break;
+                    }
+                }
+                if (line == null) break;
                 if (line.trim().isEmpty()) continue;
                 Map<String, Object> req;
                 try {
@@ -187,6 +270,133 @@ public final class T2Daemon {
         } catch (Throwable ignored) {
             // Client disconnected; keep virtual display alive until shutdown.
         }
+    }
+
+    private void handleMedia(Socket s, BufferedReader in, Map<String, Object> first) {
+        String targetRaw = MiniJson.str(first, "target");
+        String target = "main".equals(targetRaw) ? "main" : "virtual";
+        int maxEdge = MiniJson.intVal(first, "maxEdge", 720);
+        int fps = MiniJson.intVal(first, "fps", 30);
+        int bitrate = MiniJson.intVal(first, "bitrate", 1_500_000);
+        MainScreen main = "main".equals(target) ? mainScreen() : null;
+        int streamId = streamIdSeq.incrementAndGet() & 0xFFFF;
+
+        MediaSession session = new MediaSession(s, screen, main, streamId, target,
+            maxEdge, fps, bitrate);
+
+        // Atomically claim the single-slot reference. Two concurrent media connections serialize
+        // here so exactly one winner remains; the loser is closed before the winner starts.
+        MediaSession previous;
+        synchronized (mediaLock) {
+            previous = activeMedia;
+            activeMedia = session;
+        }
+        if (previous != null) previous.close();
+        try {
+            session.run(in);
+        } finally {
+            synchronized (mediaLock) {
+                if (activeMedia == session) activeMedia = null;
+            }
+            session.close();
+        }
+    }
+
+    /** Ultra-low-latency NDJSON input lane; pointer moves without an id are fire-and-forget. */
+    private void handleInput(Socket s, BufferedReader in) {
+        try (BufferedWriter out = new BufferedWriter(
+                 new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+            Map<String, Object> ready = new LinkedHashMap<>();
+            ready.put("ok", true);
+            ready.put("role", "input");
+            writeJson(out, ready);
+
+            String line;
+            while (running && (line = in.readLine()) != null) {
+                if (line.trim().isEmpty()) continue;
+                Map<String, Object> req;
+                try {
+                    req = MiniJson.parseObject(line);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                boolean hasId = req.containsKey("id");
+                long id = MiniJson.longVal(req, "id", 0L);
+                String op = MiniJson.str(req, "op");
+                Map<String, Object> resp = "pointer".equals(op)
+                    ? handlePointer(id, req)
+                    : dispatch(id, op, req);
+                if (hasId) writeJson(out, resp);
+            }
+        } catch (Throwable ignored) {
+            // Input peer gone; nothing to tear down beyond the socket.
+        }
+    }
+
+    private Map<String, Object> handlePointer(long id, Map<String, Object> req) {
+        try {
+            String targetRaw = MiniJson.str(req, "target");
+            if (targetRaw != null && !targetRaw.isEmpty()
+                && !"main".equals(targetRaw) && !"virtual".equals(targetRaw)) {
+                return errorResp(id, "INVALID_ARGUMENT", "target must be 'main' or 'virtual'");
+            }
+            final boolean main = "main".equals(targetRaw);
+            String phase = MiniJson.str(req, "phase");
+            int nx = MiniJson.intVal(req, "x", 500);
+            int ny = MiniJson.intVal(req, "y", 500);
+
+            int[] span;
+            int displayId;
+            if (main) {
+                span = mainScreen().size();
+                displayId = Display.DEFAULT_DISPLAY;
+            } else {
+                span = new int[] { screen.width, screen.height };
+                displayId = screen.displayId;
+            }
+            float px = normToPx(nx, span[0]);
+            float py = normToPx(ny, span[1]);
+
+            boolean ok;
+            switch (phase == null ? "" : phase) {
+                case "down":
+                    ok = input.pointerDown(displayId, px, py);
+                    break;
+                case "move":
+                    ok = input.pointerMove(displayId, px, py);
+                    break;
+                case "up":
+                    ok = input.pointerUp(displayId, px, py);
+                    break;
+                case "cancel":
+                    ok = input.pointerCancel(displayId, px, py);
+                    break;
+                default:
+                    return errorResp(id, "INVALID_ARGUMENT",
+                        "phase must be down/move/up/cancel");
+            }
+            return ok ? okResp(id) : errorResp(id, "INJECT_FAILED", "pointer injection failed");
+        } catch (Throwable t) {
+            return errorResp(id, "INJECT_FAILED",
+                t.getMessage() != null ? t.getMessage() : "pointer injection failed");
+        }
+    }
+
+    /** Stops the active media stream (used by virtual-screen rotate / shutdown). */
+    private void stopActiveMedia() {
+        MediaSession current;
+        synchronized (mediaLock) {
+            current = activeMedia;
+        }
+        if (current != null) current.close();
+    }
+
+    private void stopMediaForTarget(String target) {
+        MediaSession current;
+        synchronized (mediaLock) {
+            current = activeMedia;
+        }
+        if (current != null && target.equals(current.getTarget())) current.close();
     }
 
     @SuppressWarnings("unchecked")
@@ -231,6 +441,11 @@ public final class T2Daemon {
                         : screen.capture(maxEdge, quality, includeLuma, sinceTimestampMs);
                     r.put("id", id);
                     return r;
+                }
+                case "pointer": {
+                    // Also reachable on the NDJSON control session; the dedicated input lane is
+                    // the low-latency path and calls the same handler directly.
+                    return handlePointer(id, req);
                 }
                 case "tap": {
                     int[] span = main ? mainScreen().size() : new int[] { screen.width, screen.height };
@@ -297,6 +512,9 @@ public final class T2Daemon {
                         r.put("height", dims[1]);
                         return r;
                     }
+                    // Rotation swaps the ImageReader surface; tear down any encoder stream first so
+                    // the relay/viewer reconnects and the new codec starts at the new geometry.
+                    stopMediaForTarget("virtual");
                     int[] dims = screen.rotate();
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("id", id);
@@ -514,8 +732,17 @@ public final class T2Daemon {
     }
 
     private void cleanup() {
+        if (!cleanedUp.compareAndSet(false, true)) return;
         running = false;
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) {}
+        // Release encoders and restore display surfaces before tearing down the displays/readers.
+        stopActiveMedia();
+        MediaSession media;
+        synchronized (mediaLock) {
+            media = activeMedia;
+            activeMedia = null;
+        }
+        if (media != null) media.close();
         screen.close();
         MainScreen main = mainScreen;
         if (main != null) main.close();

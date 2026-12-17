@@ -15,6 +15,7 @@ import android.os.HandlerThread;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Surface;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -59,6 +60,8 @@ final class MainScreen {
     private Handler readerHandler;
     private ImageReader reader;
     private VirtualDisplay mirror;
+    /** Dedicated AUTO_MIRROR display feeding the H.264 encoder; independent of the JPEG mirror. */
+    private VirtualDisplay streamMirror;
     /** Set once Tier A is proven unavailable; all later captures go straight to screencap. */
     private boolean mirrorUnavailable;
 
@@ -102,6 +105,41 @@ final class MainScreen {
 
     int dpi() {
         return dpi;
+    }
+
+    /**
+     * Creates a dedicated {@code FLAG_PUBLIC | FLAG_AUTO_MIRROR} VirtualDisplay at the encoder
+     * geometry that mirrors the default display straight into the encoder Surface. This is separate
+     * from the {@link ImageReader} JPEG mirror so streaming and {@code capture()} coexist.
+     */
+    void attachEncoderSurface(Surface surface, int encW, int encH) {
+        if (surface == null) throw new IllegalArgumentException("encoder surface is null");
+        if (dm == null) throw new IllegalStateException("DisplayManager unavailable");
+        synchronized (bitmapUseLock) {
+            releaseStreamMirrorLocked();
+            int d = Math.max(120, dpi);
+            VirtualDisplay created = dm.createVirtualDisplay(
+                "RiffetMainStream", encW, encH, d, surface,
+                FLAG_PUBLIC | FLAG_AUTO_MIRROR);
+            if (created == null || created.getDisplay() == null) {
+                throw new IllegalStateException("createVirtualDisplay(main stream) returned null");
+            }
+            streamMirror = created;
+        }
+    }
+
+    /** Releases only the encoder mirror; the JPEG/ImageReader mirror is left intact. */
+    void detachEncoderSurface() {
+        synchronized (bitmapUseLock) {
+            releaseStreamMirrorLocked();
+        }
+    }
+
+    private void releaseStreamMirrorLocked() {
+        if (streamMirror != null) {
+            try { streamMirror.release(); } catch (Throwable ignored) {}
+            streamMirror = null;
+        }
     }
 
     private void refreshMetrics(boolean force) {
@@ -470,6 +508,9 @@ final class MainScreen {
     }
 
     void close() {
+        synchronized (bitmapUseLock) {
+            releaseStreamMirrorLocked();
+        }
         tearDownMirror();
     }
 
