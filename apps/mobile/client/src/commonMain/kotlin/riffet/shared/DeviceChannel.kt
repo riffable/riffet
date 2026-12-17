@@ -198,6 +198,10 @@ data class DevicePlatformState(
     val turnGameApprovedPackages: Set<String> = emptySet(),
     /** Installed launchable apps for picking turn-game allowlist packages. */
     val installedApps: List<LocalInstalledApp> = emptyList(),
+    /** Whether the accessibility floating capsule overlay is turned on locally. */
+    val floatingCapsuleEnabled: Boolean = false,
+    /** Whether Android NotificationListenerService permission is granted. */
+    val notificationListenerGranted: Boolean = false,
 )
 
 /** The platform half of the settings page: what is usable and how to ask for the rest. */
@@ -218,6 +222,12 @@ interface DevicePlatform {
 
     /** Local owner allowlist toggle for a turn-game package. */
     fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {}
+
+    /** Local owner toggle for the floating capsule overlay. */
+    fun setFloatingCapsuleEnabled(enabled: Boolean) {}
+
+    /** Opens system Notification Listener settings so the owner can grant access. */
+    fun openNotificationListenerSettings() {}
 
     fun request(permission: DevicePermission)
 

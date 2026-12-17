@@ -537,6 +537,16 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service" />
         </service>
+        <!-- Optional notification listener for `:plugins:notifications` (read, OTP extraction, background RemoteInput replies). -->
+        <service
+            android:name=".RiffetNotificationListenerService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <!-- Lease alarms, dismissed device requests and 停止; only this app's PendingIntents reach it. -->
         <receiver
             android:name=".DeviceReceiver"

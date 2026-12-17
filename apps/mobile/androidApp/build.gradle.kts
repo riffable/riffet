@@ -125,6 +125,7 @@ dependencies {
     implementation(project(":mobile-plugin-api"))
     implementation(project(":plugins:reflex"))
     implementation(project(":plugins:turn-game"))
+    implementation(project(":plugins:notifications"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity.compose)

@@ -26,6 +26,8 @@ import riffet.mobile.plugin.Actuator
 import riffet.mobile.plugin.ActuatorOp
 import riffet.mobile.plugin.AppScope
 import riffet.mobile.plugin.CapturedFrame
+import riffet.mobile.plugin.DeviceEventEnvelope
+import riffet.mobile.plugin.EventPushPort
 import riffet.mobile.plugin.ForegroundPlace
 import riffet.mobile.plugin.FrameDiff
 import riffet.mobile.plugin.GrayFrame
@@ -34,9 +36,12 @@ import riffet.mobile.plugin.HostSignal
 import riffet.mobile.plugin.MobilePluginHost
 import riffet.mobile.plugin.MobilePluginManifest
 import riffet.mobile.plugin.NodeQueryPort
+import riffet.mobile.plugin.NotificationPort
+import riffet.mobile.plugin.NotificationSignal
 import riffet.mobile.plugin.PluginSafetyRules
 import riffet.mobile.plugin.PluginStorage
 import riffet.mobile.plugin.PointNorm
+import riffet.mobile.plugin.PostedNotification
 import riffet.mobile.plugin.RectNorm
 import riffet.mobile.plugin.RectPx
 import riffet.mobile.plugin.RoiChangeOutcome
@@ -54,6 +59,9 @@ import riffet.shared.DeviceControl
 import riffet.shared.DeviceStop
 import riffet.shared.RiskClassifier
 import riffet.shared.pixel
+import riffet.shared.postDeviceEvent
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicLong
@@ -661,6 +669,71 @@ internal suspend fun pasteWithRestore(context: Context, node: AccessibilityNodeI
     return pasted
 }
 
+/** Host [NotificationPort] backed by optional [RiffetNotificationListenerService]. */
+internal class AndroidNotificationPort(
+    private val permissions: Set<HostPermission>,
+    private val safety: SafetyGate,
+) : NotificationPort {
+    override val available: Boolean
+        get() = HostPermission.NOTIFICATIONS_READ in permissions && RiffetNotificationListenerService.instance != null
+
+    override val events: SharedFlow<NotificationSignal>
+        get() = RiffetNotificationListenerService.events
+
+    override suspend fun activeNotifications(): List<PostedNotification> {
+        if (HostPermission.NOTIFICATIONS_READ !in permissions) return emptyList()
+        val service = RiffetNotificationListenerService.instance ?: return emptyList()
+        return service.snapshotActive().filter { n -> safety.checkAction(n.packageName, null).allowed }
+    }
+
+    override suspend fun reply(key: String, text: String): ActResult {
+        if (HostPermission.NOTIFICATIONS_REPLY !in permissions) {
+            return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "Plugin lacks notifications.reply permission")
+        }
+        val service = RiffetNotificationListenerService.instance
+            ?: return ActResult.failure(DeviceErrorCode.CAPABILITY_MISSING, "Notification listener is not connected")
+        val target = service.snapshotActive().firstOrNull { it.key == key }
+            ?: return ActResult.failure(DeviceErrorCode.FAILED, "Notification '$key' not found")
+        val verdict = safety.checkAction(target.packageName, null)
+        if (!verdict.allowed) {
+            return ActResult.failure(verdict.code ?: DeviceErrorCode.NOT_ALLOWED, verdict.reason ?: "Blocked by safety kernel")
+        }
+        return service.sendDirectReply(key, text)
+    }
+
+    override suspend fun dismiss(key: String): ActResult {
+        if (HostPermission.NOTIFICATIONS_READ !in permissions) {
+            return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "Plugin lacks notifications.read permission")
+        }
+        val service = RiffetNotificationListenerService.instance
+            ?: return ActResult.failure(DeviceErrorCode.CAPABILITY_MISSING, "Notification listener is not connected")
+        return service.dismissNotification(key)
+    }
+}
+
+/** Proactive Phone -> Server push port calling `POST /api/devices/me/events`. */
+internal class AndroidEventPushPort(
+    private val permitted: Boolean,
+) : EventPushPort {
+    override suspend fun push(event: DeviceEventEnvelope): Boolean {
+        if (!permitted || !DeviceControl.allowed.value) return false
+        val api = RiffetHost.connection.apiOrNull() ?: return false
+        val body = buildJsonObject {
+            put("pluginId", event.pluginId)
+            put("kind", event.kind)
+            put("payload", event.payload)
+            event.sessionId?.let { put("sessionId", it) }
+            put("createdAtMs", event.createdAtMs)
+        }
+        return runCatching {
+            api.postDeviceEvent(body)
+            true
+        }.onFailure { err ->
+            AppLog.log("event-push", "push ${event.pluginId}/${event.kind} failed: ${err.message}")
+        }.getOrDefault(false)
+    }
+}
+
 /** Concrete [MobilePluginHost] bound to a single registered plugin. */
 internal class AndroidMobilePluginHost(
     context: Context,
@@ -677,6 +750,8 @@ internal class AndroidMobilePluginHost(
     override val vision: VisionPipe = AndroidVisionPipe(HostPermission.VISION_CAPTURE in manifest.permissions, safety)
     override val actuator: Actuator = AndroidActuator(context, manifest.permissions, safety, nodePort, vision)
     override val storage: PluginStorage = AndroidPluginStorage(context, manifest.id)
+    override val notifications: NotificationPort = AndroidNotificationPort(manifest.permissions, safety)
+    override val eventPush: EventPushPort = AndroidEventPushPort(HostPermission.EVENT_PUSH in manifest.permissions)
     override val clockMs: () -> Long = { System.currentTimeMillis() }
     override fun log(message: String) = AppLog.log("plugin:$pluginId", message)
 }

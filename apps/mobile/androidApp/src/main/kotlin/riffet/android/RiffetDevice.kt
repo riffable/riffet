@@ -424,6 +424,8 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
         MobilePluginManager.reflexRuleItems(),
         MobilePluginManager.turnGameApprovedPackages(),
         MobilePluginManager.launchableApps(),
+        MobilePluginManager.isCapsuleEnabled(),
+        RiffetNotificationListenerService.isPermissionGranted(context),
     )
 
     override fun setMobilePluginEnabled(pluginId: String, enabled: Boolean) {
@@ -444,6 +446,19 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
     override fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {
         MobilePluginManager.setTurnGamePackageApproved(packageName, approved)
         refresh()
+    }
+
+    override fun setFloatingCapsuleEnabled(enabled: Boolean) {
+        MobilePluginManager.setCapsuleEnabled(enabled)
+        refresh()
+    }
+
+    override fun openNotificationListenerSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     fun observePermissions() { observer.value }

@@ -25,8 +25,12 @@ import riffet.mobile.plugin.HostPermission
 import riffet.mobile.plugin.MobilePlugin
 import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
+import riffet.mobile.plugin.DeviceEventEnvelope
+import riffet.mobile.plugin.notifications.NotificationsPlugin
 import riffet.mobile.plugin.reflex.ReflexPlugin
 import riffet.mobile.plugin.turngame.TurnGamePlugin
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import riffet.shared.AppLog
 import riffet.shared.LocalInstalledApp
 import riffet.shared.LocalReflexRuleItem
@@ -50,10 +54,12 @@ internal object MobilePluginManager {
 
     val reflexPlugin = ReflexPlugin()
     val turnGamePlugin = TurnGamePlugin()
+    val notificationsPlugin = NotificationsPlugin()
 
     private val plugins: List<MobilePlugin> = listOf(
         reflexPlugin,
         turnGamePlugin,
+        notificationsPlugin,
     )
     private val byId: Map<String, MobilePlugin> by lazy { plugins.associateBy { it.manifest.id } }
     private val active = mutableSetOf<String>()
@@ -69,9 +75,48 @@ internal object MobilePluginManager {
         appContext = context.applicationContext
         reflexPlugin.attachStorage(AndroidPluginStorage(appContext, reflexPlugin.manifest.id)) { System.currentTimeMillis() }
         turnGamePlugin.attachStorage(AndroidPluginStorage(appContext, turnGamePlugin.manifest.id))
+        notificationsPlugin.attachStorage(AndroidPluginStorage(appContext, notificationsPlugin.manifest.id))
         initialized = true
         refreshStatuses()
         syncServiceState()
+    }
+
+    fun isCapsuleEnabled(): Boolean = initialized && prefs().getBoolean("capsule.enabled", false)
+
+    fun setCapsuleEnabled(enabled: Boolean) {
+        if (!initialized) return
+        prefs().edit().putBoolean("capsule.enabled", enabled).apply()
+        syncCapsule()
+    }
+
+    private fun syncCapsule() {
+        val serviceConnected = RiffetAccessibilityService.instance.value != null
+        if (serviceConnected && isCapsuleEnabled()) {
+            FloatingCapsuleOverlay.show {
+                scope.launch { pushCapsuleSnapshot() }
+            }
+        } else {
+            FloatingCapsuleOverlay.hide()
+        }
+    }
+
+    private suspend fun pushCapsuleSnapshot() {
+        val place = RiffetAccessibilityService.currentPlace.value ?: return
+        val gate = AndroidSafetyGate(appContext, "riffet.mobile.capsule", { AppScope.AllNonBlocked })
+        if (!gate.checkAction(place.packageName, place.activityName).allowed) return
+        val push = AndroidEventPushPort(permitted = true)
+        push.push(
+            DeviceEventEnvelope(
+                pluginId = "riffet.mobile.capsule",
+                kind = "capsule.snapshot",
+                payload = buildJsonObject {
+                    put("packageName", place.packageName)
+                    place.activityName?.let { put("activityName", it) }
+                    put("text", "Captured snapshot on ${place.packageName}/${place.activityName ?: ""}")
+                },
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private fun prefs() = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -99,15 +144,18 @@ internal object MobilePluginManager {
         if (!initialized) return
         scope.launch {
             syncLocked()
+            syncCapsule()
             refreshStatuses()
         }
     }
 
     private suspend fun syncLocked() = lifecycleLock.withLock {
         val serviceConnected = RiffetAccessibilityService.instance.value != null
+        val notifConnected = RiffetNotificationListenerService.instance != null
         for (plugin in plugins) {
             val id = plugin.manifest.id
-            val shouldBeActive = serviceConnected && isEnabled(id)
+            val runtimeReady = if (id == NotificationsPlugin.PLUGIN_ID) notifConnected || serviceConnected else serviceConnected
+            val shouldBeActive = runtimeReady && isEnabled(id)
             if (shouldBeActive && id !in active) {
                 runCatching {
                     val host = AndroidMobilePluginHost(

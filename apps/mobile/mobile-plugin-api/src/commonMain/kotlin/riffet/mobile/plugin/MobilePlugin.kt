@@ -13,6 +13,9 @@ enum class HostPermission(val wire: String) {
     APP_LAUNCH("app.launch"),
     SERVER_BRIDGE("server.bridge"),
     STORAGE("storage"),
+    NOTIFICATIONS_READ("notifications.read"),
+    NOTIFICATIONS_REPLY("notifications.reply"),
+    EVENT_PUSH("event.push"),
     ;
 
     companion object {
@@ -84,6 +87,8 @@ interface MobilePluginHost {
     val arbiter: ScreenArbiter
     val safety: SafetyGate
     val storage: PluginStorage
+    val notifications: NotificationPort? get() = null
+    val eventPush: EventPushPort? get() = null
     val clockMs: () -> Long
     fun log(message: String)
 }

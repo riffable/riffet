@@ -63,6 +63,41 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: RouteDeps): voi
   });
   app.post<{ Params: { callId: string } }>('/api/devices/me/calls/:callId/result', async request => devices.answer(me(request), request.params.callId, request.body));
   app.post<{ Params: { callId: string } }>('/api/devices/me/calls/:callId/files', async request => devices.attach(me(request), request.params.callId, request.body));
+  // Proactive Phone -> Server push channel (docs/MOBILE-PLUGINS.md §1.4 / §1.6): notification triggers & capsule snapshots.
+  app.post('/api/devices/me/events', async request => {
+    const deviceId = me(request);
+    const record = auth.device(deviceId);
+    if (!record?.allowControl) throw new AppError('DEVICE_NOT_ALLOWED', 'This device does not allow control', 403);
+    const body = (request.body && typeof request.body === 'object' && !Array.isArray(request.body) ? request.body : null) as Record<string, unknown> | null;
+    if (!body) throw new AppError('INVALID_ARGUMENT', 'Event body must be a JSON object', 400);
+    const pluginId = typeof body.pluginId === 'string' && body.pluginId.length > 0 && body.pluginId.length <= 120 ? body.pluginId : null;
+    const kind = typeof body.kind === 'string' && body.kind.length > 0 && body.kind.length <= 120 ? body.kind : null;
+    if (!pluginId || !kind) throw new AppError('INVALID_ARGUMENT', 'pluginId and kind are required non-empty strings', 400);
+    const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload as Record<string, unknown> : {};
+    const serialized = JSON.stringify(payload);
+    if (Buffer.byteLength(serialized, 'utf8') > 64 * 1024) throw new AppError('INVALID_ARGUMENT', 'Event payload exceeds 64 KiB', 400);
+    const requestedSession = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : '';
+    let targetSessionId = '';
+    if (requestedSession) {
+      const session = store.getSession(requestedSession);
+      const allowedGroups = session.toolGroups ?? [];
+      if (!allowedGroups.includes(`device:${deviceId}`)) throw new AppError('DEVICE_NOT_ALLOWED', 'Session is not bound to this device', 403);
+      targetSessionId = session.id;
+    }
+    const title = typeof payload.triggerName === 'string' ? payload.triggerName : `${pluginId} · ${kind}`;
+    const summary = typeof payload.text === 'string' && payload.text.trim()
+      ? `${typeof payload.title === 'string' && payload.title ? `${payload.title}: ` : ''}${payload.text}`.slice(0, 1000)
+      : serialized.slice(0, 1000);
+    const notice = deps.notices.add({
+      sessionId: targetSessionId,
+      title: title.slice(0, 120),
+      body: summary,
+      source: 'plugin',
+      senderName: record.name || deviceId,
+      kind: 'message',
+    });
+    return { accepted: true, eventId: notice.id };
+  });
   // A conversation's record of what it did on device screens, read like its notices: not a device route.
   app.get<{ Params: { id: string } }>('/api/sessions/:id/device-actions', async request => {
     store.getSession(request.params.id);

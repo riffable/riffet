@@ -50,6 +50,12 @@ suspend fun RiffetApi.postDeviceCallResult(callId: String, outcome: DeviceCallOu
 suspend fun RiffetApi.uploadDeviceCallFile(callId: String, file: DeviceFileUpload): DeviceFile =
     post("/api/devices/me/calls/${callId.enc()}/files", wireBody(file)).decode()
 
+/** `POST /api/devices/me/events`: proactive Phone -> Server event push (triggers, capsule snapshots). */
+@Throws(Exception::class)
+suspend fun RiffetApi.postDeviceEvent(event: JsonObject) {
+    post("/api/devices/me/events", event).discard()
+}
+
 /** `GET /api/devices/me/adb`: an older server has no such route (404), which reads as no adb. */
 @Throws(Exception::class)
 suspend fun RiffetApi.deviceAdbStatus(packageName: String): DeviceAdbStatus =

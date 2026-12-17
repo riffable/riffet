@@ -355,6 +355,21 @@ private fun MobilePluginsGroup(state: riffet.shared.DevicePlatformState, platfor
                     onClick = { platform.refresh(); showGameApps = true },
                 )
             }
+            if (plugin.id == "riffet.mobile.notifications" && plugin.enabled && !state.notificationListenerGranted) {
+                GroupRow(
+                    stringResource(Res.string.settings_device_notif_listener),
+                    value = stringResource(Res.string.setm_needs_permission),
+                    chevron = true,
+                    onClick = { platform.openNotificationListenerSettings() },
+                )
+            }
+        }
+        if (state.accessibility?.state == AccessibilityState.RUNNING) {
+            SettingsSwitchRow(
+                stringResource(Res.string.settings_device_capsule),
+                checked = state.floatingCapsuleEnabled,
+                onCheckedChange = { enabled -> platform.setFloatingCapsuleEnabled(enabled) },
+            )
         }
     }
     SettingsFootnote(stringResource(Res.string.settings_device_plugins_note))
