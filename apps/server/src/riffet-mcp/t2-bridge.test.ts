@@ -30,7 +30,7 @@ interface DaemonHandle {
 }
 
 /** A real loopback NDJSON daemon speaking the T2 wire protocol. */
-function startFakeDaemon(options: { authFail?: boolean; delayMs?: number } = {}): Promise<DaemonHandle> {
+function startFakeDaemon(options: { authFail?: boolean; delayMs?: number; unchangedCapture?: boolean } = {}): Promise<DaemonHandle> {
   return new Promise((resolve, reject) => {
     const handle: DaemonHandle = {
       server: undefined as unknown as Server,
@@ -72,8 +72,15 @@ function startFakeDaemon(options: { authFail?: boolean; delayMs?: number } = {})
             let payload: Record<string, unknown> = { id, ok: true };
             if (op === 'ping') payload = { ...payload, displayId: 42, width: 1080, height: 2400, dpi: 420, trusted: true, ownFocus: false, uptimeMs: 1234 };
             else if (op === 'launch') payload = { ...payload, displayId: 42, packageName: message.packageName };
-            else if (op === 'capture') payload = { ...payload, width: 1080, height: 2400, jpegBase64: FAKE_JPEG, timestampMs: 999, secure: false };
+            else if (op === 'capture') {
+              if (options.unchangedCapture && typeof message.sinceTimestampMs !== 'undefined') {
+                payload = { ...payload, unchanged: true, displayId: 42, timestampMs: 999 };
+              } else {
+                payload = { ...payload, width: 1080, height: 2400, jpegBase64: FAKE_JPEG, timestampMs: 999, secure: false };
+              }
+            }
             else if (op === 'shutdown') handle.shutdownReceived = true;
+            else if (op === 'rotate') payload = { ...payload, displayId: 42, width: 1080, height: 2400 };
             socket.write(`${JSON.stringify(payload)}\n`);
           };
           if (options.delayMs) setTimeout(answer, options.delayMs);
@@ -138,8 +145,11 @@ async function harness(options: {
   deviceChannel?: T2DeviceChannel;
   capabilities?: string[];
   mobilePlugins?: Array<{ id: string; enabled: boolean }>;
+  unchangedCapture?: boolean;
+  serialCacheTtlMs?: number;
+  now?: () => number;
 } = {}): Promise<Harness> {
-  const daemon = await startFakeDaemon({ authFail: options.authFail, delayMs: options.delayMs });
+  const daemon = await startFakeDaemon({ authFail: options.authFail, delayMs: options.delayMs, unchangedCapture: options.unchangedCapture });
   const dir = mkdtempSync(join(tmpdir(), 't2-bridge-'));
   const dexPath = join(dir, 'riffet-t2.dex');
   writeFileSync(dexPath, 'dex-bytes');
@@ -191,6 +201,8 @@ async function harness(options: {
     dexPath,
     locateAdb: options.locateAdb ?? (() => '/usr/bin/adb'),
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
+    ...(options.serialCacheTtlMs !== undefined ? { serialCacheTtlMs: options.serialCacheTtlMs } : {}),
+    ...(options.now ? { now: options.now } : {}),
   });
 
   const cleanup = async () => {
@@ -633,5 +645,246 @@ describe('T2Bridge plugin relay fallback', () => {
     const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
     await expect(h.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 })).rejects.toMatchObject({ code: 'T2_ADB_UNAVAILABLE' });
     expect(call).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveSerial TTL cache
+// ---------------------------------------------------------------------------
+
+describe('T2Bridge.resolveSerial cache', () => {
+  interface CacheEnv {
+    bridge: T2Bridge;
+    executor: ReturnType<typeof vi.fn>;
+    call: ReturnType<typeof vi.fn>;
+    devicesListCalls: () => number;
+  }
+
+  function execFiltered(executor: ReturnType<typeof vi.fn>, command: string): number {
+    return executor.mock.calls.filter(callArgs => callArgs[1]![0] === command).length;
+  }
+
+  function cacheBridge(options: {
+    ttlMs?: number;
+    now?: () => number;
+    listingState?: string;
+    executorOk?: boolean;
+  } = {}): CacheEnv {
+    const now = options.now ?? (() => Date.now());
+    const executor = vi.fn(async (_adb: string, args: string[]) => {
+      if (args[0] === 'devices') {
+        if (options.executorOk === false) return { ok: false, output: 'adb: failed to start server' };
+        return { ok: true, output: `List of devices attached\n${SERIAL}\t${options.listingState ?? 'unauthorized'} ` };
+      }
+      if (args[0] === 'connect') return { ok: true, output: 'connected to 192.168.1.10:5555' };
+      return { ok: true, output: '' };
+    });
+    const call = vi.fn(async (req: PluginCallRequest) => {
+      const result = req.args.op === 'capture'
+        ? { width: 540, height: 960, jpegBase64: FAKE_JPEG, timestampMs: 100, displayId: 42 }
+        : { ok: true };
+      return { receipt: { outcome: { ok: true as const, result } } };
+    });
+    const auth = {
+      device: vi.fn(() => ({
+        id: 'dev1', name: 'Pixel', platform: 'android', allowControl: true,
+        capabilities: ['plugin.call'], mobilePlugins: [VIRTUAL_SCREEN_PLUGIN],
+      })),
+      installationIdOf: vi.fn(() => INSTALLATION_ID),
+      onDeviceRevoked: vi.fn(() => () => undefined),
+    } as unknown as T2Auth;
+    const bridge = new T2Bridge({
+      auth,
+      adbExecutor: executor,
+      locateAdb: () => '/usr/bin/adb',
+      deviceChannel: { call } as unknown as T2DeviceChannel,
+      serialCacheTtlMs: options.ttlMs ?? 5_000,
+      now,
+    });
+    return {
+      bridge,
+      executor,
+      call,
+      devicesListCalls: () => execFiltered(executor, 'devices'),
+    };
+  }
+
+  it('collapses repeated adb devices -l calls across wireless relay ops within the TTL', async () => {
+    let clock = 0;
+    const env = cacheBridge({ now: () => clock });
+
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    await env.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 }, 's1');
+    await env.bridge.drag('dev1', ALLOWED, { points: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }, 's1');
+    await env.bridge.key('dev1', ALLOWED, { keyCode: 4 }, 's1');
+    expect(env.devicesListCalls()).toBe(1);
+    expect(env.call).toHaveBeenCalledTimes(4); // every op still reached the plugin relay
+
+    clock = 500;
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    await env.bridge.tap('dev1', ALLOWED, { x: 2, y: 2 }, 's1');
+    expect(env.devicesListCalls()).toBe(1);
+
+    // Past the TTL the resolution is recomputed once.
+    clock = 6_000;
+    await env.bridge.tap('dev1', ALLOWED, { x: 3, y: 3 }, 's1');
+    expect(env.devicesListCalls()).toBe(2);
+  });
+
+  it('invalidates the cached entry on stop and connectWireless', async () => {
+    const env = cacheBridge();
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    expect(env.devicesListCalls()).toBe(1);
+
+    await env.bridge.stop('dev1', 's1');
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    expect(env.devicesListCalls()).toBe(2);
+
+    await env.bridge.connectWireless({ address: '192.168.1.10:5555' });
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    expect(env.devicesListCalls()).toBe(3);
+  });
+
+  it('does not cache when serialCacheTtlMs is 0', async () => {
+    const env = cacheBridge({ ttlMs: 0 });
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    await env.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 }, 's1');
+    expect(env.devicesListCalls()).toBe(2);
+  });
+
+  it('does not cache a failed adb listing and retries on the next resolution', async () => {
+    const env = cacheBridge({ executorOk: false });
+    await env.bridge.capture('dev1', ALLOWED, {}, 's1');
+    expect(env.devicesListCalls()).toBe(1);
+    // The failed listing is evicted, so the next op forks adb again instead of reusing the failure.
+    await env.bridge.tap('dev1', ALLOWED, { x: 1, y: 1 }, 's1');
+    expect(env.devicesListCalls()).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sinceTimestampMs / unchanged capture
+// ---------------------------------------------------------------------------
+
+describe('T2Bridge capture sinceTimestampMs and unchanged', () => {
+  it('relays sinceTimestampMs and normalizes an unchanged reply without throwing', async () => {
+    const { call, channel } = pluginResult({ unchanged: true, displayId: 9, timestampMs: 12_345 });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    const frame = await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: 12_000 }, 'sess-1');
+    expect(frame).toEqual({
+      unchanged: true,
+      displayId: 9,
+      timestampMs: 12_345,
+      width: 0,
+      height: 0,
+      jpegBase64: '',
+      secure: false,
+    });
+    expect(call.mock.calls[0]![0].args.args).toMatchObject({ sinceTimestampMs: 12_000 });
+  });
+
+  it('omits sinceTimestampMs unless it is a positive finite integer', async () => {
+    const { call, channel } = pluginResult({ unchanged: true, displayId: 9, timestampMs: 1 });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: undefined }, 's1');
+    await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: 0 }, 's1');
+    await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: -5 }, 's1');
+    await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: 1.5 }, 's1');
+    await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: Number.NaN }, 's1');
+    for (const callArgs of call.mock.calls) {
+      expect(callArgs[0].args.args).not.toHaveProperty('sinceTimestampMs');
+    }
+  });
+
+  it('forwards sinceTimestampMs over the direct NDJSON capture request and handles unchanged', async () => {
+    const h = await makeHarness({ unchangedCapture: true });
+    await h.bridge.start('dev1', ALLOWED);
+    const frame = await h.bridge.capture('dev1', ALLOWED, { sinceTimestampMs: 9_000 });
+    expect(frame).toMatchObject({ unchanged: true, displayId: 42, timestampMs: 999, width: 0, height: 0, jpegBase64: '', secure: false });
+    const captureRequest = h.daemon.requests.find(message => message.op === 'capture');
+    expect(captureRequest).toMatchObject({ sinceTimestampMs: 9_000 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// target selection + text / rotate / action
+// ---------------------------------------------------------------------------
+
+describe('T2Bridge target forwarding and text/rotate/action over NDJSON', () => {
+  it('forwards target:"main" on every op and maps rotate dimensions', async () => {
+    const h = await makeHarness();
+    await h.bridge.start('dev1', ALLOWED);
+
+    await h.bridge.launch('dev1', ALLOWED, { packageName: 'com.example.app', target: 'main' });
+    await h.bridge.capture('dev1', ALLOWED, { target: 'main' });
+    await h.bridge.tap('dev1', ALLOWED, { x: 1, y: 2, target: 'main' });
+    await h.bridge.drag('dev1', ALLOWED, { points: [{ x: 1, y: 1 }, { x: 2, y: 2 }], target: 'main' });
+    await h.bridge.key('dev1', ALLOWED, { keyCode: 4, target: 'main' });
+    await h.bridge.text('dev1', ALLOWED, { text: 'hello', target: 'main' });
+    const rotated = await h.bridge.rotate('dev1', ALLOWED, { target: 'main' });
+    await h.bridge.action('dev1', ALLOWED, { name: 'quick_settings', target: 'main' });
+
+    expect(rotated).toEqual({ displayId: 42, width: 1080, height: 2400 });
+    for (const op of ['launch', 'capture', 'tap', 'drag', 'key', 'text', 'rotate', 'action']) {
+      const request = h.daemon.requests.find(message => message.op === op);
+      expect(request, op).toMatchObject({ target: 'main' });
+    }
+    const actionRequest = h.daemon.requests.find(message => message.op === 'action');
+    expect(actionRequest).toMatchObject({ name: 'quick_settings' });
+    const textRequest = h.daemon.requests.find(message => message.op === 'text');
+    expect(textRequest).toMatchObject({ text: 'hello' });
+  });
+
+  it('omits target for the virtual default so older daemons keep their default', async () => {
+    const h = await makeHarness();
+    await h.bridge.start('dev1', ALLOWED);
+    await h.bridge.tap('dev1', ALLOWED, { x: 3, y: 4 });
+    await h.bridge.text('dev1', ALLOWED, { text: 'x' });
+    const tap = h.daemon.requests.find(message => message.op === 'tap');
+    const text = h.daemon.requests.find(message => message.op === 'text');
+    expect(tap).not.toHaveProperty('target');
+    expect(text).not.toHaveProperty('target');
+  });
+
+  it('validates target, text length and action name before touching the daemon', async () => {
+    const h = await makeHarness();
+    await expect(h.bridge.tap('dev1', ALLOWED, { x: 1, y: 1, target: 'side' as never }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(h.bridge.text('dev1', ALLOWED, { text: '' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(h.bridge.text('dev1', ALLOWED, { text: 'a'.repeat(2_001) })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(h.bridge.action('dev1', ALLOWED, { name: 'nope' as never }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(h.daemon.requests.some(message => message.op === 'text' || message.op === 'action')).toBe(false);
+  });
+});
+
+describe('T2Bridge text/rotate/action plugin relay', () => {
+  it('relays target main and the new ops on the fast timeout and maps rotate', async () => {
+    const call = vi.fn(async (req: PluginCallRequest) => {
+      const result = req.args.op === 'rotate'
+        ? { displayId: 7, width: 960, height: 540 }
+        : { ok: true };
+      return { receipt: { outcome: { ok: true as const, result } } };
+    });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: { call } });
+
+    await h.bridge.text('dev1', ALLOWED, { text: 'hi', target: 'main' }, 'sess-1');
+    const rotated = await h.bridge.rotate('dev1', ALLOWED, { target: 'main' }, 'sess-1');
+    await h.bridge.action('dev1', ALLOWED, { name: 'notifications', target: 'main' }, 'sess-1');
+
+    expect(rotated).toEqual({ displayId: 7, width: 960, height: 540 });
+    const relayed = call.mock.calls.map(c => c[0]!.args);
+    expect(relayed.map(args => args.op)).toEqual(['text', 'rotate', 'action']);
+    expect(relayed[0]!.args).toEqual({ text: 'hi', target: 'main' });
+    expect(relayed[1]!.args).toEqual({ target: 'main' });
+    expect(relayed[2]!.args).toEqual({ name: 'notifications', target: 'main' });
+    for (const c of call.mock.calls) expect(c[0]).toMatchObject({ sessionId: 'sess-1', deviceId: 'dev1', timeoutMs: 15_000 });
+  });
+
+  it('omits target on the relay for the virtual default', async () => {
+    const { call, channel } = pluginResult({ ok: true });
+    const h = await makeHarness({ locateAdb: () => undefined, deviceChannel: channel });
+    await h.bridge.text('dev1', ALLOWED, { text: 'hi' }, 'sess-1');
+    expect(call.mock.calls[0]![0].args.args).toEqual({ text: 'hi' });
   });
 });

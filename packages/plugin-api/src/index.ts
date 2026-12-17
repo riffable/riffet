@@ -402,6 +402,12 @@ export interface PluginDeviceCallResult {
   files?: PluginDeviceCallFile[];
 }
 
+/** Which physical display a virtual-display op targets: the phone's main screen or the background virtual display. */
+export type VirtualDisplayTarget = 'main' | 'virtual';
+
+/** Quick-settings/shade surface an `action` op can open on the main screen. */
+export type VirtualDisplayActionName = 'notifications' | 'quick_settings';
+
 /** Live status of an Android phone's R4/T2 hidden background virtual display. */
 export interface PluginVirtualDisplayStatus {
   deviceId: string;
@@ -425,16 +431,27 @@ export interface PluginVirtualDisplayFrame {
   jpegBase64: string;
   timestampMs: number;
   secure: boolean;
+  /**
+   * True when the display has not rendered a frame newer than the request's `sinceTimestampMs`.
+   * Such a result carries no JPEG (`width`/`height` are 0 and `jpegBase64` is empty).
+   */
+  unchanged?: boolean;
 }
 
 /** Session-scoped R4/T2 background virtual display controls exposed to in-process plugins. */
 export interface PluginVirtualDisplayHost {
   status(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayStatus>;
-  launch(sessionId: string, req: { deviceId?: string; packageName: string; component?: string; width?: number; height?: number; dpi?: number }): Promise<{ deviceId: string; displayId: number; packageName: string }>;
-  capture(sessionId: string, req?: { deviceId?: string; maxEdge?: number; quality?: number }): Promise<PluginVirtualDisplayFrame>;
-  tap(sessionId: string, req: { deviceId?: string; x: number; y: number; holdMs?: number }): Promise<void>;
-  drag(sessionId: string, req: { deviceId?: string; points: Array<{ x: number; y: number }>; durationMs?: number }): Promise<void>;
-  key(sessionId: string, req: { deviceId?: string; keyCode: number }): Promise<void>;
+  launch(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; packageName: string; component?: string; width?: number; height?: number; dpi?: number }): Promise<{ deviceId: string; displayId: number; packageName: string }>;
+  capture(sessionId: string, req?: { deviceId?: string; target?: VirtualDisplayTarget; maxEdge?: number; quality?: number; sinceTimestampMs?: number }): Promise<PluginVirtualDisplayFrame>;
+  tap(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; x: number; y: number; holdMs?: number }): Promise<void>;
+  drag(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; points: Array<{ x: number; y: number }>; durationMs?: number }): Promise<void>;
+  key(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; keyCode: number }): Promise<void>;
+  /** Type text into the focused field on the target display. */
+  text?(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; text: string }): Promise<void>;
+  /** Rotate the target display; returns its new dimensions. */
+  rotate?(sessionId: string, req?: { deviceId?: string; target?: VirtualDisplayTarget }): Promise<{ displayId: number; width: number; height: number }>;
+  /** Open a system surface such as the notification shade or quick settings. */
+  action?(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; name: VirtualDisplayActionName }): Promise<void>;
   stop(sessionId: string, deviceId?: string): Promise<void>;
 }
 

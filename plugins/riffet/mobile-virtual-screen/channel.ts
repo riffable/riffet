@@ -1,8 +1,5 @@
-// The `riffet.mobile-virtual-screen/live` channel: one adaptive JPEG frame pump out, the panel's tap / drag /
-// key / launch / stop messages in. All device work goes through `host.devices.virtualDisplay`; this file never
-// touches adb or the phone directly, and every failure becomes an `error` frame instead of killing the socket.
-
-import type { PluginChannelHandler, PluginHost, PluginVirtualDisplayStatus } from '@riffet/plugin-api';
+import { readFile } from 'node:fs/promises';
+import type { PluginChannelHandler, PluginHost, PluginVirtualDisplayHost, PluginVirtualDisplayStatus } from '@riffet/plugin-api';
 import {
   BACKPRESSURE_BYTES,
   CAPTURE_MAX_EDGE,
@@ -10,21 +7,52 @@ import {
   FRAME_INTERVAL_MS,
   IDLE_INTERVAL_MS,
   MAX_MESSAGE_BYTES,
+  POST_ACTION_KICK_MS,
+  STATIC_INTERVAL_MS,
+  STATIC_UNCHANGED_FRAMES,
+  encodeBinaryFrame,
   parseClientMessage,
   type ClientMessage,
-  type ServerMessage,
+  type MainTransport,
+  type ScreenTarget,
 } from './protocol.js';
-
-/** While running, re-probe status at most every N frame ticks (≈2 s at 3 FPS) to notice an external stop. */
-const STATUS_PROBE_FRAMES = 6;
 
 export interface VirtualScreenChannelOptions {
   frameIntervalMs?: number;
+  staticIntervalMs?: number;
   idleIntervalMs?: number;
   backpressureBytes?: number;
   captureMaxEdge?: number;
   captureQuality?: number;
+  staticUnchangedFrames?: number;
+  kickDelayMs?: number;
+  /** Gentler cadence for the accessibility screenshot fallback; it cannot reuse a watermark. */
+  accessibilityIntervalMs?: number;
+  /** Clock for capture-RTT subtraction; defaults to `Date.now`. */
+  now?: () => number;
 }
+
+/** The on-device accessibility plugin that backs `main` mode without server adb/wireless pairing. */
+const SCREEN_AGENT_PLUGIN_ID = 'riffet.mobile.screen-agent';
+const ACCESSIBILITY_FRAME_INTERVAL_MS = 350;
+/** Android key codes the accessibility `act` surface maps to global navigation actions. */
+const KEY_TO_GLOBAL_ACTION: Record<number, 'back' | 'home' | 'recents'> = {
+  4: 'back',
+  3: 'home',
+  187: 'recents',
+};
+
+type AcquiredFrame =
+  | { unchanged: true; timestampMs: number }
+  | {
+      unchanged: false;
+      jpegBytes: Uint8Array;
+      width: number;
+      height: number;
+      timestampMs: number;
+      displayId: number;
+      secure: boolean;
+    };
 
 const errorCodeOf = (error: unknown): string =>
   typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string'
@@ -36,10 +64,15 @@ const errorTextOf = (error: unknown): string =>
 
 export function virtualScreenChannel(host: PluginHost, options: VirtualScreenChannelOptions = {}): PluginChannelHandler {
   const frameIntervalMs = options.frameIntervalMs ?? FRAME_INTERVAL_MS;
+  const staticIntervalMs = options.staticIntervalMs ?? STATIC_INTERVAL_MS;
   const idleIntervalMs = options.idleIntervalMs ?? IDLE_INTERVAL_MS;
   const backpressureBytes = options.backpressureBytes ?? BACKPRESSURE_BYTES;
-  const captureMaxEdge = options.captureMaxEdge ?? CAPTURE_MAX_EDGE;
+  const initialCaptureMaxEdge = options.captureMaxEdge ?? CAPTURE_MAX_EDGE;
   const captureQuality = options.captureQuality ?? CAPTURE_QUALITY;
+  const staticUnchangedFrames = options.staticUnchangedFrames ?? STATIC_UNCHANGED_FRAMES;
+  const kickDelayMs = options.kickDelayMs ?? POST_ACTION_KICK_MS;
+  const accessibilityIntervalMs = options.accessibilityIntervalMs ?? ACCESSIBILITY_FRAME_INTERVAL_MS;
+  const now = options.now ?? (() => Date.now());
 
   return {
     open(context, socket) {
@@ -50,11 +83,30 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       let status: PluginVirtualDisplayStatus | undefined;
       /** Last status wire JSON, so unchanged probes are not re-sent. */
       let statusKey = '';
-      let framesSinceProbe = 0;
+      /** A pump iteration is in flight; kicks during it set `kickPending`. */
+      let pumping = false;
+      /** A kick arrived while a pump was in flight; the pump schedules its next tick promptly. */
+      let kickPending = false;
+      /** Epoch ms of the last delivered frame; sent as `sinceTimestampMs`. */
+      let lastTimestampMs: number | undefined;
+      /** Consecutive captures that reported no newer frame. */
+      let unchangedStreak = 0;
+      /** Dynamic capture edge, updated by the panel's `viewport` messages. */
+      let captureMaxEdge = initialCaptureMaxEdge;
+      /** Smoothed server→phone→server capture RTT (ms) and recent delivered-frame timestamps for FPS. */
+      let smoothedCaptureMs: number | undefined;
+      const recentFrameTimes: number[] = [];
       /** Inbound actions run in arrival order so a tap cannot overtake a preceding drag. */
       let chain: Promise<void> = Promise.resolve();
 
-      const send = (message: ServerMessage): void => {
+      // -- dual-mode state -------------------------------------------------------
+      let target: ScreenTarget = 'virtual';
+      let mainTransport: MainTransport = 'none';
+      /** The first probe picks a default target; a client `mode` message always wins. */
+      let initialTargetApplied = false;
+      let modeChosen = false;
+
+      const sendJson = (message: Record<string, unknown>): void => {
         if (stopped) return;
         try {
           socket.send(JSON.stringify(message));
@@ -64,28 +116,56 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       };
 
       const sendError = (code: string, error: unknown): void => {
-        send({ type: 'error', code, message: errorTextOf(error) });
+        sendJson({ type: 'error', code, message: errorTextOf(error) });
+      };
+
+      const unavailableStatus = (): PluginVirtualDisplayStatus => ({
+        deviceId: '', adbState: 'no-adb', dexReady: false, running: false,
+      });
+
+      /** Online Android phone hosting an enabled screen-agent plugin, if any is bound to the session. */
+      const findAccessibilityDevice = () =>
+        host.devices?.listForSession?.(context.sessionId).find(device =>
+          device.platform === 'android'
+          && device.online === true
+          && (device.mobilePlugins ?? []).some(plugin => plugin.id === SCREEN_AGENT_PLUGIN_ID && plugin.enabled === true),
+        );
+
+      /** Decide how `main` mode is backed from the latest ADB status and the screen-agent presence. */
+      const computeMainTransport = (next: PluginVirtualDisplayStatus | undefined): MainTransport => {
+        if (next?.adbState === 'ready') return 'daemon';
+        return findAccessibilityDevice() ? 'accessibility' : 'none';
+      };
+
+      /** Push the current status wire (with mode/transport echoes) when its JSON changed. */
+      const pushStatus = (base: PluginVirtualDisplayStatus | undefined): void => {
+        const wire = { type: 'status' as const, ...(base ?? unavailableStatus()), target, mainTransport };
+        const key = JSON.stringify(wire);
+        if (key === statusKey) return;
+        statusKey = key;
+        sendJson(wire);
       };
 
       /** Reads status and pushes it when it changed; returns the snapshot (undefined when unavailable/failed). */
       const refreshStatus = async (): Promise<PluginVirtualDisplayStatus | undefined> => {
         if (!virtualDisplay) {
-          const unavailable: PluginVirtualDisplayStatus = {
-            deviceId: '', adbState: 'no-adb', dexReady: false, running: false,
-          };
-          if (statusKey !== 'unavailable') {
-            statusKey = 'unavailable';
-            send({ type: 'status', ...unavailable });
+          mainTransport = computeMainTransport(undefined);
+          if (!initialTargetApplied) {
+            initialTargetApplied = true;
+            if (!modeChosen) target = defaultTargetFor(undefined, mainTransport);
           }
+          pushStatus(undefined);
           return undefined;
         }
         try {
           const next = await virtualDisplay.status(context.sessionId);
-          const key = JSON.stringify(next);
-          if (key !== statusKey) {
-            statusKey = key;
-            send({ type: 'status', ...next });
+          mainTransport = computeMainTransport(next);
+          // Resolve the default before the first push so the panel never flashes the wrong mode.
+          if (!initialTargetApplied) {
+            initialTargetApplied = true;
+            if (!modeChosen) target = defaultTargetFor(next, mainTransport);
           }
+          pushStatus(next);
           return next;
         } catch (error) {
           sendError('STATUS_FAILED', error);
@@ -93,97 +173,359 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         }
       };
 
+      /** Forget the frame watermark/backoff: a new display/mode epoch starts after launch/stop/switch. */
+      const resetFrameTracking = (): void => {
+        lastTimestampMs = undefined;
+        unchangedStreak = 0;
+      };
+
+      /** Default mode from the initial probe: a running virtual display wins; otherwise main when available. */
+      const defaultTargetFor = (next: PluginVirtualDisplayStatus | undefined, transport: MainTransport): ScreenTarget => {
+        if (next?.running === true) return 'virtual';
+        return transport === 'none' ? 'virtual' : 'main';
+      };
+
       const schedule = (delayMs: number): void => {
         if (stopped || context.signal.aborted) return;
-        timer = setTimeout(() => { void pump(); }, delayMs);
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => { void pump(); }, Math.max(0, delayMs));
         // The socket/abort lifecycle owns this connection; a stray timer must not hold the process open.
         timer.unref?.();
       };
 
-      const pump = async (): Promise<void> => {
+      /**
+       * An inbound action means the screen is about to change: leave static backoff and ask for the next frame
+       * promptly. If a capture is already in flight, the pump's `finally` honors `kickPending`.
+       */
+      const kick = (): void => {
+        unchangedStreak = 0;
         if (stopped || context.signal.aborted) return;
+        if (pumping) {
+          kickPending = true;
+        } else {
+          kickPending = false;
+          schedule(kickDelayMs);
+        }
+      };
+
+      /** Which capture path serves the current mode; `unavailable` parks the pump on idle polling. */
+      const resolveCaptureRoute = ():
+        | { kind: 'daemon'; target: ScreenTarget }
+        | { kind: 'accessibility' }
+        | { kind: 'unavailable' } => {
+        if (target === 'main') {
+          if (mainTransport === 'daemon' && virtualDisplay) return { kind: 'daemon', target: 'main' };
+          if (mainTransport === 'accessibility') return { kind: 'accessibility' };
+          return { kind: 'unavailable' };
+        }
+        if (status?.running === true && virtualDisplay) return { kind: 'daemon', target: 'virtual' };
+        return { kind: 'unavailable' };
+      };
+
+      // -- accessibility (screen-agent) transport ---------------------------------
+
+      const requireAccessibilityDevice = () => {
+        const device = findAccessibilityDevice();
+        if (!device) throw new Error('Accessibility control is unavailable on the paired phone');
+        return device;
+      };
+
+      const invokeScreenAgent = async (op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const devices = host.devices;
+        if (!devices?.invokePlugin) throw new Error('Device plugin calls are not available on this host');
+        const device = requireAccessibilityDevice();
+        const result = await devices.invokePlugin({
+          sessionId: context.sessionId,
+          deviceId: device.id,
+          pluginId: SCREEN_AGENT_PLUGIN_ID,
+          op,
+          args,
+        });
+        if (!result.ok) throw new Error(result.message || result.code || `screen-agent ${op} failed`);
+        return result.result ?? {};
+      };
+
+      const accessibilityAct = (steps: Array<Record<string, unknown>>): Promise<Record<string, unknown>> =>
+        invokeScreenAgent('act', { steps, observe: false });
+
+      const accessibilityGestures = (gestures: Array<Record<string, unknown>>): Promise<Record<string, unknown>> =>
+        invokeScreenAgent('act_gestures', { gestures, observeAfter: false, settleMode: 'none' });
+
+      const captureViaAccessibility = async (): Promise<AcquiredFrame> => {
+        const devices = host.devices;
+        if (!devices?.invokePlugin) throw new Error('Device plugin calls are not available on this host');
+        const device = requireAccessibilityDevice();
+        const result = await devices.invokePlugin({
+          sessionId: context.sessionId,
+          deviceId: device.id,
+          pluginId: SCREEN_AGENT_PLUGIN_ID,
+          op: 'capture_frame',
+          args: { maxEdge: captureMaxEdge },
+        });
+        if (!result.ok) throw new Error(result.message || result.code || 'screen-agent capture_frame failed');
+        const file = result.files?.find(item => typeof item.path === 'string' && item.path) ?? result.files?.[0];
+        if (!file?.path) throw new Error('screen-agent capture_frame returned no image file');
+        // The host materializes the uploaded JPEG to a durable path; read the exact bytes for the same frame codec.
+        const jpegBytes = await readFile(file.path);
+        const payload = result.result ?? {};
+        return {
+          unchanged: false,
+          jpegBytes,
+          width: Number(payload.width) || 0,
+          height: Number(payload.height) || 0,
+          timestampMs: Number(payload.timestampMs) || now(),
+          displayId: Number(payload.displayId) || 0,
+          secure: false,
+        };
+      };
+
+      const acquireFrame = async (route: Extract<ReturnType<typeof resolveCaptureRoute>, { kind: 'daemon' } | { kind: 'accessibility' }>): Promise<AcquiredFrame> => {
+        if (route.kind === 'accessibility') return captureViaAccessibility();
+        if (!virtualDisplay) throw new Error('Virtual display is not available on this host');
+        const frame = await virtualDisplay.capture(context.sessionId, {
+          maxEdge: captureMaxEdge,
+          quality: captureQuality,
+          target: route.target,
+          ...(lastTimestampMs !== undefined ? { sinceTimestampMs: lastTimestampMs } : {}),
+        });
+        if (frame.unchanged === true) return { unchanged: true, timestampMs: frame.timestampMs };
+        return {
+          unchanged: false,
+          jpegBytes: Buffer.from(frame.jpegBase64, 'base64'),
+          width: frame.width,
+          height: frame.height,
+          timestampMs: frame.timestampMs,
+          displayId: frame.displayId,
+          secure: frame.secure,
+        };
+      };
+
+      const pump = async (): Promise<void> => {
+        if (stopped || context.signal.aborted || pumping) return;
+        pumping = true;
         let delayMs = idleIntervalMs;
         try {
-          const needProbe = !status || !status.running || framesSinceProbe >= STATUS_PROBE_FRAMES;
-          if (needProbe) {
+          // Probe status initially, when virtual mode is parked on a stopped display, or when main has no
+          // transport yet. Healthy streaming (either transport) never re-probes on a timer.
+          const needsProbe = !status
+            || (target === 'virtual' && status.running !== true)
+            || (target === 'main' && mainTransport === 'none');
+          if (needsProbe) {
             status = await refreshStatus();
-            framesSinceProbe = 0;
-          } else {
-            framesSinceProbe += 1;
+            if (target === 'virtual' && status?.running !== true) resetFrameTracking();
           }
 
-          if (status?.running && virtualDisplay) {
-            if (socket.bufferedAmount > backpressureBytes) {
-              // Slow client: drop this frame rather than grow the queue; keep the fast cadence.
-            } else {
-              try {
-                const frame = await virtualDisplay.capture(context.sessionId, {
-                  maxEdge: captureMaxEdge, quality: captureQuality,
-                });
+          const route = resolveCaptureRoute();
+          if (route.kind === 'unavailable') {
+            delayMs = idleIntervalMs;
+          } else if (socket.bufferedAmount > backpressureBytes) {
+            // Slow client: drop this capture rather than grow the queue; keep the active cadence.
+            delayMs = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
+          } else {
+            const startedAt = now();
+            try {
+              const acquired = await acquireFrame(route);
+              const elapsedMs = Math.max(0, now() - startedAt);
+              smoothedCaptureMs = smoothedCaptureMs === undefined
+                ? elapsedMs
+                : Math.round(smoothedCaptureMs * 0.65 + elapsedMs * 0.35);
+              if (acquired.unchanged === true) {
+                unchangedStreak += 1;
+              } else {
+                unchangedStreak = 0;
+                lastTimestampMs = acquired.timestampMs;
+                const deliveredAt = now();
+                recentFrameTimes.push(deliveredAt);
+                const cutoff = deliveredAt - 2_000;
+                while (recentFrameTimes.length > 0 && recentFrameTimes[0]! < cutoff) recentFrameTimes.shift();
+                // Raw JPEG over a binary frame cuts the base64 payload overhead by a third.
                 if (!stopped) {
-                  send({
-                    type: 'frame',
-                    displayId: frame.displayId,
-                    width: frame.width,
-                    height: frame.height,
-                    jpegBase64: frame.jpegBase64,
-                    secure: frame.secure,
-                    timestampMs: frame.timestampMs,
-                  });
+                  socket.send(encodeBinaryFrame(
+                    {
+                      displayId: acquired.displayId,
+                      width: acquired.width,
+                      height: acquired.height,
+                      timestampMs: acquired.timestampMs,
+                      secure: acquired.secure,
+                    },
+                    acquired.jpegBytes,
+                  ));
                 }
-              } catch (error) {
-                sendError('CAPTURE_FAILED', error);
               }
+              const activeInterval = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
+              const targetInterval = unchangedStreak >= staticUnchangedFrames ? staticIntervalMs : activeInterval;
+              // Subtract capture RTT so the sleep is the remainder, not an addition on top of latency.
+              delayMs = Math.max(0, targetInterval - elapsedMs);
+            } catch (error) {
+              sendError('CAPTURE_FAILED', error);
+              // A failing capture often means the display/transport changed; re-probe once.
+              status = await refreshStatus();
+              if (target === 'virtual' && status?.running !== true) resetFrameTracking();
+              delayMs = frameIntervalMs;
             }
-            delayMs = frameIntervalMs;
           }
         } finally {
-          if (!stopped && !context.signal.aborted) schedule(delayMs);
+          pumping = false;
+          if (stopped || context.signal.aborted) return;
+          if (kickPending) {
+            kickPending = false;
+            schedule(kickDelayMs);
+          } else {
+            schedule(delayMs);
+          }
         }
+      };
+
+      const requireVirtualDisplay = (): PluginVirtualDisplayHost => {
+        if (!virtualDisplay) throw new Error('Virtual display is not available on this host');
+        return virtualDisplay;
       };
 
       const dispatch = async (message: ClientMessage): Promise<void> => {
-        if (!virtualDisplay) throw new Error('Virtual display is not available on this host');
+        const accessibilityMain = target === 'main' && mainTransport === 'accessibility';
         switch (message.type) {
+          case 'mode':
+            // Modes are applied synchronously in handleMessage; this is only an exhaustiveness guard.
+            return;
           case 'tap':
-            await virtualDisplay.tap(context.sessionId, { x: message.x, y: message.y });
+            if (accessibilityMain) {
+              await accessibilityGestures([{ type: 'tap', point: { x: message.x, y: message.y } }]);
+            } else {
+              await requireVirtualDisplay().tap(context.sessionId, { x: message.x, y: message.y, target });
+            }
+            kick();
             return;
-          case 'drag':
-            await virtualDisplay.drag(context.sessionId, { points: message.points, durationMs: message.durationMs });
+          case 'drag': {
+            if (accessibilityMain) {
+              const first = message.points[0]!;
+              const last = message.points[message.points.length - 1]!;
+              await accessibilityGestures([{
+                type: 'arc_drag',
+                from: { x: first.x, y: first.y },
+                to: { x: last.x, y: last.y },
+                arcHeight: 0,
+                durationMs: message.durationMs,
+              }]);
+            } else {
+              await requireVirtualDisplay().drag(context.sessionId, { points: message.points, durationMs: message.durationMs, target });
+            }
+            kick();
             return;
-          case 'key':
-            await virtualDisplay.key(context.sessionId, { keyCode: message.keyCode });
+          }
+          case 'key': {
+            const globalAction = KEY_TO_GLOBAL_ACTION[message.keyCode];
+            if (accessibilityMain && globalAction) {
+              await accessibilityAct([{ action: globalAction }]);
+            } else {
+              await requireVirtualDisplay().key(context.sessionId, { keyCode: message.keyCode, target });
+            }
+            kick();
+            return;
+          }
+          case 'action': {
+            if (accessibilityMain) {
+              await accessibilityAct([{ action: message.name }]);
+            } else {
+              const vd = requireVirtualDisplay();
+              if (!vd.action) throw new Error('Action is not supported by this host');
+              await vd.action(context.sessionId, { name: message.name, target });
+            }
+            kick();
+            return;
+          }
+          case 'text': {
+            if (accessibilityMain) {
+              await accessibilityAct([{ action: 'type', text: message.text }]);
+            } else {
+              const vd = requireVirtualDisplay();
+              if (!vd.text) throw new Error('Text input is not supported by this host');
+              await vd.text(context.sessionId, { text: message.text, target });
+            }
+            kick();
+            return;
+          }
+          case 'rotate': {
+            const vd = requireVirtualDisplay();
+            if (!vd.rotate) throw new Error('Rotate is not supported by this host');
+            await vd.rotate(context.sessionId, { target });
+            resetFrameTracking();
+            status = await refreshStatus();
+            kick();
+            return;
+          }
+          case 'viewport':
+            if (captureMaxEdge !== message.maxEdge) {
+              captureMaxEdge = message.maxEdge;
+              // Force one fresh capture at the new edge even if the phone screen is static.
+              resetFrameTracking();
+              kick();
+            }
+            return;
+          case 'ping':
+            // Ping is answered synchronously in handleMessage; exhaustiveness guard only.
             return;
           case 'launch':
-            await virtualDisplay.launch(context.sessionId, { packageName: message.packageName });
+            if (accessibilityMain) {
+              await invokeScreenAgent('launch', { packageName: message.packageName });
+            } else {
+              await requireVirtualDisplay().launch(context.sessionId, { packageName: message.packageName, target });
+            }
             // The display may take a moment to come up; force a fresh probe so the panel flips to frames.
+            resetFrameTracking();
             status = undefined;
             status = await refreshStatus();
+            kick();
             return;
           case 'stop':
-            await virtualDisplay.stop(context.sessionId);
+            await requireVirtualDisplay().stop(context.sessionId);
+            resetFrameTracking();
             status = undefined;
             status = await refreshStatus();
             return;
         }
       };
 
+      /** Mode switches apply synchronously so a message landing mid-probe still wins immediately. */
+      const applyMode = (next: ScreenTarget): void => {
+        modeChosen = true;
+        target = next;
+        resetFrameTracking();
+        pushStatus(status);
+        kick();
+      };
+
       const handleMessage = (data: string | Uint8Array): void => {
-        if (typeof data !== 'string') return; // binary frames are not part of this protocol
+        if (typeof data !== 'string') return; // inbound binary frames are not part of this control protocol
         if (data.length > MAX_MESSAGE_BYTES) {
-          send({ type: 'error', code: 'MESSAGE_TOO_LARGE', message: `message exceeds ${MAX_MESSAGE_BYTES} bytes` });
+          sendJson({ type: 'error', code: 'MESSAGE_TOO_LARGE', message: `message exceeds ${MAX_MESSAGE_BYTES} bytes` });
           return;
         }
         let parsed: unknown;
         try {
           parsed = JSON.parse(data);
         } catch {
-          send({ type: 'error', code: 'INVALID_JSON', message: 'message is not valid JSON' });
+          sendJson({ type: 'error', code: 'INVALID_JSON', message: 'message is not valid JSON' });
           return;
         }
         const result = parseClientMessage(parsed);
         if (!result.ok) {
-          send({ type: 'error', code: result.code, message: result.message });
+          sendJson({ type: 'error', code: result.code, message: result.message });
+          return;
+        }
+        if (result.message.type === 'mode') {
+          applyMode(result.message.target);
+          return;
+        }
+        if (result.message.type === 'ping') {
+          const cutoff = now() - 2_000;
+          while (recentFrameTimes.length > 0 && recentFrameTimes[0]! < cutoff) recentFrameTimes.shift();
+          const fps = recentFrameTimes.length > 0 ? Math.round((recentFrameTimes.length / 2) * 10) / 10 : 0;
+          sendJson({
+            type: 'pong',
+            sentAt: result.message.sentAt,
+            ...(smoothedCaptureMs !== undefined ? { captureMs: Math.round(smoothedCaptureMs) } : {}),
+            fps,
+          });
           return;
         }
         const job = chain.then(() => dispatch(result.message));
@@ -202,6 +544,6 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       void pump();
 
       return { message: handleMessage };
-    },
+    }
   };
 }

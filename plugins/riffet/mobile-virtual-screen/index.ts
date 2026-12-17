@@ -1,7 +1,7 @@
-// Web right-side live panel for a paired Android phone's R4/T2 background virtual display
-// (docs: the T2 daemon bridge in `apps/server/src/riffet-mcp/t2-bridge.ts`). The server pushes JPEG frames
-// over the `live` channel and receives normalized 0..999 touch / key / launch / stop messages; the web
-// panel (`web/`) draws the stream and maps pointer gestures back to the same grid.
+// Web side panel for a paired Android phone's unified "Phone Screen": live binary JPEG frames from the
+// `live` channel cover both the main screen and the R4/T2 background virtual display (main falls back to the
+// accessibility screen-agent when wireless ADB is not paired). The panel (`web/`) draws the stream, maps
+// pointer gestures back to the same 0..999 grid, and sends mode / key / action / text / launch / stop messages.
 
 import { PLUGIN_API_VERSION, type Plugin } from '@riffet/plugin-api';
 
@@ -13,16 +13,16 @@ export const mobileVirtualScreen: Plugin = {
     apiVersion: PLUGIN_API_VERSION,
     defaultEnabled: true,
     version: '0.1.0',
-    title: { 'zh-Hans': '后台副屏', en: 'Virtual Screen' },
+    title: { 'zh-Hans': '手机屏幕', en: 'Phone Screen' },
     description: {
-      'zh-Hans': '在右侧副屏实时查看并接管已绑定的 Android 手机后台虚拟显示。',
-      en: 'Watch and take over a paired Android phone’s background virtual display in a side panel.',
+      'zh-Hans': '在侧边栏实时查看并操控已绑定的 Android 手机，支持主屏与后台副屏切换。',
+      en: 'Watch and control a paired Android phone in a side panel, switching between main screen and background virtual display.',
     },
     contributes: {
       channels: [{ id: 'riffet.mobile-virtual-screen/live', scope: 'session' }],
       views: [{
         id: 'riffet.mobile-virtual-screen/panel',
-        title: { 'zh-Hans': '后台副屏', en: 'Virtual Screen' },
+        title: { 'zh-Hans': '手机屏幕', en: 'Phone Screen' },
         icon: { sfSymbol: 'iphone' },
         locations: ['sidebar'],
         clients: ['web'],

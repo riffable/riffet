@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { VirtualDisplayActionName, VirtualDisplayTarget } from '@riffet/plugin-api';
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import { locateAdb, RIFFET_PACKAGES, type AdbResult } from './adb.js';
@@ -104,13 +105,18 @@ export interface T2Status {
   transport?: 'adb' | 'wireless-plugin';
 }
 
-export interface T2LaunchInput { packageName: string; component?: string }
-export interface T2CaptureInput { maxEdge?: number; quality?: number; includeLuma?: boolean }
-export interface T2TapInput { x: number; y: number; holdMs?: number }
-export interface T2DragInput { points: T2Point[]; durationMs?: number }
-export interface T2KeyInput { keyCode: number }
+export interface T2LaunchInput { packageName: string; component?: string; target?: VirtualDisplayTarget }
+export interface T2CaptureInput { maxEdge?: number; quality?: number; includeLuma?: boolean; /** Epoch ms of the last frame already received; the daemon may answer `unchanged`. */ sinceTimestampMs?: number; target?: VirtualDisplayTarget }
+export interface T2TapInput { x: number; y: number; holdMs?: number; target?: VirtualDisplayTarget }
+export interface T2DragInput { points: T2Point[]; durationMs?: number; target?: VirtualDisplayTarget }
+export interface T2KeyInput { keyCode: number; target?: VirtualDisplayTarget }
+export interface T2TextInput { text: string; target?: VirtualDisplayTarget }
+export interface T2RotateInput { target?: VirtualDisplayTarget }
+export interface T2ActionInput { name: VirtualDisplayActionName; target?: VirtualDisplayTarget }
 
 export interface T2CaptureResult {
+  /** True when no frame newer than `sinceTimestampMs` exists; all image fields are then empty/zero. */
+  unchanged?: boolean;
   width: number;
   height: number;
   jpegBase64: string;
@@ -120,6 +126,55 @@ export interface T2CaptureResult {
   timestampMs: number;
   secure: boolean;
   displayId: number;
+}
+
+/** One installation-id-matched serial resolution, cached briefly to avoid `adb devices -l` per op. */
+export type T2SerialResolution =
+  | { state: 'ready'; serial: string; adb: string }
+  | { state: 'no-adb'; adb?: string }
+  | { state: 'absent' | 'unauthorized'; adb?: string };
+
+/** Default lifetime of a cached `resolveSerial` result. */
+export const T2_DEFAULT_SERIAL_CACHE_TTL_MS = 5_000;
+
+/** A `sinceTimestampMs` the daemon/plugin can act on: a positive finite integer epoch millis. */
+export function normalizeSinceTimestampMs(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) return undefined;
+  return value;
+}
+
+/** Max characters accepted by the text op; mirrors the channel protocol's `MAX_TEXT_LENGTH`. */
+export const T2_MAX_TEXT_LENGTH = 2_000;
+
+/** The display every op targets; the daemon/plugin default is the background virtual display. */
+export function normalizeTarget(value: unknown): VirtualDisplayTarget {
+  if (value === undefined) return 'virtual';
+  if (value === 'main' || value === 'virtual') return value;
+  throw new AppError('INVALID_ARGUMENT', 'target must be "main" or "virtual"', 400);
+}
+
+const T2_ACTIONS: ReadonlySet<VirtualDisplayActionName> = new Set(['notifications', 'quick_settings']);
+
+export function normalizeActionName(value: unknown): VirtualDisplayActionName {
+  if (typeof value !== 'string' || !T2_ACTIONS.has(value as VirtualDisplayActionName)) {
+    throw new AppError('INVALID_ARGUMENT', 'action name must be "notifications" or "quick_settings"', 400);
+  }
+  return value as VirtualDisplayActionName;
+}
+
+export function normalizeText(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new AppError('INVALID_ARGUMENT', 'text must be a non-empty string', 400);
+  }
+  if (value.length > T2_MAX_TEXT_LENGTH) {
+    throw new AppError('INVALID_ARGUMENT', `text must be at most ${T2_MAX_TEXT_LENGTH} characters`, 400);
+  }
+  return value;
+}
+
+/** Spread `target` into a wire payload only when it is explicitly `main`; the daemon defaults to virtual. */
+function targetArg(target: VirtualDisplayTarget): { target?: VirtualDisplayTarget } {
+  return target === 'main' ? { target: 'main' } : {};
 }
 
 /** Server-side LAN wireless debugging inputs for `adb pair` / `adb connect`. */
@@ -253,12 +308,22 @@ export interface T2BridgeDeps {
   pluginSlowTimeoutMs?: number;
   /** Plugin-relay deadline for status/tap/drag/key/stop; defaults to 15 s. */
   pluginFastTimeoutMs?: number;
+  /** How long a `resolveSerial` result is reused; defaults to 5 s. Set `0` to disable caching. */
+  serialCacheTtlMs?: number;
+  /** Injectable clock for cache expiry and capture timestamps; defaults to `Date.now`. */
+  now?: () => number;
 }
 
 interface T2Pending {
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+}
+
+interface T2SerialCacheEntry {
+  result: T2SerialResolution;
+  /** Clock deadline (`now() + ttl`); a result is reused while `now() < expiresAt`. */
+  expiresAt: number;
 }
 
 interface T2Session {
@@ -356,6 +421,8 @@ export class T2Bridge {
   private readonly sessions = new Map<string, T2Session>();
   /** Single-flight startup per device so concurrent calls push/spawn once. */
   private readonly starting = new Map<string, Promise<T2SessionInfo>>();
+  /** Short-TTL cache of installation-id-matched serial resolution; keyed by device id. */
+  private readonly serialCache = new Map<string, T2SerialCacheEntry>();
   private readonly auth: T2Auth;
   private readonly adbExecutor: T2AdbExecutor;
   private readonly spawnProcess: T2SpawnProcess;
@@ -367,6 +434,8 @@ export class T2Bridge {
   private readonly readyTimeoutMs: number;
   private readonly pluginSlowTimeoutMs: number;
   private readonly pluginFastTimeoutMs: number;
+  private readonly serialCacheTtlMs: number;
+  private readonly now: () => number;
   private readonly offRevoked: () => void;
 
   constructor(deps: T2BridgeDeps) {
@@ -381,6 +450,8 @@ export class T2Bridge {
     this.readyTimeoutMs = deps.readyTimeoutMs ?? T2_READY_TIMEOUT_MS;
     this.pluginSlowTimeoutMs = deps.pluginSlowTimeoutMs ?? T2_PLUGIN_SLOW_TIMEOUT_MS;
     this.pluginFastTimeoutMs = deps.pluginFastTimeoutMs ?? T2_PLUGIN_FAST_TIMEOUT_MS;
+    this.serialCacheTtlMs = deps.serialCacheTtlMs ?? T2_DEFAULT_SERIAL_CACHE_TTL_MS;
+    this.now = deps.now ?? (() => Date.now());
     this.offRevoked = this.auth.onDeviceRevoked(id => { void this.stop(id); });
   }
 
@@ -391,13 +462,49 @@ export class T2Bridge {
     await Promise.all([...this.sessions.keys()].map(id => this.stop(id)));
   }
 
-  /** The adb entry + serial that carries this phone's installation id (same protocol as DeviceAdb). */
-  async resolveSerial(deviceId: string): Promise<{ state: 'ready'; serial: string; adb: string } | { state: 'no-adb' | 'absent' | 'unauthorized'; adb?: string }> {
+  /** Drop cached serial resolution for one device, or every device when no id is given. */
+  invalidateSerialCache(deviceId?: string): void {
+    if (deviceId === undefined) this.serialCache.clear();
+    else this.serialCache.delete(deviceId);
+  }
+
+  /**
+   * The adb entry + serial that carries this phone's installation id (same protocol as DeviceAdb).
+   * Results are reused for `serialCacheTtlMs` so a steady `wireless-plugin` stream does not fork
+   * `adb devices -l` (plus one `cat` per ready serial) on every frame/input op. The cache is evicted
+   * on `stop`, `connectWireless`, or an adb listing failure.
+   */
+  async resolveSerial(deviceId: string): Promise<T2SerialResolution> {
+    const ttl = this.serialCacheTtlMs;
+    const cached = this.serialCache.get(deviceId);
+    if (ttl > 0 && cached && this.now() < cached.expiresAt) {
+      return cached.result;
+    }
+    const outcome = await this.resolveSerialUncached(deviceId);
+    if (ttl > 0 && outcome.cacheable) {
+      this.serialCache.set(deviceId, { result: outcome.result, expiresAt: this.now() + ttl });
+    }
+    return outcome.result;
+  }
+
+  private async resolveSerialUncached(deviceId: string): Promise<{ result: T2SerialResolution; cacheable: boolean }> {
     const adb = this.locate();
-    if (!adb) return { state: 'no-adb' };
+    if (!adb) return { result: { state: 'no-adb' }, cacheable: true };
     const installationId = this.auth.installationIdOf(deviceId);
-    if (!installationId) return { state: 'absent', adb };
-    const listed = await this.adbExecutor(adb, ['devices', '-l']);
+    if (!installationId) return { result: { state: 'absent', adb }, cacheable: true };
+    let listed: AdbResult;
+    try {
+      listed = await this.adbExecutor(adb, ['devices', '-l']);
+    } catch (error) {
+      // A throwing adb runner is an ADB failure: drop any stale entry and do not cache this attempt.
+      this.invalidateSerialCache(deviceId);
+      throw error;
+    }
+    if (!listed.ok) {
+      // The adb invocation itself failed (vs. a clean listing with no match): evict and retry next call.
+      this.invalidateSerialCache(deviceId);
+      return { result: { state: 'absent', adb }, cacheable: false };
+    }
     const entries = listed.output.split('\n')
       .map(line => line.trim().split(/\s+/))
       .filter(([serial, state]) => serial && state && SERIAL_RE.test(serial) && !serial.startsWith('*'))
@@ -408,8 +515,11 @@ export class T2Bridge {
       return read.ok && read.output.trim() === installationId ? serial : undefined;
     }));
     const serial = marks.find(Boolean);
-    if (serial) return { state: 'ready', serial, adb };
-    return { state: entries.some(entry => entry.state === 'unauthorized') ? 'unauthorized' : 'absent', adb };
+    if (serial) return { result: { state: 'ready', serial, adb }, cacheable: true };
+    return {
+      result: { state: entries.some(entry => entry.state === 'unauthorized') ? 'unauthorized' : 'absent', adb },
+      cacheable: true,
+    };
   }
 
   dexReady(): boolean {
@@ -439,6 +549,8 @@ export class T2Bridge {
    */
   async connectWireless(input: T2WirelessConnectInput): Promise<T2WirelessConnectResult> {
     const parsed = parseWirelessConnectInput(input);
+    // A wireless connect changes which serials are reachable; drop every cached resolution.
+    this.invalidateSerialCache();
     const adb = this.locate();
     if (!adb) throw new AppError('T2_ADB_UNAVAILABLE', 'adb is not available on this server', 409);
 
@@ -667,12 +779,14 @@ export class T2Bridge {
     if (isT2BlockedPackage(packageName)) {
       throw new AppError('DEVICE_NOT_ALLOWED', `Launching finance/payment package ${packageName} on the virtual display is blocked`, 403);
     }
+    const target = normalizeTarget(input.target);
     const sessionId = normalizeSessionId(sessionIdArg) ?? dims.sessionId;
     const device = await this.authorize(deviceId, allowedDeviceIds);
     if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
       const result = await this.relayPluginOp(device, sessionId, 'launch', {
         packageName,
         ...(input.component ? { component: input.component } : {}),
+        ...targetArg(target),
         ...(dims.width !== undefined ? { width: dims.width } : {}),
         ...(dims.height !== undefined ? { height: dims.height } : {}),
         ...(dims.dpi !== undefined ? { dpi: dims.dpi } : {}),
@@ -681,7 +795,7 @@ export class T2Bridge {
     }
     await this.start(deviceId, allowedDeviceIds, { width: dims.width, height: dims.height, dpi: dims.dpi });
     return this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'launch', {
-      packageName, ...(input.component ? { component: input.component } : {}),
+      packageName, ...(input.component ? { component: input.component } : {}), ...targetArg(target),
     }).then(response => ({
       displayId: typeof response.displayId === 'number' ? response.displayId : session.ready.displayId,
       packageName,
@@ -695,16 +809,19 @@ export class T2Bridge {
     const quality = input.quality ?? 80;
     if (!Number.isInteger(maxEdge) || maxEdge < 64 || maxEdge > 4096) throw new AppError('INVALID_ARGUMENT', 'maxEdge must be an integer from 64 to 4096');
     if (!Number.isInteger(quality) || quality < 10 || quality > 100) throw new AppError('INVALID_ARGUMENT', 'quality must be an integer from 10 to 100');
+    const sinceTimestampMs = normalizeSinceTimestampMs(input.sinceTimestampMs);
+    const sinceArgs = sinceTimestampMs !== undefined ? { sinceTimestampMs } : {};
+    const target = normalizeTarget(input.target);
     const device = await this.authorize(deviceId, allowedDeviceIds);
     if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
       const response = await this.relayPluginOp(device, sessionId, 'capture', {
-        maxEdge, quality, includeLuma: input.includeLuma === true,
+        maxEdge, quality, includeLuma: input.includeLuma === true, ...sinceArgs, ...targetArg(target),
       }, this.pluginSlowTimeoutMs);
       return this.normalizeCapture(response, 0);
     }
     await this.start(deviceId, allowedDeviceIds);
     const response = await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'capture', {
-      maxEdge, quality, includeLuma: input.includeLuma === true,
+      maxEdge, quality, includeLuma: input.includeLuma === true, ...sinceArgs, ...targetArg(target),
     }));
     const session = this.sessions.get(deviceId)!;
     return this.normalizeCapture(response, session.ready.displayId, session.ready.width, session.ready.height);
@@ -716,6 +833,19 @@ export class T2Bridge {
     fallbackWidth?: number,
     fallbackHeight?: number,
   ): T2CaptureResult {
+    // "No newer frame" is a valid empty result rather than T2_CAPTURE_EMPTY so the streaming channel
+    // can keep its last frame and back off adaptively.
+    if (response.unchanged === true) {
+      return {
+        unchanged: true,
+        displayId: Number(response.displayId ?? fallbackDisplayId),
+        width: 0,
+        height: 0,
+        jpegBase64: '',
+        timestampMs: Number(response.timestampMs ?? this.now()),
+        secure: false,
+      };
+    }
     const jpegBase64 = typeof response.jpegBase64 === 'string' ? response.jpegBase64 : '';
     if (!jpegBase64) throw new AppError('T2_CAPTURE_EMPTY', 'The virtual display returned no JPEG frame');
     return {
@@ -727,7 +857,7 @@ export class T2Bridge {
         lumaWidth: Number(response.lumaWidth),
         lumaHeight: Number(response.lumaHeight),
       } : {}),
-      timestampMs: Number(response.timestampMs ?? Date.now()),
+      timestampMs: Number(response.timestampMs ?? this.now()),
       secure: response.secure === true,
       displayId: Number(response.displayId ?? fallbackDisplayId),
     };
@@ -738,13 +868,14 @@ export class T2Bridge {
     const point = parseNormPoint(input, 'tap');
     const holdMs = input.holdMs ?? 50;
     if (!Number.isInteger(holdMs) || holdMs < 0 || holdMs > 5_000) throw new AppError('INVALID_ARGUMENT', 'holdMs must be an integer from 0 to 5000');
+    const target = normalizeTarget(input.target);
     const device = await this.authorize(deviceId, allowedDeviceIds);
     if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
-      await this.relayPluginOp(device, sessionId, 'tap', { x: point.x, y: point.y, holdMs }, this.pluginFastTimeoutMs);
+      await this.relayPluginOp(device, sessionId, 'tap', { x: point.x, y: point.y, holdMs, ...targetArg(target) }, this.pluginFastTimeoutMs);
       return;
     }
     await this.start(deviceId, allowedDeviceIds);
-    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'tap', { x: point.x, y: point.y, holdMs }));
+    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'tap', { x: point.x, y: point.y, holdMs, ...targetArg(target) }));
   }
 
   async drag(deviceId: string, allowedDeviceIds: readonly string[], input: T2DragInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
@@ -755,13 +886,14 @@ export class T2Bridge {
     const points = input.points.map((point, index) => parseNormPoint(point, `points[${index}]`));
     const durationMs = input.durationMs ?? 300;
     if (!Number.isInteger(durationMs) || durationMs < 0 || durationMs > 10_000) throw new AppError('INVALID_ARGUMENT', 'durationMs must be an integer from 0 to 10000');
+    const target = normalizeTarget(input.target);
     const device = await this.authorize(deviceId, allowedDeviceIds);
     if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
-      await this.relayPluginOp(device, sessionId, 'drag', { points, durationMs }, this.pluginFastTimeoutMs);
+      await this.relayPluginOp(device, sessionId, 'drag', { points, durationMs, ...targetArg(target) }, this.pluginFastTimeoutMs);
       return;
     }
     await this.start(deviceId, allowedDeviceIds);
-    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'drag', { points, durationMs }));
+    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'drag', { points, durationMs, ...targetArg(target) }));
   }
 
   async key(deviceId: string, allowedDeviceIds: readonly string[], input: T2KeyInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
@@ -769,17 +901,71 @@ export class T2Bridge {
     if (!Number.isInteger(input.keyCode) || input.keyCode < 0 || input.keyCode > 1000) {
       throw new AppError('INVALID_ARGUMENT', 'keyCode must be a valid Android key code integer');
     }
+    const target = normalizeTarget(input.target);
     const device = await this.authorize(deviceId, allowedDeviceIds);
     if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
-      await this.relayPluginOp(device, sessionId, 'key', { keyCode: input.keyCode }, this.pluginFastTimeoutMs);
+      await this.relayPluginOp(device, sessionId, 'key', { keyCode: input.keyCode, ...targetArg(target) }, this.pluginFastTimeoutMs);
       return;
     }
     await this.start(deviceId, allowedDeviceIds);
-    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'key', { keyCode: input.keyCode }));
+    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'key', { keyCode: input.keyCode, ...targetArg(target) }));
+  }
+
+  /** Type text into the focused field on the target display. */
+  async text(deviceId: string, allowedDeviceIds: readonly string[], input: T2TextInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const text = normalizeText(input.text);
+    const target = normalizeTarget(input.target);
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      await this.relayPluginOp(device, sessionId, 'text', { text, ...targetArg(target) }, this.pluginFastTimeoutMs);
+      return;
+    }
+    await this.start(deviceId, allowedDeviceIds);
+    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'text', { text, ...targetArg(target) }));
+  }
+
+  /** Rotate the target display and return its new dimensions. */
+  async rotate(deviceId: string, allowedDeviceIds: readonly string[], input: T2RotateInput = {}, sessionIdArg?: T2SessionIdArg): Promise<{ displayId: number; width: number; height: number }> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const target = normalizeTarget(input.target);
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      const result = await this.relayPluginOp(device, sessionId, 'rotate', { ...targetArg(target) }, this.pluginFastTimeoutMs);
+      return {
+        displayId: Number(result.displayId ?? 0),
+        width: Number(result.width ?? 0),
+        height: Number(result.height ?? 0),
+      };
+    }
+    await this.start(deviceId, allowedDeviceIds);
+    const response = await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'rotate', { ...targetArg(target) }));
+    const session = this.sessions.get(deviceId);
+    return {
+      displayId: Number(response.displayId ?? session?.ready.displayId ?? 0),
+      width: Number(response.width ?? session?.ready.width ?? 0),
+      height: Number(response.height ?? session?.ready.height ?? 0),
+    };
+  }
+
+  /** Open a system surface (notifications / quick settings) on the target display. */
+  async action(deviceId: string, allowedDeviceIds: readonly string[], input: T2ActionInput, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const name = normalizeActionName(input.name);
+    const target = normalizeTarget(input.target);
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device)) {
+      await this.relayPluginOp(device, sessionId, 'action', { name, ...targetArg(target) }, this.pluginFastTimeoutMs);
+      return;
+    }
+    await this.start(deviceId, allowedDeviceIds);
+    await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'action', { name, ...targetArg(target) }));
   }
 
   /** Explicit teardown: best-effort shutdown, socket close, process kill, forward removal. Idempotent. */
   async stop(deviceId: string, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    // The phone/transport may be gone or reconnected; force a fresh serial resolution next time.
+    this.invalidateSerialCache(deviceId);
     const sessionId = normalizeSessionId(sessionIdArg);
     const session = this.sessions.get(deviceId);
     if (session) {

@@ -1,19 +1,30 @@
 // Wire protocol for the `riffet.mobile-virtual-screen/live` channel. The server (`channel.ts`) and the web
-// panel (`web/VirtualScreenPanel.tsx`) share these types and the inbound whitelist; this file is pure
-// TypeScript (no Node or DOM), so either side may import it.
+// panel (`web/VirtualScreenPanel.tsx`) share these types, the inbound whitelist and the binary frame codec;
+// this file is pure TypeScript (no Node or DOM), so either side may import it.
 
 export const PLUGIN_ID = 'riffet.mobile-virtual-screen';
 export const CHANNEL_NAME = 'live';
 export const CHANNEL_ID = `${PLUGIN_ID}/${CHANNEL_NAME}`;
 
-/** Live frames run at ~3 FPS while the display runs. */
-export const FRAME_INTERVAL_MS = 330;
+/** Active streaming cadence while the picture changes (~11 FPS). */
+export const FRAME_INTERVAL_MS = 90;
+/** Backed-off cadence once the display has been static for {@link STATIC_UNCHANGED_FRAMES} frames. */
+export const STATIC_INTERVAL_MS = 450;
+/** Consecutive `unchanged` captures that trigger the static backoff. */
+export const STATIC_UNCHANGED_FRAMES = 5;
+/** Post-action kick delay: a tap/drag/key asks for the next frame promptly. */
+export const POST_ACTION_KICK_MS = 40;
 /** When the display is stopped, probe its status at most every 2 s. */
 export const IDLE_INTERVAL_MS = 2_000;
 /** Skip a frame while the socket already has more than 512 KiB queued. */
 export const BACKPRESSURE_BYTES = 512 * 1024;
-export const CAPTURE_MAX_EDGE = 960;
-export const CAPTURE_QUALITY = 72;
+/** Default capture edge/quality tuned for a 350–420 px sidebar (~65% smaller JPEG than 960/72). */
+export const CAPTURE_MAX_EDGE = 640;
+export const CAPTURE_QUALITY = 58;
+/** The web panel requests an edge matching its container, quantized to multiples of 64. */
+export const VIEWPORT_MIN_EDGE = 256;
+export const VIEWPORT_MAX_EDGE = 1_024;
+export const VIEWPORT_QUANTUM = 64;
 /** Inbound JSON is bounded; drag payloads are the largest messages. */
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 export const MAX_DRAG_POINTS = 512;
@@ -21,6 +32,89 @@ export const MAX_DRAG_DURATION_MS = 10_000;
 /** Mirrors `t2-bridge.ts`'s key-code range. */
 export const MAX_KEY_CODE = 1_000;
 export const DEFAULT_DRAG_DURATION_MS = 300;
+/** Maximum characters accepted by the `text` client message; mirrors `T2_MAX_TEXT_LENGTH`. */
+export const MAX_TEXT_LENGTH = 2_000;
+
+/** Which physical screen the panel is controlling: the phone's main screen or the background virtual display. */
+export type ScreenTarget = 'main' | 'virtual';
+/** System surfaces the rail can open on the main screen. */
+export type QuickActionName = 'notifications' | 'quick_settings';
+/** How `main` mode is backed: the T2 daemon/adb or the accessibility screen-agent fallback. */
+export type MainTransport = 'daemon' | 'accessibility' | 'none';
+
+/*
+ * Binary frame layout (20-byte big-endian header, then raw JPEG bytes):
+ *   offset  size  field
+ *   0       2     magic 'R' (0x52) 'F' (0x46)
+ *   2       1     version (1)
+ *   3       1     flags (bit 0 = secure)
+ *   4       4     displayId (uint32)
+ *   8       2     width (uint16)
+ *   10      2     height (uint16)
+ *   12      8     timestampMs (float64, epoch ms)
+ *   20      …     JPEG bytes
+ *
+ * A fixed header keeps encoding/decoding allocation-free on the hot path and lets the web panel hand the
+ * payload straight to `createImageBitmap` without a base64 round-trip.
+ */
+export const BINARY_FRAME_MAGIC = 0x5246; // 'R' << 8 | 'F'
+export const BINARY_FRAME_VERSION = 1;
+export const BINARY_HEADER_BYTES = 20;
+export const BINARY_FLAG_SECURE = 0x01;
+
+export interface BinaryFrameMeta {
+  displayId: number;
+  width: number;
+  height: number;
+  timestampMs: number;
+  secure: boolean;
+}
+
+export interface DecodedBinaryFrame extends BinaryFrameMeta {
+  /** The raw JPEG bytes (a view into the decoded buffer). */
+  jpegBytes: Uint8Array;
+}
+
+/** Encode one frame's metadata plus raw JPEG bytes into the shared binary wire format. */
+export function encodeBinaryFrame(meta: BinaryFrameMeta, jpegBytes: Uint8Array): Uint8Array {
+  if (!Number.isInteger(meta.displayId) || meta.displayId < 0 || meta.displayId > 0xffff_ffff) {
+    throw new Error('binary frame displayId must be a uint32');
+  }
+  if (!Number.isInteger(meta.width) || meta.width < 0 || meta.width > 0xffff) {
+    throw new Error('binary frame width must be a uint16');
+  }
+  if (!Number.isInteger(meta.height) || meta.height < 0 || meta.height > 0xffff) {
+    throw new Error('binary frame height must be a uint16');
+  }
+  if (!Number.isFinite(meta.timestampMs)) throw new Error('binary frame timestampMs must be finite');
+  const out = new Uint8Array(BINARY_HEADER_BYTES + jpegBytes.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint16(0, BINARY_FRAME_MAGIC, false);
+  view.setUint8(2, BINARY_FRAME_VERSION);
+  view.setUint8(3, meta.secure ? BINARY_FLAG_SECURE : 0);
+  view.setUint32(4, meta.displayId >>> 0, false);
+  view.setUint16(8, meta.width, false);
+  view.setUint16(10, meta.height, false);
+  view.setFloat64(12, meta.timestampMs, false);
+  out.set(jpegBytes, BINARY_HEADER_BYTES);
+  return out;
+}
+
+/** Decode a binary frame produced by {@link encodeBinaryFrame}; throws on a truncated/foreign buffer. */
+export function decodeBinaryFrame(buffer: ArrayBuffer | Uint8Array): DecodedBinaryFrame {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength < BINARY_HEADER_BYTES) throw new Error('binary frame is shorter than its header');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(0, false) !== BINARY_FRAME_MAGIC) throw new Error('binary frame magic mismatch');
+  if (view.getUint8(2) !== BINARY_FRAME_VERSION) throw new Error('binary frame version unsupported');
+  const flags = view.getUint8(3);
+  const displayId = view.getUint32(4, false);
+  const width = view.getUint16(8, false);
+  const height = view.getUint16(10, false);
+  const timestampMs = view.getFloat64(12, false);
+  const jpegBytes = bytes.subarray(BINARY_HEADER_BYTES);
+  return { displayId, width, height, timestampMs, secure: (flags & BINARY_FLAG_SECURE) !== 0, jpegBytes };
+}
 
 /** Coordinates are the daemon's normalized 0..999 grid, not device pixels. */
 export interface NormPoint {
@@ -33,6 +127,12 @@ export type ClientMessage =
   | { type: 'drag'; points: NormPoint[]; durationMs: number }
   | { type: 'key'; keyCode: number }
   | { type: 'launch'; packageName: string }
+  | { type: 'viewport'; maxEdge: number }
+  | { type: 'mode'; target: ScreenTarget }
+  | { type: 'text'; text: string }
+  | { type: 'rotate' }
+  | { type: 'action'; name: QuickActionName }
+  | { type: 'ping'; sentAt: number }
   | { type: 'stop' };
 
 export type AdbState = 'ready' | 'no-adb' | 'absent' | 'unauthorized';
@@ -49,6 +149,10 @@ export interface StatusMessage {
   dpi?: number;
   trusted?: boolean;
   ownFocus?: boolean;
+  /** The panel's current mode; echoed so the UI stays in sync after a reconnect. */
+  target?: ScreenTarget;
+  /** Which transport backs `main` mode for this connection. */
+  mainTransport?: MainTransport;
 }
 
 export interface FrameMessage {
@@ -67,7 +171,16 @@ export interface ErrorMessage {
   message: string;
 }
 
-export type ServerMessage = StatusMessage | FrameMessage | ErrorMessage;
+export interface PongMessage {
+  type: 'pong';
+  sentAt: number;
+  /** Smoothed server→phone→server capture time in ms, when at least one capture completed. */
+  captureMs?: number;
+  /** Delivered frames per second over the recent sliding window. */
+  fps?: number;
+}
+
+export type ServerMessage = StatusMessage | FrameMessage | ErrorMessage | PongMessage;
 
 export type ParseResult =
   | { ok: true; message: ClientMessage }
@@ -124,6 +237,43 @@ export function parseClientMessage(data: unknown): ParseResult {
         return invalid('INVALID_PACKAGE', 'packageName must be a valid Android package name');
       }
       return { ok: true, message: { type: 'launch', packageName: message.packageName } };
+    }
+    case 'viewport': {
+      const { maxEdge } = message;
+      if (typeof maxEdge !== 'number' || !Number.isInteger(maxEdge) || maxEdge < VIEWPORT_MIN_EDGE || maxEdge > VIEWPORT_MAX_EDGE) {
+        return invalid('INVALID_VIEWPORT', `maxEdge must be an integer from ${VIEWPORT_MIN_EDGE} to ${VIEWPORT_MAX_EDGE}`);
+      }
+      return { ok: true, message: { type: 'viewport', maxEdge } };
+    }
+    case 'mode': {
+      if (message.target !== 'main' && message.target !== 'virtual') {
+        return invalid('INVALID_MODE', 'target must be "main" or "virtual"');
+      }
+      return { ok: true, message: { type: 'mode', target: message.target } };
+    }
+    case 'text': {
+      if (typeof message.text !== 'string' || message.text.length === 0) {
+        return invalid('INVALID_TEXT', 'text must be a non-empty string');
+      }
+      if (message.text.length > MAX_TEXT_LENGTH) {
+        return invalid('INVALID_TEXT', `text must be at most ${MAX_TEXT_LENGTH} characters`);
+      }
+      return { ok: true, message: { type: 'text', text: message.text } };
+    }
+    case 'rotate':
+      return { ok: true, message: { type: 'rotate' } };
+    case 'action': {
+      if (message.name !== 'notifications' && message.name !== 'quick_settings') {
+        return invalid('INVALID_ACTION', 'name must be "notifications" or "quick_settings"');
+      }
+      return { ok: true, message: { type: 'action', name: message.name } };
+    }
+    case 'ping': {
+      const { sentAt } = message;
+      if (typeof sentAt !== 'number' || !Number.isFinite(sentAt) || sentAt < 0) {
+        return invalid('INVALID_PING', 'ping sentAt must be a non-negative finite number');
+      }
+      return { ok: true, message: { type: 'ping', sentAt } };
     }
     case 'stop':
       return { ok: true, message: { type: 'stop' } };

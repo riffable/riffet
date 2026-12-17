@@ -166,7 +166,11 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
           },
           async launch(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            const res = await t2.launch(deviceId, bound, { packageName: req.packageName, ...(req.component ? { component: req.component } : {}) }, {
+            const res = await t2.launch(deviceId, bound, {
+              packageName: req.packageName,
+              ...(req.component ? { component: req.component } : {}),
+              ...(req.target ? { target: req.target } : {}),
+            }, {
               ...(req.width !== undefined ? { width: req.width } : {}),
               ...(req.height !== undefined ? { height: req.height } : {}),
               ...(req.dpi !== undefined ? { dpi: req.dpi } : {}),
@@ -176,22 +180,64 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
           async capture(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req?.deviceId);
             const cap = await t2.capture(deviceId, bound, {
+              ...(req?.target ? { target: req.target } : {}),
               ...(req?.maxEdge !== undefined ? { maxEdge: req.maxEdge } : {}),
               ...(req?.quality !== undefined ? { quality: req.quality } : {}),
+              ...(req?.sinceTimestampMs !== undefined ? { sinceTimestampMs: req.sinceTimestampMs } : {}),
             }, sessionId);
-            return { deviceId, displayId: cap.displayId, width: cap.width, height: cap.height, jpegBase64: cap.jpegBase64, timestampMs: cap.timestampMs, secure: cap.secure };
+            if (cap.unchanged === true) {
+              return {
+                deviceId,
+                displayId: cap.displayId,
+                width: 0,
+                height: 0,
+                jpegBase64: '',
+                timestampMs: cap.timestampMs,
+                secure: false,
+                unchanged: true,
+              };
+            }
+            return {
+              deviceId,
+              displayId: cap.displayId,
+              jpegBase64: cap.jpegBase64,
+              timestampMs: cap.timestampMs,
+              secure: cap.secure,
+              width: cap.width,
+              height: cap.height,
+            };
           },
           async tap(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.tap(deviceId, bound, { x: req.x, y: req.y, ...(req.holdMs !== undefined ? { holdMs: req.holdMs } : {}) }, sessionId);
+            await t2.tap(deviceId, bound, {
+              x: req.x, y: req.y,
+              ...(req.holdMs !== undefined ? { holdMs: req.holdMs } : {}),
+              ...(req.target ? { target: req.target } : {}),
+            }, sessionId);
           },
           async drag(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.drag(deviceId, bound, { points: req.points, ...(req.durationMs !== undefined ? { durationMs: req.durationMs } : {}) }, sessionId);
+            await t2.drag(deviceId, bound, {
+              points: req.points,
+              ...(req.durationMs !== undefined ? { durationMs: req.durationMs } : {}),
+              ...(req.target ? { target: req.target } : {}),
+            }, sessionId);
           },
           async key(sessionId, req) {
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
-            await t2.key(deviceId, bound, { keyCode: req.keyCode }, sessionId);
+            await t2.key(deviceId, bound, { keyCode: req.keyCode, ...(req.target ? { target: req.target } : {}) }, sessionId);
+          },
+          async text(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            await t2.text(deviceId, bound, { text: req.text, ...(req.target ? { target: req.target } : {}) }, sessionId);
+          },
+          async rotate(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req?.deviceId);
+            return t2.rotate(deviceId, bound, { ...(req?.target ? { target: req.target } : {}) }, sessionId);
+          },
+          async action(sessionId, req) {
+            const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
+            await t2.action(deviceId, bound, { name: req.name, ...(req.target ? { target: req.target } : {}) }, sessionId);
           },
           async stop(sessionId, requested) {
             const { deviceId } = resolveAndroid(sessionId, requested);
