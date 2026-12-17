@@ -25674,6 +25674,176 @@
           }
         }
       }
+    },
+    "在哪个目录新建？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where should the new session start?"
+          }
+        }
+      }
+    },
+    "还没有目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No folders yet"
+          }
+        }
+      }
+    },
+    "展开其余 %lld 个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %lld more"
+          }
+        }
+      }
+    },
+    "收起 %@ 的 Worktree": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse worktrees for %@"
+          }
+        }
+      }
+    },
+    "展开 %@ 的 Worktree": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand worktrees for %@"
+          }
+        }
+      }
+    },
+    "搜索模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search models"
+          }
+        }
+      }
+    },
+    "没有匹配的模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching models"
+          }
+        }
+      }
+    },
+    "已由 %@ 降级为 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downgraded from %1$@ to %2$@"
+          }
+        }
+      }
+    },
+    "当前已切换为 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Currently switched to %@"
+          }
+        }
+      }
+    },
+    "模型已由 %@ 降级为 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model downgraded from %1$@ to %2$@"
+          }
+        }
+      }
+    },
+    "模型已切换为 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model switched to %@"
+          }
+        }
+      }
+    },
+    "切换后，新提供商会收到会话上下文。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you switch providers, the new provider will receive the conversation context."
+          }
+        }
+      }
+    },
+    "会话选择了 %@，当前权限为 %@。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This session selected %1$@. The active permission is %2$@."
+          }
+        }
+      }
+    },
+    "%@ 无法启用 %@，当前使用 %@ 模式。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ couldn’t enable %2$@ and is running in %3$@ mode."
+          }
+        }
+      }
+    },
+    "%@ 未生效，编辑文件需要确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is unavailable. File edits require approval."
+          }
+        }
+      }
+    },
+    "当前权限：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active permission: %@"
+          }
+        }
+      }
+    },
+    "会话原选择 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session selected %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

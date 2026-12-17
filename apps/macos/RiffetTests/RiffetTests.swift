@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import RiffetKit
 @testable import Riffet
@@ -287,5 +288,64 @@ final class RiffetTests: XCTestCase {
         let conflict = try GitReleaseCheck.check(sourceRoot: clone.path, current: current)
         XCTAssertEqual(conflict.status, .tagConflict)
         XCTAssertEqual(try git(clone, ["show-ref"]), beforeRefs)
+    }
+
+    func testGroupDirectoryProjectsFoldsWorktreesAndPreservesOrder() {
+        func makeProject(_ id: String, name: String, origin: String? = nil, branch: String? = nil, archived: String? = nil) -> Project {
+            Project(
+                id: id, name: name, cwd: "/tmp/\(id)", tags: nil, archivedAt: archived,
+                createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+                worktree: origin.map { ProjectWorktree(originProjectId: $0, branch: branch ?? name) },
+                system: nil, mainSessionId: nil, agentMemberId: nil, pinnedAt: nil
+            )
+        }
+        let wtNested = makeProject("wt-nested", name: "nested", origin: "wt-1", branch: "feat/nested")
+        let wt1 = makeProject("wt-1", name: "wt1", origin: "root-a", branch: "feat/one")
+        let rootB = makeProject("root-b", name: "Beta")
+        let rootA = makeProject("root-a", name: "Alpha")
+        let orphan = makeProject("wt-orphan", name: "orphan", origin: "missing-root", branch: "fix/orphan")
+        let remoteChild = makeProject("wt-remote", name: "remote-wt", origin: "root-a", branch: "remote/branch")
+
+        // wtNested appears first, promoting root-a ahead of root-b while keeping nested worktrees folded under root-a.
+        let groups = groupDirectoryProjects(
+            [wtNested, rootB, wt1, rootA, orphan, remoteChild],
+            objectServers: ["wt-remote": "peer-1"]
+        )
+        XCTAssertEqual(groups.map(\.project.id), ["root-a", "root-b", "wt-orphan", "wt-remote"])
+        XCTAssertEqual(groups[0].worktrees.map(\.id), ["wt-nested", "wt-1"])
+        XCTAssertTrue(groups[1].worktrees.isEmpty)
+        XCTAssertTrue(groups[2].worktrees.isEmpty)
+        XCTAssertTrue(groups[3].worktrees.isEmpty)
+    }
+
+    func testDisplayModelLabelAndFallbackSummary() {
+        let catalog = [
+            ModelInfo(value: "claude-opus-5-5", name: "Claude Opus 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil),
+            ModelInfo(value: "claude-sonnet-5-5", name: "Sonnet 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil),
+        ]
+        XCTAssertEqual(displayModelLabel("claude-opus-5-5[1m]", catalog: catalog), "Claude Opus 5.5")
+        XCTAssertEqual(displayModelLabel("claude-haiku-5-5-20261001"), "Haiku 5.5")
+        XCTAssertEqual(displayModelLabel("gpt-5.6-luna[effort=high]"), "gpt-5.6-luna")
+
+        let withOriginal = NativeModelFallback(model: "claude-sonnet-5-5", originalModel: "claude-opus-5-5", trigger: nil, scope: nil, reason: "overloaded")
+        XCTAssertTrue(modelFallbackSummary(withOriginal, catalog: catalog).contains("Claude Opus 5.5"))
+        XCTAssertTrue(modelFallbackSummary(withOriginal, catalog: catalog).contains("Sonnet 5.5"))
+
+        let targetOnly = NativeModelFallback(model: "claude-sonnet-5-5", originalModel: nil, trigger: nil, scope: nil, reason: nil)
+        XCTAssertTrue(modelFallbackSummary(targetOnly, catalog: catalog).contains("Sonnet 5.5"))
+    }
+
+    func testPopupPlacementAlignmentLeadingAndTrailing() {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let anchor = CGRect(x: 400, y: 300, width: 100, height: 26)
+        let size = CGSize(width: 440, height: 260)
+
+        let leading = PopupPlacement.frame(anchor: anchor, size: size, bounds: bounds, edge: .below, alignment: .leading)
+        XCTAssertEqual(leading.minX, 400)
+        XCTAssertEqual(leading.maxY, anchor.minY - 8)
+
+        let trailing = PopupPlacement.frame(anchor: anchor, size: size, bounds: bounds, edge: .above, alignment: .trailing)
+        XCTAssertEqual(trailing.maxX, anchor.maxX)
+        XCTAssertEqual(trailing.minY, anchor.maxY + 8)
     }
 }

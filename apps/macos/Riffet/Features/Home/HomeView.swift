@@ -26,6 +26,9 @@ struct HomeView: View {
     /// The context (agent, project, backend revision) each of [otherCatalogs] was read for. An entry
     /// read for another one still lists in the menu but is not taken as the composer's catalog.
     @State private var otherCatalogContexts: [String: String] = [:]
+    /// Cached catalogs for other installed agents shown in the three-column new-session menu.
+    @State private var agentCatalogs: [String: NativeBackendCatalogEntry] = [:]
+    @State private var agentCatalogIssues: [String: String] = [:]
     @State private var slash: NativeSlashCatalog?
     /// The context [slash] was read for: a reconnect keeps the menu, another agent or project drops it.
     @State private var slashContextKey: String?
@@ -117,16 +120,94 @@ struct HomeView: View {
         // whose models this menu still has to know.
         "\(backend)|\(project?.id ?? "")|\(resolvedProfileId ?? "")|\(providerProfiles.map(\.id).joined(separator: ","))|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)"
     }
-    /// Every provider with the models it offers: the active one from the loaded catalog, the rest
-    /// from their own reads. Empty while the agent has a single provider (no column to draw).
-    private var providerModels: [ProviderModels] {
-        let profiles = providerProfiles
-        guard profiles.count > 1, let catalog = currentCatalog, catalog.capabilities.supportsModelSelection else { return [] }
-        let active = resolvedProfileId
-        return profiles.map { profile in
-            profile.id == active
-                ? ProviderModels(profile: profile, models: catalog.models)
-                : ProviderModels(profile: profile, models: otherCatalogs[profile.id]?.models, issue: otherCatalogIssues[profile.id])
+    /// Installed Agents offered in the three-column new-session menu (hides missing CLIs).
+    private var installedBackends: [NativeBackendCatalogEntry] {
+        workbench.backends.filter(\.isInstalledPickable)
+    }
+
+    private func agentCatalogKey(_ agentId: String, profileId: String?) -> String {
+        "\(agentId)\u{0000}\(profileId ?? "")"
+    }
+
+    /// Three-column data (`Agent | 提供商 | 模型`) for the unified new-session model picker.
+    private var agentModelGroups: [AgentModelsGroup] {
+        guard !quickChat else { return [] }
+        return installedBackends.map { entry in
+            let hasDeclaredProfiles = !entry.profiles.isEmpty
+            let profiles: [NativeBackendProfile] = hasDeclaredProfiles
+                ? entry.profiles
+                : [NativeBackendProfile(
+                    id: "default",
+                    backendId: entry.backendId,
+                    name: entry.label,
+                    description: nil,
+                    isDefault: KotlinBoolean(bool: true),
+                    agentId: entry.agentId
+                )]
+            let savedDefaults = workbench.settings?.defaultsFor(agent: entry.agent)
+            let defaultProfileId = entry.profiles.first { $0.isDefault?.boolValue == true }?.id ?? profiles.first?.id
+            let preferredProviderId = nonEmpty(savedDefaults?.profileId) ?? defaultProfileId
+            let providerItems: [ProviderModels] = profiles.map { profile in
+                let realProfileId: String? = hasDeclaredProfiles ? profile.id : nil
+                let isCurrentProvider = entry.agent == backend && (realProfileId == resolvedProfileId || (!hasDeclaredProfiles && resolvedProfileId == nil))
+                let remembered = savedDefaults?.profileModels?[profile.id]
+                    ?? (profile.id == preferredProviderId ? savedDefaults?.model : nil)
+                if isCurrentProvider {
+                    let available = currentCatalog?.available ?? entry.available
+                    let issue = !available
+                        ? (currentCatalog?.reason ?? entry.reason ?? String(localized: "\(entry.label) 不可用"))
+                        : catalogError
+                    return ProviderModels(
+                        profile: profile,
+                        models: available ? currentCatalog?.models : [],
+                        issue: issue,
+                        available: available,
+                        agentId: entry.agent,
+                        agentLabel: entry.label,
+                        rememberedModel: remembered
+                    )
+                }
+                if entry.agent == backend {
+                    let cached = otherCatalogs[profile.id]
+                        ?? workbench.catalogs.cached(entry.agent, profileId: realProfileId, projectId: project?.id)
+                    let available = cached?.available ?? true
+                    let issue = !available
+                        ? (cached?.reason ?? String(localized: "\(entry.label) 不可用"))
+                        : otherCatalogIssues[profile.id]
+                    return ProviderModels(
+                        profile: profile,
+                        models: available ? cached?.models : [],
+                        issue: issue,
+                        available: available,
+                        agentId: entry.agent,
+                        agentLabel: entry.label,
+                        rememberedModel: remembered
+                    )
+                }
+                let key = agentCatalogKey(entry.agent, profileId: realProfileId)
+                let cached = agentCatalogs[key]
+                    ?? workbench.catalogs.cached(entry.agent, profileId: realProfileId, projectId: project?.id)
+                let isDefault = profile.id == defaultProfileId
+                let available = (!isDefault || entry.available) && (cached?.available ?? true)
+                let issue = !available
+                    ? (cached?.reason ?? (isDefault ? entry.reason : nil) ?? String(localized: "\(entry.label) 不可用"))
+                    : agentCatalogIssues[key]
+                return ProviderModels(
+                    profile: profile,
+                    models: available ? cached?.models : [],
+                    issue: issue,
+                    available: available,
+                    agentId: entry.agent,
+                    agentLabel: entry.label,
+                    rememberedModel: remembered
+                )
+            }
+            return AgentModelsGroup(
+                agentId: entry.agent,
+                label: entry.label,
+                providers: providerItems,
+                preferredProviderId: preferredProviderId
+            )
         }
     }
 
@@ -176,7 +257,15 @@ struct HomeView: View {
                 slashContextKey = context
             }
             .onDisappear { composer.flushDraft() }
-            .onChange(of: project?.id) { _, _ in composer.cancelUploads() }
+            .onChange(of: project?.id) { _, _ in
+                composer.cancelUploads()
+                agentCatalogs = [:]
+                agentCatalogIssues = [:]
+            }
+            .onChange(of: workbench.backendRevision) { _, _ in
+                agentCatalogs = [:]
+                agentCatalogIssues = [:]
+            }
             .onChange(of: workbench.quickChatPrefillToken) { _, _ in applyPrefill() }
             // The notice belongs to the shared draft: once that draft is cleared it says nothing about the next one.
             .onChange(of: composer.text.isEmpty) { _, empty in if empty { workbench.sharedSkipped = 0 } }
@@ -211,7 +300,8 @@ struct HomeView: View {
         let projects = workbench.projectsByRecentUse
         let projectPaths = Set(projects.map(\.cwd))
         return DirectoryChoices(
-            projects: projects, selected: taskProject, allowsProjectless: workbench.supportsProjectlessTasks,
+            projects: projects, objectServers: workbench.objectServers, selected: taskProject,
+            allowsProjectless: workbench.supportsProjectlessTasks,
             allowsWorktree: taskGit?.status != nil && taskGit?.error == nil, isolating: isolating,
             favorites: favorites.byRecentUse.filter { !projectPaths.contains($0.path) },
             select: chooseProject, isolate: {
@@ -265,42 +355,10 @@ struct HomeView: View {
                     return try await workbench.upload(file, projectId: project?.id, quickChat: quickChat)
                 }
             ) {
-                if !quickChat, let catalog = shownCatalog {
-                    if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
-                        let modes = catalog.capabilities.supportsModeSelection ? catalog.capabilities.modes : []
-                        let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
-                            ?? catalog.capabilities.permissions.first?.id ?? ""
-                        OptionMenu(
-                            title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
-                            selection: approval ?? defaultApproval,
-                            modes: modes, modeSelection: effectiveMode, chooseMode: { mode = $0 }
-                        ) { next in
-                            approval = next
-                            guard !quickChat, !workbench.isRemoteProject(project) else { return }
-                            let selectedBackend = backend
-                            Task { await workbench.rememberDefaults(agent: selectedBackend, approval: next) }
-                        }
-                            .equatable()
-                            .disabled(!catalogCurrent)
-                    }
-                    let local = !workbench.isRemoteProject(project)
-                    ToolsPicker(
-                        model: tools, api: workbench.host.api, capabilities: catalog.capabilities, agent: backend, profileId: resolvedProfileId, projectId: project?.id,
-                        servers: workbench.servers, linkedStatus: workbench.linkedStatus,
-                        allowAgents: true, allowLocalTools: local, allowServers: local,
-                        groups: tools.groups, off: tools.offItems(scope: toolsScope),
-                        setGroups: { tools.setGroups($0) }, setOff: { tools.setOff($0, scope: toolsScope) }
-                    )
-                }
-            } trailing: {
-                // A backend that cannot list models still needs a way to switch provider.
                 if !quickChat {
-                    if let catalog = shownCatalog, catalog.profiles.count > 1, !catalog.capabilities.supportsModelSelection { profileMenu(catalog).disabled(!catalogCurrent) }
-                    BackendMenu(backends: workbench.backends.filter(\.isPickable), selected: backend, select: chooseBackend)
-                }
-                if let catalog = shownCatalog, catalog.capabilities.supportsModelSelection {
+                    // Unified Agent + Provider + Model entry at the start of the toolbar (DECISIONS 2026-11-16).
                     ModelControls(
-                        catalog: catalog.models,
+                        catalog: shownCatalog?.models ?? [],
                         selection: effectiveModel,
                         usage: {
                             guard !quickChat, let api = workbench.accountUsageAPI else { return nil }
@@ -311,23 +369,79 @@ struct HomeView: View {
                         usageRevision: workbench.backendRevision,
                         usageAvailable: project.flatMap { workbench.objectServers[$0.id] }.map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
                         loading: catalogLoading,
-                        providers: providerModels,
-                        activeProviderId: resolvedProfileId,
-                        chooseInProvider: { provider, value in chooseModel(value, inProvider: provider) },
-                        retryProvider: { provider in Task { await loadProfileCatalog(provider, reload: true) } },
+                        agents: agentModelGroups,
+                        activeAgentId: backend,
+                        activeProviderId: resolvedProfileId ?? "default",
+                        leadingAgentId: backend,
+                        fallbackLabel: shownCatalog?.label ?? (backend.isEmpty ? nil : backendLabel(backend)),
+                        chooseAgentModel: { targetAgent, targetProfile, value in
+                            chooseAgentModel(targetAgent, profileId: targetProfile, model: value)
+                        },
+                        selectAgentProvider: { targetAgent, targetProfile in
+                            selectAgentProvider(targetAgent, profileId: targetProfile)
+                        },
+                        previewAgentProvider: { targetAgent, targetProfile in
+                            Task { await loadAgentCatalog(targetAgent, profileId: targetProfile, reload: false) }
+                        },
+                        retryAgentProvider: { targetAgent, targetProfile in
+                            Task { await loadAgentCatalog(targetAgent, profileId: targetProfile, reload: true) }
+                        },
                         scope: "\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
                         usageStoreKey: "\(workbench.baseURL.absoluteString)|\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
                         remembered: workbench.settings?.defaultsFor(agent: backend)?.profileModels ?? [:],
                         refresh: { await loadCatalog(reload: true, quietly: true); await loadProfileCatalogs() },
-                        // Below, as the agent menu beside it opens.
-                        popupEdge: .below
+                        onOpen: { await refreshAgentMenuOnOpen() },
+                        popupEdge: .below,
+                        popupAlignment: .leading
                     ) { value in
                         chooseModel(value, inProvider: resolvedProfileId)
                     }
-                    .disabled(!catalogCurrent)
-                    .id("\(backend)|\(profileId ?? "")")
-                } else if catalogLoading, shownCatalog == nil {
-                    ModelControls(catalog: [], selection: effectiveModel, loading: true) { _ in }
+                    if let catalog = shownCatalog {
+                        if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
+                            let modes = catalog.capabilities.supportsModeSelection ? catalog.capabilities.modes : []
+                            let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
+                                ?? catalog.capabilities.permissions.first?.id ?? ""
+                            OptionMenu(
+                                title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
+                                selection: approval ?? defaultApproval,
+                                modes: modes, modeSelection: effectiveMode, chooseMode: { mode = $0 }
+                            ) { next in
+                                approval = next
+                                guard !quickChat, !workbench.isRemoteProject(project) else { return }
+                                let selectedBackend = backend
+                                Task { await workbench.rememberDefaults(agent: selectedBackend, approval: next) }
+                            }
+                                .equatable()
+                                .disabled(!catalogCurrent)
+                        }
+                        let local = !workbench.isRemoteProject(project)
+                        ToolsPicker(
+                            model: tools, api: workbench.host.api, capabilities: catalog.capabilities, agent: backend, profileId: resolvedProfileId, projectId: project?.id,
+                            servers: workbench.servers, linkedStatus: workbench.linkedStatus,
+                            allowAgents: true, allowLocalTools: local, allowServers: local,
+                            groups: tools.groups, off: tools.offItems(scope: toolsScope),
+                            setGroups: { tools.setGroups($0) }, setOff: { tools.setOff($0, scope: toolsScope) }
+                        )
+                    }
+                }
+            } trailing: {
+                if quickChat {
+                    if let catalog = shownCatalog, catalog.capabilities.supportsModelSelection {
+                        ModelControls(
+                            catalog: catalog.models,
+                            selection: effectiveModel,
+                            loading: catalogLoading,
+                            scope: "\(backend)|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
+                            refresh: { await loadCatalog(reload: true, quietly: true) },
+                            popupEdge: .below,
+                            popupAlignment: .trailing
+                        ) { value in
+                            chooseModel(value, inProvider: nil)
+                        }
+                        .disabled(!catalogCurrent)
+                    } else if catalogLoading, shownCatalog == nil {
+                        ModelControls(catalog: [], selection: effectiveModel, loading: true, popupEdge: .below, popupAlignment: .trailing) { _ in }
+                    }
                 }
             }
 
@@ -476,27 +590,16 @@ struct HomeView: View {
         }
     }
 
-    private func profileMenu(_ catalog: NativeBackendCatalogEntry) -> some View {
-        let current = profileId ?? catalog.profiles.first?.id
-        return NativeChipMenu(text: catalog.profiles.first { $0.id == current }?.name ?? String(localized: "默认配置"), symbol: "slider.horizontal.3") {
-            [.header(String(localized: "配置"))] + catalog.profiles.map { profile in
-                .item(profile.name, checked: current == profile.id) {
-                    guard profileId != profile.id else { return }
-                    profileId = profile.id
-                    model = nil
-                    mode = nil
-                    approval = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.approval)
-                    let selectedBackend = backend
-                    Task { await workbench.rememberDefaults(agent: selectedBackend, profileId: profile.id, model: "") }
-                }
-            }
-        }
-    }
-
     private func applyDefaults(previous: AppSettings? = nil) {
         guard let settings = workbench.settings else { return }
         let saved = settings.defaultAgent.flatMap { $0 == AgentDirectory.quickChat ? nil : $0 }
-        let defaultBackend = saved ?? workbench.defaultBackend?.agent ?? ""
+        let installed = installedBackends
+        let resolvedSaved = saved.flatMap { id in installed.isEmpty || installed.contains(where: { $0.agent == id }) ? id : nil }
+        let defaultBackend = resolvedSaved
+            ?? installed.first(where: \.available)?.agent
+            ?? installed.first?.agent
+            ?? workbench.defaultBackend?.agent
+            ?? ""
         if !defaultsApplied {
             // The Agents are still being read: wait for them rather than start on a guess.
             guard !defaultBackend.isEmpty else { return }
@@ -536,10 +639,114 @@ struct HomeView: View {
         mode = nil
     }
 
-    private func chooseBackend(_ id: String) {
-        select(id)
-        let selectedProfile = profileId
-        Task { await workbench.rememberDefaults(agent: id, profileId: selectedProfile, makeDefault: true) }
+    private func realProfileId(for agentId: String, profileId: String?) -> String? {
+        guard let entry = workbench.backends.first(where: { $0.agent == agentId }), !entry.profiles.isEmpty else { return nil }
+        return profileId
+    }
+
+    private func selectAgentProvider(_ targetAgent: String, profileId targetProfile: String?) {
+        let realProfile = realProfileId(for: targetAgent, profileId: targetProfile)
+        if targetAgent != backend {
+            select(targetAgent)
+            taskProfileId = realProfile
+            let key = agentCatalogKey(targetAgent, profileId: realProfile)
+            if let entry = agentCatalogs[key] ?? workbench.catalogs.cached(targetAgent, profileId: realProfile, projectId: project?.id) {
+                catalog = entry
+                catalogError = nil
+                loadedCatalogKey = catalogContextKey
+            } else {
+                loadedCatalogKey = nil
+            }
+            let defaults = workbench.settings?.defaultsFor(agent: targetAgent)
+            taskModel = nonEmpty(realProfile.flatMap { defaults?.profileModels?[$0] }) ?? nonEmpty(defaults?.model)
+            Task { await workbench.rememberDefaults(agent: targetAgent, profileId: realProfile, makeDefault: true) }
+            return
+        }
+        guard realProfile != resolvedProfileId else { return }
+        if let previous = resolvedProfileId, let current = currentCatalog {
+            if otherCatalogs[previous] !== current { otherCatalogs[previous] = current }
+            otherCatalogContexts[previous] = otherCatalogContext
+        }
+        profileId = realProfile
+        approval = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.approval)
+        mode = nil
+        if let realProfile, let entry = otherCatalogs[realProfile], otherCatalogContexts[realProfile] == otherCatalogContext {
+            catalog = entry
+            catalogError = nil
+            loadedCatalogKey = catalogContextKey
+        } else {
+            loadedCatalogKey = nil
+        }
+        let remembered = realProfile.flatMap { nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.profileModels?[$0]) }
+        model = remembered
+        let selectedBackend = backend
+        Task { await workbench.rememberDefaults(agent: selectedBackend, profileId: realProfile, model: remembered ?? "") }
+    }
+
+    private func chooseAgentModel(_ targetAgent: String, profileId targetProfile: String?, model value: String) {
+        let realProfile = realProfileId(for: targetAgent, profileId: targetProfile)
+        if targetAgent == backend {
+            chooseModel(value, inProvider: realProfile)
+            return
+        }
+        select(targetAgent)
+        taskProfileId = realProfile
+        let key = agentCatalogKey(targetAgent, profileId: realProfile)
+        if let entry = agentCatalogs[key] ?? workbench.catalogs.cached(targetAgent, profileId: realProfile, projectId: project?.id) {
+            catalog = entry
+            catalogError = nil
+            loadedCatalogKey = catalogContextKey
+        } else {
+            loadedCatalogKey = nil
+        }
+        taskModel = nonEmpty(value)
+        Task { await workbench.rememberDefaults(agent: targetAgent, profileId: realProfile, model: value, makeDefault: true) }
+    }
+
+    /// Re-probes CLI availability and lazily preloads other installed agents' catalogs when the
+    /// unified three-column menu opens, so newly installed CLIs appear and cross-agent search finds models.
+    private func refreshAgentMenuOnOpen() async {
+        await workbench.loadBackends(recheckMissing: true)
+        for entry in installedBackends {
+            if entry.agent == backend { continue }
+            let defaultProfile = entry.profiles.first { $0.isDefault?.boolValue == true }?.id ?? entry.profiles.first?.id
+            let ids: [String?] = entry.profiles.isEmpty ? [nil] : entry.profiles.map(\.id)
+            for id in ids {
+                if Task.isCancelled { return }
+                if id == defaultProfile && !entry.available { continue }
+                let key = agentCatalogKey(entry.agent, profileId: id)
+                if agentCatalogs[key]?.models.isEmpty == false { continue }
+                await loadAgentCatalog(entry.agent, profileId: id, reload: false)
+            }
+        }
+    }
+
+    private func loadAgentCatalog(_ targetAgent: String, profileId targetProfile: String?, reload: Bool) async {
+        let realProfile = realProfileId(for: targetAgent, profileId: targetProfile)
+        if targetAgent == backend {
+            if let realProfile, realProfile != resolvedProfileId {
+                await loadProfileCatalog(realProfile, reload: reload)
+            } else {
+                await loadCatalog(reload: reload, quietly: true)
+            }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        let key = agentCatalogKey(targetAgent, profileId: realProfile)
+        if reload { agentCatalogIssues[key] = nil }
+        do {
+            let loaded = try await workbench.catalogs.loadCatalog(targetAgent, profileId: realProfile, projectId: project?.id, reload: reload)
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                agentCatalogs[key] = loaded
+                agentCatalogIssues[key] = loaded.models.isEmpty ? loaded.reason : nil
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            agentCatalogIssues[key] = error.riffetMessage
+        }
     }
 
     /// Shows the catalog this context last had on the first frame instead of after the read; one
@@ -834,123 +1041,6 @@ struct HomeView: View {
 
 }
 
-/// Where the conversation runs: projects and worktrees in recent-use order, a fresh
-/// isolated checkout, or any other directory (`DirectoryMenu.tsx`).
-///
-/// An AppKit menu built on click, not a SwiftUI `Menu`: SwiftUI rebuilds an open menu whenever the
-/// page re-renders, and AppKit throws mid-tracking rebuilding subtitle rows on screen, which leaves
-/// the window's toolbar dead.
-private struct DirectoryChoices {
-    let projects: [Project]
-    let selected: Project?
-    let allowsProjectless: Bool
-    let allowsWorktree: Bool
-    let isolating: Bool
-    /// Favorite folders that are not projects yet, most recently used first.
-    let favorites: [FolderFavorite]
-    let select: (String?) -> Void
-    let isolate: () -> Void
-    let chooseOther: () -> Void
-    let openFavorite: (String) -> Void
-
-    func menu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        if allowsProjectless {
-            let none = MenuAction.item(String(localized: "不选择项目")) { select(nil) }
-            none.image = NSImage.icon("folder", accessibilityDescription: nil)
-            none.state = selected == nil ? .on : .off
-            menu.addItem(none)
-            menu.addItem(.separator())
-        }
-        if allowsWorktree, selected != nil {
-            let isolateItem = MenuAction.item(isolating ? String(localized: "正在创建 Worktree…") : String(localized: "新建 Worktree"), isolate)
-            isolateItem.image = NSImage.icon("arrow.triangle.branch", accessibilityDescription: nil)
-            isolateItem.isEnabled = !isolating && selected != nil
-            menu.addItem(isolateItem)
-        }
-        let other = MenuAction.item(String(localized: "选择其他目录…"), chooseOther)
-        other.image = NSImage.icon("folder.badge.plus", accessibilityDescription: nil)
-        menu.addItem(other)
-
-        if !projects.isEmpty {
-            menu.addItem(.separator())
-            for item in projects { menu.addItem(row(item)) }
-        }
-
-        if !favorites.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: String(localized: "收藏的目录")))
-            for favorite in favorites {
-                let path = favorite.path
-                let item = MenuAction.item(favoriteName(favorite)) { openFavorite(path) }
-                item.image = NSImage.icon("star", accessibilityDescription: nil)
-                item.subtitle = abbreviateHome(path)
-                menu.addItem(item)
-            }
-        }
-        return menu
-    }
-
-    private func row(_ item: Project) -> NSMenuItem {
-        let id = item.id
-        let row = MenuAction.item(item.worktree?.branch ?? item.name) { select(id) }
-        row.image = NSImage.icon(item.worktree != nil ? "arrow.triangle.branch" : "folder", accessibilityDescription: nil)
-        row.subtitle = abbreviateHome(item.cwd)
-        row.state = item.id == selected?.id ? .on : .off
-        return row
-    }
-}
-
-private struct DirectoryMenu: View {
-    let choices: DirectoryChoices
-    @State private var anchor = MenuAnchor()
-
-    var body: some View {
-        let selected = choices.selected
-        Button { anchor.popUp(choices.menu()) } label: {
-            ChipLabel(text: selected.map { $0.worktree?.branch ?? $0.name } ?? (choices.allowsProjectless ? String(localized: "未关联项目") : String(localized: "选择项目")), symbol: selected?.worktree == nil ? "folder" : "arrow.triangle.branch")
-        }
-        .buttonStyle(ChipButtonStyle())
-        .background(MenuAnchorView(anchor: anchor))
-        .fixedSize()
-        .tip(selected?.cwd ?? String(localized: "选择项目"))
-    }
-}
-
-/// The agent for the new conversation, with why an unavailable one cannot be picked. Built on
-/// click for the same reason as `DirectoryMenu`.
-private struct BackendMenu: View {
-    let backends: [NativeBackendCatalogEntry]
-    let selected: String
-    let select: (String) -> Void
-    @State private var anchor = MenuAnchor()
-
-    var body: some View {
-        Button { anchor.popUp(menu()) } label: {
-            ChipLabel(text: backends.first { $0.agent == selected }?.label ?? backendLabel(selected), symbol: "sparkle")
-        }
-        .buttonStyle(ChipButtonStyle())
-        .background(MenuAnchorView(anchor: anchor))
-        .fixedSize()
-    }
-
-    private func menu() -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(.sectionHeader(title: "Agent"))
-        for entry in backends {
-            let id = entry.agent
-            let item = MenuAction.item(entry.label) { select(id) }
-            if !entry.available, let reason = entry.reason { item.subtitle = reason }
-            item.isEnabled = entry.available
-            item.state = id == selected ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
-    }
-}
-
 /// A card on the home page for starting something other than a prompt.
 struct QuickAction: View {
     let symbol: String
@@ -988,124 +1078,5 @@ struct QuickAction: View {
         .opacity(enabled ? 1 : 0.5)
         .onHover { hovering = $0 }
         .animation(Motion.fast, value: hovering)
-    }
-}
-
-/// A path with the home directory written as `~`, enforcing path-separator boundaries and
-/// checking both raw and symlink-resolved spellings of `home` (longest first).
-func abbreviateHome(_ path: String, home: String = NSHomeDirectory()) -> String {
-    guard !home.isEmpty else { return path }
-    func stripTrailingSlashes(_ value: String) -> String {
-        var result = value
-        while result.count > 1 && result.hasSuffix("/") { result.removeLast() }
-        return result
-    }
-    let raw = stripTrailingSlashes(home)
-    var candidates: [String] = []
-    if !raw.isEmpty && raw != "/" { candidates.append(raw) }
-    let resolved = stripTrailingSlashes(URL(fileURLWithPath: raw).resolvingSymlinksInPath().path)
-    if !resolved.isEmpty && resolved != "/" && !candidates.contains(resolved) { candidates.append(resolved) }
-    candidates.sort { $0.count > $1.count }
-    for candidate in candidates {
-        if path == candidate { return "~" }
-        if path.hasPrefix(candidate + "/") { return "~" + path.dropFirst(candidate.count) }
-    }
-    return path
-}
-
-/// Browses the server's filesystem (`POST /api/browse`) for a remote server, whose folders the
-/// system open panel cannot see.
-struct DirectoryBrowser: View {
-    let workbench: Workbench
-    let choose: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
-    @State private var result: BrowseResult?
-    @State private var showHidden = false
-    @State private var error: String?
-    @State private var favorites = FolderFavoritesModel()
-
-    var body: some View {
-        SheetScaffold(
-            "选择目录",
-            surface: .flush,
-            primary: SheetAction("在此新建会话", isEnabled: result != nil) {
-                if let path = result?.path { choose(path) }
-                dismiss()
-            }
-        ) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
-                    Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
-                    Spacer()
-                    if let path = result?.path {
-                        let starred = favorites.favorite(at: path) != nil
-                        Button { Task { await favorites.toggle(path) } } label: {
-                            Image(icon: starred ? "star.fill" : "star").foregroundStyle(starred ? palette.warning : palette.fg3)
-                        }
-                        .buttonStyle(IconButtonStyle())
-                        .tip(starred ? "取消收藏此目录" : "收藏此目录")
-                    }
-                    Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.riffetCheckbox)
-                }
-                .padding(.horizontal, Space.lg + Space.xs)
-                .padding(.bottom, Space.sm)
-                if !favorites.favorites.isEmpty {
-                    FolderFavoriteStrip(model: favorites, currentPath: result?.path) { load($0.path) }
-                        .padding(.horizontal, Space.lg + Space.xs)
-                        .padding(.bottom, Space.sm)
-                }
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(entries, id: \.name) { entry in
-                            let path = ((result?.path ?? "") as NSString).appendingPathComponent(entry.name)
-                            // The listing marks a symlinked favorite by its target; the model knows the rest.
-                            let favorite = favorites.favorite(at: path) ?? entry.favoriteId.flatMap { id in favorites.favorites.first { $0.id == id } }
-                            HStack(spacing: Space.xs) {
-                                Button { load(path) } label: {
-                                    Label(entry.name, icon: "folder").frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                Button {
-                                    Task { if let favorite { await favorites.remove(favorite) } else { await favorites.add(path) } }
-                                } label: {
-                                    Image(icon: favorite == nil ? "star" : "star.fill").foregroundStyle(favorite == nil ? palette.fg4 : palette.warning)
-                                }
-                                .buttonStyle(IconButtonStyle())
-                                .tip(favorite == nil ? "收藏" : "取消收藏")
-                            }
-                            .padding(.horizontal, Space.sm)
-                            .padding(.vertical, Space.xxs)
-                        }
-                    }
-                    .padding(.horizontal, Space.lg)
-                }
-                .frame(height: 300)
-                if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(Space.sm) }
-            }
-        }
-        .task {
-            load(nil)
-            await favorites.load(workbench.host.api)
-        }
-    }
-
-    private var entries: [BrowseEntry] { (result?.entries ?? []).filter { showHidden || !$0.hidden } }
-
-    private var displayPath: String {
-        guard let result else { return "" }
-        return abbreviateHome(result.path, home: result.home)
-    }
-
-    private func load(_ path: String?) {
-        Task {
-            do {
-                result = try await workbench.host.api?.browse(path: path)
-                error = nil
-            } catch {
-                self.error = error.riffetMessage
-            }
-        }
     }
 }

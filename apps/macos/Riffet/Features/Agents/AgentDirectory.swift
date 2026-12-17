@@ -95,6 +95,8 @@ extension Session {
 extension NativeBackendCatalogEntry {
     /// Quick chat is not an Agent the user picks.
     var isPickable: Bool { agent != AgentDirectory.quickChat }
+    /// Installed Agents shown in the new-session picker (hides CLIs reported as missing).
+    var isInstalledPickable: Bool { isPickable && cliMissing?.boolValue != true }
 }
 
 func backendWire(_ id: NativeBackendId) -> String { AgentIds.shared.wire(id: id) }

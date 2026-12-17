@@ -64,10 +64,11 @@ final class CatalogCache {
         return entry
     }
 
-    /// The catalog already loaded for [session], without a request. A view reading it follows
-    /// only this key's slot.
+    /// The catalog already loaded for [session], without a request. Prefers the session's own
+    /// catalog once read (carrying refreshed model lists and compatible continuations), falling back
+    /// to the shared backend/profile/project slot until it lands.
     func cached(for session: Session) -> NativeBackendCatalogEntry? {
-        cached(session.agentID, profileId: session.backendProfileId, projectId: session.projectId)
+        slot(sessionKey(session)).entry ?? cached(session.agentID, profileId: session.backendProfileId, projectId: session.projectId)
     }
 
     /// The catalog already loaded for a backend, profile and project, without a request; a page

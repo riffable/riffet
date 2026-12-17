@@ -1603,7 +1603,7 @@ final class Workbench {
 
     // MARK: Backends and models
 
-    func loadBackends() async {
+    func loadBackends(recheckMissing: Bool = false) async {
         guard let api = host.api else { return }
         backendsReading = true
         defer { backendsReading = false }
@@ -1613,7 +1613,7 @@ final class Workbench {
             serverFeaturesLoaded = true
         }
         // Written only when they changed: settings re-read them often, and every page follows them.
-        let read = try? await api.backends()
+        let read = try? await api.backends(recheckMissing: recheckMissing)
         if read != nil, !backendsLoaded { backendsLoaded = true }
         if (read == nil) != backendsReadFailed { backendsReadFailed = read == nil }
         let backends = read ?? []

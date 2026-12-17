@@ -720,17 +720,37 @@ struct SessionControls: View {
                         ?? catalog.capabilities.permissions.first?.id ?? ""
                     let defaultMode = catalog.capabilities.defaultMode.flatMap { id in modes.first { $0.id == id }?.id }
                         ?? (modes.first { $0.id == "agent" } ?? modes.first)?.id ?? ""
+                    let control = workbench.control
+                    let status = workbench.status
+                    let reportedApproval = control?.approval ?? status?.approval
+                    let settled = control?.blockage?.reason != "config_pending"
+                        && status?.phase != .starting
+                        && status?.phase != .offline
+                    let savedApproval = session.approval
+                    let effectiveApproval = (settled ? reportedApproval : nil) ?? savedApproval ?? defaultApproval
+                    let requestedApproval = (settled && reportedApproval != nil && savedApproval != nil && reportedApproval != savedApproval)
+                        ? savedApproval : nil
+                    let rawWarning = effectiveApproval == reportedApproval
+                        ? (control?.approvalWarning ?? status?.approvalWarning) : nil
+                    let approvalWarning = rawWarning
+                        .map { localizedText($0, fallback: "") }
+                        .flatMap { $0.isEmpty ? nil : $0 }
+                    let modeFallback = control?.modeFallback ?? status?.modeFallback
+                    let activeMode = modeFallback?.actualMode ?? (modes.contains { $0.id == session.mode } ? session.mode : defaultMode)
                     OptionMenu(
                         title: String(localized: "权限模式"), options: catalog.capabilities.permissions,
-                        selection: session.approval ?? workbench.status?.approval ?? defaultApproval,
+                        selection: effectiveApproval,
                         modes: modes,
-                        modeSelection: modes.contains { $0.id == session.mode } ? session.mode : defaultMode,
-                        chooseMode: { value in Task { await workbench.setMode(value, for: session.id) } }
+                        modeSelection: activeMode,
+                        chooseMode: { value in Task { await workbench.setMode(value, for: session.id) } },
+                        requestedApproval: requestedApproval,
+                        approvalWarning: approvalWarning,
+                        modeFallback: modeFallback,
+                        backendId: session.agentID
                     ) { value in
                         Task { await workbench.setApproval(value, for: session.id) }
                     }
                     .equatable()
-                    .tip("权限模式")
                     .transition(.opacity)
                 }
                 if session.agentID != AgentDirectory.quickChat, session.archivedAt == nil {
@@ -758,46 +778,77 @@ struct SessionModelControls: View {
     var refresh: (() async -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var currentProfileId: String? {
+        session.backendProfileId
+            ?? catalog?.profiles.first(where: { $0.isDefault?.boolValue == true })?.id
+            ?? catalog?.profiles.first?.id
+    }
+
     /// The current provider and those the conversation can move to, in the catalog's order. Empty
     /// (a flat list, fixed provider) when nothing qualifies.
     private var providers: [ProviderModels] {
-        guard let catalog, let current = session.backendProfileId else { return [] }
-        let continuations = workbench.catalogs.continuations(for: session)
-        guard !continuations.isEmpty, let profile = catalog.profiles.first(where: { $0.id == current }) else { return [] }
+        guard let catalog, let current = currentProfileId else { return [] }
+        var seen: Set<String> = [current]
+        let others = workbench.catalogs.continuations(for: session).filter { seen.insert($0.profile.id).inserted }
+        guard !others.isEmpty, let profile = catalog.profiles.first(where: { $0.id == current }) else { return [] }
         let entries = [ProviderModels(profile: profile, models: catalog.models)]
-            + continuations.map { ProviderModels(profile: $0.profile, models: $0.models) }
+            + others.map { ProviderModels(profile: $0.profile, models: $0.models) }
         let order = Dictionary(catalog.profiles.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         return entries.enumerated().sorted {
-            (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset)
+            (order[$0.element.profileId] ?? Int.max, $0.offset) < (order[$1.element.profileId] ?? Int.max, $1.offset)
         }.map(\.element)
+    }
+
+    private var fixedProviderLabel: String? {
+        guard providers.isEmpty, let current = currentProfileId else { return nil }
+        return catalog?.profiles.first(where: { $0.id == current })?.name
+    }
+
+    private var modelFallback: NativeModelFallback? {
+        workbench.control?.modelFallback ?? workbench.status?.modelFallback
     }
 
     private var showsMeter: Bool { !quickChat && (workbench.context?.size ?? 0) > 0 && workbench.settings?.sessionViewShows("composerContext") != false }
 
     var body: some View {
+        let providers = self.providers
         HStack(spacing: Space.xxs) {
             if showsMeter, let context = workbench.context {
                 ContextMeter(context: context).transition(.opacity)
             }
             if let catalog, catalog.capabilities.supportsModelSelection {
-                ModelControls(catalog: catalog.models, selection: session.model, usage: quickChat ? nil : {
-                    guard let api = workbench.accountUsageAPI else { return nil }
-                    let next = try? await api.agentUsage(agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
-                    return workbench.accountUsageAPI === api ? next : nil
-                }, usageDetailsWorkbench: workbench.isRemoteSession(session) ? nil : workbench,
-                   usageRevision: workbench.backendRevision,
-                   usageAvailable: workbench.objectServers[session.id].map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
-                   loading: loading, providers: providers, activeProviderId: session.backendProfileId, chooseInProvider: { provider, value in
-                    Task { await workbench.switchProfile(provider, model: value, for: session.id) }
-                }, scope: "\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
-                   usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
-                   remembered: workbench.settings?.defaultsFor(agent: session.agentID)?.profileModels ?? [:], refresh: refresh) { value in
+                ModelControls(
+                    catalog: catalog.models,
+                    selection: session.model,
+                    usage: quickChat ? nil : {
+                        guard let api = workbench.accountUsageAPI else { return nil }
+                        let next = try? await api.agentUsage(agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
+                        return workbench.accountUsageAPI === api ? next : nil
+                    },
+                    usageDetailsWorkbench: workbench.isRemoteSession(session) ? nil : workbench,
+                    usageRevision: workbench.backendRevision,
+                    usageAvailable: workbench.objectServers[session.id].map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
+                    loading: loading,
+                    providers: providers,
+                    activeProviderId: currentProfileId,
+                    fixedProviderLabel: fixedProviderLabel,
+                    providerSwitchNote: providers.isEmpty ? nil : String(localized: "切换后，新提供商会收到会话上下文。"),
+                    modelFallback: modelFallback,
+                    chooseInProvider: { provider, value in
+                        Task { await workbench.switchProfile(provider, model: value, for: session.id) }
+                    },
+                    scope: "\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
+                    usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
+                    remembered: workbench.settings?.defaultsFor(agent: session.agentID)?.profileModels ?? [:],
+                    refresh: refresh,
+                    popupAlignment: .trailing
+                ) { value in
                     Task { await workbench.setModel(value, for: session.id) }
                 }
                 .id("\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")")
                 .transition(.opacity)
             } else if loading, catalog == nil {
-                ModelControls(catalog: [], selection: session.model, loading: true) { _ in }
+                ModelControls(catalog: [], selection: session.model, loading: true, popupAlignment: .trailing) { _ in }
                     .transition(.opacity)
             }
         }
@@ -936,392 +987,6 @@ struct ContextMeter: View {
         if value >= 10_000 { return "\((value + 500) / 1000)k" }
         if value >= 1_000 { return String(format: "%.1fk", Double(value) / 1000.0) }
         return "\(value)"
-    }
-}
-
-enum PermissionIconStyle: String, CaseIterable, Identifiable {
-    case shield, semantic, gate, ring
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .shield: String(localized: "盾牌")
-        case .semantic: String(localized: "语义")
-        case .gate: String(localized: "门禁")
-        case .ring: String(localized: "圆环")
-        }
-    }
-}
-
-enum PermissionTier: String, CaseIterable, Identifiable {
-    case read, ask, `default`, workspace, auto, deny, full
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .read: String(localized: "只读")
-        case .ask: String(localized: "每次询问")
-        case .default: String(localized: "默认")
-        case .workspace: String(localized: "工作区")
-        case .auto: String(localized: "自动审查")
-        case .deny: String(localized: "拒绝")
-        case .full: String(localized: "全部放行")
-        }
-    }
-
-    static func of(_ mode: String) -> PermissionTier {
-        switch mode {
-        case "read-only", "plan": .read
-        case "allowlist", "manual", "off", "request-review": .ask
-        case "default", "strict", "low": .default
-        case "acceptEdits", "on-request", "workspace-write", "proceed-in-sandbox", "medium": .workspace
-        case "auto-review", "auto": .auto
-        case "dontAsk": .deny
-        case "unrestricted", "bypassPermissions", "danger-full-access", "always-proceed", "high", "never": .full
-        default: .default
-        }
-    }
-}
-
-enum PermissionIconGlyphs {
-    struct Shape {
-        var stroke = Path()
-        var dashed = Path()
-        var fills: [CGRect] = []
-    }
-
-    private static var shieldOutline: Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 12, y: 2.3))
-        p.addCurve(to: CGPoint(x: 19, y: 5), control1: CGPoint(x: 14.2, y: 3.8), control2: CGPoint(x: 17, y: 5))
-        p.addQuadCurve(to: CGPoint(x: 20, y: 6), control: CGPoint(x: 20, y: 5))
-        p.addLine(to: CGPoint(x: 20, y: 13))
-        p.addCurve(to: CGPoint(x: 12, y: 22), control1: CGPoint(x: 20, y: 18), control2: CGPoint(x: 16.5, y: 20.5))
-        p.addCurve(to: CGPoint(x: 4, y: 13), control1: CGPoint(x: 7.5, y: 20.5), control2: CGPoint(x: 4, y: 18))
-        p.addLine(to: CGPoint(x: 4, y: 6))
-        p.addQuadCurve(to: CGPoint(x: 5, y: 5), control: CGPoint(x: 4, y: 5))
-        p.addCurve(to: CGPoint(x: 12, y: 2.3), control1: CGPoint(x: 7, y: 5), control2: CGPoint(x: 9.8, y: 3.8))
-        p.closeSubpath()
-        return p
-    }
-
-    private static var gateOpen: Path {
-        var p = Path()
-        p.move(to: CGPoint(x: 8.5, y: 4))
-        p.addLine(to: CGPoint(x: 6.5, y: 4))
-        p.addQuadCurve(to: CGPoint(x: 4, y: 6.5), control: CGPoint(x: 4, y: 4))
-        p.addLine(to: CGPoint(x: 4, y: 17.5))
-        p.addQuadCurve(to: CGPoint(x: 6.5, y: 20), control: CGPoint(x: 4, y: 20))
-        p.addLine(to: CGPoint(x: 8.5, y: 20))
-        p.move(to: CGPoint(x: 15.5, y: 4))
-        p.addLine(to: CGPoint(x: 17.5, y: 4))
-        p.addQuadCurve(to: CGPoint(x: 20, y: 6.5), control: CGPoint(x: 20, y: 4))
-        p.addLine(to: CGPoint(x: 20, y: 17.5))
-        p.addQuadCurve(to: CGPoint(x: 17.5, y: 20), control: CGPoint(x: 20, y: 20))
-        p.addLine(to: CGPoint(x: 15.5, y: 20))
-        return p
-    }
-
-    private static func addInner(_ tier: PermissionTier, cy: CGFloat, to shape: inout Shape) {
-        switch tier {
-        case .read:
-            shape.stroke.move(to: CGPoint(x: 8.25, y: cy))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 15.75, y: cy), control: CGPoint(x: 12, y: cy - 3))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 8.25, y: cy), control: CGPoint(x: 12, y: cy + 3))
-            shape.stroke.closeSubpath()
-            shape.fills.append(CGRect(x: 11.1, y: cy - 0.9, width: 1.8, height: 1.8))
-        case .ask:
-            shape.stroke.move(to: CGPoint(x: 9.85, y: cy - 1.5))
-            shape.stroke.addCurve(to: CGPoint(x: 11.9, y: cy - 3.3), control1: CGPoint(x: 9.85, y: cy - 2.65), control2: CGPoint(x: 10.75, y: cy - 3.3))
-            shape.stroke.addCurve(to: CGPoint(x: 13.9, y: cy - 1.65), control1: CGPoint(x: 13.05, y: cy - 3.3), control2: CGPoint(x: 13.9, y: cy - 2.65))
-            shape.stroke.addCurve(to: CGPoint(x: 12.55, y: cy + 0.15), control1: CGPoint(x: 13.9, y: cy - 0.7), control2: CGPoint(x: 13.25, y: cy - 0.25))
-            shape.stroke.addCurve(to: CGPoint(x: 12, y: cy + 1.2), control1: CGPoint(x: 12.15, y: cy + 0.4), control2: CGPoint(x: 12, y: cy + 0.7))
-            shape.fills.append(CGRect(x: 11.2, y: cy + 2.3, width: 1.6, height: 1.6))
-        case .default:
-            shape.stroke.move(to: CGPoint(x: 9.1, y: cy))
-            shape.stroke.addLine(to: CGPoint(x: 11, y: cy + 1.9))
-            shape.stroke.addLine(to: CGPoint(x: 14.9, y: cy - 2))
-        case .workspace:
-            shape.stroke.move(to: CGPoint(x: 10.3, y: cy - 1.9))
-            shape.stroke.addLine(to: CGPoint(x: 8.4, y: cy))
-            shape.stroke.addLine(to: CGPoint(x: 10.3, y: cy + 1.9))
-            shape.stroke.move(to: CGPoint(x: 13.7, y: cy - 1.9))
-            shape.stroke.addLine(to: CGPoint(x: 15.6, y: cy))
-            shape.stroke.addLine(to: CGPoint(x: 13.7, y: cy + 1.9))
-        case .auto:
-            let r: CGFloat = 3.6
-            shape.stroke.move(to: CGPoint(x: 12, y: cy - r))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 12 + r, y: cy), control: CGPoint(x: 12, y: cy))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 12, y: cy + r), control: CGPoint(x: 12, y: cy))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 12 - r, y: cy), control: CGPoint(x: 12, y: cy))
-            shape.stroke.addQuadCurve(to: CGPoint(x: 12, y: cy - r), control: CGPoint(x: 12, y: cy))
-            shape.stroke.closeSubpath()
-        case .deny:
-            shape.stroke.move(to: CGPoint(x: 9.8, y: cy - 2.2))
-            shape.stroke.addLine(to: CGPoint(x: 14.2, y: cy + 2.2))
-            shape.stroke.move(to: CGPoint(x: 14.2, y: cy - 2.2))
-            shape.stroke.addLine(to: CGPoint(x: 9.8, y: cy + 2.2))
-        case .full:
-            shape.stroke.move(to: CGPoint(x: 12.5, y: cy - 3.6))
-            shape.stroke.addLine(to: CGPoint(x: 9.6, y: cy + 0.2))
-            shape.stroke.addLine(to: CGPoint(x: 14.4, y: cy + 0.2))
-            shape.stroke.addLine(to: CGPoint(x: 11.5, y: cy + 3.6))
-        }
-    }
-
-    static func shape(for tier: PermissionTier, style: PermissionIconStyle) -> Shape {
-        var out = Shape()
-        switch style {
-        case .shield:
-            out.stroke.addPath(shieldOutline)
-            addInner(tier, cy: 11.4, to: &out)
-        case .semantic:
-            switch tier {
-            case .read:
-                out.stroke.move(to: CGPoint(x: 2.2, y: 12))
-                out.stroke.addQuadCurve(to: CGPoint(x: 21.8, y: 12), control: CGPoint(x: 12, y: 4.2))
-                out.stroke.addQuadCurve(to: CGPoint(x: 2.2, y: 12), control: CGPoint(x: 12, y: 19.8))
-                out.stroke.closeSubpath()
-                out.stroke.addEllipse(in: CGRect(x: 9, y: 9, width: 6, height: 6))
-            case .ask:
-                out.stroke.addArc(
-                    center: CGPoint(x: 12, y: 12),
-                    radius: 9,
-                    startAngle: .radians(atan2(8.0, -4.1)),
-                    endAngle: .radians(atan2(4.1, -8.0)),
-                    clockwise: true
-                )
-                out.stroke.addLine(to: CGPoint(x: 2, y: 22))
-                out.stroke.closeSubpath()
-                addInner(.ask, cy: 12, to: &out)
-            case .default:
-                out.stroke.addPath(shieldOutline)
-                addInner(.default, cy: 11.4, to: &out)
-            case .workspace:
-                out.stroke.move(to: CGPoint(x: 8, y: 8))
-                out.stroke.addLine(to: CGPoint(x: 4, y: 12))
-                out.stroke.addLine(to: CGPoint(x: 8, y: 16))
-                out.stroke.move(to: CGPoint(x: 16, y: 8))
-                out.stroke.addLine(to: CGPoint(x: 20, y: 12))
-                out.stroke.addLine(to: CGPoint(x: 16, y: 16))
-                out.stroke.move(to: CGPoint(x: 13.5, y: 6))
-                out.stroke.addLine(to: CGPoint(x: 10.5, y: 18))
-            case .auto:
-                out.stroke.move(to: CGPoint(x: 12, y: 3))
-                out.stroke.addQuadCurve(to: CGPoint(x: 21, y: 12), control: CGPoint(x: 12, y: 12))
-                out.stroke.addQuadCurve(to: CGPoint(x: 12, y: 21), control: CGPoint(x: 12, y: 12))
-                out.stroke.addQuadCurve(to: CGPoint(x: 3, y: 12), control: CGPoint(x: 12, y: 12))
-                out.stroke.addQuadCurve(to: CGPoint(x: 12, y: 3), control: CGPoint(x: 12, y: 12))
-                out.stroke.closeSubpath()
-                out.stroke.move(to: CGPoint(x: 19, y: 4))
-                out.stroke.addLine(to: CGPoint(x: 19, y: 7))
-                out.stroke.move(to: CGPoint(x: 17.5, y: 5.5))
-                out.stroke.addLine(to: CGPoint(x: 20.5, y: 5.5))
-            case .deny:
-                out.stroke.addEllipse(in: CGRect(x: 3, y: 3, width: 18, height: 18))
-                out.stroke.move(to: CGPoint(x: 5.64, y: 5.64))
-                out.stroke.addLine(to: CGPoint(x: 18.36, y: 18.36))
-            case .full:
-                out.stroke.move(to: CGPoint(x: 13, y: 3))
-                out.stroke.addLine(to: CGPoint(x: 5, y: 13.5))
-                out.stroke.addLine(to: CGPoint(x: 11.5, y: 13.5))
-                out.stroke.addLine(to: CGPoint(x: 11, y: 21))
-                out.stroke.addLine(to: CGPoint(x: 19, y: 10.5))
-                out.stroke.addLine(to: CGPoint(x: 12.5, y: 10.5))
-                out.stroke.closeSubpath()
-            }
-        case .gate:
-            if tier == .ask || tier == .auto || tier == .full {
-                out.stroke.addPath(gateOpen)
-            } else {
-                out.stroke.addRoundedRect(in: CGRect(x: 4, y: 4, width: 16, height: 16), cornerSize: CGSize(width: 3.5, height: 3.5))
-            }
-            addInner(tier, cy: 12, to: &out)
-        case .ring:
-            let circle = CGRect(x: 3, y: 3, width: 18, height: 18)
-            if tier == .auto {
-                out.dashed.addEllipse(in: circle)
-            } else {
-                out.stroke.addEllipse(in: circle)
-            }
-            addInner(tier, cy: 12, to: &out)
-        }
-        return out
-    }
-
-    static func menuImage(for mode: String, style: PermissionIconStyle, color: NSColor? = nil) -> NSImage {
-        let size: CGFloat = 15
-        let shape = Self.shape(for: .of(mode), style: style)
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            let scale = size / 24
-            ctx.scaleBy(x: scale, y: scale)
-            let ink = (color ?? .labelColor).cgColor
-            ctx.setStrokeColor(ink)
-            ctx.setFillColor(ink)
-            ctx.setLineWidth(1.25 / scale)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            ctx.addPath(shape.stroke.cgPath)
-            ctx.strokePath()
-            if !shape.dashed.isEmpty {
-                ctx.saveGState()
-                ctx.setLineDash(phase: 0, lengths: [3.5, 2.5])
-                ctx.addPath(shape.dashed.cgPath)
-                ctx.strokePath()
-                ctx.restoreGState()
-            }
-            for rect in shape.fills {
-                ctx.fillEllipse(in: rect)
-            }
-            return true
-        }
-        image.isTemplate = color == nil
-        return image
-    }
-}
-
-struct PermissionIconView: View {
-    let tier: PermissionTier
-    var style: PermissionIconStyle? = nil
-    var size: CGFloat = 15
-    var color: Color? = nil
-
-    init(tier: PermissionTier, style: PermissionIconStyle? = nil, size: CGFloat = 15, color: Color? = nil) {
-        self.tier = tier
-        self.style = style
-        self.size = size
-        self.color = color
-    }
-
-    init(mode: String, style: PermissionIconStyle? = nil, size: CGFloat = 15, color: Color? = nil) {
-        self.init(tier: .of(mode), style: style, size: size, color: color)
-    }
-
-    var body: some View {
-        let resolvedStyle = style ?? DisplayPreferences.shared.permissionIconStyle
-        let shape = PermissionIconGlyphs.shape(for: tier, style: resolvedStyle)
-        let scaled = size * DisplayPreferences.shared.textScale
-        Canvas { context, canvasSize in
-            let scale = canvasSize.width / 24
-            let strokeWidth = 1.25 / scale
-            context.transform = CGAffineTransform(scaleX: scale, y: scale)
-            let shading: GraphicsContext.Shading = color.map { .color($0) } ?? .foreground
-            context.stroke(shape.stroke, with: shading, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
-            if !shape.dashed.isEmpty {
-                context.stroke(shape.dashed, with: shading, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round, dash: [3.5, 2.5]))
-            }
-            for rect in shape.fills {
-                context.fill(Path(ellipseIn: rect), with: shading)
-            }
-        }
-        .frame(width: scaled, height: scaled)
-        .accessibilityHidden(true)
-    }
-}
-
-/// The approval mode as its semantic glyph on the composer toolbar; its choices live in the native menu.
-struct OptionMenu: View, Equatable {
-    let title: String
-    let options: [NativeBackendOption]
-    let selection: String
-    var modes: [NativeBackendOption] = []
-    var modeSelection = ""
-    var chooseMode: ((String) -> Void)?
-    let choose: (String) -> Void
-    @Environment(\.palette) private var palette
-    @State private var anchor = MenuAnchor()
-
-    private var showsModes: Bool { modes.count > 1 && chooseMode != nil }
-
-    /// Compare the chip's data; each click builds a separate static AppKit menu so streaming
-    /// updates cannot rebuild subtitle rows while AppKit is tracking the open menu.
-    static func == (lhs: OptionMenu, rhs: OptionMenu) -> Bool {
-        lhs.title == rhs.title && lhs.options == rhs.options && lhs.selection == rhs.selection
-            && lhs.modes == rhs.modes && lhs.modeSelection == rhs.modeSelection
-    }
-
-    var body: some View {
-        let risky = Self.risky(selection)
-        Button { showMenu() } label: {
-            PermissionIconView(mode: selection, color: risky ? palette.warning : palette.fg2)
-        }
-        .buttonStyle(ChipButtonStyle())
-        .background(MenuAnchorView(anchor: anchor))
-        .fixedSize()
-        .tip("\(title)：\(value)")
-        .accessibilityLabel(title)
-        .accessibilityValue(value)
-    }
-
-    /// The approval, and the mode too when the menu offers one.
-    private var value: String {
-        let label = options.first { $0.id == selection }?.label ?? String(localized: "默认")
-        guard showsModes, let mode = modes.first(where: { $0.id == modeSelection }) else { return label }
-        let modeTitle = String(localized: "工作模式")
-        return "\(label) · \(String(localized: "\(modeTitle)：\(mode.label)"))"
-    }
-
-    /// A mode's symbol on the same 15-point canvas as the permission glyphs, so both groups' titles line up.
-    private static func modeImage(_ id: String) -> NSImage? {
-        guard let symbol = NSImage.icon(modeSymbol(id))?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular)) else { return nil }
-        let side: CGFloat = 15
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let fit = min(1, side / max(symbol.size.width, symbol.size.height))
-            let size = NSSize(width: symbol.size.width * fit, height: symbol.size.height * fit)
-            symbol.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
-    private static func modeSymbol(_ id: String) -> String {
-        switch id {
-        case "plan", "spec": "list.bullet.clipboard"
-        case "ask": "questionmark.bubble"
-        case "accept-edits": "pencil.line"
-        case "auto": "sparkles"
-        default: "infinity"
-        }
-    }
-
-    private func showMenu() {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        var selectedMode: String?
-        if showsModes {
-            menu.addItem(.sectionHeader(title: String(localized: "工作模式")))
-            for mode in modes {
-                let id = mode.id
-                let item = MenuAction.item(mode.label) { selectedMode = id }
-                item.subtitle = mode.description_
-                item.state = id == modeSelection ? .on : .off
-                item.image = Self.modeImage(id)
-                menu.addItem(item)
-            }
-            menu.addItem(.separator())
-        }
-        menu.addItem(.sectionHeader(title: title))
-        let style = DisplayPreferences.shared.permissionIconStyle
-        var selected: String?
-        for option in options {
-            let id = option.id
-            let item = MenuAction.item(option.label) { selected = id }
-            item.subtitle = option.description_
-            item.state = id == selection ? .on : .off
-            item.image = PermissionIconGlyphs.menuImage(
-                for: id, style: style,
-                color: Self.risky(id) ? palette.nsColor(\.warning) : nil
-            )
-            menu.addItem(item)
-        }
-        // Apply the choice only after AppKit has finished tracking and closed the menu.
-        guard anchor.popUp(menu) else { return }
-        if let selected, selected != selection { choose(selected) }
-        if let selectedMode, selectedMode != modeSelection { chooseMode?(selectedMode) }
-    }
-
-    private static func risky(_ id: String) -> Bool {
-        ["unrestricted", "bypassPermissions", "danger-full-access", "always-proceed", "never", "high"].contains(id)
     }
 }
 

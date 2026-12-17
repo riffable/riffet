@@ -17,13 +17,14 @@ extension EnvironmentValues {
 /// Menu placement in screen coordinates. Its left edge follows the trigger, and content updates
 /// never change that alignment. Only an actual window/screen boundary can move it sideways.
 enum PopupPlacement {
-    static func frame(anchor: CGRect, size: CGSize, bounds: CGRect, edge: PopupEdge, gap: CGFloat = 8) -> CGRect {
+    static func frame(anchor: CGRect, size: CGSize, bounds: CGRect, edge: PopupEdge, alignment: HorizontalAlignment = .leading, gap: CGFloat = 8) -> CGRect {
         let width = min(size.width, bounds.width)
         let height = min(size.height, bounds.height)
         let above = bounds.maxY - anchor.maxY - gap
         let below = anchor.minY - bounds.minY - gap
         let useAbove = edge == .above ? (above >= height || above >= below) : !(below >= height || below >= above)
-        let x = min(max(anchor.minX, bounds.minX), bounds.maxX - width)
+        let preferredX = alignment == .trailing ? anchor.maxX - width : anchor.minX
+        let x = min(max(preferredX, bounds.minX), bounds.maxX - width)
         let y = useAbove ? anchor.maxY + gap : anchor.minY - gap - height
         return CGRect(x: x, y: min(max(y, bounds.minY), bounds.maxY - height), width: width, height: height)
     }
@@ -33,24 +34,37 @@ extension View {
     /// A native child panel for compact menus, without the system popover's bubble and arrow.
     /// [inset] is transparent room the content leaves around itself for a shadow it draws; the
     /// window then draws none of its own, and the content, not the window, is what sits at the anchor.
-    func anchoredPopup<Content: View>(isPresented: Binding<Bool>, edge: PopupEdge = .above, inset: CGFloat = 0, @ViewBuilder content: () -> Content) -> some View {
-        background(PopupAnchor(isPresented: isPresented, edge: edge, inset: inset, content: content()).allowsHitTesting(false))
+    func anchoredPopup<Content: View>(
+        isPresented: Binding<Bool>,
+        edge: PopupEdge = .above,
+        alignment: HorizontalAlignment = .leading,
+        maxWidth: CGFloat = 420,
+        inset: CGFloat = 0,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        background(PopupAnchor(isPresented: isPresented, edge: edge, alignment: alignment, maxWidth: maxWidth, inset: inset, content: content()).allowsHitTesting(false))
     }
 
     /// A non-glass anchored popup with the drawn menu's surface, in place of a system `.popover`. The
     /// arrow edge only picks above or below.
-    func stylePopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(StylePopover(isPresented: isPresented, arrowEdge: arrowEdge, popup: content))
+    func stylePopover<Content: View>(
+        isPresented: Binding<Bool>,
+        arrowEdge: Edge? = nil,
+        alignment: HorizontalAlignment = .leading,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        modifier(StylePopover(isPresented: isPresented, arrowEdge: arrowEdge, alignment: alignment, popup: content))
     }
 }
 
 private struct StylePopover<Popup: View>: ViewModifier {
     @Binding var isPresented: Bool
     let arrowEdge: Edge?
+    let alignment: HorizontalAlignment
     let popup: () -> Popup
 
     func body(content: Content) -> some View {
-        content.anchoredPopup(isPresented: $isPresented, edge: arrowEdge == .top ? .above : .below, inset: PopoverSurface<Popup>.inset) {
+        content.anchoredPopup(isPresented: $isPresented, edge: arrowEdge == .top ? .above : .below, alignment: alignment, inset: PopoverSurface<Popup>.inset) {
             PopoverSurface(content: popup)
         }
     }
@@ -145,6 +159,8 @@ extension View {
 private struct PopupAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
     let edge: PopupEdge
+    let alignment: HorizontalAlignment
+    let maxWidth: CGFloat
     let inset: CGFloat
     let content: Content
 
@@ -153,14 +169,17 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.changed = { [weak coordinator = context.coordinator] in coordinator?.position() }
-        context.coordinator.anchor = view
+        context.coordinator.anchorSlot.attach(view)
         return view
     }
 
     func updateNSView(_ view: AnchorView, context: Context) {
         let coordinator = context.coordinator
+        coordinator.anchorSlot.attach(view)
         coordinator.presented = $isPresented
         coordinator.edge = edge
+        coordinator.alignment = alignment
+        coordinator.maxWidth = maxWidth
         coordinator.inset = inset
         if !isPresented {
             coordinator.pendingDismissBinding = false
@@ -189,9 +208,12 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject {
-        weak var anchor: AnchorView?
+        let anchorSlot = ViewSlot()
+        private var anchor: AnchorView? { anchorSlot.view as? AnchorView }
         var presented: Binding<Bool>?
         var edge = PopupEdge.above
+        var alignment: HorizontalAlignment = .leading
+        var maxWidth: CGFloat = 420
         var inset: CGFloat = 0
         private var panel: MenuPanel?
         private var host: NSHostingController<AnyView>?
@@ -277,7 +299,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             guard size.width > 0, size.height > 0 else { return }
             let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
             let inner = CGSize(width: max(1, size.width - 2 * inset), height: max(1, size.height - 2 * inset))
-            let placed = PopupPlacement.frame(anchor: rect, size: inner, bounds: bounds, edge: edge)
+            let placed = PopupPlacement.frame(anchor: rect, size: inner, bounds: bounds, edge: edge, alignment: alignment)
             let frame = placed.insetBy(dx: -inset, dy: -inset)
             resolvedEdge = placed.midY >= rect.midY ? .above : .below
             anchorPivotX = rect.midX - frame.minX
@@ -286,7 +308,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
 
         private func availableSpace(in window: NSWindow) -> CGSize {
             let bounds = (window.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8) ?? window.frame
-            return CGSize(width: min(420, bounds.width), height: bounds.height)
+            return CGSize(width: min(maxWidth, bounds.width), height: bounds.height)
         }
 
         private func dismissBinding() {

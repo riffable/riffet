@@ -255,8 +255,8 @@ struct RowBuilder {
     let messageCheckLabel: String?
     let unconfirmedStopTarget: SessionBlockageTarget?
 
-    private var text: TranscriptText
-    private var fragments: [Fragment] = []
+    var text: TranscriptText
+    var fragments: [Fragment] = []
     private var items: [RowLayout.ItemSpan] = []
     private var chapters: [RowLayout.Chapter] = []
     private var answerBody: CGRect?
@@ -1333,6 +1333,9 @@ struct RowBuilder {
     /// `activityView`; this is the Mac's drawing of them.
     private mutating func activity(_ item: TimelineItemActivity, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let activity = item.activity
+        if activity.kind == .modelFallback {
+            return modelFallbackRow(item, x: x, y: y, width: width)
+        }
         let stopping = ui.isStopping(activity.id)
         let view = activityView(activity: activity, stopping: stopping, nowMillis: Int64(Date().timeIntervalSince1970 * 1000))
         if activity.kind == .localCommand, let command = activity.task?.command, !command.isEmpty {
@@ -1644,7 +1647,7 @@ struct RowBuilder {
     }
 
     /// A fenced block or tool output: header, the source (folded past [maxHeight]), a fold bar.
-    private mutating func codeBlock(_ code: String, language: String?, prefix: String?, maxHeight: CGFloat, syntax: String?, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+    mutating func codeBlock(_ code: String, language: String?, prefix: String?, maxHeight: CGFloat, syntax: String?, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         codeIndex += 1
         let id = "\(owner)#code\(codeIndex)"
         let grammar = syntax ?? language.flatMap(CodeHighlighter.language(forFence:))
