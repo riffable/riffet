@@ -39,7 +39,7 @@ data class FrameDiffResult(
     val sampledPixels: Int,
 )
 
-/** Pure Kotlin ROI frame differencing for `FRAME_STABLE` waiting and card-game turn detection. */
+/** Pure Kotlin ROI frame differencing for `FRAME_STABLE` waiting and visual change detection. */
 object FrameDiff {
     /**
      * Compares [a] and [b] inside [roi] (0..999 normalized coordinates).
@@ -82,7 +82,7 @@ object FrameDiff {
     }
 }
 
-/** Result of waiting for a visual region (e.g. card-game turn indicator) to change and settle. */
+/** Result of waiting for a visual region to change and settle. */
 data class RoiChangeOutcome(
     val changed: Boolean,
     val triggeredRoiIndex: Int = -1,
@@ -94,7 +94,7 @@ data class RoiChangeOutcome(
 
 /**
  * On-demand vision pipeline owned by the host. Uses API 30+ `AccessibilityService.takeScreenshot`
- * by default (~1–2 FPS, zero extra permission dialogs — ideal for turn-based card games) and is
+ * by default (~1–2 FPS, zero extra permission dialogs — ideal for turn-based visual waits) and is
  * interface-ready for MediaProjection or T2 Surface streaming.
  */
 interface VisionPipe {

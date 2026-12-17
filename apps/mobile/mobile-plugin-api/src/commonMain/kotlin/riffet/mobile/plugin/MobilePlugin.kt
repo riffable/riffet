@@ -94,8 +94,8 @@ interface MobilePluginHost {
 }
 
 /**
- * Contract implemented by every Riffet mobile plugin module (`:plugins:reflex`, `:plugins:turn-game`,
- * `:plugins:screen-agent`, etc.).
+ * Contract implemented by every Riffet mobile plugin module (`:plugins:reflex`,
+ * `:plugins:notifications`, `:plugins:screen-agent`, etc.).
  */
 interface MobilePlugin {
     val manifest: MobilePluginManifest

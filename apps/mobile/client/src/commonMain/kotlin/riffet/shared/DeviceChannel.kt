@@ -178,12 +178,6 @@ data class LocalReflexRuleItem(
     val enabled: Boolean,
 )
 
-/** Launchable app entry used by on-device game allowlist picker. */
-data class LocalInstalledApp(
-    val packageName: String,
-    val label: String,
-)
-
 /** Snapshot of on-device Wireless Debugging & T2 virtual display status for Settings UI. */
 data class LocalWirelessT2Status(
     val phase: String = "IDLE", // IDLE | DISCOVERING | NEEDS_PAIRING | PAIRING | CONNECTING | BOOTSTRAPPING_DAEMON | READY | FAILED
@@ -204,10 +198,6 @@ data class DevicePlatformState(
     val mobilePlugins: List<DeviceMobilePluginInfo> = emptyList(),
     /** Local Reflex rules (pending approval + approved) for on-device owner management. */
     val reflexRules: List<LocalReflexRuleItem> = emptyList(),
-    /** Owner-approved game packages for `:plugins:turn-game`. */
-    val turnGameApprovedPackages: Set<String> = emptySet(),
-    /** Installed launchable apps for picking turn-game allowlist packages. */
-    val installedApps: List<LocalInstalledApp> = emptyList(),
     /** Whether the accessibility floating capsule overlay is turned on locally. */
     val floatingCapsuleEnabled: Boolean = false,
     /** Whether Android NotificationListenerService permission is granted. */
@@ -231,9 +221,6 @@ interface DevicePlatform {
 
     /** Local owner delete for a Reflex rule. */
     fun deleteReflexRule(ruleId: String) {}
-
-    /** Local owner allowlist toggle for a turn-game package. */
-    fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {}
 
     /** Local owner toggle for the floating capsule overlay. */
     fun setFloatingCapsuleEnabled(enabled: Boolean) {}

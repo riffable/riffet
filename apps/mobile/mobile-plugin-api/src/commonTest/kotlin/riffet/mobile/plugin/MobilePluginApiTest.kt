@@ -57,7 +57,7 @@ class MobilePluginApiTest {
 
         // 1. Exclusive without obstacle clear -> reflex immediately returns null
         val job1 = async {
-            arbiter.withExclusiveLease("turn-game", allowObstacleClear = false) {
+            arbiter.withExclusiveLease("visual-sequence", allowObstacleClear = false) {
                 entered.complete(Unit)
                 release.await()
                 "done"

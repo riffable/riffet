@@ -51,8 +51,7 @@ data class StrokeSpec(
 )
 
 /**
- * Pure Kotlin gesture geometry helpers for card-game arcs (Hearthstone hand-to-board / target
- * drags, Mahjong discard drags, Dou Dizhu multi-card sweeps).
+ * Pure Kotlin gesture geometry helpers for curved drags (a hand lifting a target to a destination).
  */
 object GesturePlanner {
     /**

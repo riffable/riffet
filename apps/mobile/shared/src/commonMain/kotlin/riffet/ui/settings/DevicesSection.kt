@@ -3,7 +3,6 @@ package riffet.ui.settings
 import riffet.ui.page.LocalTabletSettingsDismiss
 import riffet_mobile.shared.generated.resources.tablet_this_device
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,11 +51,22 @@ import riffet.ui.pickers.PickerOverlay
 import riffet.ui.platform.ApprovalVerification
 import riffet.ui.platform.VerificationAvailability
 import riffet.ui.platform.approvalVerificationAvailability
-import riffet.ui.pickers.RiffetDropdownMenu
-import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.*
+
+private const val PLUGIN_VIRTUAL_SCREEN = "riffet.mobile.virtual-screen"
+private const val PLUGIN_SCREEN_AGENT = "riffet.mobile.screen-agent"
+private const val PLUGIN_REFLEX = "riffet.mobile.reflex"
+private const val PLUGIN_NOTIFICATIONS = "riffet.mobile.notifications"
+
+/** Known built-in ids rendered by their own groups; anything else is the forward-compat fallback. */
+private val KNOWN_PLUGIN_IDS = setOf(
+    PLUGIN_VIRTUAL_SCREEN,
+    PLUGIN_SCREEN_AGENT,
+    PLUGIN_REFLEX,
+    PLUGIN_NOTIFICATIONS,
+)
 
 /** 手机控制 (docs/DEVICES.md §3): this device's own 允许 Agent 调用 switch and what it can serve. */
 @Composable
@@ -107,50 +117,64 @@ private fun ThisDeviceGroup(platform: DevicePlatform, api: RiffetApi, onOpenWire
         )
     }
     if (!on) return
-    state.accessibility?.let { AccessibilityGroup(it, platform, api) }
-    val capabilities = state.capabilities.associateBy { it.id }
-    val rows = listOf(
-        Res.string.settings_device_cap_notify to capabilities[DeviceCapability.NOTIFY],
-        Res.string.settings_device_cap_clipboard to capabilities[DeviceCapability.CLIPBOARD_READ],
-        Res.string.settings_device_cap_location to capabilities[DeviceCapability.LOCATION],
-        Res.string.settings_device_cap_photo to capabilities[DeviceCapability.PHOTO],
-        Res.string.settings_device_cap_open_url to capabilities[DeviceCapability.OPEN_URL],
-        Res.string.settings_device_cap_alarm to capabilities[DeviceCapability.ALARM],
-    ).mapNotNull { (label, capability) -> capability?.let { label to it } }
-    SettingsGroup(stringResource(Res.string.settings_device_capabilities)) {
-        rows.forEach { (label, capability) -> CapabilityRow(stringResource(label), capability, platform) }
-        if (state.exactAlarms) {
-            GroupRow(stringResource(Res.string.settings_device_exact_alarm), value = stringResource(Res.string.settings_allowed))
-        } else {
-            GroupRow(
-                stringResource(Res.string.settings_device_exact_alarm),
-                subtitle = stringResource(Res.string.settings_device_exact_alarm_off),
-                subtitleLines = 2,
-                value = stringResource(Res.string.setm_needs_permission), chevron = true,
-                onClick = { platform.request(DevicePermission.EXACT_ALARM) },
-            )
-        }
-    }
+    VirtualScreenGroup(state, platform, onOpenWirelessDebugging)
+    MainScreenGroup(state, platform, api)
+    SystemCapabilitiesGroup(state, platform)
     SettingsFootnote(stringResource(Res.string.settings_device_background_note))
-    if (state.mobilePlugins.isNotEmpty()) {
-        MobilePluginsGroup(state, platform, onOpenWirelessDebugging)
-    }
+    ReflexRulesGroup(state, platform)
+    OtherPluginsGroup(state, platform)
     if (state.accessibility != null) AppPoliciesGroup()
 }
 
-/** 无障碍 is what T1 screen control stands on; the rows below it say only what is left to do. */
+/** 后台副屏：无线调试 T2 虚拟显示；开启后露出无线调试入口。 */
 @Composable
-private fun AccessibilityGroup(accessibility: DeviceAccessibility, platform: DevicePlatform, api: RiffetApi) {
+private fun VirtualScreenGroup(
+    state: riffet.shared.DevicePlatformState,
+    platform: DevicePlatform,
+    onOpenWirelessDebugging: () -> Unit,
+) {
+    val virtualScreen = state.mobilePlugins.firstOrNull { it.id == PLUGIN_VIRTUAL_SCREEN } ?: return
+    SettingsGroup(stringResource(Res.string.settings_device_group_virtual_screen)) {
+        SettingsSwitchRow(
+            stringResource(Res.string.settings_device_virtual_screen),
+            checked = virtualScreen.enabled,
+            onCheckedChange = { enabled -> platform.setMobilePluginEnabled(virtualScreen.id, enabled) },
+        )
+        if (virtualScreen.enabled) {
+            val wirelessValue = when {
+                state.wirelessT2.phase == "READY" ->
+                    stringResource(Res.string.settings_device_wireless_running, state.wirelessT2.displayId ?: 0)
+                state.wirelessT2.paired -> stringResource(Res.string.settings_device_wireless_paired)
+                else -> stringResource(Res.string.settings_device_wireless_unpaired)
+            }
+            GroupRow(
+                stringResource(Res.string.settings_device_wireless_setup),
+                value = wirelessValue,
+                chevron = true,
+                onClick = onOpenWirelessDebugging,
+            )
+        }
+    }
+}
+
+/** 主屏操控：无障碍状态/开启、读屏操控开关与运行时的悬浮快捷球。 */
+@Composable
+private fun MainScreenGroup(state: riffet.shared.DevicePlatformState, platform: DevicePlatform, api: RiffetApi) {
+    val accessibility = state.accessibility
+    val screenAgent = state.mobilePlugins.firstOrNull { it.id == PLUGIN_SCREEN_AGENT }
+    if (accessibility == null && screenAgent == null) return
+
     val scope = rememberCoroutineScope()
     val pageActive = LocalPageActive.current
     var busy by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
-    val running = accessibility.state == AccessibilityState.RUNNING
+    val running = accessibility?.state == AccessibilityState.RUNNING
     // Whatever turned it on, the sheet has nothing left to say.
     LaunchedEffect(running) { if (running) sheet = false }
 
     fun turnOn() {
-        if (!accessibility.canWriteSecure) {
+        val a = accessibility ?: return
+        if (!a.canWriteSecure) {
             sheet = true
             return
         }
@@ -165,7 +189,8 @@ private fun AccessibilityGroup(accessibility: DeviceAccessibility, platform: Dev
     }
 
     fun restart() {
-        if (!accessibility.canWriteSecure) {
+        val a = accessibility ?: return
+        if (!a.canWriteSecure) {
             platform.request(DevicePermission.ACCESSIBILITY)
             return
         }
@@ -179,16 +204,179 @@ private fun AccessibilityGroup(accessibility: DeviceAccessibility, platform: Dev
         }
     }
 
-    val stalled = accessibility.state == AccessibilityState.NOT_RUNNING
-    SettingsGroup(stringResource(Res.string.settings_device_accessibility)) {
-        when {
-            running -> GroupRow(stringResource(Res.string.settings_device_accessibility), value = stringResource(Res.string.settings_device_a11y_running))
-            stalled -> SettingsActionRow(stringResource(Res.string.settings_device_a11y_restart), onClick = ::restart, enabled = !busy)
-            else -> SettingsActionRow(stringResource(Res.string.settings_device_a11y_enable), onClick = ::turnOn, enabled = !busy)
+    val stalled = accessibility?.state == AccessibilityState.NOT_RUNNING
+    SettingsGroup(stringResource(Res.string.settings_device_group_screen)) {
+        accessibility?.let {
+            when {
+                running -> GroupRow(
+                    stringResource(Res.string.settings_device_accessibility),
+                    value = stringResource(Res.string.settings_device_a11y_running),
+                )
+                stalled -> SettingsActionRow(
+                    stringResource(Res.string.settings_device_a11y_restart),
+                    onClick = ::restart,
+                    enabled = !busy,
+                )
+                else -> SettingsActionRow(
+                    stringResource(Res.string.settings_device_a11y_enable),
+                    onClick = ::turnOn,
+                    enabled = !busy,
+                )
+            }
+        }
+        if (screenAgent != null) {
+            SettingsSwitchRow(
+                stringResource(Res.string.settings_device_plugin_screen),
+                checked = screenAgent.enabled,
+                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(screenAgent.id, enabled) },
+            )
+        }
+        if (running) {
+            SettingsSwitchRow(
+                stringResource(Res.string.settings_device_capsule),
+                checked = state.floatingCapsuleEnabled,
+                onCheckedChange = { enabled -> platform.setFloatingCapsuleEnabled(enabled) },
+            )
         }
     }
     if (stalled) SettingsFootnote(stringResource(Res.string.settings_device_a11y_stalled))
-    if (sheet && pageActive) AccessibilitySheet(accessibility, platform, api) { sheet = false }
+    if (sheet && pageActive && accessibility != null) {
+        AccessibilitySheet(accessibility, platform, api) { sheet = false }
+    }
+}
+
+/** 系统能力：本机通道、精确唤醒与通知读取/回复桥。 */
+@Composable
+private fun SystemCapabilitiesGroup(state: riffet.shared.DevicePlatformState, platform: DevicePlatform) {
+    val capabilities = state.capabilities.associateBy { it.id }
+    val rows = listOf(
+        Res.string.settings_device_cap_notify to capabilities[DeviceCapability.NOTIFY],
+        Res.string.settings_device_cap_clipboard to capabilities[DeviceCapability.CLIPBOARD_READ],
+        Res.string.settings_device_cap_location to capabilities[DeviceCapability.LOCATION],
+        Res.string.settings_device_cap_photo to capabilities[DeviceCapability.PHOTO],
+        Res.string.settings_device_cap_open_url to capabilities[DeviceCapability.OPEN_URL],
+        Res.string.settings_device_cap_alarm to capabilities[DeviceCapability.ALARM],
+    ).mapNotNull { (label, capability) -> capability?.let { label to it } }
+    val notifications = state.mobilePlugins.firstOrNull { it.id == PLUGIN_NOTIFICATIONS }
+
+    SettingsGroup(stringResource(Res.string.settings_device_capabilities)) {
+        rows.forEach { (label, capability) -> CapabilityRow(stringResource(label), capability, platform) }
+        if (state.exactAlarms) {
+            GroupRow(stringResource(Res.string.settings_device_exact_alarm), value = stringResource(Res.string.settings_allowed))
+        } else {
+            GroupRow(
+                stringResource(Res.string.settings_device_exact_alarm),
+                subtitle = stringResource(Res.string.settings_device_exact_alarm_off),
+                subtitleLines = 2,
+                value = stringResource(Res.string.setm_needs_permission), chevron = true,
+                onClick = { platform.request(DevicePermission.EXACT_ALARM) },
+            )
+        }
+        if (notifications != null) {
+            SettingsSwitchRow(
+                stringResource(Res.string.settings_device_plugin_notif),
+                checked = notifications.enabled,
+                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(notifications.id, enabled) },
+            )
+            if (notifications.enabled && !state.notificationListenerGranted) {
+                GroupRow(
+                    stringResource(Res.string.settings_device_notif_listener),
+                    value = stringResource(Res.string.setm_needs_permission),
+                    chevron = true,
+                    onClick = { platform.openNotificationListenerSettings() },
+                )
+            }
+        }
+    }
+}
+
+/** 自动规则：通用本地规则引擎开关与本机审批/管理列表。 */
+@Composable
+private fun ReflexRulesGroup(state: riffet.shared.DevicePlatformState, platform: DevicePlatform) {
+    val reflex = state.mobilePlugins.firstOrNull { it.id == PLUGIN_REFLEX }
+    val pendingCount = state.reflexRules.count { !it.approvedByOwner }
+    if (reflex == null && pendingCount == 0) return
+    val approvedCount = state.reflexRules.count { it.approvedByOwner && it.enabled }
+    var showRules by remember { mutableStateOf(false) }
+
+    SettingsGroup(stringResource(Res.string.settings_device_group_rules)) {
+        if (reflex != null) {
+            SettingsSwitchRow(
+                stringResource(Res.string.settings_device_plugin_reflex),
+                checked = reflex.enabled,
+                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(reflex.id, enabled) },
+            )
+        }
+        if (reflex?.enabled == true || pendingCount > 0) {
+            val summary = if (pendingCount > 0) {
+                stringResource(Res.string.settings_device_reflex_pending, pendingCount)
+            } else {
+                "$approvedCount / ${state.reflexRules.size}"
+            }
+            GroupRow(
+                stringResource(Res.string.settings_device_reflex_rules),
+                value = summary,
+                chevron = true,
+                onClick = { platform.refresh(); showRules = true },
+            )
+        }
+    }
+
+    if (showRules) {
+        PickerOverlay(
+            title = stringResource(Res.string.settings_device_reflex_rules),
+            onDismiss = { showRules = false },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                if (state.reflexRules.isEmpty()) {
+                    Group { GroupRow(stringResource(Res.string.settings_device_reflex_empty)) }
+                } else {
+                    Group {
+                        state.reflexRules.forEach { rule ->
+                            val scopeHint = rule.appIds.take(2).joinToString(", ").ifBlank { "*" }
+                            if (!rule.approvedByOwner) {
+                                GroupRow(
+                                    rule.name,
+                                    subtitle = scopeHint,
+                                    value = stringResource(Res.string.settings_device_reflex_approve),
+                                    chevron = true,
+                                    onClick = { platform.approveReflexRule(rule.id, true) },
+                                )
+                            } else {
+                                SettingsSwitchRow(
+                                    rule.name,
+                                    scopeHint,
+                                    checked = rule.enabled,
+                                    onCheckedChange = { enabled -> platform.approveReflexRule(rule.id, enabled) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 未知的未来内置插件兜底：仅在确实存在时显示，不渲染空分组。 */
+@Composable
+private fun OtherPluginsGroup(state: riffet.shared.DevicePlatformState, platform: DevicePlatform) {
+    val extras = state.mobilePlugins.filter { it.id !in KNOWN_PLUGIN_IDS }
+    if (extras.isEmpty()) return
+    SettingsGroup(stringResource(Res.string.settings_device_group_other)) {
+        extras.forEach { plugin ->
+            SettingsSwitchRow(
+                plugin.name,
+                checked = plugin.enabled,
+                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(plugin.id, enabled) },
+            )
+        }
+    }
 }
 
 /** 开启无障碍 for a phone that cannot switch it itself: over a computer's adb when there is one, else by hand. */
@@ -317,212 +505,6 @@ private fun AppPoliciesGroup() {
         }
     }
     SettingsFootnote(stringResource(Res.string.settings_device_apps_note))
-}
-
-@Composable
-private fun MobilePluginsGroup(
-    state: riffet.shared.DevicePlatformState,
-    platform: DevicePlatform,
-    onOpenWirelessDebugging: () -> Unit,
-) {
-    var showReflexRules by remember { mutableStateOf(false) }
-    var showGameApps by remember { mutableStateOf(false) }
-    val byId = state.mobilePlugins.associateBy { it.id }
-    val virtualScreen = byId["riffet.mobile.virtual-screen"]
-    val screenAgent = byId["riffet.mobile.screen-agent"]
-    val reflex = byId["riffet.mobile.reflex"]
-    val turnGame = byId["riffet.mobile.turn-game"]
-    val notifications = byId["riffet.mobile.notifications"]
-    val extras = state.mobilePlugins.filter {
-        it.id !in setOf(
-            "riffet.mobile.virtual-screen",
-            "riffet.mobile.screen-agent",
-            "riffet.mobile.reflex",
-            "riffet.mobile.turn-game",
-            "riffet.mobile.notifications",
-        )
-    }
-    val pendingCount = state.reflexRules.count { !it.approvedByOwner }
-    val approvedCount = state.reflexRules.count { it.approvedByOwner && it.enabled }
-
-    // 1. Background virtual display (headline mode + Wireless Debugging setup)
-    if (virtualScreen != null) {
-        SettingsGroup(stringResource(Res.string.settings_device_group_virtual_screen)) {
-            SettingsSwitchRow(
-                stringResource(Res.string.settings_device_virtual_screen),
-                checked = virtualScreen.enabled,
-                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(virtualScreen.id, enabled) },
-            )
-            if (virtualScreen.enabled) {
-                val wirelessValue = when {
-                    state.wirelessT2.phase == "READY" ->
-                        stringResource(Res.string.settings_device_wireless_running, state.wirelessT2.displayId ?: 0)
-                    state.wirelessT2.paired -> stringResource(Res.string.settings_device_wireless_paired)
-                    else -> stringResource(Res.string.settings_device_wireless_unpaired)
-                }
-                GroupRow(
-                    stringResource(Res.string.settings_device_wireless_setup),
-                    value = wirelessValue,
-                    chevron = true,
-                    onClick = onOpenWirelessDebugging,
-                )
-            }
-        }
-    }
-
-    // 2. Main-screen control & floating shortcut
-    if (screenAgent != null || state.accessibility?.state == AccessibilityState.RUNNING) {
-        SettingsGroup(stringResource(Res.string.settings_device_group_screen)) {
-            if (screenAgent != null) {
-                SettingsSwitchRow(
-                    stringResource(Res.string.settings_device_plugin_screen),
-                    checked = screenAgent.enabled,
-                    onCheckedChange = { enabled -> platform.setMobilePluginEnabled(screenAgent.id, enabled) },
-                )
-            }
-            if (state.accessibility?.state == AccessibilityState.RUNNING) {
-                SettingsSwitchRow(
-                    stringResource(Res.string.settings_device_capsule),
-                    checked = state.floatingCapsuleEnabled,
-                    onCheckedChange = { enabled -> platform.setFloatingCapsuleEnabled(enabled) },
-                )
-            }
-        }
-    }
-
-    // 3. Scenario capabilities (all localized in plain user language; sub-rows appear only when relevant)
-    if (reflex != null || turnGame != null || notifications != null || extras.isNotEmpty()) {
-        SettingsGroup(stringResource(Res.string.settings_device_group_scenarios)) {
-            if (reflex != null) {
-                SettingsSwitchRow(
-                    stringResource(Res.string.settings_device_plugin_reflex),
-                    checked = reflex.enabled,
-                    onCheckedChange = { enabled -> platform.setMobilePluginEnabled(reflex.id, enabled) },
-                )
-                if (reflex.enabled || pendingCount > 0) {
-                    val summary = if (pendingCount > 0) {
-                        stringResource(Res.string.settings_device_reflex_pending, pendingCount)
-                    } else {
-                        "$approvedCount / ${state.reflexRules.size}"
-                    }
-                    GroupRow(
-                        stringResource(Res.string.settings_device_reflex_rules),
-                        value = summary,
-                        chevron = true,
-                        onClick = { platform.refresh(); showReflexRules = true },
-                    )
-                }
-            }
-            if (turnGame != null) {
-                SettingsSwitchRow(
-                    stringResource(Res.string.settings_device_plugin_game),
-                    checked = turnGame.enabled,
-                    onCheckedChange = { enabled -> platform.setMobilePluginEnabled(turnGame.id, enabled) },
-                )
-                if (turnGame.enabled) {
-                    val count = state.turnGameApprovedPackages.size
-                    GroupRow(
-                        stringResource(Res.string.settings_device_turn_game_apps),
-                        value = if (count == 0) stringResource(Res.string.settings_device_turn_game_empty) else count.toString(),
-                        chevron = true,
-                        onClick = { platform.refresh(); showGameApps = true },
-                    )
-                }
-            }
-            if (notifications != null) {
-                SettingsSwitchRow(
-                    stringResource(Res.string.settings_device_plugin_notif),
-                    checked = notifications.enabled,
-                    onCheckedChange = { enabled -> platform.setMobilePluginEnabled(notifications.id, enabled) },
-                )
-                if (notifications.enabled && !state.notificationListenerGranted) {
-                    GroupRow(
-                        stringResource(Res.string.settings_device_notif_listener),
-                        value = stringResource(Res.string.setm_needs_permission),
-                        chevron = true,
-                        onClick = { platform.openNotificationListenerSettings() },
-                    )
-                }
-            }
-            extras.forEach { plugin ->
-                SettingsSwitchRow(
-                    plugin.name,
-                    checked = plugin.enabled,
-                    onCheckedChange = { enabled -> platform.setMobilePluginEnabled(plugin.id, enabled) },
-                )
-            }
-        }
-        SettingsFootnote(stringResource(Res.string.settings_device_plugins_note))
-    }
-
-    if (showReflexRules) {
-        PickerOverlay(
-            title = stringResource(Res.string.settings_device_reflex_rules),
-            onDismiss = { showReflexRules = false },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                if (state.reflexRules.isEmpty()) {
-                    Group { GroupRow(stringResource(Res.string.settings_device_reflex_empty)) }
-                } else {
-                    Group {
-                        state.reflexRules.forEach { rule ->
-                            val scopeHint = rule.appIds.take(2).joinToString(", ").ifBlank { "*" }
-                            if (!rule.approvedByOwner) {
-                                GroupRow(
-                                    rule.name,
-                                    subtitle = scopeHint,
-                                    value = stringResource(Res.string.settings_device_reflex_approve),
-                                    chevron = true,
-                                    onClick = { platform.approveReflexRule(rule.id, true) },
-                                )
-                            } else {
-                                SettingsSwitchRow(
-                                    rule.name,
-                                    scopeHint,
-                                    checked = rule.enabled,
-                                    onCheckedChange = { enabled -> platform.approveReflexRule(rule.id, enabled) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showGameApps) {
-        val approved = state.turnGameApprovedPackages
-        val sortedApps = remember(state.installedApps, approved) {
-            state.installedApps.sortedWith(compareByDescending<riffet.shared.LocalInstalledApp> { it.packageName in approved }.thenBy { it.label.lowercase() })
-        }
-        PickerOverlay(
-            title = stringResource(Res.string.settings_device_turn_game_apps),
-            onDismiss = { showGameApps = false },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Group {
-                    sortedApps.forEach { app ->
-                        SettingsSwitchRow(
-                            app.label,
-                            app.packageName,
-                            checked = app.packageName in approved,
-                            onCheckedChange = { on -> platform.setTurnGamePackageApproved(app.packageName, on) },
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

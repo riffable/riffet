@@ -105,7 +105,13 @@ class ScreenAgentPluginTest {
             ),
             m.permissions,
         )
-        assertEquals(setOf("observe", "act", "launch"), m.ops)
+        assertEquals(
+            setOf(
+                "observe", "act", "launch",
+                "capture_frame", "wait_visual", "act_gestures", "status",
+            ),
+            m.ops,
+        )
     }
 
     // -- observe -----------------------------------------------------------------------------

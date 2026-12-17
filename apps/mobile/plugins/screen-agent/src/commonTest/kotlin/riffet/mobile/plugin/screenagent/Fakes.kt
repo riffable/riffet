@@ -164,8 +164,16 @@ class FakeVisionPipe : VisionPipe {
     val captures = mutableListOf<Int>()
     var stableWaits = 0
 
+    /** Scripted capture frames: each capture pops the next one first. */
+    val captureQueue = ArrayDeque<CapturedFrame?>()
+
+    /** When set, invoked on every capture after recording the call and before the queue. */
+    var onCapture: (suspend (maxEdge: Int, includeJpeg: Boolean, includeLuma: Boolean) -> CapturedFrame?)? = null
+
     override suspend fun capture(maxEdge: Int, includeJpeg: Boolean, includeLuma: Boolean): CapturedFrame? {
         captures += maxEdge
+        onCapture?.let { return it(maxEdge, includeJpeg, includeLuma) }
+        if (captureQueue.isNotEmpty()) return captureQueue.removeFirst()
         return frame
     }
 

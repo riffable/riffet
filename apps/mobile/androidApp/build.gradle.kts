@@ -154,7 +154,6 @@ dependencies {
     implementation(project(":mobile-plugin-api"))
     implementation(project(":t2-wireless"))
     implementation(project(":plugins:reflex"))
-    implementation(project(":plugins:turn-game"))
     implementation(project(":plugins:notifications"))
     implementation(project(":plugins:screen-agent"))
     implementation(libs.kotlinx.coroutines.core)

@@ -26,7 +26,7 @@ data class SafetyVerdict(
 
 /**
  * Pure Kotlin safety guard for mobile plugins — specifically protecting against:
- * 1. Out-of-scope foreground apps (e.g. a card-game plugin must never act outside approved game packages);
+ * 1. Out-of-scope foreground apps (a plugin with an allowlist scope must never act outside its packages);
  * 2. In-app purchase / billing / top-up overlays appearing over games or normal apps (anti-IAP fuse).
  */
 object PluginSafetyRules {

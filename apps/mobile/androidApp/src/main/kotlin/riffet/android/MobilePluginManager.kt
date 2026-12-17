@@ -1,7 +1,6 @@
 package riffet.android
 
 import android.content.Context
-import android.content.Intent
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,11 +28,9 @@ import riffet.mobile.plugin.DeviceEventEnvelope
 import riffet.mobile.plugin.notifications.NotificationsPlugin
 import riffet.mobile.plugin.reflex.ReflexPlugin
 import riffet.mobile.plugin.screenagent.ScreenAgentPlugin
-import riffet.mobile.plugin.turngame.TurnGamePlugin
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.shared.AppLog
-import riffet.shared.LocalInstalledApp
 import riffet.shared.LocalReflexRuleItem
 import riffet.shared.RiffetApi
 import riffet.shared.uploadDeviceCallFile
@@ -55,14 +52,12 @@ internal object MobilePluginManager {
 
     val screenAgentPlugin = ScreenAgentPlugin()
     val reflexPlugin = ReflexPlugin()
-    val turnGamePlugin = TurnGamePlugin()
     val notificationsPlugin = NotificationsPlugin()
     val virtualScreenPlugin = VirtualScreenPlugin()
 
     private val plugins: List<MobilePlugin> = listOf(
         screenAgentPlugin,
         reflexPlugin,
-        turnGamePlugin,
         notificationsPlugin,
         virtualScreenPlugin,
     )
@@ -79,7 +74,6 @@ internal object MobilePluginManager {
         if (initialized) return
         appContext = context.applicationContext
         reflexPlugin.attachStorage(AndroidPluginStorage(appContext, reflexPlugin.manifest.id)) { System.currentTimeMillis() }
-        turnGamePlugin.attachStorage(AndroidPluginStorage(appContext, turnGamePlugin.manifest.id))
         notificationsPlugin.attachStorage(AndroidPluginStorage(appContext, notificationsPlugin.manifest.id))
         virtualScreenPlugin.attachContext(appContext)
         WirelessAdbBootstrap.initialize(appContext)
@@ -252,39 +246,6 @@ internal object MobilePluginManager {
             refreshStatuses()
             RiffetDevice.platform.refresh()
         }
-    }
-
-    fun turnGameApprovedPackages(): Set<String> =
-        if (!initialized) emptySet() else turnGamePlugin.getApprovedPackages()
-
-    fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {
-        if (!initialized) return
-        scope.launch {
-            syncLocked()
-            val next = turnGamePlugin.getApprovedPackages().toMutableSet()
-            if (approved) next += packageName else next -= packageName
-            turnGamePlugin.setApprovedPackages(next)
-            refreshStatuses()
-            RiffetDevice.platform.refresh()
-            RiffetDevice.capabilitiesChanged()
-        }
-    }
-
-    fun launchableApps(): List<LocalInstalledApp> {
-        if (!initialized) return emptyList()
-        val pm = appContext.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return runCatching {
-            pm.queryIntentActivities(intent, 0)
-                .mapNotNull { info ->
-                    val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                    if (pkg == appContext.packageName) return@mapNotNull null
-                    val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
-                    LocalInstalledApp(pkg, label)
-                }
-                .distinctBy { it.packageName }
-                .sortedBy { it.label.lowercase() }
-        }.getOrDefault(emptyList())
     }
 
     /** Routes a `DeviceCapability.PLUGIN_CALL` envelope `{ pluginId, op, args }` to the target plugin. */

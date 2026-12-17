@@ -72,6 +72,9 @@ class ScreenAgentPlugin : MobilePlugin {
     /** One stable-ref tracker per conversation session, LRU-capped at 8 sessions. */
     private val tracker = ScreenRefTracker()
 
+    /** Generic visual/canvas ops with their own per-session grayscale baseline LRU. */
+    private val visual = ScreenAgentVisual()
+
     override suspend fun onActivate(host: MobilePluginHost) {
         this.host = host
         host.log("screen-agent activated")
@@ -90,6 +93,10 @@ class ScreenAgentPlugin : MobilePlugin {
             OP_OBSERVE -> observe(h, ctx)
             OP_ACT -> act(h, ctx)
             OP_LAUNCH -> launch(h, ctx)
+            OP_CAPTURE_FRAME -> visual.captureFrame(h, ctx)
+            OP_WAIT_VISUAL -> visual.waitVisual(h, ctx)
+            OP_ACT_GESTURES -> visual.actGestures(h, ctx)
+            OP_STATUS -> visual.status(h, ctx)
             else -> PluginCallResult.Error(
                 ScreenAgentErrors.FAILED,
                 "Operation '${ctx.op}' is not supported by $PLUGIN_ID",
@@ -622,8 +629,20 @@ class ScreenAgentPlugin : MobilePlugin {
         const val OP_OBSERVE = "observe"
         const val OP_ACT = "act"
         const val OP_LAUNCH = "launch"
+        const val OP_CAPTURE_FRAME = "capture_frame"
+        const val OP_WAIT_VISUAL = "wait_visual"
+        const val OP_ACT_GESTURES = "act_gestures"
+        const val OP_STATUS = "status"
 
-        val OPERATIONS: Set<String> = setOf(OP_OBSERVE, OP_ACT, OP_LAUNCH)
+        val OPERATIONS: Set<String> = setOf(
+            OP_OBSERVE,
+            OP_ACT,
+            OP_LAUNCH,
+            OP_CAPTURE_FRAME,
+            OP_WAIT_VISUAL,
+            OP_ACT_GESTURES,
+            OP_STATUS,
+        )
 
         const val MAX_STEPS = 20
         private const val DEFAULT_MAX_NODES = 1000

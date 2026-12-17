@@ -8,7 +8,7 @@ enum class LeasePriority(val rank: Int) {
     /** Low-priority reactive plugins (e.g. GKD ad-skip / popup dismissal). */
     BACKGROUND_REFLEX(10),
 
-    /** Exclusive foreground controllers (remote `screen-agent` batch or active `turn-game` turn). */
+    /** Exclusive foreground controllers (remote `screen-agent` batches or visual gesture sequences). */
     FOREGROUND_EXCLUSIVE(50),
 
     /** Owner emergency stop or safety confirmation sheet. */

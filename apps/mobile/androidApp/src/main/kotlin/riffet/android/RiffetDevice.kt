@@ -418,16 +418,14 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
     override val state: StateFlow<DevicePlatformState> by lazy { permissions.value.asStateFlow() }
 
     private fun read() = DevicePlatformState(
-        DeviceCapabilities.states(context),
-        RiffetDevice.leases.exact(),
-        DeviceAccessibility(AccessibilityControl.state(context), AccessibilityControl.canWriteSecure(context)),
-        MobilePluginManager.statuses(),
-        MobilePluginManager.reflexRuleItems(),
-        MobilePluginManager.turnGameApprovedPackages(),
-        MobilePluginManager.launchableApps(),
-        MobilePluginManager.isCapsuleEnabled(),
-        RiffetNotificationListenerService.isPermissionGranted(context),
-        WirelessAdbBootstrap.uiStatus(),
+        capabilities = DeviceCapabilities.states(context),
+        exactAlarms = RiffetDevice.leases.exact(),
+        accessibility = DeviceAccessibility(AccessibilityControl.state(context), AccessibilityControl.canWriteSecure(context)),
+        mobilePlugins = MobilePluginManager.statuses(),
+        reflexRules = MobilePluginManager.reflexRuleItems(),
+        floatingCapsuleEnabled = MobilePluginManager.isCapsuleEnabled(),
+        notificationListenerGranted = RiffetNotificationListenerService.isPermissionGranted(context),
+        wirelessT2 = WirelessAdbBootstrap.uiStatus(),
     )
 
     override fun startWirelessDiscovery() {
@@ -481,11 +479,6 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
 
     override fun deleteReflexRule(ruleId: String) {
         MobilePluginManager.deleteReflexRule(ruleId)
-        refresh()
-    }
-
-    override fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {
-        MobilePluginManager.setTurnGamePackageApproved(packageName, approved)
         refresh()
     }
 
