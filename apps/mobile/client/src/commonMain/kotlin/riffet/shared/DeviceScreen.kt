@@ -43,6 +43,8 @@ data class ScreenNode(
     val password: Boolean = false,
     /** An empty field showing its hint as text. */
     val showingHint: Boolean = false,
+    /** Platform action names available on this node (e.g. macOS AXPress / AXShowMenu). */
+    val actions: List<String> = emptyList(),
     val children: List<ScreenNode> = emptyList(),
     val handle: Any? = null,
 )
@@ -104,6 +106,7 @@ data class ScreenElement(
         if (node.focused) put("focused", true)
         if (!node.enabled) put("disabled", true)
         if (node.password) put("secret", true)
+        if (node.actions.isNotEmpty()) put("actions", JsonArray(node.actions.map(::JsonPrimitive)))
     }
 }
 
@@ -205,7 +208,7 @@ class ScreenRefs {
         val desc = node.desc?.clean()
         val hint = (node.hint ?: node.text?.takeIf { node.showingHint })?.clean()
         val kept = text != null || desc != null || node.clickable || node.longClickable || node.editable || node.scrollable || node.checkable ||
-            (hint != null && node.editable)
+            (hint != null && node.editable) || node.actions.isNotEmpty()
         var parent = clickableParent
         if (kept) {
             val key = "$path|${node.className}|${node.resourceId}"

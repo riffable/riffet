@@ -23,11 +23,25 @@ final class MacDeviceService: NSObject, MacDeviceActions, @unchecked Sendable {
         let id = DeviceCapability.shared
         var ids = [id.CLIPBOARD_READ, id.CLIPBOARD_WRITE, id.OPEN_URL]
         if WindowCapture.hasAccess { ids.append(id.WINDOW_CAPTURE) }
+        if MacAccessibility.hasAccess {
+            ids.append(contentsOf: [id.SCREEN_OBSERVE, id.SCREEN_ACT, id.APP_LAUNCH])
+        }
         lock.lock()
         let notifications = notificationsGranted
         lock.unlock()
         if notifications, NotificationCenterBridge.enabled { ids.append(id.NOTIFY) }
         return ids
+    }
+
+    func accessibilityGranted() -> Bool { MacAccessibility.hasAccess }
+
+    func screenLocked() -> Bool { MacAccessibility.isScreenLocked }
+
+    /// Triggers the Accessibility prompt once, or opens Privacy & Security > Accessibility directly.
+    @MainActor
+    func requestAccessibility() {
+        MacAccessibility.requestAccess()
+        permissionsChanged()
     }
 
     /// A permission or preference behind a capability may have changed: read the system's notification
@@ -159,6 +173,113 @@ final class MacDeviceService: NSObject, MacDeviceActions, @unchecked Sendable {
         }
     }
 
+    // MARK: T1 Actions (Accessibility, Input, App Launch)
+
+    func observeScreen(callId: String, windowId: Int64, maxNodes: Int32, maxDepth: Int32, reply: MacActionReply) {
+        run(callId) {
+            let targetWindow: UInt32? = windowId > 0 ? UInt32(exactly: windowId) : nil
+            if windowId > 0, targetWindow == nil {
+                reply.failed(message: "No window has this id")
+                return
+            }
+            do {
+                let read = try await MacAccessibility.observe(windowId: targetWindow, maxNodes: Int(maxNodes), maxDepth: Int(maxDepth))
+                guard !Task.isCancelled else { return }
+                reply.screen(read: read)
+            } catch let failure as MacAccessibility.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The screen accessibility tree could not be read")
+            }
+        }
+    }
+
+    func performClick(callId: String, elementId: String?, x: Int32, y: Int32, longPress: Bool, reply: MacActionReply) {
+        run(callId) {
+            do {
+                try await MacInputActuator.click(elementId: elementId, x: Int(x), y: Int(y), longPress: longPress)
+                guard !Task.isCancelled else { return }
+                reply.done()
+            } catch let failure as MacInputActuator.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The click could not be delivered")
+            }
+        }
+    }
+
+    func performType(callId: String, elementId: String?, text: String, submit: Bool, reply: MacActionReply) {
+        run(callId) {
+            do {
+                let verified = try await MacInputActuator.typeText(elementId: elementId, text: text, submit: submit)
+                guard !Task.isCancelled else { return }
+                reply.text(value: verified)
+            } catch let failure as MacInputActuator.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The text could not be entered")
+            }
+        }
+    }
+
+    func performShortcut(callId: String, key: String, modifiers: [String], reply: MacActionReply) {
+        run(callId) {
+            do {
+                try await MacInputActuator.shortcut(key: key, modifiers: modifiers)
+                guard !Task.isCancelled else { return }
+                reply.done()
+            } catch let failure as MacInputActuator.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The keyboard shortcut could not be delivered")
+            }
+        }
+    }
+
+    func performScroll(callId: String, x: Int32, y: Int32, direction: String, reply: MacActionReply) {
+        run(callId) {
+            do {
+                try await MacInputActuator.scroll(x: Int(x), y: Int(y), direction: direction)
+                guard !Task.isCancelled else { return }
+                reply.done()
+            } catch let failure as MacInputActuator.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The scroll event could not be delivered")
+            }
+        }
+    }
+
+    func confirmSensitiveAction(callId: String, reason: String, reply: MacActionReply) {
+        run(callId) {
+            let approved = await MacInputActuator.confirmSensitiveAction(reason: reason)
+            guard !Task.isCancelled else { return }
+            reply.confirmed(approved: approved)
+        }
+    }
+
+    func listApps(callId: String, query: String?, reply: MacActionReply) {
+        run(callId) {
+            let apps = await MacInputActuator.listInstalledApps(query: query)
+            guard !Task.isCancelled else { return }
+            reply.apps(list: apps)
+        }
+    }
+
+    func launchApp(callId: String, bundleId: String?, appName: String?, reply: MacActionReply) {
+        run(callId) {
+            do {
+                let result = try await MacInputActuator.launchApp(bundleId: bundleId, appName: appName)
+                guard !Task.isCancelled else { return }
+                reply.launched(result: result)
+            } catch let failure as MacInputActuator.Failure {
+                reply.failedWithCode(code: failure.code, message: failure.message)
+            } catch {
+                reply.failed(message: "The application could not be launched")
+            }
+        }
+    }
+
     func cancel(callId: String) {
         lock.lock()
         let entry = tasks.removeValue(forKey: callId)
@@ -172,6 +293,7 @@ final class MacDeviceService: NSObject, MacDeviceActions, @unchecked Sendable {
         tasks.removeAll()
         lock.unlock()
         running.forEach { $0.cancel() }
+        MacAccessibility.clearElements()
     }
 
     /// Runs [work] as the call's task so [cancel] can stop it. Registered before it can finish; a

@@ -54,6 +54,11 @@ internal sealed interface MacOutcome {
     data class Text(val value: String?) : MacOutcome
     data class Windows(val list: List<MacWindow>) : MacOutcome
     class Image(val bytes: NSData, val mimeType: String, val width: Int, val height: Int, val rung: Int) : MacOutcome
+    data class Screen(val read: MacScreenRead) : MacOutcome
+    data class Apps(val list: List<MacInstalledApp>) : MacOutcome
+    data class Launched(val result: MacAppLaunchResult) : MacOutcome
+    data class Confirmed(val approved: Boolean) : MacOutcome
+    data class Error(val code: String, val message: String) : MacOutcome
     data class Failed(val message: String) : MacOutcome
 }
 
@@ -67,9 +72,16 @@ class MacActionReply internal constructor() {
     fun image(bytes: NSData, mimeType: String, width: Int, height: Int, rung: Int) {
         outcome.complete(MacOutcome.Image(bytes, mimeType, width, height, rung))
     }
+    fun screen(read: MacScreenRead) { outcome.complete(MacOutcome.Screen(read)) }
+    fun apps(list: List<MacInstalledApp>) { outcome.complete(MacOutcome.Apps(list)) }
+    fun launched(result: MacAppLaunchResult) { outcome.complete(MacOutcome.Launched(result)) }
+    fun confirmed(approved: Boolean) { outcome.complete(MacOutcome.Confirmed(approved)) }
 
     /** Could not, or does not do this (`DEVICE_FAILED`); [message] tells the agent which. */
     fun failed(message: String) { outcome.complete(MacOutcome.Failed(message)) }
+
+    /** Structured device error (`DEVICE_*` code, e.g. `DEVICE_CAPABILITY_MISSING`, `DEVICE_DENIED`). */
+    fun failedWithCode(code: String, message: String) { outcome.complete(MacOutcome.Error(code, message)) }
 }
 
 /**
@@ -80,6 +92,12 @@ class MacActionReply internal constructor() {
 interface MacDeviceActions {
     /** Device capability ids usable now: permission granted, preference on. Ignores the control switch. */
     fun capabilities(): List<String>
+
+    /** Whether macOS Accessibility permission (`AXIsProcessTrusted()`) is currently granted. */
+    fun accessibilityGranted(): Boolean
+
+    /** Whether the Mac's screen is currently locked (`CGSSessionScreenIsLocked`). */
+    fun screenLocked(): Boolean
 
     fun notify(callId: String, sessionId: String, title: String?, body: String, reply: MacActionReply)
     fun clipboardRead(callId: String, reply: MacActionReply)
@@ -92,6 +110,30 @@ interface MacDeviceActions {
      * large; Swift answers each with a smaller encoding and [MacActionReply.failed] once none is left.
      */
     fun captureWindow(callId: String, windowId: Long, attempt: Int, reply: MacActionReply)
+
+    /** T1 (`screen.observe`): reads the AX tree of [windowId] (0 = frontmost window) without activating it. */
+    fun observeScreen(callId: String, windowId: Long, maxNodes: Int, maxDepth: Int, reply: MacActionReply)
+
+    /** T1 (`screen.act`): clicks [elementId] via AX or posts a CGEvent click at display point ([x], [y]). */
+    fun performClick(callId: String, elementId: String?, x: Int, y: Int, longPress: Boolean, reply: MacActionReply)
+
+    /** T1 (`screen.act`): sets or types [text] into [elementId] (or focused element), optionally pressing Return. */
+    fun performType(callId: String, elementId: String?, text: String, submit: Boolean, reply: MacActionReply)
+
+    /** T1 (`screen.act`): posts a validated keyboard shortcut via CGEvent. */
+    fun performShortcut(callId: String, key: String, modifiers: List<String>, reply: MacActionReply)
+
+    /** T1 (`screen.act`): posts a scroll wheel event at display point ([x], [y]) in [direction]. */
+    fun performScroll(callId: String, x: Int, y: Int, direction: String, reply: MacActionReply)
+
+    /** T1 (`screen.act`): asks the owner via Touch ID / login password before a sensitive operation. */
+    fun confirmSensitiveAction(callId: String, reason: String, reply: MacActionReply)
+
+    /** T1 (`app.launch`): lists installed GUI `.app` bundles, optionally filtered by [query]. */
+    fun listApps(callId: String, query: String?, reply: MacActionReply)
+
+    /** T1 (`app.launch`): opens an installed GUI app by [bundleId] or safe [appName] via NSWorkspace. */
+    fun launchApp(callId: String, bundleId: String?, appName: String?, reply: MacActionReply)
 
     fun cancel(callId: String)
 
@@ -141,6 +183,7 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
 
     private val preferences by lazy { createAppPreferences() }
     private val journal by lazy { DeviceCallJournal(preferences) }
+    private val screenGate by lazy { MacScreenGate(preferences) }
     private var actions: MacDeviceActions? = null
     private var appVersion = ""
     private var target: Target? = null
@@ -225,8 +268,12 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         val live = id != null && selected.authorized()
         val control = live && id in controlIds()
         val usableAppearance = if (live) appearance.usableExecutor() else null
-        val t0 = if (control) actions?.capabilities().orEmpty().filter { it in T0 } else emptyList()
-        val capabilities = t0 + listOfNotNull(usableAppearance?.let { DeviceCapability.RIFFET_APPEARANCE })
+        val capabilities = MacT1Validation.filterCapabilities(
+            reported = actions?.capabilities().orEmpty(),
+            control = control,
+            accessibilityGranted = actions?.accessibilityGranted() == true,
+            appearanceUsable = usableAppearance != null,
+        )
         return State(id, live, control, usableAppearance, capabilities)
     }
 
@@ -304,6 +351,8 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
     private inner class Router(private val selected: Target) : DeviceExecutor {
         override fun capabilities(): List<String> = state.capabilities
 
+        override fun screenLocked(): Boolean = actions?.screenLocked() == true
+
         override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
             if (call.capability == DeviceCapability.RIFFET_APPEARANCE) {
                 return state.appearance?.execute(call, api) ?: refused("This Riffet workbench does not allow appearance calls")
@@ -313,6 +362,14 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
             val actions = actions
             if (actions == null || !current.control || id == null || id != current.pairId || id !in controlIds() || !selected.authorized()) {
                 return refused("This Mac does not allow Agent control")
+            }
+            if (call.capability in MacT1Validation.T1) {
+                return screenGate.execute(
+                    call = call,
+                    actions = actions,
+                    awaitAction = { start -> await(call, actions, start) },
+                    captureWindow = { windowId -> captureWindowById(call, windowId, api, actions) },
+                )
             }
             return t0(call, api, actions)
         }
@@ -347,6 +404,10 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
         if ((call.args["list"] as? JsonPrimitive)?.booleanOrNull == true) return answer(call, actions) { actions.listWindows(call.callId, it) }
         val windowId = (call.args["windowId"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 1..UInt.MAX_VALUE.toLong() }
             ?: return invalid("windowId must be a window id")
+        return captureWindowById(call, windowId, api, actions)
+    }
+
+    private suspend fun captureWindowById(call: DeviceCall, windowId: Long, api: RiffetApi, actions: MacDeviceActions): DeviceCallOutcome {
         var attempt = 0
         while (true) {
             val outcome = await(call, actions) { actions.captureWindow(call.callId, windowId, attempt, it) }
@@ -407,15 +468,16 @@ class MacDevice internal constructor(private val scope: CoroutineScope, private 
             })
         })
         is MacOutcome.Image -> invalid("An image was not expected")
+        is MacOutcome.Screen -> invalid("A screen snapshot was not expected")
+        is MacOutcome.Apps -> invalid("An app list was not expected")
+        is MacOutcome.Launched -> invalid("An app launch result was not expected")
+        is MacOutcome.Confirmed -> invalid("A confirmation result was not expected")
+        is MacOutcome.Error -> DeviceCallOutcome.failure(result.code, result.message)
         is MacOutcome.Failed -> invalid(result.message)
     }
 
     private companion object {
         const val CONTROL_KEY = "mac.device-control.allowed-devices"
-        val T0 = setOf(
-            DeviceCapability.NOTIFY, DeviceCapability.CLIPBOARD_READ, DeviceCapability.CLIPBOARD_WRITE,
-            DeviceCapability.OPEN_URL, DeviceCapability.WINDOW_CAPTURE,
-        )
     }
 }
 
