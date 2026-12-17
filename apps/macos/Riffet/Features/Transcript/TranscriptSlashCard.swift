@@ -301,7 +301,7 @@ final class SlashCardView: FragmentView, HoverTarget {
         let titleW = min(ceil(titleAttr.lineWidth), max(40, trailingX - titleX))
         titleAttr.drawLine(in: CGRect(x: titleX, y: cursorY, width: titleW, height: headerH))
 
-        let cmdAttr = NSAttributedString(string: "/\(spec.command)", attributes: [
+        let cmdAttr = NSAttributedString(string: (spec.command.hasPrefix("/") ? spec.command : "/\(spec.command)"), attributes: [
             .font: style.mono(RiffetTextSize.x2xs.size),
             .foregroundColor: style.color(\.fg3),
         ])
@@ -593,7 +593,7 @@ struct TranscriptSlashCardPreview: View {
                 Text(spec.title)
                     .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
                     .foregroundStyle(palette.fg)
-                Text("/\(spec.command)")
+                Text((spec.command.hasPrefix("/") ? spec.command : "/\(spec.command)"))
                     .font(RiffetFont.mono(RiffetTextSize.x2xs.size))
                     .foregroundStyle(palette.fg3)
                 Spacer(minLength: Space.xs)
