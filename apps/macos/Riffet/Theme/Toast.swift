@@ -184,9 +184,9 @@ private struct RiffetToastModifier: ViewModifier {
     private func announce(_ message: String) {
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
         NSAccessibility.post(
-            element: NSApp,
+            element: NSApplication.shared,
             notification: .announcementRequested,
-            userInfo: [NSAccessibility.UserInfoKey.announcement: message]
+            userInfo: [NSAccessibility.NotificationUserInfoKey.announcement: message]
         )
     }
 }
