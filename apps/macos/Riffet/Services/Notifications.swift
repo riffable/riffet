@@ -149,8 +149,7 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
     /// notifies only items that newly appear; resolved items have their notifications withdrawn.
     func handleInboxUpdate(_ inbox: InboxController) {
         refreshBadge()
-        guard let workbench = app?.workbench else { return }
-        let snapshot = inbox.snapshot(list: workbench.list)
+        guard app?.workbench != nil else { return }
         if inbox.state.loaded && !questionsPrimed {
             knownQuestionIDs = Set(inbox.state.questions.map(\.id))
             questionsPrimed = true
@@ -167,9 +166,8 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
         let currentQuestionIDs = Set(inbox.state.questions.map(\.id))
         if questionsPrimed {
             for question in inbox.state.questions where !knownQuestionIDs.contains(question.id) {
-                let label = snapshot.actionItems
-                    .compactMap { $0 as? InboxEntryQuestion }
-                    .first { $0.question.id == question.id }?.sourceLabel ?? ""
+                // `senderName` is already the team member or the conversation title (contract Inbox.kt).
+                let label = question.senderName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 Task { await postQuestion(question, sourceLabel: label) }
             }
             for id in knownQuestionIDs.subtracting(currentQuestionIDs) {
@@ -199,7 +197,7 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
     }
 
     private static func sanitize(_ value: String) -> String {
-        value.map { $0.isLetter || $0.isNumber ? $0 : "-" }.joined()
+        String(value.map { $0.isLetter || $0.isNumber ? $0 : Character("-") })
     }
 
     private static func questionIdentifier(_ id: String) -> String { "inbox-question-" + id }
@@ -238,7 +236,7 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
         let categoryID = Self.approvalCategory(key)
         let actions = approval.actions.enumerated().map { index, action in
             UNNotificationAction(
-                identifier: Self.approvalActionPrefix + index,
+                identifier: Self.approvalActionPrefix + "\(index)",
                 title: action.label,
                 options: action.tone == "danger" ? [.destructive] : []
             )
