@@ -21,6 +21,7 @@ import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.contracts.DeviceLease
+import riffet.contracts.DeviceMobilePluginInfo
 import riffet.contracts.DeviceReport
 import riffet.contracts.RiffetJson
 import kotlin.random.Random
@@ -47,6 +48,9 @@ interface DeviceExecutor {
 
     /** The screen is locked or off, so screen control cannot work. */
     fun screenLocked(): Boolean = false
+
+    /** Generic mobile plugins hosted by this client for `DeviceReport.mobilePlugins`; null when none. */
+    fun mobilePlugins(): List<DeviceMobilePluginInfo>? = null
 }
 
 /** Wakes the device shortly before each lease (an exact alarm on Android) and survives a restart. */
@@ -164,12 +168,36 @@ enum class DeviceMaker { OPPO, XIAOMI, OTHER }
 /** One capability as the settings page shows it. [missing] is what would make it usable, or more so. */
 data class DeviceCapabilityState(val id: String, val usable: Boolean, val missing: DevicePermission? = null)
 
+/** Local summary of one Reflex rule for on-device owner approval/toggle UI. */
+data class LocalReflexRuleItem(
+    val id: String,
+    val name: String,
+    val category: String,
+    val appIds: List<String>,
+    val approvedByOwner: Boolean,
+    val enabled: Boolean,
+)
+
+/** Launchable app entry used by on-device game allowlist picker. */
+data class LocalInstalledApp(
+    val packageName: String,
+    val label: String,
+)
+
 data class DevicePlatformState(
     val capabilities: List<DeviceCapabilityState> = emptyList(),
     /** False when leases fall back to inexact alarms. */
     val exactAlarms: Boolean = true,
     /** Null where the platform has no screen control. */
     val accessibility: DeviceAccessibility? = null,
+    /** Local mobile plugins registered on this device (docs/MOBILE-PLUGINS.md). */
+    val mobilePlugins: List<DeviceMobilePluginInfo> = emptyList(),
+    /** Local Reflex rules (pending approval + approved) for on-device owner management. */
+    val reflexRules: List<LocalReflexRuleItem> = emptyList(),
+    /** Owner-approved game packages for `:plugins:turn-game`. */
+    val turnGameApprovedPackages: Set<String> = emptySet(),
+    /** Installed launchable apps for picking turn-game allowlist packages. */
+    val installedApps: List<LocalInstalledApp> = emptyList(),
 )
 
 /** The platform half of the settings page: what is usable and how to ask for the rest. */
@@ -178,6 +206,18 @@ interface DevicePlatform {
 
     /** Read the permissions again, e.g. on the way back from a system dialog. */
     fun refresh()
+
+    /** Local owner toggle for a mobile plugin hosted on this device. */
+    fun setMobilePluginEnabled(pluginId: String, enabled: Boolean) {}
+
+    /** Local owner approval/enablement for a Reflex rule draft. */
+    fun approveReflexRule(ruleId: String, enabled: Boolean) {}
+
+    /** Local owner delete for a Reflex rule. */
+    fun deleteReflexRule(ruleId: String) {}
+
+    /** Local owner allowlist toggle for a turn-game package. */
+    fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {}
 
     fun request(permission: DevicePermission)
 
@@ -441,7 +481,14 @@ class DeviceChannel(
     /** This device as the server last returned it. */
     val self: StateFlow<PublicDevice?> = _self.asStateFlow()
 
-    private fun current() = DeviceReport(platform, appVersion, executor.capabilities(), allowed(), installationId())
+    private fun current() = DeviceReport(
+        platform = platform,
+        appVersion = appVersion,
+        capabilities = executor.capabilities(),
+        allowControl = allowed(),
+        installationId = installationId(),
+        mobilePlugins = executor.mobilePlugins()?.takeIf { it.isNotEmpty() },
+    )
 
     /** `PUT /api/devices/me`; failures propagate so a dial waits out its backoff instead of opening blind. */
     suspend fun report() = reportLock.withLock { sendReport(current()) }

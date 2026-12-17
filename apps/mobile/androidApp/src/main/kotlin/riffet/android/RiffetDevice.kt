@@ -89,6 +89,7 @@ internal object RiffetDevice {
     fun initialize(context: Context) {
         this.context = context.applicationContext
         DeviceControl.platform = platform
+        MobilePluginManager.initialize(this.context)
         Handler(Looper.getMainLooper()).post { platform.observePermissions() }
     }
 
@@ -380,6 +381,7 @@ internal object RiffetDevice {
     /** The accessibility service connected or went away: the settings page and the report follow. */
     fun accessibilityChanged() {
         if (!::context.isInitialized) return
+        MobilePluginManager.syncServiceState()
         scope.launch {
             platform.refresh()
             channel?.reportIfChanged()
@@ -418,7 +420,31 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
         DeviceCapabilities.states(context),
         RiffetDevice.leases.exact(),
         DeviceAccessibility(AccessibilityControl.state(context), AccessibilityControl.canWriteSecure(context)),
+        MobilePluginManager.statuses(),
+        MobilePluginManager.reflexRuleItems(),
+        MobilePluginManager.turnGameApprovedPackages(),
+        MobilePluginManager.launchableApps(),
     )
+
+    override fun setMobilePluginEnabled(pluginId: String, enabled: Boolean) {
+        MobilePluginManager.setEnabled(pluginId, enabled)
+        refresh()
+    }
+
+    override fun approveReflexRule(ruleId: String, enabled: Boolean) {
+        MobilePluginManager.approveReflexRule(ruleId, enabled)
+        refresh()
+    }
+
+    override fun deleteReflexRule(ruleId: String) {
+        MobilePluginManager.deleteReflexRule(ruleId)
+        refresh()
+    }
+
+    override fun setTurnGamePackageApproved(packageName: String, approved: Boolean) {
+        MobilePluginManager.setTurnGamePackageApproved(packageName, approved)
+        refresh()
+    }
 
     fun observePermissions() { observer.value }
 

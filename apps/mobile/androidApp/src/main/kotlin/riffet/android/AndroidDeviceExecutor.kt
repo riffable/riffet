@@ -36,6 +36,7 @@ import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.contracts.DeviceFileUpload
+import riffet.contracts.DeviceMobilePluginInfo
 import riffet.shared.DeviceCapabilityState
 import riffet.shared.DeviceControl
 import riffet.shared.DeviceExecutor
@@ -61,16 +62,23 @@ internal class AndroidDeviceExecutor(private val rawContext: Context, private va
     private val context get() = riffet.shared.AppLanguages.localize(rawContext)
     private val screen = ScreenActionGate(context)
 
-    /** T1 only while the switch is on: the report sent when it goes off leaves screen control out. */
+    /** T1 and generic mobile plugins only while the switch is on: the report sent when it goes off leaves screen control out. */
     override fun capabilities(): List<String> = buildList {
         addAll(DeviceCapabilities.states(context).filter { it.usable }.map { it.id })
-        if (DeviceControl.allowed.value) addAll(screen.capabilities())
+        if (DeviceControl.allowed.value) {
+            addAll(screen.capabilities())
+            add(DeviceCapability.PLUGIN_CALL)
+        }
         if (appearance.available) add(DeviceCapability.RIFFET_APPEARANCE)
     }
+
+    override fun mobilePlugins(): List<DeviceMobilePluginInfo>? =
+        if (DeviceControl.allowed.value) MobilePluginManager.statuses() else null
 
     override fun screenLocked(): Boolean = screen.locked().also { if (it) DeviceNotices.locked(context) }
 
     override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome = when (call.capability) {
+        DeviceCapability.PLUGIN_CALL -> MobilePluginManager.handleRemoteCall(call, api)
         in DeviceCapability.T1 -> {
             // Listed as enabled but not bound (killed, or switched off and on by the system): bring it back first.
             AccessibilityControl.heal(context)

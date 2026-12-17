@@ -20,15 +20,25 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.annotation.RequiresApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import riffet.mobile.plugin.ForegroundPlace
+import riffet.mobile.plugin.GlobalNavAction
+import riffet.mobile.plugin.HostSignal
+import riffet.mobile.plugin.StrokeSpec
 import riffet.shared.AppLog
+import riffet.shared.pixel
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
@@ -73,7 +83,131 @@ class RiffetAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        lastEventAt = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        lastEventAt = now
+        val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
+        val cls = event.className?.toString()?.takeIf { it.isNotBlank() }
+        val winId = event.windowId
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                if (pkg != null) {
+                    val prev = _currentPlace.value
+                    val activity = cls?.takeIf { isLikelyActivityOrDialog(it) }
+                        ?: if (prev?.packageName == pkg) prev.activityName else null
+                    val next = ForegroundPlace(
+                        packageName = pkg,
+                        activityName = activity,
+                        windowId = winId,
+                        displayId = 0,
+                        updatedAtMs = now,
+                    )
+                    if (next.packageName != prev?.packageName || next.activityName != prev.activityName || next.windowId != prev.windowId) {
+                        _currentPlace.value = next
+                        if (pkg != packageName && _signals.subscriptionCount.value > 0) {
+                            _signals.tryEmit(HostSignal.ActivityChanged(next, now))
+                        }
+                    }
+                }
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (_signals.subscriptionCount.value > 0 && now - lastContentEmitAt >= CONTENT_DEBOUNCE_MILLIS) {
+                    lastContentEmitAt = now
+                    val place = _currentPlace.value
+                    _signals.tryEmit(
+                        HostSignal.ContentChanged(
+                            packageName = pkg ?: place?.packageName,
+                            activityName = if (pkg == null || pkg == place?.packageName) place?.activityName else null,
+                            windowId = winId,
+                            changeTypes = event.contentChangeTypes,
+                            timestampMs = now,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isLikelyActivityOrDialog(className: String): Boolean {
+        if (!className.contains('.')) return false
+        // Filter out plain Android widgets/toasts/IMEs that fire window state events without changing Activity.
+        if (className.startsWith("android.widget.") || className.startsWith("android.view.") || className.startsWith("android.inputmethodservice.")) {
+            return false
+        }
+        return true
+    }
+
+    /** Top-to-bottom application window roots (dialogs/ad overlays sit above the base Activity window). */
+    fun appWindowRoots(): List<AccessibilityNodeInfo> {
+        val own = packageName
+        val fromWindows = runCatching { windows }.getOrNull().orEmpty()
+            .sortedByDescending { it.layer }
+            .mapNotNull { w ->
+                val root = runCatching { w.root }.getOrNull() ?: return@mapNotNull null
+                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && root.packageName?.toString() == own) {
+                    return@mapNotNull null
+                }
+                if (w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION || w.isActive) root else null
+            }
+        if (fromWindows.isNotEmpty()) return fromWindows
+        return listOfNotNull(rootInActiveWindow)
+    }
+
+    /** Native fastQuery by view id across top app windows (accepts `pkg:id/foo` or bare `foo`). */
+    fun fastFindByViewId(viewId: String): List<AccessibilityNodeInfo> {
+        val results = mutableListOf<AccessibilityNodeInfo>()
+        for (root in appWindowRoots()) {
+            val qualified = if (viewId.contains(":id/")) viewId else {
+                val pkg = root.packageName?.toString() ?: _currentPlace.value?.packageName ?: continue
+                "$pkg:id/$viewId"
+            }
+            val found = runCatching { root.findAccessibilityNodeInfosByViewId(qualified).orEmpty() }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) results += found
+        }
+        return results
+    }
+
+    /** Native fastQuery by text substring across top app windows (catches dialog/ad overlays above base Activity). */
+    fun fastFindByText(text: String): List<AccessibilityNodeInfo> {
+        val results = mutableListOf<AccessibilityNodeInfo>()
+        for (root in appWindowRoots()) {
+            val found = runCatching { root.findAccessibilityNodeInfosByText(text).orEmpty() }.getOrDefault(emptyList())
+            if (found.isNotEmpty()) results += found
+        }
+        return results
+    }
+
+    /** Performs extended system global navigation actions. */
+    fun performGlobalNav(action: GlobalNavAction): Boolean = performGlobalAction(
+        when (action) {
+            GlobalNavAction.BACK -> GLOBAL_ACTION_BACK
+            GlobalNavAction.HOME -> GLOBAL_ACTION_HOME
+            GlobalNavAction.RECENTS -> GLOBAL_ACTION_RECENTS
+            GlobalNavAction.NOTIFICATIONS -> GLOBAL_ACTION_NOTIFICATIONS
+            GlobalNavAction.QUICK_SETTINGS -> GLOBAL_ACTION_QUICK_SETTINGS
+        }
+    )
+
+    /** Dispatches one or more normalized-grid strokes (supports Bezier curves & multi-touch). */
+    suspend fun dispatchStrokes(strokes: List<StrokeSpec>): Boolean {
+        if (strokes.isEmpty()) return false
+        val (width, height) = AndroidScreen.size(this)
+        val built = strokes.mapNotNull { spec ->
+            if (spec.points.isEmpty()) return@mapNotNull null
+            val path = Path()
+            val first = spec.points.first().clamp()
+            path.moveTo(pixel(first.x, width).toFloat(), pixel(first.y, height).toFloat())
+            for (i in 1 until spec.points.size) {
+                val p = spec.points[i].clamp()
+                path.lineTo(pixel(p.x, width).toFloat(), pixel(p.y, height).toFloat())
+            }
+            GestureDescription.StrokeDescription(
+                path,
+                spec.startDelayMs.coerceAtLeast(0L),
+                spec.durationMs.coerceAtLeast(1L),
+            )
+        }
+        if (built.isEmpty()) return false
+        return gesture(built)
     }
 
     override fun onInterrupt() = Unit
@@ -193,8 +327,23 @@ class RiffetAccessibilityService : AccessibilityService() {
         private const val INTERVAL_TOO_SHORT = "interval"
         private const val OWN_TOUCH_GRACE_MILLIS = 150L
         private const val OWNER_TURN_GRACE_MILLIS = 500L
+        private const val CONTENT_DEBOUNCE_MILLIS = 60L
 
         private val main = Handler(Looper.getMainLooper())
+
+        /** Debounced signal bus shared with all enabled mobile plugins. */
+        private val _signals = MutableSharedFlow<HostSignal>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        val signals: SharedFlow<HostSignal> = _signals.asSharedFlow()
+
+        private val _currentPlace = MutableStateFlow<ForegroundPlace?>(null)
+        val currentPlace: StateFlow<ForegroundPlace?> = _currentPlace.asStateFlow()
+
+        @Volatile
+        private var lastContentEmitAt: Long = 0L
+
+        fun emitSignal(signal: HostSignal) {
+            if (_signals.subscriptionCount.value > 0) _signals.tryEmit(signal)
+        }
 
         /** Gestures of ours in flight or just ended. */
         private val ownTouches = AtomicInteger()

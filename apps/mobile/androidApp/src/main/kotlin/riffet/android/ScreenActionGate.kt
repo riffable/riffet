@@ -84,16 +84,33 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return keyguard?.isKeyguardLocked == true || power?.isInteractive == false
     }
 
-    suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome = lock.withLock {
+    suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
         val service = RiffetAccessibilityService.instance.value
             ?: return DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "The accessibility service is off on this device")
+        // Pre-authorization (`device_authorize`) waits on human input and does NOT hold the screen arbiter lease.
+        if (call.capability == DeviceCapability.SCREEN_ACT) {
+            (call.args["authorize"] as? JsonObject)?.let { return authorize(call, it) }
+        }
         val refs = synchronized(sessions) { sessions.getOrPut(call.sessionId) { ScreenRefs() } }
-        when (call.capability) {
-            DeviceCapability.SCREEN_OBSERVE -> observe(service, refs, call, api)
-            DeviceCapability.SCREEN_ACT -> (call.args["authorize"] as? JsonObject)?.let { authorize(call, it) }
-                ?: controlled { act(service, refs, call) }
-            DeviceCapability.APP_LAUNCH -> if (call.bool("list") == true) listApps(call.string("query")) else controlled { launch(service, call) }
-            else -> DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "${call.capability} is not a screen capability")
+        return lock.withLock {
+            when (call.capability) {
+                DeviceCapability.SCREEN_OBSERVE -> observe(service, refs, call, api)
+                DeviceCapability.SCREEN_ACT -> {
+                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = true) {
+                        controlled { act(service, refs, call) }
+                    }
+                    outcome
+                }
+                DeviceCapability.APP_LAUNCH -> if (call.bool("list") == true) {
+                    listApps(call.string("query"))
+                } else {
+                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = true) {
+                        controlled { launch(service, call) }
+                    }
+                    outcome
+                }
+                else -> DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "${call.capability} is not a screen capability")
+            }
         }
     }
 
@@ -237,8 +254,9 @@ internal class ScreenActionGate(private val rawContext: Context) {
             return StepOutcome(failed(step.action, DeviceErrorCode.NOT_ALLOWED, "The owner blocks control of ${pkg?.let(::appLabel) ?: pkg} on this device"), false, null)
         }
         return when (step.action) {
-            "back", "home" -> {
-                service.performGlobalAction(if (step.action == "back") android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK else android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+            "back", "home", "recents", "notifications", "quick_settings" -> {
+                val nav = riffet.mobile.plugin.GlobalNavAction.of(step.action)!!
+                service.performGlobalNav(nav)
                 settled(service, refs, step.action, before)
             }
             "wait_stable" -> {
@@ -340,15 +358,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
         }
     }
 
-    private fun paste(node: AccessibilityNodeInfo, text: String): Boolean {
-        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Riffet", text)) ?: return false
-        val length = node.text?.length ?: 0
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
-        })
-        return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-    }
+    private suspend fun paste(node: AccessibilityNodeInfo, text: String): Boolean =
+        pasteWithRestore(context, node, text)
 
     private suspend fun move(service: RiffetAccessibilityService, refs: ScreenRefs, step: Step, before: ScreenSnapshot): StepOutcome {
         val direction = step.direction?.takeIf { it in setOf("up", "down", "left", "right") }

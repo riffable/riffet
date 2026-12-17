@@ -166,6 +166,14 @@
     <string name="settings_device_app_ask">Ask</string>
     <string name="settings_device_app_block">Block</string>
     <string name="settings_device_apps_note">Paying is always left to you; with Ask, sending, deleting and submitting need your confirmation on the phone</string>
+    <string name="settings_device_plugins">Device plugins</string>
+    <string name="settings_device_plugins_note">Stored on this device only; rules and game scope require approval here</string>
+    <string name="settings_device_reflex_rules">Reflex rules</string>
+    <string name="settings_device_reflex_pending">%1$d pending</string>
+    <string name="settings_device_reflex_approve">Approve</string>
+    <string name="settings_device_reflex_empty">No rules yet</string>
+    <string name="settings_device_turn_game_apps">Approved games</string>
+    <string name="settings_device_turn_game_empty">None</string>
     <string name="settings_group_features">Features</string>
     <string name="settings_group_access">Connections</string>
     <string name="settings_group_server">Server</string>

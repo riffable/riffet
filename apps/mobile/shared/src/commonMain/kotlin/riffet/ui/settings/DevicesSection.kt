@@ -132,6 +132,9 @@ private fun ThisDeviceGroup(platform: DevicePlatform, api: RiffetApi) {
         }
     }
     SettingsFootnote(stringResource(Res.string.settings_device_background_note))
+    if (state.mobilePlugins.isNotEmpty()) {
+        MobilePluginsGroup(state, platform)
+    }
     if (state.accessibility != null) AppPoliciesGroup()
 }
 
@@ -314,6 +317,116 @@ private fun AppPoliciesGroup() {
         }
     }
     SettingsFootnote(stringResource(Res.string.settings_device_apps_note))
+}
+
+@Composable
+private fun MobilePluginsGroup(state: riffet.shared.DevicePlatformState, platform: DevicePlatform) {
+    var showReflexRules by remember { mutableStateOf(false) }
+    var showGameApps by remember { mutableStateOf(false) }
+    val pendingCount = state.reflexRules.count { !it.approvedByOwner }
+    val approvedCount = state.reflexRules.count { it.approvedByOwner && it.enabled }
+
+    SettingsGroup(stringResource(Res.string.settings_device_plugins)) {
+        state.mobilePlugins.forEach { plugin ->
+            SettingsSwitchRow(
+                plugin.name,
+                checked = plugin.enabled,
+                onCheckedChange = { enabled -> platform.setMobilePluginEnabled(plugin.id, enabled) },
+            )
+            if (plugin.id == "riffet.mobile.reflex" && (plugin.enabled || state.reflexRules.isNotEmpty())) {
+                val summary = if (pendingCount > 0) {
+                    stringResource(Res.string.settings_device_reflex_pending, pendingCount)
+                } else {
+                    "$approvedCount / ${state.reflexRules.size}"
+                }
+                GroupRow(
+                    stringResource(Res.string.settings_device_reflex_rules),
+                    value = summary,
+                    chevron = true,
+                    onClick = { platform.refresh(); showReflexRules = true },
+                )
+            }
+            if (plugin.id == "riffet.mobile.turn-game" && plugin.enabled) {
+                val count = state.turnGameApprovedPackages.size
+                GroupRow(
+                    stringResource(Res.string.settings_device_turn_game_apps),
+                    value = if (count == 0) stringResource(Res.string.settings_device_turn_game_empty) else count.toString(),
+                    chevron = true,
+                    onClick = { platform.refresh(); showGameApps = true },
+                )
+            }
+        }
+    }
+    SettingsFootnote(stringResource(Res.string.settings_device_plugins_note))
+
+    if (showReflexRules) {
+        PickerOverlay(
+            title = stringResource(Res.string.settings_device_reflex_rules),
+            onDismiss = { showReflexRules = false },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                if (state.reflexRules.isEmpty()) {
+                    Group { GroupRow(stringResource(Res.string.settings_device_reflex_empty)) }
+                } else {
+                    Group {
+                        state.reflexRules.forEach { rule ->
+                            val scopeHint = rule.appIds.take(2).joinToString(", ").ifBlank { "*" }
+                            if (!rule.approvedByOwner) {
+                                GroupRow(
+                                    rule.name,
+                                    subtitle = scopeHint,
+                                    value = stringResource(Res.string.settings_device_reflex_approve),
+                                    chevron = true,
+                                    onClick = { platform.approveReflexRule(rule.id, true) },
+                                )
+                            } else {
+                                SettingsSwitchRow(
+                                    rule.name,
+                                    scopeHint,
+                                    checked = rule.enabled,
+                                    onCheckedChange = { enabled -> platform.approveReflexRule(rule.id, enabled) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGameApps) {
+        val approved = state.turnGameApprovedPackages
+        val sortedApps = remember(state.installedApps, approved) {
+            state.installedApps.sortedWith(compareByDescending<riffet.shared.LocalInstalledApp> { it.packageName in approved }.thenBy { it.label.lowercase() })
+        }
+        PickerOverlay(
+            title = stringResource(Res.string.settings_device_turn_game_apps),
+            onDismiss = { showGameApps = false },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Group {
+                    sortedApps.forEach { app ->
+                        SettingsSwitchRow(
+                            app.label,
+                            app.packageName,
+                            checked = app.packageName in approved,
+                            onCheckedChange = { on -> platform.setTurnGamePackageApproved(app.packageName, on) },
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

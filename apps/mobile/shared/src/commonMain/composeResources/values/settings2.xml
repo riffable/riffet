@@ -166,6 +166,14 @@
     <string name="settings_device_app_ask">询问</string>
     <string name="settings_device_app_block">禁止</string>
     <string name="settings_device_apps_note">付款始终由你完成；询问时，发送、删除、提交要在手机上确认</string>
+    <string name="settings_device_plugins">设备插件</string>
+    <string name="settings_device_plugins_note">仅保存在这台设备；规则与游戏范围需在本机确认</string>
+    <string name="settings_device_reflex_rules">反射规则</string>
+    <string name="settings_device_reflex_pending">待审批 %1$d</string>
+    <string name="settings_device_reflex_approve">批准并启用</string>
+    <string name="settings_device_reflex_empty">暂无规则</string>
+    <string name="settings_device_turn_game_apps">已批准游戏</string>
+    <string name="settings_device_turn_game_empty">未选择</string>
     <string name="settings_group_features">功能</string>
     <string name="settings_group_access">连接</string>
     <string name="settings_group_server">服务器</string>
