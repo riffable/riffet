@@ -4,6 +4,9 @@ import RiffetKit
 /// One settings row that picks a model of an agent across its providers, with the composer's
 /// model panel. Callers resolve the agent, provider and model they show; a choice comes back as the
 /// agent's catalog entry, the provider and the model id.
+///
+/// Shared by the retained 任务看板 pane; it moved out of the retired Agent settings cluster when
+/// that cluster became a Web handoff (mac-scope §3.5, Pack M1).
 struct AgentModelRow: View {
     let workbench: Workbench
     let title: String

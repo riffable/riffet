@@ -97,7 +97,7 @@ plugins/riffet/channel-feishu/   飞书内置插件（插件化之后；之前�
 
 ### 现状
 
-- Mac 的「机器人」设置（`ChannelsSettings.swift`、`ChannelsModel.swift`）已冻结（M 类），仍发送旧格式字段，靠服务端的兼容读取和兼容响应字段工作。
+- Mac 不再保留原生「机器人」设置页（Pack M1 删除 `ChannelsSettings.swift`、`ChannelsModel.swift` 与 `ChannelSheets.swift`）；设置侧栏只留外链行，经 `WebHandoff` 一步打开 Web `/settings/channels`（[Mac 范围规范](../guide/mac-scope.md) §3.4/§3.5）。
 
 ## 核心模型
 

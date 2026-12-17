@@ -148,7 +148,9 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 | 自动化 | 原生，`Tasks/` 1558 行 | 冻结 |
 | 收藏夹页 | 原生，`Marks/` 998 行 | 冻结 |
 | 活动、服务监控 | 原生 | 冻结；菜单栏里的服务状态与告警属于 S |
-| 设置：个人资料、个人助理、任务看板、快速对话、Agent、模型提供商、辅助模型、CLI、项目配置、会话分享管理、机器人、设备管理、存储、备份、诊断 | 原生，`Settings/` 12550 行中约 7400 行 | 冻结 |
+| 设置：个人资料、个人助理、任务看板、快速对话、辅助模型、会话分享管理、存储、备份、诊断 | 原生，`Settings/` 中冻结页 | 冻结 |
+| 设置：Agent、模型提供商、CLI、项目配置、机器人、设备管理 | 原生页已删除（Pack M1）；侧栏与「连接与设备」分区只留外链行 | 一步到 Web：`/settings/backends`、`/providers`、`/projects`、`/channels`、`/devices`（§3.4） |
+| Cursor 的提供商与 CLI 设置 | 原生冻结页已删除（Pack M1，`Plugins/Cursor/`） | 提供商并入 Web `/settings/providers`；诊断导出不再含 Cursor 段 |
 | 设置：标题规则、语音输入 | 无 | 入口已有 |
 
 ## 5. 系统能力的顺序
@@ -167,11 +169,9 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 
 - 任务看板的入口只在命令面板里，侧栏没有：Web 按服务器是否支持任务接口决定显示，Mac 没有这个状态。
 - 侧栏的模型协作入口不能在 Mac 的「自定义侧栏」里置顶或排序，只跟随服务端保存的置顶设置，并排在原生项之后。
-- 设备管理在 Mac 上是「连接」分区的一部分，没有通往 Web「设备管理」的入口。
 - 「转到 Web」只打开当前连接的服务器。经链接合并进来的对端，它的配置页还不能从 Mac 直达（§3.4 第三条）。
 - MACOS.md「与 Web 的功能对齐清单」包含 M 类条目（设置各分区、统计、扩展页、任务页）。这些是历史记录，不再更新。
 - 全局快捷提问会把主窗口带到前台（`Features/QuickPrompt/QuickPrompt.swift` 调 `WindowRouter.shared.showMain()`），不是浮窗，也不带桌面上下文。
 - Agent 调用（W 类，[AGENT-CALLS.md](../AGENT-CALLS.md)）的主侧栏过滤已与其他端对齐。输入框的 @ Agent 和时间线里的专用调用行待实现。
 - 工作室（W 类，[CODE-STUDIO.md](../CODE-STUDIO.md)）在 Mac 上没有原生页面，视图只声明 `web`。
-- Cursor 的提供商在 Mac 上仍是冻结的原生页（`riffet.cursor/provider`，只声明 `macos`），只显示内置的「Cursor CLI」；Web 已改用通用的提供商列表，另加的 Cursor 提供商在 Mac 设置里看不到。
 - Mac 作为设备只到 T0。代码里没有辅助功能、事件注入和音频采集的调用（§5 第 2、4 项）。

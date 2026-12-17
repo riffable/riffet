@@ -38,14 +38,11 @@ struct PluginAgentRenderer {
 /// The native renderers of plugin Agents, by the contribution ID of the view the plugin declares
 /// with the `settings` location, as `InspectorViewRegistry` does for side-panel views. A plugin's
 /// page is shown only while the plugin is on, and only when this registry has a renderer for it;
-/// deleting a plugin's folder and its line here leaves the rest of the app as it was.
+/// a plugin without a native renderer keeps the generic unavailable fallback. M-class plugin
+/// configuration reaches Web through `WebHandoff` instead of a host renderer (mac-scope §3.5).
 @MainActor
 enum PluginAgentRegistry {
-    private static let renderers: [String: PluginAgentRenderer] = {
-        var table: [String: PluginAgentRenderer] = [:]
-        table.merge(CursorPlugin.renderers) { _, new in new }
-        return table
-    }()
+    private static let renderers: [String: PluginAgentRenderer] = [:]
 
     /// The same plugin-owned configuration content can be hosted outside the settings window.
     static func configuration(_ viewId: String, workbench: Workbench) -> AnyView? {

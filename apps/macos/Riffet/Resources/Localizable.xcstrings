@@ -26390,6 +26390,16 @@
           }
         }
       }
+    },
+    "设备管理" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
