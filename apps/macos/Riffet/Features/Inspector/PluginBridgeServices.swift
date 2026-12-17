@@ -84,6 +84,39 @@ final class WorkbenchPluginServices: PluginBridgeServices {
         NSWorkspace.shared.open(url)
     }
 
+    func readFile(path: String, offset: Int, length: Int) async throws -> [String: Any] {
+        guard let projectId = context.projectId,
+              let url = ProjectDownloads.rawURL(projectId: projectId, path: path) else {
+            throw PluginBridgeFailure(.forbidden, "This view has no project")
+        }
+        var request = ProjectDownloads.authorized(url)
+        let end = offset + length - 1
+        request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw PluginBridgeFailure(.failed, "The request failed")
+        }
+        if http.statusCode == 416 {
+            return ["path": path, "size": offset, "offset": offset, "data": ""]
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw PluginBridgeStatusError(status: http.statusCode)
+        }
+        if http.statusCode != 206 {
+            let start = min(offset, data.count)
+            let stop = min(offset + length, data.count)
+            let slice = data.subdata(in: start..<stop)
+            return ["path": path, "size": data.count, "offset": offset, "data": slice.base64EncodedString()]
+        }
+        let total = Self.contentRangeTotal(http.value(forHTTPHeaderField: "Content-Range")) ?? data.count
+        return ["path": path, "size": total, "offset": offset, "data": data.base64EncodedString()]
+    }
+
+    private static func contentRangeTotal(_ header: String?) -> Int? {
+        guard let header, let slash = header.lastIndex(of: "/") else { return nil }
+        return Int(header[header.index(after: slash)...])
+    }
+
     /// The Mac has no in-app notice that fits a plugin (the only one belongs to a conversation and
     /// reads as a bookmark), so a notice is a system notification. A package's notices replace one
     /// another, so it cannot fill the list.

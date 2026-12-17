@@ -25,7 +25,7 @@ export const mobileVirtualScreen: Plugin = {
         title: { 'zh-Hans': '手机屏幕', en: 'Phone Screen' },
         icon: { sfSymbol: 'iphone' },
         locations: ['sidebar'],
-        clients: ['web'],
+        clients: ['web', 'macos'],
         instances: 'per-session',
         when: { hasSession: true },
       }],

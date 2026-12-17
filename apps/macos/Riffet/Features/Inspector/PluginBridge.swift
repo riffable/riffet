@@ -25,6 +25,8 @@ enum PluginBridgeLimits {
     static let text = 500
     /// Characters of an address `navigation.openExternal` opens.
     static let url = 2000
+    /// Bytes of one `files.read`, before base64 (`BRIDGE_LIMITS.fileBytes`).
+    static let fileBytes = 512 * 1024
     static let rows = 200
     /// The most a timeline page may weigh, as the server counts it.
     static let pageBytes = 128 * 1024
@@ -66,6 +68,7 @@ enum PluginBridgeMethod: String, CaseIterable {
     case sessionsGet = "sessions.get"
     case sessionsOutline = "sessions.outline"
     case sessionsTimeline = "sessions.timeline"
+    case filesRead = "files.read"
     case openSession = "navigation.openSession"
     case openPath = "navigation.openPath"
     case openExternal = "navigation.openExternal"
@@ -89,6 +92,8 @@ struct PluginBridgeContext: Equatable {
     var serviceId: String
     var projectId: String?
     var sessionId: String?
+    /// Project-relative path when mounted in the `file` view location.
+    var path: String? = nil
     var instanceId: String
     var visible: Bool
     /// The app's language as a BCP-47 tag.
@@ -98,6 +103,7 @@ struct PluginBridgeContext: Equatable {
         var value: [String: Any] = ["serviceId": serviceId, "instanceId": instanceId, "visible": visible, "locale": locale]
         if let projectId { value["projectId"] = projectId }
         if let sessionId { value["sessionId"] = sessionId }
+        if let path { value["path"] = path }
         return value
     }
 }
@@ -177,6 +183,8 @@ protocol PluginBridgeServices: AnyObject {
     func openPath(_ path: String)
     /// Opens an `http(s)` address in the default browser; the bridge has checked the address and the user's action.
     func openExternal(_ url: URL)
+    /// Bytes of a file in the view's project, encoded as `{ path, size, offset, data }`.
+    func readFile(path: String, offset: Int, length: Int) async throws -> [String: Any]
     func notify(_ tone: PluginNoticeTone, _ text: String)
     /// Runs the package's command `<pluginId>/<name>` on the server and answers what it answered
     /// (`CommandResult`), as parsed JSON; the host takes no action of its own from it.
@@ -187,6 +195,7 @@ extension PluginBridgeServices {
     func sessions() -> [PluginBridgeSession] { [] }
     func projects() -> [[String: String]] { [] }
     func runs(sessionId: String) async throws -> [[String: Any]] { throw PluginBridgeFailure(.unsupported, "This host has no run directory") }
+    func readFile(path: String, offset: Int, length: Int) async throws -> [String: Any] { throw PluginBridgeFailure(.unsupported, "This host cannot read files") }
 }
 
 @MainActor
@@ -301,6 +310,24 @@ final class PluginBridge {
                 let rows = input["rows"] == nil ? PluginBridgeLimits.rows : try Self.integer(input, "rows", min: 1, max: PluginBridgeLimits.rows)
                 _ = try ownSession(sessionId)
                 later(id) { [services] in try await services.timeline(sessionId: sessionId, lane: lane, from: from, rows: rows) }
+            case .filesRead:
+                let input = try Self.only(params ?? [:], ["path", "offset", "length"])
+                let own = services.context
+                guard own.projectId != nil else { throw PluginBridgeFailure(.forbidden, "This view has no project") }
+                let resolvedPath: String
+                if input["path"] == nil {
+                    guard let ownPath = own.path else { throw Self.invalid("path is required: this view shows no file") }
+                    resolvedPath = ownPath
+                } else {
+                    resolvedPath = try Self.projectPath(input)
+                }
+                // The file the view was opened for needs no extra grant; reading another file requires projects.read.
+                if resolvedPath != own.path && !grant.capabilities.contains("projects.read") {
+                    throw PluginBridgeFailure(.denied, "This package does not hold projects.read")
+                }
+                let offset = input["offset"] == nil ? 0 : try Self.integer(input, "offset", min: 0, max: 9_007_199_254_740_991)
+                let length = input["length"] == nil ? PluginBridgeLimits.fileBytes : try Self.integer(input, "length", min: 1, max: PluginBridgeLimits.fileBytes)
+                later(id) { [services] in try await services.readFile(path: resolvedPath, offset: offset, length: length) }
             case .openSession:
                 let sessionId = try Self.text(Self.only(params, ["sessionId"]), "sessionId", max: 200)
                 try requireInteraction()
@@ -496,7 +523,7 @@ final class PluginBridge {
         let value = try text(record, "path", max: PluginBridgeLimits.text)
         let scalars = Array(value.unicodeScalars)
         let driveLetter = scalars.count >= 2 && scalars[1] == ":" && scalars[0].isASCII && scalars[0].properties.isAlphabetic
-        if value.hasPrefix("/") || value.hasPrefix("\\") || driveLetter || value.contains("\\") || value.split(separator: "/", omittingEmptySubsequences: false).contains("..") {
+        if value.hasPrefix("/") || value.hasPrefix("\\") || value.hasPrefix("~") || driveLetter || value.contains("\\") || value.split(separator: "/", omittingEmptySubsequences: false).contains("..") {
             throw invalid("path must be relative to the project root")
         }
         var path = Substring(value)

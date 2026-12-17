@@ -517,13 +517,17 @@ data class AgentBackendDeclaration(
     val icon: ViewIcon? = null,
 )
 
+/** File extensions a `file`-location plugin view declares: lowercase, no leading dot. */
+@Serializable
+data class ViewFiles(val extensions: List<String> = emptyList())
+
 /** [id] is `<pluginId>/<name>`; [title] is BCP-47 tag -> text. */
 @Serializable
 data class ViewDeclaration(
     val id: String,
     val title: Map<String, String> = emptyMap(),
     val icon: ViewIcon? = null,
-    /** `session-view`, `sidebar`, `panel`, `main` or `navigation`. */
+    /** `session-view`, `sidebar`, `file`, `panel`, `main` or `navigation`. */
     val locations: List<String> = emptyList(),
     val defaultLocation: String? = null,
     /** `web` or `macos`. */
@@ -536,6 +540,8 @@ data class ViewDeclaration(
     /** Drawn by the host from this declaration instead of plugin code; a client without a renderer for [ViewRenderer.kind] does not show the view. */
     val renderer: ViewRenderer? = null,
     val requires: List<String> = emptyList(),
+    /** Present on `file`-location views to declare the lowercase file extensions they handle. */
+    val files: ViewFiles? = null,
 )
 
 /**

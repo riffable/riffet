@@ -15,6 +15,8 @@ struct PluginWebView: View {
     let instances: String
     let workbench: Workbench
     let project: Project
+    /// Project-relative file path when mounted in the `file` view location.
+    var filePath: String? = nil
 
     @Environment(\.inspectorPanelVisible) private var visible
     @Environment(\.palette) private var palette
@@ -23,16 +25,18 @@ struct PluginWebView: View {
     var body: some View {
         if let base = workbench.host.api?.baseUrl {
             let sessionId = workbench.showingHome ? nil : workbench.selected?.id
-            let instanceId = instances == "per-session" ? "\(viewId):\(sessionId ?? "")" : instances == "per-project" ? "\(viewId):\(project.id)" : viewId
+            // A file view is always one instance per file, matching `apps/web/src/plugins/PluginView.tsx`.
+            let instanceId = filePath.map { "\(viewId):\(project.id):\($0)" }
+                ?? (instances == "per-session" ? "\(viewId):\(sessionId ?? "")" : instances == "per-project" ? "\(viewId):\(project.id)" : viewId)
             let dark = colorScheme == .dark
             let colors = dark ? palette.values.dark : palette.values.light
             PluginPage(
                 package: package, base: base, workbench: workbench,
-                bridgeContext: PluginBridgeContext(serviceId: base, projectId: project.id, sessionId: sessionId, instanceId: instanceId, visible: visible, locale: AppLanguage.running.rawValue),
+                bridgeContext: PluginBridgeContext(serviceId: base, projectId: project.id, sessionId: sessionId, path: filePath, instanceId: instanceId, visible: visible, locale: AppLanguage.running.rawValue),
                 theme: PluginBridgeTheme(scheme: dark ? "dark" : "light", vars: Dictionary(uniqueKeysWithValues: colors.roleValues().map { ("--" + $0.key, $0.value) })),
                 background: palette.nsColor(\.bg)
             )
-            .id([base, project.id, sessionId ?? "", instanceId, package.fingerprint].joined(separator: "|"))
+            .id([base, project.id, sessionId ?? "", filePath ?? "", instanceId, package.fingerprint].joined(separator: "|"))
         } else {
             ContentUnavailableView("加载失败", icon: "exclamationmark.triangle")
         }
