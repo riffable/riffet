@@ -4,8 +4,17 @@ import {
   BINARY_FRAME_VERSION,
   BINARY_HEADER_BYTES,
   MAX_TEXT_LENGTH,
+  VS2_FLAG_CONFIG,
+  VS2_FLAG_DELTA,
+  VS2_FLAG_DISCONTINUITY,
+  VS2_FLAG_KEY,
+  VS2_HEADER_BYTES,
+  VS2_MAGIC,
+  VS2_VERSION,
   decodeBinaryFrame,
+  decodeVs2Frame,
   encodeBinaryFrame,
+  isVs2Frame,
   parseClientMessage,
   VIEWPORT_MAX_EDGE,
   VIEWPORT_MIN_EDGE,
@@ -153,5 +162,100 @@ describe('parseClientMessage dual-mode messages', () => {
       const parsed = parseClientMessage({ type: 'ping', sentAt });
       expect(parsed).toMatchObject({ ok: false, code: 'INVALID_PING' });
     }
+  });
+});
+
+describe('VS2 frame codec', () => {
+  /** Build a VS2 frame with the shared 24-byte layout (mirrors the server wire builder). */
+  function buildVs2(parts: {
+    flags?: number; streamId?: number; seq?: number; ptsUs?: number; payload?: Uint8Array;
+    version?: number; magic?: number; payloadLenOverride?: number;
+  } = {}): Uint8Array {
+    const payload = parts.payload ?? new Uint8Array([0x67, 0x42, 0xe0, 0x1e]);
+    const payloadLen = parts.payloadLenOverride ?? payload.byteLength;
+    const out = new Uint8Array(VS2_HEADER_BYTES + payload.byteLength);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, parts.magic ?? VS2_MAGIC, false);
+    view.setUint8(4, parts.version ?? VS2_VERSION);
+    view.setUint8(5, parts.flags ?? 0);
+    view.setUint16(6, parts.streamId ?? 0, false);
+    view.setUint32(8, parts.seq ?? 0, false);
+    view.setBigUint64(12, BigInt(parts.ptsUs ?? 0), false);
+    view.setUint32(20, payloadLen, false);
+    out.set(payload, VS2_HEADER_BYTES);
+    return out;
+  }
+
+  it('exports the frozen wire constants', () => {
+    expect(VS2_MAGIC).toBe(0x5256_5332);
+    expect(VS2_VERSION).toBe(2);
+    expect(VS2_HEADER_BYTES).toBe(24);
+    expect([VS2_FLAG_CONFIG, VS2_FLAG_KEY, VS2_FLAG_DELTA, VS2_FLAG_DISCONTINUITY]).toEqual([1, 2, 4, 8]);
+  });
+
+  it('detects VS2 magic and rejects P1 JPEG / short buffers', () => {
+    const vs2 = buildVs2();
+    expect(isVs2Frame(vs2)).toBe(true);
+    expect(isVs2Frame(vs2.buffer.slice(vs2.byteOffset, vs2.byteOffset + vs2.byteLength))).toBe(true);
+    const jpeg = encodeBinaryFrame({ displayId: 0, width: 1, height: 1, timestampMs: 1, secure: false }, new Uint8Array([0xff, 0xd8]));
+    expect(isVs2Frame(jpeg)).toBe(false);
+    expect(isVs2Frame(new Uint8Array([0x52, 0x56]))).toBe(false);
+    expect(isVs2Frame(new ArrayBuffer(0))).toBe(false);
+  });
+
+  it('decodes every header field and a payload view with non-zero byteOffset', () => {
+    const payload = new Uint8Array([0x65, 0x88, 0x84, 0x00]);
+    const frame = buildVs2({
+      flags: VS2_FLAG_KEY | VS2_FLAG_DISCONTINUITY,
+      streamId: 7, seq: 42, ptsUs: 12_345_678, payload,
+    });
+    const decoded = decodeVs2Frame(frame);
+    expect(decoded).toMatchObject({
+      version: 2, flags: VS2_FLAG_KEY | VS2_FLAG_DISCONTINUITY,
+      streamId: 7, seq: 42, ptsUs: 12_345_678, payloadLen: 4,
+    });
+    expect(Array.from(decoded.payload)).toEqual([0x65, 0x88, 0x84, 0x00]);
+
+    const padded = new Uint8Array(frame.byteLength + 9);
+    padded.set(frame, 9);
+    const sliced = decodeVs2Frame(padded.subarray(9, 9 + frame.byteLength));
+    expect(sliced.seq).toBe(42);
+    expect(Array.from(sliced.payload)).toEqual([0x65, 0x88, 0x84, 0x00]);
+  });
+
+  it('throws on truncated buffers, bad magic, wrong version and length mismatch', () => {
+    expect(() => decodeVs2Frame(new Uint8Array(VS2_HEADER_BYTES - 1))).toThrow(/shorter/);
+    expect(() => decodeVs2Frame(buildVs2({ magic: 0x1234_5678 }))).toThrow(/magic/);
+    expect(() => decodeVs2Frame(buildVs2({ version: 3 }))).toThrow(/version/);
+    expect(() => decodeVs2Frame(buildVs2({ payloadLenOverride: 99 }))).toThrow(/length mismatch/);
+  });
+});
+
+describe('parseClientMessage Wave 2 media/pointer/app messages', () => {
+  it('accepts watch avc/jpeg and rejects other codecs', () => {
+    expect(parseClientMessage({ type: 'watch', codec: 'avc' })).toEqual({ ok: true, message: { type: 'watch', codec: 'avc' } });
+    expect(parseClientMessage({ type: 'watch', codec: 'jpeg' })).toEqual({ ok: true, message: { type: 'watch', codec: 'jpeg' } });
+    for (const codec of ['h264', 'AVC', '', null, undefined, 3]) {
+      expect(parseClientMessage({ type: 'watch', codec })).toMatchObject({ ok: false, code: 'INVALID_CODEC' });
+    }
+  });
+
+  it('accepts pointer phases with normalized integer coordinates and rejects bad phases/coords', () => {
+    for (const phase of ['down', 'move', 'up', 'cancel']) {
+      expect(parseClientMessage({ type: 'pointer', phase, x: 1, y: 999 })).toEqual({
+        ok: true, message: { type: 'pointer', phase, x: 1, y: 999 },
+      });
+    }
+    for (const phase of ['tap', 'DOWN', '', null, undefined]) {
+      expect(parseClientMessage({ type: 'pointer', phase, x: 1, y: 1 })).toMatchObject({ ok: false, code: 'INVALID_POINTER_PHASE' });
+    }
+    for (const [x, y] of [[-1, 1], [1000, 1], [1.5, 1], [1, '2'], [null, 1], [1, undefined]]) {
+      expect(parseClientMessage({ type: 'pointer', phase: 'move', x, y })).toMatchObject({ ok: false, code: 'INVALID_COORDINATES' });
+    }
+  });
+
+  it('accepts bare idr and list_apps messages', () => {
+    expect(parseClientMessage({ type: 'idr' })).toEqual({ ok: true, message: { type: 'idr' } });
+    expect(parseClientMessage({ type: 'list_apps' })).toEqual({ ok: true, message: { type: 'list_apps' } });
   });
 });

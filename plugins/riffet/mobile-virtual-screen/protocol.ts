@@ -122,6 +122,81 @@ export interface NormPoint {
   y: number;
 }
 
+/*
+ * VS2 — the shared H.264 push frame format (same layout as the server's `vstream-wire.ts`). Every byte is
+ * big-endian; the 24-byte header is followed by Annex-B H.264 NAL units. This codec is pure TypeScript so
+ * both the server channel and the browser panel can decode it (no Node `Buffer`).
+ *
+ *   offset  size  field
+ *   0       4     magic 'R','V','S','2' (0x52 0x56 0x53 0x32)
+ *   4       1     version (2)
+ *   5       1     flags (CONFIG / KEY / DELTA / DISCONTINUITY)
+ *   6       2     streamId (uint16)
+ *   8       4     seq (uint32)
+ *   12      8     ptsUs (uint64, microseconds)
+ *   20      4     payloadLen (uint32)
+ *   24      …     Annex-B H.264 payload
+ */
+export const VS2_MAGIC = 0x5256_5332; // 'R' << 24 | 'V' << 16 | 'S' << 8 | '2'
+export const VS2_VERSION = 2;
+export const VS2_HEADER_BYTES = 24;
+export const VS2_FLAG_CONFIG = 0x01;
+export const VS2_FLAG_KEY = 0x02;
+export const VS2_FLAG_DELTA = 0x04;
+export const VS2_FLAG_DISCONTINUITY = 0x08;
+
+export interface Vs2Frame {
+  version: number;
+  flags: number;
+  streamId: number;
+  seq: number;
+  /** Presentation timestamp in microseconds; realistic PTS values stay within Number's safe range. */
+  ptsUs: number;
+  payloadLen: number;
+  /** A view into the Annex-B payload (the bytes after the header). */
+  payload: Uint8Array;
+}
+
+/** Cheap magic check for a binary message that may be either P1 JPEG ('RF') or P2 VS2 ('RVS2'). */
+export function isVs2Frame(buffer: ArrayBuffer | Uint8Array): boolean {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength < 4) return false;
+  return bytes[0] === 0x52 && bytes[1] === 0x56 && bytes[2] === 0x53 && bytes[3] === 0x32;
+}
+
+/** Decode and validate one complete VS2 frame; throws on a truncated/foreign buffer. */
+export function decodeVs2Frame(buffer: ArrayBuffer | Uint8Array): Vs2Frame {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength < VS2_HEADER_BYTES) {
+    throw new Error(`VS2 frame is shorter than its ${VS2_HEADER_BYTES}-byte header`);
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, false) !== VS2_MAGIC) throw new Error('VS2 frame magic mismatch');
+  const version = view.getUint8(4);
+  if (version !== VS2_VERSION) throw new Error(`VS2 frame version ${version} is unsupported (want ${VS2_VERSION})`);
+  const payloadLen = view.getUint32(20, false);
+  if (bytes.byteLength !== VS2_HEADER_BYTES + payloadLen) {
+    throw new Error(`VS2 length mismatch: header declares ${payloadLen} payload bytes, frame carries ${bytes.byteLength - VS2_HEADER_BYTES}`);
+  }
+  return {
+    version,
+    flags: view.getUint8(5),
+    streamId: view.getUint16(6, false),
+    seq: view.getUint32(8, false),
+    ptsUs: Number(view.getBigUint64(12, false)),
+    payloadLen,
+    payload: bytes.subarray(VS2_HEADER_BYTES),
+  };
+}
+
+export type VideoCodec = 'avc' | 'jpeg';
+export type PointerPhase = 'down' | 'move' | 'up' | 'cancel';
+
+export interface AppInfo {
+  packageName: string;
+  label: string;
+}
+
 export type ClientMessage =
   | { type: 'tap'; x: number; y: number }
   | { type: 'drag'; points: NormPoint[]; durationMs: number }
@@ -133,7 +208,11 @@ export type ClientMessage =
   | { type: 'rotate' }
   | { type: 'action'; name: QuickActionName }
   | { type: 'ping'; sentAt: number }
-  | { type: 'stop' };
+  | { type: 'stop' }
+  | { type: 'watch'; codec: VideoCodec }
+  | { type: 'pointer'; phase: PointerPhase; x: number; y: number }
+  | { type: 'idr' }
+  | { type: 'list_apps' };
 
 export type AdbState = 'ready' | 'no-adb' | 'absent' | 'unauthorized';
 
@@ -180,7 +259,20 @@ export interface PongMessage {
   fps?: number;
 }
 
-export type ServerMessage = StatusMessage | FrameMessage | ErrorMessage | PongMessage;
+export interface MediaInfoMessage {
+  type: 'media-info';
+  codec: VideoCodec;
+  width?: number;
+  height?: number;
+  fps?: number;
+}
+
+export interface AppsMessage {
+  type: 'apps';
+  apps: AppInfo[];
+}
+
+export type ServerMessage = StatusMessage | FrameMessage | ErrorMessage | PongMessage | MediaInfoMessage | AppsMessage;
 
 export type ParseResult =
   | { ok: true; message: ClientMessage }
@@ -277,6 +369,26 @@ export function parseClientMessage(data: unknown): ParseResult {
     }
     case 'stop':
       return { ok: true, message: { type: 'stop' } };
+    case 'watch': {
+      if (message.codec !== 'avc' && message.codec !== 'jpeg') {
+        return invalid('INVALID_CODEC', 'watch codec must be "avc" or "jpeg"');
+      }
+      return { ok: true, message: { type: 'watch', codec: message.codec } };
+    }
+    case 'pointer': {
+      const { phase } = message;
+      if (phase !== 'down' && phase !== 'move' && phase !== 'up' && phase !== 'cancel') {
+        return invalid('INVALID_POINTER_PHASE', 'pointer phase must be down, move, up or cancel');
+      }
+      if (!isCoord(message.x) || !isCoord(message.y)) {
+        return invalid('INVALID_COORDINATES', 'pointer x and y must be integers from 0 to 999');
+      }
+      return { ok: true, message: { type: 'pointer', phase, x: message.x, y: message.y } };
+    }
+    case 'idr':
+      return { ok: true, message: { type: 'idr' } };
+    case 'list_apps':
+      return { ok: true, message: { type: 'list_apps' } };
     default:
       return invalid('UNKNOWN_MESSAGE', `unknown message type: ${String(message.type).slice(0, 40)}`);
   }

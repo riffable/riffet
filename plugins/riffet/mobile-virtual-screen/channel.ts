@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { PluginChannelHandler, PluginHost, PluginVirtualDisplayHost, PluginVirtualDisplayStatus } from '@riffet/plugin-api';
+import type { PluginChannelHandler, PluginHost, PluginVirtualDisplayHost, PluginVirtualDisplayStatus, PluginVstreamHandle } from '@riffet/plugin-api';
 import {
   BACKPRESSURE_BYTES,
   CAPTURE_MAX_EDGE,
@@ -41,6 +41,12 @@ const KEY_TO_GLOBAL_ACTION: Record<number, 'back' | 'home' | 'recents'> = {
   3: 'home',
   187: 'recents',
 };
+
+/** H.264 push parameters for the side-panel stream. */
+const VSTREAM_FPS = 30;
+const VSTREAM_BITRATE = 1_500_000;
+/** WebSocket close code used when the phone revokes control. */
+const CLOSE_REVOKED_CODE = 4403;
 
 type AcquiredFrame =
   | { unchanged: true; timestampMs: number }
@@ -96,8 +102,25 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       /** Smoothed server→phone→server capture RTT (ms) and recent delivered-frame timestamps for FPS. */
       let smoothedCaptureMs: number | undefined;
       const recentFrameTimes: number[] = [];
+      /** Tracks an active pointer gesture when `/input` WS is absent so clicks/drags fall back to RPC. */
+      let fallbackPointer: {
+        target: ScreenTarget;
+        startedAt: number;
+        points: Array<{ x: number; y: number }>;
+      } | null = null;
       /** Inbound actions run in arrival order so a tap cannot overtake a preceding drag. */
       let chain: Promise<void> = Promise.resolve();
+
+      // -- H.264 push (VS2) state -------------------------------------------------
+      /** Negotiated codec; the panel opens with `watch` once WebCodecs support is known. */
+      let preferredCodec: 'avc' | 'jpeg' = 'jpeg';
+      let streamHandle: PluginVstreamHandle | undefined;
+      /** The hub reported `live`; the JPEG pump is parked while this is true. */
+      let vstreamActive = false;
+      /** Target whose VS2 source failed; do not re-attach until a mode switch or launch. */
+      let vstreamFailedForTarget: ScreenTarget | undefined;
+      /** Monotonic generation invalidating stale async `stream()` attachments and callbacks. */
+      let streamGeneration = 0;
 
       // -- dual-mode state -------------------------------------------------------
       let target: ScreenTarget = 'virtual';
@@ -208,6 +231,22 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         }
       };
 
+      /** Like {@link kick} but runs the pump on the next microtask instead of the action-delay timer. */
+      const kickNow = (): void => {
+        unchangedStreak = 0;
+        if (stopped || context.signal.aborted) return;
+        if (pumping) {
+          kickPending = true;
+          return;
+        }
+        kickPending = false;
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        void pump();
+      };
+
       /** Which capture path serves the current mode; `unavailable` parks the pump on idle polling. */
       const resolveCaptureRoute = ():
         | { kind: 'daemon'; target: ScreenTarget }
@@ -220,6 +259,97 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         }
         if (status?.running === true && virtualDisplay) return { kind: 'daemon', target: 'virtual' };
         return { kind: 'unavailable' };
+      };
+
+      // -- H.264 push (VS2) -------------------------------------------------------
+
+      /** Detach the current push stream and invalidate any in-flight attachment. */
+      const detachVstream = (): void => {
+        streamGeneration += 1;
+        vstreamActive = false;
+        if (streamHandle) {
+          try { streamHandle.detach(); } catch { /* hub already gone */ }
+          streamHandle = undefined;
+        }
+      };
+
+      /**
+       * Attach the zero-copy VS2 fan-out for a daemon route. Resolves `true` when a handle is owned
+       * (live or still attaching) so the JPEG pump parks; `false` means the pull path must capture.
+       */
+      const ensureVstream = async (route: { kind: 'daemon'; target: ScreenTarget }): Promise<boolean> => {
+        if (preferredCodec !== 'avc') return false;
+        if (!virtualDisplay?.stream) return false;
+        if (vstreamFailedForTarget === route.target) return false;
+        if (streamHandle) return true;
+
+        const generation = streamGeneration + 1;
+        streamGeneration = generation;
+        let handle: PluginVstreamHandle;
+        try {
+          handle = await virtualDisplay.stream(context.sessionId, {
+            target: route.target,
+            maxEdge: captureMaxEdge,
+            fps: VSTREAM_FPS,
+            bitrate: VSTREAM_BITRATE,
+          }, {
+            onFrame: (vs2Bytes) => {
+              if (stopped || generation !== streamGeneration) return;
+              try {
+                // Forward the exact VS2 bytes with no copy/re-encode.
+                socket.send(vs2Bytes);
+              } catch {
+                return;
+              }
+              const deliveredAt = now();
+              recentFrameTimes.push(deliveredAt);
+              const cutoff = deliveredAt - 2_000;
+              while (recentFrameTimes.length > 0 && recentFrameTimes[0]! < cutoff) recentFrameTimes.shift();
+            },
+            onState: (state, meta) => {
+              if (stopped || generation !== streamGeneration) return;
+              if (state === 'live') {
+                vstreamActive = true;
+                // Pull-RTT smoothing does not apply to the push path; pong omits captureMs.
+                smoothedCaptureMs = undefined;
+                sendJson({
+                  type: 'media-info',
+                  codec: 'avc',
+                  ...(meta?.width ? { width: meta.width } : {}),
+                  ...(meta?.height ? { height: meta.height } : {}),
+                  ...(typeof meta?.fps === 'number' ? { fps: meta.fps } : {}),
+                });
+                return;
+              }
+              if (state === 'revoked') {
+                detachVstream();
+                try { socket.close(CLOSE_REVOKED_CODE, 'Device control revoked'); } catch { /* socket gone */ }
+                return;
+              }
+              // `unavailable`/`lost`: this APK/OEM cannot push for the target. Remember it until a mode
+              // switch or launch so the pump does not retry forever, then re-enter JPEG immediately.
+              vstreamFailedForTarget = route.target;
+              detachVstream();
+              sendJson({ type: 'media-info', codec: 'jpeg' });
+              resetFrameTracking();
+              kickNow();
+            },
+            bufferedAmount: () => socket.bufferedAmount,
+          });
+        } catch (error) {
+          if (generation === streamGeneration && !stopped) {
+            vstreamFailedForTarget = route.target;
+            sendJson({ type: 'media-info', codec: 'jpeg' });
+          }
+          return false;
+        }
+
+        if (stopped || context.signal.aborted || generation !== streamGeneration) {
+          try { handle.detach(); } catch { /* stale attachment */ }
+          return false;
+        }
+        streamHandle = handle;
+        return true;
       };
 
       // -- accessibility (screen-agent) transport ---------------------------------
@@ -304,6 +434,8 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         if (stopped || context.signal.aborted || pumping) return;
         pumping = true;
         let delayMs = idleIntervalMs;
+        /** Set when the VS2 push owns frames: skip rescheduling the pull timer until an event kicks. */
+        let parkPump = false;
         try {
           // Probe status initially, when virtual mode is parked on a stopped display, or when main has no
           // transport yet. Healthy streaming (either transport) never re-probes on a timer.
@@ -318,55 +450,82 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
           const route = resolveCaptureRoute();
           if (route.kind === 'unavailable') {
             delayMs = idleIntervalMs;
-          } else if (socket.bufferedAmount > backpressureBytes) {
-            // Slow client: drop this capture rather than grow the queue; keep the active cadence.
-            delayMs = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
           } else {
-            const startedAt = now();
-            try {
-              const acquired = await acquireFrame(route);
-              const elapsedMs = Math.max(0, now() - startedAt);
-              smoothedCaptureMs = smoothedCaptureMs === undefined
-                ? elapsedMs
-                : Math.round(smoothedCaptureMs * 0.65 + elapsedMs * 0.35);
-              if (acquired.unchanged === true) {
-                unchangedStreak += 1;
-              } else {
-                unchangedStreak = 0;
-                lastTimestampMs = acquired.timestampMs;
-                const deliveredAt = now();
-                recentFrameTimes.push(deliveredAt);
-                const cutoff = deliveredAt - 2_000;
-                while (recentFrameTimes.length > 0 && recentFrameTimes[0]! < cutoff) recentFrameTimes.shift();
-                // Raw JPEG over a binary frame cuts the base64 payload overhead by a third.
-                if (!stopped) {
-                  socket.send(encodeBinaryFrame(
-                    {
-                      displayId: acquired.displayId,
-                      width: acquired.width,
-                      height: acquired.height,
-                      timestampMs: acquired.timestampMs,
-                      secure: acquired.secure,
-                    },
-                    acquired.jpegBytes,
-                  ));
+            const vstreamOwns = route.kind === 'daemon' && await ensureVstream(route);
+            if (vstreamOwns) {
+              // The push stream delivers frames and FPS itself; pause the JPEG pull timer. A stream state
+              // change, mode switch or action calls kick() to re-enter the pump.
+              parkPump = true;
+            } else if (socket.bufferedAmount > backpressureBytes) {
+              // Slow client: drop this capture rather than grow the queue; keep the active cadence.
+              delayMs = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
+            } else {
+              const startedAt = now();
+              try {
+                let acquired = await acquireFrame(route);
+                const elapsedMs = Math.max(0, now() - startedAt);
+                smoothedCaptureMs = smoothedCaptureMs === undefined
+                  ? elapsedMs
+                  : Math.round(smoothedCaptureMs * 0.65 + elapsedMs * 0.35);
+
+                // Old-APK main fallback: an APK that ignored `target: 'main'` answers with its virtual
+                // display (displayId !== 0). When the accessibility screen-agent is available, switch main
+                // transport and capture the real main screen immediately instead of showing the wrong one.
+                let deliveredRoute: 'daemon' | 'accessibility' = route.kind;
+                if (
+                  acquired.unchanged === false
+                  && route.kind === 'daemon'
+                  && route.target === 'main'
+                  && acquired.displayId !== 0
+                  && findAccessibilityDevice()
+                ) {
+                  mainTransport = 'accessibility';
+                  resetFrameTracking();
+                  pushStatus(status);
+                  acquired = await captureViaAccessibility();
+                  deliveredRoute = 'accessibility';
                 }
+
+                if (acquired.unchanged === true) {
+                  unchangedStreak += 1;
+                } else {
+                  unchangedStreak = 0;
+                  lastTimestampMs = acquired.timestampMs;
+                  const deliveredAt = now();
+                  recentFrameTimes.push(deliveredAt);
+                  const cutoff = deliveredAt - 2_000;
+                  while (recentFrameTimes.length > 0 && recentFrameTimes[0]! < cutoff) recentFrameTimes.shift();
+                  // Raw JPEG over a binary frame cuts the base64 payload overhead by a third.
+                  if (!stopped) {
+                    socket.send(encodeBinaryFrame(
+                      {
+                        displayId: acquired.displayId,
+                        width: acquired.width,
+                        height: acquired.height,
+                        timestampMs: acquired.timestampMs,
+                        secure: acquired.secure,
+                      },
+                      acquired.jpegBytes,
+                    ));
+                  }
+                }
+                const activeInterval = deliveredRoute === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
+                const targetInterval = unchangedStreak >= staticUnchangedFrames ? staticIntervalMs : activeInterval;
+                // Subtract capture RTT so the sleep is the remainder, not an addition on top of latency.
+                delayMs = Math.max(0, targetInterval - elapsedMs);
+              } catch (error) {
+                sendError('CAPTURE_FAILED', error);
+                // A failing capture often means the display/transport changed; re-probe once.
+                status = await refreshStatus();
+                if (target === 'virtual' && status?.running !== true) resetFrameTracking();
+                delayMs = frameIntervalMs;
               }
-              const activeInterval = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
-              const targetInterval = unchangedStreak >= staticUnchangedFrames ? staticIntervalMs : activeInterval;
-              // Subtract capture RTT so the sleep is the remainder, not an addition on top of latency.
-              delayMs = Math.max(0, targetInterval - elapsedMs);
-            } catch (error) {
-              sendError('CAPTURE_FAILED', error);
-              // A failing capture often means the display/transport changed; re-probe once.
-              status = await refreshStatus();
-              if (target === 'virtual' && status?.running !== true) resetFrameTracking();
-              delayMs = frameIntervalMs;
             }
           }
         } finally {
           pumping = false;
           if (stopped || context.signal.aborted) return;
+          if (parkPump) return; // Wait for a kick from a stream/control event.
           if (kickPending) {
             kickPending = false;
             schedule(kickDelayMs);
@@ -445,6 +604,7 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
             return;
           }
           case 'rotate': {
+            detachVstream();
             const vd = requireVirtualDisplay();
             if (!vd.rotate) throw new Error('Rotate is not supported by this host');
             await vd.rotate(context.sessionId, { target });
@@ -465,6 +625,8 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
             // Ping is answered synchronously in handleMessage; exhaustiveness guard only.
             return;
           case 'launch':
+            // A launch is a new display epoch: allow VS2 negotiation again for this target.
+            vstreamFailedForTarget = undefined;
             if (accessibilityMain) {
               await invokeScreenAgent('launch', { packageName: message.packageName });
             } else {
@@ -477,10 +639,13 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
             kick();
             return;
           case 'stop':
+            detachVstream();
             await requireVirtualDisplay().stop(context.sessionId);
             resetFrameTracking();
             status = undefined;
             status = await refreshStatus();
+            // The push pump was parked; restart the pull/idle loop after the stop.
+            kick();
             return;
         }
       };
@@ -489,9 +654,12 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       const applyMode = (next: ScreenTarget): void => {
         modeChosen = true;
         target = next;
+        // A different target needs its own VS2 source; the failure latch resets with the mode epoch.
+        detachVstream();
+        vstreamFailedForTarget = undefined;
         resetFrameTracking();
         pushStatus(status);
-        kick();
+        kickNow();
       };
 
       const handleMessage = (data: string | Uint8Array): void => {
@@ -528,6 +696,85 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
           });
           return;
         }
+        if (result.message.type === 'watch') {
+          preferredCodec = result.message.codec;
+          // A codec change always re-evaluates the route; jpeg detaches the push and resumes the pump.
+          detachVstream();
+          resetFrameTracking();
+          kickNow();
+          return;
+        }
+        if (result.message.type === 'idr') {
+          try { streamHandle?.requestIdr(); } catch { /* handle gone */ }
+          return;
+        }
+        if (result.message.type === 'pointer') {
+          // Real-time pointer events bypass the ordered action chain so a slow launch/rotate cannot lag them.
+          // If the device `/input` WS is not open (e.g. ADB Path B or momentary reconnect), synthesize a
+          // tap/drag RPC on `up` so clicks and drags are never silently dropped.
+          const message = result.message;
+          const activeTarget = target;
+          const accessibilityMain = activeTarget === 'main' && mainTransport === 'accessibility';
+          const fallbackRecord = (): void => {
+            if (message.phase === 'down') {
+              fallbackPointer = { target: activeTarget, startedAt: now(), points: [{ x: message.x, y: message.y }] };
+              return;
+            }
+            if (message.phase === 'move') {
+              if (fallbackPointer && fallbackPointer.points.length < 48) {
+                fallbackPointer.points.push({ x: message.x, y: message.y });
+              }
+              return;
+            }
+            if (message.phase === 'cancel') {
+              fallbackPointer = null;
+              return;
+            }
+            const gesture = fallbackPointer;
+            fallbackPointer = null;
+            if (!gesture || !virtualDisplay) return;
+            const last = gesture.points[gesture.points.length - 1];
+            if (!last || last.x !== message.x || last.y !== message.y) gesture.points.push({ x: message.x, y: message.y });
+            const start = gesture.points[0]!;
+            const end = gesture.points[gesture.points.length - 1]!;
+            const moved = Math.hypot(end.x - start.x, end.y - start.y) > 8;
+            const durationMs = Math.max(40, Math.min(10_000, Math.round(now() - gesture.startedAt)));
+            const rpc = moved && gesture.points.length >= 2
+              ? () => virtualDisplay.drag(context.sessionId, { points: gesture.points, durationMs, target: gesture.target })
+              : () => virtualDisplay.tap(context.sessionId, { x: start.x, y: start.y, target: gesture.target });
+            chain = chain.then(rpc).catch((error) => { sendError(errorCodeOf(error), error); });
+          };
+
+          if (virtualDisplay?.pointer && !accessibilityMain) {
+            void virtualDisplay.pointer(context.sessionId, {
+              target: activeTarget,
+              phase: message.phase,
+              x: message.x,
+              y: message.y,
+            }).then((accepted) => {
+              if (accepted) {
+                if (message.phase === 'up' || message.phase === 'cancel') fallbackPointer = null;
+              } else {
+                fallbackRecord();
+              }
+            }).catch((error) => { sendError('POINTER_FAILED', error); });
+          } else if (!accessibilityMain) {
+            fallbackRecord();
+          }
+          return;
+        }
+        if (result.message.type === 'list_apps') {
+          void (async () => {
+            try {
+              const apps = virtualDisplay?.listApps ? await virtualDisplay.listApps(context.sessionId) : [];
+              sendJson({ type: 'apps', apps: Array.isArray(apps) ? apps : [] });
+            } catch {
+              // Older APKs without the app-list op answer with an empty launcher rather than an error.
+              sendJson({ type: 'apps', apps: [] });
+            }
+          })();
+          return;
+        }
         const job = chain.then(() => dispatch(result.message));
         // Keep the chain alive and isolated: one failed action must not block the next one.
         chain = job.catch((error) => { sendError(errorCodeOf(error), error); });
@@ -537,6 +784,7 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         stopped = true;
         if (timer) clearTimeout(timer);
         timer = undefined;
+        detachVstream();
       };
       context.signal.addEventListener('abort', onAbort, { once: true });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { PLUGIN_CHANNEL_ROUTE } from '@riffet/contracts';
 import { useMessages, usePluginHost, type ViewProps } from '@riffet/plugin-web';
 import {
@@ -6,22 +6,45 @@ import {
   PLUGIN_ID,
   VIEWPORT_QUANTUM,
   decodeBinaryFrame,
+  isVs2Frame,
+  type AppInfo,
   type ClientMessage,
   type ScreenTarget,
   type ServerMessage,
   type StatusMessage,
+  type VideoCodec,
 } from '../protocol.js';
 import { catalogs } from './messages';
+import { AppLauncher } from './vstream/AppLauncher.js';
+import {
+  IconApps,
+  IconBack,
+  IconBell,
+  IconButton,
+  IconHome,
+  IconPower,
+  IconRecents,
+  IconRotate,
+  IconSave,
+  IconSend,
+  IconStop,
+  IconText,
+  IconVolumeDown,
+  IconVolumeUp,
+} from './vstream/Icons.js';
+import { VideoStage, isWebCodecsSupported } from './vstream/VideoStage.js';
 
 /*
- * The unified Phone Screen panel: binary JPEG frames from the `live` channel are drawn onto a canvas and
- * pointer gestures map straight onto the daemon's normalized 0..999 grid. The top segmented control switches
+ * The unified Phone Screen panel: binary JPEG frames and VS2 H.264 push frames from the `live` channel are
+ * drawn onto a canvas. In H.264 mode pointer gestures stream as discrete down/move/up events on the fast
+ * lane; JPEG/accessibility mode keeps the sampled tap/drag messages. The top segmented control switches
  * between the phone's main screen and the background virtual display; the right icon rail and bottom Android
  * nav (inside the same column as the screen so they stay center-aligned) send keys / actions / text.
  */
 
 const TAP_SLOP = 8; // normalized units below which a press counts as a tap
 const MIN_POINT_DISTANCE = 4;
+const POINTER_MOVE_THROTTLE_MS = 16;
 /** The sidebar asks for a long edge in this range, quantized to {@link VIEWPORT_QUANTUM}. */
 const VIEWPORT_MIN_EDGE = 448;
 const VIEWPORT_MAX_EDGE = 960;
@@ -89,124 +112,6 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-// -- Refined 24×24 thin-stroke icons (matches Riffet workbench icon weight) --
-
-type IconProps = { className?: string };
-
-function Svg({ className, children }: IconProps & { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="15"
-      height="15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.65"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      {children}
-    </svg>
-  );
-}
-
-const IconPower = (p: IconProps) => (
-  <Svg {...p}><path d="M12 3v8" /><path d="M6.8 6.4a7.5 7.5 0 1 0 10.4 0" /></Svg>
-);
-const IconVolumeUp = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M11 5.5 6.5 9H3.5v6h3L11 18.5v-13Z" />
-    <path d="M15.2 9.2a4.2 4.2 0 0 1 0 5.6" />
-    <path d="M18 6.5a8 8 0 0 1 0 11" />
-  </Svg>
-);
-const IconVolumeDown = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M11 5.5 6.5 9H3.5v6h3L11 18.5v-13Z" />
-    <path d="M15.2 9.4a3.8 3.8 0 0 1 0 5.2" />
-  </Svg>
-);
-const IconRotate = (p: IconProps) => (
-  <Svg {...p}><path d="M20 12a8 8 0 1 1-2.34-5.66" /><path d="M20 4v4.5h-4.5" /></Svg>
-);
-const IconBell = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4.5 1.8 6 1.8 6H4.7s1.8-1.5 1.8-6Z" />
-    <path d="M10 18.5a2 2 0 0 0 4 0" />
-  </Svg>
-);
-const IconSave = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M12 4v10" />
-    <path d="M8.2 10.2 12 14l3.8-3.8" />
-    <path d="M4.5 16.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2" />
-  </Svg>
-);
-const IconText = (p: IconProps) => (
-  <Svg {...p}><path d="M5 6h14" /><path d="M12 6v12.5" /><path d="M8.5 18.5h7" /></Svg>
-);
-const IconApps = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
-    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
-    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
-    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
-  </Svg>
-);
-const IconStop = (p: IconProps) => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="8.5" />
-    <rect x="9" y="9" width="6" height="6" rx="1" />
-  </Svg>
-);
-const IconBack = (p: IconProps) => (
-  <Svg {...p}><path d="M15 5.5 8.5 12 15 18.5" /></Svg>
-);
-const IconHome = (p: IconProps) => (
-  <Svg {...p}><circle cx="12" cy="12" r="6.8" /></Svg>
-);
-const IconRecents = (p: IconProps) => (
-  <Svg {...p}><rect x="5.5" y="5.5" width="13" height="13" rx="2.4" /></Svg>
-);
-const IconSend = (p: IconProps) => (
-  <Svg {...p}><path d="M4.5 12h15" /><path d="M13.5 6.5 19.5 12l-6 5.5" /></Svg>
-);
-const IconLaunch = (p: IconProps) => (
-  <Svg {...p}><path d="M6.5 17.5 17.5 6.5" /><path d="M9 6.5h8.5V15" /></Svg>
-);
-
-function IconButton({ label, onClick, disabled, active, danger, type = 'button', children, className = '' }: {
-  label: string;
-  onClick?: () => void;
-  disabled?: boolean;
-  active?: boolean;
-  danger?: boolean;
-  type?: 'button' | 'submit';
-  children: ReactNode;
-  className?: string;
-}) {
-  const tone = danger
-    ? 'text-danger/85 hover:bg-danger-soft hover:text-danger'
-    : active
-      ? 'bg-hover text-fg'
-      : 'text-fg-3 hover:bg-hover hover:text-fg';
-  return (
-    <button
-      type={type}
-      title={label}
-      aria-label={label}
-      aria-pressed={active || undefined}
-      onClick={onClick}
-      disabled={disabled}
-      className={`grid size-7 shrink-0 place-items-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-35 ${tone} ${className}`}
-    >
-      {children}
-    </button>
-  );
-}
-
 export default function VirtualScreenPanel({ context }: ViewProps) {
   if (!context.sessionId) return null;
   return <LiveScreen key={context.sessionId} sessionId={context.sessionId} visible={context.visible} signal={context.signal} />;
@@ -226,7 +131,8 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   const [mainTransport, setMainTransport] = useState<'daemon' | 'accessibility' | 'none'>('none');
   const [popover, setPopover] = useState<'text' | 'app' | null>(null);
   const [textValue, setTextValue] = useState('');
-  const [packageName, setPackageName] = useState('');
+  const [apps, setApps] = useState<AppInfo[]>([]);
+  const [mediaCodec, setMediaCodec] = useState<VideoCodec>('jpeg');
   const socket = useRef<WebSocket | undefined>(undefined);
   const gesture = useRef<Gesture | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -238,6 +144,16 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   const latestFrame = useRef<FrameJob | null>(null);
   const draining = useRef(false);
   const viewportEdge = useRef<number | undefined>(undefined);
+  const videoStageRef = useRef<VideoStage | null>(null);
+  /** Codec mirror for pointer handlers that are not recreated with every render. */
+  const mediaCodecRef = useRef<VideoCodec>('jpeg');
+  const pointerMoveAtRef = useRef(0);
+  const appsRequestedRef = useRef(false);
+
+  const updateMediaCodec = useCallback((codec: VideoCodec) => {
+    mediaCodecRef.current = codec;
+    setMediaCodec(codec);
+  }, []);
 
   const applyTarget = useCallback((next: ScreenTarget) => {
     targetRef.current = next;
@@ -248,6 +164,12 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     const ws = socket.current;
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   }, []);
+
+  const requestApps = useCallback(() => {
+    if (appsRequestedRef.current) return;
+    appsRequestedRef.current = true;
+    send({ type: 'list_apps' });
+  }, [send]);
 
   const reportViewport = useCallback(() => {
     const element = stageRef.current;
@@ -263,6 +185,20 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     let closed = false;
     let retry: number | undefined;
     let delay = 1000;
+
+    const videoStage = new VideoStage(() => canvasRef.current, {
+      onFrameReady: (width, height) => {
+        setAspectRatio(`${width} / ${height}`);
+        setFrameReady(true);
+      },
+      onSecureChange: black => setFrameSecure(black),
+      onFallbackToJpeg: () => {
+        updateMediaCodec('jpeg');
+        send({ type: 'watch', codec: 'jpeg' });
+      },
+      onRequestIdr: () => send({ type: 'idr' }),
+    });
+    videoStageRef.current = videoStage;
 
     /** Draw the newest job, dropping any stale bitmap whose decode was overtaken. */
     const drainFrames = async (): Promise<void> => {
@@ -331,10 +267,19 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         // A reconnect is a fresh channel whose default would otherwise forget the user's mode; restore it.
         if (everOpenedRef.current) send({ type: 'mode', target: targetRef.current });
         everOpenedRef.current = true;
+        // Ask for H.264 when the browser can decode it; the server confirms via media-info and the
+        // panel only switches its pointer lane/badge once that confirmation arrives (older hosts stay JPEG).
+        send({ type: 'watch', codec: isWebCodecsSupported() ? 'avc' : 'jpeg' });
+        if (appsRequestedRef.current) send({ type: 'list_apps' });
         send({ type: 'ping', sentAt: performance.now() });
       };
       ws.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
+          if (isVs2Frame(event.data)) {
+            setError(null);
+            videoStage.pushVs2(event.data);
+            return;
+          }
           try {
             const frame = decodeBinaryFrame(event.data);
             setError(null);
@@ -371,6 +316,12 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
             timestampMs: message.timestampMs,
             secure: message.secure,
           });
+        } else if (message.type === 'media-info') {
+          updateMediaCodec(message.codec);
+        } else if (message.type === 'apps') {
+          setApps(message.apps);
+          // Only cache non-empty results so a transient empty response retries on next open.
+          appsRequestedRef.current = message.apps.length > 0;
         } else if (message.type === 'pong') {
           const linkMs = Math.max(0, Math.round(performance.now() - message.sentAt));
           const captureMs = typeof message.captureMs === 'number' ? Math.max(0, Math.round(message.captureMs)) : undefined;
@@ -384,6 +335,8 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         if (socket.current === ws) socket.current = undefined;
         setLinkDown(true);
         setLatency(null);
+        // Require a fresh media-info confirmation before using the pointer fast lane again.
+        updateMediaCodec('jpeg');
         // 4404 (no such conversation) and 4503 (plugin off) do not improve with a quick retry.
         if (closed || event.code === 4404) return;
         retry = window.setTimeout(connect, event.code === 4503 ? 10_000 : delay);
@@ -396,10 +349,12 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
       window.clearTimeout(retry);
       socket.current?.close();
       socket.current = undefined;
+      videoStage.dispose();
+      videoStageRef.current = null;
     };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
-  }, [sessionId, visible, signal, send, applyTarget]);
+  }, [sessionId, visible, signal, send, applyTarget, updateMediaCodec]);
 
   // Match the capture edge to the actual stage long edge, debounced and quantized.
   useEffect(() => {
@@ -419,9 +374,18 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     };
   }, [visible, reportViewport]);
 
+  // Fetch the app list when the launcher popover opens or the empty virtual stage is shown.
+  useEffect(() => {
+    if (popover === 'app') requestApps();
+  }, [popover, requestApps]);
+
   const virtualRunning = status?.running === true;
   const mainReady = mainTransport !== 'none';
   const live = target === 'virtual' ? virtualRunning : mainReady;
+
+  useEffect(() => {
+    if (target === 'virtual' && !live) requestApps();
+  }, [target, live, requestApps]);
 
   // Periodic lightweight ping while live to measure capture + link latency without clock skew.
   useEffect(() => {
@@ -449,6 +413,10 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current = { pointerId: event.pointerId, start: point, last: point, points: [point], startedAt: performance.now(), moved: false };
+    if (mediaCodecRef.current === 'avc') {
+      pointerMoveAtRef.current = performance.now();
+      send({ type: 'pointer', phase: 'down', ...point });
+    }
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -461,14 +429,26 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
       current.points.push(point);
       current.last = point;
     }
+    if (mediaCodecRef.current === 'avc') {
+      const now = performance.now();
+      if (now - pointerMoveAtRef.current >= POINTER_MOVE_THROTTLE_MS) {
+        pointerMoveAtRef.current = now;
+        send({ type: 'pointer', phase: 'move', ...point });
+      }
+    }
   };
 
   const finishGesture = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled: boolean) => {
     const current = gesture.current;
     if (!current || current.pointerId !== event.pointerId) return;
     gesture.current = null;
-    if (cancelled) return;
     const end = toNorm(event.currentTarget, event.clientX, event.clientY) ?? current.last;
+    // H.264 fast lane: the device injects down/move/up directly; no discrete tap/drag is needed.
+    if (mediaCodecRef.current === 'avc') {
+      send({ type: 'pointer', phase: cancelled ? 'cancel' : 'up', ...end });
+      return;
+    }
+    if (cancelled) return;
     if (!current.moved) {
       send({ type: 'tap', ...current.start });
       return;
@@ -504,6 +484,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     setPopover(null);
     applyTarget(next);
     latestFrame.current = null;
+    videoStageRef.current?.reset();
     setFrameReady(false);
     setFrameSecure(false);
     setLatency(null);
@@ -519,19 +500,22 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     send({ type: 'launch', packageName: value });
   };
 
+  const launchFromList = (packageName: string) => {
+    launchPackage(packageName);
+    setPopover(null);
+  };
+
+  const openSettings = () => {
+    launchPackage('com.android.settings');
+    setPopover(null);
+  };
+
   const submitText = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = textValue;
     if (!value) return;
     send({ type: 'text', text: value });
     setTextValue('');
-    setPopover(null);
-  };
-
-  const submitApp = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    launchPackage(packageName);
-    setPackageName('');
     setPopover(null);
   };
 
@@ -603,6 +587,9 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         ) : target === 'virtual' && status?.displayId != null ? (
           <span className="rounded bg-hover px-1.5 py-px font-mono text-[10px] leading-4 text-fg-3">#{status.displayId}</span>
         ) : null}
+        {mediaCodec === 'avc' && (
+          <span className="rounded bg-hover px-1.5 py-px font-mono text-[10px] leading-4 text-fg-3">H.264</span>
+        )}
         {live && !linkDown && latency && (
           <span
             title={latencyTooltip}
@@ -654,28 +641,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
               </>
             ) : target === 'virtual' ? (
               <div className="flex w-full max-w-[248px] flex-col items-center gap-2.5 px-1">
-                <form className="flex w-full items-center gap-1" onSubmit={(event) => { event.preventDefault(); launchPackage(packageName); setPackageName(''); }}>
-                  <ui.Input
-                    value={packageName}
-                    onChange={(event) => setPackageName(event.target.value)}
-                    placeholder={m.appPlaceholder}
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    className="h-8 min-w-0 flex-1 text-xs"
-                    aria-label={m.appPlaceholder}
-                  />
-                  <IconButton label={m.launch} type="submit">
-                    <IconLaunch />
-                  </IconButton>
-                </form>
-                <button
-                  type="button"
-                  onClick={() => launchPackage('com.android.settings')}
-                  className="rounded-md border border-line px-2 py-0.5 text-[11px] text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-                >
-                  {m.settingsChip}
-                </button>
+                <AppLauncher apps={apps} onLaunch={launchFromList} onSettings={openSettings} embedded />
                 <div className="flex items-center gap-1.5 text-[11px] text-fg-3">
                   <ui.StatusDot tone={adbTone} />
                   <span>{adbLabel}{adbDetail}</span>
@@ -708,28 +674,9 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
             </form>
           )}
           {popover === 'app' && (
-            <form className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-line bg-bg px-2.5 py-1.5" onSubmit={submitApp}>
-              <ui.Input
-                autoFocus
-                value={packageName}
-                onChange={(event) => setPackageName(event.target.value)}
-                placeholder={m.appPlaceholder}
-                spellCheck={false}
-                autoComplete="off"
-                autoCapitalize="off"
-                className="h-8 min-w-0 flex-1 text-xs"
-                aria-label={m.appPlaceholder}
-                onKeyDown={(event) => { if (event.key === 'Escape') setPopover(null); }}
-              />
-              <IconButton type="submit" label={m.launch}><IconLaunch /></IconButton>
-              <button
-                type="button"
-                onClick={() => { launchPackage('com.android.settings'); setPopover(null); }}
-                className="rounded-md border border-line px-2 py-1 text-[11px] text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-              >
-                {m.settingsChip}
-              </button>
-            </form>
+            <div className="shrink-0 border-t border-line bg-bg px-2.5 py-2">
+              <AppLauncher apps={apps} onLaunch={launchFromList} onSettings={openSettings} onClose={() => setPopover(null)} />
+            </div>
           )}
 
           {/* Bottom classic Android navigation — centered directly under the phone stage */}

@@ -4,6 +4,8 @@ import type {
   PluginChannelSocket,
   PluginDeviceCallResult,
   PluginHost,
+  PluginVstreamCallbacks,
+  PluginVirtualDisplayApp,
   PluginVirtualDisplayFrame,
   PluginVirtualDisplayHost,
   PluginVirtualDisplayStatus,
@@ -15,6 +17,9 @@ import {
   FRAME_INTERVAL_MS,
   POST_ACTION_KICK_MS,
   STATIC_INTERVAL_MS,
+  VS2_HEADER_BYTES,
+  VS2_MAGIC,
+  VS2_VERSION,
   decodeBinaryFrame,
 } from './protocol.js';
 
@@ -83,6 +88,44 @@ interface FakeVD {
   rotate: MockFn;
   action: MockFn;
   stop: MockFn;
+  stream: MockFn;
+  pointer: MockFn;
+  listApps: MockFn;
+}
+
+/** Build one VS2 binary frame for channel forwarding tests. */
+function vs2Frame(payload: Uint8Array = new Uint8Array([0x67, 0x42, 0xe0, 0x1e]), flags = 0): Uint8Array {
+  const out = new Uint8Array(VS2_HEADER_BYTES + payload.byteLength);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, VS2_MAGIC, false);
+  view.setUint8(4, VS2_VERSION);
+  view.setUint8(5, flags);
+  view.setUint32(8, 1, false);
+  view.setBigUint64(12, 123_456n, false);
+  view.setUint32(20, payload.byteLength, false);
+  out.set(payload, VS2_HEADER_BYTES);
+  return out;
+}
+
+interface FakeStream {
+  stream: MockFn;
+  detach: MockFn;
+  requestIdr: MockFn;
+  callbacks: PluginVstreamCallbacks | undefined;
+}
+
+/** A `virtualDisplay.stream` mock that captures its callbacks for state/frame emission. */
+function fakeStream(): FakeStream {
+  const fake: FakeStream = {
+    detach: vi.fn(),
+    requestIdr: vi.fn(),
+    callbacks: undefined,
+    stream: vi.fn(async (_sessionId: string, _req: unknown, cb: PluginVstreamCallbacks) => {
+      fake.callbacks = cb;
+      return { detach: fake.detach, requestIdr: fake.requestIdr };
+    }),
+  };
+  return fake;
 }
 
 interface FakeSocket extends PluginChannelSocket {
@@ -128,6 +171,9 @@ function fakeVirtualDisplay(overrides: Partial<Record<keyof FakeVD, MockFn>> = {
     rotate: overrides.rotate ?? vi.fn(async () => ({ displayId: 42, width: 960, height: 540 })),
     action: overrides.action ?? vi.fn(async () => undefined),
     stop: overrides.stop ?? vi.fn(async () => undefined),
+    stream: overrides.stream ?? vi.fn(async () => ({ detach: vi.fn(), requestIdr: vi.fn() })),
+    pointer: overrides.pointer ?? vi.fn(async () => true),
+    listApps: overrides.listApps ?? vi.fn(async (): Promise<PluginVirtualDisplayApp[]> => []),
   };
 }
 
@@ -812,6 +858,254 @@ describe('mobile-virtual-screen channel', () => {
     await flushMicrotasks();
     expect(sentMessages(socket2).at(-1)).toMatchObject({ mainTransport: 'none' });
     ac2.abort();
+  });
+
+  // -------------------------------------------------------------------------
+  // Wave 2: VS2 H.264 push integration, pointer fast lane, app list, old-APK fallback
+  // -------------------------------------------------------------------------
+
+  /** Open a channel, settle the initial JPEG pump, switch to avc and wait for the stream attach. */
+  async function openAvcStream(vstream: FakeStream, hostOptions: FakeHostOptions = {}): Promise<{
+    handler: OpenedHandler; socket: FakeSocket; ac: AbortController; vd: FakeVD;
+  }> {
+    const vd = fakeVirtualDisplay({ stream: vstream.stream });
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal, hostOptions);
+    await flushMicrotasks();
+    socket.sent.length = 0;
+    socket.binary.length = 0;
+
+    handler.message!(JSON.stringify({ type: 'watch', codec: 'avc' }));
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    await flushMicrotasks();
+    expect(vstream.stream).toHaveBeenCalledTimes(1);
+    return { handler, socket, ac, vd };
+  }
+
+  it('attaches VS2 for avc with tuned params, forwards frames zero-copy, reports media-info/FPS and pauses JPEG', async () => {
+    const vstream = fakeStream();
+    const { handler, socket, ac, vd } = await openAvcStream(vstream);
+
+    expect(vstream.stream.mock.calls[0]![0]).toBe(SESSION_ID);
+    expect(vstream.stream.mock.calls[0]![1]).toMatchObject({
+      target: 'virtual', maxEdge: 640, fps: 30, bitrate: 1_500_000,
+    });
+
+    vstream.callbacks!.onState('live', { width: 540, height: 960, fps: 30 });
+    await flushMicrotasks();
+    expect(sentMessages(socket)).toContainEqual({
+      type: 'media-info', codec: 'avc', width: 540, height: 960, fps: 30,
+    });
+
+    const bytes = vs2Frame(new Uint8Array([0x65, 0x88]), 0x02);
+    vstream.callbacks!.onFrame(bytes);
+    expect(socket.binary).toHaveLength(1);
+    expect(socket.binary[0]).toBe(bytes); // exact reference: zero-copy forwarding
+
+    handler.message!(JSON.stringify({ type: 'ping', sentAt: 1 }));
+    const pong = sentMessages(socket).find(message => message.type === 'pong');
+    expect(pong?.fps).toBeGreaterThan(0);
+    expect(pong).not.toHaveProperty('captureMs'); // push path clears pull RTT smoothing
+
+    handler.message!(JSON.stringify({ type: 'idr' }));
+    expect(vstream.requestIdr).toHaveBeenCalledTimes(1);
+
+    // The pump is parked: long timer advances must not trigger more JPEG captures.
+    const capturesAfterAttach = vd.capture.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 6);
+    expect(vd.capture.mock.calls.length).toBe(capturesAfterAttach);
+
+    ac.abort();
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['unavailable', 'lost'] as const)('falls back to JPEG after %s, sends media-info jpeg and never re-attaches', async (state) => {
+    const vstream = fakeStream();
+    const { socket, ac, vd } = await openAvcStream(vstream);
+
+    vstream.callbacks!.onState(state);
+    await flushMicrotasks();
+    expect(sentMessages(socket).some(message => message.type === 'media-info' && message.codec === 'jpeg')).toBe(true);
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+
+    // The state callback kicked the pump; JPEG capture resumes after the kick delay.
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    expect(vd.capture.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(socket.binary.length).toBeGreaterThanOrEqual(1);
+
+    // The failed target is latched: no attach loop across several JPEG cadences.
+    await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 5);
+    expect(vstream.stream).toHaveBeenCalledTimes(1);
+
+    ac.abort();
+  });
+
+  it('closes the socket with 4403 when the stream is revoked', async () => {
+    const vstream = fakeStream();
+    const { socket, ac } = await openAvcStream(vstream);
+
+    vstream.callbacks!.onState('revoked');
+    expect(socket.closeSpy).toHaveBeenCalledWith(4403, 'Device control revoked');
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+    ac.abort();
+  });
+
+  it('detaches the stream on watch jpeg and resumes the JPEG pump without re-attaching', async () => {
+    const vstream = fakeStream();
+    const { handler, socket, ac, vd } = await openAvcStream(vstream);
+    expect(vstream.detach).not.toHaveBeenCalled();
+
+    handler.message!(JSON.stringify({ type: 'watch', codec: 'jpeg' }));
+    await flushMicrotasks();
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    expect(vd.capture.mock.calls.length).toBeGreaterThan(1);
+    expect(socket.binary.length).toBeGreaterThanOrEqual(1);
+    expect(vstream.stream).toHaveBeenCalledTimes(1);
+    ac.abort();
+  });
+
+  it('detaches on mode/rotate/stop and re-attaches with the new target', async () => {
+    const vstream = fakeStream();
+    const { handler, ac } = await openAvcStream(vstream);
+    expect(vstream.stream.mock.calls[0]![1]).toMatchObject({ target: 'virtual' });
+
+    // Mode switch detaches the old handle and the kicked pump attaches for main.
+    handler.message!(JSON.stringify({ type: 'mode', target: 'main' }));
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    await flushMicrotasks();
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+    expect(vstream.stream).toHaveBeenCalledTimes(2);
+    expect(vstream.stream.mock.calls[1]![1]).toMatchObject({ target: 'main' });
+
+    // Rotate detaches before re-issuing the rotate RPC; the next kick re-attaches.
+    handler.message!(JSON.stringify({ type: 'rotate' }));
+    await flushMicrotasks();
+    expect(vstream.detach).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    await flushMicrotasks();
+    expect(vstream.stream).toHaveBeenCalledTimes(3);
+
+    // Stop detaches immediately while the chained stop RPC runs.
+    handler.message!(JSON.stringify({ type: 'stop' }));
+    await flushMicrotasks();
+    expect(vstream.detach).toHaveBeenCalledTimes(3);
+    ac.abort();
+  });
+
+  it('forwards pointer events on the fast lane without waiting behind a slow launch', async () => {
+    const pointer = vi.fn(async () => true);
+    let resolveLaunch: (value: unknown) => void = () => undefined;
+    const launch = vi.fn(() => new Promise(resolve => { resolveLaunch = resolve; }));
+    const vd = fakeVirtualDisplay({ pointer, launch });
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal);
+    await flushMicrotasks();
+
+    handler.message!(JSON.stringify({ type: 'launch', packageName: 'com.example.app' }));
+    handler.message!(JSON.stringify({ type: 'pointer', phase: 'down', x: 120, y: 340 }));
+    handler.message!(JSON.stringify({ type: 'pointer', phase: 'move', x: 130, y: 350 }));
+    handler.message!(JSON.stringify({ type: 'pointer', phase: 'up', x: 140, y: 360 }));
+    await flushMicrotasks(60);
+
+    // Pointer calls went out even though the launch promise is still pending.
+    expect(pointer).toHaveBeenCalledTimes(3);
+    expect(pointer).toHaveBeenNthCalledWith(1, SESSION_ID, { target: 'virtual', phase: 'down', x: 120, y: 340 });
+    expect(pointer).toHaveBeenNthCalledWith(2, SESSION_ID, { target: 'virtual', phase: 'move', x: 130, y: 350 });
+    expect(pointer).toHaveBeenNthCalledWith(3, SESSION_ID, { target: 'virtual', phase: 'up', x: 140, y: 360 });
+
+    resolveLaunch!(undefined);
+    await flushMicrotasks();
+    ac.abort();
+  });
+
+  it('does not use the pointer fast lane on the accessibility transport', async () => {
+    const stoppedNoAdb: PluginVirtualDisplayStatus = { ...stoppedStatus, adbState: 'no-adb' };
+    const pointer = vi.fn(async () => true);
+    const vd = fakeVirtualDisplay({ status: vi.fn(async () => stoppedNoAdb), pointer });
+    const { invokePlugin } = accessibilityHost();
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal, { devices: [screenAgentDevice], invokePlugin });
+    await flushMicrotasks();
+    expect(sentMessages(socket).at(-1)).toMatchObject({ mainTransport: 'accessibility' });
+
+    handler.message!(JSON.stringify({ type: 'pointer', phase: 'down', x: 1, y: 2 }));
+    await flushMicrotasks();
+    expect(pointer).not.toHaveBeenCalled();
+    ac.abort();
+  });
+
+  it('answers list_apps with host apps and with an empty list when the host rejects', async () => {
+    const apps: PluginVirtualDisplayApp[] = [
+      { packageName: 'com.android.settings', label: 'Settings' },
+      { packageName: 'com.example.app', label: 'Example' },
+    ];
+    const listApps = vi.fn(async () => apps);
+    const vd = fakeVirtualDisplay({ listApps });
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal);
+    await flushMicrotasks();
+
+    handler.message!(JSON.stringify({ type: 'list_apps' }));
+    await flushMicrotasks();
+    expect(listApps).toHaveBeenCalledWith(SESSION_ID);
+    expect(sentMessages(socket)).toContainEqual({ type: 'apps', apps });
+
+    const failing = vi.fn(async () => { throw new Error('unknown op'); });
+    const vd2 = fakeVirtualDisplay({ listApps: failing });
+    const socket2 = fakeSocket();
+    const ac2 = new AbortController();
+    const handler2 = openChannel(vd2, socket2, ac2.signal);
+    await flushMicrotasks();
+    handler2.message!(JSON.stringify({ type: 'list_apps' }));
+    await flushMicrotasks();
+    expect(sentMessages(socket2)).toContainEqual({ type: 'apps', apps: [] });
+    ac.abort();
+    ac2.abort();
+  });
+
+  it('auto-falls-back to accessibility when an old APK answers main with displayId !== 0', async () => {
+    const { invokePlugin } = accessibilityHost();
+    const vd = fakeVirtualDisplay(); // running adb-ready status + frame with displayId 42
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal, { devices: [screenAgentDevice], invokePlugin });
+    await flushMicrotasks();
+    socket.sent.length = 0;
+    socket.binary.length = 0;
+
+    handler.message!(JSON.stringify({ type: 'mode', target: 'main' }));
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    await flushMicrotasks();
+
+    // The daemon main capture returned the wrong (virtual) display id.
+    const mainCapture = vd.capture.mock.calls.find(call => call[1]?.target === 'main');
+    expect(mainCapture).toBeTruthy();
+    expect(mainCapture?.[1]).toMatchObject({ target: 'main' });
+
+    // The transport switched and the real main screen was captured via screen-agent.
+    expect(sentMessages(socket).some(m => m.type === 'status' && m.mainTransport === 'accessibility')).toBe(true);
+    expect(invokePlugin).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'riffet.mobile.screen-agent', op: 'capture_frame', args: { maxEdge: 640 },
+    }));
+    expect(readFileMock).toHaveBeenCalledWith('/tmp/mvs-frame.jpg');
+
+    // The delivered frame is the accessibility JPEG, not the daemon's wrong-screen bytes.
+    expect(socket.binary).toHaveLength(1);
+    const decoded = decodeBinaryFrame(socket.binary[0]!);
+    expect([...decoded.jpegBytes]).toEqual([...A11Y_JPEG]);
+    expect(decoded.displayId).toBe(0);
+
+    // Subsequent ticks use the gentler accessibility cadence (350 ms).
+    const callsBefore = invokePlugin.mock.calls.filter(c => c[0].op === 'capture_frame').length;
+    await vi.advanceTimersByTimeAsync(360);
+    expect(invokePlugin.mock.calls.filter(c => c[0].op === 'capture_frame').length).toBeGreaterThan(callsBefore);
+    ac.abort();
   });
 });
 
