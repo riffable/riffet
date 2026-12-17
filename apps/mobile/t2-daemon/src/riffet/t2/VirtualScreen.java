@@ -2,7 +2,9 @@ package riffet.t2;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -35,18 +37,30 @@ final class VirtualScreen {
     private static final int FLAG_OWN_FOCUS = 1 << 14;
     private static final int LUMA_EDGE = 160;
 
-    final int width;
-    final int height;
+    /** Live viewport geometry; swapped by {@link #rotate()} and read by the dispatch thread. */
+    volatile int width;
+    volatile int height;
     final int dpi;
     final int displayId;
     final boolean trusted;
     final boolean ownFocus;
 
     private final HandlerThread readerThread;
-    private final ImageReader reader;
+    private Handler readerHandler;
+    private ImageReader reader;
     private final VirtualDisplay virtualDisplay;
     private final Object frameLock = new Object();
-    private Bitmap latestBitmap;
+    /** Serializes encoding against bitmap recycling in rotate()/close() without an extra full-frame copy. */
+    private final Object bitmapUseLock = new Object();
+    /** Latest acquired-but-not-yet-converted Image; only the reader thread stores it. */
+    private Image latestImage;
+    /** Reusable full-row-stride scratch bitmap, reallocated only when stride/dimensions change. */
+    private Bitmap scratchRawBitmap;
+    /** Reusable cropped frame bitmap handed to capture compression; never recycled per frame. */
+    private Bitmap cachedBitmap;
+    private Canvas cropCanvas;
+    private final Rect cropSrc = new Rect();
+    private final Rect cropDst = new Rect();
     private long latestTimestampMs;
 
     VirtualScreen(Context systemContext, int width, int height, int dpi) {
@@ -55,9 +69,9 @@ final class VirtualScreen {
         this.dpi = dpi;
         this.readerThread = new HandlerThread("riffet-t2-reader");
         this.readerThread.start();
-        Handler handler = new Handler(readerThread.getLooper());
-        this.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
-        this.reader.setOnImageAvailableListener(this::onImageAvailable, handler);
+        this.readerHandler = new Handler(readerThread.getLooper());
+        this.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        this.reader.setOnImageAvailableListener(this::onImageAvailable, readerHandler);
 
         DisplayManager dm = obtainDisplayManager(systemContext);
         if (dm == null) throw new IllegalStateException("DisplayManager unavailable");
@@ -107,69 +121,88 @@ final class VirtualScreen {
     }
 
     private void onImageAvailable(ImageReader r) {
-        Image img = null;
+        Image img;
         try {
             img = r.acquireLatestImage();
-            if (img == null) return;
-            Image.Plane plane = img.getPlanes()[0];
-            ByteBuffer buffer = plane.getBuffer();
-            int pixelStride = plane.getPixelStride();
-            int rowStride = plane.getRowStride();
-            int rowPadding = rowStride - pixelStride * width;
-            Bitmap raw = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888);
-            raw.copyPixelsFromBuffer(buffer);
-            Bitmap cropped = rowPadding == 0 ? raw : Bitmap.createBitmap(raw, 0, 0, width, height);
-            if (cropped != raw) raw.recycle();
-            synchronized (frameLock) {
-                if (latestBitmap != null && latestBitmap != cropped) latestBitmap.recycle();
-                latestBitmap = cropped;
-                latestTimestampMs = System.currentTimeMillis();
-            }
         } catch (Throwable ignored) {
-            // Surface reconfiguration or transient reader race.
-        } finally {
-            if (img != null) img.close();
+            // Reader closed / surface reconfiguration race.
+            return;
+        }
+        if (img == null) return;
+        synchronized (frameLock) {
+            // Only one unconsumed Image is retained; close the previous one so its GraphicBuffer
+            // returns to the reader instead of accumulating. No Bitmap allocation or pixel copy
+            // happens here, so 60 Hz vsync callbacks never churn the heap.
+            if (latestImage != null) {
+                try { latestImage.close(); } catch (Throwable ignored) {}
+            }
+            latestImage = img;
+            latestTimestampMs = System.currentTimeMillis();
         }
     }
 
     boolean hasFrame() {
         synchronized (frameLock) {
-            return latestBitmap != null;
+            return latestImage != null || cachedBitmap != null;
         }
     }
 
-    Map<String, Object> capture(int maxEdge, int quality, boolean includeLuma) {
-        // Pull once synchronously in case listener hasn't drained yet.
-        onImageAvailable(reader);
-        Bitmap copy;
-        long ts;
-        synchronized (frameLock) {
-            if (latestBitmap == null) {
-                Map<String, Object> empty = new LinkedHashMap<>();
-                empty.put("ok", false);
-                empty.put("code", "NO_FRAME");
-                empty.put("message", "Virtual display has not rendered a frame yet; launch an app on it first");
-                return empty;
+    Map<String, Object> capture(int maxEdge, int quality, boolean includeLuma, long sinceTimestampMs) {
+        synchronized (bitmapUseLock) {
+            // Pull once synchronously in case the listener hasn't drained yet.
+            onImageAvailable(reader);
+            Bitmap frame;
+            long ts;
+            synchronized (frameLock) {
+                if (latestImage == null && cachedBitmap == null) {
+                    Map<String, Object> empty = new LinkedHashMap<>();
+                    empty.put("ok", false);
+                    empty.put("code", "NO_FRAME");
+                    empty.put("message", "Virtual display has not rendered a frame yet; launch an app on it first");
+                    return empty;
+                }
+                if (sinceTimestampMs > 0 && latestTimestampMs > 0 && latestTimestampMs <= sinceTimestampMs) {
+                    // Caller already holds this exact frame: no pixel work at all.
+                    Map<String, Object> unchanged = new LinkedHashMap<>();
+                    unchanged.put("ok", true);
+                    unchanged.put("unchanged", true);
+                    unchanged.put("displayId", displayId);
+                    unchanged.put("timestampMs", latestTimestampMs);
+                    return unchanged;
+                }
+                if (latestImage != null) {
+                    try {
+                        convertLatestImageLocked();
+                    } catch (Throwable ignored) {
+                        // Surface reconfiguration or transient reader race; keep the previous cached frame.
+                    }
+                }
+                if (cachedBitmap == null) {
+                    Map<String, Object> empty = new LinkedHashMap<>();
+                    empty.put("ok", false);
+                    empty.put("code", "NO_FRAME");
+                    empty.put("message", "Virtual display has not rendered a frame yet; launch an app on it first");
+                    return empty;
+                }
+                frame = cachedBitmap;
+                ts = latestTimestampMs;
             }
-            copy = latestBitmap.copy(Bitmap.Config.ARGB_8888, false);
-            ts = latestTimestampMs;
-        }
-        try {
-            boolean secure = isNearlyBlack(copy);
-            int clampedEdge = Math.max(256, Math.min(maxEdge, 1600));
-            int longEdge = Math.max(copy.getWidth(), copy.getHeight());
+            boolean secure = isNearlyBlack(frame);
+            int clampedEdge = Math.max(128, Math.min(maxEdge, 1600));
+            int longEdge = Math.max(frame.getWidth(), frame.getHeight());
             float scale = Math.min(1.0f, (float) clampedEdge / Math.max(1, longEdge));
             Bitmap scaled = scale < 1.0f
-                ? Bitmap.createScaledBitmap(copy, Math.max(1, Math.round(copy.getWidth() * scale)), Math.max(1, Math.round(copy.getHeight() * scale)), true)
-                : copy;
+                ? Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(frame.getWidth() * scale)), Math.max(1, Math.round(frame.getHeight() * scale)), true)
+                : frame;
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            scaled.compress(Bitmap.CompressFormat.JPEG, Math.max(40, Math.min(quality, 95)), baos);
+            scaled.compress(Bitmap.CompressFormat.JPEG, Math.max(25, Math.min(quality, 95)), baos);
             int outW = scaled.getWidth();
             int outH = scaled.getHeight();
-            if (scaled != copy) scaled.recycle();
+            if (scaled != frame) scaled.recycle();
 
             Map<String, Object> res = new LinkedHashMap<>();
             res.put("ok", true);
+            res.put("unchanged", false);
             res.put("displayId", displayId);
             res.put("width", outW);
             res.put("height", outH);
@@ -179,12 +212,12 @@ final class VirtualScreen {
 
             if (includeLuma) {
                 float lScale = Math.min(1.0f, (float) LUMA_EDGE / Math.max(1, longEdge));
-                int lw = Math.max(1, Math.round(copy.getWidth() * lScale));
-                int lh = Math.max(1, Math.round(copy.getHeight() * lScale));
-                Bitmap small = lScale < 1.0f ? Bitmap.createScaledBitmap(copy, lw, lh, true) : copy;
+                int lw = Math.max(1, Math.round(frame.getWidth() * lScale));
+                int lh = Math.max(1, Math.round(frame.getHeight() * lScale));
+                Bitmap small = lScale < 1.0f ? Bitmap.createScaledBitmap(frame, lw, lh, true) : frame;
                 int[] px = new int[lw * lh];
                 small.getPixels(px, 0, lw, 0, 0, lw, lh);
-                if (small != copy) small.recycle();
+                if (small != frame) small.recycle();
                 byte[] luma = new byte[lw * lh];
                 for (int i = 0; i < px.length; i++) {
                     int c = px[i];
@@ -198,12 +231,98 @@ final class VirtualScreen {
                 res.put("lumaBase64", Base64.encodeToString(luma, Base64.NO_WRAP));
             }
             return res;
-        } finally {
-            copy.recycle();
         }
     }
 
-    private static boolean isNearlyBlack(Bitmap bmp) {
+    /**
+     * Swaps the virtual display's orientation live: resizes the {@link VirtualDisplay}, recreates
+     * the {@link ImageReader} at the new geometry and re-attaches its surface. Geometry-bound
+     * cached bitmaps are dropped so the next capture rebuilds them at the swapped dimensions.
+     *
+     * @return {@code [newWidth, newHeight]}.
+     */
+    int[] rotate() {
+        synchronized (bitmapUseLock) {
+            final int newWidth = height;
+            final int newHeight = width;
+            ImageReader newReader = ImageReader.newInstance(newWidth, newHeight, PixelFormat.RGBA_8888, 3);
+            try {
+                virtualDisplay.resize(newWidth, newHeight, dpi);
+                virtualDisplay.setSurface(newReader.getSurface());
+            } catch (Throwable t) {
+                try { newReader.close(); } catch (Throwable ignored) {}
+                throw t;
+            }
+            synchronized (frameLock) {
+                if (latestImage != null) {
+                    try { latestImage.close(); } catch (Throwable ignored) {}
+                    latestImage = null;
+                }
+                if (scratchRawBitmap != null) {
+                    scratchRawBitmap.recycle();
+                    scratchRawBitmap = null;
+                }
+                if (cachedBitmap != null) {
+                    cachedBitmap.recycle();
+                    cachedBitmap = null;
+                }
+                cropCanvas = null;
+
+                ImageReader oldReader = reader;
+                reader = newReader;
+                width = newWidth;
+                height = newHeight;
+                latestTimestampMs = 0L;
+
+                try { oldReader.setOnImageAvailableListener(null, null); } catch (Throwable ignored) {}
+                try { oldReader.close(); } catch (Throwable ignored) {}
+            }
+            // Attach listener only after width/height and reader are swapped cleanly.
+            newReader.setOnImageAvailableListener(this::onImageAvailable, readerHandler);
+            return new int[] { width, height };
+        }
+    }
+
+    /**
+     * Copies the retained Image into reusable bitmaps. Caller must hold {@link #frameLock}.
+     * The raw stride-padded buffer lands in {@link #scratchRawBitmap}; the row padding is cropped
+     * into {@link #cachedBitmap} via a reused Canvas so no per-frame Bitmap is allocated.
+     */
+    private void convertLatestImageLocked() {
+        Image img = latestImage;
+        if (img == null) return;
+        try {
+            Image.Plane plane = img.getPlanes()[0];
+            ByteBuffer buffer = plane.getBuffer();
+            int pixelStride = plane.getPixelStride();
+            int rowStride = plane.getRowStride();
+            int rowPadding = Math.max(0, rowStride - pixelStride * width);
+            int rawWidth = width + rowPadding / Math.max(1, pixelStride);
+            if (scratchRawBitmap == null
+                || scratchRawBitmap.getWidth() != rawWidth
+                || scratchRawBitmap.getHeight() != height) {
+                if (scratchRawBitmap != null) scratchRawBitmap.recycle();
+                scratchRawBitmap = Bitmap.createBitmap(rawWidth, height, Bitmap.Config.ARGB_8888);
+            }
+            scratchRawBitmap.copyPixelsFromBuffer(buffer);
+
+            if (cachedBitmap == null
+                || cachedBitmap.getWidth() != width
+                || cachedBitmap.getHeight() != height) {
+                if (cachedBitmap != null) cachedBitmap.recycle();
+                cachedBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                cropCanvas = new Canvas(cachedBitmap);
+            }
+            cropSrc.set(0, 0, width, height);
+            cropDst.set(0, 0, width, height);
+            cropCanvas.drawBitmap(scratchRawBitmap, cropSrc, cropDst, null);
+        } finally {
+            try { img.close(); } catch (Throwable ignored) {}
+            latestImage = null;
+        }
+    }
+
+    static boolean isNearlyBlack(Bitmap bmp) {
         int w = bmp.getWidth();
         int h = bmp.getHeight();
         if (w < 10 || h < 10) return false;
@@ -228,12 +347,23 @@ final class VirtualScreen {
     }
 
     void close() {
-        try { virtualDisplay.release(); } catch (Throwable ignored) {}
-        try { reader.close(); } catch (Throwable ignored) {}
-        synchronized (frameLock) {
-            if (latestBitmap != null) {
-                latestBitmap.recycle();
-                latestBitmap = null;
+        synchronized (bitmapUseLock) {
+            try { virtualDisplay.release(); } catch (Throwable ignored) {}
+            try { reader.close(); } catch (Throwable ignored) {}
+            synchronized (frameLock) {
+                if (latestImage != null) {
+                    try { latestImage.close(); } catch (Throwable ignored) {}
+                    latestImage = null;
+                }
+                if (scratchRawBitmap != null) {
+                    scratchRawBitmap.recycle();
+                    scratchRawBitmap = null;
+                }
+                if (cachedBitmap != null) {
+                    cachedBitmap.recycle();
+                    cachedBitmap = null;
+                }
+                cropCanvas = null;
             }
         }
         readerThread.quitSafely();

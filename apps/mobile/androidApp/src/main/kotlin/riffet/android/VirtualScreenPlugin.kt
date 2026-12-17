@@ -48,7 +48,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         defaultEnabled = true,
         permissions = setOf(HostPermission.SERVER_BRIDGE),
         appScope = AppScope.AllNonBlocked,
-        ops = setOf("status", "launch", "capture", "tap", "drag", "key", "stop"),
+        ops = setOf("status", "launch", "capture", "tap", "drag", "key", "text", "rotate", "action", "stop"),
     )
 
     override suspend fun onActivate(host: MobilePluginHost) {
@@ -68,6 +68,9 @@ internal class VirtualScreenPlugin : MobilePlugin {
             "tap" -> handleTap(context, ctx.args)
             "drag" -> handleDrag(context, ctx.args)
             "key" -> handleKey(context, ctx.args)
+            "text" -> handleText(context, ctx.args)
+            "rotate" -> handleRotate(context, ctx.args)
+            "action" -> handleAction(context, ctx.args)
             "stop" -> {
                 WirelessAdbBootstrap.stopDaemon()
                 PluginCallResult.Ok(buildJsonObject { put("stopped", true) })
@@ -75,6 +78,19 @@ internal class VirtualScreenPlugin : MobilePlugin {
             else -> PluginCallResult.Error("INVALID_ARGUMENT", "Unsupported op '${ctx.op}'")
         }
     }
+
+    /**
+     * Strictly validates the optional wire `target`. Absent/empty resolves to the default
+     * `"virtual"`; anything else (including typos) is rejected.
+     */
+    private fun targetOf(args: JsonObject): String? {
+        val raw = (args["target"] as? JsonPrimitive)?.contentOrNull
+        if (raw == null || raw.isEmpty()) return "virtual"
+        return raw.takeIf { it == "main" || it == "virtual" }
+    }
+
+    private fun invalidTarget(): PluginCallResult =
+        PluginCallResult.Error("INVALID_ARGUMENT", "target must be 'main' or 'virtual'")
 
     private suspend fun handleStatus(): PluginCallResult {
         val snap = WirelessAdbBootstrap.state.value
@@ -140,61 +156,94 @@ internal class VirtualScreenPlugin : MobilePlugin {
     }
 
     private suspend fun handleLaunch(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
         val pkg = (args["packageName"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        if (!PACKAGE_RE.matches(pkg)) {
+        val component = (args["component"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        if (pkg.isEmpty() && component == null) {
+            return PluginCallResult.Error("INVALID_ARGUMENT", "packageName or component is required")
+        }
+        if (pkg.isNotEmpty() && !PACKAGE_RE.matches(pkg)) {
             return PluginCallResult.Error("INVALID_ARGUMENT", "packageName must be a valid Android package name")
         }
-        if (isBlockedPackage(pkg)) {
-            return PluginCallResult.Error("DEVICE_NOT_ALLOWED", "Launching finance/payment package '$pkg' on virtual display is blocked")
+        // A component is `pkg/Activity`; cover it with the same finance/payment blocklist so the
+        // guard cannot be bypassed by launching via an explicit component on either target.
+        val componentPkg = component?.substringBefore('/')?.takeIf { it.isNotEmpty() }
+        val blockedPkg = pkg.ifEmpty { componentPkg.orEmpty() }
+        if (blockedPkg.isNotEmpty() && isBlockedPackage(blockedPkg)) {
+            return PluginCallResult.Error("DEVICE_NOT_ALLOWED", "Launching finance/payment package '$blockedPkg' is blocked")
         }
         val width = (args["width"] as? JsonPrimitive)?.intOrNull ?: 1080
         val height = (args["height"] as? JsonPrimitive)?.intOrNull ?: 2400
         val dpi = (args["dpi"] as? JsonPrimitive)?.intOrNull ?: 420
-        val component = (args["component"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
 
         val client = ensureClient(context, width, height, dpi).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
             val resp = client.request("launch", buildMap {
-                put("packageName", pkg)
+                put("target", target)
+                if (pkg.isNotEmpty()) put("packageName", pkg)
                 if (component != null) put("component", component)
             })
-            val displayId = (resp["displayId"] as? JsonPrimitive)?.intOrNull ?: client.ready.displayId
+            val displayId = (resp["displayId"] as? JsonPrimitive)?.intOrNull
+                ?: if (target == "main") 0 else client.ready.displayId
             buildJsonObject {
                 put("displayId", displayId)
-                put("packageName", pkg)
+                if (pkg.isNotEmpty()) put("packageName", pkg)
             }
         }
     }
 
     private suspend fun handleCapture(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
         val maxEdge = ((args["maxEdge"] as? JsonPrimitive)?.intOrNull ?: 800).coerceIn(64, 1280)
         val quality = ((args["quality"] as? JsonPrimitive)?.intOrNull ?: 70).coerceIn(10, 90)
         val includeLuma = (args["includeLuma"] as? JsonPrimitive)?.booleanOrNull == true
+        val sinceTimestampMs = (args["sinceTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
         val client = ensureClient(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
             val resp = client.request(
                 "capture",
-                mapOf("maxEdge" to maxEdge, "quality" to quality, "includeLuma" to includeLuma),
+                buildMap {
+                    put("target", target)
+                    put("maxEdge", maxEdge)
+                    put("quality", quality)
+                    put("includeLuma", includeLuma)
+                    if (sinceTimestampMs > 0L) put("sinceTimestampMs", sinceTimestampMs)
+                },
             )
-            buildJsonObject {
-                put("width", (resp["width"] as? JsonPrimitive)?.intOrNull ?: client.ready.width)
-                put("height", (resp["height"] as? JsonPrimitive)?.intOrNull ?: client.ready.height)
-                put("jpegBase64", (resp["jpegBase64"] as? JsonPrimitive)?.contentOrNull.orEmpty())
-                (resp["lumaBase64"] as? JsonPrimitive)?.contentOrNull?.let { put("lumaBase64", it) }
-                (resp["lumaWidth"] as? JsonPrimitive)?.intOrNull?.let { put("lumaWidth", it) }
-                (resp["lumaHeight"] as? JsonPrimitive)?.intOrNull?.let { put("lumaHeight", it) }
-                put("timestampMs", (resp["timestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: System.currentTimeMillis())
-                put("secure", (resp["secure"] as? JsonPrimitive)?.booleanOrNull == true)
-                put("displayId", client.ready.displayId)
+            val respDisplayId = (resp["displayId"] as? JsonPrimitive)?.intOrNull
+                ?: if (target == "main") 0 else client.ready.displayId
+            if ((resp["unchanged"] as? JsonPrimitive)?.booleanOrNull == true) {
+                buildJsonObject {
+                    put("unchanged", true)
+                    put("displayId", respDisplayId)
+                    put(
+                        "timestampMs",
+                        (resp["timestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: sinceTimestampMs,
+                    )
+                }
+            } else {
+                buildJsonObject {
+                    put("unchanged", false)
+                    put("width", (resp["width"] as? JsonPrimitive)?.intOrNull ?: client.ready.width)
+                    put("height", (resp["height"] as? JsonPrimitive)?.intOrNull ?: client.ready.height)
+                    put("jpegBase64", (resp["jpegBase64"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+                    (resp["lumaBase64"] as? JsonPrimitive)?.contentOrNull?.let { put("lumaBase64", it) }
+                    (resp["lumaWidth"] as? JsonPrimitive)?.intOrNull?.let { put("lumaWidth", it) }
+                    (resp["lumaHeight"] as? JsonPrimitive)?.intOrNull?.let { put("lumaHeight", it) }
+                    put("timestampMs", (resp["timestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: System.currentTimeMillis())
+                    put("secure", (resp["secure"] as? JsonPrimitive)?.booleanOrNull == true)
+                    put("displayId", respDisplayId)
+                }
             }
         }
     }
 
     private suspend fun handleTap(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
         val x = (args["x"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..999 }
             ?: return PluginCallResult.Error("INVALID_ARGUMENT", "x must be an integer 0..999")
         val y = (args["y"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..999 }
@@ -204,12 +253,13 @@ internal class VirtualScreenPlugin : MobilePlugin {
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
-            client.request("tap", mapOf("x" to x, "y" to y, "holdMs" to holdMs))
+            client.request("tap", mapOf("target" to target, "x" to x, "y" to y, "holdMs" to holdMs))
             buildJsonObject { put("ok", true) }
         }
     }
 
     private suspend fun handleDrag(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
         val points = args["points"] as? JsonArray
             ?: return PluginCallResult.Error("INVALID_ARGUMENT", "points array is required")
         if (points.size !in 2..64) {
@@ -220,19 +270,66 @@ internal class VirtualScreenPlugin : MobilePlugin {
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
-            client.request("drag", mapOf("points" to points, "durationMs" to durationMs))
+            client.request("drag", mapOf("target" to target, "points" to points, "durationMs" to durationMs))
             buildJsonObject { put("ok", true) }
         }
     }
 
     private suspend fun handleKey(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
         val keyCode = (args["keyCode"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
             ?: return PluginCallResult.Error("INVALID_ARGUMENT", "keyCode must be an integer 0..1000")
         val client = ensureClient(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
-            client.request("key", mapOf("keyCode" to keyCode))
+            client.request("key", mapOf("target" to target, "keyCode" to keyCode))
+            buildJsonObject { put("ok", true) }
+        }
+    }
+
+    private suspend fun handleText(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
+        val text = (args["text"] as? JsonPrimitive)?.contentOrNull
+        if (text == null || text.isEmpty() || text.length > 2000) {
+            return PluginCallResult.Error("INVALID_ARGUMENT", "text must be 1..2000 characters")
+        }
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            client.request("text", mapOf("target" to target, "text" to text))
+            buildJsonObject { put("ok", true) }
+        }
+    }
+
+    private suspend fun handleRotate(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            val resp = client.request("rotate", mapOf("target" to target))
+            buildJsonObject {
+                put("ok", true)
+                put("displayId", (resp["displayId"] as? JsonPrimitive)?.intOrNull ?: if (target == "main") 0 else client.ready.displayId)
+                put("width", (resp["width"] as? JsonPrimitive)?.intOrNull ?: client.ready.width)
+                put("height", (resp["height"] as? JsonPrimitive)?.intOrNull ?: client.ready.height)
+            }
+        }
+    }
+
+    private suspend fun handleAction(context: Context, args: JsonObject): PluginCallResult {
+        val target = targetOf(args) ?: return invalidTarget()
+        val name = (args["name"] as? JsonPrimitive)?.contentOrNull
+        if (name != "notifications" && name != "quick_settings") {
+            return PluginCallResult.Error("INVALID_ARGUMENT", "name must be 'notifications' or 'quick_settings'")
+        }
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            client.request("action", mapOf("target" to target, "name" to name))
             buildJsonObject { put("ok", true) }
         }
     }

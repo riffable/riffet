@@ -2,6 +2,7 @@ package riffet.t2;
 
 import android.content.Context;
 import android.os.Looper;
+import android.view.Display;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -26,20 +27,44 @@ import java.util.Map;
  *
  * Binds `127.0.0.1:0`, prints `RIFFET_T2_READY <json>` on stdout, requires first-line `auth`
  * handshake matching `--token`, and serves NDJSON commands (`ping`, `launch`, `capture`, `tap`,
- * `drag`, `key`, `shutdown`) isolated to the hidden virtual display.
+ * `drag`, `key`, `text`, `rotate`, `action`, `shutdown`). Every op accepts optional
+ * `target: "virtual"` (the hidden display, default) or `"main"` (foreground displayId 0).
  */
 public final class T2Daemon {
+    /** Hardware/global keys that must reach display 0 even when the caller targets the virtual screen. */
+    private static final int KEYCODE_POWER = 26;
+    private static final int KEYCODE_VOLUME_UP = 24;
+    private static final int KEYCODE_VOLUME_DOWN = 25;
+    private static final int KEYCODE_VOLUME_MUTE = 164;
+    private static final int KEYCODE_WAKEUP = 224;
+    private static final int KEYCODE_PASTE = 279;
+
     private final String token;
+    private final Context context;
     private final VirtualScreen screen;
     private final InputInjector input;
     private final long startedAtMs = System.currentTimeMillis();
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
-    private T2Daemon(String token, VirtualScreen screen, InputInjector input) {
+    /** Lazily created on the first main-target op; its mirror itself is lazy until capture. */
+    private volatile MainScreen mainScreen;
+    private final Object mainLock = new Object();
+
+    private T2Daemon(String token, Context context, VirtualScreen screen, InputInjector input) {
         this.token = token;
+        this.context = context;
         this.screen = screen;
         this.input = input;
+    }
+
+    private MainScreen mainScreen() {
+        MainScreen existing = mainScreen;
+        if (existing != null) return existing;
+        synchronized (mainLock) {
+            if (mainScreen == null) mainScreen = new MainScreen(context);
+            return mainScreen;
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -73,7 +98,7 @@ public final class T2Daemon {
                 Math.max(120, Math.min(dpi, 640))
             );
             InputInjector input = new InputInjector();
-            T2Daemon daemon = new T2Daemon(token, screen, input);
+            T2Daemon daemon = new T2Daemon(token, sysCtx, screen, input);
             daemon.serve();
         } catch (Throwable t) {
             System.err.println("T2_FATAL: " + t.getClass().getName() + ": " + t.getMessage());
@@ -167,6 +192,12 @@ public final class T2Daemon {
     @SuppressWarnings("unchecked")
     private Map<String, Object> dispatch(long id, String op, Map<String, Object> req) {
         if (op == null) return errorResp(id, "INVALID_ARGUMENT", "op is required");
+        String targetRaw = MiniJson.str(req, "target");
+        if (targetRaw != null && !targetRaw.isEmpty()
+            && !"main".equals(targetRaw) && !"virtual".equals(targetRaw)) {
+            return errorResp(id, "INVALID_ARGUMENT", "target must be 'main' or 'virtual'");
+        }
+        final boolean main = "main".equals(targetRaw);
         try {
             switch (op) {
                 case "ping": {
@@ -188,21 +219,26 @@ public final class T2Daemon {
                     if ((pkg == null || pkg.isEmpty()) && (comp == null || comp.isEmpty())) {
                         return errorResp(id, "INVALID_ARGUMENT", "packageName or component is required");
                     }
-                    return launchOnVirtualDisplay(id, pkg, comp);
+                    return launchApp(id, main, pkg, comp);
                 }
                 case "capture": {
                     int maxEdge = MiniJson.intVal(req, "maxEdge", 1024);
                     int quality = MiniJson.intVal(req, "quality", 80);
                     boolean includeLuma = MiniJson.boolVal(req, "includeLuma", false);
-                    Map<String, Object> r = screen.capture(maxEdge, quality, includeLuma);
+                    long sinceTimestampMs = MiniJson.longVal(req, "sinceTimestampMs", 0L);
+                    Map<String, Object> r = main
+                        ? mainScreen().capture(maxEdge, quality, includeLuma, sinceTimestampMs)
+                        : screen.capture(maxEdge, quality, includeLuma, sinceTimestampMs);
                     r.put("id", id);
                     return r;
                 }
                 case "tap": {
-                    float x = normToPx(MiniJson.intVal(req, "x", 500), screen.width);
-                    float y = normToPx(MiniJson.intVal(req, "y", 500), screen.height);
+                    int[] span = main ? mainScreen().size() : new int[] { screen.width, screen.height };
+                    int displayId = main ? Display.DEFAULT_DISPLAY : screen.displayId;
+                    float x = normToPx(MiniJson.intVal(req, "x", 500), span[0]);
+                    float y = normToPx(MiniJson.intVal(req, "y", 500), span[1]);
                     long holdMs = Math.max(10L, Math.min(MiniJson.longVal(req, "holdMs", 50L), 5000L));
-                    boolean ok = input.tap(screen.displayId, x, y, holdMs);
+                    boolean ok = input.tap(displayId, x, y, holdMs);
                     return ok ? okResp(id) : errorResp(id, "INJECT_FAILED", "tap injection failed");
                 }
                 case "drag": {
@@ -212,23 +248,85 @@ public final class T2Daemon {
                     if (list.size() < 2 || list.size() > 64) {
                         return errorResp(id, "INVALID_ARGUMENT", "points must contain 2..64 items");
                     }
+                    int[] span = main ? mainScreen().size() : new int[] { screen.width, screen.height };
+                    int displayId = main ? Display.DEFAULT_DISPLAY : screen.displayId;
                     float[] xs = new float[list.size()];
                     float[] ys = new float[list.size()];
                     for (int i = 0; i < list.size(); i++) {
                         if (!(list.get(i) instanceof Map)) return errorResp(id, "INVALID_ARGUMENT", "point must be object");
                         Map<String, Object> p = (Map<String, Object>) list.get(i);
-                        xs[i] = normToPx(MiniJson.intVal(p, "x", 0), screen.width);
-                        ys[i] = normToPx(MiniJson.intVal(p, "y", 0), screen.height);
+                        xs[i] = normToPx(MiniJson.intVal(p, "x", 0), span[0]);
+                        ys[i] = normToPx(MiniJson.intVal(p, "y", 0), span[1]);
                     }
                     long durationMs = Math.max(40L, Math.min(MiniJson.longVal(req, "durationMs", 350L), 5000L));
-                    boolean ok = input.drag(screen.displayId, xs, ys, durationMs);
+                    boolean ok = input.drag(displayId, xs, ys, durationMs);
                     return ok ? okResp(id) : errorResp(id, "INJECT_FAILED", "drag injection failed");
                 }
                 case "key": {
                     int keyCode = MiniJson.intVal(req, "keyCode", -1);
                     if (keyCode <= 0) return errorResp(id, "INVALID_ARGUMENT", "keyCode > 0 is required");
-                    boolean ok = input.key(screen.displayId, keyCode);
+                    // Global hardware keys belong to the default display regardless of target.
+                    int displayId = (main || isGlobalKey(keyCode)) ? Display.DEFAULT_DISPLAY : screen.displayId;
+                    boolean ok = input.key(displayId, keyCode);
+                    if (!ok && displayId == Display.DEFAULT_DISPLAY) {
+                        // Shell `input keyevent` targets display 0 and covers OEM injection quirks.
+                        ok = runInputKeyevent(keyCode);
+                    }
                     return ok ? okResp(id) : errorResp(id, "INJECT_FAILED", "key injection failed");
+                }
+                case "text": {
+                    String text = MiniJson.str(req, "text");
+                    if (text == null || text.isEmpty()) {
+                        return errorResp(id, "INVALID_ARGUMENT", "text is required");
+                    }
+                    if (text.length() > 2000) {
+                        return errorResp(id, "INVALID_ARGUMENT", "text must be at most 2000 characters");
+                    }
+                    int displayId = main ? Display.DEFAULT_DISPLAY : screen.displayId;
+                    Map<String, Object> result = injectText(id, displayId, text);
+                    return result;
+                }
+                case "rotate": {
+                    if (main) {
+                        int[] dims = mainScreen().rotate();
+                        Map<String, Object> r = new LinkedHashMap<>();
+                        r.put("id", id);
+                        r.put("ok", true);
+                        r.put("displayId", Display.DEFAULT_DISPLAY);
+                        r.put("width", dims[0]);
+                        r.put("height", dims[1]);
+                        return r;
+                    }
+                    int[] dims = screen.rotate();
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("id", id);
+                    r.put("ok", true);
+                    r.put("displayId", screen.displayId);
+                    r.put("width", dims[0]);
+                    r.put("height", dims[1]);
+                    return r;
+                }
+                case "action": {
+                    String name = MiniJson.str(req, "name");
+                    String component;
+                    if ("notifications".equals(name)) {
+                        component = "expand-notifications";
+                    } else if ("quick_settings".equals(name)) {
+                        component = "expand-settings";
+                    } else {
+                        return errorResp(id, "INVALID_ARGUMENT",
+                            "name must be 'notifications' or 'quick_settings'");
+                    }
+                    ShellCmd.Result res;
+                    try {
+                        res = ShellCmd.run("cmd", "statusbar", component);
+                    } catch (Throwable t) {
+                        return errorResp(id, "ACTION_FAILED", t.getMessage() != null ? t.getMessage() : name);
+                    }
+                    if (!res.ok() || res.output.contains("Exception") || res.output.contains("Error:")) {
+                        return errorResp(id, "ACTION_FAILED", res.output.trim());
+                    }
+                    return okResp(id);
                 }
                 case "shutdown":
                     return okResp(id);
@@ -240,23 +338,27 @@ public final class T2Daemon {
         }
     }
 
-    private Map<String, Object> launchOnVirtualDisplay(long id, String pkg, String component) throws Exception {
+    private Map<String, Object> launchApp(long id, boolean main, String pkg, String component) throws Exception {
         String target = component;
         if (target == null || target.isEmpty()) {
-            // Resolve launcher component cleanly via pm without touching main display.
+            // Resolve launcher component cleanly via pm without touching the target display.
             String resolved = runCmd(new String[] { "cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", pkg });
             String[] lines = resolved.trim().split("\\r?\\n");
             if (lines.length > 0 && lines[lines.length - 1].contains("/")) {
                 target = lines[lines.length - 1].trim();
             }
         }
+        int displayId = main ? Display.DEFAULT_DISPLAY : screen.displayId;
         List<String> cmd = new ArrayList<>();
         cmd.add("am");
         cmd.add("start");
         cmd.add("--display");
-        cmd.add(String.valueOf(screen.displayId));
-        cmd.add("--windowingMode");
-        cmd.add("1");
+        cmd.add(String.valueOf(displayId));
+        if (!main) {
+            // The hidden virtual display needs freeform windowing; the main screen opens normally.
+            cmd.add("--windowingMode");
+            cmd.add("1");
+        }
         if (target != null && !target.isEmpty()) {
             cmd.add("-n");
             cmd.add(target);
@@ -274,10 +376,98 @@ public final class T2Daemon {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("id", id);
         r.put("ok", true);
-        r.put("displayId", screen.displayId);
+        r.put("displayId", displayId);
         if (pkg != null) r.put("packageName", pkg);
         if (target != null) r.put("component", target);
         return r;
+    }
+
+    private static boolean isGlobalKey(int keyCode) {
+        return keyCode == KEYCODE_POWER
+            || keyCode == KEYCODE_VOLUME_UP
+            || keyCode == KEYCODE_VOLUME_DOWN
+            || keyCode == KEYCODE_VOLUME_MUTE
+            || keyCode == KEYCODE_WAKEUP;
+    }
+
+    /** Shell fallback for key injection; {@code input keyevent} always targets the default display. */
+    private boolean runInputKeyevent(int keyCode) {
+        try {
+            ShellCmd.Result res = ShellCmd.run("input", "keyevent", String.valueOf(keyCode));
+            return res.ok() && !res.output.contains("Exception");
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Layered text injection into the focused field of {@code displayId}:
+     * 1. KeyCharacterMap events through the display-targeted injector (ASCII only, no shell).
+     * 2. {@code input -d <id> text} with space as {@code %s}, falling back to undirected
+     *    {@code input text} when an OEM build lacks {@code -d}.
+     * 3. Clipboard set + {@code KEYCODE_PASTE} for Unicode/CJK on OEMs that expose the shell command.
+     */
+    private Map<String, Object> injectText(long id, int displayId, String text) {
+        if (InputInjector.isAsciiPrintable(text)) {
+            if (input.text(displayId, text)) return okResp(id);
+
+            String escaped = text.replace(" ", "%s");
+            try {
+                ShellCmd.Result directed = ShellCmd.run(
+                    "input", "-d", String.valueOf(displayId), "text", escaped);
+                if (directed.ok() && !directed.output.contains("Exception")
+                    && !directed.output.contains("Error:")) {
+                    return okResp(id);
+                }
+                // OEM `input` builds without `-d` print a usage/unknown-option error. Retry
+                // undirected; this lands on display 0, which is correct for the main target.
+                ShellCmd.Result undirected = ShellCmd.run("input", "text", escaped);
+                if (undirected.ok() && !undirected.output.contains("Exception")
+                    && !undirected.output.contains("Error:")) {
+                    return okResp(id);
+                }
+            } catch (Throwable t) {
+                // Fall through to clipboard.
+            }
+        }
+
+        if (pasteViaClipboard(displayId, text)) return okResp(id);
+
+        return errorResp(id, "TEXT_INJECT_FAILED",
+            "text injection unavailable: ASCII injection failed and clipboard paste is unsupported on this device");
+    }
+
+    /** Best-effort Unicode path: populate the shell clipboard then send PASTE to the target display. */
+    private boolean pasteViaClipboard(int displayId, String text) {
+        boolean set = false;
+        String[][] setCommands = new String[][] {
+            { "cmd", "clipboard", "set", text },
+            { "cmd", "clipboard", "set", "--text", text },
+        };
+        for (String[] argv : setCommands) {
+            try {
+                ShellCmd.Result res = ShellCmd.run(argv);
+                if (res.ok() && !res.output.contains("No shell command implementation")
+                    && !res.output.contains("Exception") && !res.output.contains("Unknown command")) {
+                    set = true;
+                    break;
+                }
+            } catch (Throwable ignored) {
+                // Try next syntax.
+            }
+        }
+        if (!set) return false;
+        try {
+            Thread.sleep(80L);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            if (input.key(displayId, KEYCODE_PASTE)) return true;
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return runInputKeyevent(KEYCODE_PASTE);
     }
 
     private static String runCmd(String[] cmd) throws Exception {
@@ -327,5 +517,7 @@ public final class T2Daemon {
         running = false;
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) {}
         screen.close();
+        MainScreen main = mainScreen;
+        if (main != null) main.close();
     }
 }

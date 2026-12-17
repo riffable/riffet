@@ -290,8 +290,38 @@ internal object WirelessAdbBootstrap {
     ): Result<T2DaemonReady> = withContext(Dispatchers.IO) {
         val ctx = context?.applicationContext ?: return@withContext Result.failure(IllegalStateException("Not initialized"))
         appContext = ctx
+        val cachedPort = port ?: _state.value.connectEndpoint?.port
+
+        val first = bootstrapOnce(ctx, port, dexPath, width, height, dpi)
+        if (first.isSuccess) return@withContext first
+
+        // ColorOS 16 (and stock Android) restarts adbd on a fresh connect port when Wireless
+        // Debugging is toggled, leaving the cached port refusing ECONNREFUSED. Clear the stale
+        // endpoint, run one mDNS probe, and retry the whole bootstrap once on a different port.
+        val firstFailure = first.exceptionOrNull()
+        if (cachedPort != null && isConnectionRefused(firstFailure)) {
+            AppLog.log(TAG, "cached connect port $cachedPort refused; clearing stale endpoint and rediscovering")
+            updateState { copy(connectEndpoint = null) }
+            val freshPort = discoverConnectPortOnce(ctx)
+            if (freshPort != null && freshPort != cachedPort) {
+                AppLog.log(TAG, "discovered fresh connect port $freshPort; retrying T2 bootstrap")
+                saveConnectPort(ctx, freshPort)
+                return@withContext bootstrapOnce(ctx, freshPort, dexPath, width, height, dpi)
+            }
+        }
+        first
+    }
+
+    private suspend fun bootstrapOnce(
+        ctx: Context,
+        port: Int?,
+        dexPath: String,
+        width: Int,
+        height: Int,
+        dpi: Int,
+    ): Result<T2DaemonReady> {
         var stage = "init"
-        runCatching {
+        return runCatching {
             activeClient()?.let { existing ->
                 if (runCatching { existing.request("ping") }.isSuccess) {
                     return@runCatching existing.ready
@@ -312,19 +342,14 @@ internal object WirelessAdbBootstrap {
             val token = tokenBytes.joinToString("") { "%02x".format(it) }
 
             stage = "tcp-connect:$connectPort"
-            var rawSocket = Socket()
+            val rawSocket = Socket()
             try {
                 rawSocket.connect(InetSocketAddress("127.0.0.1", connectPort), 3_000)
-            } catch (connectErr: java.net.ConnectException) {
+            } catch (connectErr: Throwable) {
                 runCatching { rawSocket.close() }
-                // Android rotates the Wireless Debugging connect port across Wi-Fi / toggle cycles;
-                // run one fast mDNS probe for `_adb-tls-connect._tcp` and retry automatically.
-                val freshPort = discoverConnectPortOnce(ctx)
-                if (freshPort == null || freshPort == connectPort) throw connectErr
-                connectPort = freshPort
-                stage = "tcp-connect:$connectPort"
-                rawSocket = Socket()
-                rawSocket.connect(InetSocketAddress("127.0.0.1", connectPort), 5_000)
+                // Stale cached-port recovery (clear endpoint + mDNS rediscovery + full retry) is
+                // handled by bootstrapLocalDaemon so the stale endpoint is cleared first.
+                throw connectErr
             }
             saveConnectPort(ctx, connectPort)
             rawSocket.soTimeout = 15_000
@@ -447,9 +472,26 @@ internal object WirelessAdbBootstrap {
                 }
                 val friendly = friendlyError(ctx, err, isPairing = false, stage = stage)
                 updateState { copy(phase = WirelessT2Phase.FAILED, detail = friendly, lastStage = stage, lastRawError = rawErr.take(240)) }
-                Result.failure(IllegalStateException(friendly))
+                Result.failure(BootstrapAttemptFailure(err, friendly))
             },
         )
+    }
+
+    private class BootstrapAttemptFailure(
+        raw: Throwable,
+        friendlyMessage: String,
+    ) : IllegalStateException(friendlyMessage, raw)
+
+    /** True when a bootstrap failure is a refused connection (cached adbd port rotated away). */
+    private fun isConnectionRefused(err: Throwable?): Boolean {
+        var cur: Throwable? = err
+        while (cur != null) {
+            if (cur is java.net.ConnectException) return true
+            val msg = cur.message.orEmpty()
+            if (msg.contains("ECONNREFUSED")) return true
+            cur = cur.cause
+        }
+        return false
     }
 
     private class NoServiceException : RuntimeException()

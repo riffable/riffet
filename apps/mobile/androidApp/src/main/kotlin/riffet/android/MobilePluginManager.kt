@@ -46,6 +46,11 @@ internal object MobilePluginManager {
     private const val TAG = "mobile-plugins"
     private const val PREFS_NAME = "riffet_mobile_plugins_registry"
 
+    // capture/input ops stream at 10-15 FPS; their successful calls must not trigger full
+    // plugin-status and platform snapshot refreshes. Lifecycle ops (launch/stop/status) still do.
+    // text/rotate/action are interactive toolbar operations and share the same fast path.
+    private val HIGH_FREQ_VIRTUAL_SCREEN_OPS = setOf("capture", "tap", "drag", "key", "text", "rotate", "action")
+
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleLock = Mutex()
@@ -301,8 +306,11 @@ internal object MobilePluginManager {
 
         return when (val result = plugin.onRemoteCall(ctx)) {
             is PluginCallResult.Ok -> {
-                refreshStatuses()
-                RiffetDevice.platform.refresh()
+                val highFreqVirtualScreen = pluginId == VirtualScreenPlugin.PLUGIN_ID && op in HIGH_FREQ_VIRTUAL_SCREEN_OPS
+                if (!highFreqVirtualScreen) {
+                    refreshStatuses()
+                    RiffetDevice.platform.refresh()
+                }
                 DeviceCallOutcome.success(result.data)
             }
             is PluginCallResult.Error -> DeviceCallOutcome.failure(result.code, result.message)

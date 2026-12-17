@@ -97,6 +97,42 @@ final class InputInjector {
         return ok1 && ok2;
     }
 
+    /**
+     * Injects ASCII text as key events targeted at {@code displayId}. Every character is mapped
+     * before any event is sent, so an unmappable character (e.g. CJK) fails cleanly with
+     * {@code false} without leaving a partial string in the focused field.
+     */
+    boolean text(int displayId, String text) {
+        if (text == null || text.isEmpty()) return false;
+        KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+        char[] chars = text.toCharArray();
+        KeyEvent[][] perChar = new KeyEvent[chars.length][];
+        int total = 0;
+        for (int i = 0; i < chars.length; i++) {
+            KeyEvent[] events = kcm.getEvents(new char[] { chars[i] });
+            if (events == null || events.length == 0) return false;
+            perChar[i] = events;
+            total += events.length;
+        }
+        if (total == 0) return false;
+        for (KeyEvent[] events : perChar) {
+            for (KeyEvent event : events) {
+                if (!inject(event, displayId)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** True when the whole string is printable ASCII (0x20..0x7E) plus tabs/newlines? Keep strict. */
+    static boolean isAsciiPrintable(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c > 0x7E) return false;
+        }
+        return true;
+    }
+
     private static MotionEvent obtainTouch(long downTime, long eventTime, int action, float x, float y) {
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
         props[0].id = 0;
