@@ -6,8 +6,9 @@ import RiffetKit
  * sheet from the new-session page's menu rather than as an edge drawer, which would fight the system's back swipe
  * (ios.md §3.1). Android's is `ui/app/WorkbenchDrawer.kt`.
  *
- * On top, fixed: the server and its state, with a menu for switching or pairing. In the middle, scrolling: 收藏的文件夹, 用量 (each Agent's tightest quota window and the
- * last 30 days' sessions) and 最近项目. At the foot, fixed on its own card: 下载, 终端会话 and 插件中心.
+ * On top, fixed: the server and its state, with a menu for switching or pairing. In the middle, scrolling: 收件箱
+ * (up to 4 pending items + full inbox destination), 收藏的文件夹 and 用量 (each Agent's tightest quota window and the
+ * last 30 days' sessions). At the foot, fixed on its own card: 下载, 终端会话 and 插件中心.
  */
 struct WorkbenchPanel: View {
     /// Nil before any server is paired: the panel is the server line alone.
@@ -16,24 +17,23 @@ struct WorkbenchPanel: View {
     let startIn: (String) -> Void
     /// What the page opens once the panel has gone: the terminal conversations to continue, the downloads.
     let after: (After) -> Void
-    /// The page's project is held (attachments uploaded for it, a send under way): recent projects and favourites
+    /// The page's project is held (attachments uploaded for it, a send under way): favourites
     /// don't start anything, as the page's own switcher doesn't.
     var projectLocked = false
 
-    enum After { case terminalSessions, downloads }
+    enum After { case terminalSessions, downloads, session(String, Bool), approval(String, String) }
 
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Page] = []
     @State private var favorites = FolderFavoritesModel()
-    @State private var recent: [RecentProject] = []
     @State private var opening: String?
     @State private var error: String?
     @State private var paneScroll = RiffetPaneScroll()
     @State private var favoritesScroll = RiffetPaneScroll()
 
-    enum Page: Hashable { case favorites, stats, plugins, pair(String?) }
+    enum Page: Hashable { case inbox, favorites, stats, plugins, pair(String?), session(String, Bool), approval(String, String) }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -58,7 +58,6 @@ struct WorkbenchPanel: View {
             guard let workbench else { return }
             await DrawerFigures.of(workbench.baseURL).refresh(workbench)
         }
-        .task(id: listKey) { await readRecent() }
     }
 
     // MARK: - Server
@@ -148,6 +147,9 @@ struct WorkbenchPanel: View {
     private var middle: some View {
         RiffetPaneList(scroll: paneScroll) {
             if let error { RiffetNotice.section(.error, error) }
+            if let workbench {
+                inboxSection(workbench)
+            }
             if !shownFavorites.isEmpty {
                 Section {
                     NavigationLink(value: Page.favorites) {
@@ -180,24 +182,6 @@ struct WorkbenchPanel: View {
                     }
                 } header: { RiffetSectionTitle(String(localized: "用量", bundle: .riffet)) }
                 .transition(.opacity)
-            }
-            if !recent.isEmpty {
-                Section {
-                    ForEach(recent) { project in
-                        Button { startIn(project.id); dismiss() } label: {
-                            row(project.name, value: nil) { icon("folder") } trailing: {
-                                if project.running > 0 {
-                                    HStack(spacing: RiffetMetrics.terminalInset) {
-                                        RunningArc(color: palette.accent).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap)
-                                        Text(project.running.formatted()).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg3)
-                                    }
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(projectLocked)
-                    }
-                } header: { RiffetSectionTitle(String(localized: "最近项目", bundle: .riffet)) }
             }
         }
         .animation(RiffetMotion.effects, value: figures?.quotas.isEmpty == false || figures?.sessions != nil || figures?.pending == true)
@@ -257,10 +241,122 @@ struct WorkbenchPanel: View {
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder private func inboxSection(_ workbench: Workbench) -> some View {
+        let snapshot = InboxStoreKt.buildInboxSnapshot(
+            list: workbench.list,
+            inbox: workbench.inbox.state,
+            approvals: workbench.plugins.allApprovals,
+            filter: .pending,
+            query: "",
+            nowMillis: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        let preview = snapshot.preview(limit: 4)
+        Section {
+            NavigationLink(value: Page.inbox) {
+                row(
+                    String(localized: "收件箱", bundle: .riffet),
+                    value: snapshot.pendingCount > 0 ? (snapshot.pendingCount > 99 ? "99+" : Int(snapshot.pendingCount).formatted()) : nil,
+                    tone: snapshot.actionCount > 0 ? palette.warning : (snapshot.pendingCount > 0 ? palette.accent : nil)
+                ) { icon("tray") }
+            }
+            ForEach(preview, id: \.key) { entry in
+                inboxPreviewRow(entry, workbench: workbench)
+            }
+        }
+    }
+
+    @ViewBuilder private func inboxPreviewRow(_ entry: InboxEntry, workbench: Workbench) -> some View {
+        if let waiting = entry as? InboxEntryWaitingSession {
+            Button { dismiss(); after(.session(waiting.entry.session.id, true)) } label: {
+                row(waiting.entry.session.shownTitle, value: String(localized: "等待你", bundle: .riffet), tone: palette.warning) {
+                    previewMark(workbench: workbench, member: waiting.entry.member, agent: waiting.entry.session.agent, symbol: "bubble.left")
+                }
+            }.buttonStyle(.plain)
+        } else if let q = entry as? InboxEntryQuestion {
+            Button { path.append(.inbox) } label: {
+                row(q.sourceLabel.isEmpty ? String(localized: "会话", bundle: .riffet) : q.sourceLabel,
+                    value: String(localized: "要你回答", bundle: .riffet), tone: palette.accent) {
+                    previewMark(workbench: workbench, member: q.member, agent: q.agent, symbol: "questionmark.bubble")
+                }
+            }.buttonStyle(.plain)
+        } else if let approval = entry as? InboxEntryApproval {
+            Button { dismiss(); after(.approval(approval.entry.serverId, approval.entry.approval.key)) } label: {
+                row(approval.entry.approval.title, value: String(localized: "待你确认", bundle: .riffet), tone: palette.warning) {
+                    icon("checkmark.shield")
+                }
+            }.buttonStyle(.plain)
+        } else if let review = entry as? InboxEntryReviewSession {
+            Button { dismiss(); after(.session(review.entry.session.id, false)) } label: {
+                row(review.entry.session.shownTitle, value: String(localized: "待验收", bundle: .riffet), tone: palette.accent) {
+                    previewMark(workbench: workbench, member: review.entry.member, agent: review.entry.session.agent, symbol: "checkmark.circle")
+                }
+            }.buttonStyle(.plain)
+        } else if let failed = entry as? InboxEntryFailedSession {
+            let interrupted = failed.entry.session.state == .interrupted
+            Button { dismiss(); after(.session(failed.entry.session.id, false)) } label: {
+                row(failed.entry.session.shownTitle,
+                    value: interrupted ? String(localized: "已中断", bundle: .riffet) : String(localized: "失败", bundle: .riffet),
+                    tone: interrupted ? palette.warning : palette.danger) {
+                    previewMark(workbench: workbench, member: failed.entry.member, agent: failed.entry.session.agent, symbol: "exclamationmark.circle")
+                }
+            }.buttonStyle(.plain)
+        } else if let done = entry as? InboxEntryCompletedSession {
+            Button { dismiss(); after(.session(done.entry.session.id, false)) } label: {
+                row(done.entry.session.shownTitle, value: String(localized: "已完成", bundle: .riffet)) {
+                    previewMark(workbench: workbench, member: done.entry.member, agent: done.entry.session.agent, symbol: "checkmark.circle")
+                }
+            }.buttonStyle(.plain)
+        } else if let noticeItem = entry as? InboxEntryNotice {
+            let who = noticeItem.member?.name
+                ?? (noticeItem.notice.senderName?.isEmpty == false ? noticeItem.notice.senderName : nil)
+                ?? (noticeItem.sessionTitle?.isEmpty == false ? noticeItem.sessionTitle : nil)
+                ?? String(localized: "成员消息", bundle: .riffet)
+            Button {
+                if !noticeItem.notice.sessionId.isEmpty { dismiss(); after(.session(noticeItem.notice.sessionId, false)) }
+                else { path.append(.inbox) }
+            } label: {
+                row(who, value: nil) {
+                    previewMark(workbench: workbench, member: noticeItem.member, agent: noticeItem.agent, symbol: "bell")
+                }
+            }.buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder private func previewMark(workbench: Workbench, member: AgentMember?, agent: String?, symbol: String) -> some View {
+        if let member {
+            MemberAvatarView(workbench: workbench, member: member, size: RiffetMetrics.iconSlot)
+        } else if let agent, !agent.isEmpty {
+            AgentGlyph(agent: agent, size: RiffetMetrics.pageInset + 2, color: agentMarkColor(agent, palette) ?? palette.fg2)
+        } else {
+            icon(symbol)
+        }
+    }
+
     // MARK: - Pages
 
     @ViewBuilder private func destination(_ page: Page) -> some View {
         switch page {
+        case .inbox:
+            if let workbench {
+                InboxView(
+                    workbench: workbench,
+                    onOpenSession: { id, focus in path.append(.session(id, focus)) },
+                    onOpenApproval: { entry in path.append(.approval(entry.serverId, entry.approval.key)) }
+                )
+                .environment(\.riffetPanelSheet, false)
+            }
+        case let .session(id, focus):
+            if let workbench {
+                ConversationView(workbench: workbench, sessionID: id, focusApproval: focus)
+                    .id(id)
+                    .environment(\.riffetPanelSheet, false)
+            }
+        case let .approval(serverID, key):
+            if let workbench {
+                PluginApprovalView(workbench: workbench, serverID: serverID, key: key)
+                    .id(serverID + "|" + key)
+                    .environment(\.riffetPanelSheet, false)
+            }
         case .favorites:
             RiffetPaneList(scroll: favoritesScroll) {
                 ForEach(shownFavorites, id: \.id) { favorite in
@@ -299,36 +395,5 @@ struct WorkbenchPanel: View {
             self.error = error.riffetMessage
             path.removeAll()
         }
-    }
-
-    // MARK: - Recent projects
-
-    struct RecentProject: Identifiable, Equatable {
-        let id: String
-        let name: String
-        let running: Int
-    }
-
-    /// The list's identity: the workbench publishes a new list object for every change, and only then.
-    private var listKey: HeldIdentity? { workbench.map { HeldIdentity($0.homeList) } }
-
-    /// This server's projects with sessions, newest activity first (worktrees under their origin), at most seven, each
-    /// with what runs in it now. Worked out away from the main thread: the list can hold thousands of sessions.
-    private func readRecent() async {
-        guard let workbench else { recent = []; return }
-        let list = workbench.homeList
-        let limit = Int(RiffetSidePanes.recentProjects)
-        let found = await Task.detached(priority: .userInitiated) { () -> [RecentProject] in
-            let local = Set(HomeServersKt.projectsForServer(list: list, serverId: "").map(\.id))
-            return SidebarModelKt.visibleGroups(projects: list.projects, sessions: list.sessions, query: "", showArchived: false)
-                .filter { local.contains($0.project.id) && !$0.sessions.isEmpty }
-                .map { group in (group, group.sessions.map { ServerTime.date(SidebarModelKt.activityAt(session: $0))?.timeIntervalSince1970 ?? 0 }.max() ?? 0) }
-                .sorted { $0.1 > $1.1 }
-                .prefix(limit)
-                .map { group, _ in RecentProject(id: group.project.id, name: group.project.name, running: group.sessions.filter { SidebarModelKt.isRunningSession(session: $0) }.count) }
-        }.value
-        // The detached work runs on when the task is cancelled: a slower read of an older list must not land last.
-        guard !Task.isCancelled else { return }
-        if found != recent { recent = found }
     }
 }

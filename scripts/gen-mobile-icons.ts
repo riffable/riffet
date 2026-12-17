@@ -90,6 +90,8 @@ const ICONS: Record<string, string | Spec> = {
   Globe: 'globe',
   House: 'house',
   Image: 'image',
+  Inbox: 'inbox',
+  InboxFilled: { icon: 'inbox', stroke: HEAVY },
   Info: 'info',
   Keyboard: 'keyboard',
   Layers: 'layers',

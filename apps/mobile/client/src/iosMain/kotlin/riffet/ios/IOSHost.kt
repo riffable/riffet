@@ -47,6 +47,7 @@ import riffet.ui.composer.DictationController
 import riffet.ui.composer.DictationMicrophone
 import riffet.ui.composer.createIosOutboxStore
 import riffet.ui.plugins.PluginHub
+import riffet.ui.state.InboxStore
 import riffet.ui.state.SessionStore
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
@@ -74,6 +75,10 @@ class IOSHost {
     /** Plugin UI state for the installed server, same lifecycle as [store] (docs/design/plugin-clients.md §5.1). */
     private val _plugins = MutableStateFlow<PluginHub?>(null)
     val plugins: StateFlow<PluginHub?> = _plugins.asStateFlow()
+
+    /** Unified inbox store (`ask_user` questions and notices) for the installed server, same lifecycle as [store]. */
+    private val _inbox = MutableStateFlow<InboxStore?>(null)
+    val inbox: StateFlow<InboxStore?> = _inbox.asStateFlow()
 
     private var storeScope: CoroutineScope? = null
     private var cache: ListCache? = null
@@ -124,6 +129,7 @@ class IOSHost {
                 _store.value?.wake()
                 poke()
                 _plugins.value?.refreshAll()
+                _inbox.value?.refresh()
                 _store.value?.let { startPoll(it) }
             } else {
                 poll?.cancel()
@@ -268,6 +274,7 @@ class IOSHost {
         presenter = TimelinePresenter(created, child)
         marks = SessionMarks(api, child)
         _plugins.value = PluginHub(api, child)
+        _inbox.value = InboxStore(api, child).also { it.ensureLoaded() }
         _store.value = created
         appearance.install(api) { !created.unauthenticated.value }
         AppLog.log("app", "store installed for ${api.baseUrl}")
@@ -284,6 +291,7 @@ class IOSHost {
         _store.value?.clear()
         _store.value = null
         _plugins.value = null
+        _inbox.value = null
         presenter = null
         marks = null
         storeScope?.cancel()
@@ -368,6 +376,8 @@ class IOSHost {
         poll = scope.launch {
             val listsFeed = ListsFeed(
                 api, store, this,
+                onNotice = { notice -> _inbox.value?.onNotice(notice) },
+                onInbox = { _inbox.value?.onStreamEvent() },
                 onPluginEvent = { serverId, event -> _plugins.value?.onListsEvent(serverId, event) },
                 onPeerRemoved = { serverId -> _plugins.value?.forget(serverId) },
             )
@@ -435,6 +445,7 @@ class IOSHost {
         poke()
         // The lists stream replays nothing on reconnect; read what was read before the gap again.
         _plugins.value?.refreshAll()
+        _inbox.value?.refresh()
     }
 }
 

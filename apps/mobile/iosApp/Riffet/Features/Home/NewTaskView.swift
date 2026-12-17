@@ -450,6 +450,8 @@ struct NewTaskView: View {
         switch next {
         case .terminalSessions: importAll = true; importing = true
         case .downloads: downloadsOpen = true
+        case let .session(id, _): onOpenSession(id)
+        case let .approval(serverID, key): model.pendingApproval = PendingApproval(serverID: serverID, key: key)
         }
     }
 

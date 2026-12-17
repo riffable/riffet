@@ -318,17 +318,21 @@ internal fun Workbench(
     val tabBackTarget = remember { TabBackTarget { tabBack.value() } }
     RegisterTabBackTarget(navigation, tabBackTarget)
 
-    val waiting = prepared.badges
-    // A plugin's open approvals wait for you with the conversations, on 任务's badge (plugin-clients.md §5.2).
-    // Every server's: the entry server and each linked one this app reaches. The hub counts only those still open.
     val approvalHub = riffet.ui.agents.LocalPluginHub.current
     val approvalServers = remember(list.servers) { listOf("") + list.servers.filter { it.self != true && it.outbound && it.compatible }.map { it.id } }
     LaunchedEffect(installed, approvalHub, approvalServers) {
         installed.tempo.awaitContent()
         installed.tempo.work.checkpoint()
         approvalServers.forEach { approvalHub?.server(it)?.approvals?.ensureLoaded() }
+        installed.inbox.ensureLoaded()
     }
-    val approvalCount by remember(approvalHub) { approvalHub?.openApprovalCount ?: kotlinx.coroutines.flow.MutableStateFlow(0) }.collectAsState()
+    val waiting = prepared.badges
+    val allApprovals by remember(approvalHub) { approvalHub?.allApprovals ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }.collectAsState()
+    val inboxState by installed.inbox.state.collectAsState()
+    val inboxSnapshot = remember(list, inboxState, allApprovals) {
+        riffet.ui.state.buildInboxSnapshot(list, inboxState, allApprovals, riffet.ui.state.InboxFilter.PENDING)
+    }
+    val inboxCount = inboxSnapshot.pendingCount
     // 新建任务's project, as the web's `lastTaskProject`.
     val homeProject = rememberHomeProject(list, navigation, preferences)
     val homeConfigs = rememberHomeConfigs(api, preferences)
@@ -598,10 +602,6 @@ internal fun Workbench(
                         navigation.downloadsOpen = false
                         navigation.statsOpen = true
                     },
-                    onProject = { projectId ->
-                        navigation.drawerOpen = false
-                        navigation.openStart(projectId)
-                    },
                     onTerminalSessions = {
                         navigation.drawerOpen = false
                         importScope = ImportScope(null)
@@ -613,6 +613,28 @@ internal fun Workbench(
                     operationScope = connectionScope,
                     connectionOperation = navigation.connectionOperation,
                     onAddServer = { navigation.drawerOpen = false; navigation.requestPairing() },
+                    inboxContent = {
+                        riffet.ui.inbox.InboxDrawerPreview(
+                            snapshot = inboxSnapshot,
+                            active = navigation.drawerOpen,
+                            onOpenInbox = {
+                                navigation.drawerOpen = false
+                                navigation.inboxOpen = true
+                            },
+                            onOpenSession = { target ->
+                                navigation.drawerOpen = false
+                                openSession(target)
+                            },
+                            onOpenSessionById = { id ->
+                                navigation.drawerOpen = false
+                                navigation.request(id)
+                            },
+                            onOpenApproval = { entry ->
+                                navigation.drawerOpen = false
+                                navigation.openApproval(entry.serverId, entry.approval.pluginId, entry.approval.id)
+                            },
+                        )
+                    },
                     tabletSettings = if (layout.tablet) ({
                         navigation.drawerOpen = false
                         tabletSettings = true
@@ -622,6 +644,7 @@ internal fun Workbench(
                             teamRunning = remember(prepared.teamMemberRowStates) {
                                 prepared.teamMemberRowStates.values.count { it.mark == MemberRowMark.RUNNING }
                             },
+                            inboxCount = inboxCount,
                             onNewSession = { navigation.openStart(null) },
                             onSearch = { tabletSearch = true },
                             onTeam = {
@@ -629,11 +652,14 @@ internal fun Workbench(
                                 navigation.tab = HomeTab.ASSISTANT
                                 navigation.drawerOpen = false
                             },
+                            onInbox = {
+                                navigation.drawerOpen = false
+                                navigation.inboxOpen = true
+                            },
                         )
                         Box(Modifier.fillMaxWidth().weight(1f)) {
                             sessionList(true, true) {
-                                WorkbenchProjectShortcuts(api, store, onFavorite = openDrawerFavorite,
-                                    onProject = { projectId -> navigation.openStart(projectId) })
+                                WorkbenchProjectShortcuts(api, onFavorite = openDrawerFavorite)
                             }
                         }
                     }) else null,
@@ -751,7 +777,7 @@ internal fun Workbench(
                         WorkbenchTabChrome(
                             navigation = navigation,
                             onTab = onSelectTab,
-                            waiting = waiting.tasks + approvalCount,
+                            waiting = waiting.tasks + allApprovals.size,
                             teamWaiting = waiting.team,
                             rail = false,
                             // Without a team the assistant's composer folds the bar beside it.

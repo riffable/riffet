@@ -14,6 +14,18 @@ final class Workbench {
     let resources: ResourceClient
     /// The entry server's plugins: Agent names and icons, approvals, plugin pages (docs/design/plugin-clients.md §5).
     let plugins: PluginState
+    /// Unified inbox state (`ask_user` questions and notices), mirrored from the shared `InboxStore`.
+    let inbox: InboxController
+    var inboxBadgeCount: Int {
+        Int(InboxStoreKt.buildInboxSnapshot(
+            list: list,
+            inbox: inbox.state,
+            approvals: plugins.allApprovals,
+            filter: .pending,
+            query: "",
+            nowMillis: Int64(Date().timeIntervalSince1970 * 1000)
+        ).pendingCount)
+    }
     private let subscriptions = FlowSubscriptions()
     var error: String?
     /// The deletion waiting for confirmation, the conversation whose preview is loading, and the last removal
@@ -27,7 +39,10 @@ final class Workbench {
             guard visibleSessionID != oldValue else { return }
             transcriptScrollOwner = nil
             transcriptRefresh.finish()
-            if let id = visibleSessionID { RiffetNotifications.shared.withdraw(sessionID: id) }
+            if let id = visibleSessionID {
+                RiffetNotifications.shared.withdraw(sessionID: id)
+                inbox.markSessionNoticesRead(sessionID: id)
+            }
         }
     }
     /// The waiting conversations the last notification sweep saw; nil asks for a sweep at the next list.
@@ -181,6 +196,7 @@ final class Workbench {
         self.drafts = DraftStore(server: baseURL.absoluteString)
         self.resources = ResourceClient(baseURL: baseURL, host: host)
         self.plugins = PluginState(host: host)
+        self.inbox = InboxController(host: host)
         subscriptions.observe(store.listPresentation) { [weak self] _ in
             guard let self else { return }
             let latest = store.listPresentation.value
@@ -256,6 +272,7 @@ final class Workbench {
     func close() {
         subscriptions.cancelAll()
         plugins.close()
+        inbox.close()
         transcriptScrollOwner = nil
         homeListScrollOwner = nil
         transcriptRefresh.cancel()

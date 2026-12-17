@@ -99,7 +99,6 @@ internal fun UnconnectedWorkbench(
                         navigation.requestPairing(address)
                     },
                     onFavorite = {},
-                    onProject = {},
                     onDownloads = {
                         navigation.drawerOpen = false
                         navigation.downloadsOpen = true

@@ -183,6 +183,38 @@ class RiffetNavigationTest {
         assertEquals(FileTarget("files/summary-v1-timeline.html", null), htmlPage.file)
     }
 
+    @Test
+    fun inboxPushesOverWorkbenchAndSettingsStaysFourthTab() {
+        val navigation = RiffetNavigation()
+        assertEquals(HomeTab.SETTINGS, homeTab("settings"))
+        assertEquals(HomeTab.NEW_SESSION, homeTab("unknown"))
+
+        navigation.inboxOpen = true
+        assertTrue(navigation.inboxOpen)
+        assertEquals(RiffetPage.Inbox, navigation.pages.current)
+        assertTrue(navigation.viewingApprovals)
+
+        assertTrue(navigation.backFromOverlay())
+        assertFalse(navigation.inboxOpen)
+        assertFalse(navigation.viewingApprovals)
+
+        // Opening a conversation from Inbox pushes InboxSession directly over Inbox so Back reveals Inbox with zero flash.
+        navigation.inboxOpen = true
+        navigation.openInboxSession("s1")
+        assertEquals(RiffetPage.InboxSession("s1"), navigation.pages.current)
+        assertTrue(navigation.inboxOpen)
+        assertTrue(navigation.backFromOverlay())
+        assertEquals(RiffetPage.Inbox, navigation.pages.current)
+        assertTrue(navigation.inboxOpen)
+
+        // Regular open does NOT jump to Inbox on Back.
+        val s1 = session("s1")
+        navigation.inboxOpen = false
+        navigation.open(s1)
+        assertNull(navigation.backFromSession(null) { null })
+        assertFalse(navigation.inboxOpen)
+    }
+
     private fun session(id: String, projectId: String = "p") = Session(
         id = id, projectId = projectId, kind = SessionKind.NATIVE, title = id, tags = emptyList(),
         state = SessionState.IDLE, mode = "agent", createdAt = "", updatedAt = "",

@@ -31,6 +31,7 @@ class ListsFeed(
     private val active: () -> Boolean = { true },
     private val onMarks: suspend () -> Unit = {},
     private val onNotice: suspend (RiffetNotice) -> Unit = {},
+    private val onInbox: () -> Unit = {},
     /** Plugin events of the entry server (`serverId` `""`) and of each linked peer; `PluginHub.onListsEvent` fits here. */
     private val onPluginEvent: (serverId: String, event: ListsStreamEvent.Plugin) -> Unit = { _, _ -> },
     /** A linked peer dropped out of the server list (unlinked, or no longer outbound/compatible); `PluginHub.forget` fits here. */
@@ -89,12 +90,16 @@ class ListsFeed(
                     is ListsStreamEvent.Team -> store.replaceTeamMembers(event.members)
                     is ListsStreamEvent.Servers -> store.refreshServers()
                     is ListsStreamEvent.Plugin -> onPluginEvent("", event)
-                    is ListsStreamEvent.Notice -> try {
-                        onNotice(event.notice)
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (error: Throwable) {
-                        AppLog.log("lists", "notice failed ${error::class.simpleName}: ${error.message}")
+                    is ListsStreamEvent.Inbox -> onInbox()
+                    is ListsStreamEvent.Notice -> {
+                        onInbox()
+                        try {
+                            onNotice(event.notice)
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (error: Throwable) {
+                            AppLog.log("lists", "notice failed ${error::class.simpleName}: ${error.message}")
+                        }
                     }
                 }
             }

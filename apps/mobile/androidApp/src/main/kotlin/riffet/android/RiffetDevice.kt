@@ -257,6 +257,7 @@ internal object RiffetDevice {
             api, store, this, active = reading,
             onMarks = { marks?.poll() },
             onNotice = { notice ->
+                RiffetHost.installed.value?.takeIf { it.store === store }?.inbox?.onNotice(notice)
                 if (notice.id !in shown) {
                     shown.addLast(notice.id)
                     if (shown.size > 50) shown.removeFirst()
@@ -265,6 +266,9 @@ internal object RiffetDevice {
                         RiffetHost.notifier.agentMessage("notice-${notice.id}", notice.sessionId, notice.title, notice.body, title, origin)
                     }
                 }
+            },
+            onInbox = {
+                RiffetHost.installed.value?.takeIf { it.store === store }?.inbox?.onStreamEvent()
             },
             onPluginEvent = { serverId, event -> RiffetHost.plugins?.onListsEvent(serverId, event) },
             onPeerRemoved = { serverId ->
@@ -385,6 +389,7 @@ internal object RiffetDevice {
         // The lists stream replays nothing on reconnect, so a plugin's approvals, directory and
         // roster (last read before the gap) are read again explicitly.
         RiffetHost.plugins?.refreshAll()
+        RiffetHost.installed.value?.inbox?.refresh()
     }
 
     /** A permission or the switch changed: the server's copy of the capabilities follows. */

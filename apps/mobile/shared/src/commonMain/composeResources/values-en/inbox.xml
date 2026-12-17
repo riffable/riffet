@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="inbox_tab">Inbox</string>
+    <string name="inbox_filter_pending">Unread</string>
+    <string name="inbox_filter_all">All</string>
+    <string name="inbox_section_action">Needs action</string>
+    <string name="inbox_section_updates">Updates</string>
+    <string name="inbox_kind_question">Question</string>
+    <string name="inbox_kind_approval">Approval</string>
+    <string name="inbox_kind_review">Review</string>
+    <string name="inbox_kind_done">Finished</string>
+    <string name="inbox_kind_interrupted">Stopped</string>
+    <string name="inbox_search_placeholder">Search inbox</string>
+    <string name="inbox_mark_all_read">Mark all read</string>
+    <string name="inbox_mark_read">Mark read</string>
+    <string name="inbox_delete">Delete</string>
+    <string name="inbox_open_session">Open session</string>
+    <string name="inbox_answer_placeholder">Reply</string>
+    <string name="inbox_send">Send</string>
+    <string name="inbox_dismiss">Dismiss</string>
+    <string name="inbox_view_all">View all</string>
+    <string name="inbox_empty_title">Inbox is empty</string>
+    <string name="inbox_empty_pending">Nothing unread</string>
+    <string name="inbox_empty_search">No matching items</string>
+    <string name="inbox_source_wakeup">Wake-up</string>
+    <string name="inbox_source_agent">Notice</string>
+    <string name="inbox_source_session">Session</string>
+</resources>

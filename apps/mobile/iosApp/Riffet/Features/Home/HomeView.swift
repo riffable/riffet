@@ -63,6 +63,8 @@ struct RiffetRootView: View {
     @State private var newPath: [MobileRoute] = []
     @State private var assistantPath: [MobileRoute] = []
     @State private var taskPath: [MobileRoute] = []
+    @State private var padInboxOpen = false
+    @State private var padInboxPath: [MobileRoute] = []
     @State private var openFromList = RouteAction()
     @State private var teamNavigator = TeamNavigator()
     @State private var teamRoot = TeamRootRequest()
@@ -107,7 +109,7 @@ struct RiffetRootView: View {
                         ZStack(alignment: .leading) {
                             if floating { PadScrim { pad.sidebarOpen = false } }
                             PadSidebar(workbench: workbench, sessionID: openTaskID, actions: sidebarActions,
-                                       new: { startNew() }, team: openTeam)
+                                       new: { startNew() }, team: openTeam, inbox: openInbox)
                                 .frame(width: RiffetMetrics.sidebarWidth)
                                 .modifier(PadPaneShadow(floating: floating))
                                 .opacity(layout.sidebarDocked || floating ? 1 : 0)
@@ -175,7 +177,7 @@ struct RiffetRootView: View {
                             tabRaw = RootTab.newTask.rawValue
                             pad.settingsOpen = true
                         } else {
-                            tabRaw = storedTab
+                            tabRaw = RootTab(rawValue: storedTab)?.rawValue ?? RootTab.newTask.rawValue
                         }
                         mountedTabs.insert(RootTab(rawValue: tabRaw) ?? .newTask)
                     }
@@ -192,6 +194,18 @@ struct RiffetRootView: View {
                                                       set: { if !$0 && layout.width < RiffetMetrics.dockedSidebarMinWidth { pad.settingsOpen = false } })) {
                     padSettings().environment(\.padLayout, layout)
                         .presentationBackground(palette.bgSubtle)
+                }
+                .sheet(isPresented: $padInboxOpen, onDismiss: { padInboxPath = [] }) {
+                    if let workbench {
+                        NavigationStack(path: $padInboxPath) {
+                            InboxView(
+                                workbench: workbench,
+                                onOpenSession: { id, focusApproval in padInboxPath.append(.session(id, focusApproval)) },
+                                onOpenApproval: { entry in padInboxPath.append(.approval(entry.serverId, entry.approval.key)) }
+                            )
+                            .navigationDestination(for: MobileRoute.self) { destination($0) }
+                        }
+                    }
                 }
         }
     }
@@ -225,6 +239,12 @@ struct RiffetRootView: View {
         pad.inspectorOpen = false
         tabRaw = RootTab.newTask.rawValue
         newPath = []
+    }
+
+    private func openInbox() {
+        pad.sidebarOpen = false
+        pad.inspectorOpen = false
+        padInboxOpen = true
     }
 
     private func openTeam() {
@@ -313,7 +333,7 @@ struct RiffetRootView: View {
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "gearshape").environment(\.symbolVariants, .none).accessibilityLabel("设置") }
+            .tabItem { Image(systemName: "gearshape").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.settings.title) }
             .tag(RootTab.settings)
         }
         // The bar's current icon is primary; each page below goes back to accent.

@@ -230,7 +230,8 @@ internal fun SegmentedControl(
             .graphicsLayer { alpha = if (enabled) 1f else motion.disabledOpacity },
     ) {
         val trackColor = colors.fg.copy(alpha = if (s.dark) 0.11f else 0.08f)
-        val thumbColor = if (s.dark) colors.fg.copy(alpha = 0.16f) else colors.bgElevated
+        // Opaque dark neutral surface in dark mode so riffetMaterial(alpha=1f) never turns the thumb bright white.
+        val thumbColor = if (s.dark) s.rowSelected else colors.bgElevated
         Box(Modifier.fillMaxWidth().height(trackHeight).align(Alignment.Center)
             .background(trackColor, RoundedCornerShape(metrics.controlRadius)))
         val cell = (maxWidth - inset * 2) / options.size.coerceAtLeast(1)

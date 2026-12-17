@@ -86,6 +86,8 @@ class DeviceStreamSource(
 sealed interface ListsStreamEvent {
     data class Changed(val data: String) : ListsStreamEvent
     data class Notice(val notice: RiffetNotice) : ListsStreamEvent
+    /** Inbox questions or notices changed (`event: inbox`). */
+    data object Inbox : ListsStreamEvent
     /** Every team member, sent whole on any change (created, edited, pinned, archived, a new main conversation). */
     data class Team(val members: List<AgentMember>) : ListsStreamEvent
     /** Linked servers changed (added, removed, went online/offline, or direction toggled). */
@@ -123,6 +125,7 @@ class ListsStreamSource(
         val events = redialling<ListsStreamEvent>("lists", http, url, tokenProvider, config, connection, kicks, DEVICE_SILENCE, beforeDial = {}, connected = null) { event, _ ->
             when (event.event) {
                 "notice" -> decode(RiffetNotice.serializer(), event.data)?.let(ListsStreamEvent::Notice)
+                "inbox" -> ListsStreamEvent.Inbox
                 "changed" -> ListsStreamEvent.Changed(event.data.orEmpty())
                 "team" -> decode(AgentMemberList.serializer(), event.data)?.let { ListsStreamEvent.Team(it.members) }
                 "servers" -> ListsStreamEvent.Servers

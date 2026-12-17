@@ -105,6 +105,12 @@ object RiffetIcons {
     /** [Settings] selected: the same glyph, heavier. */
     val SettingsFilled: ImageVector get() = LucideIcons.SettingsFilled
 
+    /** 收件箱: unified inbox tab glyph. */
+    val Inbox: ImageVector get() = LucideIcons.Inbox
+
+    /** [Inbox] selected: the same glyph, heavier. */
+    val InboxFilled: ImageVector get() = LucideIcons.InboxFilled
+
     val Refresh: ImageVector get() = LucideIcons.Refresh
 
     val FileText: ImageVector get() = LucideIcons.FileText

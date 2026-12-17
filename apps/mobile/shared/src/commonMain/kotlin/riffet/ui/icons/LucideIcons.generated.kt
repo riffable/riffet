@@ -41,7 +41,7 @@ private fun lucide(name: String, pathData: String, strokeWidth: Float = 1.25f, f
         )
         .build()
 
-/** Created on first use: a screen touches a handful of these, not all 97. */
+/** Created on first use: a screen touches a handful of these, not all 99. */
 internal object LucideIcons {
     /** lucide `activity`. */
     val Activity: ImageVector by lazy {
@@ -376,6 +376,23 @@ internal object LucideIcons {
         lucide(
             "Image",
             "M5 3H19A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3ZM7 9A2 2 0 1 0 11 9A2 2 0 1 0 7 9ZM0 0m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
+        )
+    }
+
+    /** lucide `inbox`. */
+    val Inbox: ImageVector by lazy {
+        lucide(
+            "Inbox",
+            "M22 12L16 12L14 15L10 15L8 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+        )
+    }
+
+    /** lucide `inbox`, stroke 1.75. */
+    val InboxFilled: ImageVector by lazy {
+        lucide(
+            "InboxFilled",
+            "M22 12L16 12L14 15L10 15L8 12L2 12M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+            strokeWidth = 1.75f,
         )
     }
 

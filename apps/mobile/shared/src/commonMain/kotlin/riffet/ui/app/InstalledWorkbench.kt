@@ -7,6 +7,7 @@ import riffet.shared.serverOrigin
 import riffet.ui.composer.newClientId
 import riffet.ui.files.FileCache
 import riffet.ui.plugins.PluginHub
+import riffet.ui.state.InboxStore
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
 import riffet.ui.timeline.createAndroidTimelinePresenter
@@ -23,6 +24,7 @@ class InstalledWorkbench(
     val origin = serverOrigin(api.baseUrl)
     val marks = SessionMarks(api, scope)
     val plugins = PluginHub(api, scope)
+    val inbox = InboxStore(api, scope)
     val fileCache = FileCache()
     internal val themes = StartupThemes()
     val waitingForPalette get() = themes.waitingForPalette
@@ -41,6 +43,7 @@ class InstalledWorkbench(
     internal val onReading: (String) -> (() -> Unit) = { id ->
         val key = Any()
         readers[key] = id
+        inbox.markSessionNoticesRead(id)
         onRead(id)
         val remove: () -> Unit = { readers.remove(key) }
         remove

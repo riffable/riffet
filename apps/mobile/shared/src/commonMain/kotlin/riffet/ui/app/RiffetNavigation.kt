@@ -68,6 +68,10 @@ class RiffetNavigation {
     var pluginsOpen: Boolean
         get() = pages.contains { it == RiffetPage.Plugins }
         internal set(value) = setPage(RiffetPage.Plugins, value)
+    /** 收件箱全页, opened from the left drawer over the workbench. */
+    var inboxOpen: Boolean
+        get() = pages.contains { it == RiffetPage.Inbox }
+        internal set(value) = setPage(RiffetPage.Inbox, value)
     /** The 团队 tab's page over the tabs: the new-member form. */
     internal var teamPage: TeamPage? by mutableStateOf(null)
     var pairingRequested: Boolean
@@ -164,6 +168,7 @@ class RiffetNavigation {
         statsOpen = false
         downloadsOpen = false
         pluginsOpen = false
+        inboxOpen = false
         pairingRequested = false
         if (inAssistant || member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
             close()
@@ -208,6 +213,7 @@ class RiffetNavigation {
      */
     val viewingApprovals: Boolean
         get() = pages.current is RiffetPage.PluginApproval ||
+            pages.current == RiffetPage.Inbox ||
             (approvalsListed && pages.current == RiffetPage.Workbench && tab == HomeTab.TASKS && session == null)
 
     /** Set by the session list: its rows include approvals right now (not narrowed away by a scope, search or state). */
@@ -259,6 +265,13 @@ class RiffetNavigation {
         detailsOpen = false
         projectId = target.projectId
         session = target
+    }
+
+    /** Pushes a conversation directly over [RiffetPage.Inbox] so swipe-back and Back reveal Inbox with zero flash. */
+    fun openInboxSession(sessionId: String) {
+        cancelBackGesture()
+        val current = pages.current as? RiffetPage.InboxSession
+        if (current?.sessionId != sessionId) pages.push(RiffetPage.InboxSession(sessionId))
     }
 
     internal fun openCall(callerId: String, target: Session): Boolean {
@@ -365,6 +378,9 @@ internal sealed interface RiffetPage {
     data object Downloads : RiffetPage
     data object Abilities : RiffetPage
     data object Plugins : RiffetPage
+    data object Inbox : RiffetPage
+    /** One conversation pushed directly over [Inbox] so swipe-back and Back reveal Inbox seamlessly. */
+    data class InboxSession(val sessionId: String) : RiffetPage
     data class Panel(
         val panel: ProjectPanel,
         val projectId: String,

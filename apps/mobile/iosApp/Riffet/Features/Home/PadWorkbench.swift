@@ -111,6 +111,7 @@ struct PadSidebar: View {
     let actions: RouteAction
     let new: () -> Void
     let team: () -> Void
+    let inbox: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @Environment(\.padScene) private var scene
@@ -129,6 +130,7 @@ struct PadSidebar: View {
             serverRow
             row(String(localized: "新会话", bundle: .riffet), symbol: "square.and.pencil", action: new)
             row(String(localized: "搜索", bundle: .riffet), symbol: "magnifyingglass") { scene?.search() }
+            row(String(localized: "收件箱", bundle: .riffet), symbol: "tray", badge: workbench.inboxBadgeCount, action: inbox)
             row(RootTab.assistant.title(team: workbench.teamMembers != nil),
                 symbol: workbench.teamMembers == nil ? "sparkles" : "person.2", suffix: runningMembers, action: team)
             SessionHomeView(workbench: workbench, openSessionID: sessionID, onOpen: actions, sidebar: true)
@@ -196,12 +198,18 @@ struct PadSidebar: View {
         switcher = false
     }
 
-    private func row(_ title: String, symbol: String, suffix: Int = 0, action: @escaping () -> Void) -> some View {
+    private func row(_ title: String, symbol: String, suffix: Int = 0, badge: Int = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: RiffetMetrics.groupGap) {
                 Image(systemName: symbol).foregroundStyle(palette.fg2).frame(width: RiffetMetrics.iconSlot)
                 Text(title).riffetFont(.body).lineLimit(1)
                 Spacer(minLength: 0)
+                if badge > 0 {
+                    Text(badge > 99 ? "99+" : badge.formatted())
+                        .riffetFont(.caption, weight: .semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.danger)
+                }
                 if suffix > 0 {
                     RunningArc(color: palette.accent)
                         .frame(width: RiffetMetrics.terminalInset * 2, height: RiffetMetrics.terminalInset * 2)

@@ -155,8 +155,6 @@ internal fun WorkbenchDrawer(
     /** A paired server whose token was revoked: pairing again is the remedy. */
     onRepair: (String) -> Unit,
     onFavorite: (FolderFavorite) -> Unit,
-    /** Starts a session in a project on the new-session page. */
-    onProject: (String) -> Unit,
     onDownloads: () -> Unit,
     onStats: () -> Unit,
     onTerminalSessions: () -> Unit,
@@ -164,6 +162,7 @@ internal fun WorkbenchDrawer(
     operationScope: CoroutineScope,
     connectionOperation: MutableState<String?>,
     onAddServer: (() -> Unit)? = null,
+    inboxContent: (@Composable () -> Unit)? = null,
     tabletSettings: (() -> Unit)? = null,
     tabletContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
@@ -221,9 +220,9 @@ internal fun WorkbenchDrawer(
         )
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
             Spacer(Modifier.height(SidePaneTilesTop.dp))
+            inboxContent?.invoke()
             if (api != null) Favorites(api, onFavorite)
             if (figures != null) Usage(figures, onStats)
-            if (store != null) RecentProjects(store, onProject)
             PaneEnd()
             Spacer(Modifier.height(metrics.controlInset))
         }
@@ -324,45 +323,6 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
             onClick = onStats,
         )
     }
-}
-
-/** 最近项目: the projects on this server last worked in, newest first, each with what runs in it; a tap starts a session there. */
-@Composable
-private fun RecentProjects(store: SessionStore, onProject: (String) -> Unit) {
-    val recent by produceState(remember(store) { recentProjects(store.list.value) }, store) {
-        store.list.map(::recentProjects).distinctUntilChanged().flowOn(Dispatchers.Default).collect { value = it }
-    }
-    if (recent.isEmpty()) return
-    val metrics = LocalInterfaceStyle.current.metrics
-    PaneSection(stringResource(Res.string.drawer_recent_projects)) {
-        recent.forEach { project ->
-            PaneRow(
-                project.name,
-                leading = { PaneIcon(RiffetIcons.Folder) },
-                trailing = if (project.running > 0) ({
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
-                        Spinner(size = metrics.smallIconSize * 3 / 4)
-                        DrawerValue(project.running.toString())
-                    }
-                }) else null,
-                onClick = { onProject(project.id) },
-            )
-        }
-    }
-}
-
-/** A project in 最近项目 and how many of its sessions run now. */
-private data class RecentProject(val id: String, val name: String, val running: Int)
-
-/** The connected server's projects with sessions, newest activity first, as the task list groups them (worktrees under their origin). */
-private fun recentProjects(list: SessionListState): List<RecentProject> {
-    val local = projectsForServer(list.projects, list.objectServers, "").mapTo(HashSet()) { it.id }
-    return visibleGroups(list.projects, list.sessions, "", showArchived = false)
-        .filter { it.project.id in local && it.sessions.isNotEmpty() }
-        .map { group -> group to (group.sessions.maxOfOrNull { instantMillis(activityAt(it)) ?: 0L } ?: 0L) }
-        .sortedByDescending { it.second }
-        .take(SidePaneRecentProjects.toInt())
-        .map { (group, _) -> RecentProject(group.project.id, group.project.name, group.sessions.count(::isRunningSession)) }
 }
 
 /** `1084` as `1,084`. */
@@ -663,10 +623,24 @@ private fun ServerRow(
 }
 
 @Composable
-internal fun TabletSidebarEntries(teamRunning: Int, onNewSession: () -> Unit, onSearch: () -> Unit, onTeam: () -> Unit) {
+internal fun TabletSidebarEntries(
+    teamRunning: Int,
+    inboxCount: Int,
+    onNewSession: () -> Unit,
+    onSearch: () -> Unit,
+    onTeam: () -> Unit,
+    onInbox: () -> Unit,
+) {
     val metrics = LocalInterfaceStyle.current.metrics
+    val colors = LocalRiffetColors.current
     PaneRow(stringResource(Res.string.session_tab_new), leading = { PaneIcon(RiffetIcons.MessageSquarePlus) }, onClick = onNewSession)
     PaneRow(stringResource(Res.string.tablet_search), leading = { PaneIcon(RiffetIcons.Search) }, onClick = onSearch)
+    PaneRow(
+        stringResource(Res.string.inbox_tab),
+        leading = { PaneIcon(RiffetIcons.Inbox) },
+        trailing = if (inboxCount > 0) ({ DrawerValue(if (inboxCount > 99) "99+" else inboxCount.toString(), color = colors.danger, strong = true) }) else null,
+        onClick = onInbox,
+    )
     PaneRow(stringResource(Res.string.team_tab), leading = { PaneIcon(RiffetIcons.Users) },
         trailing = if (teamRunning > 0) ({
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
@@ -679,7 +653,7 @@ internal fun TabletSidebarEntries(teamRunning: Int, onNewSession: () -> Unit, on
 }
 
 @Composable
-internal fun WorkbenchProjectShortcuts(api: RiffetApi?, store: SessionStore, onFavorite: (FolderFavorite) -> Unit, onProject: (String) -> Unit) {
+internal fun WorkbenchProjectShortcuts(api: RiffetApi?, onFavorite: (FolderFavorite) -> Unit) {
     val host = LocalPickerHost.current
     val favorites = if (api != null) rememberFolderFavorites(api).byRecentUse else emptyList()
     if (favorites.isNotEmpty()) {
@@ -688,9 +662,5 @@ internal fun WorkbenchProjectShortcuts(api: RiffetApi?, store: SessionStore, onF
             host?.dismiss?.invoke()
             onFavorite(favorite)
         }
-    }
-    RecentProjects(store) { project ->
-        host?.dismiss?.invoke()
-        onProject(project)
     }
 }

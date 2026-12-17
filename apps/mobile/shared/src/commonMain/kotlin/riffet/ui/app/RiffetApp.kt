@@ -413,6 +413,131 @@ fun RiffetApp(
                                             )
                                         },
                                     )
+                                    RiffetPage.Inbox -> riffet.ui.inbox.InboxScreen(
+                                        store = store,
+                                        inbox = installed.inbox,
+                                        onBack = back,
+                                        onOpenSession = { target ->
+                                            store.select(target)
+                                            navigation.openInboxSession(target.id)
+                                        },
+                                        onOpenSessionById = { id ->
+                                            val target = store.list.value.sessions.firstOrNull { it.id == id }
+                                            if (target != null) {
+                                                store.select(target)
+                                                navigation.openInboxSession(target.id)
+                                            } else {
+                                                navigation.inboxOpen = false
+                                                navigation.request(id)
+                                            }
+                                        },
+                                        onOpenApproval = { entry ->
+                                            navigation.openApproval(entry.serverId, entry.approval.pluginId, entry.approval.id)
+                                        },
+                                    )
+                                    is RiffetPage.InboxSession -> {
+                                        val list by store.list.collectAsState()
+                                        val open = list.sessions.firstOrNull { it.id == page.sessionId }
+                                        if (open == null) {
+                                            LaunchedEffect(page.sessionId) { back() }
+                                        } else {
+                                            val controller = remember(api, open.id) {
+                                                if (api != null) store.sessionDetails(open.id, scope) else null
+                                            }
+                                            var detailsOpen by remember(open.id) { mutableStateOf(false) }
+                                            var renaming by remember(open.id) { mutableStateOf(false) }
+                                            val pageActive = riffet.ui.theme.LocalPageActive.current
+                                            LaunchedEffect(open.id, pageActive) {
+                                                if (pageActive && store.selected.value?.id != open.id) store.select(open)
+                                            }
+                                            LaunchedEffect(controller, open.agent, open.backendProfileId, open.projectId) {
+                                                controller?.load(open.agent ?: "cursor", open.backendProfileId, open.projectId)
+                                            }
+                                            val prepared by store.listPresentation.collectAsState()
+                                            val project = list.projects.firstOrNull { it.id == open.projectId }
+                                            val team = list.teamMembers
+                                            val detailsBack = riffet.ui.page.PageBackHandler(enabled = detailsOpen) { detailsOpen = false }
+                                            SideDrawers(
+                                                startOpen = false,
+                                                onStartOpenChange = {},
+                                                endOpen = detailsOpen,
+                                                onEndOpenChange = { detailsOpen = it },
+                                                startEnabled = false,
+                                                endEnabled = true,
+                                                backSwipe = { navigation.backSwipeFor(detailsBack) },
+                                                startDrawer = {},
+                                                endDrawer = {
+                                                    riffet.ui.session.SessionDetailsPane(
+                                                        store = store,
+                                                        session = open,
+                                                        project = project,
+                                                        api = api,
+                                                        controller = controller,
+                                                        onOpenGit = if (project != null) ({ detailsOpen = false; navigation.openGit(open) }) else null,
+                                                        onOpenFiles = if (project != null) ({ detailsOpen = false; navigation.openFiles(open) }) else null,
+                                                        onOpenFile = if (project != null) ({ path, line -> detailsOpen = false; navigation.openFiles(open, path, line) }) else null,
+                                                        onOpenTerminal = { id -> detailsOpen = false; navigation.terminal = TerminalTarget(id, open.title) },
+                                                        marks = installed.marks,
+                                                        onRename = { detailsOpen = false; renaming = true },
+                                                        onFind = null,
+                                                        onOpenSubagent = { entry ->
+                                                            detailsOpen = false
+                                                            navigation.subagent = riffet.ui.session.SubagentTarget(toolCallId = entry.toolCallId, name = entry.name)
+                                                        },
+                                                        calls = prepared.calledSessionsOf(open.id),
+                                                        onOpenCall = { target ->
+                                                            detailsOpen = false
+                                                            store.select(target)
+                                                            navigation.openInboxSession(target.id)
+                                                        },
+                                                        onClose = { detailsOpen = false },
+                                                    )
+                                                },
+                                            ) {
+                                                riffet.ui.session.SessionScreen(
+                                                    store = store,
+                                                    session = open,
+                                                    writeScope = scope,
+                                                    onBack = back,
+                                                    project = project,
+                                                    preferences = serverPreferences,
+                                                    api = api,
+                                                    controller = controller,
+                                                    context = store.context.collectAsState().value,
+                                                    onOpenDetails = { detailsOpen = true },
+                                                    onOpenSession = { target ->
+                                                        store.select(target)
+                                                        navigation.openInboxSession(target.id)
+                                                    },
+                                                    onOpenSubagent = { target -> navigation.subagent = target },
+                                                    onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
+                                                    onOpenGit = { navigation.openGit(open) },
+                                                    onOpenAgentSettings = if (api != null && open.agent != "chat" && !list.objectServers.containsKey(open.id)) ({
+                                                        launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(open, launchOnly))
+                                                    }) else null,
+                                                    onOpenFile = { path, line -> navigation.openFiles(open, path, line) },
+                                                    onOpenVisualization = { path -> navigation.openFiles(open, path, visualization = true) },
+                                                    presenter = installed.presenter,
+                                                    onReading = installed.onReading,
+                                                    marks = installed.marks,
+                                                    member = remember(open.id, team, list.projects, list.sessions) {
+                                                        team?.let { riffet.shared.memberOf(open, list.projects, it) }
+                                                            ?.takeIf { riffet.shared.memberMain(it, list.projects, list.sessions)?.id == open.id }
+                                                    },
+                                                )
+                                            }
+                                            if (renaming) {
+                                                riffet.ui.session.RenameSessionDialog(
+                                                    initial = open.title,
+                                                    onDismiss = { renaming = false },
+                                                    onConfirm = { title ->
+                                                        renaming = false
+                                                        if (title != open.title) controller?.update(riffet.shared.SessionUpdate(title = title))
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
                                     RiffetPage.Pairing -> PairingScreen(
                                         connection = connection,
                                         onPaired = paired,
