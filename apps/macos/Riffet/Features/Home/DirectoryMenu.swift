@@ -271,7 +271,7 @@ private struct DirectoryMenuPanel: View {
                         if remaining > 0 {
                             Button {
                                 withAnimation(reduceMotion ? nil : Motion.fast) {
-                                    showAllIds.insert(project.id)
+                                    _ = showAllIds.insert(project.id)
                                 }
                             } label: {
                                 Text("展开其余 \(remaining) 个")
