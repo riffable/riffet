@@ -556,7 +556,8 @@ struct RiffetSlider: View {
 /// Options are written like a `Picker`'s, each tagged with its value.
 struct SegmentedTrack<Value: Hashable, Content: View>: View {
     @Binding var selection: Value
-    var fontSize: CGFloat = 12.5
+    /// The `.label` role size (13): the old 12.5 half-step settles up to 13 (macos.md §2.1).
+    var fontSize: CGFloat = RiffetTextSize.sm.size
     /// Each option's side inset; a narrow place passes less before falling back to a menu.
     var inset: CGFloat = Space.md
     @ViewBuilder var content: Content
@@ -583,10 +584,12 @@ struct SegmentedTrack<Value: Hashable, Content: View>: View {
                     }
                     .lineLimit(1)
                     .padding(.horizontal, inset)
-                    .frame(minHeight: 24)
+                    // The track adds `Space.xxs` on each side, so the option is 28 tall and the
+                    // whole control is the 32pt segmented height (foundations.md §4).
+                    .frame(minHeight: Space.xxl - Space.xxs * 2)
                     .background {
                         if on {
-                            let thumb = RoundedRectangle(cornerRadius: max(Radius.control - 2, 2), style: .continuous)
+                            let thumb = RoundedRectangle(cornerRadius: max(Radius.control - Space.xxs, Space.xxs), style: .continuous)
                             // In dark mode an elevated surface is darker than the muted track, so the
                             // thumb lifts with a light veil instead.
                             thumb
@@ -605,7 +608,7 @@ struct SegmentedTrack<Value: Hashable, Content: View>: View {
         // Only the track animates: a transaction around the write would also animate whatever the
         // selection swaps elsewhere (a panel's views, a result list, a whole settings page).
         .animation(Motion.standard, value: selection)
-        .padding(2)
+        .padding(Space.xxs)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgMuted))
         .fixedSize()
         .opacity(enabled ? 1 : 0.5)

@@ -56,7 +56,7 @@
 **现状**：
 
 - 调用处写字号的 `.riffet(size:)` / `.system(size:)` 约 1100 处，用 `RiffetFont` 的只有 42 处；`check:design` 的基线记着 93 个文件 1077 处。
-- 半档字号约 150 处；`SolidButtonStyle`、`SegmentedTrack` 内部写死了 12.5，`RiffetFont.code` 是 12.5。
+- 半档字号约 150 处；`SolidButtonStyle` 内部写死了 12.5，`RiffetFont.code` 是 12.5。
 - `.semibold` 152 处、`.bold` 20 处，包括弹窗标题（16 semibold）。
 - `packages/contracts/src/design-tokens.ts` 的 `SPACE` 缺 [基础](foundations.md) §3 列出的 20。补进源再生成，弹窗的内边距（§4.2）才有档位可用。
 - 内边距写数字的约 235 处，常见的 5、6、10 不在档位里；`check:design` 的基线记着 54 个文件 229 处。
@@ -72,7 +72,7 @@
 | 分段控件 32 | `SegmentedTrack` |
 | 导航栏 / 卡片头 44 | `style.layout.header` |
 
-**现状**：`IconButtonStyle` 默认 26；`SegmentedTrack` 的选项最小高 24，加轨道内边距不到 32。
+**现状**：`IconButtonStyle` 默认 26。
 
 ## 3. 窗口与页面
 
@@ -158,10 +158,10 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 
 **现状**：
 
-- 未迁移的 `.sheet`：`Features/Inspector`（发布、任务面板）、`Features/Workbench`（`TagEditor`）。`ExtensionsInspector` 的页头有实时图标、未保存标记和逐项操作，放不进标题加页脚，只对齐了标题字号和内边距。迁移后从本条删除。
+- `ExtensionsInspector` 的页头有实时图标、未保存标记和逐项操作，放不进标题加页脚，只对齐了标题字号和内边距。迁移后从本条删除。
 - `SheetScaffold` 没有页头图标位，插件详情和市场详情迁移后不再显示图标。
 - `ChannelAddSheet` 的各步骤自带按钮，用无页脚的写法（`primary: nil, cancelTitle: nil`）；步骤状态上移后改用统一页脚。
-- 打开时焦点落在第一个输入框还没有实现，焦点由 SwiftUI 决定。
+- `SheetScaffold` 的 `autoFocus` 已能在打开时聚焦第一个输入框（无输入框时不空抢焦点），发布、合并与 `TagEditor` 已启用；其余表单弹窗还没逐个打开。
 
 ### 4.3 菜单与弹出层
 
@@ -184,7 +184,7 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。
 - 播报：`FeedbackRegion` 负责 VoiceOver 的即时播报，`Toast` 和 `NoticeBar` 都经过它。
 
-**现状**：没有共用的 `Toast`。`Features/Share/ShareSheet.swift` 里有一个私有的 `ToastFeedback`，输入框的状态提示也是单独写的。
+**现状**：共用 `Toast` 已在 `Theme/Toast.swift` 建立（`RiffetToast` / `.riffetToast`），`Features/Share/ShareSheet.swift` 的私有 `ToastFeedback` 已删除并迁移；输入框的状态提示仍有单独写法。
 
 ## 5. 选择控件
 
@@ -220,14 +220,14 @@ Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 
 | `Collapse` | `DisclosureGroup`，场景根与 `.riffetForm()` 设了 `RiffetDisclosureStyle` | |
 | `Progress` | `ProgressBar` | |
 | `Switch` | `Toggle` 加 `.riffetSwitch` | |
-| `Segmented` | `SegmentedTrack` | 高度不足 32 |
+| `Segmented` | `SegmentedTrack` | |
 | `Select` | `ChoiceMenu` | 缺标题外观 |
 | `DropdownMenu` | `popUpStyled` / `DrawnMenu` | 见 §4.3 |
 | `Popover` | `StylePopover` | |
 | `Dialog` | `SheetScaffold` | 新增 |
 | `confirmDialog` | `.confirmSheet`、`.noticeSheet`、`.promptSheet`；AppKit 里 `DrawnDialog` | |
 | `Tip` | `.tip` | |
-| `toast` | `Toast` | 新增 |
+| `toast` | `RiffetToast` / `.riffetToast` | |
 | `Notice` | `NoticeBar` | |
 | `Spinner` | `Spinner` | |
 | `PageScaffold` | `PageScaffold` | |
@@ -272,6 +272,6 @@ Mac 的规范分两处看，内容不重复：
 3. **弹窗**：`SheetScaffold` 已建，除 §4.2「现状」所列，其余 sheet 都已迁移。
 4. **页面**：已完成，六个页面都在 `PageScaffold` 上。
 5. **菜单**：已完成，SwiftUI `Menu` 只剩屏幕顶部菜单栏里的子菜单，其余走 `popUpStyled`；表单里的选择是 `FormPicker`。
-6. **通知**：建 `Toast`，替换 `ShareSheet` 和输入框里的单独写法。
+6. **通知**：`Toast` 已建（`Theme/Toast.swift`）并替换 `ShareSheet`；输入框里的单独状态提示待统一。
 7. **设计规范页**：Mac 原生页随第 1–6 步逐节加入（§8）。
 8. **尺寸归入 `layout`**：右侧面板与终端的宽高归入 `interface-styles.ts` 的 `layout`，Web 改读它。

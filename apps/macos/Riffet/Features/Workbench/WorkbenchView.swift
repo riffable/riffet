@@ -1424,64 +1424,6 @@ struct ToolbarMenuButton: NSViewRepresentable {
     }
 }
 
-/// Edits a list of tags: chips that remove, a field that adds, and the tags already in use.
-struct TagEditor: View {
-    let title: String
-    let tags: [String]
-    let suggestions: [String]
-    let save: ([String]) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
-    @State private var current: [String] = []
-    @State private var input = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            Text(title).font(.riffet(size: S(16), weight: .semibold))
-            FlowLayout(spacing: 6) {
-                ForEach(current, id: \.self) { tag in
-                    HStack(spacing: 4) {
-                        Text(tag).font(.riffet(size: S(12)))
-                        Button { current.removeAll { $0 == tag } } label: { Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold)) }
-                            .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(palette.bgMuted, in: Capsule())
-                }
-                if current.isEmpty { Text("还没有标签").font(.riffet(size: S(12))).foregroundStyle(palette.fg4) }
-            }
-            TextField("输入标签后按回车", text: $input)
-                .textFieldStyle(RiffetFieldStyle())
-                .onSubmit(add)
-            let unused = suggestions.filter { !current.contains($0) }
-            if !unused.isEmpty {
-                Text("已有标签").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                FlowLayout(spacing: 6) {
-                    ForEach(unused, id: \.self) { tag in
-                        Button(tag) { current.append(tag) }.buttonStyle(ChipButtonStyle())
-                    }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary))
-                Button("保存") { add(); save(current); dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(SolidButtonStyle(kind: .primary))
-            }
-        }
-        .padding(Space.xl)
-        .frame(width: 420)
-        .onAppear { current = tags }
-    }
-
-    private func add() {
-        let tag = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !tag.isEmpty, !current.contains(tag), tag.count <= 40 else { input = ""; return }
-        current.append(tag)
-        input = ""
-    }
-}
-
 /// Actions the menu bar commands send to the focused window.
 struct WorkbenchActions {
     let newSession: () -> Void

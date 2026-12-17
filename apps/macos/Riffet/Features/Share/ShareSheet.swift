@@ -70,10 +70,7 @@ private struct ShareImageView: View {
     /// Bumped once the code blocks are coloured; the highlighter's cache is not observable.
     @State private var colored = 0
     @State private var exporting = false
-    @State private var toast: String?
-    @State private var toastFailed = false
-    @State private var toastTicket = 0
-    @State private var toastDismissal = UUID()
+    @State private var toast: RiffetToast?
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
 
@@ -137,42 +134,10 @@ private struct ShareImageView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(colors.dark ? Color(.sRGB, red: 0x2A / 255, green: 0x2B / 255, blue: 0x2E / 255) : Color(.sRGB, red: 0xE7 / 255, green: 0xE8 / 255, blue: 0xEB / 255))
-        .overlay(alignment: .bottom) {
-            VStack(spacing: Space.xs) {
-                FeedbackRegion(value: toast.map { ToastFeedback(text: $0, failed: toastFailed) }, renewal: toastTicket) { held, _ in
-                    HStack(alignment: .top, spacing: Space.sm) {
-                        if held.failed { Image(icon: "exclamationmark.circle").foregroundStyle(palette.danger) }
-                        Text(held.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        if held.failed {
-                            Button {
-                                self.toast = nil
-                                toastDismissal = UUID()
-                            } label: { Image(icon: "xmark") }
-                                .buttonStyle(.plain).tip("关闭")
-                        }
-                    }
-                    .font(.riffet(size: S(12.5))).foregroundStyle(palette.fg)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .floatingSurface(cornerRadius: Radius.container)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                }
-                .id(toastDismissal)
-                // This export sheet is an AppKit NSHostingController, outside a SwiftUI Scene.
-                // FeedbackRegion observes application activation independently.
-                .environment(\.scenePhase, .active)
-            }
-            .padding(.bottom, 28)
-        }
-        .animation(Motion.standard, value: toast)
+        .riffetToast($toast)
     }
 
     // MARK: Options
-
-    private struct ToastFeedback: Equatable {
-        let text: String
-        let failed: Bool
-    }
 
     private var panel: some View {
         VStack(spacing: 0) {
@@ -310,15 +275,7 @@ private struct ShareImageView: View {
     }
 
     private func show(_ message: String, failed: Bool = false) {
-        toastTicket += 1
-        let ticket = toastTicket
-        toast = message
-        toastFailed = failed
-        guard !failed else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(1.6))
-            if ticket == toastTicket { toast = nil }
-        }
+        toast = failed ? .error(message) : .success(message)
     }
 }
 

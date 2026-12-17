@@ -79,6 +79,7 @@ struct SheetScaffold<Content: View, Leading: View>: View {
     private let cancelTitle: LocalizedStringResource?
     private let onCancel: (() -> Void)?
     private let busy: Bool
+    private let autoFocus: Bool
     private let content: Content
     private let leading: Leading
 
@@ -93,6 +94,8 @@ struct SheetScaffold<Content: View, Leading: View>: View {
     ///     then goes in `primary`.
     ///   - onCancel: replaces `dismiss()` for cancel and Esc, for a sheet that owns a draft.
     ///   - busy: the action is under way: cancel is disabled and Esc does nothing until it ends.
+    ///   - autoFocus: focus the first editable field when the sheet opens; a sheet with no field leaves
+    ///     focus where SwiftUI put it (macos.md §4.2).
     init(
         _ title: Text,
         detail: Text? = nil,
@@ -103,6 +106,7 @@ struct SheetScaffold<Content: View, Leading: View>: View {
         cancelTitle: LocalizedStringResource? = "取消",
         onCancel: (() -> Void)? = nil,
         busy: Bool = false,
+        autoFocus: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder leading: () -> Leading
     ) {
@@ -115,6 +119,7 @@ struct SheetScaffold<Content: View, Leading: View>: View {
         self.cancelTitle = cancelTitle
         self.onCancel = onCancel
         self.busy = busy
+        self.autoFocus = autoFocus
         self.content = content()
         self.leading = leading()
     }
@@ -129,12 +134,14 @@ struct SheetScaffold<Content: View, Leading: View>: View {
         cancelTitle: LocalizedStringResource? = "取消",
         onCancel: (() -> Void)? = nil,
         busy: Bool = false,
+        autoFocus: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder leading: () -> Leading
     ) {
         self.init(
             Text(title), detail: detail.map { Text($0) }, width: width, surface: surface, scrolls: scrolls,
-            primary: primary, cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, content: content, leading: leading
+            primary: primary, cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, autoFocus: autoFocus,
+            content: content, leading: leading
         )
     }
 
@@ -166,6 +173,9 @@ struct SheetScaffold<Content: View, Leading: View>: View {
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
+        }
+        .background {
+            if autoFocus { SheetAutofocusProbe() }
         }
     }
 
@@ -263,11 +273,13 @@ extension SheetScaffold where Leading == EmptyView {
         cancelTitle: LocalizedStringResource? = "取消",
         onCancel: (() -> Void)? = nil,
         busy: Bool = false,
+        autoFocus: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.init(
             title, detail: detail, width: width, surface: surface, scrolls: scrolls, primary: primary,
-            cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, content: content, leading: { EmptyView() }
+            cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, autoFocus: autoFocus,
+            content: content, leading: { EmptyView() }
         )
     }
 
@@ -281,11 +293,13 @@ extension SheetScaffold where Leading == EmptyView {
         cancelTitle: LocalizedStringResource? = "取消",
         onCancel: (() -> Void)? = nil,
         busy: Bool = false,
+        autoFocus: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.init(
             title, detail: detail, width: width, surface: surface, scrolls: scrolls, primary: primary,
-            cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, content: content, leading: { EmptyView() }
+            cancelTitle: cancelTitle, onCancel: onCancel, busy: busy, autoFocus: autoFocus,
+            content: content, leading: { EmptyView() }
         )
     }
 }
@@ -299,6 +313,55 @@ private struct DefaultActionKey: ViewModifier {
             content.keyboardShortcut(.defaultAction)
         } else {
             content
+        }
+    }
+}
+
+/// Finds the first editable text control in a sheet window. Depth-first follows layout order, so
+/// the first field in the body is the one focused.
+enum SheetAutofocus {
+    static func firstEditable(in root: NSView?) -> NSResponder? {
+        guard let root else { return nil }
+        if let field = root as? NSTextField, field.isEditable, field.isEnabled,
+           !field.isHiddenOrHasHiddenAncestor, field.acceptsFirstResponder {
+            return field
+        }
+        if let editor = root as? NSTextView, editor.isEditable, !editor.isHiddenOrHasHiddenAncestor {
+            return editor
+        }
+        for subview in root.subviews {
+            if let found = firstEditable(in: subview) { return found }
+        }
+        return nil
+    }
+}
+
+/// A zero-size probe that focuses the sheet's first field once its hosting view is in the window.
+/// SwiftUI lays the field out a runloop or two after the sheet appears, so the walk retries briefly.
+private struct SheetAutofocusProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ nsView: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private var attempts = 0
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.focusIfPossible() }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func focusIfPossible() {
+            guard let window else { return }
+            if let field = SheetAutofocus.firstEditable(in: window.contentView) {
+                if window.makeFirstResponder(field) { return }
+            }
+            attempts += 1
+            guard attempts < 12 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.focusIfPossible()
+            }
         }
     }
 }

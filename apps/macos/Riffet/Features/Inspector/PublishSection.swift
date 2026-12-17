@@ -567,44 +567,54 @@ private struct PullRequestSheet: View {
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var subtitle: String {
+        !branch.upstream.isNilOrEmpty && branch.ahead == 0
+            ? "From \(branch.branch)."
+            : "\(branch.branch) is pushed first."
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "Create Pull Request").font(.riffet(size: S(15), weight: .semibold))
-                Text(verbatim: !branch.upstream.isNilOrEmpty && branch.ahead == 0 ? "From \(branch.branch)." : "\(branch.branch) is pushed first.")
-                    .font(.riffet(size: S(12)))
-                    .foregroundStyle(palette.fg3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            field("Title") { GitField(placeholder: "Filled in from the commits", text: $title) }
-            field("Description") { GitTextArea(placeholder: trimmedTitle.isEmpty ? "Add a title first" : "Optional", text: $text, lines: 3...8).disabled(trimmedTitle.isEmpty) }
-            HStack(alignment: .bottom, spacing: Space.md) {
-                field("Base") { GitField(placeholder: "Default branch", text: $base) }
-                Toggle(isOn: $draft) { Text(verbatim: "Draft") }.toggleStyle(.riffetSwitch).controlSize(.small).fixedSize().padding(.bottom, 4)
-            }
-            if let error { GitInlineError(message: error, summary: errorSummary).clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)) }
-            HStack {
-                Spacer()
-                Button(GitCopy.cancel) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(busy)
-                Button { Task { await submit() } } label: {
-                    HStack(spacing: 5) {
-                        if busy { Spinner(size: .mini) }
-                        Text(verbatim: "Create")
+        SheetScaffold(
+            Text(verbatim: "Create Pull Request"),
+            width: .form,
+            primary: SheetAction(verbatim: "Create", isEnabled: !busy) { Task { await submit() } },
+            cancelTitle: "Cancel",
+            busy: busy,
+            autoFocus: true,
+            content: {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    Text(verbatim: subtitle)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    field("Title") { GitField(placeholder: "Filled in from the commits", text: $title) }
+                    field("Description") { GitTextArea(placeholder: trimmedTitle.isEmpty ? "Add a title first" : "Optional", text: $text, lines: 3...8).disabled(trimmedTitle.isEmpty) }
+                    HStack(alignment: .bottom, spacing: Space.md) {
+                        field("Base") { GitField(placeholder: "Default branch", text: $base) }
+                        Toggle(isOn: $draft) { Text(verbatim: "Draft") }
+                            .toggleStyle(.riffetSwitch)
+                            .controlSize(.small)
+                            .fixedSize()
+                            .padding(.bottom, Space.xs)
+                    }
+                    if let error {
+                        GitInlineError(message: error, summary: errorSummary)
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     }
                 }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(SolidButtonStyle(kind: .primary))
                 .disabled(busy)
+            },
+            leading: {
+                if busy { Spinner(size: .mini) }
             }
-        }
-        .padding(Space.xl)
-        .frame(width: 440)
-        .interactiveDismissDisabled(busy)
+        )
     }
 
     private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg3)
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(verbatim: label)
+                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                .foregroundStyle(palette.fg3)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -663,69 +673,66 @@ private struct MergeWorktreeSheet: View {
 
     private var target: String { into.flatMap { $0.isEmpty ? nil : $0 } ?? "the origin's current branch" }
 
+    private var captionMedium: Font { RiffetFont.text(RiffetTextSize.xs, weight: .medium) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "Merge into \(target)").font(.riffet(size: S(15), weight: .semibold))
-                Text(verbatim: "Merges \(worktreeBranchLabel(branch)) into the origin project. A conflict abandons the whole merge.")
-                    .font(.riffet(size: S(12)))
-                    .foregroundStyle(palette.fg3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            SegmentedTrack(selection: $strategy) {
-                Text(verbatim: "Squash into one commit").tag("squash")
-                Text(verbatim: "Keep all commits").tag("merge")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "Commit message").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg3)
-                GitField(placeholder: strategy == "squash" ? "Squash \(branch)" : "Merge \(branch) into \(into ?? "…")", text: $message)
-            }
-            if dirty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "Uncommitted changes").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg3)
-                    GitField(placeholder: "WIP on \(branch)", text: $pending)
-                    Text(verbatim: "Committed first with this message.").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
-                }
-            }
-            Toggle(isOn: $remove) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: "Remove the worktree after merging").font(.riffet(size: S(13))).foregroundStyle(palette.fg)
-                    Text(verbatim: "The branch is kept; the project of this directory is archived.").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
-                }
-            }
-            .toggleStyle(.riffetSwitch)
-            .controlSize(.small)
-            if let conflicts {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: "Conflicts, merge abandoned").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.danger)
-                    Text(verbatim: "Have the Agent merge \(target) into the worktree and resolve the conflicts first.").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                    ForEach(conflicts.prefix(8), id: \.self) { path in
-                        Text(path).font(.riffet(size: S(12), design: .monospaced)).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle)
+        SheetScaffold(
+            Text(verbatim: "Merge into \(target)"),
+            width: .form,
+            primary: SheetAction(verbatim: "Merge", isEnabled: !busy) { Task { await submit() } },
+            cancelTitle: "Cancel",
+            busy: busy,
+            autoFocus: true,
+            content: {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    Text(verbatim: "Merges \(worktreeBranchLabel(branch)) into the origin project. A conflict abandons the whole merge.")
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SegmentedTrack(selection: $strategy) {
+                        Text(verbatim: "Squash into one commit").tag("squash")
+                        Text(verbatim: "Keep all commits").tag("merge")
                     }
-                    if conflicts.count > 8 { Text(verbatim: GitCopy.moreFiles(conflicts.count - 8)).font(.riffet(size: S(12))).foregroundStyle(palette.fg4) }
-                }
-                .padding(Space.md)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
-            }
-            if let error { GitInlineError(message: error, summary: errorSummary).clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)) }
-            HStack {
-                Spacer()
-                Button(GitCopy.cancel) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(busy)
-                Button { Task { await submit() } } label: {
-                    HStack(spacing: 5) {
-                        if busy { Spinner(size: .mini) }
-                        Text(verbatim: "Merge")
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(verbatim: "Commit message").font(captionMedium).foregroundStyle(palette.fg3)
+                        GitField(placeholder: strategy == "squash" ? "Squash \(branch)" : "Merge \(branch) into \(into ?? "…")", text: $message)
                     }
+                    if dirty {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            Text(verbatim: "Uncommitted changes").font(captionMedium).foregroundStyle(palette.fg3)
+                            GitField(placeholder: "WIP on \(branch)", text: $pending)
+                            Text(verbatim: "Committed first with this message.").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
+                        }
+                    }
+                    Toggle(isOn: $remove) {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            Text(verbatim: "Remove the worktree after merging").font(RiffetFont.label).foregroundStyle(palette.fg)
+                            Text(verbatim: "The branch is kept; the project of this directory is archived.").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
+                        }
+                    }
+                    .toggleStyle(.riffetSwitch)
+                    .controlSize(.small)
+                    if let conflicts {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            Text(verbatim: "Conflicts, merge abandoned").font(captionMedium).foregroundStyle(palette.danger)
+                            Text(verbatim: "Have the Agent merge \(target) into the worktree and resolve the conflicts first.").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                            ForEach(conflicts.prefix(8), id: \.self) { path in
+                                Text(path).font(RiffetFont.codeSmall).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle)
+                            }
+                            if conflicts.count > 8 { Text(verbatim: GitCopy.moreFiles(conflicts.count - 8)).font(RiffetFont.caption).foregroundStyle(palette.fg4) }
+                        }
+                        .padding(Space.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
+                    }
+                    if let error { GitInlineError(message: error, summary: errorSummary).clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)) }
                 }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(SolidButtonStyle(kind: .primary))
                 .disabled(busy)
+            },
+            leading: {
+                if busy { Spinner(size: .mini) }
             }
-        }
-        .padding(Space.xl)
-        .frame(width: 440)
-        .interactiveDismissDisabled(busy)
+        )
     }
 
     private func submit() async {
