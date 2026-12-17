@@ -8,12 +8,23 @@ import RiffetKit
 struct PhoneScreenPanel: View {
     let workbench: Workbench
     let project: Project
+    @Environment(\.palette) private var palette
 
     var body: some View {
         if let session = workbench.selected, session.projectId == project.id {
             PhoneScreenContent(workbench: workbench, session: session).id(session.id)
         } else {
-            ContentUnavailableView("选择会话以查看手机屏幕", icon: "iphone")
+            VStack(spacing: Space.sm) {
+                Image(icon: "iphone")
+                    .font(RiffetFont.pageTitle)
+                    .foregroundStyle(palette.fg4)
+                    .accessibilityHidden(true)
+                Text("选择会话以查看手机屏幕")
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg3)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(Space.xl)
         }
     }
 }

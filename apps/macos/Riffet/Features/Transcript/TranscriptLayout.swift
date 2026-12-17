@@ -1977,30 +1977,6 @@ struct RowBuilder {
     }
 }
 
-enum ToolSymbols {
-    static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "read": "doc.text"
-        case "edit": "square.and.pencil"
-        case "delete": "trash"
-        case "move": "arrow.left.arrow.right"
-        case "search": "magnifyingglass"
-        case "execute": "apple.terminal"
-        case "git": "arrow.triangle.branch"
-        case "think": "brain"
-        case "fetch": "globe"
-        case "switch_mode": "repeat"
-        case "image": "photo"
-        case "agent": "person.crop.circle"
-        case "message": "paperplane"
-        case "question": "questionmark.bubble"
-        case "goal": "target"
-        case "plan": "checklist"
-        default: "wrench.and.screwdriver"
-        }
-    }
-}
-
 extension TranscriptStyle {
     /// The style's UI face with tabular figures, for text whose digits tick (the system face's own variant where the style has none).
     nonisolated func figures(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
