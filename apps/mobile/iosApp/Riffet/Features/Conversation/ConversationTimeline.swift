@@ -173,8 +173,8 @@ private struct ConversationProcess: View {
             if row.settled, let answer = row.answerText, row.endsTurn { ConversationCopyActions(text: answer, endedAt: ServerTime.date(row.endedAt)) }
         }
         .onScrollVisibilityChange(threshold: 0.1) { visible = $0 }
-        .onChange(of: row.running) { old, running in
-            if old && !running && expansion == nil && disclosureState?.hasOpenDetail(in: row) == true {
+        .onChange(of: row.canAutoFold) { old, canAutoFold in
+            if !old && canAutoFold && expansion == nil && disclosureState?.hasOpenDetail(in: row) == true {
                 expansion = true
             }
         }

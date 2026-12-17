@@ -2157,3 +2157,10 @@
 - **决定**：修订 2026-12-14「Agent 调用自动展开的分屏跟随调用方」与 2026-11-30 工作区 `home` 标签的做法。Web 桌面从单栏点开 `@Agent` 客座会话（`origin.kind === 'room'`）与 `agent_call`（`origin.kind === 'call'`）共用自动分屏生命周期：切到其他会话或新会话页时收起，回到发起会话时恢复；期间拖动分栏比例或切换左右/上下方向不再把自动分屏转为永久手动分屏。新会话页不再作为工作区窗格的 `home` 标签，始终以整页视图渲染，避免在双栏时被挤进半屏或落入右侧窗格，底层手动分屏原样保留。
 - **原因**：`@Agent` 客座复用 `onOpenCall` 拆出副栏却未记入 `callSplits`，且拖动分隔条静默清掉 `callSplits`，会让焦点黏在右栏，后续从侧栏切会话或点「新会话」全落进右栏。新会话页原本就是居中单列起始页，放进窗格标签反而不断引入与 `anchorTabId`、双栏落点的冲突。
 - **规则**：[工作区窗格](../WORKSPACE-PANES.md) §2、§3.2；`apps/web/src/app/workspace/callSplits.ts`、`workspaceStore.ts`、`Workbench.tsx`。
+
+## 2026-12-17 · 同回合内 AskUserQuestion 前段思考过程随整轮完成一起折叠
+
+- **决定**：保留 2026-11-22 决定中提问（`kind: 'question'`）与计划审核（`kind: 'plan'`）工具独立于过程块并作为分段边界的布局，但将同回合内所有 `TurnProcess` 块的 `canAutoFold` 统一收口到整轮正常完成（`turnCompleted`）；提问工具本身不再计入 `followedByAnswer`（仅保留外层正文与计划审核 / 图片生成产物），且内嵌末尾 `ToolRun` 的自动收起同步对齐到 `canAutoFold`。跨 Web、Android、iOS 与 macOS 同步生效。
+- **原因**：此前 `stageSettled` 用 `hasLaterSegment || ...` 短路了整轮状态，且已回答的 `question` 工具被当作答案，导致用户在同回合回答 `AskUserQuestion` 的瞬间、后段仍在「正在处理」时，前段思考过程即提前折成「已处理」；无 `phase` 后端下提问前有正文时甚至在等待作答期间就已折叠，且中途停止或失败时会出现先折后弹或误折。
+- **否决**：整轮完成后把提问行和前后过程合并为一个「已处理」折叠块（会隐藏用户做过的问答决策记录与前置分析正文，且动态换 key 会破坏展开记忆和滚动锚点）。
+- **规则**：[界面](system/surfaces.md) §1.4；`apps/web/src/app/session/transcriptRows.ts`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelineRows.kt`。

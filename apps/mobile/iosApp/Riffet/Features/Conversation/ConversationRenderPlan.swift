@@ -120,7 +120,7 @@ enum ConversationRenderPlan {
             guard end > index else { child(items[index]); index += 1; continue }
             let members = Array(items[index..<end])
             let id = "toolrun:" + members[0].key
-            let followed = !process.endsTurn || end < items.count
+            let followed = process.canAutoFold || end < items.count
             let tools = members.compactMap { $0 as? TimelineItemTool }
             let presentations = tools.map { memo.value(item: $0, root: root, stale: stale) }
             let summary = toolRunSummary(items: tools, root: root, stale: stale, presentations: presentations)

@@ -206,7 +206,7 @@ class TimelineRowsTest {
     }
 
     @Test
-    fun `marks pre-Ask process as not running while post-Ask work is still active in the same turn`() {
+    fun `keeps pre-Ask process expanded while post-Ask work runs and folds both segments together once the turn completes`() {
         val items = listOf(
             user(1, "Coloring rules"),
             tool(2, "read", "Read"),
@@ -226,8 +226,38 @@ class TimelineRowsTest {
         val afterAsk = rows[4] as TimelineRow.Process
         assertEquals(false, beforeAsk.running)
         assertEquals(false, beforeAsk.turnActive)
+        assertEquals(false, beforeAsk.canAutoFold)
         assertEquals(true, afterAsk.running)
         assertEquals(true, afterAsk.turnActive)
+        assertEquals(false, afterAsk.canAutoFold)
+
+        val finished = listOf(
+            user(1, "Coloring rules"),
+            tool(2, "read", "Read"),
+            assistant(3, "Which direction do you prefer?"),
+            tool(4, "question", "AskQuestion"),
+            tool(5, "edit", "StrReplace"),
+            assistant(6, "Updated the coloring rules."),
+        )
+        // Still streaming final answer: both segments stay expanded.
+        val streaming = buildTimelineRows(finished, sessionRunning = true).filterIsInstance<TimelineRow.Process>()
+        assertEquals(listOf(false, false), streaming.map { it.canAutoFold })
+
+        // Once the whole turn settles: both segments fold together.
+        val settled = buildTimelineRows(finished, sessionRunning = false).filterIsInstance<TimelineRow.Process>()
+        assertEquals(listOf(true, true), settled.map { it.canAutoFold })
+    }
+
+    @Test
+    fun `does not treat AskQuestion alone as an answer when the turn ends without final prose`() {
+        val noFinalAnswer = listOf(
+            user(1, "Connect TSP"),
+            tool(2, "read", "Read"),
+            tool(3, "question", "AskUserQuestion"),
+            tool(4, "edit", "Edit"),
+        )
+        val processes = buildTimelineRows(noFinalAnswer, sessionRunning = false).filterIsInstance<TimelineRow.Process>()
+        assertEquals(listOf(false, false), processes.map { it.canAutoFold })
     }
 
     @Test

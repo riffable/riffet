@@ -3,7 +3,7 @@ import { str } from '@/lib/utils';
 import { nativeEventIds, type TimelineItem } from './model';
 import { isUnreceivedSteer, withoutLinkedActivities } from '../../../../../packages/timeline/src/model';
 import { isSteerRun, runOpen, runOutcomeUnknown, runStopped } from '../../../../../packages/timeline/src/standing';
-import { isArtifactToolData, isInteractionToolData } from '../../../../../packages/timeline/src/toolTitle';
+import { isArtifactToolData, isInteractionToolData, toolDataKind } from '../../../../../packages/timeline/src/toolTitle';
 import { analyzeTimelineTurns, runIdFromTurnKey, type TimelineTurnAnalysis } from './timelineTurns';
 import { laneTurnOf } from '@/sync/rows';
 import { activeToolStates, currentToolActivity } from './toolView';
@@ -33,6 +33,10 @@ export function toolItemLiveness(item: ToolItem, options: { stale: boolean; reso
 // also the sole source of spacing inside a turn (the container no longer adds its own gap on top
 // of these margins).
 const processKinds = new Set<TimelineItem['kind']>(['thought', 'tool', 'plan', 'image']);
+
+function isQuestionTool(item: TimelineItem | undefined): item is ToolItem {
+  return item?.kind === 'tool' && toolDataKind(item.event.data) === 'question';
+}
 
 function isInteractionTool(item: TimelineItem | undefined): item is ToolItem {
   return item?.kind === 'tool' && isInteractionToolData(item.event.data);
@@ -430,7 +434,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
         const later = timeline[index]!;
         if (isStandaloneTool(later) || (later.kind === 'user' && !isUnreceivedSteer(later)) || processItems[index]) hasLaterSegment = true;
         if ((later.kind === 'assistant' && !processItems[index])
-          || (isStandaloneTool(later) && (() => {
+          || (isStandaloneTool(later) && !isQuestionTool(later) && (() => {
             const live = toolItemLiveness(later, { stale: !turnDisplayedRunning });
             return !live.active && !live.incomplete;
           })())) {
@@ -457,8 +461,11 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     const outcomeUnknown = Boolean(turnStatus === 'outcome_unknown' || (turnKey && outcomeUnknownTurns.has(turnKey)));
     const interrupted = Boolean(turnKey && (interruptedTurns.has(turnKey) || outlineStopped || groupLastIndex < (lastSteerIndexByTurn.get(turnKey) ?? -1)));
     const stopped = Boolean(!outcomeUnknown && turnKey && groupEndsTurn && (interruptedTurns.has(turnKey) || outlineStopped));
-    const stageSettled = hasLaterSegment || ((turnStatus === undefined || turnStatus === 'completed') && !openingStillOpen);
-    const canAutoFold = !groupRunning && !interrupted && !outcomeUnknown && issueCount === 0 && followedByAnswer && !hasIncompleteTools && stageSettled;
+    // Earlier process blocks before a mid-turn interaction tool (such as AskUserQuestion) finish
+    // their own running indicator, but stay expanded until the whole turn completes normally so
+    // all process segments in the turn fold together once the reply is done.
+    const turnCompleted = !turnDisplayedRunning && (turnStatus === undefined || turnStatus === 'completed') && !openingStillOpen;
+    const canAutoFold = turnCompleted && !interrupted && !outcomeUnknown && issueCount === 0 && followedByAnswer && !hasIncompleteTools;
     const first = items[0]!;
     // The first block of a lane turn is keyed by the turn rather than by its first item: older rows of
     // the same turn paging in above would otherwise remount the whole block, open tools and all.

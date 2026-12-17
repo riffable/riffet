@@ -773,7 +773,7 @@ struct RowBuilder {
                 if run.count > 1, run.contains(where: { isToolRunItem(item: $0) }) {
                     if previousProse { cursor += style.rhythm.proseRow }
                     previousProse = false
-                    cursor += toolRun(run, followedByContent: !row.endsTurn || end < items.count, running: running, turnActive: row.turnActive, x: x, y: cursor, width: width)
+                    cursor += toolRun(run, followedByContent: row.canAutoFold || end < items.count, running: running, turnActive: row.turnActive, x: x, y: cursor, width: width)
                     index = end
                     continue
                 }

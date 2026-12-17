@@ -197,7 +197,7 @@ internal fun layoutTimeline(
                         val end = toolRunEnd(items, childIndex)
                         if (end > childIndex) {
                             val run = items.subList(childIndex, end).toList()
-                            val followed = !row.endsTurn || end < items.size
+                            val followed = row.canAutoFold || end < items.size
                             // Keyed as its first call was alone: the row that grows into a run stays
                             // the same lazy item, rather than fading in again as a new one.
                             push(TimelineEntry.ToolRun(row, run, followed, unique("${row.key}/${item.key}"), childGap))

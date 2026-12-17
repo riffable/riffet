@@ -254,8 +254,9 @@ fun buildTimelineGrouping(
         return item.phase?.let { it == AssistantPhase.COMMENTARY } ?: assistantBeforeProcess[index]
     }
 
-    // The web's `followedByAnswer`: prose outside a process, or a settled standalone tool
-    // (question, plan review, or generated-image artifact), comes later in the turn.
+    // The web's `followedByAnswer`: prose outside a process, or a settled standalone deliverable
+    // tool (plan review or generated-image artifact), comes later in the turn. A question tool
+    // asks the reader for input rather than delivering an answer on its own.
     fun followedByAnswer(last: Int, turnKey: String): Boolean {
         val turnEnd = analysis.lastIndexByTurn[turnKey] ?: return false
         val stale = turnKey !in activeTurns
@@ -263,7 +264,7 @@ fun buildTimelineGrouping(
             if (turnKeys[index] != turnKey) return@any false
             when (val later = items[index]) {
                 is TimelineItem.Assistant -> later.phase?.let { it != AssistantPhase.COMMENTARY } ?: !assistantBeforeProcess[index]
-                is TimelineItem.Tool -> later.isStandaloneTool() && toolItemLiveness(later, stale).let { !it.active && !it.incomplete }
+                is TimelineItem.Tool -> later.isStandaloneTool() && !later.isQuestionTool() && toolItemLiveness(later, stale).let { !it.active && !it.incomplete }
                 else -> false
             }
         }
@@ -442,6 +443,9 @@ fun buildTimelineGrouping(
 
 private fun TimelineItem.isCommentary(): Boolean = this is TimelineItem.Assistant && phase == AssistantPhase.COMMENTARY
 
+private fun TimelineItem.isQuestionTool(): Boolean =
+    this is TimelineItem.Tool && toolKind(event.base) == "question"
+
 /** User-facing decision tools (AskQuestion / AskUserQuestion / proposed plan reviews) stand outside the process block and bound earlier prose. */
 internal fun TimelineItem.isInteractionTool(): Boolean =
     this is TimelineItem.Tool && toolKind(event.base).let { it == "question" || it == "plan" }
@@ -521,6 +525,7 @@ private fun processRow(
     }
     val held = interrupted || outcomeUnknown || beforeSteer
     val hasIncompleteTools = grouped.any { it is TimelineItem.Tool && toolItemLiveness(it, stale = !running).incomplete }
+    val turnCompleted = !turnActive && turnKey != processingTurn
     val firstTimed = grouped.firstOrNull { it !is TimelineItem.Activity } ?: grouped.first()
     val lastTimed = grouped.lastOrNull { it !is TimelineItem.Activity } ?: grouped.last()
     return TimelineRow.Process(
@@ -540,7 +545,9 @@ private fun processRow(
         interrupted = held,
         stopped = interrupted && !outcomeUnknown && ends,
         followedByAnswer = followedByAnswer,
-        canAutoFold = !running && !held && issueCount == 0 && followedByAnswer && !hasIncompleteTools,
+        // Earlier process blocks before a mid-turn interaction tool (such as AskUserQuestion) stay
+        // expanded until the whole turn completes so every process segment in the turn folds together.
+        canAutoFold = turnCompleted && !held && issueCount == 0 && followedByAnswer && !hasIncompleteTools,
         footer = footerOf(carries, settled),
     )
 }

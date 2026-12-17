@@ -109,8 +109,20 @@ describe('transcriptTurns interaction tool boundaries', () => {
     expect(planRow.type === 'item' && planRow.answerText).toBe('Summary before plan review.');
   });
 
-  it('marks pre-Ask process blocks as finished while post-Ask work is still running in the same turn', () => {
-    const timeline: TimelineItem[] = [
+  it('keeps pre-Ask process blocks expanded while waiting and while post-Ask work runs, then folds all segments together once the turn completes', () => {
+    // 1. Waiting for answer with pre-question prose (no phase): pre-Ask stays open while the turn is active.
+    const waitingTimeline: TimelineItem[] = [
+      user(1, 'Coloring rules feel off'),
+      { kind: 'thought', turn: TURN, key: 'thought:2', text: 'Checking rules.', channel: 'thinking', event: projected(2, 'agent_thought_chunk') },
+      assistant(3, 'Here are the two directions. Which do you prefer?'),
+      tool(4, 'question', 'AskQuestion', 'in_progress'),
+    ];
+    const [waitingTurn] = transcriptTurns(waitingTimeline, true, undefined);
+    const waitingBeforeAsk = waitingTurn!.rows[1]!;
+    expect(waitingBeforeAsk.type === 'process' && !waitingBeforeAsk.running && !waitingBeforeAsk.canAutoFold).toBe(true);
+
+    // 2. Answered and continuing in the same turn: pre-Ask is finished (`running: false`) but stays expanded (`canAutoFold: false`).
+    const continuingTimeline: TimelineItem[] = [
       user(1, 'Coloring rules feel off'),
       { kind: 'thought', turn: TURN, key: 'thought:2', text: 'Checking rules.', channel: 'thinking', event: projected(2, 'agent_thought_chunk') },
       assistant(3, 'Here are the two directions. Which do you prefer?'),
@@ -119,7 +131,7 @@ describe('transcriptTurns interaction tool boundaries', () => {
       assistant(6, 'Applying the unified rule.'),
       tool(7, 'edit', 'StrReplace', 'in_progress'),
     ];
-    const [turn] = transcriptTurns(timeline, true, undefined);
+    const [turn] = transcriptTurns(continuingTimeline, true, undefined);
     expect(turn?.rows.map(describeRow)).toEqual([
       'user:user:1:none',
       'process(thought:2)',
@@ -130,9 +142,72 @@ describe('transcriptTurns interaction tool boundaries', () => {
     const beforeAsk = turn!.rows[1]!;
     const afterAsk = turn!.rows[4]!;
     expect(beforeAsk.type === 'process' && beforeAsk.running).toBe(false);
-    expect(beforeAsk.type === 'process' && beforeAsk.canAutoFold).toBe(true);
+    expect(beforeAsk.type === 'process' && beforeAsk.canAutoFold).toBe(false);
     expect(afterAsk.type === 'process' && afterAsk.running).toBe(true);
     expect(afterAsk.type === 'process' && afterAsk.canAutoFold).toBe(false);
+
+    // 3. Final answer streaming while the turn is still running: both segments stay expanded.
+    const streamingFinal: TimelineItem[] = [
+      user(1, 'Coloring rules feel off'),
+      { kind: 'thought', turn: TURN, key: 'thought:2', text: 'Checking rules.', channel: 'thinking', event: projected(2, 'agent_thought_chunk') },
+      assistant(3, 'Here are the two directions. Which do you prefer?'),
+      tool(4, 'question', 'AskQuestion', 'completed'),
+      tool(5, 'search', 'Grep', 'completed'),
+      assistant(6, 'Applying the unified rule.'),
+      tool(7, 'edit', 'StrReplace', 'completed'),
+      assistant(8, 'Updated the coloring rules.'),
+    ];
+    const [streamingTurn] = transcriptTurns(streamingFinal, true, undefined);
+    expect(streamingTurn!.rows[1]!.type === 'process' && streamingTurn!.rows[1]!.canAutoFold).toBe(false);
+    expect(streamingTurn!.rows[4]!.type === 'process' && streamingTurn!.rows[4]!.canAutoFold).toBe(false);
+
+    // 4. Whole turn finishes normally: both process segments become auto-foldable together.
+    const [completedTurn] = transcriptTurns(streamingFinal, false, undefined);
+    expect(completedTurn!.rows[1]!.type === 'process' && completedTurn!.rows[1]!.canAutoFold).toBe(true);
+    expect(completedTurn!.rows[4]!.type === 'process' && completedTurn!.rows[4]!.canAutoFold).toBe(true);
+  });
+
+  it('does not treat AskQuestion alone as a final answer or fold earlier segments on failed/no-answer turns', () => {
+    // Claude-style flow: commentary inside Process A -> AskUserQuestion -> Process B -> ends without final answer.
+    const noFinalAnswer: TimelineItem[] = [
+      user(1, 'Connect TSP'),
+      tool(2, 'read', 'Read', 'completed'),
+      assistant(3, 'Need the PSM name.', 'commentary'),
+      tool(4, 'question', 'AskUserQuestion', 'completed'),
+      tool(5, 'edit', 'Edit', 'completed'),
+    ];
+    const [endedNoAnswer] = transcriptTurns(noFinalAnswer, false, undefined);
+    expect(endedNoAnswer!.rows.map(describeRow)).toEqual([
+      'user:user:1:none',
+      'process(tool:2,asst:3)',
+      'tool:tool:4:none',
+      'process(tool:5)',
+    ]);
+    expect(endedNoAnswer!.rows[1]!.type === 'process' && endedNoAnswer!.rows[1]!.canAutoFold).toBe(false);
+    expect(endedNoAnswer!.rows[3]!.type === 'process' && endedNoAnswer!.rows[3]!.canAutoFold).toBe(false);
+
+    // Multi-Ask turn with final answer: all three segments wait until completion and fold together.
+    const multiAsk: TimelineItem[] = [
+      user(1, 'Connect TSP'),
+      tool(2, 'read', 'Read', 'completed'),
+      tool(3, 'question', 'AskUserQuestion', 'completed'),
+      tool(4, 'search', 'Grep', 'completed'),
+      tool(5, 'question', 'AskUserQuestion', 'completed'),
+      tool(6, 'edit', 'Edit', 'completed'),
+      assistant(7, 'All set.', 'final_answer'),
+    ];
+    const [multiRunning] = transcriptTurns(multiAsk, true, undefined);
+    expect(multiRunning!.rows.filter(r => r.type === 'process').map(r => r.canAutoFold)).toEqual([false, false, false]);
+    const [multiDone] = transcriptTurns(multiAsk, false, undefined);
+    expect(multiDone!.rows.filter(r => r.type === 'process').map(r => r.canAutoFold)).toEqual([true, true, true]);
+
+    // Turn failed via outline status: pre-Ask process must not bypass turnStatus and fold.
+    const [failedTurn] = transcriptTurns(multiAsk, false, undefined, undefined, undefined, new Map([[TURN, 'failed']]));
+    expect(failedTurn!.rows.filter(r => r.type === 'process').map(r => r.canAutoFold)).toEqual([false, false, false]);
+
+    // Turn interrupted via outline status: neither pre-Ask nor post-Ask folds.
+    const [stoppedTurn] = transcriptTurns(multiAsk, false, undefined, undefined, undefined, new Map([[TURN, 'interrupted']]));
+    expect(stoppedTurn!.rows.filter(r => r.type === 'process').map(r => r.canAutoFold)).toEqual([false, false, false]);
   });
 
   it('keeps the running process block active when an unreceived steer sits at the end of the turn', () => {
@@ -190,7 +265,7 @@ describe('transcriptTurns interaction tool boundaries', () => {
     ]);
     const firstProcess = runningRows[1]!;
     const trailingProcess = runningRows[3]!;
-    expect(firstProcess.type === 'process' && !firstProcess.running && firstProcess.canAutoFold && firstProcess.footer === 'none').toBe(true);
+    expect(firstProcess.type === 'process' && !firstProcess.running && !firstProcess.canAutoFold && firstProcess.footer === 'none').toBe(true);
     expect(trailingProcess.type === 'process' && trailingProcess.running && trailingProcess.footer === 'held').toBe(true);
     expect(heldFooterRow(runningRows)).toBe(trailingProcess.key);
 
