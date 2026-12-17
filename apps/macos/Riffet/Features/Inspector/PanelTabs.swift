@@ -6,6 +6,11 @@ struct PanelTabItem: Identifiable, Equatable {
     let title: String
     let symbol: String
     var tip: String?
+    var passwordInput = false
+    var recording = false
+    var failedExit = false
+    var listeningPort: Int?
+    var portTip: String?
     var id: String { tab.id }
 }
 
@@ -17,6 +22,7 @@ struct PanelTabBar: View {
     let select: (InspectorTab) -> Void
     let close: (InspectorTab) -> Void
     let newTab: () -> Void
+    var inspectPorts: ((InspectorTab) -> Void)?
 
     var body: some View {
         // Side by side with the new-tab button while they fit; scrolling beside it when they do not.
@@ -36,10 +42,16 @@ struct PanelTabBar: View {
     }
 
     private var pills: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Space.xxs) {
             ForEach(items) { item in
-                PanelTabPill(item: item, selected: item.tab == selected, select: { select(item.tab) }, close: { close(item.tab) })
-                    .id(item.id)
+                PanelTabPill(
+                    item: item,
+                    selected: item.tab == selected,
+                    select: { select(item.tab) },
+                    close: { close(item.tab) },
+                    inspectPorts: inspectPorts.map { handler in { handler(item.tab) } }
+                )
+                .id(item.id)
             }
         }
     }
@@ -59,6 +71,7 @@ private struct PanelTabPill: View {
     let selected: Bool
     let select: () -> Void
     let close: () -> Void
+    var inspectPorts: (() -> Void)?
     @Environment(\.palette) private var palette
     @State private var hovering = false
 
@@ -69,8 +82,20 @@ private struct PanelTabPill: View {
         let style = DisplayPreferences.shared.style
         HStack(spacing: 0) {
             Button(action: select) {
-                HStack(spacing: Space.xs + 2) {
-                    Image(icon: item.symbol).font(RiffetFont.text(RiffetTextSize.xs))
+                HStack(spacing: Space.xs + Space.xxs) {
+                    if item.passwordInput {
+                        Image(icon: "lock")
+                            .font(RiffetFont.text(RiffetTextSize.xs))
+                            .foregroundStyle(palette.warning)
+                    } else {
+                        Image(icon: item.symbol).font(RiffetFont.text(RiffetTextSize.xs))
+                    }
+                    if item.recording || item.failedExit {
+                        Circle()
+                            .fill(palette.danger)
+                            .frame(width: Space.xs + Space.xxs, height: Space.xs + Space.xxs)
+                            .accessibilityHidden(true)
+                    }
                     Text(verbatim: item.title)
                         .font(.riffet(size: S(style.text.body)))
                         .lineLimit(1)
@@ -84,6 +109,25 @@ private struct PanelTabPill: View {
             }
             .buttonStyle(.plain)
             .tip(item.tip ?? "")
+            if let port = item.listeningPort {
+                Button {
+                    if let inspectPorts { inspectPorts() } else { select() }
+                } label: {
+                    Text(verbatim: ":\(port)")
+                        .font(RiffetFont.footnote.monospacedDigit())
+                        .foregroundStyle(selected ? palette.fg2 : palette.fg3)
+                        .padding(.horizontal, Space.xs)
+                        .padding(.vertical, Space.xxs)
+                        .background(
+                            selected ? palette.bgElevated : palette.bgSubtle,
+                            in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, Space.xs)
+                .tip(item.portTip ?? String(localized: "进程与端口"))
+                .accessibilityLabel(String(localized: "查看端口 \(port) 与进程"))
+            }
             Button(action: close) { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs)) }
                 .buttonStyle(IconButtonStyle(size: 20))
                 .foregroundStyle(selected || hovering ? palette.fg3 : palette.fg4)

@@ -2,6 +2,11 @@ import SwiftUI
 import RiffetKit
 
 struct InspectorView: View {
+    private struct ProcessesTarget: Identifiable {
+        let id: String
+        let title: String
+    }
+
     let workbench: Workbench
     let chrome: PanelChrome
     /// The panel floats over the conversation.
@@ -10,6 +15,9 @@ struct InspectorView: View {
     @Environment(\.openSettings) private var openSettings
     /// The views shown since the panel appeared; they stay mounted behind the shown one while their tab is open.
     @State private var visited: Set<InspectorTab> = []
+    /// LRU-ordered terminal tab IDs kept mounted behind other tabs up to `TERMINAL_BUDGET_KEEP_ALIVE_LIMIT`.
+    @State private var visitedTerminals: [String] = []
+    @State private var processesTarget: ProcessesTarget?
 
     private var project: Project? { workbench.currentProject }
     private var dock: TerminalDock { workbench.terminalDock }
@@ -24,11 +32,47 @@ struct InspectorView: View {
             if tab.isStart { return PanelTabItem(tab: tab, title: String(localized: "新标签页"), symbol: "square.grid.2x2") }
             if let id = tab.terminalId {
                 let shell = shells.first { $0.id == id }
+                let info = dock.terminals[id] ?? shell
+                let controller = dock.existingController(for: id)
                 // Shells in the same folder read alike: the second and later get a number, in the order they started.
                 let base = shell.map(dock.name(of:)) ?? (id == workbench.selected?.terminalId || (dock.terminals[id] != nil && !dock.isPlainShell(id)) ? String(localized: "Agent 终端") : "Shell")
                 seen[base, default: 0] += 1
                 let title = seen[base] == 1 ? base : "\(base) \(seen[base]!)"
-                return PanelTabItem(tab: tab, title: title, symbol: "terminal", tip: [shell?.paneTitle, shell?.cwd].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — "))
+                let passwordInput = controller?.passwordInput ?? (info?.passwordInput?.boolValue ?? false)
+                let recording = controller?.recording ?? (info?.recording?.boolValue ?? false)
+                let commandRunning = controller?.commandRunning ?? info?.commandRunning?.boolValue
+                let lastExitCode = controller?.lastExitCode ?? info?.lastExitCode.map { Int($0.int64Value) }
+                let failedExit = (lastExitCode ?? 0) != 0 && commandRunning != true
+                let ports = (controller?.listeningPorts.isEmpty == false ? controller?.listeningPorts : nil) ?? info?.listeningPorts ?? []
+                let portsLine = ports.map { entry in
+                    entry.processName.isEmpty ? ":\(entry.port)" : ":\(entry.port) (\(entry.processName))"
+                }.joined(separator: " · ")
+                let oomKills = max(controller?.cgroupOomKills ?? 0, info?.cgroupOomKills?.int64Value ?? 0)
+                let tipParts: [String?] = [
+                    controller?.customTitle ?? info?.customTitle ?? controller?.paneTitle ?? info?.paneTitle ?? title,
+                    controller?.foregroundCommand ?? info?.foregroundCommand,
+                    controller?.cwd ?? info?.cwd,
+                    passwordInput ? String(localized: "密码输入中") : nil,
+                    recording ? String(localized: "录制中") : nil,
+                    portsLine.isEmpty ? nil : portsLine,
+                    oomKills > 0 ? String(localized: "因内存不足终止进程 \(oomKills) 次") : nil,
+                    (lastExitCode ?? 0) != 0 ? String(localized: "退出码 \(lastExitCode!)") : nil,
+                ]
+                var dedupedTip: [String] = []
+                for part in tipParts.compactMap({ $0?.trimmingCharacters(in: .whitespacesAndNewlines) }) where !part.isEmpty {
+                    if !dedupedTip.contains(part) { dedupedTip.append(part) }
+                }
+                return PanelTabItem(
+                    tab: tab,
+                    title: title,
+                    symbol: "terminal",
+                    tip: dedupedTip.joined(separator: " · "),
+                    passwordInput: passwordInput,
+                    recording: recording,
+                    failedExit: failedExit,
+                    listeningPort: ports.first.map { Int($0.port) },
+                    portTip: portsLine.isEmpty ? nil : portsLine
+                )
             }
             return views.first { $0.tab == tab }.map { PanelTabItem(tab: tab, title: $0.title, symbol: $0.symbol) }
         }
@@ -50,7 +94,12 @@ struct InspectorView: View {
                         workbench.setInspector { $0.tab = tab }
                     },
                     close: { close($0, shown: items.map(\.tab)) },
-                    newTab: { workbench.showInspector(.start) }
+                    newTab: { workbench.showInspector(.start) },
+                    inspectPorts: { tab in
+                        guard let id = tab.terminalId else { return }
+                        let title = items.first { $0.tab == tab }?.title ?? ""
+                        processesTarget = ProcessesTarget(id: id, title: title)
+                    }
                 )
                 Spacer(minLength: 0)
                 PanelWindowControls(chrome: chrome)
@@ -71,10 +120,39 @@ struct InspectorView: View {
         }
         .onChange(of: current, initial: true) { _, shown in
             visited.insert(shown)
+            recordVisitedTerminal(shown)
             dock.readerChose(shown)
             if let project { dock.noteShown(shown, projectId: project.id) }
         }
-        .onChange(of: workbench.inspector.tabs) { _, tabs in visited.formIntersection(tabs) }
+        .onChange(of: workbench.inspector.tabs) { _, tabs in
+            visited.formIntersection(tabs)
+            let openTerminals = Set(tabs.compactMap(\.terminalId))
+            visitedTerminals.removeAll { !openTerminals.contains($0) }
+        }
+        .sheet(item: $processesTarget) { target in
+            TerminalProcessesSheet(workbench: workbench, terminalId: target.id, title: target.title)
+        }
+    }
+
+    private func recordVisitedTerminal(_ tab: InspectorTab) {
+        guard let id = tab.terminalId else { return }
+        visitedTerminals.removeAll { $0 == id }
+        visitedTerminals.append(id)
+        let limit = max(1, Int(BudgetsKt.TERMINAL_BUDGET_KEEP_ALIVE_LIMIT))
+        if visitedTerminals.count > limit {
+            visitedTerminals.removeFirst(visitedTerminals.count - limit)
+        }
+    }
+
+    /// Terminal tabs kept mounted in the panel: any visited open terminal tab (within the LRU budget)
+    /// plus the currently selected terminal tab.
+    private func keptTerminalIds(in tabs: [InspectorTab], current: InspectorTab) -> [String] {
+        let open = Set(tabs.compactMap(\.terminalId))
+        var kept = visitedTerminals.filter { open.contains($0) }
+        if let active = current.terminalId, !kept.contains(active) {
+            kept.append(active)
+        }
+        return kept
     }
 
     /// Closing a plain shell's tab ends the shell, after asking once when a command runs in it; any
@@ -87,11 +165,23 @@ struct InspectorView: View {
     private func content(views: [InspectorViewEntry], current: InspectorTab) -> some View {
         if let project {
             let tabs = workbench.inspector.tabs
+            let keptTerminals = keptTerminalIds(in: tabs, current: current)
             ZStack {
                 // Each view stays alive once opened, so switching back keeps its data, scroll
                 // position and open page.
                 ForEach(views.filter { tabs.contains($0.tab) && ($0.tab == current || visited.contains($0.tab)) }) { view in
                     view.makeView(workbench, project).keptAlive(hidden: view.tab != current)
+                }
+                // Opened terminal tabs stay alive across tab switches so SwiftUI state and the
+                // underlying terminal surface are preserved without tear-down/recreation.
+                ForEach(keptTerminals, id: \.self) { id in
+                    TerminalTabPane(
+                        workbench: workbench, projectId: project.id, terminalId: id,
+                        title: dock.shells(of: project.id).first { $0.id == id }.map(dock.name(of:)) ?? String(localized: "Agent 终端"),
+                        isShell: dock.isPlainShell(id),
+                        end: { dock.requestEnd(id, projectId: project.id) }
+                    )
+                    .keptAlive(hidden: current != .terminal(id))
                 }
                 if current.isStart {
                     if views.isEmpty && workbench.assistantContext {
@@ -107,13 +197,6 @@ struct InspectorView: View {
                     } else {
                         PanelStart(workbench: workbench, project: project, views: views, offersShell: !workbench.assistantContext)
                     }
-                } else if let id = current.terminalId {
-                    TerminalTabPane(
-                        workbench: workbench, projectId: project.id, terminalId: id,
-                        title: dock.shells(of: project.id).first { $0.id == id }.map(dock.name(of:)) ?? String(localized: "Agent 终端"),
-                        isShell: dock.isPlainShell(id),
-                        end: { dock.requestEnd(id, projectId: project.id) }
-                    )
                 }
             }
         } else {

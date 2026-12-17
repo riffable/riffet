@@ -10,6 +10,8 @@ extension Notification.Name {
     static let riffetToggleSidebar = Notification.Name("riffet.toggle-sidebar")
     /// Puts the keyboard in the visible composer.
     static let riffetFocusComposer = Notification.Name("riffet.focus-composer")
+    /// Appends a quoted block (e.g. terminal selection or command output) into the visible composer.
+    static let riffetQuoteToComposer = Notification.Name("riffet.quote-to-composer")
 }
 
 /// Opens a path an agent mentioned. On the Mac that runs the server it opens in the reader's editor;

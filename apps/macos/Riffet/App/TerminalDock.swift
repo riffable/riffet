@@ -39,7 +39,34 @@ final class TerminalDock {
     var endError: String?
     /// A shell with a command running in it, whose tab was closed: awaiting the reader's word.
     var pendingEnd: PendingEnd?
-    struct PendingEnd: Equatable { var id: String; var projectId: String }
+    struct PendingEnd: Equatable {
+        var id: String
+        var projectId: String
+        var childProcesses: [String] = []
+        var foregroundCommand: String?
+        var listeningPorts: [String] = []
+
+        var confirmMessage: String {
+            var lines: [String] = [
+                listeningPorts.isEmpty
+                    ? String(localized: "正在运行的命令会被结束。")
+                    : String(localized: "正在运行的进程和监听端口会关闭。")
+            ]
+            var details: [String] = []
+            if !childProcesses.isEmpty {
+                details.append(String(localized: "运行中的进程：\(childProcesses.joined(separator: ", "))"))
+            } else if let foregroundCommand, !foregroundCommand.isEmpty {
+                details.append(String(localized: "运行中的命令：\(foregroundCommand)"))
+            }
+            if !listeningPorts.isEmpty {
+                details.append(String(localized: "监听端口：\(listeningPorts.joined(separator: ", "))"))
+            }
+            if !details.isEmpty {
+                lines.append(details.joined(separator: "\n"))
+            }
+            return lines.joined(separator: "\n\n")
+        }
+    }
     @ObservationIgnored private var navigationRevision = 0
     /// Shells ended by this client whose list entry a read already in flight may still bring back.
     @ObservationIgnored private var ending: Set<String> = []
@@ -55,6 +82,7 @@ final class TerminalDock {
             return existing
         }
         let created = TerminalController()
+        created.onInfoChanged = { [weak self] info in self?.applyUpdate(info) }
         controllers[terminalId] = created
         controllerOrder.append(terminalId)
         let limit = max(1, Int(BudgetsKt.TERMINAL_BUDGET_KEEP_ALIVE_LIMIT))
@@ -92,12 +120,28 @@ final class TerminalDock {
 
     func shells(of projectId: String) -> [TerminalInfo] { shells[projectId] ?? [] }
 
-    /// The folder the shell is in; the prompt's own title repeats on every tab, so it is the fallback.
+    /// Custom title wins; else the folder the shell is in, falling back to pane title / title.
     func name(of shell: TerminalInfo) -> String {
-        let folder = (existingController(for: shell.id)?.cwd ?? shell.cwd).map { ($0 as NSString).standardizingPath }
+        let controller = existingController(for: shell.id)
+        if let custom = (controller?.customTitle ?? shell.customTitle)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        let folder = (controller?.cwd ?? shell.cwd).map { ($0 as NSString).standardizingPath }
             .map { ($0 as NSString).lastPathComponent }
         if let folder, !folder.isEmpty, folder != "/" { return folder }
         return [shell.paneTitle, shell.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? "Shell"
+    }
+
+    /// Merges a fresh `TerminalInfo` from the live socket or a `PATCH /api/terminals/:id` response so
+    /// tab names, port badges, password lock and recording indicators stay current without polling.
+    func applyUpdate(_ info: TerminalInfo) {
+        guard !ending.contains(info.id) else { return }
+        terminals[info.id] = info
+        if var list = shells[info.projectId], let index = list.firstIndex(where: { $0.id == info.id }) {
+            list[index] = info
+            shells[info.projectId] = list
+        }
     }
 
     /// A plain shell of a project: the only kind of terminal a tab may end. One not named by a read yet
@@ -213,7 +257,7 @@ final class TerminalDock {
     }
 
     /// Ends a plain shell. The server's own reading decides whether to ask: only a shell known to be at
-    /// its prompt ends without a question (a shell with no integration stays unknown, so it asks).
+    /// its prompt with no child processes or listening ports ends without a question.
     func requestEnd(_ id: String, projectId: String) {
         guard workbench != nil, pendingEnd == nil else { return }
         Task {
@@ -223,8 +267,38 @@ final class TerminalDock {
                 workbench?.closeInspectorTab(.terminal(id), projectId: projectId)
                 return
             }
-            if info.commandRunning?.boolValue == false { endShell(id, projectId: projectId) }
-            else { pendingEnd = PendingEnd(id: id, projectId: projectId) }
+            let processes = try? await workbench?.host.api?.terminalProcesses(id: id)
+            let hasRunningCommand = info.commandRunning?.boolValue != false || processes?.commandRunning?.boolValue == true
+            let hasChildren = (processes?.processCount ?? 0) > 1
+            let activePorts = processes?.listeningPorts ?? info.listeningPorts ?? []
+            if !hasRunningCommand && !hasChildren && activePorts.isEmpty {
+                endShell(id, projectId: projectId)
+                return
+            }
+            let rootPid = processes?.rootPid?.int64Value
+            let maxRows = Int(BudgetsKt.TERMINAL_BUDGET_PROCESS_DETAIL_MAX_ROWS)
+            var seenNames: Set<String> = []
+            var childNames: [String] = []
+            for process in processes?.processes ?? [] where process.pid != rootPid {
+                let label = process.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let entry = label.isEmpty ? String(process.pid) : label
+                if seenNames.insert(entry).inserted {
+                    childNames.append(entry)
+                    if childNames.count >= maxRows { break }
+                }
+            }
+            let foreground = (processes?.foregroundCommand ?? info.foregroundCommand)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let portLabels = activePorts.map { port in
+                port.processName.isEmpty ? ":\(port.port)" : ":\(port.port) (\(port.processName))"
+            }
+            pendingEnd = PendingEnd(
+                id: id,
+                projectId: projectId,
+                childProcesses: childNames,
+                foregroundCommand: foreground?.isEmpty == false ? foreground : nil,
+                listeningPorts: portLabels
+            )
         }
     }
 

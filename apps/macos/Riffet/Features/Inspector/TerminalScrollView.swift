@@ -23,6 +23,10 @@ final class TerminalScrollView: NSScrollView, TerminalSurfaceBackend {
     }
     var onViewportSize: ((Int, Int) -> Void)?
     var onScrollPositionChange: ((Bool) -> Void)?
+    var onSelectionChange: ((Bool) -> Void)? {
+        get { live.onSelectionChange }
+        set { live.onSelectionChange = newValue }
+    }
     var onBell: (() -> Void)?
     var onClipboardCopy: ((String) -> Void)?
     var onOpenLink: ((URL) -> Void)?
@@ -31,6 +35,14 @@ final class TerminalScrollView: NSScrollView, TerminalSurfaceBackend {
 
     private var remoteGrid: (cols: Int, rows: Int)?
     var controlsRemote = false
+    var passwordInput: Bool {
+        get { live.passwordInput }
+        set { live.passwordInput = newValue }
+    }
+    var hasSelection: Bool {
+        guard let text = live.getSelection() else { return false }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var scrollOnInput = true
     private var scrollOnOutput = false
     var hasPromptMarkers: Bool {
@@ -245,6 +257,16 @@ final class TerminalScrollView: NSScrollView, TerminalSurfaceBackend {
         window.makeFirstResponder(live)
     }
 
+    func selectedText() -> String? {
+        guard let text = live.getSelection(), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    func clearSelection() {
+        live.selectNone()
+        onSelectionChange?(false)
+    }
+
     @discardableResult
     func findNext(_ term: String, caseSensitive: Bool, regex: Bool) -> Bool {
         guard !term.isEmpty else { clearSearch(); return false }
@@ -337,8 +359,10 @@ final class ScrollingTerminalView: SwiftTerm.TerminalView {
     var onAttachmentPaste: ((NSPasteboard) -> Bool)?
     /// Pasted text goes to the server, which brackets it when the program asked for that.
     var onTextPaste: ((String) -> Void)?
+    var onSelectionChange: ((Bool) -> Void)?
     var autoCopyOnSelect = false
     var rightClickCopyPaste = false
+    var passwordInput = false
     private var copyWorkItem: DispatchWorkItem?
 
     nonisolated override func send(source: SwiftTerm.Terminal, data: ArraySlice<UInt8>) {
@@ -349,10 +373,14 @@ final class ScrollingTerminalView: SwiftTerm.TerminalView {
     nonisolated override func selectionChanged(source: SwiftTerm.Terminal) {
         super.selectionChanged(source: source)
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.autoCopyOnSelect else { return }
+            guard let self else { return }
+            let selected = self.getSelection()
+            let hasNonEmpty = selected.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+            self.onSelectionChange?(hasNonEmpty)
+            guard self.autoCopyOnSelect, !self.passwordInput else { return }
             self.copyWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                guard let self, self.autoCopyOnSelect, let text = self.getSelection(), !text.isEmpty else { return }
+                guard let self, self.autoCopyOnSelect, !self.passwordInput, let text = self.getSelection(), !text.isEmpty else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
             }
@@ -362,20 +390,24 @@ final class ScrollingTerminalView: SwiftTerm.TerminalView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        ComposerModel.holdsAttachment(sender.draggingPasteboard) ? .copy : []
+        guard !passwordInput else { return [] }
+        return ComposerModel.holdsAttachment(sender.draggingPasteboard) ? .copy : []
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard !passwordInput else { return false }
         window?.makeFirstResponder(self)
         return onAttachmentPaste?(sender.draggingPasteboard) ?? false
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard rightClickCopyPaste else { return super.menu(for: event) }
+        guard !passwordInput else { return nil }
         if let text = getSelection(), !text.isEmpty {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             selectNone()
+            onSelectionChange?(false)
         } else {
             paste(self)
         }
@@ -383,8 +415,17 @@ final class ScrollingTerminalView: SwiftTerm.TerminalView {
     }
 
     override func paste(_ sender: Any) {
-        if onAttachmentPaste?(NSPasteboard.general) == true { return }
+        if !passwordInput, onAttachmentPaste?(NSPasteboard.general) == true { return }
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        if passwordInput, text.contains(where: { $0 == "\n" || $0 == "\r" }) {
+            let confirmed = DrawnDialog.confirm(
+                String(localized: "在密码输入状态下粘贴多行文本？"),
+                message: String(localized: "剪贴板包含换行符，可能触发意外命令。"),
+                action: String(localized: "粘贴"),
+                kind: .danger
+            )
+            guard confirmed else { return }
+        }
         scrollToBottom()
         onTextPaste?(text)
     }

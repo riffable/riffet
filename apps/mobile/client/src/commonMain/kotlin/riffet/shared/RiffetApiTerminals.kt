@@ -3,18 +3,24 @@ package riffet.shared
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.header
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentLength
+import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import riffet.contracts.TerminalAppearance
+import riffet.contracts.TERMINAL_BUDGET_RECORDING_MAX_BYTES
 import riffet.contracts.TERMINAL_NO_REPLIES_PROTOCOL
+import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalCommandBlock
 import riffet.contracts.TerminalInfo
 import riffet.contracts.TerminalProcessSummary
+import riffet.contracts.TerminalRecordingStatus
 import riffet.contracts.TerminalScrollbackRange
 import riffet.contracts.TerminalSearchResult
+import riffet.contracts.TerminalSnapshotInfo
 
 // RiffetApi endpoints — terminals: shells and the live socket. Transport and auth rules: see RiffetApi.kt.
 
@@ -59,13 +65,65 @@ suspend fun RiffetApi.listTerminalCommands(id: String, limit: Int? = null): List
 suspend fun RiffetApi.terminalProcesses(id: String): TerminalProcessSummary =
     get("/api/terminals/${id.enc()}/processes").decode()
 
+@Serializable
+data class TerminalSignalResult(
+    val signaled: Int,
+    val failed: Int,
+    val targetPids: List<Long> = emptyList(),
+)
+
 @Throws(Exception::class)
-suspend fun RiffetApi.signalTerminal(id: String, signal: String, target: String) {
+suspend fun RiffetApi.signalTerminal(id: String, signal: String, target: String): TerminalSignalResult =
     post("/api/terminals/${id.enc()}/signal", buildJsonObject {
         put("signal", signal)
         put("target", target)
-    })
+    }).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.terminalRecording(id: String): TerminalRecordingStatus =
+    get("/api/terminals/${id.enc()}/recording").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.startTerminalRecording(id: String): TerminalRecordingStatus =
+    post("/api/terminals/${id.enc()}/recording").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.stopTerminalRecording(id: String): TerminalRecordingStatus =
+    delete("/api/terminals/${id.enc()}/recording").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.downloadTerminalRecording(
+    id: String,
+    maxBytes: Long = TERMINAL_BUDGET_RECORDING_MAX_BYTES,
+): ByteArray {
+    require(maxBytes in 1..Int.MAX_VALUE.toLong()) { "Invalid terminal recording limit" }
+    return streamGet("/api/terminals/${id.enc()}/recording/download", emptyList()) { response ->
+        val declared = response.contentLength()
+        if (declared != null && declared !in 0..maxBytes) error("Terminal recording is larger than $maxBytes bytes")
+        val channel = response.bodyAsChannel()
+        val buffer = ByteArray(16 * 1024)
+        var out = ByteArray(declared?.toInt()?.coerceAtLeast(0) ?: minOf(maxBytes, 64 * 1024L).toInt())
+        var size = 0
+        while (true) {
+            val read = channel.readAvailable(buffer, 0, buffer.size)
+            if (read < 0) break
+            if (read == 0) continue
+            if (size.toLong() + read > maxBytes) error("Terminal recording is larger than $maxBytes bytes")
+            if (size + read > out.size) out = out.copyOf(maxOf(minOf(out.size.toLong() * 2, maxBytes).toInt(), size + read))
+            buffer.copyInto(out, size, 0, read)
+            size += read
+        }
+        out.copyOf(size)
+    }
 }
+
+@Throws(Exception::class)
+suspend fun RiffetApi.saveTerminalSnapshot(id: String): TerminalSnapshotInfo =
+    post("/api/terminals/${id.enc()}/snapshot").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.terminalSnapshot(id: String): TerminalSnapshotInfo =
+    get("/api/terminals/${id.enc()}/snapshot").decode()
 
 /** A new persistent shell in the project's directory. */
 @Throws(Exception::class)

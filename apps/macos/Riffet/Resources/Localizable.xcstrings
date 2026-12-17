@@ -25844,6 +25844,552 @@
           }
         }
       }
+    },
+    "进程与端口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processes & Ports"
+          }
+        }
+      }
+    },
+    "强制结束进程？" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force terminate process?"
+          }
+        }
+      }
+    },
+    "前台进程会立即退出，未保存的数据可能丢失。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The foreground process will exit immediately, and unsaved data may be lost."
+          }
+        }
+      }
+    },
+    "所有子进程会立即退出，未保存的数据可能丢失。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All child processes will exit immediately, and unsaved data may be lost."
+          }
+        }
+      }
+    },
+    "强制结束" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Force Terminate"
+          }
+        }
+      }
+    },
+    "正在读取进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading processes"
+          }
+        }
+      }
+    },
+    "%d 个进程" : {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%d process"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%d processes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "常驻内存 %@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RSS %@"
+          }
+        }
+      }
+    },
+    "控制组内存 %@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cgroup memory %@"
+          }
+        }
+      }
+    },
+    "因内存不足终止进程 %lld 次" : {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "OOM killed %lld time"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "OOM killed %lld times"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "刷新进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh processes"
+          }
+        }
+      }
+    },
+    "监听端口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening ports"
+          }
+        }
+      }
+    },
+    "打开端口 %d" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open port %d"
+          }
+        }
+      }
+    },
+    "未读取到终端进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No terminal processes found"
+          }
+        }
+      }
+    },
+    "终端已退出" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal exited"
+          }
+        }
+      }
+    },
+    "进程树" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process tree"
+          }
+        }
+      }
+    },
+    "前台" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foreground"
+          }
+        }
+      }
+    },
+    "信号目标" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signal target"
+          }
+        }
+      }
+    },
+    "前台进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Foreground"
+          }
+        }
+      }
+    },
+    "子进程树" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Process tree"
+          }
+        }
+      }
+    },
+    "此服务器没有提供终端进程信息" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server does not provide terminal process info"
+          }
+        }
+      }
+    },
+    "没有可发送信号的进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No process available to signal"
+          }
+        }
+      }
+    },
+    "未能向 %d 个进程发送信号" : {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Failed to signal %d process"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Failed to signal %d processes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "在密码输入状态下粘贴多行文本？" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste multiline text during password input?"
+          }
+        }
+      }
+    },
+    "剪贴板包含换行符，可能触发意外命令。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The clipboard contains line breaks, which may trigger unintended commands."
+          }
+        }
+      }
+    },
+    "粘贴" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste"
+          }
+        }
+      }
+    },
+    "正在运行的命令会被结束。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running commands will be terminated."
+          }
+        }
+      }
+    },
+    "正在运行的进程和监听端口会关闭。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running processes and listening ports will be closed."
+          }
+        }
+      }
+    },
+    "运行中的进程：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running processes: %@"
+          }
+        }
+      }
+    },
+    "运行中的命令：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running command: %@"
+          }
+        }
+      }
+    },
+    "监听端口：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening ports: %@"
+          }
+        }
+      }
+    },
+    "查看端口 %lld 与进程" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inspect port %lld and processes"
+          }
+        }
+      }
+    },
+    "密码输入中" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password input"
+          }
+        }
+      }
+    },
+    "录制中" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording"
+          }
+        }
+      }
+    },
+    "停止录制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Recording"
+          }
+        }
+      }
+    },
+    "开始录制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Recording"
+          }
+        }
+      }
+    },
+    "下载录制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Recording"
+          }
+        }
+      }
+    },
+    "保存画面快照" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Screen Snapshot"
+          }
+        }
+      }
+    },
+    "允许 Agent 写入" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Agent Write"
+          }
+        }
+      }
+    },
+    "重命名终端" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Terminal"
+          }
+        }
+      }
+    },
+    "终端名称" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal name"
+          }
+        }
+      }
+    },
+    "引用选区到会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote Selection to Conversation"
+          }
+        }
+      }
+    },
+    "引用最近输出到会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quote Recent Output to Conversation"
+          }
+        }
+      }
+    },
+    "复制最近输出" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Recent Output"
+          }
+        }
+      }
+    },
+    "此服务器没有提供该终端操作" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server does not support this terminal action"
+          }
+        }
+      }
+    },
+    "已开始终端录制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal recording started"
+          }
+        }
+      }
+    },
+    "已停止终端录制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal recording stopped"
+          }
+        }
+      }
+    },
+    "已保存录制文件" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording saved"
+          }
+        }
+      }
+    },
+    "已保存画面快照" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen snapshot saved"
+          }
+        }
+      }
+    },
+    "当前没有可用的最近输出" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent output available"
+          }
+        }
+      }
+    },
+    "已复制最近输出" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied recent output"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

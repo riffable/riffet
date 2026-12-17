@@ -145,6 +145,11 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
                 if note.targets(scope), !covered { model.focus() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .riffetQuoteToComposer)) { note in
+                guard note.targets(scope), !covered,
+                      let quote = note.userInfo?["text"] as? String, !quote.isEmpty else { return }
+                model.quote(quote)
+            }
             .onChange(of: trigger) { old, new in
                 highlight = 0
                 if case .slash? = new, old == nil || { if case .slash? = old { return false } else { return true } }() {

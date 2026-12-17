@@ -31,6 +31,8 @@ protocol TerminalSurfaceBackend: AnyObject {
     var surfaceView: NSView { get }
     var atBottom: Bool { get }
     var controlsRemote: Bool { get set }
+    var passwordInput: Bool { get set }
+    var hasSelection: Bool { get }
 
     var onInput: ((String) -> Void)? { get set }
     var onReply: ((String) -> Void)? { get set }
@@ -38,6 +40,7 @@ protocol TerminalSurfaceBackend: AnyObject {
     var onAttachmentPaste: ((NSPasteboard) -> Bool)? { get set }
     var onViewportSize: ((Int, Int) -> Void)? { get set }
     var onScrollPositionChange: ((Bool) -> Void)? { get set }
+    var onSelectionChange: ((Bool) -> Void)? { get set }
     var onBell: (() -> Void)? { get set }
     var onClipboardCopy: ((String) -> Void)? { get set }
     var onOpenLink: ((URL) -> Void)? { get set }
@@ -51,6 +54,8 @@ protocol TerminalSurfaceBackend: AnyObject {
     func scrollToLive()
     func notifyColorScheme()
     func focusSurface()
+    func selectedText() -> String?
+    func clearSelection()
     @discardableResult func findNext(_ term: String, caseSensitive: Bool, regex: Bool) -> Bool
     @discardableResult func findPrevious(_ term: String, caseSensitive: Bool, regex: Bool) -> Bool
     func searchMatchSummary(_ term: String, caseSensitive: Bool, regex: Bool) -> (index: Int, total: Int)

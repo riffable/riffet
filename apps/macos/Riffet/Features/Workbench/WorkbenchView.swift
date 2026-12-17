@@ -242,7 +242,7 @@ struct WorkbenchView: View {
         .confirmSheet(
             item: Binding(get: { workbench.terminalDock.pendingEnd }, set: { workbench.terminalDock.pendingEnd = $0 }),
             title: { _ in Text("关闭当前 Shell？") },
-            message: { _ in Text("这个 Shell 及其中运行的进程将结束。") },
+            message: { pending in Text(verbatim: pending.confirmMessage) },
             action: { pending in
                 SheetAction("关闭 Shell", kind: .danger) { workbench.terminalDock.pendingEnd = pending; workbench.terminalDock.confirmEnd() }
             }
