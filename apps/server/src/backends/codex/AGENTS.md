@@ -35,6 +35,7 @@ Codex 与 TRAE CLI（共用 App Server 协议，`flavors.ts`）驱动：启动�
 
 - 协作模式存 `agent`/`plan`：下发 `agent` 写原生 `default`，`plan` 的 `collaborationMode` 须带模型与推理强度；`flavors.ts#CodexFlavor.nativeCommands` 管斜杠命令与回执（`/goal` 按 `goals` 显示、以 RPC 结算、由 Codex 自主开工，重连冲突只读回一次）。
 - TRAE CLI 0.217.0+ 团队成员用独立 `TRAE_HOME` 与共用 `TRAECLI_HOME`，命名权限须写专用 `traecli.toml`（`standing-home.ts`），公共会话按群隔离记忆并关提权、后台用 `never`。
+- Codex 跨模型家族续聊须共享会话目录、CLI 和原生 `model_provider`（`index.ts#canContinueProfile`）。切换失败时用原模型恢复。
 - `trae-gateway` 注入 `TRAE_API_BASE_URL`/`TRAE_*_FUNCTION`，同 `TRAECLI_HOME` Profile 支持跨模型系原位续聊；目录/管理/侧边聊天优先鉴权回环 WS，否则 Unix socket。
 - 回看历史与正式回合共用 `CodexBackendAdapter` runtime 表，仅确认原生线程归属后写持久绑定；MCP 共用秒级 `tool_timeout_sec`，查询仅走当前在线 App Server 并核对线程/连接/配置；子任务与父回合后残留的原生命令可单独停止。
 - `turn/completed` 报 `codexErrorInfo: unauthorized` 显示登录入口；`final_answer` 与 `error.willRetry` 发临时进度提示；普通 `turn/start` 返回回合 ID 后 `dispatch.ts#CodexDispatch.send` 立即发 `native_input_receipt`（`turn/steer` 仍等回显）。

@@ -167,6 +167,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   extensionToggles: { mcp: true, skills: true },
   relaunchesForPendingConfig: true,
   consumesProtocols: ['anthropic-messages'],
+  crossFamilyProfileContinuation: true,
   profileSettings: { modelContextWindows: true },
   // Claude Code writes its transcript with the first message; resuming an unused id fails outright.
   resumeNeedsActivity: true,

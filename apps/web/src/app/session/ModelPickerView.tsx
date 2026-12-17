@@ -332,14 +332,13 @@ export interface ModelPickerProps {
   usageTarget?: UsageTarget;
   /** Re-reads the catalog as the list opens; a failed read leaves the last known list in place. */
   refreshCatalog?: (signal: AbortSignal) => Promise<void> | void;
-  /**
-   * Every provider of the agent being started, for a provider→models menu. Absent — an open
-   * conversation, whose provider cannot change — keeps the flat list.
-   */
+  /** Providers available when starting or continuing the conversation. */
   providers?: ModelProviderChoices[];
   activeProviderId?: string;
   /** The fixed provider of an existing conversation; shown in the menu without offering a switch. */
   providerLabel?: string;
+  /** Privacy consequence when moving an existing conversation to another provider. */
+  providerSwitchNote?: string;
   /** A provider other than the one in force was brought up in the column, so its list can be read. */
   onPreviewProvider?: (id: string) => void;
   /**
@@ -399,7 +398,7 @@ interface PickerHost {
   chooseMember: string;
 }
 
-export function ModelPickerView({ labelText, host, models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, selectionDetail, modelFallback }: ModelPickerProps & { labelText: string; host?: PickerHost }) {
+export function ModelPickerView({ labelText, host, models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, providerSwitchNote, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, selectionDetail, modelFallback }: ModelPickerProps & { labelText: string; host?: PickerHost }) {
   const shownPlaceholder = placeholder ?? labelText;
   const { usage, usageLoading, reloadUsage, waited, failure, failureHint, failureDetail, presentIssue } = host ?? {};
   const [openState, setOpenState] = useState(false);
@@ -520,17 +519,16 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
     const needle = query.trim().toLowerCase();
     const alternatives = alternateOptions?.filter((option) => !needle || `${option.label} ${option.id} ${option.description ?? ''}`.toLowerCase().includes(needle))
       .map((option): PickerChoice => ({ ...option, alternate: true, group: alternateLabel })) ?? [];
-    // Beside several agents a search looks through every list the column holds, each run filed
-    // under its agent and provider, so a model is found without knowing who offers it.
+    // Search all loaded providers, including those the current conversation can move to.
     let matchingModels = selectableModels ?? [];
     if (needle) {
       const matches = (model: Choice) => `${model.label} ${model.id}`.toLowerCase().includes(needle);
-      matchingModels = agentColumn && providers
+      matchingModels = providerColumn && providers
         ? providers.flatMap((provider) => provider.models.filter(matches).map((model) => ({ ...model, group: sourceTitle(provider, providers) })))
         : matchingModels.filter(matches);
     }
     return alternatives.length ? [...alternatives, ...matchingModels] : matchingModels;
-  }, [selectableModels, query, agentColumn, providers, alternateOptions, alternateLabel]);
+  }, [selectableModels, query, providerColumn, providers, alternateOptions, alternateLabel]);
   /** Runs of one provider, in list order, so each heading can name its group for a screen reader. */
   const sections = useMemo(() => {
     const runs: Array<{ group?: string; start: number; models: PickerChoice[] }> = [];
@@ -639,6 +637,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
         aria-autocomplete="list"
         aria-expanded
         aria-controls={listId}
+        aria-describedby={providerSwitchNote ? `${listId}-provider-note` : undefined}
         aria-activedescendant={filtered.length ? optionId(active) : undefined}
         placeholder={searchLabel}
         value={query}
@@ -951,6 +950,9 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
             <IconServer className="size-3 shrink-0 text-fg-4" />
             <span className="truncate">{sourceLabel}</span>
           </div>
+        )}
+        {providerSwitchNote && (
+          <p id={`${listId}-provider-note`} className="shrink-0 edge-b bg-subtle/40 px-3 py-1.5 text-xs text-fg-2">{providerSwitchNote}</p>
         )}
         {!inlineParams && fallbackBanner}
         {/* The failure is the active agent's; when a provider column is empty it renders inside that pane instead. */}

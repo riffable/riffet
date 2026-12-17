@@ -8,7 +8,6 @@ import type {
 } from '../../../../../packages/contracts/src/index.js';
 import { hasCompletedLaterRun } from '../input-release.js';
 import type { CodexAppServerClient, CodexAppServerFactory } from '../shared/codex-app-server.js';
-import { str } from './util.js';
 import { canonicalAppServerAddress, listWorkbenchAppServers } from '../shared/app-server-daemons.js';
 import { CodexAppServer as CodexAppServerProcess } from '../shared/codex-app-server.js';
 import { codexFlavor, type CodexFlavor } from './flavors.js';
@@ -45,7 +44,6 @@ import { readContextTranscript, readShareTranscript, usageTranscript } from './s
 import { readCodexRequests } from './request-records.js';
 import { resumeCommand, terminalLaunch, type TerminalLaunchContext } from './terminal-launch.js';
 import { modelSourceOf, prepareSource, resolveSource } from '../shared/model-source.js';
-import { modelFamily } from '../shared/model-selection.js';
 import { safeProviderError } from './errors.js';
 import { isKnownBlockingTitle } from '../../agent-host/interaction-choice.js';
 import { CodexSessionRuntime, type NativeRuntimeHooks } from './runtime.js';
@@ -90,6 +88,7 @@ export const CODEX_TRAITS: NativeBackendTraits = {
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
   extensionToggles: { mcp: true, skills: false },
   consumesProtocols: ['openai-responses'],
+  crossFamilyProfileContinuation: true,
   liveProfileConfig: true,
   appliesLaunchBinding: true,
 };
@@ -196,7 +195,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     // TRAE CLI signs in with its own account; model sources only steer its gateway routing
     // while the CLI itself continues to serve the model catalog and cross-family rollouts.
     this.traits = flavor.id === 'traex'
-      ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: ['trae-gateway'], modelSourceCatalogFromCli: true, crossFamilyProfileContinuation: true }
+      ? { ...CODEX_TRAITS, detachedSubagents: true, consumesProtocols: ['trae-gateway'], modelSourceCatalogFromCli: true }
       : CODEX_TRAITS;
     this.cliVersions = flavor.cliVersions;
   }
@@ -343,10 +342,6 @@ export class CodexBackendAdapter implements NativeBackendDriver {
     await previous.prime();
     if (!previous.canSwitchProfile) return false;
     const previousModel = previous.currentModel;
-    const selectedModel = session.model ?? str(target.config.defaultModel);
-    if (!this.traits.crossFamilyProfileContinuation && (!previousModel || !selectedModel || modelFamily(previousModel) !== modelFamily(selectedModel))) {
-      throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409);
-    }
     try { await prepareSource(target.config); }
     catch (error) { throw new AppError('NATIVE_PROFILE_SWITCH_FAILED', safeProviderError(error, target.config), 502); }
     // A fresh, unloaded process validates the target launch before the old writer is released.
@@ -663,11 +658,6 @@ export class CodexBackendAdapter implements NativeBackendDriver {
         const current = host.getSession(session.id);
         const actualId = runtime?.launchProfile.id ?? current.nativeRuntime?.profileId ?? current.backendProfileId;
         if (actualId && actualId !== profile.id && current.nativeRuntime) {
-          const sourceModel = runtime?.currentModel;
-          const targetModel = patch.model ?? current.model ?? str(profile.config.defaultModel);
-          if (sourceModel && targetModel && modelFamily(sourceModel) !== modelFamily(targetModel)) {
-            throw new AppError('NATIVE_PROFILE_SWITCH_MODEL', 'A conversation moves to another provider within its model line; hand it off instead', 409);
-          }
           // Persist who still owns the turn before the service saves the target selection.
           host.updateSession(session.id, { configPending: true, nativeRuntime: { ...current.nativeRuntime, profileId: actualId } });
           return resolved;

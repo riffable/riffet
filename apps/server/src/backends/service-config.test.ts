@@ -3,7 +3,7 @@ import type { ModelInfo, NativeInteraction, NativeRunConfig, Run, Session } from
 import type { Store } from '../store.js';
 import type { NativeBackendDriver, NativeBackendProfileConfig as ProfileConfig } from './types.js';
 import { BackendCatalog } from './catalog.js';
-import { NativeBackendService } from './service.js';
+import { NativeBackendService, type NativeBackendServiceOptions } from './service.js';
 import { auxiliaryEndpoint, listAuxiliaryModels } from '../auxiliary/models.js';
 import { provideModelSources } from './shared/model-source.js';
 
@@ -43,7 +43,7 @@ function run(config: NativeRunConfig): Run {
 const services: NativeBackendService[] = [];
 afterEach(async () => { for (const service of services.splice(0)) await service.closeAll().catch(() => undefined); });
 
-function harness() {
+function harness(profiles?: NativeBackendServiceOptions['profiles']) {
   let current = session();
   let currentRun = run({ model: 'old-model', mode: 'agent', approval: 'allowlist' });
   const delivered: NativeRunConfig[] = [];
@@ -81,6 +81,7 @@ function harness() {
   } as unknown as Store;
   const service = new NativeBackendService({
     store,
+    profiles,
     workspace: {} as never,
     terminal: {} as never,
     runtime: { withSession: async <T>(_id: string, operation: () => Promise<T> | T) => await operation() } as never,
@@ -110,6 +111,34 @@ it('shares the picker installation scan without evicting the default availabilit
 });
 
 describe('NativeBackendService.models', () => {
+  it('uses saved model settings for a bound session without replacing its launch credentials', async () => {
+    const apiEndpoint = 'https://gateway.example/v1';
+    let saved = { apiEndpoint, apiKey: 'launch-key', enabledModels: ['old-model'], modelContextWindows: {} };
+    const h = harness({ get: () => ({ profiles: [] }), getConfig: () => saved });
+    const current = h.service.host.getSession('session-a');
+    h.driver.available = async () => ({ available: true });
+    h.driver.configure = async (_host, _session, profile, patch) => {
+      if (patch.model === 'manual') expect(profile.config).toMatchObject({ apiKey: 'launch-key', modelContextWindows: { manual: 1048576 } });
+      return { ...patch, nativeSessionId: 'native' };
+    };
+    await h.service.configure(current, { model: 'old-model' });
+    saved = { apiEndpoint, apiKey: 'replacement-key', enabledModels: ['manual'], modelContextWindows: { manual: 1048576 } };
+    h.service.refreshProfile('dsh', 'local');
+    h.driver.listModels = async () => [];
+    const entry = await h.service.catalog.entry('dsh', project as never, undefined, current);
+    expect(entry.reason).toBeUndefined();
+    expect(entry.models.map(item => item.value)).toEqual(['manual', 'old-model']);
+    expect(await h.service.models(current)).toEqual(entry.models);
+    const updated = await h.service.configure(current, { model: 'manual' });
+
+    // Reusing a profile id for another endpoint must not advertise its models on the old connection.
+    saved = { ...saved, apiEndpoint: 'https://other.example/v1', enabledModels: ['other-only'] };
+    h.service.refreshProfile('dsh', 'local');
+    const pinned = await h.service.catalog.entry('dsh', project as never, undefined, updated);
+    expect(pinned.models.map(item => item.value)).toEqual(['manual']);
+    expect(await h.service.models(updated)).toEqual(pinned.models);
+  });
+
   it('preserves provider capabilities for a parameterized current model without adding a duplicate', async () => {
     const h = harness();
     const model = 'opensource/deepseek_v4_1_flash';

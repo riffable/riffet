@@ -38,6 +38,7 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 - `sends.ts#promptConsistent` 只认原文、已知回显和 IDE、粘贴包装。未知改写交 Journal，禁止子串匹配。
 - [成员授权](../../../../../docs/TEAM.md)仅加记忆和产物目录，群聊只加本群记忆。
 
+- `index.ts#continuationKey` 取配置目录真实路径。同目录的提供商可跨模型家族用 `--resume` 续聊。
 - 上下文窗口每次启动由 `models.ts#launchContext` 解析（提供商 > 网关目录 > CLI 默认）；`/plan` 列静态命令，`/goal` 交 CLI，同名 Skill 优先；`--mcp-config` 写毫秒级 `timeout`。
 - Journal 独立摄取（活跃/未释放 `uncertain` 300 ms，空闲满 30 s 5 s，事件立即唤醒）；`transcript-repairs.ts#planLifecycleRepair` 修旧游标，`input-receipts.ts#scanInputs` 续扫；用量按 `stepId` 覆盖并可静默补尾。
 - `--settings` 设 `skillOverrides.auto-mode-setup=off`；`launch.ts#inspectClaudeScreen` 判键盘归属并识引导页；`AskUserQuestion` 透传 `description`/`preview`，双栏预览与多题标 `attention`，作答取 `row-mapper.ts#questionAnswers`。

@@ -66,5 +66,5 @@ verify:
 - 插件驱动没观察到会话：日志 `observing <id> failed` 或 `readers were not re-attached`，对应 `plugin-backend.ts`、`plugin-backends.ts`。
 - Pi 重启后终端仍在却无法继续观察：查 `PI_TRAITS.survivesRestart`、`../session-identity.ts#restartObservation` 和会话保存的启动标记；终端回执只认扩展记录的 commandId 与原生 user entry。
 - 重启后终端宿主插件 Agent 退出、回合记 `runtime_exit`：看该会话 CLI 日志停服时是否收到挂断（agy `--log-file` 里 `Terminal gone`），再查谁调了插件 `stop` 或 `host.terminals.stop`。
-- 模型列表陈旧或空：`catalog.ts#BackendCatalog` 先回旧值再后台刷新、失败保留上次值；先确认探测能跑通。
+- 缺新模型查 `catalog.ts#withCurrentModels`，仅同一连接取最新模型设置。网关先回旧值再刷新。
 - 空闲会话拉起或重建附着 TUI 后卡 `running`/`starting`：`deriveSessionState` 在仅有 `terminalLive: true` 而无 provider `phase` 时必须保持原状态，不能把 `starting`/`interrupted` 推成 `running`；不持阶段的伴随 TUI（如 Codex/TRAE 经 `CodexTerminal.ensureTui` 启动的远程 TUI）带 `preserveSessionState: true`，`relaunchForAppearance` 重建后经 `publishStatus` 对账真实 phase。

@@ -268,6 +268,10 @@ msgstr "写入剪贴板"
 msgid "分享会话…"
 msgstr "分享会话…"
 
+#: src/app/terminal/nativeComposerControls.tsx
+msgid "切换后，新提供商会收到会话上下文。"
+msgstr "切换后，新提供商会收到会话上下文。"
+
 #: src/app/terminal/NativeSession.tsx
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "切换对话视图"

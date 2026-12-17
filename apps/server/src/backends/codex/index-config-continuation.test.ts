@@ -128,7 +128,7 @@ describe('Codex configuration changes', () => {
 describe('Codex provider continuation', () => {
   function providerSettings(transport: FakeAppServer, options: CodexAppServerOptions) {
     const source = options.args?.includes('model_providers.riffet.base_url="https://source.example/v1"');
-    transport.setThreadSettings({ model: source ? 'gpt-5-codex' : 'gpt-5.6-sol' });
+    transport.setThreadSettings({ model: source ? 'gpt-5-codex' : 'deepseek-v4.1-flash' });
   }
 
   function continuationProfiles(h: ReturnType<typeof makeHarness>) {
@@ -144,13 +144,13 @@ describe('Codex provider continuation', () => {
   }
 
   async function selectProvider(h: ReturnType<typeof makeHarness>, target: NativeBackendProfileConfig) {
-    const result = await h.adapter.configure(h.host, h.session, target, { model: 'gpt-5.6-sol[effort=high]' });
+    const result = await h.adapter.configure(h.host, h.session, target, { model: 'deepseek-v4.1-flash[effort=high]' });
     // NativeBackendService persists the desired selection before notifying the driver.
     h.host.bumpConfig(h.session.id, { backendProfileId: target.id, model: result.model });
     h.adapter.afterConfigure(h.host, h.session);
   }
 
-  it('moves the verified idle writer to the selected gateway without changing its thread or journal generation', async () => {
+  it('moves the idle writer across gateways and model families without changing its thread or journal generation', async () => {
     const h = makeHarness({ onTransport: providerSettings });
     const target = continuationProfiles(h);
     try {
@@ -164,15 +164,6 @@ describe('Codex provider continuation', () => {
 
       expect(h.session.nativeRuntime?.profileId).toBe(h.profile.id);
       expect(h.session.configPending).toBe(true);
-      const desiredModel = h.session.model;
-      h.host.updateSession(h.session.id, { model: 'deepseek-v4.1-flash' });
-      const factories = h.factoryCalls.length;
-      await expect(h.adapter.openOrResume(h.host, h.session, h.project, target))
-        .rejects.toMatchObject({ code: 'NATIVE_PROFILE_SWITCH_MODEL' });
-      expect(h.factoryCalls).toHaveLength(factories);
-      expect(owner.disposed).toBe(false);
-      expect(h.session.nativeRuntime?.profileId).toBe(h.profile.id);
-      h.host.updateSession(h.session.id, { model: desiredModel });
       await h.adapter.openOrResume(h.host, h.session, h.project, target);
 
       expect(owner.disposed).toBe(true);
@@ -182,7 +173,7 @@ describe('Codex provider continuation', () => {
       expect(h.session.configPending).toBe(false);
       expect(updates.mock.calls.find(([, patch]) => patch.nativeRuntime?.profileId === target.id)?.[1])
         .toMatchObject({ configPending: false });
-      expect(h.transport!.lastParams('thread/resume')).toMatchObject({ threadId, model: 'gpt-5.6-sol' });
+      expect(h.transport!.lastParams('thread/resume')).toMatchObject({ threadId, model: 'deepseek-v4.1-flash' });
       expect(h.transport!.requestParams.some(request => ['thread/start', 'thread/fork'].includes(request.method))).toBe(false);
       expect(h.factoryCalls.at(-1)?.args).toContain('model_providers.riffet.base_url="https://target.example/v1"');
       expect(h.host.journal!.head(h.session.id).generation).toBe(head.generation);
@@ -211,9 +202,7 @@ describe('Codex provider continuation', () => {
       const owner = h.transport!;
       await selectProvider(h, target);
       const factories = h.factoryCalls.length;
-      await expect(h.adapter.configure(h.host, h.session, target, { model: 'deepseek-v4.1-flash' }))
-        .rejects.toMatchObject({ code: 'NATIVE_PROFILE_SWITCH_MODEL' });
-      expect(h.session.model).toBe('gpt-5.6-sol[effort=high]');
+      expect(h.session.model).toBe('deepseek-v4.1-flash[effort=high]');
       expect(h.session.nativeRuntime?.profileId).toBe(h.profile.id);
       const waiting = await h.adapter.openOrResume(h.host, h.session, h.project, target);
       expect(waiting.status).toMatchObject({ phase: 'busy', connection: { state: 'connected' } });
@@ -339,7 +328,7 @@ describe('Codex provider continuation', () => {
         .toMatchObject({ threadId: 'native-thread', model: 'gpt-5-codex' });
       expect(h.session.nativeRuntime).toMatchObject({ profileId: targetFails ? h.profile.id : target.id, address: h.transport!.remoteAddress });
       expect(h.session.configPending).toBe(targetFails);
-      expect(h.transport!.lastParams('thread/resume')).toMatchObject({ threadId: 'native-thread', model: targetFails ? 'gpt-5-codex' : 'gpt-5.6-sol' });
+      expect(h.transport!.lastParams('thread/resume')).toMatchObject({ threadId: 'native-thread', model: targetFails ? 'gpt-5-codex' : 'deepseek-v4.1-flash' });
       expect(sourceConnections.every(({ transport }) => transport.requestParams.filter(request => request.method === 'thread/resume')
         .every(request => request.params.model === 'gpt-5-codex'))).toBe(true);
       expect(h.transport!.requestParams.some(request => ['thread/start', 'thread/fork'].includes(request.method))).toBe(false);

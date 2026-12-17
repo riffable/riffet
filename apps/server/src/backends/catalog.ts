@@ -497,6 +497,14 @@ export class BackendCatalog {
       : session;
   }
 
+  /** A bound session keeps its launch connection. Read model preferences only while the saved
+   * profile still points at that connection, including when the user clears a declaration. */
+  withCurrentModels(profile: NativeBackendProfileConfig, saved = this.options.profiles?.getConfig(profile.backendId, profile.id)): NativeBackendProfileConfig {
+    if (!saved || saved === profile.config || !sameNativeProfileKeyTarget(profile.config, saved, modelSourceRole)) return profile;
+    const { enabledModels, modelContextWindows, modelInputModalities } = saved;
+    return { ...profile, config: { ...profile.config, enabledModels, modelContextWindows, modelInputModalities } };
+  }
+
   /**
    * Listing models means spawning a CLI or calling a gateway, which takes seconds. A listing is
    * reused while fresh and, once stale, still answered at once while a refresh runs behind it.
@@ -642,18 +650,20 @@ export class BackendCatalog {
     const profiles = this.profiles(driver);
     const requestedSession = session;
     if (session) session = this.currentSession(session);
-    const selected = session ? this.sessionProfile(session) : (profileId ? profiles.find(item => item.id === profileId) : undefined)
+    const bound = session ? this.sessionProfile(session) : (profileId ? profiles.find(item => item.id === profileId) : undefined)
       ?? profiles.find(item => item.isDefault)
       ?? profiles[0];
     const pendingChoiceRemoved = session !== requestedSession;
-    if (!selected || (profileId && selected.id !== profileId && !(pendingChoiceRemoved && profileId === requestedSession?.backendProfileId))) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
+    if (!bound || (profileId && bound.id !== profileId && !(pendingChoiceRemoved && profileId === requestedSession?.backendProfileId))) throw new AppError('NATIVE_PROFILE_NOT_FOUND', 'The selected native profile does not exist', 404);
+    const saved = profiles.find(item => item.id === bound.id);
+    const selected = saved ? this.withCurrentModels(bound, saved.config) : bound;
     const check = catalogCheckProfile(selected);
     await prepareSource(check.config);
     // A probe starts the CLI, and every picker and settings save reads a catalog; a usable answer
     // from the last 30 seconds stands, while an unavailable one is probed again for its reason.
     const [capabilities, { result: availability }] = await Promise.all([
       // The CLI check can strip an adapter or use a launch snapshot. Quota follows the saved account.
-      this.driverCapabilities(driver, check, profiles.find(item => item.id === selected.id) ?? null),
+      this.driverCapabilities(driver, check, saved ?? null),
       this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
     const hostIssue = await this.terminalHostIssue(driver, capabilities, availability.cliMissing);
@@ -696,18 +706,15 @@ export class BackendCatalog {
   }
 
   /**
-   * The profiles a conversation on `current` can move to without a new session, each with its
-   * models of the line it runs on (`modelFamily`): those keeping conversations where `current` does
-   * and serving that line. Sharing a store only says the transcript can be resumed there; the line is
-   * what says the next request accepts its turns (signed reasoning among them). Moving to another line
-   * is a handoff. A profile whose catalog cannot be read in time is left out rather than offered empty.
+   * Only providers sharing the native store and accepted by the driver can resume this conversation.
+   * Keep the model-family filter for drivers that have not opted into cross-family continuation.
    */
   private async continuations(driver: NativeBackendDriver, current: NativeBackendProfileConfig, profiles: NativeBackendProfileConfig[], project: Project | undefined, session: Session): Promise<NativeProfileContinuation[]> {
     const key = driver.continuationKey?.(current);
     const crossFamily = driver.traits?.crossFamilyProfileContinuation === true;
     const running = session.model ?? profileDefaultModel(driver, current);
     if (key === undefined || (!crossFamily && !running)) return [];
-    const family = running ? modelFamily(modelNormalizer(driver, current)(running)) : undefined;
+    const family = !crossFamily && running ? modelFamily(modelNormalizer(driver, current)(running)) : undefined;
     const candidates = profiles.filter(item => item.id !== current.id && driver.continuationKey!(item) === key);
     const listed = await Promise.all(candidates.map(async profile => {
       const normalize = modelNormalizer(driver, profile);

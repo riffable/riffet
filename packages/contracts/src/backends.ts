@@ -331,10 +331,9 @@ export interface NativeBackendCatalogEntry {
   /** The described profile's CLI version, as its availability probe read it. */
   cliVersion?: NativeCliVersion;
   /**
-   * Only on a conversation's catalog: the backend's other profiles that keep conversations where this
-   * one does and serve the model line it runs on (Claude, GPT…), so it continues on them in place. Each
-   * lists its models of that line; picking one is a `configure` carrying both `backendProfileId` and
-   * `model`. Absent when there are none, or from a server that predates it.
+   * Only on a conversation's catalog: profiles and models the driver can use to resume the same
+   * native conversation. Picking one sends both `backendProfileId` and `model` in `configure`.
+   * Absent when there are none, or from a server that predates it.
    */
   continuations?: NativeProfileContinuation[];
 }

@@ -362,7 +362,8 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
   const source = backendProfileId === session.nativeRuntime?.profileId ? deps.catalog.currentSession(session) : session;
   const { driver, profile: from } = await deps.resolve(source);
   const switching = backendProfileId !== undefined && backendProfileId !== (session.backendProfileId ?? from.id);
-  const profile = switching ? (await deps.resolve(session, backendProfileId)).profile : from;
+  const profile = switching ? (await deps.resolve(session, backendProfileId)).profile
+    : patch.model !== undefined ? deps.catalog.withCurrentModels(from) : from;
   if (switching && profile.id !== from.id) {
     await prepareSource(profile.config);
     const key = driver.continuationKey?.(from);
@@ -409,7 +410,8 @@ export async function configure(deps: DispatchDeps, session: Session, request: {
 }
 
 export async function models(deps: DispatchDeps, session: Session): Promise<ModelInfo[]> {
-  const { driver, profile } = await deps.resolve(session);
+  const { driver, profile: bound } = await deps.resolve(session);
+  const profile = deps.catalog.withCurrentModels(bound);
   return curateModels(await deps.catalog.listModels(driver, deps.store.getProject(session.projectId), profile, session), profile, session, modelNormalizer(driver, profile));
 }
 

@@ -186,7 +186,7 @@ function NativeModelPicker({ open, setOpen, changeModel, session, serverId, cata
         paramsInTrigger
         side="top"
         models={models}
-        {...(providers ? { providers, activeProviderId: profileId } : { providerLabel })}
+        {...(providers ? { providers, activeProviderId: profileId, providerSwitchNote: t`切换后，新提供商会收到会话上下文。` } : { providerLabel })}
         {...(model ? { value: grouped ? composeChoice(profileId!, model) : model, params } : {})}
         modelFallback={modelFallback}
         placeholder={t({ message: '选择模型', context: 'terminal-model-picker-label' })}

@@ -6,11 +6,21 @@ Riffet 能列出这台机器上 provider CLI（Claude Code、Codex、Cursor、An
 
 一个 Riffet 会话绑定 provider 的一个会话：`(backendId, continuationKey(profile), nativeSessionId)`。store 保证一个未归档的绑定只属于一个会话（`NATIVE_SESSION_ID_IN_USE`）。导入就是带着 `nativeSessionId` 建会话，不新增实体。
 
-Codex 的 provider 切换沿用这个绑定：目标配置须共享会话目录、使用同一个 CLI，并提供同系模型。模型菜单复用 `continuations`；`canContinueProfile` 进一步检查原生 provider 配置是否兼容。目前开放同为自定义 Responses provider 的网关之间切换，以及沿用同一原生登录配置的 profile 之间切换。官方登录态与自定义网关之间的往返尚未开放：Codex 0.161.0 的实测中，经过网关后回切官方会在推理时拒绝历史中的 input item IDs。
+已有会话的模型菜单按绑定的提供商读取最新模型列表、上下文窗口和输入类型。如果提供商改了服务地址，仍连着旧地址的会话沿用旧连接的模型设置。移除正在使用的模型时，菜单仍保留当前选择。Web 可搜索 `continuations` 中所有提供商的模型。切换后，下次请求会把会话上下文发给新提供商，目标网关仍可能拒绝部分历史内容。
+
+Claude Code 的提供商共享配置目录时，可以跨模型家族切换。空闲后用目标配置和 `--resume` 继续原会话。
+
+Codex 的提供商共享会话目录、CLI 和原生 `model_provider` 时，可以跨模型家族切换。配置了凭据的自定义 Responses 网关共用 `riffet`，与原生登录使用的提供商分开。Codex 0.177.3 在两个本机模拟网关间往返时保留了同一线程和文本历史，显式改原生 provider ID 时 `thread/resume` 返回 `-32600`。
 
 `Session.backendProfileId` 保存用户选择，`nativeRuntime.profileId` 保存实际 writer，`configPending` 表示等待应用。当前轮次、交互、子任务、后台活动和活跃 Goal 保留在原进程；空闲后先准备目标连接，再核验并释放旧 writer，通过 `thread/resume` 恢复原 `nativeSessionId`。目标绑定与清除 pending 同时保存，journal generation 和消息身份保持不变。目标失败时恢复原 provider，并保留选择供重试；归档或关闭会取消尚未执行的切换。整个过程不创建 fork，不改写原生历史。
 
 Cursor 的对话记录不属于账号：同一个聊天可以由 CLI 登录和网关轮流续接（CLI 2026.12.02 双向实测）。所以各提供商共用内置提供商的 `chats/`：网关目录里的 `chats` 是指向它的链接，`continuationKey` 取聊天目录的真实路径；网关目录原有的聊天按 `<md5(cwd)>/<chatId>` 逐个 rename 过去，遇到同一聊天 ID 两边都有或跨卷时保留原目录，该提供商不参与切换。成员会话本来就把所有提供商的聊天放在 `cursor-standing/`。切换时插件的 `configure` 拿到目标 profile，空闲就带 `--resume` 用目标 profile 重启 CLI，忙时记为 `configPending`，等空闲再重启；`backendProfileId` 仍由核心在 `configure` 返回后写入。
+
+## 多服务器
+
+会话属于 A 类，提供商配置属于 B 类。目录查询和切换请求都发到会话所在服务器。可选范围限于该服务器上的同一 Agent，修改提供商配置也在该服务器上进行。
+
+Mac：W，沿用原生会话的模型菜单和服务端返回的 `continuations`。
 
 ## 发现（driver）
 
