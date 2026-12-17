@@ -198,6 +198,8 @@ final class Workbench {
     @ObservationIgnored private(set) lazy var pageModels = PageModels(workbench: self)
     /// The 个人助理's server-side state: its main conversation and saved choice.
     let assistant = AssistantModel()
+    /// Unified inbox (`ask_user` questions, notices, plugin approvals), mirrored from the shared stores.
+    let inbox: InboxController
     /// One clock for every relative time on screen, instead of a timer per row.
     private(set) var minute = Date()
     private var clock: Timer?
@@ -337,6 +339,7 @@ final class Workbench {
         self.listStore = listStore ?? store
         self.presenter = presenter ?? host.presenter
         self.host = host
+        inbox = InboxController(host: host)
         self.baseURL = baseURL
         self.local = local
         sidebarViewPrefs = SidebarViewPrefs.shared(for: baseURL)
@@ -360,6 +363,11 @@ final class Workbench {
             if list.linkedStatus != self.linkedStatus { self.linkedStatus = list.linkedStatus }
             if list.objectServers != self.objectServers { self.objectServers = list.objectServers }
             if list.teamMembers != self.teamMembers { self.teamMembers = list.teamMembers }
+            if self.role == .main {
+                // Approvals are read on the entry server and every usable linked one, like iOS.
+                self.inbox.syncApprovalServers([""] + list.servers.filter { !$0.isSelf && $0.online }.map(\.id))
+                NotificationCenterBridge.shared.refreshBadge()
+            }
             guard self.role == .main else { return }
             // A server that was late or offline at launch has not told the Agents or its features yet: ask once it answers.
             if self.connected, list.loaded, list.error == nil, !self.backendsLoaded || !self.serverFeaturesLoaded, !self.backendsReading {
@@ -391,6 +399,11 @@ final class Workbench {
         subscriptions.observe(store.activity) { activity in
             NotificationCenterBridge.shared.handle(activity)
         }
+        inbox.onUpdate = { [weak self] in
+            guard let self else { return }
+            NotificationCenterBridge.shared.handleInboxUpdate(self.inbox)
+        }
+        NotificationCenterBridge.shared.handleInboxUpdate(inbox)
         MarksStore.shared.attach(host.marks)
         clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.minute = Date() }
@@ -404,6 +417,8 @@ final class Workbench {
     func close() {
         WorkbenchWindows.unregister(self)
         subscriptions.cancelAll()
+        inbox.onUpdate = nil
+        inbox.close()
         if role == .main { MarksStore.shared.attach(nil) }
         clock?.invalidate()
         if let activation { NotificationCenter.default.removeObserver(activation) }

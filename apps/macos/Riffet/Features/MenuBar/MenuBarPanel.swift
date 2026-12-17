@@ -21,7 +21,7 @@ struct MenuBarPanel: View {
                     .padding(.horizontal, Space.sm)
                     .padding(.bottom, Space.xs)
                 if let workbench = model.workbench {
-                    sessions(workbench)
+                    inboxList(workbench)
                 } else {
                     Text(phaseText)
                         .font(RiffetFont.label)
@@ -72,38 +72,116 @@ struct MenuBarPanel: View {
         .frame(height: Space.xxl + Space.xs)
     }
 
-    /// The panel sizes to its content: rows fade in and out as conversations start and finish, and
-    /// past a screenful the list scrolls instead of the panel growing down the screen.
-    private func sessions(_ workbench: Workbench) -> some View {
-        let waiting = workbench.waitingSessions
+    /// The panel sizes to its content: rows fade in and out as items arrive and finish, and past a
+    /// screenful the list scrolls instead of the panel growing down the screen. The shared
+    /// `InboxSnapshot` is the single count/order authority (docs/guide/mac-scope.md §5 item 5).
+    private func inboxList(_ workbench: Workbench) -> some View {
+        let snapshot = workbench.inbox.snapshot(list: workbench.list)
         let running = workbench.activeSessions.filter { $0.state != .waiting }
+        let hasInbox = !snapshot.isEmpty
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if waiting.isEmpty && running.isEmpty {
-                    Text("没有运行中的会话")
+                if let error = workbench.inbox.state.error {
+                    inboxError(error, retry: { workbench.inbox.refresh() })
+                }
+                if !hasInbox && running.isEmpty {
+                    Text("没有待处理事项")
                         .font(RiffetFont.label)
                         .foregroundStyle(palette.fg3)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, Space.lg)
+                }
+                ForEach(snapshot.actionItems, id: \.key) { item in
+                    actionItemRow(item, workbench: workbench)
                         .transition(.opacity)
                 }
-                ForEach(waiting, id: \.id) { session in
-                    WaitingRow(workbench: workbench, session: session, open: { open(workbench, session) }) { interaction in
-                        approvalSession = session
-                        approvalInteraction = interaction
+                if !snapshot.updateItems.isEmpty {
+                    if !snapshot.actionItems.isEmpty {
+                        PanelRule().padding(.vertical, Space.xs)
                     }
-                    .transition(.opacity)
+                    ForEach(snapshot.updateItems, id: \.key) { item in
+                        updateItemRow(item, workbench: workbench)
+                            .transition(.opacity)
+                    }
                 }
-                ForEach(running, id: \.id) { session in
-                    runningRow(workbench, session)
-                        .transition(.opacity)
+                if !running.isEmpty {
+                    if hasInbox {
+                        PanelRule().padding(.vertical, Space.xs)
+                    }
+                    ForEach(running, id: \.id) { session in
+                        runningRow(workbench, session)
+                            .transition(.opacity)
+                    }
                 }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: 420)
         .fixedSize(horizontal: false, vertical: true)
-        .animation(reduceMotion ? nil : Motion.standard, value: waiting.map(\.id) + [""] + running.map(\.id))
+        .animation(reduceMotion ? nil : Motion.standard,
+                   value: snapshot.actionItems.map(\.key) + snapshot.updateItems.map(\.key) + running.map(\.id))
+    }
+
+    private func inboxError(_ message: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: Space.sm) {
+            Image(icon: "exclamationmark.triangle").font(RiffetFont.caption).foregroundStyle(palette.warning)
+            Text(message).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(2)
+            Spacer(minLength: Space.xs)
+            Button("重试", action: retry).buttonStyle(ChipButtonStyle())
+        }
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs)
+    }
+
+    @ViewBuilder
+    private func actionItemRow(_ item: InboxEntry, workbench: Workbench) -> some View {
+        if let approval = item as? InboxEntryApproval {
+            MenuBarApprovalRow(entry: approval.entry, serverName: approval.serverName, workbench: workbench)
+        } else if let waiting = item as? InboxEntryWaitingSession {
+            WaitingRow(workbench: workbench, session: waiting.entry.session,
+                       open: { open(workbench, waiting.entry.session) }) { interaction in
+                approvalSession = waiting.entry.session
+                approvalInteraction = interaction
+            }
+        } else if let question = item as? InboxEntryQuestion {
+            MenuBarQuestionRow(item: question) { openSessionID(workbench, question.question.sessionId) }
+        } else if let review = item as? InboxEntryReviewSession {
+            MenuBarSessionBadgeRow(session: review.entry.session,
+                                    project: workbench.project(review.entry.session.projectId)?.name,
+                                    badge: String(localized: "待验收"), badgeColor: palette.warning) {
+                open(workbench, review.entry.session)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func updateItemRow(_ item: InboxEntry, workbench: Workbench) -> some View {
+        if let notice = item as? InboxEntryNotice {
+            MenuBarNoticeRow(item: notice, workbench: workbench,
+                             open: { openSessionID(workbench, notice.notice.sessionId) })
+        } else if let failed = item as? InboxEntryFailedSession {
+            let interrupted = failed.entry.session.state == .interrupted
+            MenuBarSessionBadgeRow(
+                session: failed.entry.session,
+                project: workbench.project(failed.entry.session.projectId)?.name,
+                badge: interrupted ? String(localized: "已中断") : String(localized: "失败"),
+                badgeColor: interrupted ? palette.warning : palette.danger
+            ) { open(workbench, failed.entry.session) }
+        } else if let done = item as? InboxEntryCompletedSession {
+            MenuBarSessionBadgeRow(session: done.entry.session,
+                                  project: workbench.project(done.entry.session.projectId)?.name,
+                                  badge: String(localized: "已完成"), badgeColor: palette.fg3) {
+                open(workbench, done.entry.session)
+            }
+        }
+    }
+
+    private func openSessionID(_ workbench: Workbench, _ sessionId: String) {
+        guard !sessionId.isEmpty else { return }
+        navigate {
+            WindowRouter.shared.showMain()
+            workbench.open(sessionId: sessionId)
+        }
     }
 
     /// A conversation as the sidebar shows it: its state mark, title and project, and how long it has run.
@@ -288,6 +366,280 @@ struct WaitingRow: View {
         .task(id: session.updatedAt) {
             interaction = try? await workbench.store.currentInteraction(sessionId: session.id)
         }
+    }
+}
+
+/// A plugin write approval with its server-provided actions answered right in the panel. The row
+/// stays mounted while the decision is in flight (the store keeps it until the server answers), so
+/// the spinner replaces nothing and the list does not jump.
+private struct MenuBarApprovalRow: View {
+    let entry: ServerApproval
+    let serverName: String?
+    let workbench: Workbench
+    @Environment(\.palette) private var palette
+
+    private var approval: PluginApproval { entry.approval }
+    private var busy: Bool { workbench.inbox.isDeciding(entry) }
+    private var error: String? { workbench.inbox.approvalError(entry) }
+
+    private var source: String {
+        let label = approval.pluginLabel(locale: AppLanguage.running.rawValue)
+        return [label, serverName].compactMap { value in
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }.joined(separator: " · ")
+    }
+
+    private var snippet: String {
+        approval.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(alignment: .top, spacing: Space.sm) {
+                Image(icon: "checkmark.shield")
+                    .font(RiffetFont.text(RiffetTextSize.sm))
+                    .foregroundStyle(palette.warning)
+                    .frame(width: Space.lg, height: Space.lg)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(source.isEmpty ? String(localized: "插件审批") : source)
+                        .font(RiffetFont.label)
+                        .foregroundStyle(palette.fg)
+                        .lineLimit(1)
+                    Text(approval.title)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let when = ServerTime.date(approval.createdAt) {
+                    Text(when, style: .relative)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg4)
+                        .fixedSize()
+                }
+            }
+            if !snippet.isEmpty {
+                Text(snippet)
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(palette.fg3)
+                    .lineLimit(2)
+                    .padding(.leading, Space.lg + Space.sm)
+            }
+            HStack(spacing: Space.xs) {
+                ForEach(approval.actions, id: \.id) { action in
+                    Button(action.label) { submit(action) }
+                        .buttonStyle(SolidButtonStyle(kind: kind(for: action)))
+                        .disabled(busy)
+                }
+                if busy {
+                    Spinner(size: .mini)
+                        .frame(width: Space.lg, height: Space.lg)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, Space.lg + Space.sm)
+            if let error {
+                Text(error)
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(palette.danger)
+                    .lineLimit(2)
+                    .padding(.leading, Space.lg + Space.sm)
+            }
+        }
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs + Space.xxs)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func kind(for action: PluginApprovalAction) -> SolidButtonStyle.Kind {
+        switch action.tone {
+        case "danger": return .danger
+        case "primary": return .primary
+        default: return .secondary
+        }
+    }
+
+    private func submit(_ action: PluginApprovalAction) {
+        guard !busy else { return }
+        workbench.inbox.submitApproval(entry, actionID: action.id)
+    }
+}
+
+/// An `ask_user` question: the row locates the asking conversation, where the answer is written.
+private struct MenuBarQuestionRow: View {
+    let item: InboxEntryQuestion
+    let open: () -> Void
+    @Environment(\.palette) private var palette
+
+    private var sender: String {
+        let label = item.sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return label.isEmpty ? String(localized: "会话") : label
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: Space.sm) {
+                Image(icon: "questionmark.bubble")
+                    .font(RiffetFont.text(RiffetTextSize.sm))
+                    .foregroundStyle(palette.warning)
+                    .frame(width: Space.lg, height: Space.lg)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    HStack(spacing: Space.xs) {
+                        Text(sender)
+                            .font(RiffetFont.label)
+                            .foregroundStyle(palette.fg)
+                            .lineLimit(1)
+                        Spacer(minLength: Space.xs)
+                        Text(String(localized: "要你回答"))
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.warning)
+                            .fixedSize()
+                    }
+                    Text(item.question.text)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(icon: "chevron.right")
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(palette.fg4)
+            }
+            .padding(.horizontal, Space.sm)
+            .padding(.vertical, Space.xs + Space.xxs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverRowStyle())
+        .accessibilityLabel(Text("\(sender)：\(item.question.text)"))
+    }
+}
+
+/// A session row carrying one status word (待验收 / 失败 / 已中断 / 已完成).
+private struct MenuBarSessionBadgeRow: View {
+    let session: Session
+    let project: String?
+    let badge: String
+    let badgeColor: Color
+    let open: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Button(action: open) {
+            MenuBarSessionRow(session: session, project: project) {
+                Text(badge)
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(badgeColor)
+                    .fixedSize()
+            }
+        }
+        .buttonStyle(HoverRowStyle())
+    }
+}
+
+/// One inbox notice: source, subject and body, with a per-item mark-read control. Opening it also
+/// marks the session's notices read, matching the full inbox.
+private struct MenuBarNoticeRow: View {
+    let item: InboxEntryNotice
+    let workbench: Workbench
+    let open: () -> Void
+    @Environment(\.palette) private var palette
+
+    private var notice: RiffetNotice { item.notice }
+    private var unread: Bool { notice.readAt == nil }
+    private var busy: Bool { workbench.inbox.state.busyNoticeIds.contains(notice.id) }
+
+    private var who: String {
+        if let name = item.member?.name, !name.isEmpty { return name }
+        if let sender = notice.senderName, !sender.isEmpty { return sender }
+        if let title = item.sessionTitle, !title.isEmpty { return title }
+        return notice.source == "wakeup" ? String(localized: "定时提醒") : String(localized: "成员消息")
+    }
+
+    private var title: String { notice.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    private var body: String {
+        notice.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+    private var subject: String? { title.isEmpty || title == who ? nil : title }
+
+    private var symbol: String {
+        if notice.source == "wakeup" { return "clock" }
+        if notice.source == "terminal" { return "terminal" }
+        if title.localizedCaseInsensitiveContains("browser") { return "globe" }
+        return "bell"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.xxs) {
+            Button(action: tapRow) {
+                HStack(alignment: .top, spacing: Space.sm) {
+                    Image(icon: symbol)
+                        .font(RiffetFont.text(RiffetTextSize.sm))
+                        .foregroundStyle(unread ? palette.warning : palette.fg3)
+                        .frame(width: Space.lg, height: Space.lg)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        HStack(spacing: Space.xs) {
+                            Text(who)
+                                .font(RiffetFont.label)
+                                .foregroundStyle(unread ? palette.fg : palette.fg2)
+                                .lineLimit(1)
+                            Spacer(minLength: Space.xs)
+                            if let date = ServerTime.date(notice.createdAt) {
+                                Text(date, style: .relative)
+                                    .font(RiffetFont.caption)
+                                    .foregroundStyle(palette.fg4)
+                                    .fixedSize()
+                            }
+                        }
+                        if let subject {
+                            Text(subject)
+                                .font(RiffetFont.caption)
+                                .foregroundStyle(palette.fg2)
+                                .lineLimit(1)
+                        }
+                        if !body.isEmpty {
+                            Text(body)
+                                .font(RiffetFont.caption)
+                                .foregroundStyle(palette.fg3)
+                                .lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverRowStyle())
+
+            if unread {
+                Button {
+                    workbench.inbox.markNoticeRead(id: notice.id)
+                } label: {
+                    if busy {
+                        Spinner(size: .mini)
+                    } else {
+                        Image(icon: "checkmark").font(RiffetFont.caption)
+                    }
+                }
+                .buttonStyle(IconButtonStyle())
+                .disabled(busy)
+                .padding(.top, Space.xxs)
+                .tip("标记已读")
+                .accessibilityLabel(Text("标记已读"))
+            }
+        }
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs + Space.xxs)
+    }
+
+    private func tapRow() {
+        if unread, !notice.sessionId.isEmpty {
+            workbench.inbox.markSessionNoticesRead(sessionID: notice.sessionId)
+        } else if unread {
+            workbench.inbox.markNoticeRead(id: notice.id)
+        }
+        if !notice.sessionId.isEmpty { open() }
     }
 }
 

@@ -44,10 +44,20 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
     private var registeredCategories: [String: UNNotificationCategory] = [:]
     private var waiting: Set<String> = []
 
+    /// Inbox arrival dedup, seeded from the first loaded snapshot so backlog does not notify on launch.
+    private var knownQuestionIDs: Set<String> = []
+    private var knownApprovalKeys: Set<String> = []
+    private var primedApprovalServers: Set<String> = []
+    private var questionsPrimed = false
+
     private static let finishedCategory = "riffet.finished"
     private static let waitingPrefix = "riffet.waiting."
+    private static let questionCategory = "riffet.inbox.question"
+    private static let approvalCategoryPrefix = "riffet.inbox.approval."
     private static let openAction = "riffet.open"
     private static let replyAction = "riffet.reply"
+    private static let inboxAnswerAction = "riffet.inbox.answer"
+    private static let approvalActionPrefix = "approval-action-"
 
     nonisolated static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "riffet.notifications") as? Bool ?? true }
@@ -57,9 +67,16 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
     func attach(to app: AppModel) {
         self.app = app
         center.delegate = self
+        // A new server connection starts a fresh inbox baseline: its backlog must not burst notifications.
+        knownQuestionIDs = []
+        knownApprovalKeys = []
+        primedApprovalServers = []
+        questionsPrimed = false
         FocusFilter.sync()
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "回复"), options: [], textInputButtonTitle: String(localized: "发送"), textInputPlaceholder: String(localized: "继续对话…"))
         register(UNNotificationCategory(identifier: Self.finishedCategory, actions: [reply], intentIdentifiers: []))
+        let answer = UNTextInputNotificationAction(identifier: Self.inboxAnswerAction, title: String(localized: "回复"), options: [], textInputButtonTitle: String(localized: "发送"), textInputPlaceholder: String(localized: "回答问题…"))
+        register(UNNotificationCategory(identifier: Self.questionCategory, actions: [answer], intentIdentifiers: []))
         // Only reads the permission: asking is the guide's notification page and 通知 in settings.
         Task { _ = await authorizationGranted() }
     }
@@ -93,7 +110,7 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
         let nowWaiting = Set(activity.sessions.filter { $0.state == .waiting && $0.archivedAt == nil }.map(\.id))
         for id in waiting.subtracting(nowWaiting) { withdraw(sessionId: id) }
         waiting = nowWaiting
-        NSApp.dockTile.badgeLabel = nowWaiting.isEmpty ? nil : "\(nowWaiting.count)"
+        refreshBadge()
         guard Self.enabled, let workbench = app?.workbench else { return }
         for alert in activity.alerts {
             // A Focus filter (专注模式) may let only some kinds through; the badge above is unaffected.
@@ -112,6 +129,172 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
         // Its buttons are gone with it: a category per waiting session must not outlive the wait.
         if registeredCategories.removeValue(forKey: Self.waitingPrefix + sessionId) != nil {
             center.setNotificationCategories(Set(registeredCategories.values))
+        }
+    }
+
+    // MARK: Unified inbox badge and arrivals
+
+    /// The Dock badge uses the shared inbox caliber: waiting sessions, questions, approvals, reviews
+    /// and unread updates counted once by `InboxSnapshot.pendingCount`.
+    func refreshBadge() {
+        guard let workbench = app?.workbench else {
+            NSApp.dockTile.badgeLabel = nil
+            return
+        }
+        let count = Int(workbench.inbox.snapshot(list: workbench.list).pendingCount)
+        NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+    }
+
+    /// Called whenever the mirrored inbox or approvals change. Seeds a baseline on first load, then
+    /// notifies only items that newly appear; resolved items have their notifications withdrawn.
+    func handleInboxUpdate(_ inbox: InboxController) {
+        refreshBadge()
+        guard let workbench = app?.workbench else { return }
+        let snapshot = inbox.snapshot(list: workbench.list)
+        if inbox.state.loaded && !questionsPrimed {
+            knownQuestionIDs = Set(inbox.state.questions.map(\.id))
+            questionsPrimed = true
+        }
+        // Prime each approval server from its raw loaded store: that list is the source the
+        // aggregated `allApprovals` is projected from, so the seed cannot race the projection.
+        for (serverID, state) in inbox.approvalStates where state.loaded && !primedApprovalServers.contains(serverID) {
+            primedApprovalServers.insert(serverID)
+            for approval in state.approvals {
+                knownApprovalKeys.insert(Self.approvalKey(serverID: serverID, approvalKey: approval.key))
+            }
+        }
+
+        let currentQuestionIDs = Set(inbox.state.questions.map(\.id))
+        if questionsPrimed {
+            for question in inbox.state.questions where !knownQuestionIDs.contains(question.id) {
+                let label = snapshot.actionItems
+                    .compactMap { $0 as? InboxEntryQuestion }
+                    .first { $0.question.id == question.id }?.sourceLabel ?? ""
+                Task { await postQuestion(question, sourceLabel: label) }
+            }
+            for id in knownQuestionIDs.subtracting(currentQuestionIDs) {
+                center.removeDeliveredNotifications(withIdentifiers: [Self.questionIdentifier(id)])
+            }
+        }
+        knownQuestionIDs = currentQuestionIDs
+
+        let currentApprovalKeys = Set(inbox.approvals.map { Self.approvalKey(serverID: $0.serverId, approvalKey: $0.approval.key) })
+        for entry in inbox.approvals where !knownApprovalKeys.contains(Self.approvalKey(serverID: entry.serverId, approvalKey: entry.approval.key)) {
+            // A server still seeding its baseline owns these keys; skip until primed.
+            guard primedApprovalServers.contains(entry.serverId) else { continue }
+            Task { await postApproval(entry) }
+        }
+        for key in knownApprovalKeys.subtracting(currentApprovalKeys) {
+            let categoryID = Self.approvalCategory(key)
+            center.removeDeliveredNotifications(withIdentifiers: [Self.approvalIdentifier(key)])
+            if registeredCategories.removeValue(forKey: categoryID) != nil {
+                center.setNotificationCategories(Set(registeredCategories.values))
+            }
+        }
+        knownApprovalKeys = currentApprovalKeys
+    }
+
+    private static func approvalKey(serverID: String, approvalKey: String) -> String {
+        serverID + "/" + approvalKey
+    }
+
+    private static func sanitize(_ value: String) -> String {
+        value.map { $0.isLetter || $0.isNumber ? $0 : "-" }.joined()
+    }
+
+    private static func questionIdentifier(_ id: String) -> String { "inbox-question-" + id }
+    private static func approvalIdentifier(_ key: String) -> String { "inbox-approval-" + sanitize(key) }
+    private static func approvalCategory(_ key: String) -> String { approvalCategoryPrefix + sanitize(key) }
+
+    private func postQuestion(_ question: SessionQuestion, sourceLabel: String) async {
+        guard Self.enabled, FocusFilter.allows(.waiting) else { return }
+        // The reader looking at the asking conversation, or at the open menu panel, already sees it.
+        if NSApp.isActive, WorkbenchWindows.isVisiblyShowing(question.sessionId) { return }
+        if MenuBarController.shared.isShown { return }
+        let content = UNMutableNotificationContent()
+        content.title = sourceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(localized: "有新的提问") : sourceLabel
+        content.body = question.text
+        content.categoryIdentifier = Self.questionCategory
+        content.interruptionLevel = .timeSensitive
+        content.sound = .default
+        content.userInfo = ["inboxKind": "question", "questionId": question.id, "sessionId": question.sessionId]
+        try? await center.add(UNNotificationRequest(identifier: Self.questionIdentifier(question.id), content: content, trigger: nil))
+    }
+
+    private func postApproval(_ entry: ServerApproval) async {
+        guard Self.enabled, FocusFilter.allows(.waiting) else { return }
+        let approval = entry.approval
+        if let sessionID = approval.sessionId, NSApp.isActive, WorkbenchWindows.isVisiblyShowing(sessionID) { return }
+        if MenuBarController.shared.isShown { return }
+        let key = Self.approvalKey(serverID: entry.serverId, approvalKey: approval.key)
+        let content = UNMutableNotificationContent()
+        content.title = approval.title.isEmpty ? String(localized: "有新的插件审批") : approval.title
+        content.subtitle = approval.pluginLabel(locale: AppLanguage.running.rawValue)
+        content.body = approval.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(localized: "等待你确认") : approval.body
+        content.interruptionLevel = .timeSensitive
+        content.sound = .default
+        let categoryID = Self.approvalCategory(key)
+        let actions = approval.actions.enumerated().map { index, action in
+            UNNotificationAction(
+                identifier: Self.approvalActionPrefix + index,
+                title: action.label,
+                options: action.tone == "danger" ? [.destructive] : []
+            )
+        }
+        register(UNNotificationCategory(identifier: categoryID, actions: actions, intentIdentifiers: []))
+        content.categoryIdentifier = categoryID
+        content.userInfo = [
+            "inboxKind": "approval",
+            "serverId": entry.serverId,
+            "pluginId": approval.pluginId,
+            "approvalId": approval.id,
+            "sessionId": approval.sessionId ?? "",
+            "actionIds": approval.actions.map(\.id),
+        ]
+        try? await center.add(UNNotificationRequest(identifier: Self.approvalIdentifier(key), content: content, trigger: nil))
+    }
+
+    // MARK: - Inbox notification responses
+
+    private func respondInbox(kind: String, action: String, typed: String?, info: [AnyHashable: Any]) {
+        if kind == "question" {
+            let questionID = info["questionId"] as? String ?? ""
+            let sessionID = info["sessionId"] as? String
+            if action == Self.inboxAnswerAction, let typed {
+                let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return }
+                app?.whenReady { $0.inbox.answerQuestion(id: questionID, text: text) }
+                return
+            }
+            NSApp.activate()
+            WindowRouter.shared.showMain()
+            if let sessionID, !sessionID.isEmpty {
+                app?.whenReady { $0.open(sessionId: sessionID) }
+            }
+            return
+        }
+        if kind == "approval" {
+            let serverID = info["serverId"] as? String ?? ""
+            let pluginID = info["pluginId"] as? String ?? ""
+            let approvalID = info["approvalId"] as? String ?? ""
+            if action.hasPrefix(Self.approvalActionPrefix),
+               let index = Int(action.dropFirst(Self.approvalActionPrefix.count)),
+               let actionIDs = info["actionIds"] as? [String], index < actionIDs.count {
+                let actionID = actionIDs[index]
+                app?.whenReady { workbench in
+                    guard let entry = workbench.inbox.approvals.first(where: {
+                        $0.serverId == serverID && $0.approval.pluginId == pluginID && $0.approval.id == approvalID
+                    }) else { return }
+                    workbench.inbox.submitApproval(entry, actionID: actionID)
+                }
+                return
+            }
+            let sessionID = info["sessionId"] as? String ?? ""
+            NSApp.activate()
+            WindowRouter.shared.showMain()
+            if !sessionID.isEmpty { app?.whenReady { $0.open(sessionId: sessionID) } }
         }
     }
 
@@ -172,7 +355,6 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        guard let sessionId = info["sessionId"] as? String else { return }
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         let interactionId = info["interactionId"] as? String
@@ -180,7 +362,13 @@ final class NotificationCenterBridge: NSObject, UNUserNotificationCenterDelegate
         let choices = info["choices"] as? [[String: Any]]
         // Notifications posted before the flag existed ask for Touch ID too.
         let permission = info["permission"] as? Bool ?? true
+        let inboxKind = info["inboxKind"] as? String
         await MainActor.run {
+            if let inboxKind {
+                self.respondInbox(kind: inboxKind, action: action, typed: typed, info: info)
+                return
+            }
+            guard let sessionId = info["sessionId"] as? String else { return }
             self.respond(sessionId: sessionId, action: action, typed: typed, interactionId: interactionId, revision: revision, permission: permission, choices: choices)
         }
     }

@@ -26400,6 +26400,96 @@
           }
         }
       }
+    },
+    "没有待处理事项" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending items"
+          }
+        }
+      }
+    },
+    "插件审批" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugin approval"
+          }
+        }
+      }
+    },
+    "要你回答" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs your answer"
+          }
+        }
+      }
+    },
+    "标记已读" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as read"
+          }
+        }
+      }
+    },
+    "定时提醒" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled reminder"
+          }
+        }
+      }
+    },
+    "成员消息" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member message"
+          }
+        }
+      }
+    },
+    "有新的提问" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New question"
+          }
+        }
+      }
+    },
+    "有新的插件审批" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New plugin approval"
+          }
+        }
+      }
+    },
+    "回答问题…" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

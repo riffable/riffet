@@ -37,6 +37,7 @@ import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
 import riffet.shared.serverOrigin
 import riffet.ui.plugins.PluginHub
+import riffet.ui.state.InboxStore
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
@@ -167,6 +168,10 @@ class MacHost(private val secrets: SecretStore) {
     var plugins: PluginHub? = null
         private set
 
+    /** Unified inbox store (`ask_user` questions and notices) for the installed server, same lifecycle as [store]. */
+    private val _inbox = MutableStateFlow<InboxStore?>(null)
+    val inbox: StateFlow<InboxStore?> = _inbox.asStateFlow()
+
     /** True while the installed store belongs to no server: it is empty, never polled, and has no [api]. */
     var detached: Boolean = false
         private set
@@ -288,13 +293,23 @@ class MacHost(private val secrets: SecretStore) {
         marks = savedMarks
         val hub = PluginHub(api, child)
         plugins = hub
+        val inboxStore = InboxStore(api, child)
+        _inbox.value = inboxStore
+        inboxStore.ensureLoaded()
         _store.value = created
         AppLog.log("app", "store installed for $url")
         appearance.install(api) { connection === next && !created.unauthenticated.value }
         device.install(api) { connection === next && !created.unauthenticated.value }
         created.refresh()
         // Always connected: the server pushes list changes and the poll below is the fallback.
-        val pushed = ListsFeed(api, created, child, onMarks = { savedMarks.poll() }, onPluginEvent = hub::onListsEvent, onPeerRemoved = hub::forget)
+        val pushed = ListsFeed(
+            api, created, child,
+            onMarks = { savedMarks.poll() },
+            onNotice = { notice -> inboxStore.onNotice(notice) },
+            onInbox = { inboxStore.onStreamEvent() },
+            onPluginEvent = hub::onListsEvent,
+            onPeerRemoved = hub::forget,
+        )
         listsFeed = pushed
         feed = child.launch { pushed.run() }
         poll = scope.launch { pollLoop(created, savedMarks) }
@@ -336,6 +351,7 @@ class MacHost(private val secrets: SecretStore) {
         presenter = null
         marks = null
         plugins = null
+        _inbox.value = null
         storeScope?.cancel()
         storeScope = null
         cache = null
@@ -373,6 +389,7 @@ class MacHost(private val secrets: SecretStore) {
         pokes.trySend(Unit)
         // The lists stream replays nothing on reconnect; read what was read before the gap again.
         plugins?.refreshAll()
+        _inbox.value?.refresh()
     }
 
     /**
