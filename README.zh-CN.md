@@ -22,7 +22,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png">
-    <img alt="Riffet 网页工作台：Agent 关于按密钥限流的回答和左侧会话列表，旁边是 Android 应用里的同一条会话" src="docs/assets/hero-light.png" width="100%">
+    <img alt="Riffet 网页工作台：Agent 关于按密钥限流的回答、左侧会话与团队列表，旁边是原生 iPhone 应用里的同一条会话" src="docs/assets/hero-light.png" width="100%">
   </picture>
 </p>
 
@@ -104,9 +104,9 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-views-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-views-light.gif">
-    <img alt="同一条会话依次显示为逐段生成的对话、实时终端、卡片逐张出现的画布，以及陆续到达的模型请求追踪" src="docs/assets/reel-views-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-views-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-views-light.webp">
+    <img alt="同一条会话流式生成对话时间线、选中句子打开旁路侧边聊天、切入实时原生 CLI 终端，再切换至画布与模型请求追踪" src="docs/assets/reel-views-light.webp" width="100%">
   </picture>
 </p>
 
@@ -125,9 +125,9 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-team-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-team-light.gif">
-    <img alt="在 pocket-android 的发版会话里，让 Agent 把这次的流程整理成负责发版的成员，侧栏的团队列表出现 Release；打开它由对话生成的 Rules 和权限设置；随后在 atlas-api 中 @QA 请它在合并前验证限流改动，QA 的回复回到当前会话" src="docs/assets/reel-team-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-team-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-team-light.webp">
+    <img alt="在 pocket-android 的发版会话中将流程沉淀为常驻 Release 团队成员并查看生成的规则与权限，随后在 atlas-api 中 @QA 验证限流改动并收回验证结果" src="docs/assets/reel-team-light.webp" width="100%">
   </picture>
 </p>
 
@@ -140,9 +140,9 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-agents-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-agents-light.gif">
-    <img alt="在提示词里提到 Codex，Claude 在本轮中调用它；两个模型一对一辩论并给出判定；验收一项交付后，看板上的下一个任务自动开始" src="docs/assets/reel-agents-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-agents-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-agents-light.webp">
+    <img alt="在提示词中 @Codex 让 Claude 回合内委派审查，两个模型开展一对一辩论并汇总结论，随后验收看板上的交付项让依赖任务自动启动" src="docs/assets/reel-agents-light.webp" width="100%">
   </picture>
 </p>
 
@@ -155,9 +155,9 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-link-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-link-light.gif">
-    <img alt="终端里运行 riffet link ssh devbox；网页的新任务页把服务器选成 devbox，会话在 devbox 上运行；随后 Android 应用扫描网页上的配对码，进入任务列表" src="docs/assets/reel-link-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-link-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-link-light.webp">
+    <img alt="通过 riffet link ssh devbox 互联远端主机并在 Web 工作台运行 A100 会话，iPhone 扫码经 TLS 配对后，同一条实时会话在桌面、iPhone 与 Android 间同步更新" src="docs/assets/reel-link-light.webp" width="100%">
   </picture>
 </p>
 
@@ -191,9 +191,9 @@ riffet plugin install my-plugin.tgz
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-plugins-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-plugins-light.gif">
-    <img alt="插件页和插件源目录，会话旁的 Android 构建面板近看日志滚动，以及在工作室中搜索并打开定义" src="docs/assets/reel-plugins-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-plugins-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-plugins-light.webp">
+    <img alt="在多套内置配色主题间无缝实时切换，浏览沙箱插件与扩展目录，并在工作室中快速搜索定位到代码文件" src="docs/assets/reel-plugins-light.webp" width="100%">
   </picture>
 </p>
 

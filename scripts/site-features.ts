@@ -1,6 +1,6 @@
 // The site's features page, built from the Features part of README.md and README.zh-CN.md (from「Features」up to
 // 「Architecture」). The READMEs stay the only source; this reshapes them into site/features/template.html.
-// The README recordings are GIFs; with ffmpeg on the PATH they are published as MP4, a tenth of the size.
+// The README recordings are animated WebP (or GIF); WebP is published as-is while GIFs transcode to MP4 when ffmpeg is available.
 
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
@@ -70,10 +70,29 @@ function read(src: string, anchors: Map<string, string>): Section[] {
   return sections;
 }
 
-// A GIF's logical screen size sits in bytes 6–9 of its header.
-async function gifSize(path: string): Promise<{ w: number; h: number }> {
+// Reads logical canvas dimensions from a WebP (VP8X/VP8/VP8L) or GIF header.
+async function reelSize(path: string): Promise<{ w: number; h: number }> {
   const file = await open(path, 'r');
-  try { const b = Buffer.alloc(10); await file.read(b, 0, 10, 0); return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) }; } finally { await file.close(); }
+  try {
+    const b = Buffer.alloc(30);
+    await file.read(b, 0, 30, 0);
+    if (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+      const chunk = b.toString('ascii', 12, 16);
+      if (chunk === 'VP8X') {
+        const w = 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16));
+        const h = 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16));
+        return { w, h };
+      }
+      if (chunk === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+      if (chunk === 'VP8L') {
+        const bits = b.readUInt32LE(21);
+        return { w: (bits & 0x3fff) + 1, h: ((bits >> 14) & 0x3fff) + 1 };
+      }
+    }
+    return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  } finally {
+    await file.close();
+  }
 }
 
 async function hasFfmpeg(): Promise<boolean> {
@@ -98,16 +117,19 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
   const dir = join(out, 'features'), reels = join(dir, 'reels');
   await mkdir(reels, { recursive: true });
   const video = await hasFfmpeg();
-  const published = new Map<string, Promise<{ src: string; w: number; h: number }>>();
+  const published = new Map<string, Promise<{ src: string; w: number; h: number; video: boolean }>>();
   const publish = (asset: string) => {
     let p = published.get(asset);
     if (!p) published.set(asset, p = (async () => {
-      const from = join(root, asset), size = await gifSize(from);
-      if (!video) { await copyFile(from, join(reels, basename(asset))); return { src: `reels/${basename(asset)}`, ...size }; }
+      const from = join(root, asset), size = await reelSize(from);
+      if (!video || !asset.endsWith('.gif')) {
+        await copyFile(from, join(reels, basename(asset)));
+        return { src: `reels/${basename(asset)}`, ...size, video: false };
+      }
       const name = basename(asset).replace(/\.gif$/, '.mp4');
       await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', from, '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-crf', '26', '-preset', 'medium', join(reels, name)]);
-      return { src: `reels/${name}`, ...size };
+      return { src: `reels/${name}`, ...size, video: true };
     })());
     return p;
   };
@@ -125,7 +147,7 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
           if (b.kind === 'items') { if (lang === 'en') items += b.items.length; return { ...b, items: b.items.map(it => ({ ...it, id: slug(enItems[j++]?.name ?? it.name) })) }; }
           if (b.kind !== 'reel') return b;
           const [light, dark] = await Promise.all([publish(b.light), publish(b.dark)]);
-          return { kind: 'reel', alt: b.alt, video, light: light.src, dark: dark.src, w: light.w, h: light.h };
+          return { kind: 'reel', alt: b.alt, video: light.video, light: light.src, dark: dark.src, w: light.w, h: light.h };
         })),
       };
     }));
@@ -133,5 +155,6 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
   const template = await readFile(join(root, 'site/features/template.html'), 'utf8');
   if (!template.includes('/*DATA*/null')) throw new Error('site/features/template.html: the /*DATA*/null placeholder is missing');
   await writeFile(join(dir, 'index.html'), template.replace('/*DATA*/null', JSON.stringify(data).replace(/</g, '\\u003c')));
-  return `${enSecs.length} sections, ${items} entries, ${published.size} recordings as ${video ? 'MP4' : 'GIF (no ffmpeg)'}`;
+  const modes = new Set((await Promise.all(published.values())).map(r => r.video ? 'MP4' : 'WebP/GIF'));
+  return `${enSecs.length} sections, ${items} entries, ${published.size} recordings as ${[...modes].join('+')}`;
 }

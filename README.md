@@ -22,7 +22,7 @@ English · [简体中文](README.zh-CN.md) · [Homepage](https://riffable.github
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.png">
-    <img alt="The Riffet web workbench showing an agent’s answer about per-key rate limiting, with the sidebar of sessions, next to the same session in the Android app" src="docs/assets/hero-light.png" width="100%">
+    <img alt="The Riffet web workbench showing an agent’s answer about per-key rate limiting, with the sidebar of sessions and team members, next to the same session in the native iPhone app" src="docs/assets/hero-light.png" width="100%">
   </picture>
 </p>
 
@@ -104,9 +104,9 @@ Built around a single native CLI session to add multi-view reading, side discuss
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-views-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-views-light.gif">
-    <img alt="One session as the conversation streaming in, the live terminal, the canvas filling in card by card, and the trace of model requests arriving" src="docs/assets/reel-views-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-views-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-views-light.webp">
+    <img alt="One session streaming its timeline, opening a side chat from a selected sentence, dropping into the live native CLI terminal, and switching to Canvas and request Trace" src="docs/assets/reel-views-light.webp" width="100%">
   </picture>
 </p>
 
@@ -125,9 +125,9 @@ Members run on native backends such as Claude Code and Codex. Every job a member
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-team-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-team-light.gif">
-    <img alt="In a pocket-android release session, the agent is asked to turn the work into a member that owns releases, and Release appears in the team list; its rules written from the conversation and its permissions open; then @QA in atlas-api is asked to verify the limiter change before merging, and QA's reply comes back to the session" src="docs/assets/reel-team-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-team-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-team-light.webp">
+    <img alt="Distilling a pocket-android release session into a standing Release team member with generated rules and scoped permissions, then mentioning @QA in atlas-api to verify the rate-limit change" src="docs/assets/reel-team-light.webp" width="100%">
   </picture>
 </p>
 
@@ -140,9 +140,9 @@ Members run on native backends such as Claude Code and Codex. Every job a member
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-agents-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-agents-light.gif">
-    <img alt="Mentioning Codex in a prompt, Claude calling it inside the turn, a one-on-one debate between two models with a verdict, and accepting a review that starts the next task on the board" src="docs/assets/reel-agents-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-agents-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-agents-light.webp">
+    <img alt="Mentioning @Codex in a prompt so Claude delegates mid-turn, a one-on-one debate between two models synthesizing a verdict, and accepting a review deliverable so the dependent task starts automatically on the board" src="docs/assets/reel-agents-light.webp" width="100%">
   </picture>
 </p>
 
@@ -155,9 +155,9 @@ Members run on native backends such as Claude Code and Codex. Every job a member
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-link-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-link-light.gif">
-    <img alt="A terminal runs riffet link ssh devbox; on the web, devbox is picked as the server on the new-task page and the session runs there; then a pairing code on the web is scanned by the Android app, which opens on the task list" src="docs/assets/reel-link-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-link-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-link-light.webp">
+    <img alt="Linking a devbox over SSH with riffet link, running an A100 session from the web workbench, scanning a one-time pairing QR code on iPhone over TLS, and watching the same live session stay in sync across desktop, iPhone, and Android" src="docs/assets/reel-link-light.webp" width="100%">
   </picture>
 </p>
 
@@ -191,9 +191,9 @@ riffet plugin install my-plugin.tgz
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-plugins-dark.gif">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-plugins-light.gif">
-    <img alt="The plugin page and a source’s catalog, the Android build panel beside a session running its log up close, and Studio opening a definition from a search" src="docs/assets/reel-plugins-light.gif" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-plugins-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-plugins-light.webp">
+    <img alt="Switching across built-in themes with live color wipes, browsing sandboxed plugins and sources, and jumping straight to a file in Code Studio" src="docs/assets/reel-plugins-light.webp" width="100%">
   </picture>
 </p>
 
