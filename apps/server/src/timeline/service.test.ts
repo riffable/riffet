@@ -42,9 +42,18 @@ describe('timeline service', () => {
     env.setRun(second);
     const secondClear = user('claude:chat-4:second:0', 'second', '/clear');
     commit(env, secondClear);
+    // Historical literal `/new` sends that did not wait for rebind can record `/clear` right after inputSentAt.
     tick += 5;
+    const literalNew = nativeRun('new-literal', 'completed', '/new', {
+      backendId: 'claude', nativeSessionId: 'chat-2b', delivery: 'input_sent', slashCommand: true, renderedText: '/new',
+      timings: { dispatchAt: Date.parse(stamp(tick)), inputSentAt: Date.parse(stamp(tick)) + 150 },
+    });
+    env.setRun(literalNew);
+    const literalClear = user('claude:chat-4:literal:0', 'literal', '/clear');
+    commit(env, literalClear);
+    tick += 6;
     const unrecorded = newTopic('new-3', 'chat-3');
-    chat = { nativeSessionId: 'chat-4', previousNativeSessionIds: ['chat-1', 'chat-2', 'chat-3'] };
+    chat = { nativeSessionId: 'chat-4', previousNativeSessionIds: ['chat-1', 'chat-2', 'chat-2b', 'chat-3'] };
     env.setRun(unrecorded);
     tick += 5;
     const manualClear = user('claude:chat-4:manual:0', 'manual', '/clear');
@@ -54,13 +63,14 @@ describe('timeline service', () => {
     const rows = env.all();
     expect(rows.flatMap(row => row.kind === 'user' ? [[row.text, row.event.nativeId, row.runId]] : [])).toEqual([
       ['/new', firstClear.nativeId, first.id], ['/new', secondClear.nativeId, second.id],
-      ['/new', undefined, unrecorded.id], ['/clear', manualClear.nativeId, undefined],
+      ['/new', literalClear.nativeId, literalNew.id], ['/new', undefined, unrecorded.id],
+      ['/clear', manualClear.nativeId, undefined],
     ]);
     expect(withoutSeq(rows)).toEqual(foldedFromScratch(env));
     env.close();
 
     env = open(undefined, options);
-    env.runs.push(first, second, unrecorded);
+    env.runs.push(first, second, literalNew, unrecorded);
     try {
       await env.ready();
       expect(env.all()).toEqual(rows);

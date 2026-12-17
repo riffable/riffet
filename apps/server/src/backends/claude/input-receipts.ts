@@ -185,14 +185,16 @@ export class ClaudeInputReceipts {
     if (!before || !after || row.sessionId !== after || !row.uuid || !Number.isFinite(at)) return undefined;
     const candidates = (this.runSnapshot?.runs ?? this.deps.hooks()?.inputRuns?.() ?? []).filter(run => {
       const native = run.native;
+      const rendered = native?.renderedText?.trim();
       if (native?.backendId !== 'claude' || !native.slashCommand || !['/new', '/clear'].includes(native.input.text.trim())
-        || native.renderedText?.trim() !== '/clear') return false;
+        || (rendered !== '/clear' && rendered !== '/new')) return false;
       const timing = native.timings;
       if (native.nativeSessionId !== before || timing?.dispatchAt === undefined || at < timing.dispatchAt) return false;
       if (native.nativeMessageId && !native.nativeMessageId.endsWith(`:${row.uuid}:0`)) return false;
-      return timing.inputSentAt === undefined
+      const upperAt = timing.inputSentAt === undefined ? undefined : rendered === '/new' ? timing.inputSentAt + 5_000 : timing.inputSentAt;
+      return upperAt === undefined
         ? agree('claude/input-receipts.commandForClear.dispatching', native.delivery === 'dispatching', fencedWriting(run))
-        : agree('claude/input-receipts.commandForClear.completed', run.state === 'completed', completedMessage(run)) && at <= timing.inputSentAt;
+        : agree('claude/input-receipts.commandForClear.completed', run.state === 'completed', completedMessage(run)) && at <= upperAt;
     });
     if (candidates.length === 1) return candidates[0]!.commandId;
     return undefined;

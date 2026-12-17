@@ -174,7 +174,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // or file mentions, which all act on a project's code or open another conversation there (docs/ASSISTANT.md §3).
   const projectSystem = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.system);
   const assistant = projectSystem === 'assistant';
-  // Its main conversation, where `/new` and the packs' entries are offered (docs/ASSISTANT.md §5.5, §8.2).
+  // Its main conversation, where singleton standing responsibilities apply (docs/ASSISTANT.md §3).
   const assistantMain = useLists((state) => {
     const project = state.projects.find((item) => item.id === session.projectId);
     if (project?.system === 'assistant' && project.mainSessionId === session.id) return true;
@@ -182,6 +182,10 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     const member = state.teamMembers.find((item) => item.id === session.agentMemberId);
     return Boolean(member && member.sessionMode === 'continuous' && member.mainSessionId === session.id);
   });
+  // Any user-facing conversation of a team member (or the personal assistant) supports `/new` topic resets.
+  const supportsNewTopic = (assistant || Boolean(session.agentMemberId))
+    && session.origin?.kind !== 'assistant'
+    && session.origin?.kind !== 'call';
   const discussionAllowed = session.origin?.kind !== 'discussion' && !assistant;
   const memberRunsOwnerId = session.origin?.kind === 'assistant'
     ? undefined
@@ -543,7 +547,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
   const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive,
+    session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, supportsNewTopic, transcriptScrollRef, setDrawer, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
     roomSend: roomEnabled && !archived && !held ? room.send : undefined,
@@ -789,7 +793,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           scrollHandleRef={transcriptScrollRef}
           sessionId={session.id}
           onOpenSession={onOpenSession}
-          newTopicDivider={assistantMain}
+          newTopicDivider={supportsNewTopic}
           callSender={callSender}
           resolveCallSender={resolveCallSender}
           owner={owner}

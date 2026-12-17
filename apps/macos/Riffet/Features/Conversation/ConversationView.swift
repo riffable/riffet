@@ -47,11 +47,10 @@ struct ConversationView: View {
     /// A quick chat has no agent controls, terminal, project directory or context meter.
     private var quickChat: Bool { session.agentID == AgentDirectory.quickChat }
 
-    private var isStandingMain: Bool {
-        if let project = workbench.project(session.projectId), project.isAssistant,
-           (project.mainSessionId ?? workbench.assistant.mainSessionId) == session.id { return true }
-        guard let memberId = session.agentMemberId else { return false }
-        return workbench.teamMembers?.contains { $0.id == memberId && $0.continuous && $0.mainSessionId == session.id } == true
+    private var supportsNewTopic: Bool {
+        if session.origin?.kind == "assistant" || session.origin?.kind == "call" { return false }
+        if workbench.project(session.projectId)?.isAssistant == true { return true }
+        return session.agentMemberId != nil
     }
 
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
@@ -757,7 +756,7 @@ struct ConversationView: View {
         guard composer.canSend, !providerMissing, catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live else { return }
         let submission = composer.submission()
         let text = submission.text
-        let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && isStandingMain
+        let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && supportsNewTopic
         let destination: SlashSubmission = startsNewTopic ? .conversation : composer.submissionRoute(slash, capabilities: catalog?.capabilities)
         guard destination != .reject else { return }
         // Before the message lands: once it does, the latest turn is the one being sent.

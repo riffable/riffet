@@ -970,9 +970,11 @@ describe('Claude transcript source', () => {
     dirs.push(dir);
     const first = new SessionFile(dir, '11111111-2222-4333-8444-555555555555').turn('old');
     const next = new SessionFile(dir, '22222222-2222-4333-8444-555555555555');
-    const last = new SessionFile(dir, '33333333-2222-4333-8444-555555555555');
+    const literal = new SessionFile(dir, '33333333-2222-4333-8444-555555555555');
+    const last = new SessionFile(dir, '44444444-2222-4333-8444-555555555555');
     const content = '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>';
     next.prompt('new', content, { promptId: undefined, origin: undefined });
+    literal.prompt('literal-new', content, { promptId: undefined, origin: undefined });
     last.prompt('terminal', content, { promptId: undefined, origin: undefined });
     const dispatchAt = Date.UTC(2026, 9, 20);
     const run: Run = {
@@ -983,16 +985,24 @@ describe('Claude transcript source', () => {
         delivery: 'input_sent', timings: { dispatchAt, inputSentAt: dispatchAt + 2000 },
       },
     };
+    const literalRun: Run = {
+      id: 'run-literal-new', commandId: 'literal-new', sessionId: 'wb', createdAt: '', updatedAt: '', state: 'completed', prompt: '/new',
+      native: {
+        backendId: 'claude', nativeSessionId: next.id, input: { text: '/new', attachmentIds: [], context: [] }, config: { mode: 'agent' },
+        fingerprint: 'literal-new', attempt: 1, configRevision: 1, renderedText: '/new', slashCommand: true,
+        delivery: 'input_sent', timings: { dispatchAt, inputSentAt: dispatchAt + 2000 },
+      },
+    };
     const journal = new Journal(new DatabaseSync(':memory:'));
     const source = () => new ClaudeTranscriptSource({
-      sessionId: 'wb', nativeSessionId: () => last.id, previousNativeSessionIds: () => [first.id, next.id],
-      locate: async id => [first, next, last].find(file => file.id === id)?.path,
-      hooks: { inputRuns: () => [run], promptText: () => '/new' },
+      sessionId: 'wb', nativeSessionId: () => last.id, previousNativeSessionIds: () => [first.id, next.id, literal.id],
+      locate: async id => [first, next, literal, last].find(file => file.id === id)?.path,
+      hooks: { inputRuns: () => [run, literalRun], promptText: () => '/new' },
     });
     const writer = await importAll(source(), journal);
     const clears = rowsOf(journal, 'wb').filter(row => row.kind === 'user_message_chunk'
       && ((row.payload as NativeWorkbenchEvent).data.content as { text?: string })?.text === '/clear');
-    expect(clears.map(({ payload }) => (payload as NativeWorkbenchEvent).data.commandId)).toEqual(['new-topic', undefined]);
+    expect(clears.map(({ payload }) => (payload as NativeWorkbenchEvent).data.commandId)).toEqual(['new-topic', 'literal-new', undefined]);
     for (const row of clears) expect(writer.turnEndStatus(row.turnId!)).toBe('completed');
     checkSession(journal, 'wb');
     const before = snapshot(journal, 'wb');

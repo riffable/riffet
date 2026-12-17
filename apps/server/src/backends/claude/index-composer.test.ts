@@ -497,6 +497,24 @@ describe('Claude sending into the composer', () => {
     await expect(h.adapter.settleBeforeLaunch(h.host, withAttachment)).rejects.toMatchObject({ code: 'NATIVE_COMMAND_ARGUMENTS' });
   });
 
+  it('waits for SessionStart rebind when literal /new is sent in a non-standing Claude session', async () => {
+    const h = await makeHarness();
+    const opened = await h.open();
+    watchNativeId(h);
+    await h.deliverSessionStart('default');
+    const session = h.getSession();
+    let settled = false;
+    const sent = h.adapter.send(h.host, request(h, '/new')).then(() => { settled = true; });
+    await waitFor(() => h.control.keys.some(keys => keys.includes('Enter')) || undefined);
+    await h.deliver({ hook_event_name: 'SessionEnd', reason: 'clear', session_id: opened.nativeSessionId });
+    expect(settled).toBe(false);
+    const next = randomUUID();
+    await h.deliver({ hook_event_name: 'SessionStart', source: 'clear', session_id: next, riffet_owner: session.id,
+      transcript_path: join(dirname(h.transcriptPath), next + '.jsonl') });
+    await sent;
+    expect(h.getSession()).toMatchObject({ nativeSessionId: next, previousNativeSessionIds: [opened.nativeSessionId], terminalId: opened.terminalId });
+  });
+
   it('drains the old transcript for a durable receipt before binding a terminal /clear', async () => {
     const signals = await collectCompatSignals();
     const h = await makeHarness();

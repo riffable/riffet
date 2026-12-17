@@ -818,6 +818,55 @@ describe('team members (docs/TEAM.md)', () => {
     const listed = server.team.listSessions(advisor.id).map(s => s.id);
     expect(listed).toEqual(expect.arrayContaining(['advisor-main', 'advisor-topic']));
 
+    // `/new` starts a new topic across all interactive member conversations (continuous main,
+    // extra topic, and fresh member sessions), while excluding background runs, call seats,
+    // and ordinary non-member project conversations.
+    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    expect(standing.newTopic('advisor-main', '/new')).toBe(true);
+    expect(standing.newTopic('advisor-topic', '/new')).toBe(true);
+    expect(standing.newTopic('advisor-topic', ' /new ')).toBe(true);
+    expect(standing.newTopic('advisor-topic', '/clear')).toBe(false);
+
+    const freshMember = await server.team.create({
+      name: '调研专员',
+      scope: { kind: 'personal' },
+      sessionMode: 'fresh',
+    });
+    const freshSession = server.store.createSession({
+      projectId: freshMember.projectId,
+      agentMemberId: freshMember.id,
+      kind: 'native',
+      backendId: 'claude',
+      title: '调研任务',
+    });
+    const backgroundSession = server.store.createSession({
+      projectId: advisor.projectId,
+      agentMemberId: advisor.id,
+      origin: { kind: 'assistant', job: 'consolidate', assistantRunId: 'run-bg' },
+      kind: 'native',
+      backendId: 'claude',
+      title: '记忆整理',
+    });
+    const calledSession = server.store.createSession({
+      projectId: advisor.projectId,
+      agentMemberId: advisor.id,
+      origin: { kind: 'call', sessionId: 'advisor-main' },
+      kind: 'native',
+      backendId: 'claude',
+      title: '来自主对话的调用',
+    });
+    const regularProject = server.store.createProject(join(stateDir, 'regular-repo'), 'regular-repo');
+    const regularSession = server.store.createSession({
+      projectId: regularProject.id,
+      kind: 'native',
+      backendId: 'claude',
+      title: '普通项目会话',
+    });
+    expect(standing.newTopic(freshSession.id, '/new')).toBe(true);
+    expect(standing.newTopic(backgroundSession.id, '/new')).toBe(false);
+    expect(standing.newTopic(calledSession.id, '/new')).toBe(false);
+    expect(standing.newTopic(regularSession.id, '/new')).toBe(false);
+
     // Archiving the member still blocks opening new topic conversations.
     server.team.update(advisor.id, { archived: true });
     const archivedRes = await server.call('POST', '/api/sessions', {

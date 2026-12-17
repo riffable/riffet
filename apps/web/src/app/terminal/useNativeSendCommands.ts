@@ -44,7 +44,7 @@ function isMainMention(session: Session, ref: AgentContextReference): boolean {
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
+export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, supportsNewTopic = assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
   session: Session;
   sessionId: string;
   native: NativeSync;
@@ -52,6 +52,7 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
   slashCatalog?: NativeSlashCatalog;
   capabilities?: NativeBackendCapabilities;
   assistantMain: boolean;
+  supportsNewTopic?: boolean;
   transcriptScrollRef: RefObject<TranscriptScrollHandle | null>;
   /** A command the CLI answers in its own pane opens the terminal. */
   setDrawer: (open: boolean) => void;
@@ -74,8 +75,8 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
       .at(-1);
     return latestRun && runStatusIn(latestRun, 'task_failed') && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
   }, [retryBlocked, native.runs]);
-  const latest = useRef({ session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError, retryableFailedRunId });
-  latest.current = { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError, retryableFailedRunId };
+  const latest = useRef({ session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId });
+  latest.current = { session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -83,8 +84,11 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
     return latest.current.native.respondInteraction(...args);
   }, []);
   const submit = useCallback(async (text: string, attachments: Attachment[], context: PromptContextReference[], onStored?: () => boolean) => {
-    const { session, sessionId, native, submitIntent, provider, assistantMain, roomSend, onError } = latest.current;
-    const destination = provider.result(text);
+    const { session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError } = latest.current;
+    const rawDestination = provider.result(text);
+    const destination = supportsNewTopic && text.trim() === '/new' && capabilities?.supportsStandingMember !== false && provider.commands.get('new')?.kind !== 'skill'
+      ? 'conversation'
+      : rawDestination;
     // Leading `@Agent` / `@Member` mentions address those participants directly in the shared room
     // instead of injecting `agent_call` on the main Agent; inline mentions keep `agent_call` semantics.
     if (roomSend && !destination && !attachments.length) {

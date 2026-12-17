@@ -905,7 +905,8 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     try {
       // An input already fenced may still be waiting for its receipt. Stop its key retries while
       // the old transcript still names its native session, so the final read can recognize it.
-      if (runtime.pendingSend?.text.trim() !== '/clear') runtime.requestInterrupt();
+      const pendingTrimmed = runtime.pendingSend?.command ? runtime.pendingSend.text.trim() : undefined;
+      if (pendingTrimmed !== '/clear' && pendingTrimmed !== '/new') runtime.requestInterrupt();
       const transcript = host.transcript;
       if (transcript?.pullMainTail) await transcript.pullMainTail(sessionId, { deliver: true });
       else await transcript?.drain(sessionId, { deliver: true });

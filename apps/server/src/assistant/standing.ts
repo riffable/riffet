@@ -86,13 +86,16 @@ export class AssistantStanding implements NativeStandingHost {
   }
 
   /**
-   * `/new` in the main conversation is a new topic (docs/ASSISTANT.md §5.5): the model's context starts over, the
-   * conversation goes on, and the memory files are what carries over.
+   * `/new` in any interactive conversation of a team member (or the personal assistant) starts a
+   * new topic (docs/ASSISTANT.md §5.5): the model's context starts over, the conversation goes on,
+   * and the memory files carry over. Server background runs and agent-call seats stay excluded.
    */
   newTopic(sessionId: string, text: string): boolean {
     if (text.trim() !== NEW_TOPIC) return false;
     const resolved = this.resolve(sessionId);
-    return Boolean(resolved && this.isMain(sessionId, resolved.project, resolved.member));
+    if (!resolved) return false;
+    const kind = resolved.session.origin?.kind;
+    return kind !== 'assistant' && kind !== 'call';
   }
 
   private isRun(sessionId: string): boolean {
@@ -100,10 +103,6 @@ export class AssistantStanding implements NativeStandingHost {
       const kind = this.deps.store.getSession(sessionId).origin?.kind;
       return kind === 'assistant' || kind === 'call';
     } catch { return false; }
-  }
-  private isMain(sessionId: string, project: Project, member?: AgentMember): boolean {
-    if (member) return member.sessionMode === 'continuous' && (member.mainSessionId === sessionId || (member.scope.kind !== 'project' && project.mainSessionId === sessionId));
-    return project.mainSessionId === sessionId;
   }
 
   /** Commits the member directory shortly after a turn ends: its edits to its own memory become history. */

@@ -338,9 +338,11 @@ export class ClaudeSends {
         checkSendInterrupt(pending);
         throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code has not confirmed the message was submitted', 409);
       }, { authorize: () => checkSendInterrupt(pending), beforeWrite: checkWrite }));
-      // A /clear is a binding change. Keep admission closed until the old journal has drained and
-      // SessionStart has registered the replacement runtime. Neither write lock is held here.
-      if (text.trim() === '/clear') {
+      // A /clear (or Claude's built-in /new alias) is a binding change. Keep admission closed until
+      // the old journal has drained and SessionStart has registered the replacement runtime.
+      // Neither write lock is held here.
+      const trimmed = text.trim();
+      if (isSlashCommand && (trimmed === '/clear' || trimmed === '/new')) {
         const rebound = () => this.deps.host.getSession(this.deps.session().id).previousNativeSessionIds?.includes(this.deps.nativeSessionId) === true;
         await this.deps.waitUntil(() => rebound() || this.deps.disposed(), RECEIPT_TIMEOUT_MS);
         if (!rebound()) throw new AppError('NATIVE_SEND_UNCONFIRMED', 'Claude Code did not confirm the new session after /clear', 409);

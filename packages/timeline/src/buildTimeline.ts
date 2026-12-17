@@ -65,8 +65,9 @@ function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: Tim
     const chat = runChatId(native);
     // Only an input that was written can have an echo.
     if (!isDispatched(run)) continue;
+    const rendered = native.renderedText?.trim();
     const newTopic = native.backendId === 'claude' && native.slashCommand === true
-      && native.renderedText?.trim() === '/clear' && run.prompt.trim() === '/new';
+      && (rendered === '/clear' || rendered === '/new') && run.prompt.trim() === '/new';
     if (newTopic) {
       if (!clearEcho || !chat || !previousNativeChatIds?.includes(chat) || run.state !== 'completed') continue;
     } else if ((prevPrefixChat && chat && chat !== prevPrefixChat) || !chatInLane(chat, nativeChatId, previousNativeChatIds) || !samePrompt(native.renderedText ?? run.prompt)) continue;
@@ -74,10 +75,12 @@ function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: Tim
     if (!Number.isFinite(dispatchedAt)) continue;
     if (newTopic) {
       // Claude records /clear after changing chats. History imported after several clears can
-      // even carry the newest chat id on every echo. Require the old dispatch chat and the exact
-      // send interval so that a later /clear typed in the terminal stays a separate message.
+      // even carry the newest chat id on every echo. Require the old dispatch chat and the send
+      // interval so that a later /clear typed in the terminal stays a separate message. Historical
+      // literal `/new` sends that settled before rebind may record the echo shortly after `sentAt`.
       const sentAt = native.timings?.inputSentAt ?? Date.parse(run.updatedAt);
-      if (!(dispatchedAt <= receiptAt && receiptAt <= sentAt)) continue;
+      const upperAt = rendered === '/new' ? sentAt + 5_000 : sentAt;
+      if (!(dispatchedAt <= receiptAt && receiptAt <= upperAt)) continue;
     } else {
       // Other receipts have coarse stamps, sometimes before the dispatch they belong to.
       if (Number.isFinite(receiptAt) && (receiptAt < dispatchedAt - 120_000 || receiptAt > dispatchedAt + 600_000)) continue;
