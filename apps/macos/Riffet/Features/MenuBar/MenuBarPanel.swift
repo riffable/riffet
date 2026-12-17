@@ -134,18 +134,18 @@ struct MenuBarPanel: View {
     }
 
     @ViewBuilder
-    private func actionItemRow(_ item: InboxEntry, workbench: Workbench) -> some View {
-        if let approval = item as? InboxEntryApproval {
+    private func actionItemRow(_ item: InboxEntry_, workbench: Workbench) -> some View {
+        if let approval = item as? InboxEntry_Approval {
             MenuBarApprovalRow(entry: approval.entry, serverName: approval.serverName, workbench: workbench)
-        } else if let waiting = item as? InboxEntryWaitingSession {
+        } else if let waiting = item as? InboxEntry_WaitingSession {
             WaitingRow(workbench: workbench, session: waiting.entry.session,
                        open: { open(workbench, waiting.entry.session) }) { interaction in
                 approvalSession = waiting.entry.session
                 approvalInteraction = interaction
             }
-        } else if let question = item as? InboxEntryQuestion {
+        } else if let question = item as? InboxEntry_Question {
             MenuBarQuestionRow(item: question) { openSessionID(workbench, question.question.sessionId) }
-        } else if let review = item as? InboxEntryReviewSession {
+        } else if let review = item as? InboxEntry_ReviewSession {
             MenuBarSessionBadgeRow(session: review.entry.session,
                                     project: workbench.project(review.entry.session.projectId)?.name,
                                     badge: String(localized: "待验收"), badgeColor: palette.warning) {
@@ -155,11 +155,11 @@ struct MenuBarPanel: View {
     }
 
     @ViewBuilder
-    private func updateItemRow(_ item: InboxEntry, workbench: Workbench) -> some View {
-        if let notice = item as? InboxEntryNotice {
+    private func updateItemRow(_ item: InboxEntry_, workbench: Workbench) -> some View {
+        if let notice = item as? InboxEntry_Notice {
             MenuBarNoticeRow(item: notice, workbench: workbench,
                              open: { openSessionID(workbench, notice.notice.sessionId) })
-        } else if let failed = item as? InboxEntryFailedSession {
+        } else if let failed = item as? InboxEntry_FailedSession {
             let interrupted = failed.entry.session.state == .interrupted
             MenuBarSessionBadgeRow(
                 session: failed.entry.session,
@@ -167,7 +167,7 @@ struct MenuBarPanel: View {
                 badge: interrupted ? String(localized: "已中断") : String(localized: "失败"),
                 badgeColor: interrupted ? palette.warning : palette.danger
             ) { open(workbench, failed.entry.session) }
-        } else if let done = item as? InboxEntryCompletedSession {
+        } else if let done = item as? InboxEntry_CompletedSession {
             MenuBarSessionBadgeRow(session: done.entry.session,
                                   project: workbench.project(done.entry.session.projectId)?.name,
                                   badge: String(localized: "已完成"), badgeColor: palette.fg3) {
@@ -469,7 +469,7 @@ private struct MenuBarApprovalRow: View {
 
 /// An `ask_user` question: the row locates the asking conversation, where the answer is written.
 private struct MenuBarQuestionRow: View {
-    let item: InboxEntryQuestion
+    let item: InboxEntry_Question
     let open: () -> Void
     @Environment(\.palette) private var palette
 
@@ -541,7 +541,7 @@ private struct MenuBarSessionBadgeRow: View {
 /// One inbox notice: source, subject and body, with a per-item mark-read control. Opening it also
 /// marks the session's notices read, matching the full inbox.
 private struct MenuBarNoticeRow: View {
-    let item: InboxEntryNotice
+    let item: InboxEntry_Notice
     let workbench: Workbench
     let open: () -> Void
     @Environment(\.palette) private var palette
@@ -558,7 +558,7 @@ private struct MenuBarNoticeRow: View {
     }
 
     private var title: String { notice.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-    private var body: String {
+    private var bodyText: String {
         notice.body.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\n", with: " ")
     }
@@ -599,8 +599,8 @@ private struct MenuBarNoticeRow: View {
                                 .foregroundStyle(palette.fg2)
                                 .lineLimit(1)
                         }
-                        if !body.isEmpty {
-                            Text(body)
+                        if !bodyText.isEmpty {
+                            Text(bodyText)
                                 .font(RiffetFont.caption)
                                 .foregroundStyle(palette.fg3)
                                 .lineLimit(2)
