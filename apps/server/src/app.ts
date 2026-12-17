@@ -161,9 +161,11 @@ import { RiffetMcpService } from './riffet-mcp/service.js';
 import { RemoteJobDelivery, type RemoteJobSessionDeliveryState } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
 import { T2Bridge } from './riffet-mcp/t2-bridge.js';
+import { MediaHub } from './riffet-mcp/media-hub.js';
 import { createPluginDevicesHost } from './riffet-mcp/plugin-devices-host.js';
 import { DeviceAdb, type AdbRunner } from './riffet-mcp/adb.js';
 import { registerDeviceRoutes } from './routes/devices.js';
+import { registerDeviceMediaRoutes } from './routes/devices-media.js';
 import { ApnsClient, type ApnsTransport } from './push/apns.js';
 import { PushService, type PushTiming } from './push/service.js';
 import { registerPushRoutes } from './push/routes.js';
@@ -397,7 +399,33 @@ export async function createApp(options: AppOptions = {}) {
   let linksRef:LinkService|undefined;
   const pendingLinkChangeListeners=new Set<{listener:()=>void;unsubscribe?:()=>void;cancelled:boolean}>();
   const requireLinks=():LinkService=>{if(!linksRef)throw new AppError('SERVICE_STARTING','Server links are starting',503);return linksRef;};
-  const t2=new T2Bridge({auth,deviceChannel:devices});
+  // VS2 media hub: single-source H.264 fan-out + per-viewer backpressure + device input fast lane.
+  // The start callback is the hub's onStartRequested: a viewer arrived with no live source, so ask
+  // T2 to start the target stream (wireless plugin relay or local adb). The binding/control gate was
+  // already enforced by createPluginDevicesHost before attachViewer.
+  const mediaHub=new MediaHub({
+    auth,
+    onStartRequested:(deviceId,target,hint)=>{
+      void t2.startStream(deviceId,{
+        target,
+        ...(hint?.maxEdge!==undefined?{maxEdge:hint.maxEdge}:{}),
+        ...(hint?.fps!==undefined?{fps:hint.fps}:{}),
+        ...(hint?.bitrate!==undefined?{bitrate:hint.bitrate}:{}),
+        ...(hint?.width!==undefined?{width:hint.width}:{}),
+        ...(hint?.height!==undefined?{height:hint.height}:{}),
+      },hint?.sessionId?{sessionId:hint.sessionId}:undefined).catch(error=>{
+        console.warn('[riffet] vstream start requested by a viewer failed',{deviceId,target,error:error instanceof Error?error.message:error});
+      });
+    },
+  });
+  const t2=new T2Bridge({auth,deviceChannel:devices,mediaHub});
+  // A device turning control off must reclaim its media/input lanes immediately, not wait for revoke.
+  const reportDevices=devices.report.bind(devices);
+  devices.report=(deviceId,raw,features)=>{
+    const info=reportDevices(deviceId,raw,features);
+    if(info.allowControl!==true) mediaHub.teardownDevice(deviceId);
+    return info;
+  };
   const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
@@ -453,7 +481,7 @@ export async function createApp(options: AppOptions = {}) {
       openLoopback:(serverId,port)=>requireLinks().openLoopback(serverId,port),
     },
     // In-process mobile plugins (built-in reflex and trusted marketplace plugins such as mobile-turn-game) call the conversation's bound phones through the same gated bridge as device_* tools.
-    devices: createPluginDevicesHost({ store, auth, devices, workspace, t2 }),
+    devices: createPluginDevicesHost({ store, auth, devices, workspace, t2, mediaHub }),
     // docs/PLUGINS.md「代码导航」: read-only, through the same scoped paths the project routes use.
     code:{
       status:id=>workspace.codeIndexStatus(store.getProject(id)),
@@ -591,7 +619,8 @@ export async function createApp(options: AppOptions = {}) {
   const routePatterns=new RoutePatterns();
   app.addHook('onRoute',route=>{for(const method of [route.method].flat()){registeredRoutes.push({method:String(method),url:route.url});routePatterns.add(String(method),route.url);}});
   listening=()=>app.server.address();
-  await app.register(websocket,{options:{maxPayload:256*1024}});
+  // VS2 H.264 IDR frames can exceed the old 256 KiB cap, so the WebSocket ceiling is video-sized.
+  await app.register(websocket,{options:{maxPayload:8*1024*1024}});
   const streams=new Set<import('node:http').ServerResponse>();
   // Exact matches on the matched route pattern, so a shaped or encoded path stays guarded.
   // WEBHOOK_ROUTE: the endpoint's signature or token is the credential (docs/WEBHOOKS.md).
@@ -756,7 +785,7 @@ export async function createApp(options: AppOptions = {}) {
       ? (member.capabilities.workbenchAdmin && member.sessionMode==='continuous' && (member.mainSessionId===session.id || (project.system==='assistant' && project.mainSessionId===session.id)))
       : (project.system==='assistant' && project.mainSessionId===session.id);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartAssistant:()=>{const id=assistantMainRef?.();if(id)reclaimerRef?.restartWhenRested(id);},restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,mediaHub,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -845,6 +874,7 @@ export async function createApp(options: AppOptions = {}) {
   registerRiffetMcpRoutes(app,deps);
   registerWorkbenchAppearanceRoutes(app,{auth,workbenchAppearance,documentProofs});
   registerDeviceRoutes(app,deps);
+  registerDeviceMediaRoutes(app,deps);
   registerChannelRoutes(app,deps);
   // Links to other servers (docs/SERVER-LINKS.md). Dialing starts once the server can take forwarded connections.
   const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,log:message=>console.warn(message),

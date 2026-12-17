@@ -438,6 +438,54 @@ export interface PluginVirtualDisplayFrame {
   unchanged?: boolean;
 }
 
+/** One launchable app the on-device virtual-screen plugin can list. */
+export interface PluginVirtualDisplayApp {
+  packageName: string;
+  label: string;
+}
+
+/** Lifecycle state of a pushed VS2 stream, mirrored to the plugin channel. */
+export type PluginVstreamState = 'live' | 'lost' | 'unavailable' | 'revoked';
+
+/** Dimensions/codec of a live VS2 source. */
+export interface PluginVstreamStateMeta {
+  width: number;
+  height: number;
+  fps?: number;
+  codec?: string;
+}
+
+/** Parameters for attaching to a pushed H.264 stream. */
+export interface PluginVstreamRequest {
+  deviceId?: string;
+  target: VirtualDisplayTarget;
+  maxEdge?: number;
+  fps?: number;
+  bitrate?: number;
+}
+
+/** Sink for VS2 frames and source state. `bufferedAmount` drives per-viewer backpressure. */
+export interface PluginVstreamCallbacks {
+  onFrame(vs2Bytes: Uint8Array): void;
+  onState(state: PluginVstreamState, meta?: PluginVstreamStateMeta): void;
+  bufferedAmount(): number;
+}
+
+/** Handle returned by {@link PluginVirtualDisplayHost.stream}; detach stops watching. */
+export interface PluginVstreamHandle {
+  detach(): void;
+  requestIdr(): void;
+}
+
+/** A real-time pointer event sent over the low-latency input lane. Coordinates are 0..999. */
+export interface PluginVstreamPointerRequest {
+  deviceId?: string;
+  target?: VirtualDisplayTarget;
+  phase: 'down' | 'move' | 'up' | 'cancel';
+  x: number;
+  y: number;
+}
+
 /** Session-scoped R4/T2 background virtual display controls exposed to in-process plugins. */
 export interface PluginVirtualDisplayHost {
   status(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayStatus>;
@@ -452,6 +500,18 @@ export interface PluginVirtualDisplayHost {
   rotate?(sessionId: string, req?: { deviceId?: string; target?: VirtualDisplayTarget }): Promise<{ displayId: number; width: number; height: number }>;
   /** Open a system surface such as the notification shade or quick settings. */
   action?(sessionId: string, req: { deviceId?: string; target?: VirtualDisplayTarget; name: VirtualDisplayActionName }): Promise<void>;
+  /** List launchable apps on the phone (package + display label) via the virtual-screen plugin. */
+  listApps(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayApp[]>;
+  /**
+   * Attach to the zero-copy VS2 H.264 push fan-out for one target. Optional for backward
+   * compatibility: hosts without a MediaHub leave it undefined and plugins keep the JPEG path.
+   */
+  stream?(sessionId: string, req: PluginVstreamRequest, callbacks: PluginVstreamCallbacks): Promise<PluginVstreamHandle>;
+  /**
+   * Send a real-time pointer event over the device input fast lane. Resolves `true` when the
+   * lane accepted it and `false` when no input socket is connected (caller falls back to RPC).
+   */
+  pointer?(sessionId: string, req: PluginVstreamPointerRequest): Promise<boolean>;
   stop(sessionId: string, deviceId?: string): Promise<void>;
 }
 

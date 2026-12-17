@@ -34,6 +34,7 @@ import type { SessionQuestions } from '../work-items/questions.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { DeviceChannel } from '../riffet-mcp/devices.js';
 import type { DeviceAdb } from '../riffet-mcp/adb.js';
+import type { MediaHub } from '../riffet-mcp/media-hub.js';
 import type { WorkItemService } from '../work-items/index.js';
 import type { ChannelService } from '../channels/service.js';
 import type { LinkService } from '../links/service.js';
@@ -97,6 +98,8 @@ export interface RouteDeps {
   riffetMcp: RiffetMcpService;
   /** Paired devices' presence, calls and leases (docs/DEVICES.md §3). */
   devices: DeviceChannel;
+  /** VS2 H.264 fan-out + device input fast lane for the unified phone screen. */
+  mediaHub: MediaHub;
   /** The optional adb shortcut for a paired Android phone on this Mac's adb. */
   adb: DeviceAdb;
   /** Agent notices, announced on the lists stream. */

@@ -8,6 +8,7 @@ import type { VirtualDisplayActionName, VirtualDisplayTarget } from '@riffet/plu
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import { locateAdb, RIFFET_PACKAGES, type AdbResult } from './adb.js';
+import { attachTcpMediaSource, normalizeStreamStartArgs, normalizeVirtualScreenApps, streamStartResult, type MediaHub, type MediaAppInfo, type StreamStartParams } from './media-hub.js';
 
 /*
  * R4 / T2 server bridge for the background virtual display (`apps/mobile/t2-daemon`, a pure Java
@@ -113,6 +114,9 @@ export interface T2KeyInput { keyCode: number; target?: VirtualDisplayTarget }
 export interface T2TextInput { text: string; target?: VirtualDisplayTarget }
 export interface T2RotateInput { target?: VirtualDisplayTarget }
 export interface T2ActionInput { name: VirtualDisplayActionName; target?: VirtualDisplayTarget }
+export type T2StreamStartInput = StreamStartParams;
+export type T2AppInfo = MediaAppInfo;
+export type T2StreamStartResult = { transport: 'wireless-plugin' | 'adb'; target: VirtualDisplayTarget } & ReturnType<typeof streamStartResult>;
 
 export interface T2CaptureResult {
   /** True when no frame newer than `sinceTimestampMs` exists; all image fields are then empty/zero. */
@@ -312,6 +316,8 @@ export interface T2BridgeDeps {
   serialCacheTtlMs?: number;
   /** Injectable clock for cache expiry and capture timestamps; defaults to `Date.now`. */
   now?: () => number;
+  /** Feeds a local adb Path B VS2 media socket into the hub when a stream starts. */
+  mediaHub?: MediaHub;
 }
 
 interface T2Pending {
@@ -427,6 +433,7 @@ export class T2Bridge {
   private readonly adbExecutor: T2AdbExecutor;
   private readonly spawnProcess: T2SpawnProcess;
   private readonly deviceChannel: T2DeviceChannel | undefined;
+  private readonly mediaHub: MediaHub | undefined;
   private readonly dexPath: string;
   private readonly locate: () => string | undefined;
   private readonly idleTimeoutMs: number;
@@ -443,6 +450,7 @@ export class T2Bridge {
     this.adbExecutor = deps.adbExecutor ?? defaultAdbExecutor;
     this.spawnProcess = deps.spawnProcess ?? defaultSpawnProcess;
     this.deviceChannel = deps.deviceChannel;
+    this.mediaHub = deps.mediaHub;
     this.dexPath = deps.dexPath ?? defaultT2DexPath();
     this.locate = deps.locateAdb ?? (() => locateAdb());
     this.idleTimeoutMs = deps.idleTimeoutMs ?? T2_DEFAULT_IDLE_MS;
@@ -960,6 +968,53 @@ export class T2Bridge {
     }
     await this.start(deviceId, allowedDeviceIds);
     await this.run(deviceId, allowedDeviceIds, session => this.sendRequest(session, 'action', { name, ...targetArg(target) }));
+  }
+
+  /** List launchable apps through the on-device virtual-screen plugin (`list_apps`). */
+  async listApps(deviceId: string, allowedDeviceIds: readonly string[], sessionIdArg?: T2SessionIdArg): Promise<T2AppInfo[]> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const device = await this.authorize(deviceId, allowedDeviceIds);
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device))
+      return normalizeVirtualScreenApps(await this.relayPluginOp(device, sessionId, 'list_apps', {}, this.pluginFastTimeoutMs));
+    await this.start(deviceId, allowedDeviceIds);
+    return normalizeVirtualScreenApps(await this.run(deviceId, allowedDeviceIds, s => this.sendRequest(s, 'list_apps', {})));
+  }
+
+  /**
+   * Start the VS2 H.264 push for one target. Wireless devices relay `stream_start` to the
+   * on-device plugin (which then dials `/api/devices/me/media`); a local adb session sends the
+   * daemon `stream.start` op and attaches the Path B loopback VS2 socket.
+   */
+  async startStream(deviceId: string, input: T2StreamStartInput = {}, sessionIdArg?: T2SessionIdArg): Promise<T2StreamStartResult> {
+    const sessionId = normalizeSessionId(sessionIdArg);
+    const target = normalizeTarget(input.target);
+    const args = normalizeStreamStartArgs(input, target);
+    const device = await this.authorize(deviceId, [deviceId]); // binding already checked by the plugin host
+    if (!(await this.adbTransportReady(deviceId)) && sessionId && this.canRelayViaPlugin(device))
+      return { transport: 'wireless-plugin', target, ...streamStartResult(await this.relayPluginOp(device, sessionId, 'stream_start', args, this.pluginSlowTimeoutMs)) };
+    await this.start(deviceId, [deviceId]);
+    await this.openAdbMedia(deviceId, target, args);
+    return { transport: 'adb', target, ...streamStartResult(args, this.sessions.get(deviceId)?.ready), codec: 'avc' };
+  }
+
+  /** Path B: open the daemon's second loopback VS2 connection over the existing adb forward. */
+  private async openAdbMedia(deviceId: string, target: VirtualDisplayTarget, args: Record<string, unknown>): Promise<void> {
+    const hub = this.mediaHub, s = hub && this.sessions.get(deviceId);
+    if (!hub || !s || s.stopped) return;
+    const { maxEdge, fps, bitrate } = args as { maxEdge?: number; fps?: number; bitrate?: number };
+    attachTcpMediaSource(hub, await this.connect(s.localPort), {
+      deviceId, target, token: s.token,
+      meta: { width: s.ready.width, height: s.ready.height, fps: fps ?? 30, codec: 'avc' },
+      ...(maxEdge !== undefined ? { maxEdge } : {}), ...(fps !== undefined ? { fps } : {}), ...(bitrate !== undefined ? { bitrate } : {}),
+    });
+  }
+
+  /** Stop the VS2 push: relay `stream_stop` to the plugin or close the active Path B media source. */
+  async stopStream(deviceId: string, sessionIdArg?: T2SessionIdArg): Promise<void> {
+    const sessionId = normalizeSessionId(sessionIdArg), session = this.sessions.get(deviceId);
+    if (session && !session.stopped) { this.mediaHub?.teardownDevice(deviceId); return; }
+    const device = sessionId ? this.auth.device(deviceId) : undefined;
+    if (sessionId && device && this.canRelayViaPlugin(device)) await this.relayPluginOp(device, sessionId, 'stream_stop', {}, this.pluginFastTimeoutMs);
   }
 
   /** Explicit teardown: best-effort shutdown, socket close, process kill, forward removal. Idempotent. */

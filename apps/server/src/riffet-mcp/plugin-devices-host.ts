@@ -1,10 +1,12 @@
-import type { PluginDeviceCallFile, PluginDeviceCallResult, PluginDevicesHost, PluginVirtualDisplayHost } from '@riffet/plugin-api';
+import type { PluginDeviceCallFile, PluginDeviceCallResult, PluginDevicesHost, PluginVstreamCallbacks, PluginVstreamPointerRequest, PluginVstreamRequest, PluginVirtualDisplayHost } from '@riffet/plugin-api';
 import { materializeAttachment } from '../backends/attachments.js';
 import type { Auth } from '../auth.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import { deviceGroupIds, type DeviceChannel, type StoredDeviceCall } from './devices.js';
+import type { MediaHub, MediaViewer } from './media-hub.js';
+import { normalizeTarget } from './t2-bridge.js';
 import type { T2Bridge } from './t2-bridge.js';
 
 /*
@@ -25,6 +27,8 @@ export interface PluginDevicesHostDeps {
   devices: DeviceChannel;
   workspace: WorkspaceService;
   t2?: T2Bridge;
+  /** VS2 fan-out hub; enables the `stream`/`pointer` host methods. */
+  mediaHub?: MediaHub;
 }
 
 const failure = (deviceId: string, code: string, message: string): PluginDeviceCallResult => ({ ok: false, deviceId, code, message });
@@ -239,6 +243,40 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
             const { deviceId, bound } = resolveAndroid(sessionId, req.deviceId);
             await t2.action(deviceId, bound, { name: req.name, ...(req.target ? { target: req.target } : {}) }, sessionId);
           },
+          async listApps(sessionId, requested) {
+            const { deviceId, bound } = resolveAndroid(sessionId, requested);
+            return t2.listApps(deviceId, bound, sessionId);
+          },
+          ...(deps.mediaHub ? {
+            async stream(sessionId: string, req: PluginVstreamRequest, callbacks: PluginVstreamCallbacks) {
+              const { deviceId } = resolveAndroid(sessionId, req.deviceId);
+              const target = normalizeTarget(req.target);
+              const hub = deps.mediaHub!;
+              const viewer: MediaViewer = {
+                send: frame => callbacks.onFrame(frame),
+                bufferedAmount: () => callbacks.bufferedAmount(),
+                onSourceState: (state, meta) => callbacks.onState(state, meta),
+              };
+              const detach = hub.attachViewer(deviceId, target, viewer, {
+                sessionId,
+                ...(req.maxEdge !== undefined ? { maxEdge: req.maxEdge } : {}),
+                ...(req.fps !== undefined ? { fps: req.fps } : {}),
+                ...(req.bitrate !== undefined ? { bitrate: req.bitrate } : {}),
+              });
+              return { detach, requestIdr: () => hub.requestIdr(deviceId, target) };
+            },
+            async pointer(sessionId: string, req: PluginVstreamPointerRequest) {
+              const { deviceId } = resolveAndroid(sessionId, req.deviceId);
+              if (!Number.isInteger(req.x) || !Number.isInteger(req.y) || req.x < 0 || req.x > 999 || req.y < 0 || req.y > 999) {
+                throw new AppError('INVALID_ARGUMENT', 'x and y must be integers from 0 to 999', 400);
+              }
+              if (!['down', 'move', 'up', 'cancel'].includes(req.phase)) {
+                throw new AppError('INVALID_ARGUMENT', 'phase must be down, move, up or cancel', 400);
+              }
+              const target = normalizeTarget(req.target);
+              return deps.mediaHub!.sendInput(deviceId, { op: 'pointer', target, phase: req.phase, x: req.x, y: req.y });
+            },
+          } : {}),
           async stop(sessionId, requested) {
             const { deviceId } = resolveAndroid(sessionId, requested);
             await t2.stop(deviceId, sessionId);
