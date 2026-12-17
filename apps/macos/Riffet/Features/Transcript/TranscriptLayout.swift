@@ -432,7 +432,7 @@ struct RowBuilder {
                 live = single.footer == .held
                 collectsChapters = single.item is TimelineItemAssistant
                 height = singleItem(single.item, footer: single.footer, answerText: single.answerText, runId: runIdFromTurnKey(turnKey: single.turnKey), speed: speed, stopped: single.stopped && !turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget), settled: single.settled, x: x, y: top, width: w)
-                if let user = single.item as? TimelineItemUser { message = user.text }
+                if let user = single.item as? TimelineItemUser { message = RoomTimelineKt.stripRoomEnvelope(text: user.text) }
                 if let assistant = single.item as? TimelineItemAssistant { message = assistant.text }
                 if single.settled, let answer = single.answerText { message = answer }
             case let .process(process):
@@ -526,8 +526,18 @@ struct RowBuilder {
             }
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
-        if !item.text.isEmpty {
-            let body = CallRowSpec.highlightUserMentions(text.plain(item.text, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true), text: item.text, agents: item.run?.native?.input.agents, style: style)
+        let roomEnvelope = item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
+        if let roomEnvelope, roomEnvelope.hasSections {
+            cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
+        }
+        let displayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
+        if !displayText.isEmpty {
+            let body = CallRowSpec.highlightUserMentions(
+                text.plain(displayText, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true),
+                text: displayText,
+                agents: item.run?.native?.input.agents,
+                style: style
+            )
             let layout = TextLayout(body, width: limit - 28)
             let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
             let origin = CGPoint(x: x + width - bubble.width, y: cursor)
@@ -622,14 +632,14 @@ struct RowBuilder {
         case "peer": String(localized: "另一个 Agent")
         default: nil
         }
-        let footer = FooterSpec(status: footerStatus, time: time, copy: item.text, trailing: true, statusSymbol: item.run?.isSteer() == true ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
+        let footer = FooterSpec(status: footerStatus, time: time, copy: displayText, trailing: true, statusSymbol: item.run?.isSteer() == true ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
         if actions.isEmpty {
             fragments.append(Fragment(frame: CGRect(x: x, y: cursor, width: width, height: 20), kind: .footer(footer)))
             cursor += 20
         } else {
             // The footer takes only its time and copy, so the actions can stand beside it.
             let timeWidth = formatDateTime(value: time).map { ceil(Self.lineWidth($0, font: NSFont.riffetDigits(size: style.s(11)))) } ?? 0
-            let footerWidth = min(width, timeWidth + (item.text.isEmpty ? 0 : (timeWidth > 0 ? 8 : 0) + 20))
+            let footerWidth = min(width, timeWidth + (displayText.isEmpty ? 0 : (timeWidth > 0 ? 8 : 0) + 20))
             fragments.append(Fragment(frame: CGRect(x: x + width - footerWidth, y: cursor, width: footerWidth, height: 20), kind: .footer(footer)))
             let gap: CGFloat = footerWidth > 0 ? 8 : 0
             cursor += max(20, flow(actions, right: x + width - footerWidth - gap, width: width - footerWidth - gap, y: cursor, spacing: 8))
@@ -715,14 +725,20 @@ struct RowBuilder {
     }
 
     private mutating func assistantMessage(_ item: TimelineItemAssistant, footer: TurnFooter, runId: String? = nil, speed: SpeedTag?, stopped: Bool = false, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        let roomTurn = RoomTimelineKt.roomTurnOf(item: item)
+        var cursor = y
+        if let roomTurn { cursor += roomTurnHeader(roomTurn, x: x, y: cursor, width: width) }
         let source = item.text
-        var cursor = y + markdown(source, x: x, y: y, width: width, muted: false, compact: false, bodyColor: nil)
+        if !source.isEmpty { cursor += markdown(source, x: x, y: cursor, width: width, muted: false, compact: false, bodyColor: nil) }
+        else if let roomTurn, roomTurn.status == .failed { cursor += roomTurnEmptyFailure(roomTurn, x: x, y: cursor, width: width) }
         if collectsChapters { answerBody = CGRect(x: x, y: y, width: width, height: cursor - y) }
         if footer != .none, footer != .held || !suppressesHeldFooter {
             cursor += style.rhythm.footer
             // A stopped turn's answer says so before its time, and keeps the line on screen.
-            let status = stopped && footer == .shown ? (TimelineFormatKt.stoppedLabel(), style.color(\.fg3)) : nil
-            turnFooter(footer, FooterSpec(status: status, time: timelineItemTime(item: item), speed: speed, copy: source, trailing: false, turnRunId: runId), x: x, y: cursor, width: width)
+            let isStopped = roomTurn.map { $0.status == .cancelled } ?? stopped
+            let time = roomTurn.map { $0.completedAt ?? $0.createdAt } ?? timelineItemTime(item: item)
+            let status = isStopped && footer == .shown ? (TimelineFormatKt.stoppedLabel(), style.color(\.fg3)) : nil
+            turnFooter(footer, FooterSpec(status: status, time: time, speed: speed, copy: source, trailing: false, turnRunId: runId), x: x, y: cursor, width: width)
             cursor += style.rhythm.footerHeight
         }
         return cursor - y
@@ -1648,7 +1664,7 @@ struct RowBuilder {
     // MARK: Blocks
 
     @discardableResult
-    private mutating func textBlock(_ value: NSAttributedString, x: CGFloat, y: CGFloat, width: CGFloat, selectable: Bool = true) -> CGFloat {
+    mutating func textBlock(_ value: NSAttributedString, x: CGFloat, y: CGFloat, width: CGFloat, selectable: Bool = true) -> CGFloat {
         let layout = TextLayout(value, width: width)
         var headings: [RowLayout.Chapter] = []
         value.enumerateAttribute(.riffetHeading, in: NSRange(location: 0, length: value.length)) { level, range, _ in
