@@ -118,7 +118,7 @@ class GkdSubscriptionImporter {
     companion object {
 
     fun importRules(subscriptionJson: String): List<ReflexRule> =
-        runCatching { importRules(ReflexJson.parseToJsonElement(subscriptionJson)) }
+        runCatching { importRules(ReflexJson.parseToJsonElement(sanitizeJson5(subscriptionJson))) }
             .getOrDefault(emptyList())
 
     /** Convenience alias used by callers that think of the importer as `import(json)`. */
@@ -227,14 +227,32 @@ class ReflexBuiltins {
 
     fun templates(nowMs: Long? = null): List<ReflexRule> = Companion.templates(nowMs)
     fun splashSkip(): ReflexRule = Companion.splashSkip()
+    fun countdownSkip(): ReflexRule = Companion.countdownSkip()
     fun popupDismiss(): ReflexRule = Companion.popupDismiss()
+    fun teenModeDismiss(): ReflexRule = Companion.teenModeDismiss()
+    fun updateDismiss(): ReflexRule = Companion.updateDismiss()
+    fun rateDialogDismiss(): ReflexRule = Companion.rateDialogDismiss()
+    fun qrLoginConfirm(): ReflexRule = Companion.qrLoginConfirm()
 
     companion object {
 
     const val SPLASH_SKIP_ID = "builtin.splash.skip"
+    const val COUNTDOWN_SKIP_ID = "builtin.splash.countdown"
     const val POPUP_DISMISS_ID = "builtin.popup.dismiss"
+    const val TEEN_MODE_DISMISS_ID = "builtin.teen_mode.dismiss"
+    const val UPDATE_DISMISS_ID = "builtin.update.dismiss"
+    const val RATE_DIALOG_DISMISS_ID = "builtin.rate_dialog.dismiss"
+    const val QR_LOGIN_CONFIRM_ID = "builtin.confirm.qr_login"
 
-    fun templates(nowMs: Long? = null): List<ReflexRule> = listOf(splashSkip(), popupDismiss())
+    fun templates(nowMs: Long? = null): List<ReflexRule> = listOf(
+        splashSkip(),
+        countdownSkip(),
+        popupDismiss(),
+        teenModeDismiss(),
+        updateDismiss(),
+        rateDialogDismiss(),
+        qrLoginConfirm(),
+    )
 
     /** Generic splash "跳过 / Skip" anchor rule across all non-blocked apps. */
     fun splashSkip(): ReflexRule = ReflexRule(
@@ -247,16 +265,38 @@ class ReflexBuiltins {
         fastQuery = true,
         anyMatches = listOf(
             "[text='跳过']",
+            "[text='跳过广告']",
             "[text*='跳过']",
             "[text='Skip']",
             "[text*='Skip']",
+            "[desc*='跳过']",
             "[id*='skip']",
         ),
-        excludeMatches = listOf("[text*='跳过广告']"),
         cdMs = 1_000L,
         actionDelayMs = 0L,
         matchTimeMs = 15_000L,
         actionMaximum = 5,
+        isObstacleClear = true,
+    )
+
+    /** Countdown skip buttons such as "5s 跳过" / "跳过 3". Regex selectors resolve via tree query. */
+    fun countdownSkip(): ReflexRule = ReflexRule(
+        id = COUNTDOWN_SKIP_ID,
+        name = "倒计时跳过按钮",
+        category = ReflexCategory.AD_SKIP,
+        enabled = false,
+        approvedByOwner = false,
+        appIds = emptyList(),
+        fastQuery = false,
+        anyMatches = listOf(
+            "[text~='^\\d+s?\\s*跳过']",
+            "[text~='跳过\\s*\\d+']",
+            "[desc~='^\\d+s?\\s*跳过']",
+        ),
+        cdMs = 1_000L,
+        actionDelayMs = 0L,
+        matchTimeMs = 15_000L,
+        actionMaximum = 8,
         isObstacleClear = true,
     )
 
@@ -273,8 +313,10 @@ class ReflexBuiltins {
             "[text='关闭']",
             "[text='暂不更新']",
             "[text='以后再说']",
+            "[text='下次再说']",
             "[text='稍后']",
             "[text='Close']",
+            "[desc='关闭']",
         ),
         cdMs = 1_500L,
         actionDelayMs = 0L,
@@ -282,8 +324,192 @@ class ReflexBuiltins {
         actionMaximum = 8,
         isObstacleClear = true,
     )
+
+    /**
+     * Teen-mode (青少年模式) entry dialog: acknowledge via "我知道了" or decline via "暂不开启".
+     * The context selector must be present on screen so a lone "我知道了" elsewhere is not clicked.
+     */
+    fun teenModeDismiss(): ReflexRule = ReflexRule(
+        id = TEEN_MODE_DISMISS_ID,
+        name = "青少年模式弹窗关闭",
+        category = ReflexCategory.POPUP_DISMISS,
+        enabled = false,
+        approvedByOwner = false,
+        appIds = emptyList(),
+        fastQuery = false,
+        matches = listOf(
+            // First match supplies the click target (the button); the context match gates the rule.
+            "[text~='^(我知道了|知道了|暂不开启|暂不进入|拒绝)$']",
+            "[text~='青少年|未成年人|守护模式|儿童模式']",
+        ),
+        cdMs = 2_000L,
+        actionDelayMs = 0L,
+        actionMaximum = 3,
+        isObstacleClear = true,
+    )
+
+    /** In-app version-update dialogs: defer with the secondary label. */
+    fun updateDismiss(): ReflexRule = ReflexRule(
+        id = UPDATE_DISMISS_ID,
+        name = "版本更新弹窗稍后",
+        category = ReflexCategory.POPUP_DISMISS,
+        enabled = false,
+        approvedByOwner = false,
+        appIds = emptyList(),
+        fastQuery = true,
+        anyMatches = listOf(
+            "[text='以后再说']",
+            "[text='暂不更新']",
+            "[text='下次再说']",
+            "[text='暂不升级']",
+            "[text='稍后更新']",
+            "[text='取消更新']",
+        ),
+        cdMs = 2_000L,
+        actionDelayMs = 0L,
+        actionMaximum = 4,
+        isObstacleClear = true,
+    )
+
+    /** App rating prompts: decline via the classic secondary/refusal label. */
+    fun rateDialogDismiss(): ReflexRule = ReflexRule(
+        id = RATE_DIALOG_DISMISS_ID,
+        name = "好评弹窗拒绝",
+        category = ReflexCategory.POPUP_DISMISS,
+        enabled = false,
+        approvedByOwner = false,
+        appIds = emptyList(),
+        fastQuery = true,
+        anyMatches = listOf(
+            "[text='残忍拒绝']",
+            "[text='暂不评价']",
+            "[text='以后再说']",
+            "[text='下次再说']",
+            "[text='不给好评']",
+        ),
+        cdMs = 2_000L,
+        actionDelayMs = 0L,
+        actionMaximum = 4,
+        isObstacleClear = true,
+    )
+
+    /**
+     * Desktop QR-login confirmation (e.g. WeChat/QQ scan-to-login on the phone). This is a
+     * confirmation action, never an obstacle clear: it stays off and unapproved until the owner
+     * explicitly enables it, and the safety gate still runs.
+     */
+    fun qrLoginConfirm(): ReflexRule = ReflexRule(
+        id = QR_LOGIN_CONFIRM_ID,
+        name = "扫码登录确认",
+        category = ReflexCategory.CONFIRM,
+        enabled = false,
+        approvedByOwner = false,
+        appIds = emptyList(),
+        fastQuery = false,
+        matches = listOf(
+            "[text~='^(确认登录|允许登录|确认|登录)$']",
+            "[text~='扫码登录|扫描二维码|电脑端|桌面端|网页版|Windows|Mac']",
+        ),
+        cdMs = 3_000L,
+        actionDelayMs = 0L,
+        actionMaximum = 2,
+        isObstacleClear = false,
+    )
     } // companion object
 } // class ReflexBuiltins
+
+// --- JSON5-lite sanitization for community GKD subscription files ---
+
+/**
+ * Lightweight, string-aware cleanup for the JSON5-ish dialect community GKD subscriptions ship in:
+ * `//` line comments, `/* ... */` block comments and trailing commas before `}`/`]`.
+ *
+ * It deliberately does not parse JSON5 (unquoted keys, single quotes, etc.): comments and trailing
+ * commas are the common blockers for a strict JSON parser. Comment markers inside string literals are
+ * preserved. The output is still best-effort; an unparseable result yields no rules via [GkdSubscriptionImporter].
+ */
+internal fun sanitizeJson5(raw: String): String {
+    val out = StringBuilder(raw.length)
+    var i = 0
+    val n = raw.length
+    // '"' or '\'' while inside a string; JSON5 allows single-quoted strings too.
+    var quote = 0.toChar()
+    while (i < n) {
+        val c = raw[i]
+        if (quote != 0.toChar()) {
+            out.append(c)
+            if (c == '\\' && i + 1 < n) {
+                // Keep the escaped character verbatim so an escaped quote does not close the string.
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            }
+            if (c == quote) quote = 0.toChar()
+            i++
+            continue
+        }
+        when {
+            c == '"' || c == '\'' -> {
+                quote = c
+                out.append(c)
+                i++
+            }
+            c == '/' && i + 1 < n && raw[i + 1] == '/' -> {
+                i += 2
+                while (i < n && raw[i] != '\n' && raw[i] != '\r') i++
+            }
+            c == '/' && i + 1 < n && raw[i + 1] == '*' -> {
+                i += 2
+                while (i + 1 < n && !(raw[i] == '*' && raw[i + 1] == '/')) i++
+                i = (i + 2).coerceAtMost(n)
+            }
+            else -> {
+                out.append(c)
+                i++
+            }
+        }
+    }
+    return stripTrailingCommas(out.toString())
+}
+
+/** Remove commas directly before a closing brace/bracket, tolerating whitespace and newlines. */
+private fun stripTrailingCommas(text: String): String {
+    val out = StringBuilder(text.length)
+    var i = 0
+    val n = text.length
+    var quote = 0.toChar()
+    while (i < n) {
+        val c = text[i]
+        if (quote != 0.toChar()) {
+            out.append(c)
+            if (c == '\\' && i + 1 < n) {
+                out.append(text[i + 1])
+                i += 2
+                continue
+            }
+            if (c == quote) quote = 0.toChar()
+            i++
+            continue
+        }
+        if (c == '"' || c == '\'') {
+            quote = c
+            out.append(c)
+            i++
+            continue
+        }
+        if (c == ',') {
+            var j = i + 1
+            while (j < n && text[j].isWhitespace()) j++
+            if (j < n && (text[j] == '}' || text[j] == ']')) {
+                i++ // drop the trailing comma
+                continue
+            }
+        }
+        out.append(c)
+        i++
+    }
+    return out.toString()
+}
 
 // --- minimal JsonObject accessors that tolerate string-or-array GKD fields ---
 

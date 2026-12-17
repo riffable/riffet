@@ -404,6 +404,11 @@ class ReflexPluginTest {
         val importData = (imported as PluginCallResult.Ok).data
         assertEquals(1, (importData["imported"] as JsonPrimitive).int)
 
+        // Remote GKD imports are always disabled drafts, regardless of the subscription enable flag.
+        val importedRule = plugin.currentRules().first { it.id == "gkd:com.x:g1:r1" }
+        assertFalse(importedRule.enabled)
+        assertFalse(importedRule.approvedByOwner)
+
         val list = plugin.onRemoteCall(context("rules.list")) as PluginCallResult.Ok
         // 2 built-in templates + 1 imported.
         assertTrue((list.data["count"] as JsonPrimitive).int >= 3)

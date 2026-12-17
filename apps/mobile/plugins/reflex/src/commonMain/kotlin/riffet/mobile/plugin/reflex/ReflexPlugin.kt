@@ -413,7 +413,9 @@ class ReflexPlugin(
             return PluginCallResult.Error("INVALID_SUBSCRIPTION", "no rules found in subscription")
         }
         val approvedIds = rules.filter { it.approvedByOwner }.map { it.id }.toSet()
-        val accepted = imported.filterNot { it.id in approvedIds }
+        // Remote GKD imports are drafts: the subscription's own `enable` flag never carries through
+        // the remote gate; every accepted rule is disabled and unapproved until the owner acts locally.
+        val accepted = imported.filterNot { it.id in approvedIds }.map { it.copy(enabled = false) }
         for (rule in accepted) upsert(rule, h)
         return PluginCallResult.Ok(buildJsonObject {
             put("imported", accepted.size)

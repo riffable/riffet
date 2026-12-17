@@ -6,7 +6,7 @@ verify:
 
 ## 职责
 
-KMP `:plugins:reflex`：Apache-2.0 纯净实现的端侧反射规则引擎（Selector 解析与求值、`fastQuery` 提取、GKD 订阅 JSON 子集导入、防死循环限频、快照抓取），用于广告跳过与弹窗清障。
+KMP `:plugins:reflex`：Apache-2.0 纯净实现的端侧反射规则引擎（Selector 解析与求值、`fastQuery` 提取、GKD 订阅 JSON/JSON5 子集导入（注释与尾逗号容错）、防死循环限频、快照抓取、一批默认关闭的通用内置模板），用于广告跳过与弹窗清障。
 
 ## 入口
 

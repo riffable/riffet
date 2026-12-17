@@ -130,5 +130,51 @@ class GkdImporterTest {
         assertTrue(GkdSubscriptionImporter.importRules("{}").isEmpty())
     }
 
+    @Test
+    fun toleratesJson5CommentsAndTrailingCommas() {
+        val json5 = """
+        {
+          // line comment
+          "apps": [
+            {
+              "id": "com.example.json5",
+              /* block
+                 comment */
+              "groups": [
+                {
+                  "key": 1,
+                  "name": "跳过",
+                  "rules": [
+                    { "key": 1, "matches": "[text='跳过']", },
+                  ],
+                },
+              ],
+            },
+          ],
+          "extra": true,
+        }
+        """.trimIndent()
+        val rules = GkdSubscriptionImporter.importRules(json5)
+        assertEquals(1, rules.size)
+        assertEquals("gkd:com.example.json5:g1:r1", rules.single().id)
+        assertFalse(rules.single().approvedByOwner)
+    }
+
+    @Test
+    fun sanitizerKeepsCommentMarkersAndCommasInsideStrings() {
+        val raw = """{"apps":[{"id":"a","groups":[{"key":1,"rules":[{"key":1,"matches":"[text='a // b /* c */ ,']",},],},],},]}"""
+        val rules = GkdSubscriptionImporter.importRules(raw)
+        assertEquals(1, rules.size)
+        assertEquals("[text='a // b /* c */ ,']", rules.single().matches.single())
+    }
+
+    @Test
+    fun sanitizeJson5IsExposedAndIdempotent() {
+        val raw = "{ // c\n\"a\": [1, 2,], /* x */ }"
+        val once = sanitizeJson5(raw)
+        assertTrue(once.contains("\"a\": [1, 2]"))
+        assertEquals(once, sanitizeJson5(once))
+    }
+
     private fun rules(): List<ReflexRule> = GkdSubscriptionImporter.importRules(subscription)
 }

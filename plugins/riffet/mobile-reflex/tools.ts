@@ -1,6 +1,8 @@
 import type { AgentToolContext, AgentToolDefinition, AgentToolGroup, AgentToolResult, PluginHost } from '@riffet/plugin-api';
 import { REFLEX_HELP } from './help.js';
 import { deviceFailure, invokeReflex, jsonResult, optionalDevice, pickImage, previewImageBlock } from './bridge.js';
+import { fetchGkdSubscription, GkdUrlError } from './url-fetch.js';
+import { observeRules, observeStats } from './status.js';
 
 export const REFLEX_TOOL_GROUP = 'riffet.mobile-reflex/reflex';
 
@@ -42,6 +44,14 @@ export const TOOLS: readonly AgentToolDefinition[] = [
       ...deviceProp,
       subscription: { description: 'GKD subscription JSON: an object, a JSON string, or the raw apps[] payload.', oneOf: [{ type: 'object' }, { type: 'string' }] },
     }, ['subscription']),
+  },
+  {
+    name: 'reflex_import_gkd_url',
+    description: 'Fetch a community GKD subscription over http(s) (SSRF-checked, 10s timeout, 1 MiB cap) and forward its raw text to the phone as unapproved disabled drafts. The owner must approve on the device.',
+    inputSchema: object({
+      ...deviceProp,
+      url: { type: 'string', description: 'Absolute http(s) URL of the GKD subscription JSON/JSON5 file.' },
+    }, ['url']),
   },
   {
     name: 'reflex_stats',
@@ -95,7 +105,13 @@ function asObject(value: unknown, error: PluginHost['error'], key: string): Reco
   return value as Record<string, unknown>;
 }
 
-export function toolGroup(host: PluginHost): AgentToolGroup {
+export interface ToolGroupDeps {
+  /** Test seam for the SSRF-checked subscription fetch. */
+  fetchSubscription?: typeof fetchGkdSubscription;
+}
+
+export function toolGroup(host: PluginHost, deps: ToolGroupDeps = {}): AgentToolGroup {
+  const fetchSubscription = deps.fetchSubscription ?? fetchGkdSubscription;
   return {
     tools: TOOLS,
     async call(context: AgentToolContext, name: string, args: Record<string, unknown>): Promise<AgentToolResult> {
@@ -120,7 +136,9 @@ export function toolGroup(host: PluginHost): AgentToolGroup {
 
       if (name === 'reflex_list_rules') {
         const call = await invokeReflex(host, 'rules.list', {}, common);
-        return call.ok ? jsonResult(call.result ?? {}) : deviceFailure(call);
+        if (!call.ok) return deviceFailure(call);
+        if (call.result) observeRules(call.deviceId, call.result);
+        return jsonResult(call.result ?? {});
       }
 
       if (name === 'reflex_propose_rule') {
@@ -148,9 +166,34 @@ export function toolGroup(host: PluginHost): AgentToolGroup {
         return jsonResult(value);
       }
 
+      if (name === 'reflex_import_gkd_url') {
+        const url = args.url;
+        if (typeof url !== 'string' || !url.trim()) {
+          throw host.error('INVALID_ARGUMENT', 'url must be a non-empty http(s) URL string', 400);
+        }
+        let fetched;
+        try {
+          fetched = await fetchSubscription(url.trim(), { signal: context.signal });
+        } catch (error) {
+          if (error instanceof GkdUrlError) throw host.error(error.code, error.message, error.statusCode);
+          throw host.error('FETCH_FAILED', error instanceof Error ? error.message : 'subscription fetch failed', 502);
+        }
+        const call = await invokeReflex(host, 'rules.import_gkd', { subscription: fetched.text }, common);
+        if (!call.ok) return deviceFailure(call);
+        const value = {
+          ...(call.result ?? {}),
+          sourceUrl: fetched.finalUrl,
+          bytes: fetched.bytes,
+          approval: 'Imported rules are unapproved and disabled until the owner approves them on the device.',
+        };
+        return jsonResult(value);
+      }
+
       if (name === 'reflex_stats') {
         const call = await invokeReflex(host, 'stats', {}, common);
-        return call.ok ? jsonResult(call.result ?? {}) : deviceFailure(call);
+        if (!call.ok) return deviceFailure(call);
+        if (call.result) observeStats(call.deviceId, call.result);
+        return jsonResult(call.result ?? {});
       }
 
       throw host.error('UNKNOWN_TOOL', `Unknown reflex tool ${name}`, 400);

@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginDeviceCallResult, PluginDevicesHost, PluginHost } from '@riffet/plugin-api';
 import { slimSnapshot, toolGroup } from './tools.js';
+import { GkdUrlError } from './url-fetch.js';
 
 const ctx = { callId: 'c1', sessionId: 's1', signal: new AbortController().signal };
 
@@ -23,10 +24,10 @@ const ok = (result: Record<string, unknown>, files?: PluginDeviceCallResult['fil
   ({ ok: true, deviceId: 'd1', result, ...(files ? { files } : {}) });
 
 describe('mobile-reflex tool group', () => {
-  it('exposes the six reflex_* tools with the declared prefix', () => {
+  it('exposes the seven reflex_* tools with the declared prefix', () => {
     const group = toolGroup(hostWith(vi.fn()));
     expect(group.tools.map(t => t.name)).toEqual([
-      'reflex_snapshot', 'reflex_list_rules', 'reflex_propose_rule', 'reflex_import_gkd', 'reflex_stats', 'reflex_help',
+      'reflex_snapshot', 'reflex_list_rules', 'reflex_propose_rule', 'reflex_import_gkd', 'reflex_import_gkd_url', 'reflex_stats', 'reflex_help',
     ]);
     expect(group.tools.every(t => t.name.startsWith('reflex_'))).toBe(true);
   });
@@ -102,6 +103,29 @@ describe('mobile-reflex tool group', () => {
     const value = JSON.parse((res.content[0] as { text: string }).text);
     expect(value.imported).toBe(2);
     expect(value.approval).toMatch(/approv|批准/i);
+  });
+
+  it('import_gkd_url fetches safely and forwards raw text as a draft', async () => {
+    const invoke = invokeMock(async () => ok({ imported: 3, ids: ['gkd:a:g1:r1'] }));
+    const fetchSubscription = vi.fn(async () => ({ text: '// json5\n{"apps":[]}', bytes: 17, finalUrl: 'https://gkd.example/sub' }));
+    const res = await toolGroup(hostWith(invoke), { fetchSubscription }).call(ctx, 'reflex_import_gkd_url', { url: 'https://gkd.example/sub' });
+    expect(fetchSubscription).toHaveBeenCalledWith('https://gkd.example/sub', { signal: ctx.signal });
+    const request = invoke.mock.calls[0]![0];
+    expect(request).toMatchObject({ op: 'rules.import_gkd', args: { subscription: '// json5\n{"apps":[]}' } });
+    const value = JSON.parse((res.content[0] as { text: string }).text);
+    expect(value.imported).toBe(3);
+    expect(value.sourceUrl).toBe('https://gkd.example/sub');
+    expect(value.bytes).toBe(17);
+    expect(value.approval).toMatch(/approv|批准/i);
+  });
+
+  it('import_gkd_url rejects bad urls and SSRF targets without calling the phone', async () => {
+    const invoke = vi.fn();
+    const fetchSubscription = vi.fn(async () => { throw new GkdUrlError('UNSAFE_URL', 'private', 400); });
+    const group = toolGroup(hostWith(invoke), { fetchSubscription });
+    await expect(group.call(ctx, 'reflex_import_gkd_url', { url: 'http://127.0.0.1/' })).rejects.toMatchObject({ code: 'UNSAFE_URL' });
+    await expect(group.call(ctx, 'reflex_import_gkd_url', { url: '   ' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('lists rules and stats', async () => {
