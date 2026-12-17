@@ -93,4 +93,21 @@
     <string name="host_device_control_stop">Stop</string>
     <string name="host_device_handoff_title">Please complete the payment yourself</string>
     <string name="host_device_locked_title">An agent needs the phone; unlock it first</string>
+
+    <!-- Wireless Debugging pairing notification and friendly error messages -->
+    <string name="host_wireless_notif_waiting_title">Waiting for Wireless debugging</string>
+    <string name="host_wireless_notif_waiting_body">Tap "Pair device with pairing code", then enter the 6-digit code here</string>
+    <string name="host_wireless_notif_found_title">Pairing dialog detected</string>
+    <string name="host_wireless_notif_found_body">Tap "Enter code" (expand the arrow on the right if collapsed)</string>
+    <string name="host_wireless_notif_input_action">Enter code</string>
+    <string name="host_wireless_notif_input_hint">6-digit pairing code</string>
+    <string name="host_wireless_notif_paired_title">Wireless debugging paired</string>
+    <string name="host_wireless_notif_paired_body">Return to Riffet to start the background virtual display</string>
+    <string name="host_wireless_notif_failed_title">Wireless debugging pairing failed</string>
+    <string name="host_wireless_err_android11">Wireless debugging requires Android 11 or later</string>
+    <string name="host_wireless_err_unpaired">Not paired yet; complete wireless pairing first</string>
+    <string name="host_wireless_err_bad_code">Invalid or expired pairing code; reopen the pairing dialog</string>
+    <string name="host_wireless_err_unreachable">Connection failed; make sure Wireless debugging is turned on</string>
+    <string name="host_wireless_err_no_service">Wireless debugging not found; enable it in Developer options</string>
+    <string name="host_wireless_err_failed">Wireless debugging operation failed; please try again</string>
 </resources>

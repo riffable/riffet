@@ -172,6 +172,7 @@ internal object RiffetDevice {
                 coroutineScope { serve(api, store, binding, this) }
             } else {
                 leases.book.clear()
+                WirelessAdbBootstrap.stopDaemon()
                 reportOff(api)
             }
         }
@@ -426,7 +427,47 @@ internal class AndroidDevicePlatform(private val context: Context) : DevicePlatf
         MobilePluginManager.launchableApps(),
         MobilePluginManager.isCapsuleEnabled(),
         RiffetNotificationListenerService.isPermissionGranted(context),
+        WirelessAdbBootstrap.uiStatus(),
     )
+
+    override fun startWirelessDiscovery() {
+        WirelessAdbBootstrap.startDiscovery(context)
+    }
+
+    override fun stopWirelessDiscovery() {
+        WirelessAdbBootstrap.stopDiscovery()
+    }
+
+    override fun beginWirelessPairing() {
+        WirelessAdbBootstrap.beginPairingWatch(context)
+        openDeveloperOptions()
+    }
+
+    override fun resetWirelessPairing() {
+        WirelessAdbBootstrap.resetPairing(context)
+    }
+
+    override suspend fun pairWirelessAdb(port: Int, pairingCode: String): String? =
+        WirelessAdbBootstrap.pairWithCode(context, port, pairingCode).exceptionOrNull()?.message
+
+    override suspend fun startWirelessT2(port: Int?): String? =
+        WirelessAdbBootstrap.bootstrapLocalDaemon(context = context, port = port).exceptionOrNull()?.message
+
+    override fun stopWirelessT2() {
+        WirelessAdbBootstrap.stopDaemon()
+    }
+
+    override fun openDeveloperOptions() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
 
     override fun setMobilePluginEnabled(pluginId: String, enabled: Boolean) {
         MobilePluginManager.setEnabled(pluginId, enabled)

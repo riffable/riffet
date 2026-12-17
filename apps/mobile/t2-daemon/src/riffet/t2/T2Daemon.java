@@ -61,19 +61,25 @@ public final class T2Daemon {
             System.exit(2);
         }
 
-        if (Looper.getMainLooper() == null) {
-            Looper.prepareMainLooper();
+        try {
+            if (Looper.getMainLooper() == null) {
+                Looper.prepareMainLooper();
+            }
+            Context sysCtx = new ShellContext();
+            VirtualScreen screen = new VirtualScreen(
+                sysCtx,
+                Math.max(360, Math.min(width, 2160)),
+                Math.max(360, Math.min(height, 3840)),
+                Math.max(120, Math.min(dpi, 640))
+            );
+            InputInjector input = new InputInjector();
+            T2Daemon daemon = new T2Daemon(token, screen, input);
+            daemon.serve();
+        } catch (Throwable t) {
+            System.err.println("T2_FATAL: " + t.getClass().getName() + ": " + t.getMessage());
+            t.printStackTrace(System.err);
+            System.exit(1);
         }
-        Context sysCtx = new ShellContext();
-        VirtualScreen screen = new VirtualScreen(
-            sysCtx,
-            Math.max(360, Math.min(width, 2160)),
-            Math.max(360, Math.min(height, 3840)),
-            Math.max(120, Math.min(dpi, 640))
-        );
-        InputInjector input = new InputInjector();
-        T2Daemon daemon = new T2Daemon(token, screen, input);
-        daemon.serve();
     }
 
     private void serve() throws Exception {

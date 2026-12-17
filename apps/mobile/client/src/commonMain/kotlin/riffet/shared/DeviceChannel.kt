@@ -184,6 +184,16 @@ data class LocalInstalledApp(
     val label: String,
 )
 
+/** Snapshot of on-device Wireless Debugging & T2 virtual display status for Settings UI. */
+data class LocalWirelessT2Status(
+    val phase: String = "IDLE", // IDLE | DISCOVERING | NEEDS_PAIRING | PAIRING | CONNECTING | BOOTSTRAPPING_DAEMON | READY | FAILED
+    val paired: Boolean = false,
+    val pairingPort: Int? = null,
+    val connectPort: Int? = null,
+    val displayId: Int? = null,
+    val detail: String? = null,
+)
+
 data class DevicePlatformState(
     val capabilities: List<DeviceCapabilityState> = emptyList(),
     /** False when leases fall back to inexact alarms. */
@@ -202,6 +212,8 @@ data class DevicePlatformState(
     val floatingCapsuleEnabled: Boolean = false,
     /** Whether Android NotificationListenerService permission is granted. */
     val notificationListenerGranted: Boolean = false,
+    /** Wireless Debugging pairing and T2 virtual-display daemon status. */
+    val wirelessT2: LocalWirelessT2Status = LocalWirelessT2Status(),
 )
 
 /** The platform half of the settings page: what is usable and how to ask for the rest. */
@@ -228,6 +240,30 @@ interface DevicePlatform {
 
     /** Opens system Notification Listener settings so the owner can grant access. */
     fun openNotificationListenerSettings() {}
+
+    /** Starts listening for the Wireless Debugging pairing port broadcast. */
+    fun startWirelessDiscovery() {}
+
+    /** Stops the Wireless Debugging port discovery. */
+    fun stopWirelessDiscovery() {}
+
+    /** Arms the pairing notification + background discovery and opens Developer options. */
+    fun beginWirelessPairing() {}
+
+    /** Clears local Wireless Debugging pairing state so the owner can re-pair. */
+    fun resetWirelessPairing() {}
+
+    /** Pairs over Wireless Debugging with the six-digit code; null on success, otherwise an error. */
+    suspend fun pairWirelessAdb(port: Int, pairingCode: String): String? = "Not supported"
+
+    /** Boots the local T2 virtual-display daemon; null on success, otherwise an error. */
+    suspend fun startWirelessT2(port: Int? = null): String? = "Not supported"
+
+    /** Stops the local T2 virtual-display daemon. */
+    fun stopWirelessT2() {}
+
+    /** Opens the system Developer options screen. */
+    fun openDeveloperOptions() {}
 
     fun request(permission: DevicePermission)
 

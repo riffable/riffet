@@ -48,6 +48,34 @@ val chineseResources = tasks.register<ChineseResources>("generateChineseResource
     outputDirectory.set(layout.buildDirectory.dir("generated/res/appLanguages"))
 }
 
+// Bundle the prebuilt 27 KB pure-Java T2 VirtualDisplay daemon (`bin/t2/riffet-t2.dex`) inside APK
+// assets when available so untethered Wireless Debugging can deploy it without a computer.
+abstract class T2DexAssets : DefaultTask() {
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val dexFile: RegularFileProperty
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val dir = outputDirectory.get().asFile.apply { mkdirs() }
+        val src = dexFile.orNull?.asFile
+        val dst = dir.resolve("riffet-t2.dex")
+        if (src != null && src.isFile) {
+            src.copyTo(dst, overwrite = true)
+        } else if (dst.exists()) {
+            dst.delete()
+        }
+    }
+}
+val t2DexSource = rootDir.resolve("../../bin/t2/riffet-t2.dex")
+val t2DexAssets = tasks.register<T2DexAssets>("generateT2DexAssets") {
+    if (t2DexSource.isFile) dexFile.set(t2DexSource)
+    outputDirectory.set(layout.buildDirectory.dir("generated/assets/t2Daemon"))
+}
+
 android {
     namespace = "riffet.android"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
@@ -114,6 +142,7 @@ android {
 
 androidComponents.onVariants { variant ->
     variant.sources.res?.addGeneratedSourceDirectory(chineseResources, ChineseResources::outputDirectory)
+    variant.sources.assets?.addGeneratedSourceDirectory(t2DexAssets, T2DexAssets::outputDirectory)
 }
 
 dependencies {

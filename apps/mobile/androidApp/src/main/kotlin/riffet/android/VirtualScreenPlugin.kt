@@ -1,0 +1,259 @@
+package riffet.android
+
+import android.content.Context
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import riffet.mobile.plugin.AppScope
+import riffet.mobile.plugin.HostPermission
+import riffet.mobile.plugin.MobilePlugin
+import riffet.mobile.plugin.MobilePluginHost
+import riffet.mobile.plugin.MobilePluginManifest
+import riffet.mobile.plugin.PluginCallContext
+import riffet.mobile.plugin.PluginCallResult
+import riffet.mobile.t2.wireless.T2LocalClient
+import riffet.mobile.t2.wireless.WirelessT2Phase
+import riffet.shared.AppPolicy
+import riffet.shared.DeviceControl
+
+/**
+ * Untethered R4/T2 background VirtualDisplay relay plugin (`riffet.mobile.virtual-screen`).
+ *
+ * Bridges Riffet Server's `T2Bridge` (both `device_virtual_*` MCP tools and the Web right-sidebar
+ * `VirtualScreenPanel`) to the phone's own loopback `riffet.t2.T2Daemon` over `DeviceChannel`
+ * (`plugin.call`). That lets a real phone on 5G or home Wi-Fi run and stream its hidden background
+ * virtual display without any USB cable or LAN ADB connection.
+ *
+ * Hard security invariants:
+ * - Finance / payment packages (device `BLOCK` policies + Play Store) can never be launched.
+ * - Only reachable while the owner's `允许 Agent 调用` switch is ON and this plugin is enabled.
+ */
+internal class VirtualScreenPlugin : MobilePlugin {
+    @Volatile
+    private var appContext: Context? = null
+
+    fun attachContext(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    override val manifest: MobilePluginManifest = MobilePluginManifest(
+        id = PLUGIN_ID,
+        name = "后台虚拟副屏",
+        version = "1.0.0",
+        defaultEnabled = true,
+        permissions = setOf(HostPermission.SERVER_BRIDGE),
+        appScope = AppScope.AllNonBlocked,
+        ops = setOf("status", "launch", "capture", "tap", "drag", "key", "stop"),
+    )
+
+    override suspend fun onActivate(host: MobilePluginHost) {
+        host.log("virtual-screen relay plugin activated")
+    }
+
+    override suspend fun onDeactivate() {
+        WirelessAdbBootstrap.stopDaemon()
+    }
+
+    override suspend fun onRemoteCall(ctx: PluginCallContext): PluginCallResult {
+        val context = appContext ?: return PluginCallResult.Error("DEVICE_FAILED", "VirtualScreenPlugin not initialized")
+        return when (ctx.op) {
+            "status" -> handleStatus()
+            "launch" -> handleLaunch(context, ctx.args)
+            "capture" -> handleCapture(context, ctx.args)
+            "tap" -> handleTap(context, ctx.args)
+            "drag" -> handleDrag(context, ctx.args)
+            "key" -> handleKey(context, ctx.args)
+            "stop" -> {
+                WirelessAdbBootstrap.stopDaemon()
+                PluginCallResult.Ok(buildJsonObject { put("stopped", true) })
+            }
+            else -> PluginCallResult.Error("INVALID_ARGUMENT", "Unsupported op '${ctx.op}'")
+        }
+    }
+
+    private suspend fun handleStatus(): PluginCallResult {
+        val snap = WirelessAdbBootstrap.state.value
+        var client = WirelessAdbBootstrap.activeClient()
+        var uptimeMs: Long? = null
+        if (client != null) {
+            val pong = runCatching { client.request("ping") }.getOrNull()
+            if (pong == null) {
+                WirelessAdbBootstrap.stopDaemon()
+                client = null
+            } else {
+                uptimeMs = (pong["uptimeMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            }
+        }
+        val ready = client?.ready
+        return PluginCallResult.Ok(
+            buildJsonObject {
+                put("running", client != null && ready != null)
+                put("paired", snap.paired)
+                put("phase", snap.phase.name)
+                snap.pairingEndpoint?.port?.let { put("pairingPort", it) }
+                snap.connectEndpoint?.port?.let { put("connectPort", it) }
+                ready?.let { r ->
+                    put("displayId", r.displayId)
+                    put("width", r.width)
+                    put("height", r.height)
+                    put("dpi", r.dpi)
+                    put("trusted", r.trusted)
+                    put("ownFocus", r.ownFocus)
+                    put("frameReady", r.frameReady)
+                    put("inputReady", r.inputReady)
+                }
+                uptimeMs?.let { put("uptimeMs", it) }
+                snap.detail?.let { put("detail", it) }
+                snap.lastStage?.let { put("lastStage", it) }
+                snap.lastRawError?.let { put("lastRawError", it) }
+            },
+        )
+    }
+
+    private suspend fun ensureClient(
+        context: Context,
+        width: Int = 1080,
+        height: Int = 2400,
+        dpi: Int = 420,
+    ): Result<T2LocalClient> {
+        WirelessAdbBootstrap.activeClient()?.let { return Result.success(it) }
+        val snap = WirelessAdbBootstrap.state.value
+        if (!snap.paired && snap.connectEndpoint == null) {
+            return Result.failure(IllegalStateException("Pair Wireless Debugging in Riffet Settings first"))
+        }
+        val started = WirelessAdbBootstrap.bootstrapLocalDaemon(
+            context = context,
+            port = snap.connectEndpoint?.port,
+            width = width,
+            height = height,
+            dpi = dpi,
+        )
+        if (started.isFailure) return Result.failure(started.exceptionOrNull()!!)
+        val client = WirelessAdbBootstrap.activeClient()
+            ?: return Result.failure(IllegalStateException("T2 daemon did not open local client"))
+        return Result.success(client)
+    }
+
+    private suspend fun handleLaunch(context: Context, args: JsonObject): PluginCallResult {
+        val pkg = (args["packageName"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (!PACKAGE_RE.matches(pkg)) {
+            return PluginCallResult.Error("INVALID_ARGUMENT", "packageName must be a valid Android package name")
+        }
+        if (isBlockedPackage(pkg)) {
+            return PluginCallResult.Error("DEVICE_NOT_ALLOWED", "Launching finance/payment package '$pkg' on virtual display is blocked")
+        }
+        val width = (args["width"] as? JsonPrimitive)?.intOrNull ?: 1080
+        val height = (args["height"] as? JsonPrimitive)?.intOrNull ?: 2400
+        val dpi = (args["dpi"] as? JsonPrimitive)?.intOrNull ?: 420
+        val component = (args["component"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        val client = ensureClient(context, width, height, dpi).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            val resp = client.request("launch", buildMap {
+                put("packageName", pkg)
+                if (component != null) put("component", component)
+            })
+            val displayId = (resp["displayId"] as? JsonPrimitive)?.intOrNull ?: client.ready.displayId
+            buildJsonObject {
+                put("displayId", displayId)
+                put("packageName", pkg)
+            }
+        }
+    }
+
+    private suspend fun handleCapture(context: Context, args: JsonObject): PluginCallResult {
+        val maxEdge = ((args["maxEdge"] as? JsonPrimitive)?.intOrNull ?: 800).coerceIn(64, 1280)
+        val quality = ((args["quality"] as? JsonPrimitive)?.intOrNull ?: 70).coerceIn(10, 90)
+        val includeLuma = (args["includeLuma"] as? JsonPrimitive)?.booleanOrNull == true
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            val resp = client.request(
+                "capture",
+                mapOf("maxEdge" to maxEdge, "quality" to quality, "includeLuma" to includeLuma),
+            )
+            buildJsonObject {
+                put("width", (resp["width"] as? JsonPrimitive)?.intOrNull ?: client.ready.width)
+                put("height", (resp["height"] as? JsonPrimitive)?.intOrNull ?: client.ready.height)
+                put("jpegBase64", (resp["jpegBase64"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+                (resp["lumaBase64"] as? JsonPrimitive)?.contentOrNull?.let { put("lumaBase64", it) }
+                (resp["lumaWidth"] as? JsonPrimitive)?.intOrNull?.let { put("lumaWidth", it) }
+                (resp["lumaHeight"] as? JsonPrimitive)?.intOrNull?.let { put("lumaHeight", it) }
+                put("timestampMs", (resp["timestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: System.currentTimeMillis())
+                put("secure", (resp["secure"] as? JsonPrimitive)?.booleanOrNull == true)
+                put("displayId", client.ready.displayId)
+            }
+        }
+    }
+
+    private suspend fun handleTap(context: Context, args: JsonObject): PluginCallResult {
+        val x = (args["x"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..999 }
+            ?: return PluginCallResult.Error("INVALID_ARGUMENT", "x must be an integer 0..999")
+        val y = (args["y"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..999 }
+            ?: return PluginCallResult.Error("INVALID_ARGUMENT", "y must be an integer 0..999")
+        val holdMs = ((args["holdMs"] as? JsonPrimitive)?.intOrNull ?: 50).coerceIn(0, 5000)
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            client.request("tap", mapOf("x" to x, "y" to y, "holdMs" to holdMs))
+            buildJsonObject { put("ok", true) }
+        }
+    }
+
+    private suspend fun handleDrag(context: Context, args: JsonObject): PluginCallResult {
+        val points = args["points"] as? JsonArray
+            ?: return PluginCallResult.Error("INVALID_ARGUMENT", "points array is required")
+        if (points.size !in 2..64) {
+            return PluginCallResult.Error("INVALID_ARGUMENT", "drag requires 2..64 points")
+        }
+        val durationMs = ((args["durationMs"] as? JsonPrimitive)?.intOrNull ?: 300).coerceIn(0, 10_000)
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            client.request("drag", mapOf("points" to points, "durationMs" to durationMs))
+            buildJsonObject { put("ok", true) }
+        }
+    }
+
+    private suspend fun handleKey(context: Context, args: JsonObject): PluginCallResult {
+        val keyCode = (args["keyCode"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
+            ?: return PluginCallResult.Error("INVALID_ARGUMENT", "keyCode must be an integer 0..1000")
+        val client = ensureClient(context).getOrElse { err ->
+            return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
+        }
+        return runDaemonOp {
+            client.request("key", mapOf("keyCode" to keyCode))
+            buildJsonObject { put("ok", true) }
+        }
+    }
+
+    private suspend fun runDaemonOp(block: suspend () -> JsonObject): PluginCallResult = try {
+        PluginCallResult.Ok(block())
+    } catch (e: T2LocalClient.T2LocalException) {
+        PluginCallResult.Error(e.code, e.message)
+    } catch (e: Throwable) {
+        if (WirelessAdbBootstrap.state.value.phase == WirelessT2Phase.READY) {
+            WirelessAdbBootstrap.stopDaemon()
+        }
+        PluginCallResult.Error("T2_DAEMON_FAILED", e.message ?: "Virtual display request failed")
+    }
+
+    private fun isBlockedPackage(pkg: String): Boolean =
+        pkg in EXTRA_BLOCKED || DeviceControl.apps.policy(pkg) == AppPolicy.BLOCK
+
+    companion object {
+        const val PLUGIN_ID = "riffet.mobile.virtual-screen"
+        private val PACKAGE_RE = Regex("^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$")
+        private val EXTRA_BLOCKED = setOf("com.android.vending")
+    }
+}

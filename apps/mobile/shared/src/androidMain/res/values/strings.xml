@@ -97,4 +97,21 @@
     <string name="host_device_control_stop">停止</string>
     <string name="host_device_handoff_title">需要你亲自付款</string>
     <string name="host_device_locked_title">Agent 需要使用手机，请先解锁</string>
+
+    <!-- Wireless Debugging pairing notification and friendly error messages -->
+    <string name="host_wireless_notif_waiting_title">等待无线调试配对</string>
+    <string name="host_wireless_notif_waiting_body">点「使用配对码配对设备」后，直接在此下拉输入 6 位配对码</string>
+    <string name="host_wireless_notif_found_title">已检测到无线调试配对码</string>
+    <string name="host_wireless_notif_found_body">点「输入配对码」（若被折叠，先点右上角箭头展开）</string>
+    <string name="host_wireless_notif_input_action">输入配对码</string>
+    <string name="host_wireless_notif_input_hint">输入 6 位配对码</string>
+    <string name="host_wireless_notif_paired_title">无线调试已配对</string>
+    <string name="host_wireless_notif_paired_body">返回 Riffet 即可启动后台虚拟副屏</string>
+    <string name="host_wireless_notif_failed_title">无线调试配对失败</string>
+    <string name="host_wireless_err_android11">无线调试需要 Android 11 及以上系统</string>
+    <string name="host_wireless_err_unpaired">尚未完成无线调试配对，请先配对</string>
+    <string name="host_wireless_err_bad_code">配对码不正确或已过期，请重新打开系统配对码弹窗</string>
+    <string name="host_wireless_err_unreachable">连接失败，请确认系统「无线调试」开关已打开</string>
+    <string name="host_wireless_err_no_service">未检测到无线调试，请先在开发者选项中开启「无线调试」</string>
+    <string name="host_wireless_err_failed">无线调试操作失败，请重试</string>
 </resources>

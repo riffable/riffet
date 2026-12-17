@@ -57,12 +57,14 @@ internal object MobilePluginManager {
     val reflexPlugin = ReflexPlugin()
     val turnGamePlugin = TurnGamePlugin()
     val notificationsPlugin = NotificationsPlugin()
+    val virtualScreenPlugin = VirtualScreenPlugin()
 
     private val plugins: List<MobilePlugin> = listOf(
         screenAgentPlugin,
         reflexPlugin,
         turnGamePlugin,
         notificationsPlugin,
+        virtualScreenPlugin,
     )
     private val byId: Map<String, MobilePlugin> by lazy { plugins.associateBy { it.manifest.id } }
     private val active = mutableSetOf<String>()
@@ -79,6 +81,8 @@ internal object MobilePluginManager {
         reflexPlugin.attachStorage(AndroidPluginStorage(appContext, reflexPlugin.manifest.id)) { System.currentTimeMillis() }
         turnGamePlugin.attachStorage(AndroidPluginStorage(appContext, turnGamePlugin.manifest.id))
         notificationsPlugin.attachStorage(AndroidPluginStorage(appContext, notificationsPlugin.manifest.id))
+        virtualScreenPlugin.attachContext(appContext)
+        WirelessAdbBootstrap.initialize(appContext)
         initialized = true
         refreshStatuses()
         syncServiceState()
@@ -157,7 +161,11 @@ internal object MobilePluginManager {
         val notifConnected = RiffetNotificationListenerService.instance != null
         for (plugin in plugins) {
             val id = plugin.manifest.id
-            val runtimeReady = if (id == NotificationsPlugin.PLUGIN_ID) notifConnected || serviceConnected else serviceConnected
+            val runtimeReady = when (id) {
+                VirtualScreenPlugin.PLUGIN_ID -> true
+                NotificationsPlugin.PLUGIN_ID -> notifConnected || serviceConnected
+                else -> serviceConnected
+            }
             val shouldBeActive = runtimeReady && isEnabled(id)
             if (shouldBeActive && id !in active) {
                 runCatching {
@@ -302,11 +310,13 @@ internal object MobilePluginManager {
             return DeviceCallOutcome.failure(DeviceErrorCode.FAILED, "Unsupported op '$op' for plugin '$pluginId'")
         }
 
-        // Ensure accessibility service is healed and plugin is activated before running.
-        AccessibilityControl.heal(appContext)
+        // Ensure accessibility service is healed (for a11y-backed plugins) and plugin is activated before running.
+        if (pluginId != VirtualScreenPlugin.PLUGIN_ID) {
+            AccessibilityControl.heal(appContext)
+        }
         syncLocked()
         if (pluginId !in active) {
-            return DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "Mobile plugin '$pluginId' is not active (accessibility service is off)")
+            return DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "Mobile plugin '$pluginId' is not active")
         }
 
         val deadlineMs = runCatching { Instant.parse(call.deadline).toEpochMilli() }.getOrElse { System.currentTimeMillis() + 60_000L }

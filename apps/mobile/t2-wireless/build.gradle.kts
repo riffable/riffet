@@ -1,7 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// Clean-room Apache-2.0 ADB wire protocol + Wireless Debugging state machine for untethered
-// on-device T2 daemon bootstrapping (docs/DEVICES.md §4, docs/MOBILE-PLUGINS.md).
+// Clean-room Apache-2.0 ADB wire protocol, BoringSSL-compatible SPAKE25519 wireless pairing,
+// mTLS identity, and local T2 daemon client for untethered background VirtualDisplay control
+// (docs/DEVICES.md §4, docs/MOBILE-PLUGINS.md).
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.kotlinSerialization)
@@ -9,6 +10,8 @@ plugins {
 }
 
 kotlin {
+    applyDefaultHierarchyTemplate()
+
     jvm()
     android {
         namespace = "riffet.mobile.t2.wireless"
@@ -21,6 +24,12 @@ kotlin {
     macosArm64()
 
     sourceSets {
+        val jvmAndAndroidMain by creating {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmAndAndroidMain)
+        androidMain.get().dependsOn(jvmAndAndroidMain)
+
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
             api(libs.kotlinx.serialization.json)

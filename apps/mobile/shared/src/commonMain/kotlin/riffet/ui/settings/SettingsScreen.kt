@@ -94,6 +94,7 @@ private sealed interface SettingsPageRoute {
     data object Owner : SettingsPageRoute
     data object TerminalBench : SettingsPageRoute
     data object PairDevice : SettingsPageRoute
+    data object WirelessDebugging : SettingsPageRoute
     data object EditorCommand : SettingsPageRoute
     /** One Agent's page under 「Agent」 or 「模型提供商」: the directory lists the Agents, each opens here. */
     data class Backend(val backend: NativeBackendId, val agentSettings: Boolean) : SettingsPageRoute
@@ -309,7 +310,7 @@ internal fun SettingsScreen(
                         SettingsSection.FILES -> FilesSettingsSection(controller) { pages.push(SettingsPageRoute.EditorCommand) }
                         SettingsSection.EXTENSIONS -> Unit
                         SettingsSection.PLUGINS -> Unit
-                        SettingsSection.DEVICES -> DevicesSection(api)
+                        SettingsSection.DEVICES -> DevicesSection(api) { pages.push(SettingsPageRoute.WirelessDebugging) }
                         SettingsSection.CONNECTION -> {
                             PairedServersSection(
                                 connection = connection,
@@ -333,6 +334,7 @@ internal fun SettingsScreen(
             is SettingsPageRoute.Add -> AddProfilePage(controller, route.backend, back, onCreated = { pages.pop() })
             SettingsPageRoute.Owner -> OwnerProfilePages(owner, back)
             SettingsPageRoute.PairDevice -> SettingsPage(stringResource(Res.string.settings_pair_device), back) { PairDeviceSection(api) }
+            SettingsPageRoute.WirelessDebugging -> SettingsPage(stringResource(Res.string.settings_device_wireless_setup), back) { WirelessDebuggingSection() }
             SettingsPageRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
             SettingsPageRoute.EditorCommand -> EditorCommandPage(controller, back)
             is SettingsPageRoute.Plugin -> {

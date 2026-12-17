@@ -565,6 +565,10 @@
         <receiver
             android:name=".RiffetNotificationReceiver"
             android:exported="false" />
+        <!-- Inline RemoteInput receiver for Android Wireless Debugging 6-digit pairing code. -->
+        <receiver
+            android:name=".WirelessPairingReceiver"
+            android:exported="false" />
 
     </application>
 
