@@ -61,11 +61,12 @@ struct RiffetToastView: View {
                 .foregroundStyle(iconColor)
                 .padding(.top, Space.xxs)
                 .accessibilityHidden(true)
-            Text(toast.message)
-                .font(RiffetFont.label)
-                .foregroundStyle(palette.fg)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: Self.maxWidth, alignment: .leading)
+            CappedWidth(maxWidth: Self.maxWidth) {
+                Text(toast.message)
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let onClose {
                 Button(action: onClose) {
                     Image(icon: "xmark")
@@ -91,6 +92,21 @@ struct RiffetToastView: View {
         case .info: palette.fg3
         case .error: palette.danger
         }
+    }
+}
+
+/// Limits a single child's proposed width to `maxWidth` while hugging narrower content.
+private struct CappedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let cap = min(proposal.width ?? maxWidth, maxWidth)
+        return child.sizeThatFits(ProposedViewSize(width: cap, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
