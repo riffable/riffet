@@ -34,22 +34,10 @@ Riffet aims to preserve everything a native terminal session can do while buildi
 
 ## Why drive native CLIs directly
 
-There are three common ways to integrate an agent CLI: wrapping headless print/SDK modes, connecting through a cross-vendor protocol such as ACP, or driving each CLI's own first-class native interface. The first two make adding new agents cheaper, but tend to stop at a lowest common denominator where native interactions, mid-turn steering, terminal round-trips, or newly shipped features lag behind or disappear.
+Agent integrations trade off along different boundaries: cross-vendor protocols such as ACP optimize for a uniform interface across many agents, whereas Riffet chooses deep, per-CLI integration through each tool's own first-class interface. **Codex** talks directly over its native `app-server` protocol, while **Claude Code** runs as a native TUI inside an isolated terminal host observed through transcripts and hooks. That requires per-CLI adaptation and compatibility suites as upstream versions evolve, in exchange for three practical properties:
 
-Riffet connects to each CLI through its fullest native interface: **Codex** talks directly over its native `app-server` protocol, while **Claude Code** runs as a native TUI inside an isolated terminal host observed through transcripts and hooks.
-
-| Dimension | First-class native interface (Riffet) | Shared subset protocol (e.g. ACP) or headless print wrapper |
-| :--- | :--- | :--- |
-| Native capabilities & subscription | Keeps sign-in, rules, skills, MCP, approval flows, and subagents intact | Bounded by bridge or protocol coverage; upstream features often lag |
-| Unadapted interactions | Switch to the live TUI of the same session at any time without interruption | Out-of-protocol prompts, re-auth flows, or new wizards easily stall |
-| Terminal round-trip | Import existing terminal sessions and hand them back with `riffet resume` | Typically spawns a separate process disconnected from local terminals |
-| Server restart resilience | Agents run in an isolated terminal host or `app-server`; restarts keep turns alive | Child processes often share the host lifecycle and exit on restart |
-| Engineering trade-off | Requires per-CLI adaptation and regression suites for upstream changes | Lower marginal cost per agent with a uniform protocol boundary |
-
-Three practical differences follow from this choice:
-
-- **Lossless native capability with live terminal fallback**: Use structured views for timelines, approvals, and code review day to day; switch into the live TUI of the same running process whenever an interactive prompt or native slash command calls for it.
-- **Seamless terminal and multi-device round-trips**: Keep starting Claude Code or Codex in your terminal as usual. Import a running session into Riffet to follow and steer it from the browser or phone, then take it back in the terminal with `riffet resume`.
+- **Full native capabilities with live terminal fallback**: Local logins, subscriptions, rules, skills, MCP servers, approval flows, and subagents work unchanged. Use structured views for timelines, approvals, and code review day to day, and switch into the live TUI of the same running process whenever an interactive prompt or native slash command calls for it.
+- **Seamless terminal and multi-device round-trips**: Keep starting Claude Code or Codex in your terminal as usual. Import a running session into Riffet to follow and steer it from the browser or phone, then take it back in the terminal with `riffet resume`. Agents run in an isolated terminal host or `app-server`, so restarting Riffet keeps running turns alive.
 - **Reliable delivery and consistent sync**: Command writes and observed receipts follow separate paths so each message is written at most once and unconfirmed inputs are never resent on crash or network loss. The server folds timelines once so browser, Mac, iPhone, and Android render the same session state.
 
 ---
