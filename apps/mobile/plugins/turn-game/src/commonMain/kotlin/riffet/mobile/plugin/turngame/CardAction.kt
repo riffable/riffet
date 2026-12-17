@@ -22,6 +22,11 @@ import kotlinx.serialization.json.longOrNull
  * (`TapPoint` / `GesturePlanner.arcDrag` → `DragStroke`) and [VisionPipe] wait calls.
  */
 sealed interface CardAction {
+    companion object {
+        /** Hard cap on actions in one `play` call; the server bridge enforces the same 64. */
+        const val MAX_ACTIONS = 64
+    }
+
     /** Tap a point: skill, End Turn, claim 碰/杠/胡, or select a card. */
     data class Tap(
         val point: PointNorm,
@@ -72,6 +77,11 @@ object CardActionCodec {
     fun decodeActions(element: JsonElement?): List<CardAction> {
         val array = element as? JsonArray
             ?: throw IllegalArgumentException("play.actions must be an array")
+        if (array.size > CardAction.MAX_ACTIONS) {
+            throw IllegalArgumentException(
+                "play.actions must contain at most ${CardAction.MAX_ACTIONS} items, got ${array.size}",
+            )
+        }
         return array.map { decodeAction(it) }
     }
 

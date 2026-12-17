@@ -6,6 +6,7 @@ import { AppError } from '../errors.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { DeviceChannel, StoredDeviceCall } from './devices.js';
 import { SCREEN_TOOLS, stoppedLine } from './screen.js';
+import { extractSomBoxes, overlaySomOnFile, type SomBox } from './som-overlay.js';
 import { DEFAULT_WAIT, errorResult, stringArg, type DeviceTool, type McpToolResult } from './tool-catalog.js';
 
 /*
@@ -34,37 +35,68 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   const call = await deps.devices.call({ sessionId: session.id, deviceId, capability: tool.capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });
   if (tool.audit) deps.devices.audit.record(tool.audit, call);
   const screen = SCREEN_TOOLS.includes(tool);
-  const result = await deviceResult(deps.workspace, call, device.name, screen, tool.render);
-  // A batch that stopped at a failing step answered, but did not do what was asked.
+  // annotateRefs is server-only: screen.ts validates it but never forwards it to the device.
+  const somRequested = tool.name === 'device_observe' && input.annotateRefs === true && input.includeScreenshot === true;
   const outcome = call.receipt?.outcome;
+  const som = somRequested && outcome?.ok ? { boxes: extractSomBoxes(outcome.result) } : undefined;
+  const result = await deviceResult(deps.workspace, call, device.name, screen, tool.render, som);
+  // A batch that stopped at a failing step answered, but did not do what was asked.
   const stopped = screen && outcome?.ok ? stoppedLine(outcome.result) : undefined;
   if (stopped && result.content[0]?.type === 'text') return { ...result, content: [{ type: 'text', text: `${stopped}\n${result.content[0].text}` }, ...result.content.slice(1)], isError: true };
   return result;
 }
 
 /** `compact` keeps screen trees on one line: they are large, and the agent reads them often. */
-async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall, name: string, compact = false, render?: DeviceTool['render']): Promise<McpToolResult> {
+async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall, name: string, compact = false, render?: DeviceTool['render'], som?: { boxes: readonly SomBox[] }): Promise<McpToolResult> {
   const outcome = call.receipt?.outcome;
   if (!outcome) return errorResult(call.error?.code ?? 'DEVICE_UNREACHABLE', `${name}: ${call.error?.message ?? 'The call ended without an answer'}`);
   if (!outcome.ok) return errorResult(outcome.code, `${name}: ${outcome.message ?? 'The device could not complete the call'}`);
   const json = (value: Record<string, unknown>) => compact ? JSON.stringify(value) : JSON.stringify(value, null, 2);
   const fileIds = Array.isArray(outcome.result.fileIds) ? outcome.result.fileIds as string[] : [];
-  if (!fileIds.length) { const value = { device: { id: call.deviceId, name }, result: outcome.result }; return { content: [{ type: 'text', text: render ? `${name}\n${render(outcome.result)}` : json(value) }], structuredContent: value }; }
+  if (!fileIds.length) {
+    const somOverlay = som ? { boxes: som.boxes.length, annotated: false } : undefined;
+    const value = { device: { id: call.deviceId, name }, result: somOverlay ? { ...outcome.result, somOverlay } : outcome.result };
+    const note = som ? `\n${somNote(som.boxes.length, false, true)}` : '';
+    return { content: [{ type: 'text', text: render ? `${name}\n${render(outcome.result)}${note}` : json(value) + note }], structuredContent: value };
+  }
   const { fileIds: _ids, ...rest } = outcome.result;
   const files: Array<Record<string, unknown>> = [];
   const images: McpToolResult['content'] = [];
+  let somAnnotated = false;
   for (const id of fileIds) {
     try {
       const { attachment, data } = await workspace.readAttachment(id);
       // A named copy beside the attachment: tools read the format from the extension, not from `.bin`.
-      files.push({ path: await materializeAttachment(attachment, data, { durable: true }), name: attachment.name, mimeType: attachment.mimeType, size: attachment.size });
-      const preview = attachment.mimeType.startsWith('image/') ? await previewImage(data) : undefined;
+      const filePath = await materializeAttachment(attachment, data, { durable: true });
+      files.push({ path: filePath, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size });
+      if (!attachment.mimeType.startsWith('image/')) continue;
+      let preview: { data: string; mimeType: string } | undefined;
+      if (som && som.boxes.length) {
+        const overlaid = await overlaySomOnFile(filePath, som.boxes);
+        if (overlaid.annotated && overlaid.data.length) {
+          preview = { data: overlaid.data.toString('base64'), mimeType: 'image/jpeg' };
+          somAnnotated = true;
+        }
+      }
+      if (!preview) preview = await previewImage(data);
       if (preview) images.push({ type: 'image', ...preview });
-      else if (attachment.mimeType.startsWith('image/') && data.length <= PREVIEW_FALLBACK_BYTES) images.push({ type: 'image', data: data.toString('base64'), mimeType: attachment.mimeType });
+      else if (data.length <= PREVIEW_FALLBACK_BYTES) images.push({ type: 'image', data: data.toString('base64'), mimeType: attachment.mimeType });
     } catch { files.push({ fileId: id, error: 'The file is no longer available' }); }
   }
-  const value = { device: { id: call.deviceId, name }, result: { ...rest, files } };
-  return { content: [{ type: 'text', text: json(value) }, ...images], structuredContent: value };
+  const somOverlay = som ? { boxes: som.boxes.length, annotated: somAnnotated } : undefined;
+  const value = { device: { id: call.deviceId, name }, result: { ...rest, files, ...(somOverlay ? { somOverlay } : {}) } };
+  const note = som ? `\n${somNote(som.boxes.length, somAnnotated)}` : '';
+  return { content: [{ type: 'text', text: json(value) + note }, ...images], structuredContent: value };
+}
+
+/** One line in the text summary stating how many @eN marks the screenshot carries. */
+function somNote(boxes: number, annotated: boolean, noImage = false): string {
+  if (annotated) return `SoM overlay: ${boxes} @eN boxes drawn on the screenshot.`;
+  if (noImage) return boxes === 0
+    ? 'SoM overlay: 0 @eN boxes found; no screenshot attached.'
+    : `SoM overlay: ${boxes} @eN boxes found but no screenshot was attached.`;
+  if (boxes === 0) return 'SoM overlay: 0 @eN boxes found.';
+  return `SoM overlay: ${boxes} @eN boxes found but the screenshot could not be annotated; the original image is returned.`;
 }
 
 const MAX_INPUT_PIXELS = IMAGE_OCR_BUDGET.maxPixels * 2;

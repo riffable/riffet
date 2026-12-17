@@ -16,8 +16,12 @@ object GameOrientation {
  * Calibrated board geometry for one turn-based card game.
  *
  * All coordinates are normalized 0..999 ([RectNorm] / [PointNorm]) so the same profile scales
- * across phone resolutions. [turnWatchRois] are the zero-token regions polled on-device for the
- * "it is our turn / board changed" signal (end-turn button, hand, claim prompts, …).
+ * across phone resolutions. The actuator maps a value to pixels as `n * (span - 1) / 999`, so a
+ * ROI's `right`/`bottom` name the last included grid line, not an exclusive edge. Values below are
+ * landscape defaults calibrated on 16:9/20:9 phone screenshots at the 1024 px capture edge;
+ * re-calibrate with `observe_board`'s grid when a device's aspect ratio or game UI scale differs.
+ * [turnWatchRois] are the zero-token regions polled on-device for the "it is our turn / board
+ * changed" signal (end-turn button, hand, claim prompts, …).
  *
  * Owner-local package approval is deliberately separate from a profile's [packageNames]: a
  * profile may describe a game, but the plugin only ever acts on a package the owner approved on
@@ -31,8 +35,22 @@ data class GameProfile(
     /** [GameOrientation.LANDSCAPE] or [GameOrientation.PORTRAIT]. */
     val orientation: String,
     val turnWatchRois: List<RectNorm>,
+    /**
+     * Fan of the player's hand cards. `left/right` span the card centers, `top/bottom` the card
+     * faces; the server crops this region at native resolution for small-text reads.
+     */
     val handRoi: RectNorm? = null,
+    /**
+     * Play field / table area where cards land after a drag. Excludes the hand fan and the
+     * action-button row so crops stay free of UI chrome.
+     */
     val boardRoi: RectNorm? = null,
+    /**
+     * Tight box around the primary turn/confirm control (Hearthstone End Turn, Dou Dizhu 出牌).
+     * Used with `wait_turn.lumaCondition` for deterministic lit-button detection; for games
+     * without a single button (Mahjong) this is the claim-prompt strip.
+     */
+    val turnButtonRoi: RectNorm? = null,
     val endTurnPoint: PointNorm? = null,
     val defaultSettleMs: Long = 2_000L,
     val minChangeRatio: Double = 0.05,
@@ -57,6 +75,7 @@ data class GameProfile(
         turnWatchRois: List<RectNorm>? = null,
         handRoi: RectNorm? = null,
         boardRoi: RectNorm? = null,
+        turnButtonRoi: RectNorm? = null,
         endTurnPoint: PointNorm? = null,
         defaultSettleMs: Long? = null,
         minChangeRatio: Double? = null,
@@ -66,6 +85,7 @@ data class GameProfile(
         turnWatchRois = turnWatchRois ?: this.turnWatchRois,
         handRoi = handRoi ?: this.handRoi,
         boardRoi = boardRoi ?: this.boardRoi,
+        turnButtonRoi = turnButtonRoi ?: this.turnButtonRoi,
         endTurnPoint = endTurnPoint ?: this.endTurnPoint,
         defaultSettleMs = defaultSettleMs ?: this.defaultSettleMs,
         minChangeRatio = minChangeRatio ?: this.minChangeRatio,
@@ -109,6 +129,9 @@ object GameProfiles {
         ),
         handRoi = RectNorm(left = 150, top = 780, right = 850, bottom = 999),
         boardRoi = RectNorm(left = 120, top = 120, right = 880, bottom = 760),
+        // Tight face of the right-edge End Turn oval; it glows green (~luma 150+) on the
+        // player's turn and darkens when the opponent acts. Pair with lumaCondition above.
+        turnButtonRoi = RectNorm(left = 852, top = 388, right = 978, bottom = 612),
         endTurnPoint = PointNorm(x = 905, y = 500),
         defaultSettleMs = 2_000L,
         minChangeRatio = 0.04,
@@ -128,6 +151,9 @@ object GameProfiles {
         ),
         handRoi = RectNorm(left = 40, top = 830, right = 960, bottom = 999),
         boardRoi = RectNorm(left = 120, top = 180, right = 880, bottom = 720),
+        // Rightmost 出牌 button in the action row; it brightens/highlights when a playable
+        // selection is made. Pair with lumaCondition above after selecting cards.
+        turnButtonRoi = RectNorm(left = 818, top = 692, right = 962, bottom = 828),
         endTurnPoint = PointNorm(x = 870, y = 760),
         defaultSettleMs = 1_200L,
         minChangeRatio = 0.05,
@@ -147,6 +173,9 @@ object GameProfiles {
         ),
         handRoi = RectNorm(left = 120, top = 820, right = 880, bottom = 999),
         boardRoi = RectNorm(left = 150, top = 150, right = 850, bottom = 700),
+        // Mahjong has no end-turn button: the 吃/碰/杠/胡 claim strip is the turn/action
+        // indicator, so this ROI tracks the strip's appearance/brightness.
+        turnButtonRoi = RectNorm(left = 280, top = 600, right = 720, bottom = 770),
         endTurnPoint = null,
         defaultSettleMs = 1_400L,
         minChangeRatio = 0.05,

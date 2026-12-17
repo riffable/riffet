@@ -2,14 +2,18 @@ package riffet.mobile.plugin.turngame
 
 import riffet.mobile.plugin.ActuatorOp
 import riffet.mobile.plugin.AppScope
+import riffet.mobile.plugin.CapturedFrame
 import riffet.mobile.plugin.ForegroundPlace
+import riffet.mobile.plugin.GrayFrame
 import riffet.mobile.plugin.LeasePriority
 import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
+import riffet.mobile.plugin.RectNorm
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -54,6 +58,30 @@ class TurnGamePluginTest {
 
     private fun PluginCallResult.errorCode(): String =
         assertIs<PluginCallResult.Error>(this).code
+
+    /** Uniform-luma frame (optionally repainted per pixel) with a tiny JPEG so uploads succeed. */
+    private fun lumaFrame(
+        width: Int = 32,
+        height: Int = 18,
+        fill: Int,
+        paint: ((Int, Int) -> Int)? = null,
+    ): CapturedFrame {
+        val luma = ByteArray(width * height) { i ->
+            val x = i % width
+            val y = i / width
+            (paint?.invoke(x, y) ?: fill).coerceIn(0, 255).toByte()
+        }
+        return CapturedFrame(
+            jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()),
+            width = width,
+            height = height,
+            luma = GrayFrame(width, height, luma, timestampMs = 1_700_000_000_000L),
+            timestampMs = 1_700_000_000_000L,
+        )
+    }
+
+    private fun JsonObject.rect(key: String): RectNorm =
+        json.decodeFromJsonElement(RectNorm.serializer(), this[key]!!)
 
     // -- manifest / approval -----------------------------------------------------------------
 
@@ -242,6 +270,110 @@ class TurnGamePluginTest {
         assertEquals(200, rois[0].right)
     }
 
+    // -- wait_turn lumaCondition -------------------------------------------------------------
+
+    @Test
+    fun `wait_turn lumaCondition above matches a lit ROI without calling waitRoiChange`() = runTest {
+        val (plugin, host) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        host.vision.frame = lumaFrame(fill = 240)
+        val uploads = mutableListOf<UploadedFile>()
+
+        val result = plugin.onRemoteCall(
+            ctx(
+                "wait_turn",
+                args(
+                    """{"profileId":"hearthstone","pollIntervalMs":50,"timeoutMs":200,
+                       "lumaCondition":{"roi":[852,388,978,612],"mode":"above","threshold":180}}""",
+                ),
+                uploads,
+            ),
+        )
+        val d = result.data()
+        assertTrue(d["changed"]!!.jsonPrimitive.boolean)
+        assertTrue(d["lumaMatched"]!!.jsonPrimitive.boolean)
+        assertEquals(240.0, d["lumaMean"]!!.jsonPrimitive.double, 1e-6)
+        assertEquals("above", d["lumaMode"]!!.jsonPrimitive.content)
+        assertEquals(180.0, d["lumaThreshold"]!!.jsonPrimitive.double, 1e-9)
+        assertFalse(d["timedOut"]!!.jsonPrimitive.boolean)
+        assertEquals("file-1", d["fileId"]!!.jsonPrimitive.content)
+        // Geometry is echoed for the server's includeHandCrop auto-crops.
+        assertEquals(GameProfiles.HEARTHSTONE.turnButtonRoi, d.rect("turnButtonRoi"))
+        // The luma loop polls capture itself and never enters the host change waiter.
+        assertTrue(host.vision.roiWaits.isEmpty())
+        assertEquals(1, uploads.size)
+    }
+
+    @Test
+    fun `wait_turn lumaCondition below matches a dark ROI`() = runTest {
+        val (plugin, host) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        host.vision.frame = lumaFrame(fill = 10)
+
+        val result = plugin.onRemoteCall(
+            ctx(
+                "wait_turn",
+                args(
+                    """{"pollIntervalMs":50,"timeoutMs":200,
+                       "lumaCondition":{"roi":[0,0,999,999],"mode":"below","threshold":60}}""",
+                ),
+                mutableListOf(),
+            ),
+        )
+        val d = result.data()
+        assertTrue(d["changed"]!!.jsonPrimitive.boolean)
+        assertTrue(d["lumaMatched"]!!.jsonPrimitive.boolean)
+        assertEquals(10.0, d["lumaMean"]!!.jsonPrimitive.double, 1e-6)
+        assertFalse(d["timedOut"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun `wait_turn lumaCondition times out and reports the measured mean`() = runTest {
+        val (plugin, host) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        host.vision.frame = lumaFrame(fill = 12)
+
+        val result = plugin.onRemoteCall(
+            ctx(
+                "wait_turn",
+                args(
+                    """{"pollIntervalMs":50,"timeoutMs":150,"stableAfterChangeMs":0,
+                       "lumaCondition":{"roi":[0,0,999,999],"mode":"above","threshold":180}}""",
+                ),
+                mutableListOf(),
+            ),
+        )
+        val d = result.data()
+        assertFalse(d["changed"]!!.jsonPrimitive.boolean)
+        assertFalse(d["lumaMatched"]!!.jsonPrimitive.boolean)
+        assertTrue(d["timedOut"]!!.jsonPrimitive.boolean)
+        assertEquals(12.0, d["lumaMean"]!!.jsonPrimitive.double, 1e-6)
+        assertTrue(host.vision.roiWaits.isEmpty())
+    }
+
+    @Test
+    fun `wait_turn rejects malformed lumaCondition as invalid argument`() = runTest {
+        val (plugin, _) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        val result = plugin.onRemoteCall(
+            ctx("wait_turn", args("""{"lumaCondition":{"roi":[0,0,1,1],"mode":"sideways","threshold":1}}"""), mutableListOf()),
+        )
+        assertEquals("INVALID_ARGUMENT", result.errorCode())
+    }
+
+    @Test
+    fun `observe_board echoes profile hand board and turnButton rois`() = runTest {
+        val (plugin, _) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        val result = plugin.onRemoteCall(
+            ctx("observe_board", args("""{"profileId":"hearthstone"}"""), mutableListOf()),
+        )
+        val d = result.data()
+        assertEquals(GameProfiles.HEARTHSTONE.handRoi, d.rect("handRoi"))
+        assertEquals(GameProfiles.HEARTHSTONE.boardRoi, d.rect("boardRoi"))
+        assertEquals(GameProfiles.HEARTHSTONE.turnButtonRoi, d.rect("turnButtonRoi"))
+    }
+
     // -- play --------------------------------------------------------------------------------
 
     @Test
@@ -352,6 +484,19 @@ class TurnGamePluginTest {
         plugin.setApprovedPackages(setOf(HS_PACKAGE))
         val result = plugin.onRemoteCall(ctx("play", args("""{"actions":[]}"""), mutableListOf()))
         assertEquals("INVALID_ARGUMENT", result.errorCode())
+    }
+
+    @Test
+    fun `play rejects more than 64 actions at the edge`() = runTest {
+        val (plugin, host) = activatedPlugin()
+        plugin.setApprovedPackages(setOf(HS_PACKAGE))
+        val actions = (1..65).joinToString(",") { """{"type":"tap","point":{"x":1,"y":1}}""" }
+        val result = plugin.onRemoteCall(
+            ctx("play", args("""{"actions":[$actions]}"""), mutableListOf()),
+        )
+        assertEquals("INVALID_ARGUMENT", result.errorCode())
+        // The hard cap fires before any gesture is dispatched.
+        assertTrue(host.actuator.ops.isEmpty())
     }
 
     // -- security red lines ------------------------------------------------------------------

@@ -2,12 +2,17 @@ package riffet.mobile.plugin.turngame
 
 import riffet.mobile.plugin.PointNorm
 import riffet.mobile.plugin.RectNorm
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GameProfileTest {
+    private val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
     @Test
     fun `built-in templates are valid and complete`() {
         assertEquals(3, GameProfiles.BUILT_IN.size)
@@ -22,6 +27,49 @@ class GameProfileTest {
                 assertTrue(c.left in 0..999 && c.right in 0..999)
             }
         }
+    }
+
+    @Test
+    fun `built-in geometry rois are ordered inside the normalized bounds`() {
+        for (profile in GameProfiles.BUILT_IN) {
+            listOfNotNull(profile.handRoi, profile.boardRoi, profile.turnButtonRoi).forEach { roi ->
+                assertTrue(roi.left in 0..999 && roi.right in 0..999, "${profile.id} roi x bounds: $roi")
+                assertTrue(roi.top in 0..999 && roi.bottom in 0..999, "${profile.id} roi y bounds: $roi")
+                assertTrue(roi.left < roi.right, "${profile.id} roi left<right: $roi")
+                assertTrue(roi.top < roi.bottom, "${profile.id} roi top<bottom: $roi")
+            }
+            assertNotNull(profile.turnButtonRoi, "${profile.id} should ship a default turnButtonRoi")
+        }
+        // Hearthstone's button ROI is centered on its endTurnPoint.
+        val hs = GameProfiles.HEARTHSTONE
+        val button = hs.turnButtonRoi!!
+        assertTrue(button.left < hs.endTurnPoint!!.x && hs.endTurnPoint.x < button.right)
+        assertTrue(button.top < hs.endTurnPoint.y && hs.endTurnPoint.y < button.bottom)
+    }
+
+    @Test
+    fun `geometry rois round-trip through JSON serialization`() {
+        for (profile in GameProfiles.BUILT_IN) {
+            val encoded = codec.encodeToString(GameProfile.serializer(), profile)
+            val decoded = codec.decodeFromString(GameProfile.serializer(), encoded)
+            assertEquals(profile.handRoi, decoded.handRoi, "${profile.id} handRoi")
+            assertEquals(profile.boardRoi, decoded.boardRoi, "${profile.id} boardRoi")
+            assertEquals(profile.turnButtonRoi, decoded.turnButtonRoi, "${profile.id} turnButtonRoi")
+        }
+    }
+
+    @Test
+    fun `payloads without turnButtonRoi decode to null for backward compatibility`() {
+        val legacy = """
+            {"id":"legacy","name":"Legacy","packageNames":["com.legacy.game"],
+             "orientation":"landscape","turnWatchRois":[{"left":0,"top":0,"right":999,"bottom":999}],
+             "handRoi":{"left":1,"top":2,"right":3,"bottom":4}}
+        """.trimIndent()
+        val profile = codec.decodeFromString(GameProfile.serializer(), legacy)
+        assertEquals(RectNorm(1, 2, 3, 4), profile.handRoi)
+        assertNull(profile.boardRoi)
+        assertNull(profile.turnButtonRoi)
+        assertNull(profile.endTurnPoint)
     }
 
     @Test

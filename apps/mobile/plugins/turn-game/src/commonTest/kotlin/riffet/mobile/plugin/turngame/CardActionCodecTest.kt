@@ -96,4 +96,21 @@ class CardActionCodecTest {
         val error = runCatching { decode("""[{"type":"tap"}]""") }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
     }
+
+    @Test
+    fun `accepts exactly 64 actions and rejects 65`() {
+        val tap = """{"type":"tap","point":{"x":1,"y":2}}"""
+        val exactly64 = "[${List(64) { tap }.joinToString(",")}]"
+        assertEquals(64, decode(exactly64).size)
+
+        val tooMany = "[${List(65) { tap }.joinToString(",")}]"
+        val error = runCatching { decode(tooMany) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertTrue(error!!.message!!.contains("64"))
+    }
+
+    @Test
+    fun `MAX_ACTIONS constant is the hard cap`() {
+        assertEquals(64, CardAction.MAX_ACTIONS)
+    }
 }

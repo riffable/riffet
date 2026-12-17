@@ -3,6 +3,7 @@ package riffet.mobile.plugin.turngame
 import riffet.mobile.plugin.ActuatorOp
 import riffet.mobile.plugin.AppScope
 import riffet.mobile.plugin.CapturedFrame
+import riffet.mobile.plugin.FrameDiff
 import riffet.mobile.plugin.GesturePlanner
 import riffet.mobile.plugin.GrayFrame
 import riffet.mobile.plugin.HostPermission
@@ -14,6 +15,7 @@ import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.RectNorm
 import riffet.mobile.plugin.SettleMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -216,6 +218,7 @@ class TurnGamePlugin : MobilePlugin {
                 put("packageName", place.packageName)
                 put("activityName", place.activityName)
                 put("profileId", profile.id)
+                putProfileGeometry(profile)
                 put("timestampMs", frame.timestampMs)
             },
         )
@@ -243,6 +246,28 @@ class TurnGamePlugin : MobilePlugin {
         val stableAfterChangeMs = ctx.args.long("stableAfterChangeMs") ?: 500L
         val timeoutMs = ctx.args.long("timeoutMs") ?: 30_000L
 
+        val lumaCondition = try {
+            LumaCondition.parse(
+                ctx.args["lumaCondition"],
+                profile.turnButtonRoi ?: rois.firstOrNull() ?: RectNorm.FULL,
+            )
+        } catch (e: IllegalArgumentException) {
+            return PluginCallResult.Error(TurnGameErrors.INVALID_ARGUMENT, e.message ?: "invalid lumaCondition")
+        }
+        if (lumaCondition != null) {
+            return waitTurnByLuma(
+                h = h,
+                ctx = ctx,
+                profile = profile,
+                condition = lumaCondition,
+                rois = rois,
+                baseline = baseline,
+                pollIntervalMs = pollIntervalMs,
+                stableAfterChangeMs = stableAfterChangeMs,
+                timeoutMs = timeoutMs,
+            )
+        }
+
         val outcome = h.vision.waitRoiChange(
             baseline = baseline,
             rois = rois,
@@ -261,6 +286,87 @@ class TurnGamePlugin : MobilePlugin {
                 put("fileId", fileId)
                 put("elapsedMs", outcome.elapsedMs)
                 put("timedOut", outcome.timedOut)
+                putProfileGeometry(profile)
+            },
+        )
+    }
+
+    /**
+     * Deterministic turn wait driven by ROI mean luma ([LumaCondition]). Polls luma-only frames
+     * (no JPEG cost) and keeps reporting the baseline change ratio for the same ROI list, so the
+     * result shape stays compatible with [VisionPipe.waitRoiChange]. The whole loop is bounded by
+     * [withTimeoutOrNull] so virtual test time and real deadlines behave identically.
+     */
+    private suspend fun waitTurnByLuma(
+        h: MobilePluginHost,
+        ctx: PluginCallContext,
+        profile: GameProfile,
+        condition: LumaCondition,
+        rois: List<RectNorm>,
+        baseline: GrayFrame?,
+        pollIntervalMs: Long,
+        stableAfterChangeMs: Long,
+        timeoutMs: Long,
+    ): PluginCallResult {
+        val startMs = h.clockMs()
+        var lastMean = 0.0
+        var lastDiffRatio = 0.0
+        var triggeredRoiIndex = -1
+        var matched = false
+        var stopped = false
+
+        withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+            while (true) {
+                if (h.safety.isStopped()) {
+                    stopped = true
+                    break
+                }
+                val frame = h.vision.capture(maxEdge = 1024, includeJpeg = false, includeLuma = true)
+                val luma = frame?.luma
+                if (frame != null && luma != null) {
+                    lastMean = condition.mean(luma)
+                    // Coexist with the change signal: report the strongest ROI diff vs baseline.
+                    if (baseline != null && baseline.width == luma.width && baseline.height == luma.height) {
+                        var bestRatio = 0.0
+                        rois.forEachIndexed { index, roi ->
+                            val ratio = FrameDiff.compare(baseline, luma, roi).changedRatio
+                            if (ratio > bestRatio) {
+                                bestRatio = ratio
+                                triggeredRoiIndex = index
+                            }
+                        }
+                        lastDiffRatio = bestRatio
+                    }
+                    if (condition.matchesMean(lastMean)) {
+                        matched = true
+                        break
+                    }
+                }
+                delay(pollIntervalMs.coerceIn(50L, 3_000L))
+            }
+        }
+
+        if (stopped) {
+            return PluginCallResult.Error(TurnGameErrors.STOPPED, "Owner emergency stop is active")
+        }
+        if (matched && stableAfterChangeMs > 0L) delay(stableAfterChangeMs.coerceAtMost(2_000L))
+
+        val elapsedMs = (h.clockMs() - startMs).coerceAtLeast(0L)
+        val shot = h.vision.capture(maxEdge = 1024, includeJpeg = true, includeLuma = true)
+        val fileId = shot?.let { uploadFrame(ctx, it, "turn") }
+        return PluginCallResult.Ok(
+            buildJsonObject {
+                put("changed", matched)
+                put("lumaMatched", matched)
+                put("lumaMean", lastMean)
+                put("lumaMode", condition.mode)
+                put("lumaThreshold", condition.threshold)
+                put("triggeredRoiIndex", triggeredRoiIndex)
+                put("diffRatio", lastDiffRatio)
+                put("fileId", fileId)
+                put("elapsedMs", elapsedMs)
+                put("timedOut", !matched)
+                putProfileGeometry(profile)
             },
         )
     }
@@ -316,6 +422,7 @@ class TurnGamePlugin : MobilePlugin {
                 put("fileId", report.fileId)
                 put("width", report.width)
                 put("height", report.height)
+                profile?.let { putProfileGeometry(it) }
                 putJsonArray("interventions") {
                     interventions.forEach { add(JsonPrimitive(it)) }
                 }
@@ -530,6 +637,13 @@ class TurnGamePlugin : MobilePlugin {
             frame.width,
             frame.height,
         )
+    }
+
+    /** Emits the profile's calibrated crop ROIs so the server can crop without a profile lookup. */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putProfileGeometry(profile: GameProfile) {
+        profile.handRoi?.let { put("handRoi", PluginJson.encodeToJsonElement(RectNorm.serializer(), it)) }
+        profile.boardRoi?.let { put("boardRoi", PluginJson.encodeToJsonElement(RectNorm.serializer(), it)) }
+        profile.turnButtonRoi?.let { put("turnButtonRoi", PluginJson.encodeToJsonElement(RectNorm.serializer(), it)) }
     }
 
     private data class PlayReport(

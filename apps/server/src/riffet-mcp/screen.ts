@@ -100,9 +100,12 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
     properties: {
       since: { type: 'string', description: 'snapshotId of your last observation, to get a diff.' },
       includeScreenshot: { type: 'boolean', description: 'Also attach a screenshot (costs context).' },
+      annotateRefs: { type: 'boolean', description: 'Server-side only: draw the @eN Set-of-Mark boxes on the screenshot. Requires includeScreenshot; the device never receives this field.' },
     },
     args: input => {
       const since = str(input.since, 'since', 100), shot = bool(input.includeScreenshot, 'includeScreenshot');
+      // Validated here but consumed by the server result path only; it must never reach the device.
+      bool(input.annotateRefs, 'annotateRefs');
       return { ...(since ? { since } : {}), ...(shot !== undefined ? { includeScreenshot: shot } : {}) };
     },
   },
