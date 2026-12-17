@@ -30,7 +30,7 @@ export type FailureKind =
 
 const HTTP_STATUS_PREFIX = '(?:http(?:/\\d(?:\\.\\d)?)?|status(?:\\s+code)?|error|api error|rejected)[\\s:=(\\[]*';
 const RATE_LIMIT_RE = /\b429\b|\btoo many requests\b|\brate[ _-]?limit(?:ed|s)?\b|\b(?:account|upstream|daily|weekly|usage)\s+quota\b|\bquota\s+(?:exceeded|exhausted|unavailable|depleted|limit)\b|\blocal request capacity\b/i;
-const AUTH_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}(?:401|403)\\b|\\bunauthorized\\b|\\bauthentication failed\\b|\\binvalid[_ ]api[_ ]key\\b|\\bapi key (?:is )?(?:invalid|missing|expired)\\b|\\btoken (?:has )?expired\\b|\\bnot authenticated\\b|\\blogin required\\b|\\bplease (?:log ?in|sign ?in)\\b`, 'i');
+const AUTH_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}(?:401|403)\\b|\\bunauthorized\\b|\\bauthentication (?:failed|required)\\b|\\binvalid[_ ]api[_ ]key\\b|\\bapi key (?:is )?(?:invalid|missing|expired)\\b|\\btoken (?:has )?expired\\b|\\bnot authenticated\\b|\\blogin required\\b|\\bplease (?:log ?in|sign ?in)\\b`, 'i');
 const ENDPOINT_NOT_FOUND_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}404\\b|\\bunknown path\\b|\\bmodel[ _-]not[ _-]found\\b|\\b404 page not found\\b`, 'i');
 const SAFETY_RE = /\bblocked by (?:our )?safety\b|\bsafeguards flagged\b|\bcontent[_ ](?:policy|filter)\b|\brefused to serve (?:this|the) request based on (?:the )?content\b/i;
 const UPSTREAM_UNAVAILABLE_RE = new RegExp(`\\b${HTTP_STATUS_PREFIX}(?:502|503|504)\\b|\\bbad gateway\\b|\\bservice unavailable\\b|\\bgateway timeout\\b|\\bno eligible upstream\\b|\\bat capacity\\b|\\boverloaded\\b|\\btemporarily unavailable\\b|\\bPreviewServiceUnavailable\\b`, 'i');

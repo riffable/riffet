@@ -37,6 +37,6 @@ export function describeModelListFailure(result: { code: number | null; stdout: 
   if (result.code === null && /\bENOENT\b/.test(output)) return `找不到 CLI 命令「${executable}」，请检查设置中的 CLI 入口或服务进程的 PATH`;
   if (result.code === null && /\bEACCES\b/.test(output)) return `CLI「${executable}」没有执行权限`;
   const detail = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1)?.slice(0, 200);
-  if (result.code !== 0) return `CLI 退出码 ${result.code ?? '未知'}${detail ? `：${detail}` : ''}`;
-  return detail ? `CLI 输出中没有可识别的模型：${detail}` : 'CLI 没有列出任何模型';
+  if (result.code !== 0) return `CLI exited with code ${result.code ?? 'unknown'}${detail ? `: ${detail}` : ''}`;
+  return detail ? `CLI output did not list any models: ${detail}` : 'CLI did not list any models';
 }

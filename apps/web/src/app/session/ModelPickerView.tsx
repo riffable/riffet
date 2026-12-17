@@ -372,6 +372,12 @@ export interface ModelPickerProps {
   };
 }
 
+interface PresentedIssue {
+  title: string;
+  hint?: string;
+  detail?: string;
+}
+
 /** Host-only data. A sandboxed picker has a supplied catalog and no account or session access. */
 interface PickerHost {
   usage?: NativeBackendUsage;
@@ -379,7 +385,9 @@ interface PickerHost {
   reloadUsage: (refresh?: boolean) => void;
   waited: boolean;
   failure?: string;
+  failureHint?: string;
   failureDetail?: string;
+  presentIssue?: (issue: string) => PresentedIssue;
   fallback: (model: string, original?: string) => string;
   shows: (key: 'composerEffort' | 'composerFast' | 'composerMax' | 'composerContextWindow') => boolean;
   empty: string;
@@ -393,7 +401,7 @@ interface PickerHost {
 
 export function ModelPickerView({ labelText, host, models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, selectionDetail, modelFallback }: ModelPickerProps & { labelText: string; host?: PickerHost }) {
   const shownPlaceholder = placeholder ?? labelText;
-  const { usage, usageLoading, reloadUsage, waited, failure, failureDetail } = host ?? {};
+  const { usage, usageLoading, reloadUsage, waited, failure, failureHint, failureDetail, presentIssue } = host ?? {};
   const [openState, setOpenState] = useState(false);
   const controlled = openProp !== undefined;
   const open = controlled ? openProp : openState;
@@ -456,7 +464,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
       return Math.max(rowsOf(own.length), ...own.map((runner) => runnerTier ? rowsOf(runner.providers.length) : 0));
     })) : rowsOf(providers.length);
     // Another agent's list still on its way may be long; the height is held once the menu opens, so it is allowed for.
-    const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : 72);
+    const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : provider.issue ? 120 : 72);
     const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
     return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
   }, [providerColumn, providers, providerLabel, agentColumn, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
@@ -684,17 +692,58 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
         </div>
       ))}
       {/* Another agent that lists nothing offers only its default model; why it lists nothing stays readable under it. */}
-      {agentColumn && !previewIsActive && !query.trim() && filtered.length > 0 && previewProvider?.issue && (
-        <div role="note" className="break-words px-2 pb-1 pt-2 text-xs text-fg-3">{previewProvider.issue}</div>
-      )}
-      {!filtered.length && (
-        <div className="px-2 py-6 text-center text-sm text-fg-3">
-          {query.trim() ? alternateChoices ? host?.noMatches : 'No matching models'
-            : providerColumn && previewProvider?.loading ? 'Loading…'
-              : providerColumn && previewProvider?.issue ? <span className="break-words">{previewProvider.issue}</span>
+      {agentColumn && !previewIsActive && !query.trim() && filtered.length > 0 && previewProvider?.issue && (() => {
+        const note = presentIssue?.(previewProvider.issue) ?? { title: previewProvider.issue };
+        return (
+          <Tip label={note.detail ? <span className="block max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-mono text-2xs">{note.detail}</span> : undefined} side="top" disabled={!note.detail}>
+            <div role="note" className="px-2 pb-1 pt-2 text-xs leading-relaxed text-fg-3 [overflow-wrap:anywhere]">
+              <span>{note.title}</span>
+              {note.hint && <span className="mt-0.5 block text-2xs text-fg-4">{note.hint}</span>}
+            </div>
+          </Tip>
+        );
+      })()}
+      {!filtered.length && (() => {
+        const rawIssue = !query.trim() && providerColumn && !previewProvider?.loading ? previewProvider?.issue : undefined;
+        const issueCard = rawIssue
+          ? (() => {
+              const presented = presentIssue?.(rawIssue) ?? { title: rawIssue };
+              return previewIsActive && failure
+                ? { title: failure, hint: failureHint ?? presented.hint, detail: failureDetail ?? presented.detail }
+                : presented;
+            })()
+          : !query.trim() && providerColumn && !previewProvider?.loading && previewIsActive && failure
+            ? { title: failure, hint: failureHint, detail: failureDetail }
+            : undefined;
+        if (issueCard) {
+          return (
+            <div className="flex flex-col items-start gap-2.5 px-2.5 py-3 text-left">
+              <div className="flex w-full items-start gap-2 rounded-control bg-danger/10 px-3 py-2.5">
+                <IconTriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
+                <Tip label={issueCard.detail ? <span className="block max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-mono text-2xs">{issueCard.detail}</span> : undefined} side="top" disabled={!issueCard.detail}>
+                  <div className="min-w-0 flex-1">
+                    <div className="line-clamp-3 text-xs font-medium leading-snug text-fg [overflow-wrap:anywhere]">{issueCard.title}</div>
+                    {issueCard.hint && <p className="mt-1 text-2xs leading-relaxed text-fg-3 [overflow-wrap:anywhere]">{issueCard.hint}</p>}
+                  </div>
+                </Tip>
+              </div>
+              {previewIsActive && onRetry && (
+                <Button size="xs" variant="secondary" disabled={loading || refreshing} onClick={onRetry}>
+                  <IconRotateCw aria-hidden className="size-3" />
+                  {host?.retry}
+                </Button>
+              )}
+            </div>
+          );
+        }
+        return (
+          <div className="px-2 py-6 text-center text-sm text-fg-3">
+            {query.trim() ? alternateChoices ? host?.noMatches : 'No matching models'
+              : providerColumn && previewProvider?.loading ? 'Loading…'
                 : 'No models available'}
-        </div>
-      )}
+          </div>
+        );
+      })()}
     </div>
   );
 
@@ -852,6 +901,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
     </div>
   ) : null;
   const hasFallbackSpace = Boolean(!inlineParams && modelFallback);
+  const showTopFailure = Boolean(failure && previewIsActive && (!providerColumn || Boolean(selectableModels?.length) || Boolean(query.trim())));
 
   // On mobile the sheet needs its own scroll lock; on desktop let Popover inherit modal state when inside a Dialog.
   const picker = (
@@ -903,11 +953,17 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           </div>
         )}
         {!inlineParams && fallbackBanner}
-        {/* The failure is the active agent's; another one previewed brings its own note in the list. */}
-        {failure && previewIsActive && (
-          <div role="status" className="flex shrink-0 items-center gap-2 edge-b px-3 py-1.5 text-2xs text-fg-3">
-            <Tip label={failureDetail}><span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words">{failure}</span></Tip>
-            {onRetry && <Button size="xs" variant="quiet" className="-my-1 shrink-0" disabled={loading || refreshing} onClick={onRetry}>{host?.retry}</Button>}
+        {/* The failure is the active agent's; when a provider column is empty it renders inside that pane instead. */}
+        {showTopFailure && (
+          <div role="status" className="flex shrink-0 items-start gap-2 edge-b bg-danger/10 px-3 py-2 text-xs text-fg-2">
+            <IconTriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-danger" />
+            <Tip label={failureDetail ? <span className="block max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-mono text-2xs">{failureDetail}</span> : undefined} side="top" disabled={!failureDetail}>
+              <div className="min-w-0 flex-1">
+                <div className="line-clamp-2 font-medium leading-snug text-fg [overflow-wrap:anywhere]">{failure}</div>
+                {failureHint && <p className="mt-0.5 line-clamp-2 text-2xs leading-snug text-fg-3 [overflow-wrap:anywhere]">{failureHint}</p>}
+              </div>
+            </Tip>
+            {onRetry && <Button size="xs" variant="quiet" className="-my-0.5 shrink-0" disabled={loading || refreshing} onClick={onRetry}>{host?.retry}</Button>}
           </div>
         )}
         {providerColumn ? (

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { flatNativeModelVariant, nativeModelCatalogFromVariants, normalizeNativeModelSelection } from './model-catalog.js';
+import { describeModelListFailure } from './model-list.js';
 import { decodeAvailableModels } from './model-parameters.js';
 
 describe('normalizeNativeModelSelection', () => {
@@ -98,6 +99,18 @@ describe('normalizeNativeModelSelection', () => {
     const fastSelector = 'native-alias[context=1m,reasoning_effort=high,fast=true]';
     const fast = aliased.map(model => ({ ...model, variants: [...model.variants, { values: { fast: 'true' }, selector: fastSelector, defaultNonMax: false }] }));
     expect(() => normalizeNativeModelSelection(fastSelector, entries, fast)).toThrow('The native CLI does not support Fast for this model');
+  });
+});
+
+describe('describeModelListFailure', () => {
+  it('keeps non-zero CLI failures in ASCII so downstream failure classification stays intact', () => {
+    const reason = describeModelListFailure(
+      { code: 1, stdout: '', stderr: "Error: Authentication required. Run 'agent login', pass --api-key/--auth-token/--api-key-file, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN/CURSOR_API_KEY_FILE.\n", timedOut: false },
+      'agent',
+      20_000,
+    );
+    expect(reason).toBe("CLI exited with code 1: Error: Authentication required. Run 'agent login', pass --api-key/--auth-token/--api-key-file, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN/CURSOR_API_KEY_FILE.");
+    expect(reason).not.toMatch(/\p{Script=Han}/u);
   });
 });
 

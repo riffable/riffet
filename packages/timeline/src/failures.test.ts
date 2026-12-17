@@ -21,6 +21,7 @@ describe('classifyFailure', () => {
     expect(classifyFailure('exceeded retry limit, last status: 429 Too Many Requests')).toBe('rate_limit');
     expect(classifyFailure('API Error: Request rejected (429) · upstream account quota exhausted')).toBe('rate_limit');
     expect(classifyFailure('model returned HTTP 401: authentication failed')).toBe('auth');
+    expect(classifyFailure("CLI exited with code 1: Error: Authentication required. Run 'agent login', pass --api-key/--auth-token/--api-key-file, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN/CURSOR_API_KEY_FILE.")).toBe('auth');
     expect(classifyFailure('unexpected status 404 Not Found: unknown path /responses')).toBe('endpoint_not_found');
     expect(classifyFailure('This request was blocked by our safety systems.')).toBe('safety');
     expect(classifyFailure('Unauthorized request. The provider refused to serve this request based on the content')).toBe('safety');

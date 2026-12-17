@@ -24,7 +24,16 @@ export function ModelPicker(props: ModelPickerProps) {
       fallback: (fallbackActualLabel, fallbackOriginalLabel) => fallbackOriginalLabel
         ? t`已由 ${fallbackOriginalLabel} 降级为 ${fallbackActualLabel}` : t`当前已切换为 ${fallbackActualLabel}`,
       failure: presentedCatalogError ? t`无法读取模型列表：${presentedCatalogError.title}` : undefined,
+      failureHint: presentedCatalogError?.hint,
       failureDetail: presentedCatalogError?.detail,
+      presentIssue: (issue: string) => {
+        const presented = presentFailure(issue);
+        return {
+          title: presented.title,
+          ...(presented.hint ? { hint: presented.hint } : {}),
+          ...(presented.detail ? { detail: presented.detail } : {}),
+        };
+      },
       empty: t`没有可用模型`, reload: t`重新加载模型列表`, retry: t`重试`,
       searchMembers: t`搜索成员或模型`, members: t`成员与模型`, noMatches: t`没有匹配的成员或模型`, chooseMember: t`选择成员或模型`,
     }}
