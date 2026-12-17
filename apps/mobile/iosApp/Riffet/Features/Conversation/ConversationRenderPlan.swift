@@ -56,8 +56,13 @@ enum ConversationRenderPlan {
         case toolRun(ToolRun)
         /// `nested`: a member of an open tool run, drawn under its hairline.
         case item(any TimelineItem, process: TimelineRowProcess, nested: Bool)
+        /// Expanded detail body for a tool or background shell job, split into its own cell so the
+        /// UIKit header cell never reloads or jumps when toggled.
+        case toolDetail(TimelineItemTool, process: TimelineRowProcess, nested: Bool)
         /// Adjacent completed tool calls sharing a `mergeKey`, drawn as one `×N` row.
         case mergedTools(ToolRunGroupEntryMerged, process: TimelineRowProcess, nested: Bool)
+        /// Expanded detail body for a merged `×N` tool group.
+        case mergedDetail(ToolRunGroupEntryMerged, process: TimelineRowProcess, nested: Bool)
         case footer(TimelineRowProcess)
     }
 
@@ -110,9 +115,25 @@ enum ConversationRenderPlan {
         let stale = !process.turnActive
         var previous: (any TimelineItem)?
         var index = 0
+        func appendToolDetailIfOpen(_ item: any TimelineItem, nested: Bool) {
+            guard let disclosureState, let tool = item as? TimelineItemTool else { return }
+            if let job = tool.job {
+                guard disclosureState["job." + job.toolCallId] == true else { return }
+                result.append(Entry(id: childID(role: "detail", row: key, item: tool.key), rowKey: key, topSpacing: 0,
+                                    isLastInRow: false, content: .toolDetail(tool, process: process, nested: nested)))
+                return
+            }
+            guard disclosureState["tool.\(tool.key).expanded"] == true else { return }
+            let pres = memo.value(item: tool, root: root, stale: stale)
+            let opens = !pres.opensSubagent && (pres.hasDetails || currentToolActivity(item: tool)?.kind == .backgroundTask)
+            guard opens else { return }
+            result.append(Entry(id: childID(role: "detail", row: key, item: tool.key), rowKey: key, topSpacing: 0,
+                                isLastInRow: false, content: .toolDetail(tool, process: process, nested: nested)))
+        }
         func child(_ item: any TimelineItem) {
             result.append(Entry(id: childID(role: "item", row: key, item: item.key), rowKey: key, topSpacing: spacing(for: item, after: previous),
                                 isLastInRow: false, content: .item(item, process: process, nested: false)))
+            appendToolDetailIfOpen(item, nested: false)
             previous = item
         }
         while index < items.count {
@@ -136,9 +157,14 @@ enum ConversationRenderPlan {
                     case let .single(single):
                         result.append(Entry(id: childID(role: "item", row: key, item: single.item.key), rowKey: key, topSpacing: 0,
                                             isLastInRow: false, content: .item(single.item, process: process, nested: true)))
+                        appendToolDetailIfOpen(single.item, nested: true)
                     case let .merged(merged):
                         result.append(Entry(id: childID(role: "merged", row: key, item: merged.key), rowKey: key, topSpacing: 0,
                                             isLastInRow: false, content: .mergedTools(merged, process: process, nested: true)))
+                        if disclosureState?["merged.\(merged.key).expanded"] == true {
+                            result.append(Entry(id: childID(role: "mergedDetail", row: key, item: merged.key), rowKey: key, topSpacing: 0,
+                                                isLastInRow: false, content: .mergedDetail(merged, process: process, nested: true)))
+                        }
                     }
                 }
             }
@@ -189,6 +215,7 @@ enum ConversationRenderPlan {
         switch onEnum(of: item) {
         case .tool: true
         case let .thought(thought): thought.channel != .narration
+        case let .activity(activity): activity.activity.kind == .backgroundTask || activity.activity.kind == .compaction
         default: false
         }
     }
@@ -221,7 +248,7 @@ extension ConversationRenderPlan.Entry {
         case let .toolRun(run): run.open ? [] : run.items.map(\.key)
         case let .item(item, _, _): [item.key]
         case let .mergedTools(group, _, _): group.items.map(\.key)
-        case .processHeader, .footer: []
+        case .toolDetail, .mergedDetail, .processHeader, .footer: []
         }
     }
 
@@ -247,20 +274,46 @@ extension ConversationRenderPlan.Entry {
 
 extension ConversationRenderPlan {
     /// What can change an entry's rendering without its identity changing.
-    static func revision(_ entry: Entry, speed: SpeedTag?) -> AnyHashable {
+    @MainActor
+    static func revision(_ entry: Entry, speed: SpeedTag?, disclosureState: ConversationDisclosureState? = nil) -> AnyHashable {
         var hasher = Hasher()
         switch entry.content {
         case let .row(row):
             hasher.combine(ObjectIdentifier(row as AnyObject))
-            // Only a terminal result's footer draws the speed. Speeds arrive with the runs, after the
-            // rows: in every row's revision, they reconfigured and refitted each answer once per open.
-            if let single = row as? TimelineRowSingle, single.item is TimelineItemStatus, single.footer == .shown {
+            // Assistant, standalone tool, and terminal status rows display speed in their footer once settled.
+            if let single = row as? TimelineRowSingle,
+               (single.item is TimelineItemAssistant || single.item is TimelineItemStatus || single.item is TimelineItemTool),
+               single.footer == .shown {
                 hasher.combine(speed?.label ?? ""); hasher.combine(speed?.estimated ?? false)
             }
         case let .processHeader(process, open): hasher.combine(ObjectIdentifier(process)); hasher.combine(open)
         case let .toolRun(run): hasher.combine(run.open); for item in run.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
-        case let .item(item, process, nested): hasher.combine(ObjectIdentifier(item as AnyObject)); hasher.combine(process.turnActive); hasher.combine(nested)
-        case let .mergedTools(group, _, nested): hasher.combine(nested); hasher.combine(group.key); hasher.combine(group.items.count); hasher.combine(group.failed); for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
+        case let .item(item, process, nested):
+            hasher.combine(ObjectIdentifier(item as AnyObject))
+            hasher.combine(process.turnActive)
+            hasher.combine(nested)
+            if item is TimelineItemTool {
+                hasher.combine(disclosureState?.isItemOpen(item) ?? false)
+            }
+        case let .toolDetail(tool, process, nested):
+            hasher.combine(ObjectIdentifier(tool))
+            hasher.combine(process.turnActive)
+            hasher.combine(nested)
+        case let .mergedTools(group, _, nested):
+            hasher.combine(nested)
+            hasher.combine(group.key)
+            hasher.combine(group.items.count)
+            hasher.combine(group.failed)
+            hasher.combine(group.running)
+            hasher.combine(disclosureState?["merged.\(group.key).expanded"] == true)
+            for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
+        case let .mergedDetail(group, process, nested):
+            hasher.combine(nested)
+            hasher.combine(process.turnActive)
+            hasher.combine(group.key)
+            hasher.combine(group.items.count)
+            hasher.combine(group.failed)
+            for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
         case let .footer(process): hasher.combine(ObjectIdentifier(process)); hasher.combine(speed?.label ?? ""); hasher.combine(speed?.estimated ?? false)
         }
         return hasher.finalize()
@@ -285,10 +338,16 @@ struct ConversationEntryView: View {
         case let .toolRun(run):
             ConversationToolRunHeader(run: run)
         case let .item(item, process, nested):
-            ConversationTimelineItem(item: item, workbench: workbench, projectID: projectID, active: process.turnActive, parentItems: parentItems, showsFooter: false)
+            ConversationTimelineItem(item: item, workbench: workbench, projectID: projectID, active: process.turnActive, parentItems: parentItems, showsFooter: false, inlineToolDetail: false)
                 .modifier(ConversationRunNesting(nested: nested))
-        case let .mergedTools(group, _, nested):
-            ConversationMergedTool(group: group, workbench: workbench, projectID: projectID)
+        case let .toolDetail(tool, process, nested):
+            ConversationToolDetailEntry(item: tool, workbench: workbench, projectID: projectID, active: process.turnActive)
+                .modifier(ConversationRunNesting(nested: nested))
+        case let .mergedTools(group, process, nested):
+            ConversationMergedTool(group: group, workbench: workbench, projectID: projectID, active: process.turnActive, inlineDetail: false)
+                .modifier(ConversationRunNesting(nested: nested))
+        case let .mergedDetail(group, process, nested):
+            ConversationMergedToolDetailEntry(group: group, workbench: workbench, projectID: projectID, active: process.turnActive)
                 .modifier(ConversationRunNesting(nested: nested))
         case let .footer(process):
             if let answer = process.answerText { ConversationCopyActions(text: answer, endedAt: ServerTime.date(process.endedAt), speed: speed) }
@@ -297,18 +356,15 @@ struct ConversationEntryView: View {
 
 }
 
-/// One line naming what a run of calls did (`Run 5 · Read 1  +12 −4`), on the tool rows' pitch with its icon in
-/// their glyph lane; the calls open beneath it (Android `ToolRun.kt`).
+/// One line naming what a run of calls did (`Run 5 · Read 1  +12 −4`), on the unified 32pt disclosure pitch
+/// with its 14pt icon centred in the 16pt slot; the calls open beneath it (Android `ToolRun.kt`).
 struct ConversationToolRunHeader: View {
     let run: ConversationRenderPlan.ToolRun
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
-    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
-    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
-    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.monoMeta.baseSize
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = TranscriptRowMetrics.iconSize
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight = TranscriptRowMetrics.rowHeight
     var body: some View {
         Button {
             readAction()
@@ -317,20 +373,21 @@ struct ConversationToolRunHeader: View {
             HStack(spacing: 0) {
                 Image(systemName: ConversationToolHeader.symbol(kind: run.summary.primaryIcon))
                     .font(.system(size: iconSize)).foregroundStyle(palette.fg4)
-                    .frame(width: RiffetTranscript.rowIconSlot, alignment: .leading)
-                Text(run.summary.title).font(.system(size: textSize)).foregroundStyle(palette.fg3).lineLimit(1)
+                    .frame(width: TranscriptRowMetrics.iconSlot, height: rowHeight, alignment: .center)
+                Spacer().frame(width: TranscriptRowMetrics.iconGap)
+                Text(run.summary.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).lineLimit(1)
                 if run.summary.totalAdded > 0 {
-                    Text(verbatim: "+\(run.summary.totalAdded)").font(RiffetMono.font(size: metaSize)).foregroundStyle(palette.success).fixedSize()
-                        .padding(.leading, RiffetTranscript.metaGap)
+                    Text(verbatim: "+\(run.summary.totalAdded)").riffetFont(.monoSmall).foregroundStyle(palette.success).fixedSize()
+                        .padding(.leading, TranscriptRowMetrics.badgeGap)
                 }
                 if run.summary.totalRemoved > 0 {
-                    Text(verbatim: "−\(run.summary.totalRemoved)").font(RiffetMono.font(size: metaSize)).foregroundStyle(palette.danger).fixedSize()
-                        .padding(.leading, run.summary.totalAdded > 0 ? RiffetTranscript.chevronGap : RiffetTranscript.metaGap)
+                    Text(verbatim: "−\(run.summary.totalRemoved)").riffetFont(.monoSmall).foregroundStyle(palette.danger).fixedSize()
+                        .padding(.leading, TranscriptRowMetrics.badgeGap)
                 }
-                TranscriptChevron(open: run.open).padding(.leading, RiffetTranscript.chevronGap)
+                TranscriptChevron(open: run.open).padding(.leading, TranscriptRowMetrics.chevronGap)
                 Spacer(minLength: 0)
             }
-            .frame(height: line).padding(.vertical, (pitch - line) / 2).contentShape(Rectangle())
+            .frame(minHeight: rowHeight).contentShape(Rectangle())
         }
         .buttonStyle(RiffetDimPressStyle())
         .accessibilityLabel(run.summary.title)
@@ -338,16 +395,19 @@ struct ConversationToolRunHeader: View {
     }
 }
 
-/// A call inside an open run: it hangs off a hairline under the run's icon, its own icon one glyph lane further in
-/// (Android `NestedDetail`).
+/// A call inside an open run: it hangs off a hairline centred under the run's 16pt icon, its own icon
+/// aligned to the run's 24pt text column (Android `NestedDetail`).
 struct ConversationRunNesting: ViewModifier {
     let nested: Bool
     @Environment(\.palette) private var palette
     func body(content: Content) -> some View {
         if nested {
-            content.padding(.leading, RiffetTranscript.rowIconSlot)
+            content.padding(.leading, TranscriptRowMetrics.textColumn)
                 .background(alignment: .leading) {
-                    Rectangle().fill(palette.line).frame(width: 1).padding(.leading, RiffetTranscript.rowIcon / 2 + 2)
+                    Rectangle()
+                        .fill(palette.line)
+                        .frame(width: TranscriptRowMetrics.hairlineWidth)
+                        .padding(.leading, TranscriptRowMetrics.hairlineOffset)
                 }
         } else {
             content

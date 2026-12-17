@@ -52,8 +52,44 @@ struct ConversationResyncItem: View {
     }
 }
 
-/// What the details' ⋯ adds on the 团队 tab's root, where the bar has no ⋯: the bar menu's 会话目录, plugin actions,
-/// 会话选项 and 重新同步, worked out by the conversation that owns them.
+/// Runtime plugin actions rendered as a dedicated section inside `ConversationDetails`
+/// (matching Android `SessionDetailsPane` runtimeControl section).
+struct ConversationRuntimeActionsSection: View {
+    let workbench: Workbench
+    let session: Session
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let blocked = workbench.control?.blockage != nil
+        let actions = (workbench.runtimeControl?.actions ?? []).filter {
+            !blocked || ($0.id != "apply-config" && $0.id != "discard-pending-config")
+        }
+        if session.archivedAt == nil, workbench.selected?.id == session.id,
+           workbench.connection is RiffetConnectionStateLive, !actions.isEmpty {
+            Section {
+                ForEach(actions, id: \.id) { action in
+                    let disabled = action.disabled?.boolValue == true || workbench.runtimeActionPending
+                    RiffetPaneRow(
+                        title: localizedText(action.label, fallback: action.id),
+                        titleColor: palette.accent,
+                        subtitle: action.hint.flatMap { $0.isEmpty ? nil : localizedText($0, fallback: "") },
+                        subtitleLines: 2,
+                        first: action.id == actions.first?.id,
+                        last: action.id == actions.last?.id,
+                        enabled: !disabled,
+                        dimWhenDisabled: true,
+                        action: { Task { await workbench.runRuntimeAction(action, sessionID: session.id) } }
+                    ) {
+                        RiffetPaneIcon(symbol: "puzzlepiece.extension", color: palette.accent)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the details' ⋯ adds when the conversation bar opens details via `info.circle` instead of a ⋯ menu:
+/// 会话目录, plugin actions, 会话选项 and 重新同步, worked out by the conversation that owns them.
 struct ConversationMenuExtras {
     /// Opens the outline once the details have gone.
     let openOutline: () -> Void

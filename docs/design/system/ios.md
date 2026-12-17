@@ -133,7 +133,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。团队页的根页是成员的会话（下面「团队」）。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
 | 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话与子 Agent 压栈，压栈后收起 Tab 栏 | `navigationDestination` |
 | 平板窗口 | 按窗口宽度排栏，四个目的地进左栏。会话详情可在右栏常驻或浮层显示。栏间省去分隔线，正文和输入区居中限宽。侧栏和窗口变化按 [移动端页面](mobile.md) §9.10 | `NavigationSplitView` 或自排分栏，尺寸取 `MOBILE_ADAPTIVE` |
-| 手机会话详情 | 由会话标题打开的 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7 | `Features/Conversation/ConversationView.swift` 的 `ConversationInformation` |
+| 手机会话详情 | 由顶栏右侧 `info.circle`（成员会话为 `person.crop.circle`）或点击会话标题打开的系统 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7（含运行时扩展操作分区、绿红产出统计与已归档快捷恢复），会话级 `⋯` 菜单统一收口在详情页顶栏右侧；面板卡片行统一走 `Design/RiffetPane.swift` 的 `RiffetPaneRow` / `RiffetPaneMoreRow`（固定 `22pt` 前导图标槽、`16pt` 行边距、右侧 `fg4` 箭头） | `Features/Conversation/ConversationDetails.swift`、`ConversationView.swift`、`Design/RiffetPane.swift` |
 
 - 返回：系统返回按钮与边缘右滑，不隐藏返回按钮。会被未保存改动拦住的编辑页是 sheet，不在压栈页里拦返回（§3.2）。
 - 滑动：列表行的 `swipeActions` 是 iOS 的约定，可以用（Android 不用）。每个滑动操作在长按菜单或详情页里也有，滑动只是捷径；危险操作 `allowsFullSwipe: false`，能撤销的除外。

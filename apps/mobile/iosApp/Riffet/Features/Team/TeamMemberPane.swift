@@ -108,13 +108,7 @@ struct MemberSessionsSection: View {
                                      groupEdges: (session.id == all.first?.id, all.count <= 3 && session.id == all.last?.id)) { open(session.id) }
                 }
                 if all.count > 3 {
-                    Button { go(.sessions) } label: {
-                        HStack(spacing: 8) {
-                            Text(String(localized: "全部 \(all.count) 个", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
-                        }.contentShape(Rectangle())
-                    }.riffetGroupedPress(first: false, last: true)
+                    RiffetPaneMoreRow(title: String(localized: "全部 \(all.count) 个", bundle: .riffet)) { go(.sessions) }
                 }
             } header: { RiffetSectionTitle(String(localized: "会话", bundle: .riffet), figure: figure) }
         }

@@ -82,6 +82,7 @@ struct ConversationView: View {
     /// Process blocks the fold rule keeps open (`canAutoFold` false), to see the pass one may fold.
     @State private var heldProcesses: Set<String> = []
     @State private var disclosureState = ConversationDisclosureState()
+    @State private var marksRevision = 0
     @State private var rowCache = TranscriptRowCache()
     @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var presence = PagePresence()
@@ -441,6 +442,12 @@ struct ConversationView: View {
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
                 .environment(\.conversationQuote, { quote($0, into: draft) })
+                .environment(\.conversationMarkActions, workbench.marks.map { marks in
+                    ConversationMarkActions(
+                        isMarked: { marks.messageMark(sessionId: sessionID, item: $0) != nil },
+                        toggle: { item, text in toggleReplyMark(item: item, text: text) }
+                    )
+                })
                 .environment(\.conversationRetryFailedRun, ConversationWorkbenchCommands.retryFailedRunHandler(for: session, workbench: workbench, beforeSend: jumpToLatest))
                 .environment(\.conversationFailureRecovery, { target in failureRecovery(target, for: session) })
                 .environment(\.conversationFeedbackActive, feedbackVisible)
@@ -469,6 +476,20 @@ struct ConversationView: View {
         }
         .onChange(of: ready) { _, loaded in if loaded { observeInteraction() } }
         .onChange(of: processVersion, initial: true) { _, _ in updateProcessExpansion() }
+        .task(id: "\(sessionID)|\(workbench.marks.map(ObjectIdentifier.init)?.hashValue ?? 0)") {
+            guard let marks = workbench.marks else { return }
+            marks.watch(sessionId: sessionID)
+            defer { marks.unwatch(sessionId: sessionID) }
+            var last = marks.marks(sessionId: sessionID)
+            for await _ in marks.bySession {
+                guard !Task.isCancelled else { return }
+                let next = marks.marks(sessionId: sessionID)
+                if next != last {
+                    last = next
+                    marksRevision &+= 1
+                }
+            }
+        }
         .onChange(of: rows.first?.key) { _, _ in
             if focusSequence != nil && !didFocusMessage { focusMessage() }
             resolvePendingJump()
@@ -598,8 +619,8 @@ struct ConversationView: View {
                             afterClose: { afterDetails = $0 },
                             embedded: embedded, docked: embedded && padLayout.inspectorDocked,
                             dismissPane: { padScene?.inspectorOpen = false },
-                            menuExtras: teamTitle == nil ? nil : ConversationMenuExtras(openOutline: { outline = true }, hasTurns: hasAnyTurns,
-                                                                                         blocked: blockage != nil, resync: resyncOffered),
+                            menuExtras: ConversationMenuExtras(openOutline: { outline = true }, hasTurns: hasAnyTurns,
+                                                               blocked: blockage != nil, resync: resyncOffered),
                             paneSubagent: $inlineSubagent)
     }
 
@@ -671,7 +692,8 @@ struct ConversationView: View {
             working: workbench.working, agents: agents, workflows: workflows,
             loadingNewer: workbench.loadingNewerHistory, newerError: workbench.newerHistoryError,
             supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records,
-            disclosureVersion: disclosureState.version, toolRunVersion: ConversationToolRunChoices.shared.version
+            disclosureVersion: disclosureState.version, toolRunVersion: ConversationToolRunChoices.shared.version,
+            marksRevision: marksRevision
         )
         if let cached = rowCache.hit(fingerprint: planFingerprint) {
             probe.entries = rowCache.cachedEntries
@@ -763,17 +785,22 @@ struct ConversationView: View {
                 }
             }()
             let highlight = find.flatMap { found in Self.findHighlight(found, in: entry) }
-            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision)
-            if let prose = TranscriptNativeRow.proseContent(entry, speed: speed, highlight: highlight) {
+            let marks = workbench.marks
+            let assistantForMark: TimelineItemAssistant? = if case let .row(row) = entry.content,
+                let single = row as? TimelineRowSingle, let assistant = single.item as? TimelineItemAssistant { assistant } else { nil }
+            let isMarked = assistantForMark.map { marks?.messageMark(sessionId: sessionID, item: $0) != nil } ?? false
+            let canMark = assistantForMark.map { marks != nil && SessionMarksKt.markable(item: $0) } ?? false
+            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed, disclosureState: disclosureState), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision, isMarked, canMark)
+            if let prose = TranscriptNativeRow.proseContent(entry, speed: speed, highlight: highlight, marked: isMarked, canMark: canMark) {
                 appendProse(entry.id, revision: revision, highlight: highlight, content: prose)
             } else if highlight == nil, let native = TranscriptNativeRow.make(
                 entry: entry,
-                session: session,
+                projectID: session.projectId,
                 workbench: workbench,
                 disclosureState: disclosureState,
                 toolPresentations: toolPresentations,
                 toggleProcess: { process, open in followsTail = false; userScrolled = true; processExpansion[process.key] = !open },
-                expandTool: { key in followsTail = false; userScrolled = true; disclosureState[key] = true },
+                toggleDisclosure: { key in followsTail = false; userScrolled = true; disclosureState[key] = !(disclosureState[key] ?? false) },
                 quoteText: { text in quote(text, into: draft) },
                 selectText: { text in selection = ConversationSelection(text: text) }
             ) {
@@ -789,11 +816,14 @@ struct ConversationView: View {
         }
         if let label = workingLabel {
             append("working", revision: label, top: 12,
-                   content: HStack(spacing: 8) {
-                ProgressView().controlSize(.small).tint(palette.fg3).frame(width: 18)
+                   content: HStack(spacing: TranscriptRowMetrics.iconGap) {
+                TurningArc(color: palette.accent)
+                    .frame(width: TranscriptRowMetrics.iconSize, height: TranscriptRowMetrics.iconSize)
+                    .frame(width: TranscriptRowMetrics.iconSlot)
                 Text(label).riffetFont(.label, weight: .regular).lineLimit(1)
                 Spacer(minLength: 0)
-            }.foregroundStyle(palette.fg3)
+            }.frame(minHeight: TranscriptRowMetrics.rowHeight)
+                .foregroundStyle(palette.fg3)
                 .accessibilityElement(children: .ignore).accessibilityLabel(label)
                 .accessibilityIdentifier("conversationWorking"))
         }
@@ -804,11 +834,15 @@ struct ConversationView: View {
             // Opens the information sheet, where the subagents and background tasks are listed.
             append("background", revision: rowRevision(agents, workflows), top: 12,
                    content: Button { if padLayout.isTablet { padScene?.inspectorOpen = true } else { information = true } } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(palette.fg4).frame(width: 8, height: 8).frame(width: 18)
+                HStack(spacing: TranscriptRowMetrics.iconGap) {
+                    Circle()
+                        .fill(palette.fg4)
+                        .frame(width: TranscriptRowMetrics.dotSize, height: TranscriptRowMetrics.dotSize)
+                        .frame(width: TranscriptRowMetrics.iconSlot)
                     Text(label).riffetFont(.label, weight: .regular)
                     Spacer(minLength: 0)
-                }.foregroundStyle(palette.fg3).contentShape(Rectangle())
+                }.frame(minHeight: TranscriptRowMetrics.rowHeight)
+                    .foregroundStyle(palette.fg3).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel(label)
                 .accessibilityIdentifier("conversationBackground"))
         }
@@ -847,8 +881,31 @@ struct ConversationView: View {
         }
         actions.quote = { quote($0, into: draft) }
         actions.selectText = { selection = ConversationSelection(text: $0) }
+        actions.toggleMark = { key in toggleReplyMark(key: key) }
         actions.block = { [workbench] block in TranscriptNativeRow.proseBlock(block, workbench: workbench, projectID: projectID) }
         return actions
+    }
+
+    private func toggleReplyMark(key: String) {
+        guard let item = workbench.grouping?.items.first(where: { $0.key == key }) as? TimelineItemAssistant else { return }
+        toggleReplyMark(item: item, text: item.text)
+    }
+
+    private func toggleReplyMark(item: any TimelineItem, text: String) {
+        guard let marks = workbench.marks else { return }
+        let sid = sessionID
+        Task {
+            do {
+                if let saved = marks.messageMark(sessionId: sid, item: item) {
+                    try await marks.delete(ids: [saved.id])
+                } else {
+                    _ = try await marks.create(sessionId: sid, kind: "message", item: item, text: text,
+                                               quote: nil, asset: nil, color: nil, generation: nil)
+                }
+            } catch {
+                RiffetToastCenter.shared.error(error.riffetMessage)
+            }
+        }
     }
 
     private func rowRevision(_ values: AnyHashable...) -> AnyHashable {
@@ -1036,53 +1093,12 @@ struct ConversationView: View {
                 ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
             }
         }
-        if member != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { information = true } label: { Image(systemName: teamTitle == nil ? "person.crop.circle" : "info.circle") }
-                    .accessibilityLabel(teamTitle == nil ? String(localized: "成员信息", bundle: .riffet) : String(localized: "会话信息", bundle: .riffet))
-            }
-        }
-        if teamTitle == nil {
         ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                // Behind a type boundary so the page type stays shallow (riffetTypeBoundary). The first level stays
-                // within RiffetMenuLimit.rows: the frequent places are one row of icons (as in the details panel),
-                // the less frequent ones a submenu, and a state's fix is the page's notice, not an item here.
-                Group {
-                // The assistant's directory is not code: no files, changes, rename or pin. Its agent's terminal stays.
-                let codeless = inAssistant(session)
-                ControlGroup {
-                    Button(String(localized: "查找", bundle: .riffet), systemImage: "magnifyingglass") { workbench.store.find.open(readingPos: nil) }.accessibilityIdentifier("conversationFind")
-                    Button("会话目录", systemImage: "list.bullet") { outline = true }.disabled(!hasAnyTurns).accessibilityIdentifier("conversationOutline")
-                    if supportsTerminal { Button("终端", systemImage: "terminal") { openSessionTerminal(session) } }
-                }
-                // A quick chat's project is the server's own empty directory, not something to browse.
-                if session.agentID != AgentID.chat, !codeless, let project = workbench.project(session.projectId) {
-                    NavigationLink { ProjectFilesView(workbench: workbench, project: project) } label: { Label("项目文件", systemImage: "folder") }
-                    NavigationLink { ProjectChangesView(workbench: workbench, project: project) } label: { Label("项目变更", systemImage: "point.3.connected.trianglepath.dotted") }
-                }
-                ConversationPluginItems(workbench: workbench, sessionID: sessionID, blocked: blockage != nil)
-                Divider()
-                if !codeless {
-                    Button("重命名", systemImage: "pencil") { renameTitle = session.title; renaming = true }
-                    Button(session.pinnedAt != nil ? "取消置顶" : "置顶会话", systemImage: session.pinnedAt != nil ? "pin.slash" : "pin") { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } }
-                }
-                Menu("更多", systemImage: "ellipsis.circle") {
-                    ConversationOptionsLink(workbench: workbench, session: session)
-                    if session.agentID != AgentID.chat, !codeless, session.archivedAt == nil, session.nativeSessionId != nil, session.terminalHold == nil {
-                        Button("在终端恢复…", systemImage: "apple.terminal") { terminalResume = true }
-                    }
-                    // The notice's one action is 打开终端 then; syncing again stays reachable here.
-                    if resyncOffered { ConversationResyncItem(workbench: workbench) }
-                }
-                Divider()
-                Button(session.archivedAt == nil ? "归档会话" : "恢复会话", systemImage: session.archivedAt == nil ? "archivebox" : "arrow.uturn.backward") { Task { await workbench.update(session, archived: session.archivedAt == nil) } }
-                if workbench.list.canDeleteSessions {
-                    Button("删除…", systemImage: "trash", role: .destructive) { Task { await workbench.requestDeletion(session) } }.disabled(workbench.deletionLoading != nil)
-                }
-            }.riffetTypeBoundary()
-            } label: { Image(systemName: "ellipsis") }.accessibilityLabel("会话菜单")
-        }
+            Button { information = true } label: {
+                Image(systemName: member != nil && teamTitle == nil ? "person.crop.circle" : "info.circle")
+            }
+            .accessibilityLabel(member != nil && teamTitle == nil ? String(localized: "成员信息", bundle: .riffet) : String(localized: "会话信息", bundle: .riffet))
+            .accessibilityIdentifier("conversationDetailsButton")
         }
     }
     /// The notice's one action is 打开终端 then; syncing again stays reachable in the ⋯ menu.

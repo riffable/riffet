@@ -971,17 +971,12 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     continue
                 }
                 if let native = row.native {
-                    let pitch = ceil(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: RiffetTranscript.rowPitch, compatibleWith: collection.traitCollection))
-                    switch native {
-                    case let .processHeader(_, _, top, _, _),
-                         let .toolRun(_, _, _, _, _, top, _, _),
-                         let .compactTool(_, _, _, _, _, _, _, _, _, _, _, top, _, _):
+                    if let top = native.singleLineTopSpacing {
+                        let pitch = ceil(UIFontMetrics(forTextStyle: .subheadline).scaledValue(for: TranscriptRowMetrics.rowHeight, compatibleWith: collection.traitCollection))
                         let height = top + pitch
                         layout.remember(height: height, width: width, for: id)
                         measuredFingerprints[id] = "\(row.revision)|\(environmentRevision)"
                         measured += height
-                    case .userBubble:
-                        break
                     }
                     continue
                 }

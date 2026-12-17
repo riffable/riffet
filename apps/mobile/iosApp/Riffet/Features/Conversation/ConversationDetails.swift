@@ -54,7 +54,7 @@ struct ConversationDetails: View {
     @State private var taskStatusBusy = false
     @Environment(\.teamNavigator) private var navigator
 
-    private enum Destination: Hashable { case files, file(String), changes, subagents, tasks, calls }
+    private enum Destination: Hashable { case files, file(String), changes, options, subagents, tasks, calls }
     private struct SubagentTarget: Hashable { let id: String; let name: String }
     private struct MarksWatch: Hashable { let sessionID: String; let source: ObjectIdentifier? }
 
@@ -256,7 +256,12 @@ struct ConversationDetails: View {
             if workbench.control?.blockage == nil, workbench.status?.profilePending?.boolValue == true {
                 RiffetNotice.section(.info, String(localized: "新配置将在后端重启后生效", bundle: .riffet))
             } else if current.archivedAt != nil {
-                RiffetNotice.section(.info, String(localized: "已归档", bundle: .riffet))
+                RiffetNotice.section(
+                    .info,
+                    String(localized: "已归档", bundle: .riffet),
+                    actionTitle: workbench.serverReachable ? String(localized: "恢复", bundle: .riffet) : nil,
+                    action: workbench.serverReachable ? { Task { await workbench.update(current, archived: false) } } : nil
+                )
             }
             Section { RiffetPaneTiles(actions: member == nil ? destinations : memberTiles, sidebar: embedded) }
             if member == nil, let assistant { Section { AssistantSetupRows(workbench: workbench, setup: assistant) } }
@@ -270,6 +275,7 @@ struct ConversationDetails: View {
             if !calledSessions.isEmpty { callsSection(calledSessions) }
             outputRows
             markRows
+            ConversationRuntimeActionsSection(workbench: workbench, session: current)
             if let member {
                 if let task = linkedTask {
                     Section { taskStatusRow(task, last: true) }
@@ -327,6 +333,11 @@ struct ConversationDetails: View {
                 if let extras = menuExtras, let member {
                     teamRootMenu(extras, member: member)
                 } else {
+                if let extras = menuExtras {
+                    Button(String(localized: "会话目录", bundle: .riffet), systemImage: "list.bullet") { close(extras.openOutline) }
+                        .disabled(!extras.hasTurns)
+                        .accessibilityIdentifier("conversationOutline")
+                }
                 if linkedTask != nil, workbench.api != nil {
                     Button(String(localized: "任务状态", bundle: .riffet), systemImage: "checklist") { editingTaskStatus = true }
                         .disabled(!online || taskStatusBusy)
@@ -338,6 +349,9 @@ struct ConversationDetails: View {
                     .disabled(!editable)
                     Button(String(localized: "重命名", bundle: .riffet), systemImage: "pencil") { close(rename) }
                         .disabled(!editable)
+                }
+                if menuExtras != nil {
+                    optionsMenuItem(current)
                 }
                 Button(archived ? String(localized: "恢复", bundle: .riffet) : String(localized: "归档", bundle: .riffet),
                        systemImage: archived ? "arrow.uturn.backward" : "archivebox") {
@@ -351,6 +365,9 @@ struct ConversationDetails: View {
                 if canResume {
                     Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
                         .disabled(!online)
+                }
+                if let extras = menuExtras, extras.resync {
+                    ConversationResyncItem(workbench: workbench)
                 }
                 if let member {
                     let memberPinned = member.pinned?.boolValue == true
@@ -398,7 +415,9 @@ struct ConversationDetails: View {
         let memberPinned = member.pinned?.boolValue == true
         ControlGroup {
             ForEach(destinations.filter { $0.symbol == "magnifyingglass" }) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
-            Button("会话目录", systemImage: "list.bullet") { close(extras.openOutline) }.disabled(!extras.hasTurns)
+            Button(String(localized: "会话目录", bundle: .riffet), systemImage: "list.bullet") { close(extras.openOutline) }
+                .disabled(!extras.hasTurns)
+                .accessibilityIdentifier("conversationOutline")
             ForEach(destinations.filter { $0.symbol == "terminal" }) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
         }
         ForEach(destinations.filter { $0.symbol != "magnifyingglass" && $0.symbol != "terminal" }) { item in
@@ -409,7 +428,7 @@ struct ConversationDetails: View {
             Task { await workbench.update(current, archived: !archived) }
         }
         .disabled(!online)
-        Menu("更多", systemImage: "ellipsis.circle") {
+        Menu(String(localized: "更多", bundle: .riffet), systemImage: "ellipsis.circle") {
             if linkedTask != nil, workbench.api != nil {
                 Button(String(localized: "任务状态", bundle: .riffet), systemImage: "checklist") { editingTaskStatus = true }
                     .disabled(!online || taskStatusBusy)
@@ -422,7 +441,7 @@ struct ConversationDetails: View {
                 Button(String(localized: "重命名", bundle: .riffet), systemImage: "pencil") { close(rename) }
                     .disabled(!editable)
             }
-            ConversationOptionsLink(workbench: workbench, session: current)
+            optionsMenuItem(current)
             if canResumeSession {
                 Button(String(localized: "恢复", bundle: .riffet), systemImage: "arrow.clockwise") { close(resumeSession) }
                     .disabled(!online)
@@ -473,11 +492,20 @@ struct ConversationDetails: View {
         }
     }
 
+    @ViewBuilder private func optionsMenuItem(_ current: Session) -> some View {
+        if embedded {
+            Button(String(localized: "会话选项", bundle: .riffet), systemImage: "slider.horizontal.3") { destination = .options }
+        } else {
+            ConversationOptionsLink(workbench: workbench, session: current)
+        }
+    }
+
     @ViewBuilder private func destinationPage(_ target: Destination) -> some View {
         switch target {
         case .files: if let project { ProjectFilesView(workbench: workbench, project: project) }
         case .file(let path): ConversationFilePage(workbench: workbench, projectID: current.projectId, path: path)
         case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
+        case .options: SessionOptionsView(workbench: workbench, session: current)
         case .subagents: allItems(subagents, title: String(localized: "子 Agent", bundle: .riffet))
         case .tasks: allItems(tasks, title: String(localized: "后台任务", bundle: .riffet))
         case .calls: allCalls(calledSessions)
@@ -518,13 +546,7 @@ struct ConversationDetails: View {
                 row(item, first: item.id == items.first?.id, last: items.count <= 3 && item.id == items.last?.id, full: false)
             }
             if items.count > 3 {
-                Button { destination = all } label: {
-                    HStack(spacing: RiffetMetrics.floatingGap) {
-                        Text(String(localized: "全部 \(items.count) 个", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
-                        Spacer(minLength: RiffetMetrics.floatingGap)
-                        Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
-                    }.contentShape(Rectangle())
-                }.riffetGroupedPress(first: false, last: true)
+                RiffetPaneMoreRow(title: String(localized: "全部 \(items.count) 个", bundle: .riffet)) { destination = all }
             }
         } header: {
             RiffetSectionTitle(title, figure: running > 0 ? String(localized: "\(Int32(running)) 个运行中 · 共 \(Int32(items.count))", bundle: .riffet) : "\(items.count)")
@@ -615,13 +637,7 @@ struct ConversationDetails: View {
                 )
             }
             if calls.count > 3 {
-                Button { destination = .calls } label: {
-                    HStack(spacing: RiffetMetrics.floatingGap) {
-                        Text(String(localized: "全部 \(calls.count) 个", bundle: .riffet)).riffetFont(.body).foregroundStyle(palette.fg)
-                        Spacer(minLength: RiffetMetrics.floatingGap)
-                        Image(systemName: "chevron.right").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
-                    }.contentShape(Rectangle())
-                }.riffetGroupedPress(first: false, last: true)
+                RiffetPaneMoreRow(title: String(localized: "全部 \(calls.count) 个", bundle: .riffet)) { destination = .calls }
             }
         } header: {
             RiffetSectionTitle(String(localized: "调用", bundle: .riffet), figure: figure)
@@ -653,26 +669,20 @@ struct ConversationDetails: View {
             if call.state == .failed { return (String(localized: "失败", bundle: .riffet), palette.danger) }
             return nil
         }()
-        return Button {
-            close { openSession(call.id) }
-        } label: {
-            HStack(spacing: RiffetMetrics.groupGap) {
-                calledSessionMark(call, member: localMember, serverID: serverID)
-                    .frame(width: RiffetMetrics.iconSlot, height: RiffetMetrics.iconSlot)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(2)
-                    Text(targetName).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
-                }
-                Spacer(minLength: RiffetMetrics.floatingGap)
-                if let trailing {
-                    Text(trailing.text).riffetFont(.caption).foregroundStyle(trailing.color).lineLimit(1)
-                }
-            }
-            .contentShape(Rectangle())
+        return RiffetPaneRow(
+            title: title,
+            titleLines: 2,
+            subtitle: targetName,
+            value: trailing?.text,
+            valueColor: trailing?.color,
+            first: first,
+            last: last,
+            enabled: !rowDisabled,
+            dimWhenDisabled: true,
+            action: { close { openSession(call.id) } }
+        ) {
+            calledSessionMark(call, member: localMember, serverID: serverID)
         }
-        .riffetGroupedPress(first: first, last: last)
-        .disabled(rowDisabled)
-        .opacity(rowDisabled ? 0.5 : 1)
     }
 
     @ViewBuilder private func calledSessionMark(_ call: Session, member: AgentMember?, serverID: String) -> some View {
@@ -683,7 +693,7 @@ struct ConversationDetails: View {
         } else if call.state == .failed {
             Image(systemName: "exclamationmark.circle.fill").riffetFont(.label).foregroundStyle(palette.danger)
         } else if let member {
-            MemberAvatarView(workbench: workbench, member: member, size: RiffetMetrics.iconSlot - 4)
+            MemberAvatarView(workbench: workbench, member: member, size: RiffetSidePanes.barMark)
         } else {
             AgentGlyph(agent: call.agentID, size: 18, color: palette.fg2)
                 .environment(\.agentServer, serverID)
@@ -711,39 +721,32 @@ struct ConversationDetails: View {
             Section {
                 ForEach(preview, id: \.path) { file in
                     let path = file.path as NSString
-                    let delta = [file.added > 0 ? "+\(file.added)" : nil, file.removed > 0 ? "-\(file.removed)" : nil]
-                        .compactMap { $0 }.joined(separator: " ").nilIfEmpty
-                    Button {
-                        destination = project != nil && (file.status == "deleted" || file.outsideProject?.boolValue == true)
-                            ? .changes : .file(file.path)
-                    } label: {
-                        HStack(spacing: RiffetMetrics.groupGap) {
-                            Image(systemName: "doc.text").riffetFont(.label).foregroundStyle(palette.fg3)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
-                                Text(path.lastPathComponent).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                if let parent = path.deletingLastPathComponent.nilIfEmpty {
-                                    Text(parent).riffetFont(.monoSmall).foregroundStyle(palette.fg3)
-                                        .lineLimit(1).truncationMode(.head)
-                                }
+                    let hasDiff = file.added > 0 || file.removed > 0
+                    RiffetPaneRow(
+                        title: path.lastPathComponent,
+                        subtitle: path.deletingLastPathComponent.nilIfEmpty,
+                        subtitleTruncation: .head,
+                        value: hasDiff ? nil : file.status?.nilIfEmpty,
+                        first: file.path == preview.first?.path,
+                        last: !hasMore && file.path == preview.last?.path,
+                        action: {
+                            destination = project != nil && (file.status == "deleted" || file.outsideProject?.boolValue == true)
+                                ? .changes : .file(file.path)
+                        }
+                    ) {
+                        RiffetPaneIcon(symbol: "doc.text")
+                    } trailing: {
+                        if hasDiff {
+                            HStack(spacing: RiffetMetrics.floatingGap / 2) {
+                                if file.added > 0 { Text(verbatim: "+\(file.added)").riffetFont(.monoMeta).foregroundStyle(palette.success) }
+                                if file.removed > 0 { Text(verbatim: "−\(file.removed)").riffetFont(.monoMeta).foregroundStyle(palette.danger) }
                             }
-                            Spacer(minLength: 0)
-                            if let value = delta ?? file.status?.nilIfEmpty {
-                                Text(value).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
-                            }
+                            .fixedSize()
                         }
                     }
-                    .riffetGroupedPress(first: file.path == preview.first?.path, last: !hasMore && file.path == preview.last?.path)
                 }
                 if hasMore {
-                    Button { destination = .changes } label: {
-                        Label {
-                            Text(String(localized: "查看全部 \(outputs.total) 个", bundle: .riffet))
-                        } icon: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .riffetFont(.body).foregroundStyle(palette.accent)
-                    }.riffetGroupedPress(first: false, last: true)
+                    RiffetPaneMoreRow(title: String(localized: "查看全部 \(outputs.total) 个", bundle: .riffet)) { destination = .changes }
                 }
             } header: {
                 RiffetSectionTitle(String(localized: "产出", bundle: .riffet), figure: "\(outputs.total)")
@@ -758,21 +761,19 @@ struct ConversationDetails: View {
                 ForEach(preview, id: \.id) { mark in
                     let snippet = mark.snapshot.text.split(whereSeparator: \.isNewline)
                         .lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
-                    Button {
-                        UIPasteboard.general.string = mark.snapshot.text
-                        RiffetToastCenter.shared.show(String(localized: "已复制", bundle: .riffet), kind: .success)
-                    } label: {
-                        HStack(spacing: RiffetMetrics.groupGap) {
-                            Image(systemName: "bookmark").riffetFont(.label).foregroundStyle(palette.fg3)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
-                                Text(snippet ?? mark.snapshot.sessionTitle).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                if let note = mark.note?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
-                                    Text(note).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(2)
-                                }
-                            }
+                    RiffetPaneRow(
+                        title: snippet ?? mark.snapshot.sessionTitle,
+                        subtitle: mark.note?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+                        subtitleLines: 2,
+                        first: mark.id == preview.first?.id,
+                        last: mark.id == preview.last?.id,
+                        action: {
+                            UIPasteboard.general.string = mark.snapshot.text
+                            RiffetToastCenter.shared.show(String(localized: "已复制", bundle: .riffet), kind: .success)
                         }
-                    }.riffetGroupedPress(first: mark.id == preview.first?.id, last: mark.id == preview.last?.id)
+                    ) {
+                        RiffetPaneIcon(symbol: "bookmark")
+                    }
                 }
             } header: {
                 RiffetSectionTitle(String(localized: "收藏", bundle: .riffet), figure: "\(marksSnapshot.items.count)")
@@ -788,7 +789,7 @@ struct ConversationDetails: View {
                                                           label: catalog?.capabilities.permissions.first { $0.id == approval }?.label)
     }
 
-    /// The workspace (its name, then the branch and path in monospace) and the permission mode; the model is in the head.
+    /// Every fact row shares one `RiffetPaneRow` 22pt leading icon column and 16pt inset (`mobile.md §2.7`).
     @ViewBuilder private func facts(_ current: Session) -> some View {
         let task = linkedTask
         let workspace = quickChat || inAssistant ? nil : project
@@ -802,16 +803,13 @@ struct ConversationDetails: View {
                 }
                 if let workspace {
                     let branch = workspace.worktree.map { $0.branch.hasPrefix("refs/heads/") ? String($0.branch.dropFirst("refs/heads/".count)) : $0.branch }
-                    HStack(spacing: RiffetMetrics.groupGap) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(workspace.worktree == nil ? workspace.name : String(localized: "\(workspace.name)（Worktree）", bundle: .riffet))
-                                .riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                            Text([branch, tildePath(workspace.cwd)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                                .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
-                        }
-                        Spacer(minLength: 0)
+                    RiffetPaneRow(
+                        title: workspace.worktree == nil ? workspace.name : String(localized: "\(workspace.name)（Worktree）", bundle: .riffet),
+                        subtitle: [branch, tildePath(workspace.cwd)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                        subtitleTruncation: .head
+                    ) {
+                        RiffetPaneIcon(symbol: "folder")
                     }
-                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("sessionInformationDirectory")
                     .contextMenu {
                         Button(String(localized: "复制", bundle: .riffet), systemImage: "doc.on.doc") { UIPasteboard.general.string = workspace.cwd }
@@ -820,56 +818,62 @@ struct ConversationDetails: View {
                 if let context {
                     contextRow(context, first: task == nil && workspace == nil, last: permission == nil && tags.isEmpty)
                 }
-                if let permission { RiffetValueRow(label: String(localized: "权限模式", bundle: .riffet), value: permission) }
-                if !tags.isEmpty { RiffetValueRow(label: String(localized: "标签", bundle: .riffet), value: tags.map { "#" + $0 }.joined(separator: " ")) }
+                if let permission {
+                    RiffetPaneRow(title: String(localized: "权限模式", bundle: .riffet), value: permission) {
+                        RiffetPaneIcon(symbol: "checkmark.shield")
+                    }
+                    .contextMenu {
+                        Button(String(localized: "复制", bundle: .riffet), systemImage: "doc.on.doc") { UIPasteboard.general.string = permission }
+                    }
+                }
+                if !tags.isEmpty {
+                    let tagText = tags.map { "#" + $0 }.joined(separator: " ")
+                    RiffetPaneRow(title: String(localized: "标签", bundle: .riffet), value: tagText) {
+                        RiffetPaneIcon(symbol: "tag")
+                    }
+                    .contextMenu {
+                        Button(String(localized: "复制", bundle: .riffet), systemImage: "doc.on.doc") { UIPasteboard.general.string = tagText }
+                    }
+                }
             } header: { RiffetSectionTitle(String(localized: "详情", bundle: .riffet)) }
         }
     }
 
     private func taskStatusRow(_ task: WorkItemSummary, last: Bool) -> some View {
         let canEdit = workbench.api != nil && workbench.serverReachable && !taskStatusBusy
-        return Button { editingTaskStatus = true } label: {
-            HStack(spacing: RiffetMetrics.groupGap) {
-                TaskStatusIcon(status: task.status, background: palette.groupedRow)
-                    .frame(width: 16, height: 16)
-                Text(verbatim: "#\(task.number)")
-                    .riffetFont(.body).foregroundStyle(palette.fg).monospacedDigit()
-                Spacer(minLength: RiffetMetrics.floatingGap)
-                if taskStatusBusy {
-                    TurningArc(color: palette.fg3).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap)
-                } else {
-                    Text(TaskStatusIcon.label(task.status))
-                        .riffetFont(.caption)
-                        .foregroundStyle(task.status == "review" ? palette.warning : palette.fg3)
-                        .lineLimit(1)
-                    if canEdit {
-                        Image(systemName: "chevron.right")
-                            .riffetFont(.caption).foregroundStyle(palette.fg4)
-                            .accessibilityHidden(true)
-                    }
-                }
+        return RiffetPaneRow(
+            title: "#\(task.number)",
+            value: taskStatusBusy ? nil : TaskStatusIcon.label(task.status),
+            valueColor: task.status == "review" ? palette.warning : palette.fg3,
+            chevron: !taskStatusBusy && canEdit,
+            first: true,
+            last: last,
+            enabled: canEdit,
+            action: { editingTaskStatus = true }
+        ) {
+            TaskStatusIcon(status: task.status, background: palette.groupedRow)
+                .frame(width: 16, height: 16)
+        } trailing: {
+            if taskStatusBusy {
+                TurningArc(color: palette.fg3).frame(width: RiffetMetrics.groupGap, height: RiffetMetrics.groupGap)
             }
-            .contentShape(Rectangle())
         }
-        .riffetGroupedPress(first: true, last: last)
-        .disabled(!canEdit)
         .accessibilityLabel(String(localized: "任务状态", bundle: .riffet))
         .accessibilityValue("#\(task.number)，\(TaskStatusIcon.label(task.status))")
     }
 
     private func contextRow(_ usage: NativeContext, first: Bool, last: Bool) -> some View {
         let ratio = usage.size > 0 ? Double(usage.used) / Double(usage.size) : 0
-        return Button { showingContext = true } label: {
-            HStack(spacing: RiffetMetrics.groupGap) {
-                RiffetContextRing(ratio: ratio)
-                Text("上下文", bundle: .riffet).riffetFont(.body).foregroundStyle(palette.fg)
-                Spacer(minLength: 0)
-                Text(ratio.formatted(.percent.precision(.fractionLength(0))))
-                    .riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
-                Image(systemName: "chevron.right").riffetFont(.caption).foregroundStyle(palette.fg4)
-                    .accessibilityHidden(true)
-            }
-        }.riffetGroupedPress(first: first, last: last)
+        return RiffetPaneRow(
+            title: String(localized: "上下文", bundle: .riffet),
+            value: ratio.formatted(.percent.precision(.fractionLength(0))),
+            chevron: true,
+            first: first,
+            last: last,
+            action: { showingContext = true }
+        ) {
+            RiffetContextRing(ratio: ratio)
+        }
     }
 
     private var canCompact: Bool {

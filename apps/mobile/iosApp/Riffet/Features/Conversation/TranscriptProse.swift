@@ -79,10 +79,13 @@ struct TranscriptProseStyle: @unchecked Sendable {
     }
 }
 
-/// The reply menu and the time and speed of a finished turn, under the prose.
+/// The reply menu, bookmark mark, and the time/status/speed of a finished turn, under the prose.
 struct TranscriptProseFooter: Hashable, Sendable {
     let text: String
     var time: String? = nil
+    /// Timeline item key when this reply can be bookmarked (`SessionMarks`).
+    var markKey: String? = nil
+    var marked: Bool = false
 }
 
 /// A row of prose, as the page hands it to the list: the reply's Markdown, the line under it, or both.

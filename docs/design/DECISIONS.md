@@ -2164,3 +2164,11 @@
 - **原因**：此前 `stageSettled` 用 `hasLaterSegment || ...` 短路了整轮状态，且已回答的 `question` 工具被当作答案，导致用户在同回合回答 `AskUserQuestion` 的瞬间、后段仍在「正在处理」时，前段思考过程即提前折成「已处理」；无 `phase` 后端下提问前有正文时甚至在等待作答期间就已折叠，且中途停止或失败时会出现先折后弹或误折。
 - **否决**：整轮完成后把提问行和前后过程合并为一个「已处理」折叠块（会隐藏用户做过的问答决策记录与前置分析正文，且动态换 key 会破坏展开记忆和滚动锚点）。
 - **规则**：[界面](system/surfaces.md) §1.4；`apps/web/src/app/session/transcriptRows.ts`、`apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/TimelineRows.kt`。
+
+## 2026-12-17 · iOS 工具调用与过程折叠全面对齐 Android，收口 UIKit/SwiftUI 单一几何网格
+
+- **决定**：iOS 会话转录的过程头、工具分类行、工具行、合并工具行（`×N`）、后台 Shell、思考行、系统活动、任务通知、文件位置 chips 与 Diff 卡片全部对齐 Android 现行四槽位 + `NestedDetail` 规范；保留 iOS 侧长输出「前 10 行渐隐 + 全部 N 行开整页」以防列表嵌套纵向抢滑。UIKit 快路径（`TranscriptSingleLineNativeCell`）与 SwiftUI 兜底视图（`TranscriptDisclosure`）共享唯一常量 `TranscriptRowMetrics`（步长 32pt、16pt 居中图标槽 + 8pt 间距、7.5pt 处 1pt 竖线、48pt 定宽等宽 Medium 动词列、不截断的 inline 徽章与紧跟内容的旋转箭头）；过程块内展开的工具/合并行/后台 Shell 详情拆为独立子条目（`.toolDetail` / `.mergedDetail`），点击展开时行头 Cell 不切换类型、零跳变。同步修复 `tool.job != nil` 重复渲染两行、合并行展开漏补拉截断子项、`isCompactRow` 漏计系统活动以及子 Agent 页未接入纯 UIKit 行头的问题。
+- **原因**：此前 iOS SwiftUI 停留在 2026-12-09 的无定宽/无箭头/灰计数/全宽灰底详情稿，2026-12-10 加回 `ToolRun` 竖线后又在 120Hz 优化中引入只覆盖简单行的纯 UIKit `TranscriptSingleLineNativeCell`（居中图标、Regular `fg2` 动词、`·` 分隔符、行尾箭头、彩色计数），导致同一工具组内相邻行图标左右锯齿错位 5.5pt、字重配色分隔符混杂、分类行图标与竖线错开 3.5pt、展开前后跳样且丢动效。
+- **替代**：2026-12-09「手机会话转录：一套纵向节奏，工具调用两层……」中工具行、过程折叠头与详情盒子的 iOS 独立写法（正文、行内代码与长输出不嵌套滚动保留）。
+- **范围**：iOS（iPhone / iPad，主会话页与子 Agent 页）。
+- **规则**：[移动端页面](system/mobile.md) §9.1「转录」；`apps/mobile/iosApp/Riffet/Features/Conversation/ConversationDisclosure.swift`、`TranscriptNativeCells.swift`、`ConversationRenderPlan.swift`、`ConversationTool.swift`、`ConversationToolBlocks.swift`、`ConversationTimeline.swift`、`ConversationActivity.swift`、`ConversationView.swift`、`ConversationTranscriptList.swift`。

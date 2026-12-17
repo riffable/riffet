@@ -1,26 +1,22 @@
 import SwiftUI
 import RiffetKit
 
-/// 系统活动: compaction, a background task, a local command's output. The words come from the shared
-/// `activityView`, so every client prints the same line; only the drawing is this platform's.
+/// 系统活动: compaction, a background task, a local command's output. Aligned with Android `ActivityRows.kt`:
+/// shares `TranscriptDisclosure` (32pt pitch, 16pt centred icon slot, inline outcome/tokens, trailing chevron,
+/// right-edge danger Stop action, and `TranscriptNestedDetail` body).
 struct ConversationActivityRow: View {
     let item: TimelineItemActivity
     let workbench: Workbench
     @State private var expanded = false
-    @State private var confirming = false
     @State private var fullText: String?
     @State private var loading = false
     @State private var failed = false
     @Environment(\.palette) private var palette
-    @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
-    @ScaledMetric(relativeTo: .footnote) private var monoSize = RiffetText.monoSmall.baseSize
-    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.meta.baseSize
-    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
-    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = TranscriptRowMetrics.iconSize
     private var activity: NativeActivity { item.activity }
     private var background: Bool { activity.kind == .backgroundTask }
+    private var compaction: Bool { activity.kind == .compaction }
     /// A `!cmd` the user ran: drawn like an agent shell tool row, the command as the title and its output beneath.
     private var shell: Bool { activity.kind == .localCommand && !(activity.task?.command ?? "").isEmpty }
     private var hasOutput: Bool { !(fullText ?? activity.detail ?? "").isEmpty || activity.blobRef != nil }
@@ -33,99 +29,166 @@ struct ConversationActivityRow: View {
             else { expanded = newValue }
         }
     }
+
     var body: some View {
         if (activity.kind == .localCommand || activity.kind == .unknown) && !shell {
             // A command's own output: quiet, one line, nothing to open.
-            TimelineView(.periodic(from: .now, by: 3600)) { context in
-                Text(view(at: context.date).summary).riffetFont(.caption).foregroundStyle(palette.fg4).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-            }
+            Text(view(at: Date()).summary)
+                .riffetFont(.caption)
+                .foregroundStyle(palette.fg3)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        } else if shell {
+            shellRow
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                // The clock ticks only while the activity runs; a finished one holds no timer.
-                TimelineView(.periodic(from: .now, by: activity.status == .running || activity.status == .stopping ? 1 : 3600)) { context in
-                    if shell { shellHeader(view(at: context.date)) } else { header(view(at: context.date)) }
+            // Live elapsed clock runs for active compaction rows (inline) and open background task details.
+            let ticks = activity.status.active && (compaction || (background && isExpanded))
+            TimelineView(.periodic(from: .now, by: ticks ? 1 : 3600)) { context in
+                let current = view(at: context.date)
+                let outcome = background ? conversationBackgroundOutcome(activity) : nil
+                let tokens = background ? nil : conversationCompactionTokens(activity)
+                let compactionClock = compaction && current.running ? current.stats : nil
+                let hasInline = outcome != nil || tokens != nil || compactionClock != nil
+                TranscriptDisclosure(
+                    open: isExpanded,
+                    onToggle: { isExpanded.toggle() },
+                    expandable: background || current.expandable,
+                    danger: current.tone == .failed,
+                    accessibilityLabel: current.summary,
+                    accessibilityID: "activity.\(item.key)"
+                ) {
+                    TranscriptRunningMark(running: current.running) {
+                        Circle()
+                            .fill(palette.fg3)
+                            .frame(width: TranscriptRowMetrics.dotSize, height: TranscriptRowMetrics.dotSize)
+                    }
+                } title: {
+                    Text(background ? (current.subject ?? current.label) : [current.label, current.subject].compactMap { $0 }.joined(separator: " · "))
+                        .riffetFont(.label, weight: .regular)
+                        .foregroundStyle(palette.fg2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } inline: {
+                    if hasInline {
+                        HStack(spacing: TranscriptRowMetrics.badgeGap) {
+                            if let outcome { TranscriptRowOutcome(failed: outcome) }
+                            if let tokens { Text(tokens).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
+                            if let compactionClock { Text(compactionClock).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg3).lineLimit(1) }
+                        }
+                        .padding(.leading, TranscriptRowMetrics.metaGap)
+                    }
+                } status: {
+                    if (current.stopping && background) || current.canStop {
+                        HStack(spacing: TranscriptRowMetrics.badgeGap) {
+                            if current.stopping && background { ConversationStoppingLabel() }
+                            if current.canStop { ConversationActivityStopButton(workbench: workbench, task: activity) }
+                        }
+                        .padding(.leading, TranscriptRowMetrics.statusGap)
+                    }
+                } content: {
+                    activityDetail(current)
                 }
-                if isExpanded || (shellTail && activity.status != .running) { detail }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
+
     private func view(at date: Date) -> ActivityView {
         activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: Int64(date.timeIntervalSince1970 * 1000))
     }
-    private func header(_ view: ActivityView) -> some View {
-        HStack(spacing: 8) {
-            Button { readAction(); isExpanded.toggle() } label: {
-                HStack(spacing: 8) {
-                    if view.running { ProgressView().controlSize(.mini).frame(width: 16) }
-                    else { Image(systemName: icon(view)).font(.system(size: 12)).foregroundStyle(palette.fg4).frame(width: 16) }
-                    Text(background ? (view.subject ?? view.label) : [view.label, view.subject].compactMap { $0 }.joined(separator: " · ")).riffetFont(.label).foregroundStyle(palette.fg3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if let stats = background ? conversationActivityStatus(activity, view: view) : view.stats { Text(stats).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg4).lineLimit(1).fixedSize() }
-                    if background || view.expandable { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.fg4).rotationEffect(.degrees(isExpanded ? 90 : 0)) }
-                }.frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(RiffetDimPressStyle()).disabled(!background && !view.expandable)
-                .accessibilityLabel(view.summary).accessibilityValue(background || view.expandable ? (isExpanded ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)) : "")
-                .accessibilityIdentifier("activity.\(item.key)")
-            if view.canStop {
-                Button("停止") { if view.stopWarning != nil { confirming = true } else { Task { await workbench.stop(activity: activity.id) } } }
-                    .riffetFont(.caption).foregroundStyle(palette.fg3).frame(minHeight: 44).buttonStyle(.plain)
-                    .confirmationDialog("停止后台任务「\(view.subject ?? view.label)」？", isPresented: $confirming, titleVisibility: .visible) {
-                        Button("停止", role: .destructive) { Task { await workbench.stop(activity: activity.id) } }
-                    } message: { Text(view.stopWarning ?? "") }
-            }
-        }
-    }
-    private func shellHeader(_ view: ActivityView) -> some View {
-        Button { readAction(); isExpanded.toggle() } label: {
-            // A row like a call's: the glyph in its lane, the command in the code face, its state after it.
-            HStack(spacing: 0) {
-                Group {
-                    if view.running { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "terminal").font(.system(size: iconSize)).foregroundStyle(palette.fg4) }
-                }.frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
-                (Text(verbatim: "! ").foregroundStyle(palette.fg4) + Text(verbatim: activity.task?.command?.components(separatedBy: .newlines).first ?? activity.title).foregroundStyle(isExpanded ? palette.fg2 : palette.fg3))
-                    .font(RiffetMono.font(size: monoSize)).lineLimit(1).truncationMode(.tail)
-                if activity.status == .unknown, let state = conversationActivityStatus(activity, view: view) {
-                    Text(state).font(.system(size: metaSize)).foregroundStyle(palette.fg4).fixedSize().padding(.leading, RiffetTranscript.metaGap)
+
+    private var shellRow: some View {
+        let running = activity.status == .running
+        let command = activity.task?.command?.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })?.trimmingCharacters(in: .whitespaces) ?? activity.title
+        let text = fullText ?? activity.detail
+        let shownBody = isExpanded ? text : (running ? nil : text.map { conversationLastLines($0, 6) })
+        return VStack(alignment: .leading, spacing: 0) {
+            TranscriptDisclosure(
+                open: isExpanded,
+                onToggle: { isExpanded.toggle() },
+                expandable: hasOutput,
+                hasBody: false,
+                accessibilityLabel: view(at: Date()).summary,
+                accessibilityID: "activity.\(item.key)"
+            ) {
+                TranscriptRunningMark(running: running) {
+                    Image(systemName: "terminal")
+                        .font(.system(size: iconSize))
+                        .foregroundStyle(palette.fg4)
                 }
-                Spacer(minLength: 0)
+            } title: {
+                (Text(verbatim: "! ").foregroundColor(palette.fg4) + Text(verbatim: command).foregroundColor(palette.fg3))
+                    .riffetFont(.monoSmall)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } inline: {
+                if activity.status == .unknown {
+                    TranscriptRowOutcome(failed: false)
+                        .padding(.leading, TranscriptRowMetrics.metaGap)
+                }
+            } status: {
+                EmptyView()
+            } content: {
+                EmptyView()
             }
-            .frame(height: line).padding(.vertical, (pitch - line) / 2)
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(RiffetDimPressStyle()).disabled(!hasOutput)
-            .accessibilityLabel(view.summary).accessibilityValue(hasOutput ? (isExpanded ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)) : "")
-            .accessibilityIdentifier("activity.\(item.key)")
-    }
-    private func icon(_ view: ActivityView) -> String {
-        switch view.tone {
-        case .failed: "exclamationmark.circle"
-        case .done: activity.kind == .compaction ? "arrow.down.right.and.arrow.up.left" : "checkmark.circle"
-        default: activity.kind == .compaction ? "arrow.down.right.and.arrow.up.left" : "terminal"
+            if (shownBody?.isEmpty == false) || (isExpanded && activity.blobRef != nil && fullText == nil) {
+                VStack(alignment: .leading, spacing: TranscriptRowMetrics.blockGap) {
+                    if let shownBody, !shownBody.isEmpty {
+                        ConversationCode(text: shownBody, language: "output", output: true, stateID: "activity." + item.key + ".output")
+                    }
+                    if let ref = activity.blobRef, fullText == nil, isExpanded {
+                        fullTextButton(ref)
+                    }
+                }
+                .padding(.leading, TranscriptRowMetrics.textColumn)
+                .padding(.bottom, TranscriptRowMetrics.detailBottomPad)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
-    @ViewBuilder private var detail: some View {
+
+    @ViewBuilder
+    private func activityDetail(_ current: ActivityView) -> some View {
         if background {
-            if activity.title.trimmingCharacters(in: .whitespacesAndNewlines) != activity.task?.command?.trimmingCharacters(in: .whitespacesAndNewlines) { Text(activity.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-            if activity.status.active {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if let stats = view(at: context.date).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
-                }
-            } else if let stats = view(at: Date()).stats { Text(stats).riffetFont(.caption).foregroundStyle(palette.fg4) }
-            if let date = ServerTime.date(activity.endedAt ?? activity.startedAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))).riffetFont(.caption).foregroundStyle(palette.fg4) }
+            if activity.title.trimmingCharacters(in: .whitespacesAndNewlines) != activity.task?.command?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                Text(activity.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg2).textSelection(.enabled)
+            }
+            if let stats = current.stats {
+                Text(stats).riffetFont(.caption).foregroundStyle(palette.fg3)
+            }
+            if let date = ServerTime.date(activity.endedAt ?? activity.startedAt) {
+                Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale)))
+                    .riffetFont(.caption)
+                    .foregroundStyle(palette.fg3)
+            }
         }
-        if !shell, let command = activity.task?.command, !command.isEmpty {
+        if let command = activity.task?.command, !command.isEmpty {
             ConversationCode(text: command, language: "shell", output: true, stateID: "activity." + item.key + ".command")
         }
         if let text = fullText ?? activity.detail, !text.isEmpty {
-            ConversationCode(text: shellTail ? conversationLastLines(text, 6) : text, language: "output", output: true, stateID: "activity." + item.key + ".output")
-                .padding(.leading, shell ? 24 : 0)
+            ConversationCode(text: text, language: "output", output: true, stateID: "activity." + item.key + ".output")
         }
-        if let ref = activity.blobRef, fullText == nil, !shellTail {
-            Button(loading ? "正在读取全文…" : failed ? "读取失败 · 重试" : "查看全文") {
-                loading = true; failed = false
-                Task { fullText = await workbench.text(of: ref); failed = fullText == nil; loading = false }
-            }.riffetFont(.caption).disabled(loading).frame(minHeight: 44, alignment: .leading)
-                .padding(.leading, shell ? 24 : 0)
+        if let ref = activity.blobRef, fullText == nil {
+            fullTextButton(ref)
         }
+        if current.canStop, let warning = current.stopWarning, !warning.isEmpty {
+            Text(warning).riffetFont(.caption).foregroundStyle(palette.fg3)
+        }
+    }
+
+    private func fullTextButton(_ ref: String) -> some View {
+        Button {
+            loading = true; failed = false
+            Task { fullText = await workbench.text(of: ref); failed = fullText == nil; loading = false }
+        } label: {
+            Text(loading ? String(localized: "正在读取全文…", bundle: .riffet) : failed ? String(localized: "读取失败 · 重试", bundle: .riffet) : String(localized: "查看全文", bundle: .riffet))
+                .riffetFont(.caption)
+                .foregroundStyle(palette.accent)
+                .frame(minHeight: TranscriptRowMetrics.rowHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .disabled(loading)
+        .buttonStyle(.plain)
     }
 }
 
@@ -137,8 +200,8 @@ struct ConversationBackgroundTaskRow: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let view = activityView(activity: task, stopping: workbench.isStopping(activity: task.id), nowMillis: Int64(context.date.timeIntervalSince1970 * 1000))
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: TranscriptRowMetrics.iconGap) {
+                VStack(alignment: .leading, spacing: TranscriptRowMetrics.detailTopPad) {
                     Text(view.subject ?? view.label).riffetFont(.label).foregroundStyle(palette.fg3).lineLimit(1)
                     if let stats = view.stats { Text(stats).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg4) }
                 }
@@ -149,7 +212,19 @@ struct ConversationBackgroundTaskRow: View {
     }
 }
 
-/// Shared by a background task and the subagent row that owns that task's stop capability.
+/// Stopping state label pinned to the right edge while a stop request is in flight (Android `StoppingLabel`).
+struct ConversationStoppingLabel: View {
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Text(String(localized: "停止中", bundle: .riffet))
+            .riffetFont(.caption)
+            .foregroundStyle(palette.fg4)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// Shared by a background task and the subagent row that owns that task's stop capability (Android `ActivityRow` stop).
 struct ConversationActivityStopButton: View {
     let workbench: Workbench
     let task: NativeActivity
@@ -158,13 +233,49 @@ struct ConversationActivityStopButton: View {
     var body: some View {
         let view = activityView(activity: task, stopping: workbench.isStopping(activity: task.id), nowMillis: 0)
         if view.canStop {
-            Button("停止") { if view.stopWarning != nil { confirming = true } else { Task { await workbench.stop(activity: task.id) } } }
-                .riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).frame(minHeight: 44).buttonStyle(.borderless)
-                .confirmationDialog("停止后台任务「\(view.subject ?? view.label)」？", isPresented: $confirming, titleVisibility: .visible) {
-                    Button("停止", role: .destructive) { Task { await workbench.stop(activity: task.id) } }
-                } message: { Text(view.stopWarning ?? "") }
+            Button {
+                if view.stopWarning != nil { confirming = true }
+                else { Task { await workbench.stop(activity: task.id) } }
+            } label: {
+                Text(String(localized: "停止", bundle: .riffet))
+                    .riffetFont(.caption)
+                    .foregroundStyle(palette.danger)
+                    .padding(.horizontal, TranscriptRowMetrics.stopPadH)
+                    .padding(.vertical, TranscriptRowMetrics.stopPadV)
+                    .frame(minHeight: TranscriptRowMetrics.rowHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .confirmationDialog(String(localized: "停止后台任务「\(view.subject ?? view.label)」？", bundle: .riffet), isPresented: $confirming, titleVisibility: .visible) {
+                Button(String(localized: "停止", bundle: .riffet), role: .destructive) { Task { await workbench.stop(activity: task.id) } }
+            } message: { Text(view.stopWarning ?? "") }
         }
     }
+}
+
+/// Finished background task outcome when unexpected: `true` for 失败, `false` for 未完成, `nil` otherwise
+/// (Android `backgroundOutcome`).
+func conversationBackgroundOutcome(_ activity: NativeActivity) -> Bool? {
+    if ActivityPresentationKt.activityFailed(activity: activity) { return true }
+    if activity.status == .unknown { return false }
+    return nil
+}
+
+/// Finished compaction's `43.5 万 → 1.3 万` token summary without duration (Android `compactionTokens`).
+private func conversationCompactionTokens(_ activity: NativeActivity) -> String? {
+    guard activity.kind == .compaction, activity.status == .completed else { return nil }
+    let pre = activity.compaction?.preTokens
+    let post = activity.compaction?.postTokens
+    if let pre, let post {
+        return "\(ActivityPresentationKt.activityTokens(count: pre.int64Value)) → \(ActivityPresentationKt.activityTokens(count: post.int64Value))"
+    }
+    if let pre {
+        return String(localized: "压缩前 \(ActivityPresentationKt.activityTokens(count: pre.int64Value))", bundle: .riffet)
+    }
+    if let post {
+        return String(localized: "压缩后 \(ActivityPresentationKt.activityTokens(count: post.int64Value))", bundle: .riffet)
+    }
+    return nil
 }
 
 /// The compact task header carries one state; statistics stay in its disclosure.

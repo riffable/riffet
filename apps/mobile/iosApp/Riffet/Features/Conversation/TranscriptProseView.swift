@@ -9,6 +9,7 @@ final class TranscriptProseActions {
     var open: (URL) -> Void = { _ in }
     var quote: ((String) -> Void)?
     var selectText: ((String) -> Void)?
+    var toggleMark: ((String) -> Void)?
     var block: (TranscriptProseBlock) -> AnyView = { _ in AnyView(EmptyView()) }
 }
 
@@ -810,17 +811,23 @@ final class TranscriptCodeCanvas: UIView {
     }
 }
 
-/// The line under a reply: its menu (built when opened, ios-performance.md §2.18) and the turn's time.
+/// The line under a reply: its menu (built when opened, ios-performance.md §2.18), optional bookmark mark,
+/// and the turn's time, stopped state and output speed (matching Android `AssistantRow`).
 @MainActor
 final class TranscriptProseFooterView: UIView {
     private let button = RiffetDeferredMenuButton()
+    private let bookmarkView = UIImageView()
     private let label = UILabel()
     private var value: TranscriptProseFooter?
     private var copiedUntil: Date?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        addSubview(button); addSubview(label)
+        addSubview(button)
+        bookmarkView.contentMode = .center
+        bookmarkView.isHidden = true
+        addSubview(bookmarkView)
+        addSubview(label)
         label.adjustsFontForContentSizeCategory = true
         button.accessibilityIdentifier = "messageCopy"
     }
@@ -828,27 +835,50 @@ final class TranscriptProseFooterView: UIView {
 
     func show(_ value: TranscriptProseFooter, actions: TranscriptProseActions?, palette: Palette?) {
         self.value = value
-        let color = palette.map { UIColor($0.fg4) } ?? .tertiaryLabel
+        let buttonColor = palette.map { UIColor($0.fg3) } ?? .secondaryLabel
+        let metaColor = palette.map { UIColor($0.fg3) } ?? .secondaryLabel
+        let markAction: (() -> Void)? = value.markKey.flatMap { key in
+            actions?.toggleMark.map { fn in { fn(key) } }
+        }
         button.isHidden = value.text.isEmpty
         button.items = { [weak self, weak actions] in
-            ConversationCopyActions.menu(text: value.text, copied: { self?.copied() }, selectText: actions?.selectText, quote: actions?.quote)
+            ConversationCopyActions.menu(
+                text: value.text,
+                copied: { self?.copied() },
+                selectText: actions?.selectText,
+                quote: actions?.quote,
+                marked: value.marked,
+                onToggleMark: markAction
+            )
+        }
+        bookmarkView.isHidden = !value.marked
+        bookmarkView.isAccessibilityElement = value.marked
+        bookmarkView.accessibilityLabel = value.marked ? String(localized: "已收藏", bundle: .riffet) : nil
+        if value.marked {
+            let iconSize = RiffetText.caption.uiFont(compatibleWith: traitCollection).pointSize
+            let cfg = UIImage.SymbolConfiguration(pointSize: iconSize, weight: .medium)
+            bookmarkView.image = UIImage(systemName: "bookmark.fill", withConfiguration: cfg)
+            bookmarkView.tintColor = palette.map { UIColor($0.accent) } ?? .tintColor
         }
         label.text = value.time
-        label.font = RiffetText.caption.uiFont(compatibleWith: traitCollection)
-        label.textColor = color
+        label.font = UIFont.monospacedDigitSystemFont(
+            ofSize: RiffetText.caption.uiFont(compatibleWith: traitCollection).pointSize,
+            weight: .regular
+        )
+        label.textColor = metaColor
         label.isHidden = value.time == nil
-        refreshButton(color: color)
+        refreshButton(color: buttonColor)
         setNeedsLayout()
     }
 
     private func copied() {
         let until = Date().addingTimeInterval(2)
         copiedUntil = until
-        refreshButton(color: button.configuration?.baseForegroundColor ?? .tertiaryLabel)
+        refreshButton(color: button.configuration?.baseForegroundColor ?? .secondaryLabel)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.copiedUntil == until else { return }
             self.copiedUntil = nil
-            self.refreshButton(color: self.button.configuration?.baseForegroundColor ?? .tertiaryLabel)
+            self.refreshButton(color: self.button.configuration?.baseForegroundColor ?? .secondaryLabel)
         }
     }
 
@@ -862,7 +892,11 @@ final class TranscriptProseFooterView: UIView {
         super.layoutSubviews()
         let side = TranscriptProse.footerHeight
         button.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        let x = button.isHidden ? 0 : side + 4
+        var x: CGFloat = button.isHidden ? 0 : side + 4
+        if !bookmarkView.isHidden {
+            bookmarkView.frame = CGRect(x: x, y: 0, width: 14, height: bounds.height)
+            x += 20
+        }
         label.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height)
     }
 }

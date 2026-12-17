@@ -186,6 +186,156 @@ struct RiffetPaneItemLabel: View {
     }
 }
 
+/// Uniform symbol in a panel row's 22pt leading slot (Android `PaneIcon`).
+struct RiffetPaneIcon: View {
+    let symbol: String
+    var color: Color? = nil
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Image(systemName: symbol)
+            .riffetFont(.label, weight: .regular)
+            .foregroundStyle(color ?? palette.fg3)
+            .frame(width: RiffetSidePanes.barMark, height: RiffetSidePanes.barMark)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Standard trailing disclosure chevron for panel rows (small, right-aligned, `fg4`).
+struct RiffetPaneChevron: View {
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .riffetFont(.caption, weight: .semibold)
+            .foregroundStyle(palette.fg4)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Unified row inside `RiffetPaneList` (iOS counterpart of Android `PaneRow`): locks every card's
+/// leading mark into one 22pt (`RiffetSidePanes.barMark`) column, enforces 16pt horizontal insets and
+/// 52pt minimum height on both tappable and static rows, spaces two-line rows consistently, and always
+/// places disclosure chevrons on the trailing edge.
+struct RiffetPaneRow<Leading: View, Trailing: View>: View {
+    let title: String
+    var titleColor: Color? = nil
+    var titleLines: Int = 1
+    var subtitle: String? = nil
+    var subtitleLines: Int = 1
+    var subtitleTruncation: Text.TruncationMode = .tail
+    var value: String? = nil
+    var valueColor: Color? = nil
+    var chevron: Bool = false
+    var first: Bool = false
+    var last: Bool = false
+    var enabled: Bool = true
+    var dimWhenDisabled: Bool = false
+    var action: (() -> Void)? = nil
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.palette) private var palette
+
+    private var hasSubtitle: Bool { subtitle?.isEmpty == false }
+
+    var body: some View {
+        if let action {
+            Button(action: action) { rowContent }
+                .riffetGroupedPress(first: first, last: last)
+                .disabled(!enabled)
+                .opacity(!enabled && dimWhenDisabled ? 0.5 : 1)
+        } else {
+            rowContent
+                .frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight, alignment: .leading)
+                .listRowInsets(EdgeInsets(top: 0, leading: RiffetMetrics.groupInset, bottom: 0, trailing: RiffetMetrics.groupInset))
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var rowContent: some View {
+        HStack(spacing: RiffetMetrics.groupGap) {
+            leading()
+                .frame(width: RiffetSidePanes.barMark, height: RiffetSidePanes.barMark)
+            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
+                Text(title)
+                    .riffetFont(.body)
+                    .foregroundStyle(titleColor ?? palette.fg)
+                    .monospacedDigit()
+                    .lineLimit(titleLines)
+                    .fixedSize(horizontal: false, vertical: titleLines > 1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(subtitleLines)
+                        .truncationMode(subtitleTruncation)
+                        .fixedSize(horizontal: false, vertical: subtitleLines > 1)
+                }
+            }
+            .layoutPriority(hasSubtitle ? 0 : 1)
+            Spacer(minLength: RiffetMetrics.floatingGap)
+            trailing()
+            if let value, !value.isEmpty {
+                Text(value)
+                    .riffetFont(.caption)
+                    .foregroundStyle(valueColor ?? palette.fg3)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if chevron { RiffetPaneChevron() }
+        }
+        .padding(.vertical, hasSubtitle ? RiffetMetrics.floatingGap : 0)
+        .contentShape(Rectangle())
+    }
+}
+
+extension RiffetPaneRow where Trailing == EmptyView {
+    init(
+        title: String,
+        titleColor: Color? = nil,
+        titleLines: Int = 1,
+        subtitle: String? = nil,
+        subtitleLines: Int = 1,
+        subtitleTruncation: Text.TruncationMode = .tail,
+        value: String? = nil,
+        valueColor: Color? = nil,
+        chevron: Bool = false,
+        first: Bool = false,
+        last: Bool = false,
+        enabled: Bool = true,
+        dimWhenDisabled: Bool = false,
+        action: (() -> Void)? = nil,
+        @ViewBuilder leading: @escaping () -> Leading
+    ) {
+        self.init(
+            title: title, titleColor: titleColor, titleLines: titleLines,
+            subtitle: subtitle, subtitleLines: subtitleLines, subtitleTruncation: subtitleTruncation,
+            value: value, valueColor: valueColor, chevron: chevron,
+            first: first, last: last, enabled: enabled, dimWhenDisabled: dimWhenDisabled,
+            action: action, leading: leading, trailing: { EmptyView() }
+        )
+    }
+}
+
+/// "全部 N 个" / "查看全部 N 个" disclosure row at the bottom of a truncated panel section.
+struct RiffetPaneMoreRow: View {
+    let title: String
+    var first: Bool = false
+    var last: Bool = true
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: RiffetMetrics.floatingGap) {
+                Text(title).riffetFont(.body).foregroundStyle(palette.fg)
+                Spacer(minLength: RiffetMetrics.floatingGap)
+                RiffetPaneChevron()
+            }
+            .contentShape(Rectangle())
+        }
+        .riffetGroupedPress(first: first, last: last)
+    }
+}
+
 /// The line under the panel's last card: when the object was made and last moved.
 struct RiffetPaneFootnote: View {
     let text: String

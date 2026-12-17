@@ -225,6 +225,7 @@ struct RiffetCopyButton: View {
     var label = String(localized: "复制", bundle: .riffet)
     /// Two copy buttons side by side tell themselves apart by symbol (a diff's before and after).
     var symbol = "doc.on.doc"
+    var width: CGFloat = RiffetMetrics.hitTarget
     var height: CGFloat = RiffetMetrics.hitTarget
     @State private var feedback = ConversationCopyFeedback()
     @Environment(\.palette) private var palette
@@ -236,7 +237,7 @@ struct RiffetCopyButton: View {
         } label: {
             Image(systemName: feedback.copied ? "checkmark" : symbol)
                 .riffetFont(.caption)
-                .frame(width: RiffetMetrics.hitTarget, height: height)
+                .frame(width: width, height: height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(RiffetDimPressStyle())

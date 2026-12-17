@@ -1,8 +1,61 @@
 import SwiftUI
 import UIKit
 
-// The transcript's disclosures (DECISIONS 2026-12-09): the chevron after a row's text, the detail that opens
-// under it, and the monospaced text a tool's detail shows (commands, output, file lines, diffs).
+// Unified transcript disclosure primitives aligned with Android `TimelineDisclosure` / `NestedDetail`
+// (`1dp ↔ 1pt`): one 16pt centred icon slot + 8pt gap = 24pt text column across UIKit and SwiftUI,
+// hairline at 7.5pt dead-centre under the icon slot, rotating chevron immediately after inline meta,
+// and monospaced detail views for commands, output, file lines and diffs.
+
+/// Shared geometry for every compact transcript row (process header, tool run, tool call, merged call,
+/// background job, raw thinking, task notification, system activity, and live working footer).
+enum TranscriptRowMetrics {
+    static let sideInset: CGFloat = RiffetTranscript.inset
+    static let rowHeight: CGFloat = 32
+    static let iconSlot: CGFloat = 16
+    static let iconSize: CGFloat = 14
+    static let dotSize: CGFloat = 8
+    static let iconGap: CGFloat = 8
+    static let textColumn: CGFloat = iconSlot + iconGap
+    static let hairlineWidth: CGFloat = 1
+    /// 7.5pt places the 1pt hairline across [7.5, 8.5], centred on the 16pt icon slot's 8pt axis.
+    static let hairlineOffset: CGFloat = (iconSlot - hairlineWidth) / 2
+    /// Content sits 16.5pt past the hairline's left edge so `hairlineOffset + nestedContentInset == textColumn` (24pt).
+    static let nestedContentInset: CGFloat = textColumn - hairlineOffset
+    static let verbMinWidth: CGFloat = 48
+    static let verbGap: CGFloat = 8
+    static let metaGap: CGFloat = 8
+    static let badgeGap: CGFloat = 6
+    static let chevronSize: CGFloat = 12
+    static let chevronGap: CGFloat = 6
+    static let statusGap: CGFloat = 12
+    static let blockGap: CGFloat = 8
+    static let detailTopPad: CGFloat = 2
+    static let detailBottomPad: CGFloat = 6
+    static let imageIndent: CGFloat = textColumn
+    static let foldedImageMaxHeight: CGFloat = 192
+    static let openImageMaxHeight: CGFloat = 448
+    static let codeBlockPadH: CGFloat = 12
+    static let codeBlockPadV: CGFloat = 8
+    static let chipHeight: CGFloat = 32
+    static let chipPadLead: CGFloat = 8
+    static let chipPadTrail: CGFloat = 4
+    static let chipIconSize: CGFloat = 12
+    static let chipGap: CGFloat = 4
+    static let actionButtonSize: CGFloat = 30
+    static let stopPadH: CGFloat = 6
+    static let stopPadV: CGFloat = 5
+    static let diffHeaderHeight: CGFloat = 34
+    static let diffHeaderPadH: CGFloat = 10
+    static let diffLineNumberWidth: CGFloat = 32
+    static let diffLineNumberPadTrail: CGFloat = 6
+    static let diffMarkerWidth: CGFloat = 14
+    static let diffLineHeight: CGFloat = 20
+    static let diffCodeLead: CGFloat = 4
+    static let diffCodeTrail: CGFloat = 16
+    static let diffBodyPadV: CGFloat = 4
+    static let diffGapPadV: CGFloat = 3
+    static let diffMaxHeight: CGFloat = 320
+}
 
 /// The faint chevron right after a row's text; it turns a quarter when the row is open.
 struct TranscriptChevron: View {
@@ -14,9 +67,327 @@ struct TranscriptChevron: View {
             .riffetFont(.meta, weight: .semibold).imageScale(.small)
             .foregroundStyle(palette.fg4)
             .rotationEffect(.degrees(open ? 90 : 0))
-            .frame(width: RiffetTranscript.chevron, height: RiffetTranscript.chevron)
+            .frame(width: TranscriptRowMetrics.chevronSize, height: TranscriptRowMetrics.chevronSize)
             .animation(reduceMotion ? nil : RiffetTranscript.disclosure, value: open)
             .accessibilityHidden(true)
+    }
+}
+
+/// Leading state mark: spinning arc while active, otherwise the row's idle glyph or dot, centred in the 16pt slot.
+struct TranscriptRunningMark<Idle: View>: View {
+    let running: Bool
+    @ViewBuilder let idle: () -> Idle
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = TranscriptRowMetrics.iconSize
+    var body: some View {
+        if running {
+            TurningArc(color: palette.accent)
+                .frame(width: iconSize, height: iconSize)
+        } else {
+            idle()
+        }
+    }
+}
+
+/// Outcome badge after a row's title: danger `失败`, or muted `未完成`. Normal completion says nothing.
+struct TranscriptRowOutcome: View {
+    let failed: Bool
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Text(failed ? String(localized: "失败", bundle: .riffet) : String(localized: "未完成", bundle: .riffet))
+            .riffetFont(.caption)
+            .foregroundStyle(failed ? palette.danger : palette.fg4)
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// Second-level detail under a disclosure header: a 1pt hairline under the 16pt icon's centre,
+/// with blocks indented to the header's 24pt text column (Android `NestedDetail`).
+struct TranscriptNestedDetail<Content: View>: View {
+    var danger: Bool = false
+    var spacing: CGFloat = TranscriptRowMetrics.blockGap
+    @ViewBuilder let content: () -> Content
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, TranscriptRowMetrics.nestedContentInset)
+        .padding(.top, TranscriptRowMetrics.detailTopPad)
+        .background(alignment: .leading) {
+            Rectangle()
+                .fill(danger ? palette.dangerSoft : palette.line)
+                .frame(width: TranscriptRowMetrics.hairlineWidth)
+        }
+        .padding(.leading, TranscriptRowMetrics.hairlineOffset)
+        .padding(.top, TranscriptRowMetrics.detailTopPad)
+        .padding(.bottom, TranscriptRowMetrics.detailBottomPad)
+    }
+}
+
+/// The transcript's one collapsible row (Android `TimelineDisclosure`): 16pt centred leading mark,
+/// single-line title, non-wrapping inline meta, rotating chevron right after content, right-edge status,
+/// and optional `TranscriptNestedDetail` body underneath.
+struct TranscriptDisclosure<Leading: View, Title: View, Inline: View, Status: View, BodyContent: View>: View {
+    let open: Bool
+    let onToggle: () -> Void
+    var expandable: Bool = true
+    var hasBody: Bool = true
+    var showsLeading: Bool = true
+    var rotatesChevron: Bool = true
+    var danger: Bool = false
+    var accessibilityLabel: String? = nil
+    var accessibilityHint: String? = nil
+    var accessibilityID: String? = nil
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let inline: () -> Inline
+    @ViewBuilder let status: () -> Status
+    @ViewBuilder let content: () -> BodyContent
+
+    @Environment(\.conversationReadAction) private var readAction
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight = TranscriptRowMetrics.rowHeight
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                if expandable {
+                    Button {
+                        readAction()
+                        onToggle()
+                    } label: {
+                        headerRow
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(OptionalAccessibility(label: accessibilityLabel, hint: accessibilityHint, id: accessibilityID))
+                    .accessibilityValue(open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet))
+                } else {
+                    headerRow
+                        .accessibilityElement(children: .combine)
+                        .modifier(OptionalAccessibility(label: accessibilityLabel, hint: accessibilityHint, id: accessibilityID))
+                }
+
+                status()
+            }
+            if hasBody {
+                TranscriptReveal(open: open) {
+                    TranscriptNestedDetail(danger: danger) {
+                        content()
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 0) {
+            if showsLeading {
+                leading()
+                    .frame(width: TranscriptRowMetrics.iconSlot, height: rowHeight, alignment: .center)
+                    .accessibilityHidden(true)
+                Spacer().frame(width: TranscriptRowMetrics.iconGap)
+            }
+            title()
+                .layoutPriority(0)
+            inline()
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+            if expandable {
+                TranscriptChevron(open: rotatesChevron && open)
+                    .padding(.leading, TranscriptRowMetrics.chevronGap)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: rowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Horizontal wrapping layout for file location chips (Android `FlowRow`).
+struct ToolChipFlowLayout: Layout {
+    var spacing: CGFloat = TranscriptRowMetrics.badgeGap
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .greatestFiniteMagnitude
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > 0 && x + spacing + size.width > maxWidth {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            if x > 0 { x += spacing }
+            x += size.width
+            usedWidth = max(usedWidth, x)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? usedWidth, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > bounds.minX && x + spacing + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            if x > bounds.minX { x += spacing }
+            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: min(size.width, maxWidth), height: size.height))
+            x += size.width
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+/// Compact rounded badge chip used inside tool details (e.g. `shell <id>`).
+struct ToolDetailChip: View {
+    let text: String
+    var mono: Bool = false
+    @Environment(\.palette) private var palette
+    var body: some View {
+        Text(verbatim: text)
+            .riffetFont(mono ? .monoSmall : .caption)
+            .foregroundStyle(palette.fg2)
+            .lineLimit(1)
+            .padding(.horizontal, TranscriptRowMetrics.stopPadH)
+            .padding(.vertical, TranscriptRowMetrics.diffGapPadV)
+            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius, style: .continuous))
+    }
+}
+
+/// Exports / shares a project file from a tool's path chip or diff header (Android `FileDownloadButton`).
+struct ToolFileDownloadButton: View {
+    let workbench: Workbench
+    let projectID: String
+    let path: String
+    var size: CGFloat = TranscriptRowMetrics.actionButtonSize
+    @State private var loading = false
+    @State private var exported: ProjectTempCopy?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        if workbench.resources.fileURL(projectID: projectID, path: path) != nil {
+            Button {
+                guard !loading else { return }
+                loading = true
+                Task {
+                    defer { loading = false }
+                    do {
+                        guard let url = workbench.resources.fileURL(projectID: projectID, path: path) else { return }
+                        let file = try await workbench.resources.file(for: url, name: (path as NSString).lastPathComponent)
+                        exported = ProjectTempCopy(url: file)
+                    } catch {
+                        RiffetToastCenter.shared.error(error.riffetMessage)
+                    }
+                }
+            } label: {
+                Group {
+                    if loading {
+                        TurningArc(color: palette.fg3).frame(width: TranscriptRowMetrics.chipIconSize, height: TranscriptRowMetrics.chipIconSize)
+                    } else {
+                        Image(systemName: "arrow.down.circle")
+                            .riffetFont(.caption)
+                    }
+                }
+                .frame(width: size, height: size)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RiffetDimPressStyle())
+            .foregroundStyle(palette.fg3)
+            .accessibilityLabel(String(localized: "下载文件", bundle: .riffet))
+            .sheet(isPresented: Binding(get: { exported != nil }, set: { if !$0 { exported = nil } })) {
+                if let exported {
+                    FilePreview(url: exported.url, title: (path as NSString).lastPathComponent)
+                }
+            }
+        }
+    }
+}
+
+/// Android `PathChip`: file icon + `path:line` link + copy path + download inside one rounded card chip.
+struct ToolPathChip: View {
+    let workbench: Workbench
+    let projectID: String
+    let path: String
+    var line: Int? = nil
+    @Environment(\.palette) private var palette
+    @ScaledMetric(relativeTo: .footnote) private var chipIconSize = TranscriptRowMetrics.chipIconSize
+
+    var body: some View {
+        let label = path + (line.map { ":\($0)" } ?? "")
+        HStack(spacing: 0) {
+            NavigationLink {
+                ConversationFilePage(workbench: workbench, projectID: projectID, path: path, targetLine: line)
+            } label: {
+                HStack(spacing: TranscriptRowMetrics.chipGap) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: chipIconSize))
+                        .foregroundStyle(palette.fg3)
+                    Text(verbatim: label)
+                        .riffetFont(.monoSmall)
+                        .foregroundStyle(palette.fg2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .frame(minHeight: TranscriptRowMetrics.chipHeight)
+                .padding(.leading, TranscriptRowMetrics.chipPadLead)
+                .padding(.trailing, TranscriptRowMetrics.chipPadTrail)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            RiffetCopyButton(
+                text: path,
+                label: String(localized: "复制路径", bundle: .riffet),
+                width: TranscriptRowMetrics.chipHeight,
+                height: TranscriptRowMetrics.chipHeight
+            )
+
+            ToolFileDownloadButton(
+                workbench: workbench,
+                projectID: projectID,
+                path: path,
+                size: TranscriptRowMetrics.chipHeight
+            )
+        }
+        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous))
+    }
+}
+
+private struct OptionalAccessibility: ViewModifier {
+    let label: String?
+    let hint: String?
+    let id: String?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let withLabel = Group {
+            if let label, !label.isEmpty { content.accessibilityLabel(label) } else { content }
+        }
+        let withHint = Group {
+            if let hint, !hint.isEmpty { withLabel.accessibilityHint(hint) } else { withLabel }
+        }
+        if let id, !id.isEmpty {
+            withHint.accessibilityIdentifier(id)
+        } else {
+            withHint
+        }
     }
 }
 
@@ -241,11 +612,11 @@ final class ToolMonoView: UIView {
         setNeedsLayout()
     }
 
-    /// The text's whole height at `width`, cached for the width.
+    /// The text's whole height at `width` (including vertical insets), cached for the width.
     func textHeight(width: CGFloat) -> CGFloat {
         let inner = max(1, width - insets.left - insets.right)
         if let measured, measured.width == inner { return measured.height }
-        let height = ToolMono.height(text.attributedText ?? NSAttributedString(), width: inner)
+        let height = ToolMono.height(text.attributedText ?? NSAttributedString(), width: inner) + insets.top + insets.bottom
         measured = (inner, height)
         return height
     }
@@ -261,7 +632,7 @@ final class ToolMonoView: UIView {
         }
         let full = textHeight(width: bounds.width)
         text.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(full, bounds.height))
-        text.textContainerInset = UIEdgeInsets(top: 0, left: insets.left, bottom: 0, right: insets.right)
+        text.textContainerInset = insets
         CATransaction.begin(); CATransaction.setDisableActions(true)
         fade.isHidden = bounds.height >= full - 1
         fade.frame = CGRect(x: 0, y: bounds.height - RiffetTranscript.outputFade, width: bounds.width, height: RiffetTranscript.outputFade)

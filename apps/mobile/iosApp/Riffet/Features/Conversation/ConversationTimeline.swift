@@ -66,6 +66,11 @@ private struct ConversationReadActionKey: EnvironmentKey { static let defaultVal
 private struct ConversationDisclosureStateKey: EnvironmentKey { static let defaultValue: ConversationDisclosureState? = nil }
 private struct ConversationSelectTextKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
 private struct ConversationQuoteKey: EnvironmentKey { static let defaultValue: ((String) -> Void)? = nil }
+struct ConversationMarkActions {
+    let isMarked: (any TimelineItem) -> Bool
+    let toggle: (any TimelineItem, String) -> Void
+}
+private struct ConversationMarkActionsKey: EnvironmentKey { static let defaultValue: ConversationMarkActions? = nil }
 private struct ConversationRetryFailedRunKey: EnvironmentKey { static let defaultValue: ((Run) -> Void)? = nil }
 private struct ConversationFailureRecoveryKey: EnvironmentKey { static let defaultValue: ((String) -> (() -> Void)?)? = nil }
 
@@ -89,7 +94,7 @@ private struct ConversationFailureRecoveryKey: EnvironmentKey { static let defau
         switch onEnum(of: item) {
         case let .thought(thought): return flags["reasoning." + thought.key] == true
         case let .tool(tool):
-            if let job = tool.job, flags["job." + job.toolCallId] == true { return true }
+            if let job = tool.job { return flags["job." + job.toolCallId] == true }
             return flags["tool.\(tool.key).expanded"] == true || flags["merged.\(tool.key).expanded"] == true
         case let .status(status): return flags["status." + status.key] == true
         case let .taskNotification(notice): return flags["notice." + notice.key] == true
@@ -118,6 +123,10 @@ extension EnvironmentValues {
     var conversationQuote: ((String) -> Void)? {
         get { self[ConversationQuoteKey.self] }
         set { self[ConversationQuoteKey.self] = newValue }
+    }
+    var conversationMarkActions: ConversationMarkActions? {
+        get { self[ConversationMarkActionsKey.self] }
+        set { self[ConversationMarkActionsKey.self] = newValue }
     }
     var conversationRetryFailedRun: ((Run) -> Void)? {
         get { self[ConversationRetryFailedRunKey.self] }
@@ -181,11 +190,9 @@ private struct ConversationProcess: View {
     }
 }
 
-/// "3:12", or "1:02:33" past an hour — the elapsed form the process header shares with Android.
+/// Elapsed format shared with Android (`42s`, `3m 12s`).
 func conversationElapsed(from: Date, to: Date) -> String {
-    let seconds = max(0, Int(to.timeIntervalSince(from)))
-    let hours = seconds / 3600, minutes = (seconds % 3600) / 60, rest = seconds % 60
-    return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+    formatElapsed(seconds: max(0, Int64(to.timeIntervalSince(from))))
 }
 
 @MainActor
@@ -193,9 +200,8 @@ func conversationBackendLabel(_ workbench: Workbench, _ id: NativeBackendId) -> 
     workbench.backends.first { $0.backendId == id }?.label ?? id.name.capitalized
 }
 
-/// A process header can be rendered independently in the transcript’s outer lazy stack.
-/// One quiet line on the tool rows' pitch: a faint chevron in the rows' glyph lane, then how long it took. Its
-/// calls sit straight under it. The details stay one tap away, folded; a failed call is not flagged here.
+/// Process header aligned with Android `TurnProcessHeader`: 8pt neutral dot (or spinning arc while live)
+/// in the 16pt icon slot, `fg2` tabular-digit label with live elapsed clock, and trailing rotating chevron.
 struct ConversationProcessHeader: View {
     let row: TimelineRowProcess
     let workbench: Workbench
@@ -203,10 +209,9 @@ struct ConversationProcessHeader: View {
     let toggle: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.conversationReadAction) private var readAction
-    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
-    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight = TranscriptRowMetrics.rowHeight
     private var start: Date? { ServerTime.date(row.startedAt) }
+    private var end: Date? { ServerTime.date(row.endedAt) }
     private var live: Bool { row.running || row.turnActive }
     private var stoppedUnconfirmed: Bool {
         guard let selectedID = workbench.selected?.id,
@@ -220,46 +225,45 @@ struct ConversationProcessHeader: View {
         if let nativeTurnId, row.turnKey == nativeTurnId || row.items.contains(where: { $0.event.nativeTurnId == nativeTurnId }) { return true }
         return false
     }
-    private var elapsed: String? {
-        guard let start, let end = ServerTime.date(row.endedAt), end > start else { return nil }
-        return conversationElapsed(from: start, to: end)
-    }
+
     var body: some View {
-        Button { readAction(); toggle() } label: {
-            HStack(spacing: 0) {
-                TranscriptChevron(open: open).frame(width: RiffetTranscript.rowIconSlot, alignment: .leading)
-                status.font(.system(size: textSize)).monospacedDigit().foregroundStyle(palette.fg3).lineLimit(1)
-                Spacer(minLength: 0)
+        TimelineView(.periodic(from: .now, by: live ? 1 : 3600)) { context in
+            let text = label(at: context.date)
+            Button { readAction(); toggle() } label: {
+                HStack(spacing: 0) {
+                    TranscriptRunningMark(running: live) {
+                        Circle()
+                            .fill(palette.fg4)
+                            .frame(width: TranscriptRowMetrics.dotSize, height: TranscriptRowMetrics.dotSize)
+                    }
+                    .frame(width: TranscriptRowMetrics.iconSlot, height: rowHeight, alignment: .center)
+                    Spacer().frame(width: TranscriptRowMetrics.iconGap)
+                    Text(text)
+                        .riffetFont(.label, weight: .regular)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.fg2)
+                        .lineLimit(1)
+                    TranscriptChevron(open: open)
+                        .padding(.leading, TranscriptRowMetrics.chevronGap)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: rowHeight)
+                .contentShape(Rectangle())
             }
-            .frame(height: line).padding(.vertical, (pitch - line) / 2).contentShape(Rectangle())
-        }.buttonStyle(RiffetDimPressStyle())
-            .accessibilityLabel(statusText)
+            .buttonStyle(RiffetDimPressStyle())
+            .accessibilityLabel(text)
             .accessibilityValue(open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet))
-            .accessibilityHint(open ? "轻点折叠过程" : "轻点查看过程")
+            .accessibilityHint(open ? String(localized: "轻点折叠过程", bundle: .riffet) : String(localized: "轻点查看过程", bundle: .riffet))
             .accessibilityIdentifier("process.\(row.key)")
-    }
-    @ViewBuilder private var status: some View {
-        if live {
-            Text("处理中")
-        } else if row.stopped && stoppedUnconfirmed {
-            if let elapsed { Text(elapsed) } else { Text("已处理") }
-        } else if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start {
-            Text("已停止 · \(conversationElapsed(from: start, to: end))")
-        } else if row.stopped {
-            Text("已停止")
-        } else if let start, let end = ServerTime.date(row.endedAt), end > start {
-            Text("已处理 · \(conversationElapsed(from: start, to: end))")
-        } else {
-            Text("已处理")
         }
     }
-    private var statusText: String {
-        if live { return String(localized: "处理中", bundle: .riffet) }
-        if row.stopped && stoppedUnconfirmed { return elapsed ?? String(localized: "已处理", bundle: .riffet) }
-        if row.stopped, let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已停止 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
-        if row.stopped { return String(localized: "已停止", bundle: .riffet) }
-        if let start, let end = ServerTime.date(row.endedAt), end > start { return String(localized: "已处理 · \(conversationElapsed(from: start, to: end))", bundle: .riffet) }
-        return String(localized: "已处理", bundle: .riffet)
+
+    private func label(at now: Date) -> String {
+        if !live && row.stopped && stoppedUnconfirmed {
+            if let start, let end, end > start { return conversationElapsed(from: start, to: end) }
+            return String(localized: "已处理", bundle: .riffet)
+        }
+        return conversationProcessLabel(running: live, stopped: row.stopped, startedAt: start, endedAt: end, now: now)
     }
 }
 
@@ -271,6 +275,7 @@ struct ConversationTimelineItem: View {
     @Environment(\.palette) private var palette
     @Environment(\.conversationSelectText) private var selectText
     @Environment(\.conversationQuote) private var quote
+    @Environment(\.conversationMarkActions) private var markActions
     @Environment(\.conversationRetryFailedRun) private var retryFailedRun
     @Environment(\.conversationFailureRecovery) private var failureRecovery
     @Environment(\.conversationReadAction) private var readAction
@@ -284,6 +289,8 @@ struct ConversationTimelineItem: View {
     var parentItems: [any TimelineItem]? = nil
     var speed: SpeedTag? = nil
     var showsFooter = true
+    /// False when `ConversationRenderPlan` owns the expanded `.toolDetail` entry below the header.
+    var inlineToolDetail = true
     /// A prompt's delivery inputs from its row: 已停止 only when it ends the stopped turn, and received once output follows.
     var stopShown = true
     var hasTurnOutput = false
@@ -406,15 +413,30 @@ struct ConversationTimelineItem: View {
                 }
                 .accessibilityAction(named: "复制消息") { UIPasteboard.general.string = user.text }
         case let .assistant(assistant):
-            VStack(alignment: .leading, spacing: 8) { ConversationMarkdown(source: assistant.text, workbench: workbench, projectID: projectID, stateID: "item." + assistant.key); if showsFooter && !active { ConversationCopyActions(text: assistant.text) } }
+            let marked = markActions?.isMarked(assistant) == true
+            let canMark = markActions != nil && SessionMarksKt.markable(item: assistant)
+            VStack(alignment: .leading, spacing: 8) {
+                ConversationMarkdown(source: assistant.text, workbench: workbench, projectID: projectID, stateID: "item." + assistant.key)
+                if showsFooter && !active {
+                    ConversationCopyActions(
+                        text: assistant.text,
+                        endedAtText: TimelineFormatKt.formatDateTime(value: timelineItemTime(item: assistant)),
+                        speed: speed,
+                        stopped: stopShown && hasTurnOutput,
+                        marked: marked,
+                        onToggleMark: canMark ? { markActions?.toggle(assistant, assistant.text) } : nil
+                    )
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAction(named: "复制这段内容") { UIPasteboard.general.string = assistant.text }
         case let .thought(thought):
             ConversationThought(thought: thought, workbench: workbench, projectID: projectID, active: active)
         case let .tool(tool):
-            VStack(alignment: .leading, spacing: 8) {
-                ConversationTool(item: tool, workbench: workbench, projectID: projectID, active: active, parentItems: parentItems)
-                if let job = tool.job { ConversationJob(job: job, root: workbench.projectRoot(projectID)) }
+            if let job = tool.job {
+                ConversationJob(job: job, workbench: workbench, projectID: projectID, inlineDetail: inlineToolDetail)
+            } else {
+                ConversationTool(item: tool, workbench: workbench, projectID: projectID, active: active, parentItems: parentItems, inlineDetail: inlineToolDetail)
             }
         case let .plan(plan): ConversationTodoList(entries: todoEntries(plan: plan))
         case let .image(image): ConversationImage(workbench: workbench, projectID: projectID, source: image.src)
@@ -520,8 +542,8 @@ struct ConversationFailureNotice: View {
     }
 }
 
-/// Narration stays readable as muted prose; raw reasoning folds to a one-line preview.
-/// Expanded reasoning does not introduce an implicit platform indentation around its Markdown.
+/// Narration stays readable as muted prose; raw reasoning folds to a one-line `TranscriptDisclosure`
+/// aligned with Android `ThoughtRow` (brain icon + 48pt monospace `Think` + preview + chevron + `NestedDetail`).
 private struct ConversationThought: View {
     let thought: TimelineItemThought
     let workbench: Workbench
@@ -531,12 +553,9 @@ private struct ConversationThought: View {
     @State private var preview = ""
     @State private var streamingCandidate: String?
     @Environment(\.palette) private var palette
-    @Environment(\.conversationReadAction) private var readAction
     @Environment(\.conversationDisclosureState) private var disclosureState
-    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
-    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
-    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = TranscriptRowMetrics.iconSize
+    @ScaledMetric(relativeTo: .footnote) private var verbMinWidth = TranscriptRowMetrics.verbMinWidth
     private var isExpanded: Bool {
         get { disclosureState?["reasoning." + thought.key] ?? expanded }
         nonmutating set {
@@ -551,31 +570,44 @@ private struct ConversationThought: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             let candidate = conversationThoughtPreviewCandidate(thought.text, streaming: active, previous: streamingCandidate)
-            VStack(alignment: .leading, spacing: 0) {
-                Button { readAction(); isExpanded.toggle() } label: {
-                    // A row like a call's: the verb, then a line of the thought while folded.
-                    HStack(alignment: .top, spacing: 0) {
-                        Image(systemName: "brain").font(.system(size: iconSize)).foregroundStyle(palette.fg4)
-                            .frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
-                        (Text(verbatim: "Think").fontWeight(.medium) + Text(verbatim: !isExpanded && !preview.isEmpty ? "  " + preview : ""))
-                            .font(.system(size: textSize)).foregroundStyle(isExpanded ? palette.fg2 : palette.fg3).lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: line, maxHeight: line, alignment: .leading)
+            TranscriptDisclosure(
+                open: isExpanded,
+                onToggle: { isExpanded.toggle() },
+                accessibilityHint: String(localized: "轻点查看或收起完整思考", bundle: .riffet),
+                accessibilityID: "reasoning.\(thought.key)"
+            ) {
+                Image(systemName: "brain")
+                    .font(.system(size: iconSize))
+                    .foregroundStyle(palette.fg4)
+            } title: {
+                HStack(spacing: TranscriptRowMetrics.verbGap) {
+                    Text(verbatim: "Think")
+                        .riffetFont(.monoSmall, weight: .medium)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: verbMinWidth, alignment: .leading)
+                    if !isExpanded && !preview.isEmpty {
+                        Text(verbatim: preview)
+                            .riffetFont(.rowDetail)
+                            .foregroundStyle(palette.fg3)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                    .padding(.vertical, (pitch - line) / 2)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityValue(isExpanded ? "已展开" : "已折叠").accessibilityHint("轻点查看或收起完整思考").accessibilityIdentifier("reasoning.\(thought.key)")
-                TranscriptReveal(open: isExpanded) {
-                    ConversationMarkdown(source: thought.text, workbench: workbench, projectID: projectID, compact: true, stateID: "item." + thought.key)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, RiffetTranscript.detailAbove)
-                        .padding(.bottom, RiffetTranscript.detailBelow)
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-                .task(id: PreviewKey(text: candidate, active: active)) {
-                    if active { streamingCandidate = candidate }
-                    do { preview = try await conversationThoughtPreview(candidate) }
-                    catch is CancellationError {} catch {}
-                }
+            } inline: {
+                EmptyView()
+            } status: {
+                EmptyView()
+            } content: {
+                ConversationMarkdown(source: thought.text, workbench: workbench, projectID: projectID, compact: true, stateID: "item." + thought.key)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .task(id: PreviewKey(text: candidate, active: active)) {
+                if active { streamingCandidate = candidate }
+                do { preview = try await conversationThoughtPreview(candidate) }
+                catch is CancellationError {} catch {}
+            }
         }
     }
 }
@@ -639,40 +671,70 @@ func conversationThoughtPreview(_ candidate: String) async throws -> String {
     } onCancel: { parser.cancel() }
 }
 
-/// The quiet line under a finished reply: a menu of what to do with it, when it ended and, when known, how fast it came.
+/// The quiet line under a finished reply: its menu, optional bookmark mark, when it ended and how fast it came.
 struct ConversationCopyActions: View {
     let text: String
     var endedAt: Date? = nil
+    var endedAtText: String? = nil
     var speed: SpeedTag? = nil
+    var stopped = false
+    var marked = false
+    var onToggleMark: (() -> Void)? = nil
     @State private var copyFeedback = ConversationCopyFeedback()
     @Environment(\.palette) private var palette
     @Environment(\.conversationSelectText) private var selectText
     @Environment(\.conversationQuote) private var quote
     var body: some View {
-        if !text.isEmpty || endedAt != nil || speed != nil {
-            HStack(spacing: 4) {
+        let timeLabel = endedAtText ?? endedAt?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale))
+        let parts = [stopped ? String(localized: "已停止", bundle: .riffet) : nil, timeLabel, speed?.label].compactMap { $0 }
+        if !text.isEmpty || !parts.isEmpty || marked {
+            HStack(spacing: TranscriptRowMetrics.chipGap) {
                 if !text.isEmpty {
                     // Built when it opens: a SwiftUI `Menu` here resolved its symbols for every reply scrolled in.
-                    RiffetDeferredMenu(symbol: copyFeedback.copied ? "checkmark" : "ellipsis", weight: .medium, color: palette.fg4,
+                    RiffetDeferredMenu(symbol: copyFeedback.copied ? "checkmark" : "ellipsis", weight: .medium, color: palette.fg3,
                                        accessibilityLabel: copyFeedback.copied ? String(localized: "已复制消息", bundle: .riffet) : String(localized: "更多", bundle: .riffet)) {
-                        ConversationCopyActions.menu(text: text, copied: copyFeedback.copy, selectText: selectText, quote: quote)
+                        ConversationCopyActions.menu(text: text, copied: copyFeedback.copy, selectText: selectText, quote: quote,
+                                                     marked: marked, onToggleMark: onToggleMark)
                     }
                     .frame(width: 32, height: 32).contentShape(Rectangle().inset(by: -6)).accessibilityIdentifier("messageCopy")
                 }
-                let parts = [endedAt?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale)), speed?.label].compactMap { $0 }
-                if !parts.isEmpty { Text(parts.joined(separator: " · ")).riffetFont(.caption).foregroundStyle(palette.fg4).monospacedDigit() }
+                if marked {
+                    Image(systemName: "bookmark.fill")
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.accent)
+                        .accessibilityLabel(String(localized: "已收藏", bundle: .riffet))
+                }
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · "))
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                        .monospacedDigit()
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .conversationCopyFeedback(copyFeedback)
         }
     }
 
     /// The reply menu, for this view and the transcript's native footer (`TranscriptProseView`).
-    static func menu(text: String, copied: @escaping () -> Void, selectText: ((String) -> Void)?, quote: ((String) -> Void)?) -> [UIMenuElement] {
+    static func menu(
+        text: String,
+        copied: @escaping () -> Void,
+        selectText: ((String) -> Void)?,
+        quote: ((String) -> Void)?,
+        marked: Bool = false,
+        onToggleMark: (() -> Void)? = nil
+    ) -> [UIMenuElement] {
         var items: [UIMenuElement] = [UIAction(title: String(localized: "复制消息", bundle: .riffet), image: UIImage(systemName: "doc.on.doc")) { _ in
             UIPasteboard.general.string = text; copied()
         }]
         if let selectText { items.append(UIAction(title: String(localized: "选择文字", bundle: .riffet), image: UIImage(systemName: "selection.pin.in.out")) { _ in selectText(text) }) }
         if let quote { items.append(UIAction(title: String(localized: "引用", bundle: .riffet), image: UIImage(systemName: "text.quote")) { _ in quote(text) }) }
+        if let onToggleMark {
+            items.append(UIAction(
+                title: marked ? String(localized: "取消收藏", bundle: .riffet) : String(localized: "收藏回复", bundle: .riffet),
+                image: UIImage(systemName: marked ? "bookmark.slash" : "bookmark")
+            ) { _ in onToggleMark() })
+        }
         return items
     }
 }
@@ -702,134 +764,6 @@ func conversationAttachmentIsImage(_ attachment: UserAttachment) -> Bool {
     if attachment.type != "file", attachment.id == nil, attachment.path != nil { return true }
     let ext = ((attachment.path ?? attachment.name) as NSString).pathExtension.lowercased()
     return ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif"].contains(ext)
-}
-
-private struct ConversationTaskNotice: View {
-    let notice: TimelineItemTaskNotification
-    let root: String?
-    @State private var expanded = false
-    @Environment(\.palette) private var palette
-    @Environment(\.conversationReadAction) private var readAction
-    @Environment(\.conversationDisclosureState) private var disclosureState
-    @ScaledMetric(relativeTo: .subheadline) private var textSize = RiffetTranscript.rowText
-    @ScaledMetric(relativeTo: .subheadline) private var iconSize = RiffetTranscript.rowIcon
-    @ScaledMetric(relativeTo: .footnote) private var codeSize = RiffetText.monoSmall.baseSize
-    @ScaledMetric(relativeTo: .caption) private var metaSize = RiffetText.meta.baseSize
-    @ScaledMetric(relativeTo: .subheadline) private var line = RiffetTranscript.rowLine
-    @ScaledMetric(relativeTo: .subheadline) private var pitch = RiffetTranscript.rowPitch
-    private var isExpanded: Bool {
-        get { disclosureState?["notice." + notice.key] ?? expanded }
-        nonmutating set {
-            if let disclosureState { disclosureState["notice." + notice.key] = newValue }
-            else { expanded = newValue }
-        }
-    }
-    var body: some View {
-        let view = taskNoticeView(item: notice, root: root)
-        VStack(alignment: .leading, spacing: 0) {
-            // A row like a call's: the glyph in its lane, the phrase and the task's name, the counts after them.
-            Button { readAction(); isExpanded.toggle() } label: {
-                HStack(spacing: 0) {
-                    Group {
-                        if view.running { ProgressView().controlSize(.mini) }
-                        else { Image(systemName: Self.symbol(view.kind)).font(.system(size: iconSize)).foregroundStyle(palette.fg4) }
-                    }.frame(width: RiffetTranscript.rowIconSlot, height: line, alignment: .leading)
-                    headline(view).lineLimit(1).truncationMode(.tail)
-                    if let meta = meta(view) { meta.lineLimit(1).fixedSize().layoutPriority(1).padding(.leading, RiffetTranscript.metaGap) }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: line).padding(.vertical, (pitch - line) / 2)
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(RiffetDimPressStyle()).accessibilityValue(isExpanded ? "已展开" : "已折叠")
-            TranscriptReveal(open: isExpanded) {
-                VStack(alignment: .leading, spacing: RiffetTranscript.detailTop) {
-                    if let name = view.name, name.primaryKind == "prose" { Text(name.primary).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    if let command = notice.command { ConversationCode(text: command, language: "shell", output: true, stateID: "notice." + notice.key + ".command") }
-                    if let detail = notice.detail { Text(detail).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    HStack(spacing: 8) {
-                        if let date = ServerTime.date(notice.event.createdAt) { Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))) }
-                        if let tokens = notice.tokens { Text("\(StatsMathKt.compactCount(value: tokens.doubleValue)) tok") }
-                    }.riffetFont(.caption).foregroundStyle(palette.fg4)
-                }
-                .padding(.top, RiffetTranscript.detailAbove)
-                .padding(.bottom, RiffetTranscript.detailBelow)
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-    /// The phrase for kind and outcome, then the task's name in the face its kind calls for; a failure colours
-    /// the phrase, as a failed call's verb.
-    private func headline(_ view: TaskNoticeView) -> Text {
-        let ink = isExpanded ? palette.fg2 : palette.fg3
-        var result = Text(view.headline).font(.system(size: textSize, weight: .medium)).foregroundColor(view.failed ? palette.danger : ink)
-        if let name = view.name {
-            let font: Font = name.primaryKind == "prose" ? .system(size: textSize) : RiffetMono.font(size: codeSize)
-            result = result + Text(verbatim: " ") + Text(name.primary).font(font).foregroundColor(ink)
-        }
-        return result
-    }
-    /// More commands, the task's figures and an unsettled state, in one faint ink.
-    private func meta(_ view: TaskNoticeView) -> Text? {
-        var parts: [Text] = []
-        if let extra = view.name?.extraCommands?.intValue, extra > 0 { parts.append(Text(verbatim: "+\(extra)").font(RiffetMono.font(size: metaSize))) }
-        if !view.figures.isEmpty { parts.append(Text(verbatim: view.figures.joined(separator: " · ")).font(.system(size: metaSize)).monospacedDigit()) }
-        if view.unsettled { parts.append(Text(String(localized: "未完成", bundle: .riffet)).font(.system(size: metaSize))) }
-        guard var result = parts.first else { return nil }
-        for part in parts.dropFirst() { result = result + Text(verbatim: " ") + part }
-        return result.foregroundColor(palette.fg4)
-    }
-    private static func symbol(_ kind: String) -> String {
-        switch kind {
-        case "subagent": "person.crop.square"
-        case "monitor": "eye"
-        case "workflow": "repeat"
-        default: "terminal"
-        }
-    }
-}
-
-private struct ConversationJob: View {
-    let job: NativeJob
-    let root: String?
-    @State private var expanded = false
-    @Environment(\.palette) private var palette
-    @Environment(\.conversationReadAction) private var readAction
-    @Environment(\.conversationDisclosureState) private var disclosureState
-    private var isExpanded: Bool {
-        get { disclosureState?["job." + job.toolCallId] ?? expanded }
-        nonmutating set {
-            if let disclosureState { disclosureState["job." + job.toolCallId] = newValue }
-            else { expanded = newValue }
-        }
-    }
-    var body: some View {
-        let row = jobRowPresentation(job: job, root: root)
-        VStack(alignment: .leading, spacing: 0) {
-            Button { readAction(); isExpanded.toggle() } label: {
-                ConversationToolRowHeader(
-                    row: row,
-                    running: job.status == .running,
-                    failed: job.status == .failed,
-                    dangling: job.status == .unknown,
-                    expanded: isExpanded
-                )
-            }.buttonStyle(RiffetDimPressStyle()).accessibilityValue(isExpanded ? "已展开" : "已折叠")
-            TranscriptReveal(open: isExpanded) { VStack(alignment: .leading, spacing: RiffetTranscript.detailTop) {
-                if job.title.trimmingCharacters(in: .whitespacesAndNewlines) != job.command.trimmingCharacters(in: .whitespacesAndNewlines) { Text(job.title).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                if !job.command.isEmpty { ConversationCode(text: job.command, language: "shell", output: true, stateID: "job." + job.toolCallId + ".command") }
-                TimelineView(.periodic(from: .now, by: job.status == .running ? 1 : 3600)) { context in
-                    let start = ServerTime.date(job.startedAt)
-                    let elapsed = max(job.runningMs?.int64Value ?? 0, job.status == .running ? Int64(start.map { max(0, context.date.timeIntervalSince($0) * 1000) } ?? 0) : 0)
-                    HStack(spacing: 8) {
-                        if let start { Text(start.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))) }
-                        if elapsed > 0 { Text(formatDurationMs(millis: elapsed)) }
-                    }.riffetFont(.caption).foregroundStyle(palette.fg4)
-                }
-                ConversationCode(text: job.output ?? (job.status == .running ? String(localized: "还没有输出…", bundle: .riffet) : String(localized: "没有输出", bundle: .riffet)), language: "output", output: true, stateID: "job." + job.toolCallId + ".output")
-                if let exit = job.exitCode { Text("exit \(exit)").riffetFont(.caption).foregroundStyle(palette.fg4) }
-                if job.truncated?.boolValue == true { Text("输出较长，此处仅显示末尾。").riffetFont(.caption).foregroundStyle(palette.fg4) }
-            }.padding(.bottom, RiffetTranscript.detailBelow) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
 }
 
 /// An attachment the timeline knows only by id (native runs): shown as a chip until its

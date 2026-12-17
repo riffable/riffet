@@ -3,14 +3,39 @@ import UIKit
 import RiffetKit
 
 /// Pure UIKit models for high-frequency transcript rows (process headers, tool-run summaries,
-/// collapsed single-line tool calls, and plain-text user prompt bubbles).
+/// single-line tool/job/merged headers, and plain-text user prompt bubbles).
 ///
-/// Rendering these four ubiquitous row kinds with pooled UIKit cells eliminates SwiftUI
+/// Rendering these ubiquitous row kinds with pooled UIKit cells eliminates SwiftUI
 /// `UIHostingConfiguration` view-tree allocation & AutoLayout self-sizing (5–18 ms/row) during
-/// conversation open, history paging, 120 Hz scroll, and 160+ call streaming turns.
+/// conversation open, history paging, 120 Hz scroll, and 160+ call streaming turns, while keeping
+/// one exact Android-aligned 4-slot layout across UIKit and SwiftUI.
 enum TranscriptNativeRow {
+    struct ToolHeaderSpec {
+        let row: ToolRowPresentation
+        let secondaryOverride: String?
+        let mergedCount: Int
+        let showsDiffStats: Bool
+        let added: Int32
+        let removed: Int32
+        let files: Int32
+        /// `true` = 失败 (danger), `false` = 未完成 (muted), `nil` = none.
+        let outcome: Bool?
+        let running: Bool
+        let failed: Bool
+        let open: Bool
+        let expandable: Bool
+        let rotatesChevron: Bool
+        let nested: Bool
+        let top: CGFloat
+        let accessibilityID: String
+        let onTap: @MainActor () -> Void
+    }
+
     case processHeader(
-        text: String,
+        running: Bool,
+        stopped: Bool,
+        startedAt: Date?,
+        endedAt: Date?,
         open: Bool,
         top: CGFloat,
         accessibilityID: String,
@@ -26,22 +51,7 @@ enum TranscriptNativeRow {
         accessibilityID: String,
         onToggle: @MainActor () -> Void
     )
-    case compactTool(
-        icon: String,
-        verb: String,
-        primary: String,
-        primaryMono: Bool,
-        secondary: String?,
-        added: Int,
-        removed: Int,
-        failed: Bool,
-        running: Bool,
-        expandable: Bool,
-        nested: Bool,
-        top: CGFloat,
-        accessibilityID: String,
-        onTap: @MainActor () -> Void
-    )
+    case toolHeader(ToolHeaderSpec)
     case userBubble(
         text: String,
         meta: String?,
@@ -56,47 +66,48 @@ enum TranscriptNativeRow {
         switch self {
         case .processHeader: return 1
         case .toolRun: return 2
-        case .compactTool: return 3
+        case .toolHeader: return 3
         case .userBubble: return 4
         }
     }
 
-    /// Maps ubiquitous non-prose transcript entries (process headers, tool-run summaries, collapsed
-    /// single-line tool calls, and plain-text user messages) to pure UIKit pooled cells.
-    /// Any row needing rich interactive subviews (expanded diffs, attachments, failure recovery,
-    /// subagents, inline images, or active find highlights) returns `nil` and stays SwiftUI.
+    var singleLineTopSpacing: CGFloat? {
+        switch self {
+        case let .processHeader(_, _, _, _, _, top, _, _): top
+        case let .toolRun(_, _, _, _, _, top, _, _): top
+        case let .toolHeader(spec): spec.top
+        case .userBubble: nil
+        }
+    }
+
+    /// Maps ubiquitous non-prose transcript entries (process headers, tool-run summaries,
+    /// single-line tool/job/merged headers, and plain-text user messages) to pure UIKit pooled cells.
+    /// Any row needing rich interactive SwiftUI subviews (stop confirmation dialogs, subagent navigation,
+    /// inline images, attachments, failure recovery, or active find highlights) returns `nil` and falls back
+    /// to SwiftUI with the exact same `TranscriptDisclosure` geometry.
     @MainActor
     static func make(
         entry: ConversationRenderPlan.Entry,
-        session: Session,
+        projectID: String,
         workbench: Workbench,
         disclosureState: ConversationDisclosureState,
         toolPresentations: ConversationToolPresentationMemo,
         toggleProcess: @escaping @MainActor (TimelineRowProcess, Bool) -> Void,
-        expandTool: @escaping @MainActor (String) -> Void,
-        quoteText: @escaping @MainActor (String) -> Void,
-        selectText: @escaping @MainActor (String) -> Void
+        toggleDisclosure: @escaping @MainActor (String) -> Void,
+        quoteText: (@MainActor (String) -> Void)? = nil,
+        selectText: (@MainActor (String) -> Void)? = nil
     ) -> TranscriptNativeRow? {
+        let root = workbench.projectRoot(projectID)
         switch entry.content {
         case let .processHeader(process, open):
             // Fall back to SwiftUI when an unconfirmed stop blockage overrides the stopped label.
             if process.stopped && workbench.control?.blockage?.reason == "stop_release_unconfirmed" { return nil }
             let live = process.running || process.turnActive
-            let elapsed: String? = {
-                guard let s = ServerTime.date(process.startedAt), let e = ServerTime.date(process.endedAt), e > s else { return nil }
-                return conversationElapsed(from: s, to: e)
-            }()
-            let text: String = {
-                if live { return String(localized: "处理中", bundle: .riffet) }
-                if process.stopped {
-                    if let elapsed { return String(localized: "已停止 · \(elapsed)", bundle: .riffet) }
-                    return String(localized: "已停止", bundle: .riffet)
-                }
-                if let elapsed { return String(localized: "已处理 · \(elapsed)", bundle: .riffet) }
-                return String(localized: "已处理", bundle: .riffet)
-            }()
             return .processHeader(
-                text: text,
+                running: live,
+                stopped: process.stopped,
+                startedAt: ServerTime.date(process.startedAt),
+                endedAt: ServerTime.date(process.endedAt),
                 open: open,
                 top: entry.topSpacing,
                 accessibilityID: "process.\(process.key)",
@@ -115,32 +126,86 @@ enum TranscriptNativeRow {
             )
         case let .item(item, process, nested):
             guard let tool = item as? TimelineItemTool else { return nil }
+            if let job = tool.job {
+                let expandKey = "job." + job.toolCallId
+                let row = jobRowPresentation(job: job, root: root)
+                return .toolHeader(.init(
+                    row: row,
+                    secondaryOverride: nil,
+                    mergedCount: 1,
+                    showsDiffStats: false,
+                    added: 0,
+                    removed: 0,
+                    files: 0,
+                    outcome: job.status == .unknown ? false : nil,
+                    running: job.status == .running,
+                    failed: job.status == .failed,
+                    open: disclosureState[expandKey] == true,
+                    expandable: true,
+                    rotatesChevron: true,
+                    nested: nested,
+                    top: entry.topSpacing,
+                    accessibilityID: "job.\(job.toolCallId)",
+                    onTap: { toggleDisclosure(expandKey) }
+                ))
+            }
+            let pres = toolPresentations.value(item: tool, root: root, stale: !process.turnActive)
+            // Subagent rows navigate to a child page; screenshot tools display folded images below the header.
+            guard !pres.opensSubagent, pres.images.isEmpty else { return nil }
+            let activity = currentToolActivity(item: tool)
+            if let activity {
+                let state = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: 0)
+                if state.canStop || state.stopping { return nil }
+            }
+            let outcome: Bool? = if let activity, activity.kind == .backgroundTask {
+                conversationBackgroundOutcome(activity) == false ? false : nil
+            } else if pres.dangling {
+                false
+            } else {
+                nil
+            }
             let expandKey = "tool.\(tool.key).expanded"
-            guard disclosureState[expandKey] != true else { return nil }
-            guard tool.job == nil, currentToolActivity(item: tool) == nil else { return nil }
-            let pres = toolPresentations.value(item: tool, root: workbench.projectRoot(session.projectId), stale: !process.turnActive)
-            guard !pres.opensSubagent, pres.images.isEmpty, !pres.dangling else { return nil }
-            let row = pres.row
-            // Complex multi-part metadata rows stay in SwiftUI `ConversationToolRowHeader` for exact parity.
-            guard row.prefix == nil, row.lineRange == nil, row.lineCount == nil,
-                  row.extraFiles == nil, row.extraCommands == nil, pres.files == 0 else { return nil }
-            let displayPrimary = row.primaryKind == "path" ? splitToolPath(path: row.primary).name : row.primary
-            return .compactTool(
-                icon: row.icon,
-                verb: row.verb,
-                primary: displayPrimary,
-                primaryMono: row.primaryKind != "prose" && row.primaryKind != "path",
-                secondary: row.secondary,
-                added: pres.showsDiffStats ? Int(pres.added) : 0,
-                removed: pres.showsDiffStats ? Int(pres.removed) : 0,
-                failed: pres.failed,
+            let expandable = pres.hasDetails || activity?.kind == .backgroundTask
+            return .toolHeader(.init(
+                row: pres.row,
+                secondaryOverride: nil,
+                mergedCount: 1,
+                showsDiffStats: pres.showsDiffStats,
+                added: pres.added,
+                removed: pres.removed,
+                files: pres.files,
+                outcome: outcome,
                 running: pres.running,
-                expandable: pres.hasDetails,
+                failed: pres.failed,
+                open: expandable && disclosureState[expandKey] == true,
+                expandable: expandable,
+                rotatesChevron: true,
                 nested: nested,
                 top: entry.topSpacing,
                 accessibilityID: "tool.\(pres.id)",
-                onTap: { expandTool(expandKey) }
-            )
+                onTap: { toggleDisclosure(expandKey) }
+            ))
+        case let .mergedTools(group, _, nested):
+            let expandKey = "merged.\(group.key).expanded"
+            return .toolHeader(.init(
+                row: group.presentation,
+                secondaryOverride: group.presentation.mergedSecondary ?? group.presentation.secondary,
+                mergedCount: group.items.count,
+                showsDiffStats: group.showsDiffStats,
+                added: group.added,
+                removed: group.removed,
+                files: group.files,
+                outcome: nil,
+                running: group.running,
+                failed: group.failed,
+                open: disclosureState[expandKey] == true,
+                expandable: true,
+                rotatesChevron: true,
+                nested: nested,
+                top: entry.topSpacing,
+                accessibilityID: "mergedTool.\(group.key)",
+                onTap: { toggleDisclosure(expandKey) }
+            ))
         case let .row(row):
             guard let single = row as? TimelineRowSingle,
                   let user = single.item as? TimelineItemUser,
@@ -161,8 +226,8 @@ enum TranscriptNativeRow {
                 top: entry.topSpacing,
                 accessibilityID: "user.\(user.key)",
                 copyText: stripped,
-                onQuote: { quoteText(stripped) },
-                onSelectText: { selectText(user.text) }
+                onQuote: quoteText.map { fn in { fn(stripped) } },
+                onSelectText: selectText.map { fn in { fn(user.text) } }
             )
         default:
             return nil
@@ -171,12 +236,33 @@ enum TranscriptNativeRow {
 
     /// Maps reply entries and turn footers to off-main laid-out `TranscriptProseContent`.
     @MainActor
-    static func proseContent(_ entry: ConversationRenderPlan.Entry, speed: SpeedTag?, highlight: ConversationFindHighlight?) -> TranscriptProseContent? {
+    static func proseContent(
+        _ entry: ConversationRenderPlan.Entry,
+        speed: SpeedTag?,
+        highlight: ConversationFindHighlight?,
+        marked: Bool = false,
+        canMark: Bool = false
+    ) -> TranscriptProseContent? {
         switch entry.content {
         case let .row(row):
             guard let single = row as? TimelineRowSingle, let assistant = single.item as? TimelineItemAssistant else { return nil }
             let active = single.footer == .held
-            let footer = single.footer == .shown && !active ? TranscriptProseFooter(text: assistant.text) : nil
+            let footer: TranscriptProseFooter?
+            if single.footer == .shown && !active {
+                let parts = [
+                    single.stopped && single.settled ? String(localized: "已停止", bundle: .riffet) : nil,
+                    TimelineFormatKt.formatDateTime(value: timelineItemTime(item: assistant)),
+                    speed?.label,
+                ].compactMap { $0 }
+                footer = TranscriptProseFooter(
+                    text: assistant.text,
+                    time: parts.isEmpty ? nil : parts.joined(separator: " · "),
+                    markKey: canMark ? assistant.key : nil,
+                    marked: marked
+                )
+            } else {
+                footer = nil
+            }
             return TranscriptProseContent(source: assistant.text, stateID: "item." + assistant.key, live: active, footer: footer,
                                           top: entry.topSpacing, highlight: highlight)
         case let .item(item, process, _):
@@ -185,7 +271,7 @@ enum TranscriptNativeRow {
                                           top: entry.topSpacing, highlight: highlight)
         case let .footer(process):
             guard let answer = process.answerText else { return nil }
-            let parts = [ServerTime.date(process.endedAt)?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale)), speed?.label].compactMap { $0 }
+            let parts = [TimelineFormatKt.formatDateTime(value: process.endedAt), speed?.label].compactMap { $0 }
             return TranscriptProseContent(source: "", stateID: entry.id, live: false, footer: TranscriptProseFooter(text: answer, time: parts.isEmpty ? nil : parts.joined(separator: " · ")),
                                           top: entry.topSpacing, highlight: nil)
         default:
@@ -211,15 +297,40 @@ enum TranscriptNativeRow {
     }
 }
 
-// MARK: - Single-line Pitch Cell (ProcessHeader / ToolRun / CompactTool)
+// MARK: - Single-line Pitch Cell (ProcessHeader / ToolRun / ToolHeader)
+
+/// Process header label shared by UIKit `TranscriptSingleLineNativeCell` and SwiftUI `ConversationProcessHeader`,
+/// matching Android `TurnProcessHeader` (`正在处理 · 42s`, `已处理 · 3m 12s`, `已停止 · 12s`).
+func conversationProcessLabel(running: Bool, stopped: Bool, startedAt: Date?, endedAt: Date?, now: Date) -> String {
+    let seconds: Int64 = {
+        guard let startedAt else { return 0 }
+        if running { return max(0, Int64(now.timeIntervalSince(startedAt))) }
+        guard let endedAt, endedAt > startedAt else { return 0 }
+        return max(0, Int64(endedAt.timeIntervalSince(startedAt)))
+    }()
+    let elapsed = seconds > 0 ? formatElapsed(seconds: seconds) : nil
+    if running {
+        if let elapsed { return String(localized: "正在处理", bundle: .riffet) + " · " + elapsed }
+        return String(localized: "正在处理", bundle: .riffet)
+    }
+    if stopped {
+        if let elapsed { return String(localized: "已停止 · \(elapsed)", bundle: .riffet) }
+        return String(localized: "已停止", bundle: .riffet)
+    }
+    if let elapsed { return String(localized: "已处理 · \(elapsed)", bundle: .riffet) }
+    return String(localized: "已处理", bundle: .riffet)
+}
 
 @MainActor
 final class TranscriptSingleLineNativeCell: UICollectionViewCell {
     private let hairlineView = UIView()
     private let iconView = UIImageView()
-    private let label = UILabel()
+    private let verbLabel = UILabel()
+    private let objectLabel = UILabel()
+    private let metaLabel = UILabel()
     private let chevronView = UIImageView()
     private let ringLayer = CAShapeLayer()
+    private let dotLayer = CAShapeLayer()
 
     private var onTap: (@MainActor () -> Void)?
     private var onRead: (@MainActor () -> Void)?
@@ -227,9 +338,13 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
     private var nested = false
     private var running = false
     private var ringColor: UIColor = .tintColor
-    private var showChevronLeading = false
+    private var dotColor: UIColor = .tertiaryLabel
     private var showChevronTrailing = false
-    private var cachedHeight: CGFloat = RiffetTranscript.rowPitch
+    private var chevronOpen = false
+    private var metaGap: CGFloat = TranscriptRowMetrics.metaGap
+    private var cachedHeight: CGFloat = TranscriptRowMetrics.rowHeight
+    private var processLiveStart: Date?
+    nonisolated(unsafe) private var processTimer: Timer?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -247,9 +362,23 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         ringLayer.isHidden = true
         iconView.layer.addSublayer(ringLayer)
 
-        label.numberOfLines = 1
-        label.lineBreakMode = .byTruncatingTail
-        contentView.addSubview(label)
+        dotLayer.strokeColor = nil
+        dotLayer.isHidden = true
+        iconView.layer.addSublayer(dotLayer)
+
+        verbLabel.numberOfLines = 1
+        verbLabel.lineBreakMode = .byClipping
+        verbLabel.isHidden = true
+        contentView.addSubview(verbLabel)
+
+        objectLabel.numberOfLines = 1
+        objectLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(objectLabel)
+
+        metaLabel.numberOfLines = 1
+        metaLabel.lineBreakMode = .byClipping
+        metaLabel.isHidden = true
+        contentView.addSubview(metaLabel)
 
         chevronView.contentMode = .center
         contentView.addSubview(chevronView)
@@ -259,15 +388,28 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         clipsToBounds = true
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: TranscriptSingleLineNativeCell, _) in
             cell.ringLayer.strokeColor = cell.ringColor.resolvedColor(with: cell.traitCollection).cgColor
+            cell.dotLayer.fillColor = cell.dotColor.resolvedColor(with: cell.traitCollection).cgColor
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
+    deinit {
+        processTimer?.invalidate()
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
+        processTimer?.invalidate()
+        processTimer = nil
+        processLiveStart = nil
         ringLayer.removeAllAnimations()
         ringLayer.isHidden = true
+        dotLayer.isHidden = true
         running = false
+        chevronOpen = false
+        chevronView.layer.removeAllAnimations()
+        chevronView.transform = .identity
+        accessibilityTraits = []
         onTap = nil
         onRead = nil
         contentView.layer.removeAllAnimations()
@@ -278,6 +420,7 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         applySpinAnimation()
+        updateProcessTimer()
     }
 
     private func applySpinAnimation() {
@@ -291,9 +434,28 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         anim.fromValue = 0
         anim.toValue = Double.pi * 2
         anim.duration = 1.05
-        anim.repeatCount = .infinity // motion-loop: active tool row spinner, gated on window & Reduce Motion
+        anim.repeatCount = .infinity // motion-loop: active tool/process row spinner, gated on window & Reduce Motion
         anim.isRemovedOnCompletion = false
         ringLayer.add(anim, forKey: "spin")
+    }
+
+    private func updateProcessTimer() {
+        processTimer?.invalidate()
+        processTimer = nil
+        guard let start = processLiveStart, window != nil else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.processLiveStart == start, self.window != nil else { return }
+                let text = conversationProcessLabel(running: true, stopped: false, startedAt: start, endedAt: nil, now: Date())
+                if self.objectLabel.text != text {
+                    self.objectLabel.text = text
+                    self.accessibilityLabel = text
+                    self.setNeedsLayout()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        processTimer = timer
     }
 
     @objc private func handleTap() {
@@ -302,38 +464,78 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         onTap()
     }
 
+    private func applyChevron(visible: Bool, open: Bool, palette: Palette, iconSize: CGFloat, animated: Bool) {
+        showChevronTrailing = visible
+        chevronView.isHidden = !visible
+        guard visible else {
+            chevronOpen = false
+            chevronView.transform = .identity
+            return
+        }
+        let chevCfg = UIImage.SymbolConfiguration(pointSize: max(10, iconSize * 0.72), weight: .semibold)
+        chevronView.image = UIImage(systemName: "chevron.right", withConfiguration: chevCfg)
+        chevronView.tintColor = palette.uiColor(\.fg4)
+        let target = open ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        let changed = chevronOpen != open
+        chevronOpen = open
+        if animated && changed && window != nil && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
+                self.chevronView.transform = target
+            }
+        } else {
+            chevronView.layer.removeAllAnimations()
+            chevronView.transform = target
+        }
+    }
+
     func configure(_ row: TranscriptNativeRow, palette: Palette, onRead: (@MainActor () -> Void)? = nil) {
+        let wasVisible = window != nil && onTap != nil
         self.onRead = onRead
-        let metrics = UIFontMetrics(forTextStyle: .subheadline)
-        let textSize = metrics.scaledValue(for: RiffetTranscript.rowText, compatibleWith: traitCollection)
-        let iconSize = metrics.scaledValue(for: RiffetTranscript.rowIcon, compatibleWith: traitCollection)
-        let pitch = ceil(metrics.scaledValue(for: RiffetTranscript.rowPitch, compatibleWith: traitCollection))
-        let metaSize = UIFontMetrics(forTextStyle: .caption1).scaledValue(for: RiffetText.monoMeta.baseSize, compatibleWith: traitCollection)
+        let subMetrics = UIFontMetrics(forTextStyle: .subheadline)
+        let rowHeight = ceil(subMetrics.scaledValue(for: TranscriptRowMetrics.rowHeight, compatibleWith: traitCollection))
+        let iconSize = subMetrics.scaledValue(for: TranscriptRowMetrics.iconSize, compatibleWith: traitCollection)
+        let labelFont = RiffetText.label.uiFont(weight: .regular, compatibleWith: traitCollection)
+        let monoSmall = RiffetText.monoSmall.uiFont(weight: .regular, compatibleWith: traitCollection)
+        let monoSmallMedium = RiffetText.monoSmall.uiFont(weight: .medium, compatibleWith: traitCollection)
+        let proseSmall = RiffetText.rowDetail.uiFont(weight: .regular, compatibleWith: traitCollection)
+        let captionFont = RiffetText.caption.uiFont(weight: .regular, compatibleWith: traitCollection)
 
         var nextRunning = false
         hairlineView.isHidden = true
         nested = false
-        showChevronLeading = false
-        showChevronTrailing = false
+        dotLayer.isHidden = true
+        verbLabel.isHidden = true
+        metaLabel.isHidden = true
+        processLiveStart = nil
+        metaGap = TranscriptRowMetrics.metaGap
 
         switch row {
-        case let .processHeader(text, open, top, accessibilityID, toggle):
+        case let .processHeader(isRunning, stopped, startedAt, endedAt, open, top, accessibilityID, toggle):
             topSpacing = top
             onTap = toggle
-            cachedHeight = top + pitch
-            showChevronLeading = true
-            let symCfg = UIImage.SymbolConfiguration(pointSize: max(10, iconSize * 0.8), weight: .semibold)
-            iconView.image = UIImage(systemName: open ? "chevron.down" : "chevron.right", withConfiguration: symCfg)
-            iconView.tintColor = palette.uiColor(\.fg4)
-            iconView.isHidden = false
-            chevronView.isHidden = true
-
-            label.attributedText = nil
-            label.font = UIFont.monospacedDigitSystemFont(ofSize: textSize, weight: .regular)
-            label.textColor = palette.uiColor(\.fg3)
-            label.text = text
+            cachedHeight = top + rowHeight
+            let text = conversationProcessLabel(running: isRunning, stopped: stopped, startedAt: startedAt, endedAt: endedAt, now: Date())
+            if isRunning {
+                nextRunning = true
+                processLiveStart = startedAt
+                ringColor = palette.uiColor(\.accent)
+                iconView.image = nil
+                ringLayer.strokeColor = ringColor.resolvedColor(with: traitCollection).cgColor
+                ringLayer.isHidden = false
+            } else {
+                iconView.image = nil
+                dotColor = palette.uiColor(\.fg4)
+                dotLayer.fillColor = dotColor.resolvedColor(with: traitCollection).cgColor
+                dotLayer.isHidden = false
+            }
+            objectLabel.attributedText = nil
+            objectLabel.font = UIFont.monospacedDigitSystemFont(ofSize: labelFont.pointSize, weight: .regular)
+            objectLabel.textColor = palette.uiColor(\.fg2)
+            objectLabel.text = text
+            applyChevron(visible: true, open: open, palette: palette, iconSize: iconSize, animated: wasVisible)
 
             isAccessibilityElement = true
+            accessibilityTraits = .button
             accessibilityIdentifier = accessibilityID
             accessibilityLabel = text
             accessibilityValue = open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)
@@ -341,92 +543,102 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         case let .toolRun(icon, title, added, removed, open, top, accessibilityID, toggle):
             topSpacing = top
             onTap = toggle
-            cachedHeight = top + pitch
-            showChevronTrailing = true
+            cachedHeight = top + rowHeight
+            metaGap = TranscriptRowMetrics.badgeGap
             let symCfg = UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular)
             iconView.image = UIImage(systemName: ConversationToolHeader.symbol(kind: icon), withConfiguration: symCfg)
             iconView.tintColor = palette.uiColor(\.fg4)
-            iconView.isHidden = false
 
-            let chevCfg = UIImage.SymbolConfiguration(pointSize: max(10, iconSize * 0.78), weight: .semibold)
-            chevronView.image = UIImage(systemName: open ? "chevron.down" : "chevron.right", withConfiguration: chevCfg)
-            chevronView.tintColor = palette.uiColor(\.fg4)
-            chevronView.isHidden = false
+            objectLabel.attributedText = nil
+            objectLabel.font = labelFont
+            objectLabel.textColor = palette.uiColor(\.fg3)
+            objectLabel.text = title
 
-            let attr = NSMutableAttributedString(
-                string: title,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: textSize, weight: .regular),
-                    .foregroundColor: palette.uiColor(\.fg3),
-                ]
-            )
-            let mono = RiffetMono.uiFont(size: metaSize)
+            let meta = NSMutableAttributedString()
             if added > 0 {
-                attr.append(NSAttributedString(string: "  +\(added)", attributes: [.font: mono, .foregroundColor: palette.uiColor(\.success)]))
+                meta.append(NSAttributedString(string: "+\(added)", attributes: [.font: monoSmall, .foregroundColor: palette.uiColor(\.success)]))
             }
             if removed > 0 {
-                attr.append(NSAttributedString(string: added > 0 ? " −\(removed)" : "  −\(removed)", attributes: [.font: mono, .foregroundColor: palette.uiColor(\.danger)]))
+                if meta.length > 0 {
+                    meta.append(Self.badgeSpacer(font: captionFont))
+                }
+                meta.append(NSAttributedString(string: "−\(removed)", attributes: [.font: monoSmall, .foregroundColor: palette.uiColor(\.danger)]))
             }
-            label.attributedText = attr
+            metaLabel.attributedText = meta.length > 0 ? meta : nil
+            metaLabel.isHidden = meta.length == 0
+            applyChevron(visible: true, open: open, palette: palette, iconSize: iconSize, animated: wasVisible)
 
             isAccessibilityElement = true
+            accessibilityTraits = .button
             accessibilityIdentifier = accessibilityID
             accessibilityLabel = title
             accessibilityValue = open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)
 
-        case let .compactTool(icon, verb, primary, primaryMono, secondary, added, removed, failed, running, expandable, isNested, top, accessibilityID, tap):
-            topSpacing = top
-            nested = isNested
-            onTap = expandable ? tap : nil
-            cachedHeight = top + pitch
-            hairlineView.isHidden = !isNested
+        case let .toolHeader(spec):
+            topSpacing = spec.top
+            nested = spec.nested
+            onTap = spec.expandable ? spec.onTap : nil
+            cachedHeight = spec.top + rowHeight
+            hairlineView.isHidden = !spec.nested
             hairlineView.backgroundColor = palette.uiColor(\.line)
 
-            if running {
+            if spec.running {
                 nextRunning = true
                 ringColor = palette.uiColor(\.accent)
                 iconView.image = nil
-                iconView.isHidden = false
                 ringLayer.strokeColor = ringColor.resolvedColor(with: traitCollection).cgColor
                 ringLayer.isHidden = false
             } else {
                 let symCfg = UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular)
-                iconView.image = UIImage(systemName: ConversationToolHeader.symbol(kind: icon), withConfiguration: symCfg)
-                iconView.tintColor = failed ? palette.uiColor(\.danger) : palette.uiColor(\.fg4)
-                iconView.isHidden = false
+                iconView.image = UIImage(systemName: ConversationToolHeader.symbol(kind: spec.row.icon), withConfiguration: symCfg)
+                iconView.tintColor = spec.failed ? palette.uiColor(\.danger) : palette.uiColor(\.fg4)
             }
 
-            showChevronTrailing = expandable
-            chevronView.isHidden = !expandable
-            if expandable {
-                let chevCfg = UIImage.SymbolConfiguration(pointSize: max(10, iconSize * 0.78), weight: .semibold)
-                chevronView.image = UIImage(systemName: "chevron.right", withConfiguration: chevCfg)
-                chevronView.tintColor = palette.uiColor(\.fg4)
-            }
+            verbLabel.isHidden = false
+            verbLabel.font = monoSmallMedium
+            verbLabel.textColor = palette.uiColor(\.fg3)
+            verbLabel.text = spec.row.verb
 
-            let baseFont = UIFont.systemFont(ofSize: textSize, weight: .regular)
-            let verbColor = failed ? palette.uiColor(\.danger) : palette.uiColor(\.fg2)
-            let attr = NSMutableAttributedString(string: verb, attributes: [.font: baseFont, .foregroundColor: verbColor])
-            if !primary.isEmpty {
-                let pFont = primaryMono ? RiffetMono.uiFont(size: max(12, textSize - 1)) : baseFont
-                attr.append(NSAttributedString(string: " " + primary, attributes: [.font: pFont, .foregroundColor: palette.uiColor(\.fg3)]))
+            let fg2 = palette.uiColor(\.fg2)
+            let fg3 = palette.uiColor(\.fg3)
+            let fg4 = palette.uiColor(\.fg4)
+            let object = NSMutableAttributedString()
+            if let prefix = spec.row.prefix, !prefix.isEmpty {
+                object.append(NSAttributedString(string: prefix + " ", attributes: [.font: monoSmall, .foregroundColor: fg4]))
             }
-            if let secondary, !secondary.isEmpty {
-                attr.append(NSAttributedString(string: " · " + secondary, attributes: [.font: baseFont, .foregroundColor: palette.uiColor(\.fg4)]))
+            switch spec.row.primaryKind {
+            case "path":
+                let name = splitToolPath(path: spec.row.primary).name
+                object.append(NSAttributedString(string: name, attributes: [.font: monoSmall, .foregroundColor: fg2]))
+            case "prose":
+                object.append(NSAttributedString(string: spec.row.primary, attributes: [.font: proseSmall, .foregroundColor: fg2]))
+            default:
+                object.append(NSAttributedString(string: spec.row.primary, attributes: [.font: monoSmall, .foregroundColor: fg2]))
             }
-            let mono = RiffetMono.uiFont(size: metaSize)
-            if added > 0 {
-                attr.append(NSAttributedString(string: "  +\(added)", attributes: [.font: mono, .foregroundColor: palette.uiColor(\.success)]))
+            if let secondary = spec.secondaryOverride ?? spec.row.secondary, !secondary.isEmpty {
+                object.append(NSAttributedString(string: "  " + secondary, attributes: [.font: monoSmall, .foregroundColor: fg4]))
             }
-            if removed > 0 {
-                attr.append(NSAttributedString(string: added > 0 ? " −\(removed)" : "  −\(removed)", attributes: [.font: mono, .foregroundColor: palette.uiColor(\.danger)]))
-            }
-            label.attributedText = attr
+            objectLabel.attributedText = object
+
+            let meta = Self.buildToolMeta(
+                spec: spec,
+                palette: palette,
+                monoSmall: monoSmall,
+                monoSmallMedium: monoSmallMedium,
+                captionFont: captionFont,
+                fg3: fg3,
+                fg4: fg4
+            )
+            metaLabel.attributedText = meta
+            metaLabel.isHidden = meta == nil
+
+            applyChevron(visible: spec.expandable, open: spec.rotatesChevron && spec.open, palette: palette, iconSize: iconSize, animated: wasVisible)
 
             isAccessibilityElement = true
-            accessibilityIdentifier = accessibilityID
-            accessibilityLabel = "\(verb) \(primary)"
-            accessibilityValue = expandable ? String(localized: "已折叠", bundle: .riffet) : ""
+            accessibilityTraits = spec.expandable ? .button : []
+            accessibilityIdentifier = spec.accessibilityID
+            accessibilityLabel = "\(spec.row.verb) \(spec.row.primary)"
+            accessibilityValue = spec.expandable ? (spec.open ? String(localized: "已展开", bundle: .riffet) : String(localized: "已折叠", bundle: .riffet)) : ""
 
         case .userBubble:
             break
@@ -434,40 +646,144 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
         self.running = nextRunning
         if !nextRunning { ringLayer.isHidden = true }
         applySpinAnimation()
+        updateProcessTimer()
         setNeedsLayout()
+    }
+
+    private static func badgeSpacer(font: UIFont) -> NSAttributedString {
+        NSAttributedString(string: " ", attributes: [.font: font, .kern: 2.5])
+    }
+
+    private static func buildToolMeta(
+        spec: TranscriptNativeRow.ToolHeaderSpec,
+        palette: Palette,
+        monoSmall: UIFont,
+        monoSmallMedium: UIFont,
+        captionFont: UIFont,
+        fg3: UIColor,
+        fg4: UIColor
+    ) -> NSAttributedString? {
+        let isMerged = spec.mergedCount > 1
+        var parts: [NSAttributedString] = []
+        if !isMerged {
+            if let range = spec.row.lineRange {
+                parts.append(NSAttributedString(string: range, attributes: [.font: monoSmall, .foregroundColor: fg4]))
+            }
+            if let count = spec.row.lineCount {
+                parts.append(NSAttributedString(string: String(localized: "\(count.intValue) 行", bundle: .riffet), attributes: [.font: captionFont, .foregroundColor: fg4]))
+            }
+        }
+        if let extra = spec.row.extraFiles?.intValue, extra > 0 {
+            parts.append(NSAttributedString(string: "+\(extra)", attributes: [.font: monoSmall, .foregroundColor: fg4]))
+        }
+        if let extra = spec.row.extraCommands?.intValue, extra > 0 {
+            parts.append(NSAttributedString(string: "+\(extra)", attributes: [.font: monoSmall, .foregroundColor: fg4]))
+        }
+        if isMerged {
+            parts.append(NSAttributedString(string: "×\(spec.mergedCount)", attributes: [.font: monoSmallMedium, .foregroundColor: fg3]))
+        }
+        if spec.showsDiffStats {
+            if spec.files > 1 && spec.row.extraFiles == nil {
+                parts.append(NSAttributedString(string: String(localized: "\(Int(spec.files)) 个文件", bundle: .riffet), attributes: [.font: captionFont, .foregroundColor: fg3]))
+            }
+            if spec.added > 0 {
+                parts.append(NSAttributedString(string: "+\(spec.added)", attributes: [.font: monoSmall, .foregroundColor: palette.uiColor(\.success)]))
+            }
+            if spec.removed > 0 {
+                parts.append(NSAttributedString(string: "−\(spec.removed)", attributes: [.font: monoSmall, .foregroundColor: palette.uiColor(\.danger)]))
+            }
+        }
+        if let outcome = spec.outcome {
+            let text = outcome ? String(localized: "失败", bundle: .riffet) : String(localized: "未完成", bundle: .riffet)
+            let color = outcome ? palette.uiColor(\.danger) : fg4
+            parts.append(NSAttributedString(string: text, attributes: [.font: captionFont, .foregroundColor: color]))
+        }
+        guard !parts.isEmpty else { return nil }
+        let result = NSMutableAttributedString()
+        let spacer = badgeSpacer(font: captionFont)
+        for (index, part) in parts.enumerated() {
+            if index > 0 { result.append(spacer) }
+            result.append(part)
+        }
+        return result
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let sideInset: CGFloat = 18
+        let sideInset = TranscriptRowMetrics.sideInset
         let w = contentView.bounds.width
         let rowH = max(1, contentView.bounds.height - topSpacing)
         let y = topSpacing
 
-        let leadX = sideInset + (nested ? RiffetTranscript.rowIconSlot : 0)
+        let leadX = sideInset + (nested ? TranscriptRowMetrics.textColumn : 0)
         if !hairlineView.isHidden {
-            hairlineView.frame = CGRect(x: sideInset + RiffetTranscript.rowIcon / 2 + 2, y: 0, width: 1, height: contentView.bounds.height)
+            hairlineView.frame = CGRect(
+                x: sideInset + TranscriptRowMetrics.hairlineOffset,
+                y: 0,
+                width: TranscriptRowMetrics.hairlineWidth,
+                height: contentView.bounds.height
+            )
         }
 
-        let iconSlot = RiffetTranscript.rowIconSlot
+        let iconSlot = TranscriptRowMetrics.iconSlot
         iconView.frame = CGRect(x: leadX, y: y, width: iconSlot, height: rowH)
-        if !ringLayer.isHidden {
+        if !ringLayer.isHidden || !dotLayer.isHidden {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            let side: CGFloat = 13
-            ringLayer.frame = CGRect(x: 0, y: (rowH - side) / 2, width: side, height: side)
-            ringLayer.path = UIBezierPath(arcCenter: CGPoint(x: side / 2, y: side / 2), radius: side / 2 - 1, startAngle: -.pi / 2, endAngle: -.pi / 2 + .pi * 1.4, clockwise: true).cgPath
+            if !ringLayer.isHidden {
+                let side = min(iconSlot, TranscriptRowMetrics.iconSize)
+                ringLayer.frame = CGRect(x: (iconSlot - side) / 2, y: (rowH - side) / 2, width: side, height: side)
+                ringLayer.path = UIBezierPath(arcCenter: CGPoint(x: side / 2, y: side / 2), radius: side / 2 - 1, startAngle: -.pi / 2, endAngle: -.pi / 2 + .pi * 1.4, clockwise: true).cgPath
+            }
+            if !dotLayer.isHidden {
+                let dot = TranscriptRowMetrics.dotSize
+                dotLayer.frame = CGRect(x: (iconSlot - dot) / 2, y: (rowH - dot) / 2, width: dot, height: dot)
+                dotLayer.path = UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: dot, height: dot)).cgPath
+            }
             CATransaction.commit()
         }
 
-        let rightLimit = w - sideInset
-        let chevronW: CGFloat = showChevronTrailing ? 14 : 0
-        let labelX = leadX + iconSlot
-        let maxLabelW = max(0, rightLimit - labelX - (chevronW > 0 ? chevronW + RiffetTranscript.chevronGap : 0))
-        let fittedW = min(maxLabelW, ceil(label.sizeThatFits(CGSize(width: maxLabelW, height: rowH)).width))
-        label.frame = CGRect(x: labelX, y: y, width: showChevronTrailing ? fittedW : maxLabelW, height: rowH)
+        let rightLimit = max(leadX, w - sideInset)
+        let chevronSlot: CGFloat = showChevronTrailing ? (TranscriptRowMetrics.chevronGap + TranscriptRowMetrics.chevronSize) : 0
+        let contentRightLimit = max(leadX, rightLimit - chevronSlot)
+        var cursorX = min(contentRightLimit, leadX + TranscriptRowMetrics.textColumn)
+
+        if !verbLabel.isHidden {
+            let verbMin = ceil(UIFontMetrics(forTextStyle: .footnote).scaledValue(for: TranscriptRowMetrics.verbMinWidth, compatibleWith: traitCollection))
+            let avail = max(0, contentRightLimit - cursorX)
+            let naturalVerb = ceil(verbLabel.sizeThatFits(CGSize(width: avail, height: rowH)).width)
+            let verbW = min(avail, max(verbMin, naturalVerb))
+            verbLabel.frame = CGRect(x: cursorX, y: y, width: verbW, height: rowH)
+            cursorX = min(contentRightLimit, verbLabel.frame.maxX + TranscriptRowMetrics.verbGap)
+        }
+
+        let remaining = max(0, contentRightLimit - cursorX)
+        let hasObject = !(objectLabel.attributedText?.string ?? objectLabel.text ?? "").isEmpty
+        let leadingMetaGap: CGFloat = hasObject ? metaGap : 0
+        let maxMetaW = max(0, remaining - leadingMetaGap)
+        let metaW: CGFloat = metaLabel.isHidden ? 0 : min(maxMetaW, ceil(metaLabel.sizeThatFits(CGSize(width: maxMetaW, height: rowH)).width))
+        let metaSlot: CGFloat = metaW > 0 ? (leadingMetaGap + metaW) : 0
+
+        let maxObjectW = max(0, remaining - metaSlot)
+        let naturalObjectW = hasObject ? ceil(objectLabel.sizeThatFits(CGSize(width: maxObjectW, height: rowH)).width) : 0
+        let objectW = min(maxObjectW, naturalObjectW)
+        objectLabel.frame = CGRect(x: cursorX, y: y, width: objectW, height: rowH)
+
+        var trailX = objectLabel.frame.maxX
+        if metaW > 0 {
+            let gap = objectW > 0 ? metaGap : 0
+            metaLabel.frame = CGRect(x: trailX + gap, y: y, width: min(metaW, max(0, contentRightLimit - trailX - gap)), height: rowH)
+            trailX = metaLabel.frame.maxX
+        } else {
+            metaLabel.frame = .zero
+        }
         if showChevronTrailing {
-            chevronView.frame = CGRect(x: label.frame.maxX + RiffetTranscript.chevronGap, y: y, width: chevronW, height: rowH)
+            let side = TranscriptRowMetrics.chevronSize
+            chevronView.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            chevronView.center = CGPoint(
+                x: min(rightLimit - side / 2, trailX + TranscriptRowMetrics.chevronGap + side / 2),
+                y: y + rowH / 2
+            )
         }
     }
 
