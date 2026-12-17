@@ -249,6 +249,8 @@ final class TranscriptCell: NSView, FragmentHost {
         case .chip: take { ChipView() }
         case .button: take { ChipButtonView() }
         case .working, .progress: take { WorkingView() }
+        case .callRow: take { CallRowView() }
+        case .slashCard: take { SlashCardView() }
         }
     }
 
@@ -281,6 +283,8 @@ final class TranscriptCell: NSView, FragmentHost {
         case let .chip(spec): (view as? ChipView)?.configure(spec)
         case let .button(spec): (view as? ChipButtonView)?.configure(spec)
         case let .working(spec): (view as? WorkingView)?.configure(spec)
+        case let .callRow(spec): (view as? CallRowView)?.configure(spec)
+        case let .slashCard(spec): (view as? SlashCardView)?.configure(spec)
         case .progress: (view as? WorkingView)?.configure(controller?.progress(in: key))
         }
     }

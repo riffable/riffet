@@ -332,8 +332,9 @@ fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): To
     )
 }
 
-/** Delegations stand on their own inside the process, like reasoning, rather than joining tools. */
-fun isToolRunItem(item: TimelineItem): Boolean = item is TimelineItem.Tool && toolKind(item.event.base) != "agent"
+/** Delegations and dedicated `agent_call` / terminal `agent_wait` rows stand on their own outside `ToolRun`. */
+fun isToolRunItem(item: TimelineItem): Boolean =
+    item is TimelineItem.Tool && toolKind(item.event.base) != "agent" && !isAgentCallRow(item.event.data)
 
 /** The process header's label at [nowMillis]: `Working` while live, `Processed · 1m 3s` once done, `Stopped · 1m 3s` once stopped. */
 fun processHeaderLabel(row: TimelineRow.Process, nowMillis: Long): String {

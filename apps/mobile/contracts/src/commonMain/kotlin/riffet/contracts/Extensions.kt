@@ -86,11 +86,20 @@ data class ExtensionRuntimeEntry(
 data class LoadedExtensions(
     val mcp: List<LoadedMcp> = emptyList(),
     val skills: List<LoadedSkill> = emptyList(),
+    val runtimeMcp: List<LoadedRuntimeMcp>? = null,
     val checkedAt: String,
 )
 
 @Serializable
 data class LoadedMcp(val name: String, val tools: Int? = null)
+
+@Serializable
+data class LoadedRuntimeMcp(
+    val name: String,
+    val state: String,
+    val enabled: Boolean? = null,
+    val tools: Int? = null,
+)
 
 @Serializable
 data class LoadedSkill(val name: String, val description: String? = null)

@@ -26770,6 +26770,726 @@
           }
         }
       }
+    },
+    "由调用方选择模型与参数" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caller chooses model and parameters"
+          }
+        }
+      }
+    },
+    "参数" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parameters"
+          }
+        }
+      }
+    },
+    "在侧边讨论" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discuss on the side"
+          }
+        }
+      }
+    },
+    "[问题]" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[question]"
+          }
+        }
+      }
+    },
+    "进入计划模式" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter plan mode"
+          }
+        }
+      }
+    },
+    "账号额度" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account usage"
+          }
+        }
+      }
+    },
+    "会话状态" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session status"
+          }
+        }
+      }
+    },
+    "MCP 服务" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP servers"
+          }
+        }
+      }
+    },
+    "会话技能" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session skills"
+          }
+        }
+      }
+    },
+    "可用命令" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available commands"
+          }
+        }
+      }
+    },
+    "查看或设置目标" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View or set goal"
+          }
+        }
+      }
+    },
+    "当前会话无法使用 /%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "/%@ is not available in this session"
+          }
+        }
+      }
+    },
+    "这条命令不接受参数" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This command does not take arguments"
+          }
+        }
+      }
+    },
+    "请在权限菜单中选择工作模式" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a work mode in the permissions menu"
+          }
+        }
+      }
+    },
+    "请先切换到计划模式，再单独发送命令" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to plan mode first, then send the command separately"
+          }
+        }
+      }
+    },
+    "已进入计划模式" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entered plan mode"
+          }
+        }
+      }
+    },
+    "已退出计划模式" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exited plan mode"
+          }
+        }
+      }
+    },
+    "请输入要在侧边讨论的问题" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a question for side discussion"
+          }
+        }
+      }
+    },
+    "还没有可供讨论的回答" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reply to discuss yet"
+          }
+        }
+      }
+    },
+    "打开调用分屏" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open call split"
+          }
+        }
+      }
+    },
+    "等你确认" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs input"
+          }
+        }
+      }
+    },
+    "已回复" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replied"
+          }
+        }
+      }
+    },
+    "收起回复预览" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse reply preview"
+          }
+        }
+      }
+    },
+    "展开回复预览" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand reply preview"
+          }
+        }
+      }
+    },
+    "选择模型与参数" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select model and parameters"
+          }
+        }
+      }
+    },
+    "团队成员" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Team members"
+          }
+        }
+      }
+    },
+    "输入名称或文件名进行搜索" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type a name or file to search"
+          }
+        }
+      }
+    },
+    "没有匹配项" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches"
+          }
+        }
+      }
+    },
+    "没有匹配的候选" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching candidates"
+          }
+        }
+      }
+    },
+    "移除引用" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove reference"
+          }
+        }
+      }
+    },
+    "会话费用" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session cost"
+          }
+        }
+      }
+    },
+    "当前目标" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current goal"
+          }
+        }
+      }
+    },
+    "共 %lld 行" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld lines total"
+          }
+        }
+      }
+    },
+    "自动压缩阈值：%@ tokens" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-compact threshold: %@ tokens"
+          }
+        }
+      }
+    },
+    "分类估算用量" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated category breakdown"
+          }
+        }
+      }
+    },
+    "暂无上下文用量" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No context usage yet"
+          }
+        }
+      }
+    },
+    "剩余空间" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free space"
+          }
+        }
+      }
+    },
+    "压缩上下文" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact context"
+          }
+        }
+      }
+    },
+    "API 耗时" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "API duration"
+          }
+        }
+      }
+    },
+    "总耗时" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total duration"
+          }
+        }
+      }
+    },
+    "代码变更" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code changes"
+          }
+        }
+      }
+    },
+    "暂无账号额度数据" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No account usage data"
+          }
+        }
+      }
+    },
+    "%lld 天窗口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-day window"
+          }
+        }
+      }
+    },
+    "%lld 小时窗口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-hour window"
+          }
+        }
+      }
+    },
+    "%lld 分钟窗口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-minute window"
+          }
+        }
+      }
+    },
+    "窗口 %lld" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window %lld"
+          }
+        }
+      }
+    },
+    "重置：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resets: %@"
+          }
+        }
+      }
+    },
+    "余额" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balance"
+          }
+        }
+      }
+    },
+    "无限制" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited"
+          }
+        }
+      }
+    },
+    "额度状态" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota status"
+          }
+        }
+      }
+    },
+    "已达上限" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limit reached"
+          }
+        }
+      }
+    },
+    "连接异常" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection error"
+          }
+        }
+      }
+    },
+    "待连接" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        }
+      }
+    },
+    "%lld 个工具" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld tools"
+          }
+        }
+      }
+    },
+    "启动配置" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launch config"
+          }
+        }
+      }
+    },
+    "没有 MCP 服务" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No MCP servers"
+          }
+        }
+      }
+    },
+    "已显示前 24 / %lld 项" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing first 24 of %lld"
+          }
+        }
+      }
+    },
+    "当前会话没有可用技能" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No skills available in this session"
+          }
+        }
+      }
+    },
+    "没有可用命令" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No commands available"
+          }
+        }
+      }
+    },
+    "尚未设置目标，输入 /goal <内容> 开始" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No goal set yet. Type /goal <objective> to start"
+          }
+        }
+      }
+    },
+    "已失败" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed"
+          }
+        }
+      }
+    },
+    "Token 预算" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Token budget"
+          }
+        }
+      }
+    },
+    "系统工具" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System tools"
+          }
+        }
+      }
+    },
+    "MCP 工具" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP tools"
+          }
+        }
+      }
+    },
+    "记忆文件" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Memory files"
+          }
+        }
+      }
+    },
+    "对话消息" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages"
+          }
+        }
+      }
+    },
+    "自动压缩缓冲" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-compact buffer"
+          }
+        }
+      }
+    },
+    "无法打开被调用会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to open called session"
+          }
+        }
+      }
+    },
+    "关闭调用分屏" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close call split"
+          }
+        }
+      }
+    },
+    "被调用会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Called session"
+          }
+        }
+      }
+    },
+    "切换完整会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open full conversation"
+          }
+        }
+      }
+    },
+    "查看完整会话" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View full conversation"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -363,6 +363,8 @@ data class NativeBackendCapabilities(
     /** Advanced launch fields offered by this backend's profile editor; null from an older server -> legacy defaults. */
     val profileFields: NativeBackendProfileFields? = null,
     val supportsDiscussion: Boolean? = null,
+    val supportsUsage: Boolean? = null,
+    val supportsMcpQuery: Boolean? = null,
     val slashPolicy: NativeSlashPolicy? = null,
 ) {
     val agent: String get() = agentId ?: AgentIds.wire(backendId)

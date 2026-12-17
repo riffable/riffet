@@ -30,10 +30,22 @@ final class ComposerModel {
     }
 
     var text = "" {
-        didSet { if text != oldValue { textRevision += 1 }; saveDraft() }
+        didSet {
+            if text != oldValue {
+                textRevision += 1
+                pruneRemovedMentions()
+            }
+            saveDraft()
+        }
     }
     private(set) var textRevision = 0
     private(set) var items: [Item] = []
+    /// Inline `@Agent` and `@成员` mentions carried in this draft (persisted alongside draft text).
+    var agentMentions: [AgentMention] = [] {
+        didSet {
+            if agentMentions != oldValue { saveAgentMentions() }
+        }
+    }
     var notice: String?
     /// The caret as a UTF-16 offset into [text].
     var caret = 0
@@ -98,7 +110,10 @@ final class ComposerModel {
         flushDraft()
         self.draftKey = draftKey
         notice = nil
-        text = UserDefaults.standard.string(forKey: "riffet.draft.\(draftKey)") ?? ""
+        let loadedMentions = Self.loadStoredMentions(for: draftKey)
+        let rawText = UserDefaults.standard.string(forKey: "riffet.draft.\(draftKey)") ?? ""
+        agentMentions = loadedMentions
+        text = restoreAgentPickerSlots(text: rawText, mentions: loadedMentions)
         items = Self.items(for: draftKey)
     }
 
@@ -221,7 +236,10 @@ final class ComposerModel {
 
     /// Clears what [submission] sent; whatever was typed or attached while it was in flight stays.
     func clear(sent submission: Submission) {
-        if textRevision == submission.textRevision && text == submission.text { text = "" }
+        if textRevision == submission.textRevision && text == submission.text {
+            text = ""
+            agentMentions = []
+        }
         items.removeAll { submission.itemIds.contains($0.id) }
         saveAttachments()
         notice = nil
@@ -258,8 +276,61 @@ final class ComposerModel {
         cancelUploads()
         text = ""
         items = []
+        agentMentions = []
         saveAttachments()
         notice = nil
+    }
+
+    func addAgentMention(_ mention: AgentMention) {
+        let key = mention.memberId.map { "member:\($0)" } ?? "agent:\(mention.backendId)"
+        if let idx = agentMentions.firstIndex(where: { ($0.memberId.map { "member:\($0)" } ?? "agent:\($0.backendId)") == key }) {
+            agentMentions[idx] = mention
+        } else if agentMentions.count < Int(AgentMentionRulesKt.MAX_AGENT_MENTIONS) {
+            agentMentions.append(mention)
+        }
+    }
+
+    func updateAgentMention(at index: Int, to mention: AgentMention) {
+        guard agentMentions.indices.contains(index) else { return }
+        agentMentions[index] = mention
+    }
+
+    private func pruneRemovedMentions() {
+        guard !agentMentions.isEmpty else { return }
+        let kept = activeMentionsInText(text: text, mentions: agentMentions)
+        if kept != agentMentions { agentMentions = kept }
+    }
+
+    private struct StoredMention: Codable {
+        let backendId: String
+        let backendProfileId: String?
+        let model: String?
+        let memberId: String?
+        let label: String?
+    }
+
+    private func saveAgentMentions() {
+        guard let draftKey else { return }
+        let key = "riffet.draft.agents.\(draftKey)"
+        if agentMentions.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            let stored = agentMentions.map {
+                StoredMention(backendId: $0.backendId, backendProfileId: $0.backendProfileId, model: $0.model, memberId: $0.memberId, label: $0.label)
+            }
+            if let data = try? JSONEncoder().encode(stored) {
+                UserDefaults.standard.set(data, forKey: key)
+            }
+        }
+    }
+
+    private static func loadStoredMentions(for draftKey: String) -> [AgentMention] {
+        let key = "riffet.draft.agents.\(draftKey)"
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let stored = try? JSONDecoder().decode([StoredMention].self, from: data) else { return [] }
+        return stored.map {
+            AgentMention(backendId: $0.backendId, backendProfileId: $0.backendProfileId, model: $0.model, memberId: $0.memberId, label: $0.label)
+        }
     }
 
     func restore(_ draft: QueuedDraft, merging: Bool = false) {
@@ -565,6 +636,7 @@ final class ComposerPool {
         let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "riffet.draft.\(draftKey)")
         defaults.removeObject(forKey: "riffet.draft.attachments.\(draftKey)")
+        defaults.removeObject(forKey: "riffet.draft.agents.\(draftKey)")
     }
 
     func model(for draftKey: String) -> ComposerModel {

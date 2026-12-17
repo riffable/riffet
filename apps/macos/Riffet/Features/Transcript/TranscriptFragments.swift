@@ -38,6 +38,14 @@ enum TranscriptAction {
     case retryCommandResult(String)
     /// Opens settings where a command's model is chosen (`use`: Auxiliary models, otherwise Quick chat).
     case chooseCommandModel(use: Bool)
+    /// Opens an `agent_call` / `agent_wait` target conversation in `CallSplitPane` (or full-page on narrow windows).
+    case openCall(id: String)
+    /// Dismisses a transient inline `/` query card.
+    case dismissSlashCard(String)
+    /// Retries a failed inline `/` query card.
+    case retrySlashCard(String)
+    /// Runs a follow-up slash command from an inline `/` card (such as `/compact`).
+    case runSlashCommand(String)
 }
 
 /// A link to another conversation, carried in a row's text (the lineage row's parent title).
@@ -266,6 +274,8 @@ struct Fragment {
         case chip(ChipSpec)
         case button(ButtonSpec)
         case working(WorkingSpec)
+        case callRow(CallRowSpec)
+        case slashCard(SlashCardSpec)
         /// A running turn's footer slot (`TurnFooter.held`), as tall as the footer that replaces it:
         /// the working line while the row holds the turn's footer (`TranscriptController.progress`).
         case progress

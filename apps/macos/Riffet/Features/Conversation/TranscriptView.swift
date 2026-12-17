@@ -94,7 +94,13 @@ struct TranscriptView: View {
             },
             dismissCommandResult: { [workbench] id in workbench.pluginCommands.dismissResult(id) },
             retryCommandResult: { [workbench] id in workbench.pluginCommands.retryResult(id, in: workbench) },
-            chooseCommandModel: { [workbench] use in workbench.pluginCommands.openModelSettings(use: use) }
+            chooseCommandModel: { [workbench] use in workbench.pluginCommands.openModelSettings(use: use) },
+            openCall: { [workbench] id in workbench.openCall(sessionId: id) },
+            dismissSlashCard: { [workbench, sessionId = session.id] id in workbench.callSplit.dismissSlashCard(id: id, sessionId: sessionId) },
+            retrySlashCard: { [workbench] id in workbench.callSplit.retrySlashCard(id: id, in: workbench) },
+            runSlashCommand: { [workbench] command in
+                Task { _ = await workbench.send(command, attachments: []) }
+            }
         )
     }
 }
@@ -321,7 +327,16 @@ struct TranscriptHost: NSViewControllerRepresentable {
             hidden: hidden,
             footerModels: footerModels,
             fallbackFooterModel: fallbackFooterModel,
-            commandResults: workbench.pluginCommands.results.filter { $0.sessionId == sessionId }
+            commandResults: workbench.pluginCommands.results.filter { $0.sessionId == sessionId },
+            callContext: CallRowContext(
+                calls: workbench.selected?.id == sessionId ? workbench.callSplit.sessionCalls : [],
+                activeCallId: workbench.callSplit.activeCalleeId(for: sessionId),
+                teamMembers: workbench.teamMembers ?? [],
+                memberAvatarURLs: Dictionary((workbench.teamMembers ?? []).compactMap { m in
+                    workbench.host.api?.memberAvatarUrl(member: m).map { (m.id, $0) }
+                }, uniquingKeysWith: { first, _ in first })
+            ),
+            slashCards: workbench.callSplit.slashCards(for: sessionId)
         )
     }
 }

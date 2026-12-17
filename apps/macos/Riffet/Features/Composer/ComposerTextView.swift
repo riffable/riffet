@@ -1,5 +1,73 @@
 import AppKit
 import SwiftUI
+import RiffetKit
+
+private extension NSAttributedString.Key {
+    /// Soft rounded pill highlight for `/command`, `/skill`, and `@mention` tokens in the composer.
+    static let riffetComposerMark = NSAttributedString.Key("riffet.composer-mark")
+}
+
+/// Draws rounded `accentSoft` pills behind marked `/command` and `@mention` spans without shifting caret geometry.
+private final class ComposerHighlightLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        storage.enumerateAttribute(.riffetComposerMark, in: charRange, options: []) { value, range, _ in
+            guard let color = value as? NSColor else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            self.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, container, lineGlyphRange, _ in
+                let segment = NSIntersectionRange(glyphRange, lineGlyphRange)
+                guard segment.length > 0 else { return }
+                var rect = self.boundingRect(forGlyphRange: segment, in: container)
+                rect.origin.x += origin.x
+                rect.origin.y += origin.y
+                let top = max(rect.minY, usedRect.minY + origin.y)
+                let bottom = min(rect.maxY, usedRect.maxY + origin.y)
+                guard bottom > top else { return }
+                let pill = CGRect(x: rect.minX - Space.xxs, y: top + 1, width: rect.width + Space.xs, height: max(Space.md, bottom - top - Space.xs))
+                let path = CGPath(roundedRect: pill, cornerWidth: Space.xs, cornerHeight: Space.xs, transform: nil)
+                ctx.saveGState()
+                ctx.addPath(path)
+                ctx.setFillColor(color.cgColor)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+        }
+    }
+}
+
+/// Quiet chevron button sitting directly inside a raw `@Agent` mention's ` ` slot.
+@MainActor
+private final class MentionChevronButton: NSButton {
+    var mentionIndex: Int = 0
+    var onTrigger: ((Int, NSRect, NSView) -> Void)?
+
+    init(pinned: Bool, palette: Palette) {
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .inline
+        imagePosition = .imageOnly
+        focusRingType = .none
+        refusesFirstResponder = true
+        let color = pinned ? palette.nsColor(\.fg2) : palette.nsColor(\.fg4)
+        let config = NSImage.SymbolConfiguration(pointSize: RiffetTextSize.x2xs.size, weight: .medium)
+            .applying(.init(paletteColors: [color]))
+        image = NSImage.icon("chevron.down", accessibilityDescription: String(localized: "选择模型与参数"))?.withSymbolConfiguration(config)
+        setTip(String(localized: "选择模型与参数"))
+        setAccessibilityLabel(String(localized: "选择模型与参数"))
+        target = self
+        action = #selector(clicked)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func clicked() {
+        guard let host = superview else { return }
+        onTrigger?(mentionIndex, frame, host)
+    }
+}
 
 /// The keys a composer menu (`/` commands, `@` files) takes while it is open.
 enum ComposerKey {
@@ -43,6 +111,11 @@ struct ComposerTextView: NSViewRepresentable {
     /// Views that belong to the composer surface (the card and any open inline menu): clicks
     /// elsewhere in the same window resign focus instead of leaving the highlight stuck.
     var focusBoundary: ComposerFocusBoundary? = nil
+    /// Inline `/command`, `/skill`, and `@mention` highlights plus raw `@Agent` model chevrons.
+    var highlightSpec: ComposerHighlightSpec? = nil
+    /// Opens the model & parameter menu for `agentMentions[index]` anchored at `rect` inside `view`.
+    var onOpenMentionPicker: ((Int, NSRect, NSView) -> Void)? = nil
+    @Environment(\.palette) private var palette
 
     struct CaretRequest: Equatable {
         let offset: Int
@@ -52,7 +125,15 @@ struct ComposerTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let textView = SubmitTextView()
+        let storage = NSTextStorage()
+        let layoutManager = ComposerHighlightLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        container.lineFragmentPadding = 0
+        layoutManager.addTextContainer(container)
+
+        let textView = SubmitTextView(frame: .zero, textContainer: container)
         textView.coordinator = context.coordinator
         textView.focusBoundary = focusBoundary
         textView.delegate = context.coordinator
@@ -65,13 +146,12 @@ struct ComposerTextView: NSViewRepresentable {
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 0, height: 2)
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         context.coordinator.applyFont(textView, size: fontSize)
         textView.string = text
+        context.coordinator.applyHighlights(in: textView, palette: palette)
 
         let scroll = PassthroughScrollView()
         scroll.drawsBackground = false
@@ -90,13 +170,19 @@ struct ComposerTextView: NSViewRepresentable {
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
         textView.focusBoundary = focusBoundary
+        var needsHighlight = false
         if coordinator.fontSize != fontSize || coordinator.fontKey != fontKey {
             coordinator.applyFont(textView, size: fontSize)
             coordinator.report(animation: nil)
+            needsHighlight = true
         }
         if textView.string != text, !textView.hasMarkedText() {
             textView.string = text
             coordinator.report(animation: resize)
+            needsHighlight = true
+        }
+        if coordinator.lastHighlightSpec != highlightSpec {
+            needsHighlight = true
         }
         if let caretRequest, coordinator.caretToken != caretRequest.token {
             coordinator.caretToken = caretRequest.token
@@ -108,6 +194,10 @@ struct ComposerTextView: NSViewRepresentable {
             // Another conversation in the same text view starts where its draft left off, as a new view does.
             coordinator.focusOwner = focusOwner
             coordinator.focusToken = focusAnswered
+            needsHighlight = true
+        }
+        if needsHighlight, !textView.hasMarkedText() {
+            coordinator.applyHighlights(in: textView, palette: palette)
         }
         if coordinator.focusToken != focusToken {
             coordinator.focusToken = focusToken
@@ -127,11 +217,91 @@ struct ComposerTextView: NSViewRepresentable {
         var caretToken = -1
         var fontSize: CGFloat = 0
         var fontKey = ""
+        var lastHighlightSpec: ComposerHighlightSpec?
+        private var chevronButtons: [MentionChevronButton] = []
+        private var cachedMentionRanges: [MentionRange] = []
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
             focusToken = parent.focusAnswered
             focusOwner = parent.focusOwner
+        }
+
+        @MainActor func applyHighlights(in textView: SubmitTextView, palette: Palette) {
+            lastHighlightSpec = parent.highlightSpec
+            guard let storage = textView.textStorage else { return }
+            let full = NSRange(location: 0, length: storage.length)
+            let string = textView.string
+            let markColor = palette.nsColor(\.accentSoft)
+            let fgColor = palette.nsColor(\.fg)
+            let spec = parent.highlightSpec
+
+            storage.beginEditing()
+            storage.removeAttribute(.riffetComposerMark, range: full)
+            storage.addAttribute(.foregroundColor, value: fgColor, range: full)
+            var mentions: [MentionRange] = []
+            if let spec, !string.isEmpty {
+                mentions = mentionRanges(text: string, labels: spec.mentionLabels)
+                for range in mentions {
+                    let nsRange = NSRange(location: Int(range.start), length: Int(range.end - range.start))
+                    if NSMaxRange(nsRange) <= storage.length {
+                        storage.addAttribute(.riffetComposerMark, value: markColor, range: nsRange)
+                    }
+                }
+                let slashes = slashTokenRanges(text: string, items: spec.slashItems, inlineSkills: spec.inlineSkills)
+                for range in slashes {
+                    let nsRange = NSRange(location: Int(range.start), length: Int(range.end - range.start))
+                    if NSMaxRange(nsRange) <= storage.length {
+                        storage.addAttribute(.riffetComposerMark, value: markColor, range: nsRange)
+                    }
+                }
+            }
+            storage.endEditing()
+            cachedMentionRanges = mentions
+            textView.typingAttributes[.foregroundColor] = fgColor
+            textView.typingAttributes[.riffetComposerMark] = nil
+            textView.needsDisplay = true
+            layoutChevrons(in: textView, palette: palette)
+        }
+
+        @MainActor func layoutChevrons(in textView: SubmitTextView, palette: Palette) {
+            for button in chevronButtons { button.removeFromSuperview() }
+            chevronButtons.removeAll()
+            guard let spec = parent.highlightSpec,
+                  let layoutManager = textView.layoutManager,
+                  let container = textView.textContainer,
+                  !cachedMentionRanges.isEmpty else { return }
+            layoutManager.ensureLayout(for: container)
+            let origin = textView.textContainerOrigin
+            let totalLen = (textView.string as NSString).length
+            for range in cachedMentionRanges {
+                let idx = Int(range.index)
+                guard range.hasSlot, spec.mentions.indices.contains(idx) else { continue }
+                let mention = spec.mentions[idx]
+                guard mention.memberId == nil else { continue }
+                let slotCharIndex = Int(range.end) - 1
+                guard slotCharIndex >= 0, slotCharIndex < totalLen else { continue }
+                let glyphRange = layoutManager.glyphRange(forCharacterRange: NSRange(location: slotCharIndex, length: 1), actualCharacterRange: nil)
+                guard glyphRange.length > 0 else { continue }
+                var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: container)
+                rect.origin.x += origin.x
+                rect.origin.y += origin.y
+                guard rect.width > 0, rect.height > 0 else { continue }
+                let pinned = mention.model != nil || mention.backendProfileId != nil
+                let button = MentionChevronButton(pinned: pinned, palette: palette)
+                button.mentionIndex = idx
+                button.frame = CGRect(x: rect.minX, y: rect.minY, width: max(rect.width, Space.md + Space.xxs), height: rect.height)
+                button.onTrigger = { [weak self] index, anchorRect, host in
+                    self?.parent.onOpenMentionPicker?(index, anchorRect, host)
+                }
+                textView.addSubview(button)
+                chevronButtons.append(button)
+            }
+        }
+
+        @MainActor func relayoutChevronsIfNeeded() {
+            guard let textView else { return }
+            layoutChevrons(in: textView, palette: parent.palette)
         }
 
         @MainActor func applyFont(_ textView: NSTextView, size: CGFloat) {
@@ -151,6 +321,9 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
             parent.text = textView.string
+            if !textView.hasMarkedText() {
+                applyHighlights(in: textView, palette: parent.palette)
+            }
             reportComposing()
             reportCaret()
             measure()
@@ -188,7 +361,11 @@ struct ComposerTextView: NSViewRepresentable {
             guard !textView.hasMarkedText() else { return false }
             switch selector {
             case #selector(NSResponder.moveUp(_:)): return parent.onKey(.up)
-            case #selector(NSResponder.moveDown(_:)): return parent.onKey(.down)
+            case #selector(NSResponder.moveDown(_:)):
+                if parent.onKey(.down) { return true }
+                return openMentionPickerAtCaret(in: textView)
+            case #selector(NSResponder.deleteBackward(_:)):
+                return deleteAtomicMention(in: textView)
             case #selector(NSResponder.insertTab(_:)): return parent.onKey(.accept)
             case #selector(NSResponder.cancelOperation(_:)): return parent.onKey(.dismiss)
             case #selector(NSResponder.insertNewline(_:)):
@@ -230,6 +407,39 @@ struct ComposerTextView: NSViewRepresentable {
         func submit(interrupt: Bool) { parent.onSubmit(interrupt) }
 
         func pasteFiles(_ board: NSPasteboard) -> Bool { parent.onPasteFiles(board) }
+
+        @MainActor private func openMentionPickerAtCaret(in textView: NSTextView) -> Bool {
+            guard let spec = parent.highlightSpec, let submitView = textView as? SubmitTextView else { return false }
+            let caret = textView.selectedRange().location
+            for range in cachedMentionRanges {
+                let start = Int(range.start), end = Int(range.end), idx = Int(range.index)
+                guard caret >= start, caret <= end, spec.mentions.indices.contains(idx), spec.mentions[idx].memberId == nil else { continue }
+                if let button = chevronButtons.first(where: { $0.mentionIndex == idx }) {
+                    parent.onOpenMentionPicker?(idx, button.frame, submitView)
+                    return true
+                }
+            }
+            return false
+        }
+
+        @MainActor private func deleteAtomicMention(in textView: NSTextView) -> Bool {
+            let sel = textView.selectedRange()
+            guard sel.length == 0, sel.location > 0 else { return false }
+            let probe = sel.location - 1
+            for range in cachedMentionRanges {
+                let start = Int(range.start), end = Int(range.end)
+                if probe >= start && probe < end {
+                    let target = NSRange(location: start, length: end - start)
+                    if textView.shouldChangeText(in: target, replacementString: "") {
+                        textView.replaceCharacters(in: target, with: "")
+                        textView.didChangeText()
+                        textView.setSelectedRange(NSRange(location: start, length: 0))
+                    }
+                    return true
+                }
+            }
+            return false
+        }
     }
 }
 
@@ -298,6 +508,18 @@ final class SubmitTextView: NSTextView {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        coordinator?.relayoutChevronsIfNeeded()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if !hasMarkedText(), let coordinator {
+            coordinator.applyHighlights(in: self, palette: coordinator.parent.palette)
         }
     }
 

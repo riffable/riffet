@@ -84,20 +84,35 @@ struct ComposerView<Controls: View, Trailing: View>: View {
 
     // MARK: Menu state
 
+    private var committedMentionRanges: [MentionRange] {
+        model.agentMentions.isEmpty ? [] : mentionRanges(text: model.text, labels: model.agentMentions.map { agentMentionLabel(mention: $0, fallbackLabel: nil) })
+    }
+
+    private var supportsAgentMentions: Bool { ComposerMentionResolver.supportsAgentMentions(workbench: scope) }
+
+    private var mergedSlashItems: [NativeSlashItem] {
+        guard let scope, let session = scope.selected, features.currentSessionId == session.id else { return features.slash?.items ?? [] }
+        return WorkbenchSlashCommands.mergedItems(workbench: scope, session: session, catalog: scope.catalogs.cached(for: session), slash: features.slash, working: working)
+    }
+
+    private var highlightSpec: ComposerHighlightSpec {
+        ComposerHighlightSpec(mentions: model.agentMentions, slashItems: mergedSlashItems, inlineSkills: features.slash?.inlineSkills == true, paletteRevision: "\(palette.values.id)|\(palette.revision)")
+    }
+
     private var trigger: ComposerTrigger? {
         if let dismissed, dismissed.text == model.text, dismissed.caret == model.caret { return nil }
-        guard let trigger = ComposerTrigger.detect(model.text, caret: model.caret) else { return nil }
+        guard let trigger = ComposerTrigger.detect(model.text, caret: model.caret, committedMentions: committedMentionRanges) else { return nil }
         switch trigger {
         // A missing catalog still counts once the page can fetch one: typing `/` is what retries it.
-        case .slash: return features.slash == nil && features.onSlashOpen == nil ? nil : trigger
-        case .mention: return features.searchFiles == nil && features.addSessionReference == nil ? nil : trigger
+        case .slash: return features.slash == nil && features.onSlashOpen == nil && mergedSlashItems.isEmpty ? nil : trigger
+        case .mention: return features.searchFiles == nil && features.addSessionReference == nil && !supportsAgentMentions ? nil : trigger
         }
     }
 
     private var slashGroups: [(skills: Bool, items: [NativeSlashItem])] {
-        guard case let .slash(query, start, leading)? = trigger, let catalog = features.slash else { return [] }
-        let slash = SlashTrigger(query: query, start: Int32(start), leading: leading)
-        return catalog.groupsFor(trigger: slash).map { (skills: $0.first?.boolValue == true, items: $0.second as? [NativeSlashItem] ?? []) }
+        guard case let .slash(query, _, leading)? = trigger else { return [] }
+        let candidates = slashCandidates(items: mergedSlashItems, leading: leading, inlineSkills: features.slash?.inlineSkills == true)
+        return slashMenuGroups(items: candidates, query: query).map { (skills: $0.first?.boolValue == true, items: $0.second as? [NativeSlashItem] ?? []) }
     }
 
     private var slashItems: [NativeSlashItem] { slashGroups.flatMap(\.items) }
@@ -114,10 +129,17 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             currentSessionId: features.currentSessionId, projectId: features.projectId)
     }
 
+    private var mentionGroups: [ComposerMentionGroup] {
+        guard case let .mention(query, _)? = trigger else { return [] }
+        return ComposerMentionResolver.groups(query: query, workbench: scope, sessions: sessionCandidates, files: files)
+    }
+
+    private var flatMentionRows: [ComposerMentionRow] { mentionGroups.flatMap(\.rows) }
+
     private var menuLength: Int {
         switch trigger {
         case .slash?: slashItems.count + (unknownCommand == nil ? 0 : 1)
-        case .mention?: files.count + sessionCandidates.count
+        case .mention?: flatMentionRows.count
         case nil: 0
         }
     }
@@ -201,12 +223,25 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     enterSends: features.enterSends,
                     fontSize: S(14),
                     resize: motion,
-                    onSubmit: { interrupt in if sendEnabled && !model.schedulingLater { onSend(interrupt) } },
+                    onSubmit: { interrupt in if sendEnabled && !model.schedulingLater { submit(interrupt: interrupt) } },
                     onPasteFiles: { _ in model.paste(upload: upload) },
                     onKey: handle,
                     onComposing: { composing = $0 },
                     onFocusChange: { focused = $0 },
-                    focusBoundary: focusBoundary
+                    focusBoundary: focusBoundary,
+                    highlightSpec: highlightSpec,
+                    onOpenMentionPicker: { index, rect, hostView in
+                        guard let scope, model.agentMentions.indices.contains(index) else { return }
+                        AgentMentionModelMenu.present(
+                            mention: model.agentMentions[index],
+                            workbench: scope,
+                            projectId: features.projectId ?? scope.currentProjectId,
+                            anchorRect: rect,
+                            in: hostView
+                        ) { updated in
+                            model.updateAgentMention(at: index, to: updated)
+                        }
+                    }
                 )
                 .frame(height: isFullscreen ? nil : editorHeight)
                 .frame(maxHeight: isFullscreen ? .infinity : nil)
@@ -268,7 +303,8 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 ComposerMenuView(
                     trigger: trigger, groups: slashGroups, unknownCommand: unknownCommand,
                     unknownHint: features.unknownCommandHint ?? String(localized: "将作为普通消息原样发送"),
-                    files: files, filesLoading: filesLoading, supportsFiles: features.searchFiles != nil, sessions: sessionCandidates, projects: features.sessionProjects, highlight: highlight,
+                    mentionGroups: mentionGroups, filesLoading: filesLoading, supportsFiles: features.searchFiles != nil,
+                    projects: features.sessionProjects, workbench: scope, highlight: highlight,
                     choose: choose, hover: { highlight = $0 }
                 )
                 .background(
@@ -453,6 +489,11 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         return true
     }
 
+    private func submit(interrupt: Bool) {
+        if !interrupt, let scope, WorkbenchSlashCommands.handle(text: model.text, workbench: scope, composer: model, slash: features.slash, working: working, sendPrompt: { _ in onSend(false) }) { return }
+        onSend(interrupt)
+    }
+
     private func choose(_ index: Int) {
         guard let trigger else { return }
         switch trigger {
@@ -464,18 +505,12 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 model.replace(text: picked.first as String? ?? model.text, caret: Int(truncating: picked.second ?? 0))
             } else if unknownCommand != nil {
                 dismissed = (model.text, model.caret)
-                onSend(false)
+                submit(interrupt: false)
             }
         case let .mention(_, start):
-            if index < files.count { features.addReference?(files[index].path) }
-            else {
-                let sessionIndex = index - files.count
-                guard sessionIndex < sessionCandidates.count else { return }
-                features.addSessionReference?(sessionCandidates[sessionIndex])
-            }
-            let ns = model.text as NSString
-            let next = ns.replacingCharacters(in: NSRange(location: start, length: model.caret - start), with: "")
-            model.replace(text: next, caret: start)
+            let rows = flatMentionRows
+            guard rows.indices.contains(index) else { return }
+            ComposerMentionResolver.applyPick(row: rows[index], start: start, model: model, features: features, workbench: scope)
         }
     }
 
@@ -484,7 +519,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     private var actionButton: some View {
         let interrupting = sendState?.interrupting == true
         let stopping = onStop != nil && (interrupting || !hasText || sendState?.sending == true)
-        return Button { if stopping { onStop?() } else { onSend(false) } } label: {
+        return Button { if stopping { onStop?() } else { submit(interrupt: false) } } label: {
             ZStack {
                 Group {
                     if interrupting { Spinner(size: .mini) } else { Image(icon: "stop.fill").font(.riffet(size: S(10), weight: .bold)) }

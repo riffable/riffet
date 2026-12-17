@@ -54,9 +54,13 @@ struct TranscriptFeed {
     var fallbackFooterModel: String? = nil
     /// What plugin commands run on this conversation's answers have answered, drawn under those answers.
     var commandResults: [CommandResultSpec] = []
+    /// Live Agent calls initiated by this session (`GET /api/sessions/:id/calls`), plus the call currently open in `CallSplitPane`.
+    var callContext = CallRowContext()
+    /// Transient inline `/` query cards rendered at the tail of the transcript.
+    var slashCards: [SlashCardSpec] = []
 
     func same(as other: TranscriptFeed) -> Bool {
-        unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && footerModels == other.footerModels && fallbackFooterModel == other.fallbackFooterModel && commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
+        unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && footerModels == other.footerModels && fallbackFooterModel == other.fallbackFooterModel && commandResults == other.commandResults && callContext == other.callContext && slashCards == other.slashCards && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
             && failureActions == other.failureActions && suppressesHeldFooter == other.suppressesHeldFooter
             && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
             && working?.speed?.label == other.working?.speed?.label && working?.tokens?.label == other.working?.tokens?.label && working?.tokens?.estimated == other.working?.tokens?.estimated && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
@@ -116,6 +120,14 @@ struct TranscriptActions {
     var retryCommandResult: (String) -> Void = { _ in }
     /// Opens model settings for a message command (`use`: Auxiliary models, otherwise Quick chat).
     var chooseCommandModel: (Bool) -> Void = { _ in }
+    /// Opens an `agent_call` / `agent_wait` target in `CallSplitPane` (or full-page on narrow windows).
+    var openCall: (String) -> Void = { _ in }
+    /// Dismisses a transient inline `/` query card by id.
+    var dismissSlashCard: (String) -> Void = { _ in }
+    /// Retries a failed inline `/` query card by id.
+    var retrySlashCard: (String) -> Void = { _ in }
+    /// Runs a follow-up slash command from an inline `/` card (such as `/compact`).
+    var runSlashCommand: (String) -> Void = { _ in }
 }
 
 /// Where the transcript scrolls next: a search hit's event, or a saved reply's message.
@@ -202,6 +214,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let messageCheckRunId: String?
         let messageCheckLabel: String?
         let unconfirmedStop: Bool
+        let callStateKey: String?
     }
 
     private final class Entry: @unchecked Sendable {
@@ -739,19 +752,24 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         // After the rows, ahead of the working line: it closes the history it belongs to, and rows
         // that arrive later (the conversation can continue after a handoff) take their place above it.
         if let handedOff = feed.handedOff { sources.append(("§handedOff", .handedOff(handedOff), nil)) }
+        for card in feed.slashCards {
+            sources.append(("§slash§\(card.id)", .slashCard(card), nil))
+        }
         let held = data.heldFooter.map(nativeString)
         if let working = feed.working, held == nil { sources.append(("§working", .working(working), nil)) }
-        if data.rows.isEmpty {
+        if data.rows.isEmpty, feed.slashCards.isEmpty {
             if feed.emptyText { sources.append(("§empty", .empty(String(localized: "还没有消息")), nil)) }
             else if feed.startingText, feed.working == nil { sources.append(("§starting", .empty(String(localized: "正在启动…")), nil)) }
         }
         sources.append(("§bottom", .bottom, nil))
 
+        let callStateKey = feed.callContext.layoutSignature
+
         func layoutKey(_ item: (key: String, source: RowSource, identity: AnyObject?)) -> LayoutKey {
-            Self.layoutKey(key: item.key, source: item.source, identity: item.identity, width: input.width, style: input.style, ui: input.ui, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, refresh: input.refresh)
+            Self.layoutKey(key: item.key, source: item.source, identity: item.identity, width: input.width, style: input.style, ui: input.ui, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, callStateKey: callStateKey, refresh: input.refresh)
         }
 
-        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget)
+        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, callContext: feed.callContext)
         var result = [Entry?](repeating: nil, count: sources.count)
         var todo: [Int] = []
         for (index, item) in sources.enumerated() {
@@ -791,7 +809,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         return BuildOutput(entries: result.compactMap { $0 }, tokens: tokens, turns: data.turns, flags: data.flags, held: held, complete: complete, input: input)
     }
 
-    nonisolated private static func layoutKey(key: String, source: RowSource, identity: AnyObject?, width: CGFloat, style: TranscriptStyle, ui: TranscriptUIStore, stale: Bool, suppressesHeldFooter: Bool, supportsRecovery: Bool, failureActions: Set<String>, blockageNoticeRunId: String?, messageCheckRunId: String?, messageCheckLabel: String?, unconfirmedStopTarget: SessionBlockageTarget?, refresh: [String: Int]) -> LayoutKey {
+    nonisolated private static func layoutKey(key: String, source: RowSource, identity: AnyObject?, width: CGFloat, style: TranscriptStyle, ui: TranscriptUIStore, stale: Bool, suppressesHeldFooter: Bool, supportsRecovery: Bool, failureActions: Set<String>, blockageNoticeRunId: String?, messageCheckRunId: String?, messageCheckLabel: String?, unconfirmedStopTarget: SessionBlockageTarget?, callStateKey: String?, refresh: [String: Int]) -> LayoutKey {
         var gap: RowGap?, speed: String?
         // Only a lone tool row reads whether the session is running (a pending call shows as stopped
         // once it is not); every other row keeps its layout when a turn starts or ends. Process blocks
@@ -801,6 +819,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         var noticeRunId: String?
         var checkRunId: String?
         var unconfirmedStop = false
+        var rowCallKey: String?
         switch source {
         case let .timeline(row, g, s):
             gap = g; speed = s?.label
@@ -808,8 +827,14 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             readsStale = (row as? TimelineRowSingle)?.item is TimelineItemTool
             if let single = row as? TimelineRowSingle {
                 unconfirmedStop = turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget)
+                if let tool = single.item as? TimelineItemTool, isAgentCallRow(data: tool.event.data) {
+                    rowCallKey = callStateKey
+                }
             } else if let process = row as? TimelineRowProcess {
                 unconfirmedStop = turnMatchesStopTarget(process.turnKey, target: unconfirmedStopTarget)
+                if process.items.contains(where: { ($0 as? TimelineItemTool).map { isAgentCallRow(data: $0.event.data) } == true }) {
+                    rowCallKey = callStateKey
+                }
             }
             if let blockageNoticeRunId {
                 let singleMatches = ((row as? TimelineRowSingle)?.item as? TimelineItemUser)?.run?.id == blockageNoticeRunId
@@ -825,16 +850,17 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .lineage(spec): speed = "lineage|\(spec.forked)|\(spec.agent ?? "")|\(spec.title)|\(spec.parentId)"
         case let .handedOff(spec): speed = "handedOff|\(spec.agent ?? "")|\(spec.successorId)"
         case let .commandResult(spec): speed = "result|\(spec.token)|\(spec.symbol)|\(spec.title)|\(spec.text?.hashValue ?? 0)|\(spec.error?.hashValue ?? 0)|\(spec.chooseModel)|\(spec.chooseUse)"
+        case let .slashCard(spec): speed = "slash|\(spec.id)|\(spec.loading)|\(spec.error ?? "")|\(spec.summary ?? "")|\(spec.rows.count)|\(spec.bars.count)|\(spec.contextGrid.count)|\(spec.note ?? "")"
         case .olderFailed, .olderLoading, .empty, .bottom: break
         }
         return LayoutKey(
             source: identity.map(ObjectIdentifier.init), width: width, style: style.key, version: ui.version(key),
-            gap: gap, suppressesHeldFooter: hidesFooter, speed: speed, stale: readsStale && stale, resources: refresh[key] ?? 0, supportsRecovery: supportsRecovery, failureActions: failureActions, blockageNoticeRunId: noticeRunId, messageCheckRunId: checkRunId, messageCheckLabel: checkRunId == nil ? nil : messageCheckLabel, unconfirmedStop: unconfirmedStop
+            gap: gap, suppressesHeldFooter: hidesFooter, speed: speed, stale: readsStale && stale, resources: refresh[key] ?? 0, supportsRecovery: supportsRecovery, failureActions: failureActions, blockageNoticeRunId: noticeRunId, messageCheckRunId: checkRunId, messageCheckLabel: checkRunId == nil ? nil : messageCheckLabel, unconfirmedStop: unconfirmedStop, callStateKey: rowCallKey
         )
     }
 
     private func currentKey(_ entry: Entry) -> LayoutKey {
-        Self.layoutKey(key: entry.key, source: entry.source, identity: entry.identity, width: column, style: style, ui: ui, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, refresh: refresh)
+        Self.layoutKey(key: entry.key, source: entry.source, identity: entry.identity, width: column, style: style, ui: ui, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callStateKey: feed?.callContext.layoutSignature, refresh: refresh)
     }
 
     // MARK: Applying
@@ -1043,7 +1069,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         var entry = entries[row]
         if entry.layout == nil {
             // Scrolled to a row the background has not reached: lay it out now.
-            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
+            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext())
             let layout = Perf.measure("transcript.layoutSync") { builder.build(entry.source, key: entry.key) }
             let estimated = entry.height
             entry = Entry(key: entry.key, source: entry.source, identity: entry.identity, layout: layout, layoutKey: currentKey(entry), height: layout.height)
@@ -1356,6 +1382,14 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             actions.retryCommandResult(id)
         case let .chooseCommandModel(use):
             actions.chooseCommandModel(use)
+        case let .openCall(id):
+            actions.openCall(id)
+        case let .dismissSlashCard(id):
+            actions.dismissSlashCard(id)
+        case let .retrySlashCard(id):
+            actions.retrySlashCard(id)
+        case let .runSlashCommand(command):
+            actions.runSlashCommand(command)
         case .retryHistory:
             actions.retryHistory()
         case let .checkRun(run):
@@ -1433,7 +1467,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private func relayout(_ index: Int) {
         let entry = entries[index]
         if building { dirty = true }
-        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget)
+        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext())
         let layout = Perf.measure("transcript.toggle") { builder.build(entry.source, key: entry.key) }
         let clip = scrollView.contentView.bounds
         let offset = table.rect(ofRow: index).minY - clip.minY

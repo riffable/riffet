@@ -192,6 +192,10 @@ final class Workbench {
     var taskFocus: TaskFocus?
     /// The project terminal docked below the conversation.
     let terminalDock = TerminalDock()
+    /// Automatic call split pane lifecycle, live `/calls` polling, and transient `/` query cards.
+    let callSplit = CallSplitController()
+    /// Updated by `WorkbenchView` geometry so clicking a call row opens split when wide enough or falls back full-page.
+    @ObservationIgnored var canOpenCallSplit = true
     /// Model catalogs and `/` menus read so far.
     let catalogs: CatalogCache
     /// The pages' models, kept across visits.
@@ -349,6 +353,7 @@ final class Workbench {
         if role == .window { showingHome = false }
         sidebar.workbench = self
         terminalDock.workbench = self
+        callSplit.configure(baseURL: baseURL)
         panels.onDrop = { [weak self] key in self?.terminalDock.forget(projectId: key) }
         subscriptions.observe(self.listStore.list) { [weak self] list in
             guard let self else { return }
@@ -423,6 +428,7 @@ final class Workbench {
         clock?.invalidate()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         pendingPanel = nil
+        callSplit.stop()
         terminalDock.stopAllControllers()
         holdWake(false)
         // The page models hold the workbench; letting them go breaks the cycle.
@@ -903,6 +909,7 @@ final class Workbench {
         if role == .main {
             UserDefaults.standard.set(session.id, forKey: lastSessionKey)
             rememberMemberSession(session)
+            callSplit.handleSessionSwitch(to: session.id, in: self)
         }
         NotificationCenterBridge.shared.withdraw(sessionId: session.id)
     }
@@ -995,6 +1002,7 @@ final class Workbench {
         page = nil
         attemptGroupSelection = nil
         showingHome = true
+        callSplit.handleSessionSwitch(to: nil, in: self)
         UserDefaults.standard.set("home", forKey: lastSessionKey)
     }
 
@@ -1169,11 +1177,16 @@ final class Workbench {
             let projectId = selected?.projectId
             let sessionId = selected?.id
             let cited = selected?.backendId == .chat || referencesProjectId != projectId ? [] : references
+            let (cleanText, activeAgents) = prepareSendMentions(text: text, sessionId: sessionId)
             let transfer: (() -> Void)? = onStored.map { callback in { [self] in
                 clearSubmittedReferences(cited, sessionId: sessionId, projectId: projectId)
                 callback()
             } }
-            let sent = try await (enqueue ? store.enqueue(text: text, attachments: attachments, context: cited, onStored: transfer) : store.send(text: text, attachments: attachments, context: cited, interrupt: interrupt, onStored: transfer)).boolValue
+            let sent: Bool = if !activeAgents.isEmpty {
+                try await store.sendMentioning(text: cleanText, attachments: attachments, context: cited, agents: activeAgents, interrupt: interrupt, enqueue: enqueue, onStored: transfer).boolValue
+            } else {
+                try await (enqueue ? store.enqueue(text: cleanText, attachments: attachments, context: cited, onStored: transfer) : store.send(text: cleanText, attachments: attachments, context: cited, interrupt: interrupt, onStored: transfer)).boolValue
+            }
             if sent, onStored == nil { clearSubmittedReferences(cited, sessionId: sessionId, projectId: projectId) }
             return sent
         } catch {
@@ -1539,6 +1552,7 @@ final class Workbench {
     /// Deleted here or on another device: the page, or the window, that shows one of them goes.
     private func sessionsRemoved(_ ids: [String]) {
         let gone = Set(ids)
+        callSplit.sessionsRemoved(gone)
         if deletion.map({ gone.contains($0.session.id) }) == true { deletion = nil }
         for id in gone { pageModels.sessionComposers.discard("session.\(id)") }
         if role == .main, let remembered = UserDefaults.standard.string(forKey: lastSessionKey), gone.contains(remembered) {

@@ -216,6 +216,8 @@ struct CommandResultSpec: Equatable, Sendable {
 enum RowSource {
     /// A command's result under the answer row before it.
     case commandResult(CommandResultSpec)
+    /// An inline structured `/` workbench query card (`/context`, `/usage`, `/status`, `/mcp`, `/skills`, `/help`, `/goal`).
+    case slashCard(SlashCardSpec)
     case timeline(any TimelineRow, gap: RowGap, speed: SpeedTag?)
     case lineage(LineageSpec)
     case handedOff(HandedOffSpec)
@@ -254,6 +256,7 @@ struct RowBuilder {
     let messageCheckRunId: String?
     let messageCheckLabel: String?
     let unconfirmedStopTarget: SessionBlockageTarget?
+    let callContext: CallRowContext
 
     var text: TranscriptText
     var fragments: [Fragment] = []
@@ -274,6 +277,8 @@ struct RowBuilder {
     }
     private var pending: Set<String> = []
     private var ticking = false
+    mutating func markTicking() { ticking = true }
+    mutating func appendFragment(_ fragment: Fragment) { fragments.append(fragment) }
     private var codeIndex = 0
     private var owner = ""
     /// The row being laid out is still streaming: its Markdown is parsed without filling the shared cache.
@@ -282,7 +287,7 @@ struct RowBuilder {
     private var growing = false
     private var markdownDepth = 0
 
-    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil) {
+    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil, callContext: CallRowContext = CallRowContext()) {
         self.style = style
         self.width = width
         self.ui = ui
@@ -296,6 +301,7 @@ struct RowBuilder {
         self.messageCheckRunId = messageCheckRunId
         self.messageCheckLabel = messageCheckLabel
         self.unconfirmedStopTarget = unconfirmedStopTarget
+        self.callContext = callContext
         text = TranscriptText(style: style)
     }
 
@@ -364,6 +370,10 @@ struct RowBuilder {
                 startX += part.size.width
             }
             return RowLayout(height: 20 + lineHeight, fragments: fragments)
+        case let .slashCard(spec):
+            let height = SlashCardView.measureHeight(spec, style: style, width: w)
+            fragments.append(Fragment(frame: CGRect(x: x, y: style.rhythm.block, width: w, height: height), kind: .slashCard(spec)))
+            return RowLayout(height: ceil(style.rhythm.block + height), fragments: fragments)
         case let .commandResult(spec):
             let pad: CGFloat = 12
             let top = style.rhythm.footer
@@ -517,7 +527,7 @@ struct RowBuilder {
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
         if !item.text.isEmpty {
-            let body = text.plain(item.text, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
+            let body = CallRowSpec.highlightUserMentions(text.plain(item.text, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true), text: item.text, agents: item.run?.native?.input.agents, style: style)
             let layout = TextLayout(body, width: limit - 28)
             let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
             let origin = CGPoint(x: x + width - bubble.width, y: cursor)
@@ -981,6 +991,9 @@ struct RowBuilder {
     }
 
     private mutating func toolCall(_ tool: TimelineItemTool, turnActive: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
+        if let projected = projectAgentCallRow(item: tool, calls: callContext.calls, stale: !turnActive) {
+            return placeCallRow(projected, key: tool.key, x: x, y: y, width: width)
+        }
         if let job = tool.job { return self.job(job, key: tool.key, x: x, y: y, width: width) }
         return self.tool(toolPresentation(item: tool, root: root, stale: !turnActive), key: tool.key, sessionId: tool.event.sessionId, activity: currentToolActivity(item: tool), x: x, y: y, width: width)
     }
@@ -1340,6 +1353,11 @@ struct RowBuilder {
         let view = activityView(activity: activity, stopping: stopping, nowMillis: Int64(Date().timeIntervalSince1970 * 1000))
         if activity.kind == .localCommand, let command = activity.task?.command, !command.isEmpty {
             return shellRow(item, command: command, x: x, y: y, width: width)
+        }
+        if activity.kind == .localCommand, let card = SlashCardBuilder.fromActivity(activity, key: item.key) {
+            let h = SlashCardView.measureHeight(card, style: style, width: width)
+            fragments.append(Fragment(frame: CGRect(x: x, y: y + Space.xs, width: width, height: h), kind: .slashCard(card)))
+            return h + Space.sm
         }
         if activity.kind == .localCommand || activity.kind == .unknown {
             // A command's own output: one quiet line, nothing to open.

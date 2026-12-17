@@ -19,6 +19,8 @@ struct WorkbenchView: View {
     @State private var windowHeight: CGFloat = 900
     /// The side panel's width as the reader dragged it; 0 until then, when the style's own applies.
     @AppStorage("riffet.inspector-width") private var storedInspectorWidth: Double = 0
+    /// The call split pane's width as the reader dragged it.
+    @AppStorage("riffet.call-split-width") private var storedCallSplitWidth: Double = CallSplitPane.defaultWidth
     /// The panel's height when it docks under the conversation, as the reader dragged it.
     @AppStorage(PanelLayout.heightKey) private var storedPanelHeight: Double = PanelLayout.defaultHeight
     /// Where the reader put the panel, per window orientation, on this Mac; read through `PanelOrientation.stored`.
@@ -159,7 +161,13 @@ struct WorkbenchView: View {
             lightsDrop: drawn ? CustomChrome.trafficLightsDrop(DisplayPreferences.shared.style) : 0,
             drawn: drawn
         ))
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width; windowHeight = $0.height }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            width = $0.width
+            windowHeight = $0.height
+            let sidebarW = !isWindow && sidebarState.shown ? sidebarColumnWidth : 0
+            let panelW = panelReserved ? panelRoom : 0
+            workbench.canOpenCallSplit = ($0.width - sidebarW - panelW) >= CallSplitPane.minCombinedWidth
+        }
         // A running benchmark labels its own pages.
         .onChange(of: perfPage, initial: true) { _, page in if !isWindow, !PerfBenchmark.shared.running { PerfMonitor.shared.page = page } }
         .overlay { AppearanceBackdrop(placement: .overlay) }
@@ -234,6 +242,14 @@ struct WorkbenchView: View {
             get: { workbench.terminalDock.error },
             set: { workbench.terminalDock.error = $0 }
         ))
+        .sheet(isPresented: Binding(
+            get: { workbench.callSplit.handoffSessionId != nil && workbench.selected?.id == workbench.callSplit.handoffSessionId },
+            set: { if !$0 { workbench.callSplit.handoffSessionId = nil } }
+        )) {
+            if let session = workbench.selected {
+                HandoffSheet(workbench: workbench, session: session)
+            }
+        }
         .noticeSheet("无法关闭 Shell", message: Binding(
             get: { workbench.terminalDock.endError },
             set: { workbench.terminalDock.endError = $0 }
@@ -351,6 +367,9 @@ struct WorkbenchView: View {
                         .opacity(coverRise > 0 ? 0 : 1)
                         .allowsHitTesting(coverRise == 0)
                         .accessibilityHidden(coverRise > 0)
+                    if let calleeId = activeCallCalleeId, !isWindow, !covering, !canShowCallSplit {
+                        CallSplitNarrowBar(main: workbench, calleeId: calleeId)
+                    }
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(FloatArea.space)) } action: { [floatArea] in
@@ -365,6 +384,19 @@ struct WorkbenchView: View {
                     .opacity(coversConversation ? 0 : 1)
                     .allowsHitTesting(!coversConversation)
                     .accessibilityHidden(coversConversation)
+                if let calleeId = activeCallCalleeId, canShowCallSplit {
+                    PanelResizeHandle(
+                        size: $storedCallSplitWidth,
+                        limit: { max(CallSplitPane.minWidth, availableConversationWidth - PanelLayout.conversationMinWidth - (drawn ? Space.sm : 1)) },
+                        minimum: Double(CallSplitPane.minWidth),
+                        drawn: !drawn
+                    )
+                    .frame(width: drawn ? Space.sm : 1)
+                    CallSplitPane(main: workbench, calleeId: calleeId, drawn: drawn, width: callSplitWidth)
+                        .opacity(coversConversation ? 0 : 1)
+                        .allowsHitTesting(!coversConversation)
+                        .accessibilityHidden(coversConversation)
+                }
                 // Painted up under the toolbar like the conversation's own canvas: otherwise the
                 // window's glass shows there until the panel has slid in over it.
                 Color.clear
@@ -502,6 +534,25 @@ struct WorkbenchView: View {
 
     /// What the panel takes from the conversation's column: the panel and its divider or gap.
     private var panelRoom: CGFloat { (drawn ? Space.sm : 1) + panelWidth }
+
+    private var availableConversationWidth: CGFloat {
+        let sidebarW = !isWindow && sidebarState.shown ? sidebarColumnWidth : 0
+        let panelW = panelReserved ? panelRoom : 0
+        return max(0, width - sidebarW - panelW)
+    }
+
+    private var activeCallCalleeId: String? {
+        workbench.callSplit.activeCalleeId(for: workbench.selected?.id)
+    }
+
+    private var canShowCallSplit: Bool {
+        !isWindow && !covering && availableConversationWidth >= CallSplitPane.minCombinedWidth
+    }
+
+    private var callSplitWidth: CGFloat {
+        let maxW = max(CallSplitPane.minWidth, availableConversationWidth - PanelLayout.conversationMinWidth - (drawn ? Space.sm : 1))
+        return min(max(CGFloat(storedCallSplitWidth), CallSplitPane.minWidth), maxW)
+    }
 
     /// The page the performance monitor files frames under.
     private var perfPage: String {
