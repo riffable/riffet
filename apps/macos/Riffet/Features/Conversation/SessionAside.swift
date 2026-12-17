@@ -142,8 +142,8 @@ struct SessionAside: View {
     // MARK: Outputs
 
     private func outputs(_ outputs: [SessionOutput]) -> some View {
-        let root = workbench.project(session.projectId)?.cwd
-        let paths = outputs.map { stripRoot(text: $0.path, root: root) }
+        let routes = outputs.map { route($0) }
+        let paths = routes.map(\.labelPath)
         let labels = shortOutputLabels(paths)
         let shown = outputsExpanded ? outputs : Array(outputs.prefix(Self.outputLimit))
         return InfoSection(
@@ -152,12 +152,13 @@ struct SessionAside: View {
             hint: String(localized: "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。")
         ) {
             ForEach(Array(shown.enumerated()), id: \.element.path) { index, output in
+                let route = routes[index]
                 let path = paths[index]
                 let name = (path as NSString).lastPathComponent
                 let label = labels[index]
                 let status = output.status ?? (output.created ? "created" : "modified")
                 Button {
-                    FileOpener.activate(path: path, line: nil, projectId: session.projectId, workbench: workbench)
+                    FileOpener.activate(path: route.openPath, line: nil, projectId: route.projectId, workbench: workbench)
                 } label: {
                     HStack(spacing: Space.sm) {
                         Image(icon: FileSymbols.symbol(name))
@@ -191,6 +192,26 @@ struct SessionAside: View {
                 foldButton(outputsExpanded ? String(localized: "收起") : String(localized: "还有 \(outputs.count - Self.outputLimit) 个文件")) { outputsExpanded.toggle() }
             }
         }
+    }
+
+    /// Where an output's path is displayed and which checkout opens it. `SessionOutput` carries no
+    /// source-project field, so an absolute path is matched to the registered project (including a
+    /// called Agent's worktree) that owns it; a relative path stays on the session's project.
+    private struct OutputRoute {
+        let labelPath: String
+        let openPath: String
+        let projectId: String
+    }
+
+    private func route(_ output: SessionOutput) -> OutputRoute {
+        let raw = output.path
+        if raw.hasPrefix("/"), let owner = workbench.project(owningPath: raw) {
+            let relative = stripRoot(text: raw, root: owner.cwd)
+            return OutputRoute(labelPath: relative, openPath: relative, projectId: owner.id)
+        }
+        let root = workbench.project(session.projectId)?.cwd
+        let relative = stripRoot(text: raw, root: root)
+        return OutputRoute(labelPath: relative, openPath: relative, projectId: session.projectId)
     }
 
     /// Shows the file name when unique, or adds parent segments when multiple outputs share a basename.

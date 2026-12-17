@@ -66,6 +66,19 @@ enum FileLink {
         return target
     }
 
+    /// A line carried only by a link's label (`[Foo.swift:42](Foo.swift)` or
+    /// `[Foo.swift#L42](Foo.swift)`): accepted when the label names the same file as the
+    /// destination, as the web's `markdownLinkTarget` does.
+    static func labelLine(in label: String, matching destination: String) -> Int? {
+        let text = label.trimmingCharacters(in: .whitespaces)
+        guard text.count <= 300, let mention = target(href: text), let line = mention.line,
+              fileShaped(mention.path) else { return nil }
+        let labelPath = mention.path.hasPrefix("./") ? String(mention.path.dropFirst(2)) : mention.path
+        let targetPath = destination.hasPrefix("./") ? String(destination.dropFirst(2)) : destination
+        guard labelPath == targetPath || targetPath.hasSuffix("/" + labelPath) else { return nil }
+        return line
+    }
+
     private static let extensionlessFiles: Set<String> = ["Makefile", "Dockerfile", "Containerfile", "Justfile", "Procfile", "Gemfile", "Rakefile", "Brewfile", "LICENSE", "NOTICE", "CODEOWNERS"]
     private static let bareFileExtensions: Set<String> = [
         "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json", "jsonl", "md", "mdx", "mdc", "css", "scss", "html", "vue", "svelte",
@@ -475,7 +488,10 @@ private struct MarkdownConverter {
             var value = inline(link, linkify: false)
             if let destination = link.destination {
                 if let target = FileLink.target(href: destination) {
-                    value.link = FileLink.url(path: target.path, line: target.line)
+                    // Agents sometimes put the line only in the link text (`[Foo.swift:42](Foo.swift)`);
+                    // the web accepts it when the label names the linked file (fileAccess.ts).
+                    let line = target.line ?? FileLink.labelLine(in: link.plainText, matching: target.path)
+                    value.link = FileLink.url(path: target.path, line: line)
                 } else if let url = URL(string: destination), url.scheme?.lowercased() != "sandbox" {
                     value.link = url
                 }

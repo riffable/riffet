@@ -1016,16 +1016,18 @@ final class Workbench {
 
     /// Opens the quick-chat tab with text supplied by a system entry, or the task composer
     /// when an older server has no quick-chat project.
-    func openQuickChat(prefill: String = "", skipped: Int = 0) {
+    func openQuickChat(prefill: String = "", skipped: Int = 0, desktopContext: QuickPromptDesktopContext? = nil) {
         if role == .window {
-            showInMain { $0.openQuickChat(prefill: prefill, skipped: skipped) }
+            showInMain { $0.openQuickChat(prefill: prefill, skipped: skipped, desktopContext: desktopContext) }
             return
         }
         sharedSkipped = skipped
         quickChatPrefill = prefill
         quickChatPrefillToken += 1
         showHome(projectId: quickChatProject?.id)
-        pageModels.composers.model(for: homeDraftKey).focus()
+        let composer = pageModels.composers.model(for: homeDraftKey)
+        composer.desktopContext = desktopContext
+        composer.focus()
     }
 
     /// ⌘N: the new-session page, its composer taking the keyboard. No other way onto the page (a click,
@@ -1338,10 +1340,30 @@ final class Workbench {
         references.removeAll { $0 == reference }
     }
 
-    /// Opens [path] in the file panel, showing the panel first.
-    func preview(path: String, line: Int? = nil) {
-        previewTarget = PreviewTarget(path: path, line: line, token: (previewTarget?.token ?? 0) + 1, at: .now)
+    /// Opens [path] in the file panel, showing the panel first. [projectId] names the project the
+    /// path belongs to when it differs from the panel's project (a called Agent's worktree output);
+    /// the panel turns a relative path into an absolute one before reading it.
+    func preview(path: String, line: Int? = nil, projectId: String? = nil) {
+        previewTarget = PreviewTarget(path: path, line: line, projectId: projectId, token: (previewTarget?.token ?? 0) + 1, at: .now)
         showInspector(.files)
+    }
+
+    /// The registered project whose checkout contains an absolute [path], longest cwd first.
+    /// Managed worktrees are registered as their own projects, so a called Agent's isolated files
+    /// resolve to the worktree project instead of the conversation's origin project.
+    func project(owningPath path: String) -> Project? {
+        let expanded = (path == "~" || path.hasPrefix("~/")) ? (path as NSString).expandingTildeInPath : path
+        guard expanded.hasPrefix("/") else { return nil }
+        let standardized = URL(fileURLWithPath: expanded).standardized.path
+        let aliases: (String) -> [String] = { root in
+            let variants = [root, root.hasPrefix("/private/") ? String(root.dropFirst("/private".count)) : "/private\(root)"]
+            return variants.map { URL(fileURLWithPath: $0).standardized.path }
+        }
+        return projectList
+            .flatMap { project in aliases(project.cwd).map { root in (project: project, root: root) } }
+            .filter { standardized == $0.root || standardized.hasPrefix($0.root + "/") }
+            .sorted { $0.root.count > $1.root.count }
+            .first?.project
     }
 
     var canStop: Bool {
@@ -1950,6 +1972,9 @@ struct RequestContext {
 struct PreviewTarget: Equatable {
     let path: String
     let line: Int?
+    /// The project the path belongs to; nil means the panel's current project. A called Agent's
+    /// worktree output carries its own project so the panel reads it through that checkout.
+    let projectId: String?
     let token: Int
     let at: Date
 }

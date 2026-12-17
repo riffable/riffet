@@ -26,7 +26,7 @@ enum FileOpener {
         if flags.contains(.command) || flags.contains(.option) {
             open(path: path, line: line, projectId: projectId, workbench: workbench)
         } else {
-            workbench.preview(path: path, line: line)
+            workbench.preview(path: path, line: line, projectId: projectId)
         }
     }
 
@@ -34,7 +34,7 @@ enum FileOpener {
         if workbench.local {
             EditorLauncher.open(path: resolvedPath(path, projectId: projectId, workbench: workbench), line: line)
         } else {
-            workbench.preview(path: path, line: line)
+            workbench.preview(path: path, line: line, projectId: projectId)
         }
     }
 

@@ -28010,6 +28010,56 @@
           }
         }
       }
+    },
+    "【桌面上下文】" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Desktop context]"
+          }
+        }
+      }
+    },
+    "前台应用：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Frontmost app: %@"
+          }
+        }
+      }
+    },
+    "窗口标题：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window title: %@"
+          }
+        }
+      }
+    },
+    "移除前台上下文" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove desktop context"
+          }
+        }
+      }
+    },
+    "发送时附带此前台应用与窗口上下文，点 × 移除" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach this frontmost app and window context to the message; click × to remove"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

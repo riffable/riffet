@@ -47,6 +47,8 @@ final class ComposerModel {
         }
     }
     var notice: String?
+    /// The removable desktop-context chip from the global quick prompt; prefixed to the next send.
+    var desktopContext: QuickPromptDesktopContext?
     /// The caret as a UTF-16 offset into [text].
     var caret = 0
     /// Where the text view should put the caret after [replace]; the token makes a repeat apply.
@@ -216,7 +218,10 @@ final class ComposerModel {
 
     /// What a submit took from the draft, so success clears only that.
     struct Submission {
+        /// The text actually sent, including the desktop-context prefix.
         let text: String
+        /// The draft text without the prefix, used to clear the editable draft.
+        let rawText: String
         let attachments: [Attachment]
         let itemIds: Set<UUID>
         let textRevision: Int
@@ -224,7 +229,12 @@ final class ComposerModel {
 
     func submission() -> Submission {
         let ids = Set(items.compactMap { if case .uploaded = $0.state { $0.id } else { nil } })
-        return Submission(text: text, attachments: uploaded, itemIds: ids, textRevision: textRevision)
+        let prefix = desktopContext?.promptPrefix ?? ""
+        return Submission(
+            text: prefix.isEmpty ? text : prefix + text,
+            rawText: text,
+            attachments: uploaded, itemIds: ids, textRevision: textRevision
+        )
     }
 
     /// Check the current draft before transferring it to an outbox or starting a conversation.
@@ -236,23 +246,26 @@ final class ComposerModel {
 
     /// Clears what [submission] sent; whatever was typed or attached while it was in flight stays.
     func clear(sent submission: Submission) {
-        if textRevision == submission.textRevision && text == submission.text {
+        if textRevision == submission.textRevision && text == submission.rawText {
             text = ""
             agentMentions = []
         }
         items.removeAll { submission.itemIds.contains($0.id) }
         saveAttachments()
         notice = nil
+        desktopContext = nil
     }
 
     /// A restarted composer clears only the accepted text and attachment identities.
-    func clearAccepted(text: String, attachmentIds: Set<String>) {
-        if self.text == text { self.text = "" }
+    func clearAccepted(text accepted: String, attachmentIds: Set<String>) {
+        let sentWithPrefix = desktopContext.map { $0.promptPrefix + self.text }
+        if self.text == accepted || sentWithPrefix == accepted { self.text = "" }
         items.removeAll { item in
             if case let .uploaded(attachment) = item.state { return attachmentIds.contains(attachment.id) }
             return false
         }
         saveAttachments()
+        desktopContext = nil
     }
 
     /// Replaces the draft and places the caret, as a menu pick or a quote does.
@@ -279,6 +292,7 @@ final class ComposerModel {
         agentMentions = []
         saveAttachments()
         notice = nil
+        desktopContext = nil
     }
 
     func addAgentMention(_ mention: AgentMention) {

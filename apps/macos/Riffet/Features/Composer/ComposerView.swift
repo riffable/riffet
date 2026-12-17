@@ -80,6 +80,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     private struct LayoutKey: Equatable {
         let items: [UUID]
         let references: [String]
+        let context: Bool
         let status: String?
     }
 
@@ -156,7 +157,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     var body: some View {
         box
             .frame(maxHeight: isFullscreen ? .infinity : nil)
-            .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, status: statusMessage))
+            .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, context: model.desktopContext != nil, status: statusMessage))
             // Opening the new-session page or a conversation leaves the keyboard where it was: the
             // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
             .onAppear { shownDraft = model; claimGlobalDictation() }
@@ -193,9 +194,13 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     /// The input surface: attachments, the text view, the status line and the toolbar.
     private var box: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !model.items.isEmpty || !features.references.isEmpty {
+            if !model.items.isEmpty || !features.references.isEmpty || model.desktopContext != nil {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Space.sm) {
+                        if let context = model.desktopContext {
+                            DesktopContextChip(context: context) { model.desktopContext = nil }
+                                .transition(.opacity)
+                        }
                         ForEach(features.references, id: \.self) { reference in
                             ReferenceChip(reference: reference, remove: { features.removeReference?(reference) }, open: reference.sessionId.map { id in { features.openSessionReference?(id) } })
                                 .transition(.opacity)
@@ -662,6 +667,36 @@ extension ComposerView where Trailing == EmptyView {
             features: features, fullscreen: fullscreen, onSend: onSend, onStop: onStop, upload: upload,
             controls: controls, trailing: { EmptyView() }
         )
+    }
+}
+
+struct DesktopContextChip: View {
+    let context: QuickPromptDesktopContext
+    let remove: () -> Void
+    @Environment(\.palette) private var palette
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: Space.xs + 2) {
+            Image(icon: "macwindow").font(RiffetFont.caption).foregroundStyle(palette.accent)
+            Text(context.chipText)
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.fg)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 240)
+            Button(action: remove) {
+                Image(icon: "xmark").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering ? 1 : 0.55)
+            .accessibilityLabel(String(localized: "移除前台上下文"))
+        }
+        .padding(.horizontal, Space.sm)
+        .frame(height: 28)
+        .background(palette.accentSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .onHover { hovering = $0 }
+        .tip(String(localized: "发送时附带此前台应用与窗口上下文，点 × 移除"))
     }
 }
 

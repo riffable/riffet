@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import CoreGraphics
 import KeyboardShortcuts
 
 extension KeyboardShortcuts.Name {
@@ -28,15 +30,70 @@ enum QuickPromptShortcutMigration {
     }
 }
 
+/// The frontmost app and window when the global shortcut fired, shown as a removable chip and attached to
+/// the submission as a context prefix. Captured before the app activates, so it never steals focus.
+struct QuickPromptDesktopContext: Equatable {
+    let appName: String
+    let windowTitle: String?
+
+    /// The chip's one-line label; the window title is omitted when it repeats the app name.
+    var chipText: String {
+        if let windowTitle, !windowTitle.isEmpty, windowTitle != appName {
+            return "\(appName) · \(windowTitle)"
+        }
+        return appName
+    }
+
+    /// The clear prefix attached to the message. The delimiters mark it as context, not an instruction.
+    var promptPrefix: String {
+        var lines = [String(localized: "【桌面上下文】")]
+        lines.append(String(localized: "前台应用：\(appName)"))
+        if let windowTitle, !windowTitle.isEmpty, windowTitle != appName {
+            lines.append(String(localized: "窗口标题：\(windowTitle)"))
+        }
+        return lines.joined(separator: "\n") + "\n\n"
+    }
+}
+
+enum QuickPromptDesktopCapture {
+    /// Reads the frontmost app and its main window title with passive system APIs. No permission prompt is
+    /// needed for the app name; a window title the system withholds is simply omitted.
+    static func current() -> QuickPromptDesktopContext? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let appName = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !appName.isEmpty else { return nil }
+        // The shortcut fired while Riffet itself was frontmost: the context would be our own window.
+        if app.bundleIdentifier == Bundle.main.bundleIdentifier { return nil }
+        return QuickPromptDesktopContext(appName: appName, windowTitle: windowTitle(for: app.processIdentifier))
+    }
+
+    private static func windowTitle(for pid: pid_t) -> String? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  (window[kCGWindowLayer as String] as? Int) == 0,
+                  let title = window[kCGWindowName as String] as? String,
+                  !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            return title
+        }
+        return nil
+    }
+}
+
 /// System entries open the app's composer, sharing its drafts and conversation lifecycle.
 @MainActor
 enum QuickPrompt {
     static func install() {
-        KeyboardShortcuts.onKeyUp(for: .quickPrompt) { show() }
+        KeyboardShortcuts.onKeyUp(for: .quickPrompt) {
+            // Capture before showMain activates Riffet and changes frontmostApplication.
+            let context = QuickPromptDesktopCapture.current()
+            show(context: context)
+        }
     }
 
-    static func show(prefill: String = "", skipped: Int = 0) {
+    static func show(prefill: String = "", skipped: Int = 0, context: QuickPromptDesktopContext? = nil) {
         WindowRouter.shared.showMain()
-        AppModel.shared.whenReady { $0.openQuickChat(prefill: prefill, skipped: skipped) }
+        AppModel.shared.whenReady { $0.openQuickChat(prefill: prefill, skipped: skipped, desktopContext: context) }
     }
 }

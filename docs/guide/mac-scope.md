@@ -174,7 +174,7 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 - 侧栏的模型协作入口不能在 Mac 的「自定义侧栏」里置顶或排序，只跟随服务端保存的置顶设置，并排在原生项之后。
 - 「转到 Web」只打开当前连接的服务器。经链接合并进来的对端，它的配置页还不能从 Mac 直达（§3.4 第三条）。
 - MACOS.md「与 Web 的功能对齐清单」包含 M 类条目（设置各分区、统计、扩展页、任务页）。这些是历史记录，不再更新。
-- 全局快捷提问会把主窗口带到前台（`Features/QuickPrompt/QuickPrompt.swift` 调 `WindowRouter.shared.showMain()`），不是浮窗，也不带桌面上下文。
+- 全局快捷提问会把主窗口带到前台（`Features/QuickPrompt/QuickPrompt.swift` 调 `WindowRouter.shared.showMain()`），不是浮窗。快捷键触发时先于激活抓取前台应用名与窗口标题（`QuickPromptDesktopCapture`，`NSWorkspace` + `CGWindowList`，无额外权限弹窗），作为可一键移除的芯片预挂在快速对话输入栏上方，提交时以清晰的上下文前缀附带；选中文字、当前文档或网址、框选截图等其余桌面上下文仍未附带。
 - Agent 调用（W 类，[AGENT-CALLS.md](../AGENT-CALLS.md)）的主侧栏过滤已与其他端对齐。输入框的 @ Agent 和时间线里的专用调用行待实现。
 - 工作室（W 类，[CODE-STUDIO.md](../CODE-STUDIO.md)）在 Mac 上没有原生页面，视图只声明 `web`。
 - Mac 作为设备已实现 T0 与 T1（辅助功能树读取、事件注入、应用启动）及语音输入（§5 第 2、4 项），均待在运行中的 App 里验收。

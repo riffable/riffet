@@ -107,7 +107,17 @@ struct FilesPanel: View {
 
     private func consume(_ target: PreviewTarget?) {
         guard let target else { return }
-        leaving { open(target.path, line: target.line) }
+        leaving {
+            var path = target.path
+            // A called Agent's worktree output names its own project. The panel belongs to the
+            // session's project, so resolve a relative path against the owner checkout and open it
+            // absolute: the server resolves a registered descendant worktree for the panel project.
+            if let ownerId = target.projectId, ownerId != project.id, !path.hasPrefix("/"),
+               let owner = workbench.project(ownerId) {
+                path = (owner.cwd as NSString).appendingPathComponent(path)
+            }
+            open(path, line: target.line)
+        }
     }
 
     /// Runs [action] now, or after the edits of the open file are given up.
