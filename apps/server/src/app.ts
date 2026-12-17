@@ -452,7 +452,7 @@ export async function createApp(options: AppOptions = {}) {
       requestStream:(serverId,method,path,options)=>requireLinks().requestStream(serverId,method,path,options),
       openLoopback:(serverId,port)=>requireLinks().openLoopback(serverId,port),
     },
-    // In-process mobile plugins (reflex / turn-game) call the conversation's bound phones through the same gated bridge as device_* tools.
+    // In-process mobile plugins (built-in reflex and trusted marketplace plugins such as mobile-turn-game) call the conversation's bound phones through the same gated bridge as device_* tools.
     devices: createPluginDevicesHost({ store, auth, devices, workspace, t2 }),
     // docs/PLUGINS.md「代码导航」: read-only, through the same scoped paths the project routes use.
     code:{

@@ -1,6 +1,6 @@
 # Riffet 移动端插件与设备操控架构
 
-日期：2026-12-16。本文定义 Riffet Android 端从单体 R3（`ScreenActionGate`）演进到**「宿主微内核 + 移动端插件 + 端云配对」**的理想架构，覆盖从毫秒级端侧反射（类 GKD 广告跳过）到回合制卡牌手游（炉石传说、麻将、斗地主等）以及常规跨 App 语义代办的统一诉求。
+日期：2026-12-16（2026-12-17 修订）。本文定义 Riffet Android 端 **「端侧通用内核（Official APK） + 插件市场按需分发（Riffet Plugin Marketplace）」** 架构，明确哪些能力留在官方 APK、哪些具体场景必须做成可独立分发的 Riffet Plugin 放到插件市场，避免垂直业务污染对外 APK 和官方设置页。
 
 ---
 
@@ -8,80 +8,163 @@
 
 手机操作按「控制回路时间尺度」与「感知/作用面」抽象为六类：
 
-| 类别 | 代表场景 | 延迟预算 | 感知源 | 执行原语 | 决策分工 |
+| 类别 | 代表场景 | 延迟预算 | 感知源 | 执行方式 | 决策分工 |
 |---|---|---|---|---|---|
-| 1. 端侧反射 | 广告跳过、弹窗关闭、登录微确认 | 10–100 ms | 无障碍事件、`activityId`、`fastQuery` | 控件点击 / 单点手势 | 纯端侧确定性规则（服务端编译/修复规则） |
+| 1. 端侧反射 | 广告跳过、弹窗关闭、登录微确认 | 10–100 ms | 无障碍事件、`activityId`、`fastQuery` | 控件点击 / 单点手势 | 端侧通用规则引擎（市场插件/Agent 下发规则数据，本机审批） |
 | 2. 语义代办 | 发消息、填表、查单、跨 App 搬运 | 1–10 s/步 | 控件树 + 截图/SoM | 离散 UI 动作、输入、DeepLink | 服务端 Agent 大脑 |
-| 3. 连续视觉 / 博弈 | 炉石/麻将/斗地主等回合制卡牌、挂机/动作手游 | 回合制 0.5–3 s；实时 30–150 ms | 像素帧流 + ROI 帧差分 | 非阻塞拖拽弧线、多指触控、`FRAME_STABLE` | 端侧帧采样与变化检测 + 服务端策略大脑（远期可扩展本地 CV） |
+| 3. 连续视觉 / 画布操控 | 无无障碍树应用（Unity/Flutter/Canvas、地图、绘图、回合制卡牌/策略游戏） | 回合制 0.5–3 s；实时 30–150 ms | 像素帧流 + ROI 帧差分 / 亮度门控 | 坐标点按、贝塞尔弧线拖拽、多点连击、`FRAME_STABLE` | 端侧视觉等待与手势接口 + 市场插件/服务端大脑编排 |
 | 4. 无屏捷径 | 通知读取与 `RemoteInput` 直回、剪贴板、传感、定位 | 毫秒–秒级 | `NotificationListener`、剪贴板、传感 | `RemoteInput`、Intent、系统 API | 端侧过滤脱敏 + 服务端按需响应 |
-| 5. 事件触发与无人值守 | 定时打卡、告警触发、后台 `VirtualDisplay` | 事件/定时 | 闹钟、通知、系统事件 | 前台保活 + 副屏隔离执行 | 端侧初筛 → 唤醒服务端会话 |
-| 6. 人机协同 | 悬浮胶囊、Web 画面流远控、示教录制 | 实时 | 画面流、触摸流 | Overlay、推流、回放 | 端侧轻交互 + 服务端协同 |
+| 5. 事件触发与无人值守 | 定时打卡、告警触发、后台 `VirtualDisplay`（无线调试 T2） | 事件/定时 | 闹钟、通知、系统事件 | 前台保活 + 副屏隔离执行 | 端侧初筛 → 唤醒服务端会话 |
+| 6. 人机协同 | 悬浮快捷球、Web 画面流远控、示教录制 | 实时 | 画面流、触摸流 | Overlay、推流、回放 | 端侧轻交互 + 服务端协同 |
 
 ---
 
-## 2. 宿主微内核 vs 移动端插件
+## 2. 边界铁律：端侧通用内核 vs 插件市场分发
 
-**核心铁律**：宿主垄断稀缺系统服务、不可绕过的安全内核与屏幕仲裁；所有垂类业务、规则引擎与场景智能做成独立插件，**只能依赖 `:mobile-plugin-api`**，编译期阻断绕过宿主直接访问 `RiffetAccessibilityService`。
+### 2.0 三条不可逾越的产品与分发红线
+
+1. **官方对外 APK 零垂直业务**：
+   - 官方 `release` APK 只打包**手机端通用底层能力**，不编译任何垂直场景模块（如特定游戏、特定 App 流程、写死的规则包），不在官方「手机控制」设置页硬编码具体业务名词或专属白名单。
+   - 若未来确有需要端侧原生代码的内部实验/Benchmark 模块，必须经 Gradle 构建开关隔离，默认对外 `release` APK 零依赖、零打包、零 UI 露出。
+2. **手机端绝不动态加载外部代码**：
+   - 受 Android 安全模型与商店合规约束，手机端不从网络下载或执行 `.dex` / 原生脚本。
+   - 市场插件扩展手机能力的合法途径只有两种：**调用端侧暴露的通用能力接口**（`host.devices.invokePlugin` / `host.devices.virtualDisplay`），或**向端侧通用引擎投递声明式数据**（如 Reflex 规则草稿 JSON）。
+3. **统一安全与授权内核归属手机本机**：
+   - 无论用户从插件市场安装多少个手机相关插件，触碰任意 App 均统一受手机本机 `SafetyKernel` 约束（统一的 `允许 / 询问 / 禁止` 应用权限、金融/支付包名硬阻断、游戏内购/支付词防氪金硬熔断、触摸即急停）。任何市场插件不得私设独立白名单或绕过本机审批。
 
 ```text
-:plugins:screen-agent   :plugins:reflex (类 GKD)   :plugins:turn-game (卡牌手游)
-          \                        |                         /
-           ──────────────► :mobile-plugin-api ◄─────────────
-                                   ▲
-                 :androidApp (Host Microkernel 宿主实现)
-    SignalBus · VisionPipe · Actuator · ScreenArbiter · SafetyKernel · PluginBridge
+           插件市场（riffable/riffet-plugins / 第三方 / 可选内置）
+  ┌─────────────────────────────────────────────────────────────────┐
+  │  riffet.mobile-turn-game   riffet.mobile-reflex   其他垂类插件   │
+  │  (agentTools / Skill / Profile / Web 视图 / 规则订阅与管理)      │
+  └───────────────────────────────┬─────────────────────────────────┘
+                                  │ host.devices (DeviceChannel)
+                                  ▼
+  ┌─────────────────────────────────────────────────────────────────┐
+  │                 官方 Android APK（通用设备内核）                  │
+  │  :plugins:screen-agent    :plugins:reflex    :plugins:notifications │
+  │  (读屏操控 + 视觉/画布接口)   (通用规则引擎)     (通知监听与直回)   │
+  │  VirtualScreenPlugin (后台副屏 / 无线调试 T2)                     │
+  │  ───────────────────► :mobile-plugin-api ◄───────────────────   │
+  │    SignalBus · VisionPipe · Actuator · ScreenArbiter · Safety   │
+  └─────────────────────────────────────────────────────────────────┘
 ```
 
 ### 2.1 宿主六大正交内核面
+
+所有端侧内置模块**只能依赖 `:mobile-plugin-api`**，编译期阻断绕过宿主直接访问 `RiffetAccessibilityService`。
 
 1. **`SignalBus`（统一事件总线）**
    - 托管唯一无障碍事件回调，经 `CONFLATED`/防抖协程流分发 `ActivityChanged(packageName, activityName, windowId)`、`ContentChanged`、`ScreenLockChanged`、`UserTouch`。
    - 无活跃订阅者时短路，零遍历开销。
 2. **`VisionPipe`（按需视觉帧管道）**
-   - 引用计数按需抓帧（默认 API 30+ `AccessibilityService.takeScreenshot` 提供 1–2 FPS 零弹窗采样，满足回合制手游；接口预留升级至 `MediaProjection` / T2 `Surface`）。
-   - 内置轻量灰度降采样与 ROI 帧差分，支撑 `waitForFrameStable` 与 `waitForRoiChange`（省 90%+ 空等 Token）。
-3. **`Actuator`（离散 + 连续动作原语）**
+   - 引用计数按需抓帧（默认 API 30+ `AccessibilityService.takeScreenshot` 零弹窗采样；接口兼容 T2 后台 `VirtualDisplay` `ImageReader`）。
+   - 内置轻量灰度降采样、ROI 帧差分与平均亮度计算，支撑 `waitForFrameStable`、`waitForRoiChange` 与 `LumaCondition`（零 Token 本地等待）。
+3. **`Actuator`（离散 + 连续动作执行）**
    - 离散 UI：控件点击、长按、文本输入（剪贴板粘贴前保存并在结束后恢复用户原剪贴板）、全量全局动作（`BACK`/`HOME`/`RECENTS`/`NOTIFICATIONS`/`QUICK_SETTINGS`）、App 启动与 DeepLink。
-   - 连续手势：原始坐标点击、**贝塞尔弧线拖拽**（卡牌从手牌拖到战场/目标）、多指并行手势。
-   - 统一 `SettleMode`：`NONE`、`DELAY`、`A11Y_QUIET`（常规 App）、`FRAME_STABLE`（手游出牌动画）。
+   - 连续手势：原始坐标点击、**贝塞尔弧线拖拽**（`GesturePlanner.arcDrag`）、多点连续点选、多指手势。
+   - 统一 `SettleMode`：`NONE`、`DELAY`、`A11Y_QUIET`（常规 App）、`FRAME_STABLE`（画布/动画落定）。
 4. **`ScreenArbiter`（按 `displayId` 优先级仲裁）**
    - 替代旧 `ScreenActionGate` 跨人工确认的全局 `Mutex`：人工确认弹窗期间绝不持有屏幕执行锁。
-   - 优先级：`CRITICAL`（急停/确认页） > `FOREGROUND_EXCLUSIVE`（远程操控/游戏回合） > `BACKGROUND_REFLEX`（广告跳过/弹窗清障）。
-   - 远程操控或游戏出牌期间，可配置是否放行清障类反射规则并在结果中标记 `intervenedBy`。
+   - 优先级：`CRITICAL`（急停/确认页） > `FOREGROUND_EXCLUSIVE`（远程操控/画布手势序列） > `BACKGROUND_REFLEX`（清障/反射规则）。
+   - 远程操控期间可配置是否放行清障类反射规则（`allowObstacleClearing`），并在结果中标记 `intervenedBy`。
 5. **`SafetyKernel`（不可绕过的安全边界）**
-   - 每个插件声明 `permissions: Set<HostPermission>` 与 `appScope`（`ALL_NON_BLOCKED` 或 `ALLOWLIST(packages)`）。
-   - `DeviceAppPolicies.BLOCK`（银行/支付类 App）强制阻断所有插件。
-   - **游戏内防氪金硬熔断**：即使在允许的游戏包名内，一旦检测到支付/内购/账单窗口或高危支付词，立即中止并触发 `HANDOFF_REQUIRED`。
-   - **规则本机审批**：服务端 Agent 仅可下发规则/配置草稿（`propose`），启用必须经机主在手机本机确认。
+   - 每个端侧模块声明 `permissions: Set<HostPermission>` 与 `appScope`（`ALL_NON_BLOCKED` 或 `ALLOWLIST(packages)`）。
+   - `DeviceAppPolicies.BLOCK`（银行/支付类 App 及机主手动禁止的 App）强制阻断所有通道与操作。
+   - **防氪金/防支付硬熔断**：即使在允许的 App 内，一旦检测到支付/内购/账单窗口或高危支付词，立即中止并触发 `HANDOFF_REQUIRED`。
+   - **规则本机审批**：远端仅可下发声明式规则草稿（`propose`），启用必须经机主在手机本机确认。
 6. **`PluginBridge`（端云双向桥）**
-   - 复用现有 `DeviceChannel`，新增通用能力 `plugin.call({ pluginId, op, args })` 与 `DeviceReport.mobilePlugins`。
-   - 移动端插件与服务端 `plugins/riffet/*` 按同一 `pluginId` 成对协作，新增玩法无需改核心设备通道。
+   - 复用现有 `DeviceChannel`，通过 `plugin.call({ pluginId, op, args })` 与 `DeviceReport.mobilePlugins` 向上报通用能力清单（含 `ops`），供市场插件做能力协商（Capability Negotiation）。
 
----
+### 2.2 官方 APK 允许内置的四块通用端侧能力
 
-## 3. 三层移动端插件运行时
-
-| 层级 | 形态 | 适用范围 | 更新方式 |
+| 模块 / ID | 职责 | 对外暴露的操作 | 为什么必须在手机原生端 |
 |---|---|---|---|
-| **Tier 1 · 声明式数据包** | JSON 规则包、GKD 订阅子集、Flow 定义、卡牌游戏区域配置文件 | 广告跳过规则、通知过滤、游戏 ROI/坐标方案 | 服务端/订阅热更新，免发 APK |
-| **Tier 2 · 模块化原生插件** | 独立 Gradle 模块，仅依赖 `:mobile-plugin-api`，编译期注册、运行时按需启停 | `:plugins:reflex`、`:plugins:turn-game`、`:plugins:screen-agent`、通知/胶囊插件 | 随应用模块化构建，编译期强制安全边界 |
-| **Tier 3 · 受限脚本/本地模型**（远期按需） | 端侧受限脚本沙箱或轻量 ONNX/LiteRT 模型 | 实时动作手游微操、自定义 CV 策略 | 热下发、沙箱隔离 + 宿主安全兜底 |
+| **屏幕操控（主屏）** `riffet.mobile.screen-agent` | 主屏无障碍读屏 + **通用视觉/画布操控** | 结构化：`observe`、`act`、`launch`；视觉/画布：`capture_frame`、`wait_visual`、`act_gestures`、`status` | 需访问无障碍树、本地零 Token 帧差轮询、低延迟手势注入与急停检查 |
+| **屏幕操控（后台副屏）** `riffet.mobile.virtual-screen` | 无线调试 T2 隐藏 `VirtualDisplay` 中继 | `status`、`launch`、`capture`、`tap`、`drag`、`key`、`stop`（后续对齐视觉等待/弧线手势） | 需本机 SPAKE25519 无线配对、loopback `T2Daemon` 管理与零 USB 副屏流 |
+| **系统通知桥** `riffet.mobile.notifications` | 系统通知监听、过滤脱敏与 `RemoteInput` 快速回复 | `list`、`reply`、`dismiss`、`rules.*` | 依赖 Android 原生 `NotificationListenerService` |
+| **端侧规则引擎** `riffet.mobile.reflex` | 声明式选择器规则的毫秒级本地执行器 | `snapshot`、`rules.list`、`rules.propose`、`rules.import_gkd`、`stats` | 10–100 ms 级界面响应无法走端云往返 |
+
+#### 通用视觉 / 画布接口契约（`riffet.mobile.screen-agent` 新增）
+
+面向一切缺少完整无障碍树的界面（Unity/Flutter/Canvas/WebGL/地图/绘图/游戏等），完全不含业务语义：
+
+1. **`capture_frame`**
+   - 入参：`{ maxEdge?: Int (64..4096, default 1024) }`
+   - 行为：经 `SafetyKernel` 校验前台 → `VisionPipe.capture(includeJpeg=true, includeLuma=true)` → 更新按 `sessionId` 隔离的灰度基线帧 → 上传 JPEG。
+   - 返回：`{ fileId, width, height, packageName, activityName, timestampMs }`。
+2. **`wait_visual`**
+   - 入参：`{ rois?: RectNorm[], minChangeRatio?: Double (0..1, default 0.05), pollIntervalMs?: Long (default 500), stableAfterChangeMs?: Long (default 500), timeoutMs?: Long (default 30000), lumaCondition?: { roi: RectNorm, mode: "above"|"below", threshold: Double (0..255) }, maxEdge?: Int (default 1024) }`
+   - 行为：在端侧零 Token 轮询画面。给出 `lumaCondition` 时等待目标区域平均亮度越过阈值；否则基于会话基线帧检测 `rois` 像素变化率达到 `minChangeRatio` 后等待 `FRAME_STABLE`。每轮重检急停与 `SafetyKernel`。完成后更新基线并上传最新帧。
+   - 返回：`{ changed, timedOut, changeRatio, matchedRoi?, meanLuma?, fileId, width, height, packageName, activityName, timestampMs }`。
+3. **`act_gestures`**
+   - 入参：`{ gestures: GestureOp[1..64], observeAfter?: Boolean (default true), settleMode?: "frame_stable"|"delay"|"none" (default "frame_stable"), settleMs?: Long (default 2000), maxEdge?: Int (default 1024), allowObstacleClearing?: Boolean (default false) }`
+   - 支持的通用 `GestureOp`（坐标均归一化到 `0..999`）：
+     - `tap`：`{ type: "tap", point: {x,y}, holdMs?: Long, label?: String }`
+     - `arc_drag`（别名 `drag`）：`{ type: "arc_drag", from: {x,y}, to: {x,y}, arcHeight?: Int (default -80), durationMs?: Long (default 380), label?: String }`
+     - `multi_tap`：`{ type: "multi_tap", points: [{x,y}...], tapDelayMs?: Long (default 120), holdMs?: Long (default 50), label?: String }`
+     - `wait_stable`：`{ type: "wait_stable", roi?: RectNorm, timeoutMs?: Long (default 5000) }`
+   - 行为：在单次独占 `ScreenArbiter` 租约中顺序执行全部手势，每步前重检急停与 `SafetyKernel`；结束后按 `settleMode` 落定并可选抓帧更新基线。
+   - 返回：`{ executed, results[], fileId?, width?, height?, packageName, activityName, timestampMs? }`。
+4. **`status`**
+   - 入参：`{}`
+   - 返回：`{ id, ops, hasBaseline, packageName, activityName }`，供市场插件做能力检测与前台读取。
 
 ---
 
-## 4. 两大标杆插件设计
+## 3. 三层扩展形态与插件市场分发
 
-### 4.1 `:plugins:reflex`（Apache-2.0 纯净实现，兼容 GKD 订阅子集）
-- 纯 Kotlin（`commonMain`）实现：Selector 语法解析与求值、属性匹配（`text`/`desc`/`id`/`name`/`clickable`/`depth` 等与 `=`/`*=`/`^=`/`$=`/`~=`/`!=`）、关系组合（`>`、`<`、`+`、`-`、`<<`）、冷却与频控状态机（`cd`、`actionDelay`、`matchTime`、`actionMaximum`）、GKD 规则 JSON 子集导入器。
-- Android 绑定：订阅 `SignalBus` → `(packageName, activityName)` O(1) 哈希索引 → 优先 `fastQuery` 定向节点查询 → 经 `SafetyKernel` 检查后执行。
-- 端云闭环：一键抓 Snapshot（`packageName + activityName + 精简控件树 + 截图`）→ 服务端 Agent 编写/修复跳过规则 → `rules.propose` 推回草稿 → 本机确认启用。
+| 层级 | 形态 | 承载内容 | 分发与更新方式 |
+|---|---|---|---|
+| **Tier 1 · 端侧通用内核** | 官方 Android APK 内置模块（依赖 `:mobile-plugin-api`） | 主屏/副屏操控、视觉等待与坐标手势、通知监听桥、通用 Reflex 规则引擎、统一 `SafetyKernel` | 随官方 APK 发布；协议向后兼容、带 `ops` 能力声明 |
+| **Tier 2 · 声明式数据包** | JSON 规则、GKD 订阅子集、界面坐标/ROI Profile | 弹窗跳过规则、通知过滤规则、各类 App/游戏布局模板 | 服务端/市场插件热下发，免发 APK；涉及端侧自动执行的规则须本机审批 |
+| **Tier 3 · 插件市场 Riffet Plugin** | 标准 Riffet 插件包（`plugins/riffet/*` 或 `riffable/riffet-plugins` / 第三方包） | 垂类玩法与场景编排：可自由组合 `agentTools`、`assistantPack`（Skill/Prompt）、`views`、`page`、`settings`、`stateDir` 数据持久化 | 插件中心 / 公共插件市场按需安装与启停，零污染手机 APK |
 
-### 4.2 `:plugins:turn-game`（回合制卡牌手游：炉石 / 麻将 / 斗地主）
-- **作用域严格隔离**：仅作用于机主显式允许的游戏包名白名单；任何非白名单前台或支付/内购覆盖立即熔断。
-- **回合检测（`wait_turn`）**：端侧 `VisionPipe` 低频采样 + 区域（ROI）帧差分与稳定检测（`FRAME_STABLE`），只在画面变化并稳定（轮到出牌/状态变化）时唤醒并返回关键帧给服务端 Agent，空等阶段零 Token。
-- **卡牌动作原语（`play`）**：
-  - `tap`：点选按钮、英雄技能、结束回合、碰/杠/胡；
-  - `drag_card`：从手牌到目标位置的二次贝塞尔弧线拖拽；
-  - `select_and_play`：斗地主/麻将多选连牌后点出牌按钮；
-  - 每次组合动作后按 `FRAME_STABLE` 等出牌动画落定再回传新棋盘帧。
-- **服务端视觉辅助**：配对服务端插件在棋盘帧上叠加 0–999 坐标参考网格供 VLM 精确定位。
+---
+
+## 4. 设置页边界与参考市场插件
+
+### 4.1 Android 官方「手机控制」设置页信息架构
+
+面向机主视角，**完全隐藏“插件”和垂直业务概念**，仅呈现设备自身通道、系统能力与权限：
+
+1. **总开关**：允许 Agent 调用
+2. **屏幕操控**：
+   - 后台副屏（开关 + 开启后进入「无线调试」全页）
+   - 主屏操控（无障碍状态/开启引导 + 读屏操控开关 + 悬浮快捷球开关）
+3. **系统能力**：通知、剪贴板、定位、拍照、打开链接、闹钟、精确定时、**读取与回复通知**（开启且缺系统监听权限时显示权限入口）
+4. **自动规则**：本地规则开关 + 仅当开启或存在待审批规则时显示规则审批列表
+5. **应用权限**：统一管理已触碰 App 的 `允许 / 询问 / 禁止`（所有市场插件共享同一套权限）
+
+### 4.2 市场插件：`riffet.mobile-turn-game`（纯服务端 / 已迁入官方插件仓）
+
+`riffet.mobile-turn-game` 已从主仓内置插件迁出，现位于官方可选插件仓 [`riffable/riffet-plugins`](https://github.com/riffable/riffet-plugins) 的 `plugins/mobile-turn-game/`，在该仓独立定版本、打 tag、发 Release；主仓只保留市场索引记录 [`site/plugins/registry/riffet.mobile-turn-game.json`](../site/plugins/registry/riffet.mobile-turn-game.json)（`releases.repository` / `tag: mobile-turn-game`）。它不再出现在 `plugins/index.ts#builtinPlugins` 中，与主仓内置的 `riffet.mobile-reflex`、`riffet.mobile-virtual-screen` 分开维护。
+
+- **零 Android 端垂直代码**：移除原 Android `:plugins:turn-game` 模块与官方设置页中的「卡牌游戏 / 允许的游戏」入口。
+- **插件自治**：
+  - `GameProfile`（内置炉石传说、斗地主、麻将、通用四套模板）与用户自定义校准 Profile 全部在插件自身维护，并持久化于 `host.stateDir()`（`profiles.json`），不再写入手机存储。
+  - 坐标网格叠加（`grid-overlay.ts`）、手牌/棋盘高清 ROI 裁切（`crop-rois.ts`）与玩法指引（`game_help`）全由插件提供。
+  - 插件在市场中按需安装，清单 `defaultEnabled: true` 表示安装后即启用（市场安装本身就是显式选择）；`requiresTrustedHost: true`，以可信宿主插件身份运行。
+  - 插件仓固定的 `@riffet/plugin-api` 早于 `host.devices`，`bridge.ts` 内用最小结构接口（`PluginDeviceCallResult` / `PluginDevicesHost` / `HostWithDevices`）兼容旧 SDK 类型；在 Riffet ≥ 0.15 上直接运行真实的 `host.devices`。
+  - `sharp` 不作为插件依赖：`load-sharp.ts` 用运行时非字面量规格符加载，先 `await import('sharp')`，再用锚定 `process.argv[1]` 的 `createRequire` 回退到 Riffet 服务端自带的 `sharp`；`riffet plugin pack` 的 esbuild 因此不会尝试打包这个原生模块。
+- **底层接口映射**（通过 `host.devices.invokePlugin` 调用手机通用 `riffet.mobile.screen-agent`）：
+  - `game_observe_board` → `screen-agent.capture_frame` + 服务端匹配 Profile + 叠加坐标网格与 ROI 高清裁切；
+  - `game_wait_turn` → `screen-agent.wait_visual`（传入 Profile 的 `turnWatchRois` / `lumaCondition` / `minChangeRatio`）+ 网格叠加与 ROI 裁切；
+  - `game_play` → 将 `tap` / `drag_card` / `select_and_play` / `wait_stable` 翻译为通用 `screen-agent.act_gestures`（`tap` / `arc_drag` / `multi_tap` / `wait_stable`）；
+  - `game_profiles` → 纯服务端读写内置与 `stateDir` 持久化 Profile；
+  - `game_status` → 调用 `screen-agent.status` 获取前台与基线状态 + 服务端 Profile 列表。
+
+### 4.3 主仓内置的其他参考插件
+
+以下两个插件仍随主仓发布、保持内置，不迁入插件市场：
+
+- **`riffet.mobile-reflex`**（`plugins/riffet/mobile-reflex/`）：服务端规则辅助编写、GKD 订阅导入与草稿投递工具；底层调用端侧通用 `riffet.mobile.reflex` 规则引擎，草稿仍须机主在手机「自动规则」确认启用。
+- **`riffet.mobile-virtual-screen`**（`plugins/riffet/mobile-virtual-screen/`）：Web 右侧栏实时副屏流与接管面板；底层调用 `host.devices.virtualDisplay`，面向任意非金融 App，属于通用交互视图插件。
+
+---
+
+## 5. 重构迁移拆解
+
+1. **Track A（Mobile 通用能力下沉）**：在 `:plugins:screen-agent` 实现 `capture_frame`、`wait_visual`、`act_gestures`、`status` 与通用 `LumaCondition`（零业务词），补全 `commonTest` 单测。
+2. **Track B（Android Host & UI 收敛）**：移除 `:plugins:turn-game` 模块及所有引用（`settings.gradle.kts`、`:androidApp`、`MobilePluginManager`、`RiffetDevice`、`DeviceChannel`、`DevicesSection`、双语 strings）；按 §4.1 重组 `DevicesSection`（通知读取归回系统能力、去掉“场景能力”与“卡牌游戏”）。
+3. **Track C（Server 插件纯化为市场形态并迁出主仓）**：`mobile-turn-game` 改为调用 `riffet.mobile.screen-agent` 通用接口，内置/自定义 `GameProfile` 存储到服务端 `host.stateDir()`，单测与说明同步更新；随后整体迁入 `riffable/riffet-plugins` 的 `plugins/mobile-turn-game`（独立版本与 Release），从 `plugins/index.ts#builtinPlugins` 删除，并在主仓新增 `site/plugins/registry/riffet.mobile-turn-game.json` 市场索引。`riffet.mobile-reflex` 与 `riffet.mobile-virtual-screen` 仍作为内置插件留在主仓。

@@ -3,8 +3,8 @@
 // The observation tree addresses nodes in a normalized 0..999 grid relative to the whole screen
 // (`Node.bounds: [l, t, r, b]`, docs/DEVICES.md §3). This module turns the `@eN` boxes into an
 // SVG layer and composites it onto the screenshot with sharp. Coordinate mapping matches the
-// actuator (`n * (dimension - 1) / 999`, see mobile-turn-game/grid-overlay.ts) so a marked label
-// lines up with the tap coordinate the agent sends back.
+// actuator (`n * (dimension - 1) / 999`) so a marked label lines up with the tap coordinate the
+// agent sends back.
 
 import { readFile } from 'node:fs/promises';
 
