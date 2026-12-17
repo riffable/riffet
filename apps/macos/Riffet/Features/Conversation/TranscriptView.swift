@@ -245,11 +245,13 @@ struct TranscriptHost: NSViewControllerRepresentable {
             let agent = workbench.selected.flatMap { workbench.catalogs.cached(for: $0)?.label ?? $0.agent.map(backendLabel) }
             return L10n.shared.turnProgressTitle(kind: progress.kind, agent: agent)
         }
-        let hidden = Set(["workingElapsed", "workingRate", "footerTime", "footerRate"].filter { workbench.settings?.sessionViewShows($0) == false })
+        let shows = { (id: String) in workbench.settings?.sessionViewShows(id) ?? AppSettings.sessionViewDefault(id) }
+        let hidden = Set(["workingElapsed", "workingTokens", "workingRate", "footerTime", "footerModel", "footerTokens", "footerRate"].filter { !shows($0) })
         let working: WorkingSpec? = stopping || showsWorking
             ? WorkingSpec(step: stopping || progressLabel != nil ? nil : presentation.step,
                           since: stopping || hidden.contains("workingElapsed") ? nil : workbench.runs.first { $0.state == .running }.flatMap { ServerTime.date($0.updatedAt) },
                           speed: stopping || progressLabel != nil || hidden.contains("workingRate") ? nil : presentation.sessionSpeed,
+                          tokens: stopping || progressLabel != nil || hidden.contains("workingTokens") ? nil : presentation.workingTokens,
                           stopping: stopping, progressLabel: progressLabel)
             : nil
         let agents = Int(presentation.delegatedAgents), workflows = Int(presentation.delegatedWorkflows)
@@ -277,11 +279,28 @@ struct TranscriptHost: NSViewControllerRepresentable {
             return SessionBlockageTarget(runId: target.runId, stopRequestId: target.stopRequestId,
                                          configRevision: target.configRevision, nativeTurnId: nativeTurnId)
         }
+        let sessionRecord = workbench.list.sessions.first(where: { $0.id == sessionId })
+        let models = sessionRecord.flatMap { workbench.catalogs.cached(for: $0)?.models } ?? []
+        let resolvedModelLabel: (String?) -> String? = { raw in
+            guard let raw, !raw.isEmpty else { return nil }
+            let label = modelLabel(catalog: models, value: raw)
+            return label.isEmpty ? nil : label
+        }
+        var footerModels: [String: String] = [:]
+        var fallbackFooterModel: String? = nil
+        if !hidden.contains("footerModel") {
+            for run in workbench.runs {
+                if let label = resolvedModelLabel(run.native?.resolvedConfig?.model ?? run.native?.config.model) {
+                    footerModels[run.id] = label
+                }
+            }
+            fallbackFooterModel = resolvedModelLabel(workbench.status?.model ?? sessionRecord?.model)
+        }
         return TranscriptFeed(
             sessionId: sessionId,
             identity: presentation,
             rows: {
-                TranscriptRows(rows: presentation.grouping.rows, compact: presentation.compactAbove.map(\.boolValue), speeds: presentation.speeds, turns: presentation.turns, heldFooter: presentation.heldFooter)
+                TranscriptRows(rows: presentation.grouping.rows, compact: presentation.compactAbove.map(\.boolValue), speeds: presentation.speeds, tokens: presentation.tokens, turns: presentation.turns, heldFooter: presentation.heldFooter)
             },
             older: older,
             working: working ?? background,
@@ -293,13 +312,15 @@ struct TranscriptHost: NSViewControllerRepresentable {
             startingText: workbench.working,
             lineage: lineage(workbench, sessionId: sessionId),
             handedOff: handedOff(workbench, sessionId: sessionId),
-            supportsRecovery: workbench.list.sessions.first(where: { $0.id == sessionId }).flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
+            supportsRecovery: sessionRecord.flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
             failureActions: workbench.selected.flatMap { $0.id == sessionId ? failureActions(workbench, session: $0) : nil } ?? [],
             blockageNoticeRunId: noticeRunId,
             messageCheckRunId: messageCheckRunId,
             messageCheckLabel: messageCheckLabel,
             unconfirmedStopTarget: unconfirmedStopTarget,
             hidden: hidden,
+            footerModels: footerModels,
+            fallbackFooterModel: fallbackFooterModel,
             commandResults: workbench.pluginCommands.results.filter { $0.sessionId == sessionId }
         )
     }

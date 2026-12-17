@@ -26490,6 +26490,286 @@
           }
         }
       }
+    },
+    "返回上一级子 Agent" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to parent subagent"
+          }
+        }
+      }
+    },
+    "整页显示" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full page"
+          }
+        }
+      }
+    },
+    "并排显示" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side by side"
+          }
+        }
+      }
+    },
+    "切换子 Agent" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch subagent"
+          }
+        }
+      }
+    },
+    "调整子 Agent 宽度" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust subagent width"
+          }
+        }
+      }
+    },
+    "Hook 审核" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hook review"
+          }
+        }
+      }
+    },
+    "未信任的 Hook 需审核" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hooks need review"
+          }
+        }
+      }
+    },
+    "信任后，以下 Hook 可在沙箱外执行；跳过则本次会话不运行。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you trust them, these hooks can run outside the sandbox. Skip to leave them disabled for this session."
+          }
+        }
+      }
+    },
+    "信任后，Hook 可在沙箱外执行；跳过则本次会话不运行。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you trust them, hooks can run outside the sandbox. Skip to leave them disabled for this session."
+          }
+        }
+      }
+    },
+    "全部信任并继续" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust all and continue"
+          }
+        }
+      }
+    },
+    "跳过（不信任）" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue without trusting"
+          }
+        }
+      }
+    },
+    "管理规则…" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage rules…"
+          }
+        }
+      }
+    },
+    "指定配置" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching profiles"
+          }
+        }
+      }
+    },
+    "指定目录" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching directories"
+          }
+        }
+      }
+    },
+    "指定来源" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matching origins"
+          }
+        }
+      }
+    },
+    "全局" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        }
+      }
+    },
+    "下条消息生效" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies on the next message"
+          }
+        }
+      }
+    },
+    "无法更新技能与工具" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update skills & tools"
+          }
+        }
+      }
+    },
+    "无法更新技能与工具：%@" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update skills & tools: %@"
+          }
+        }
+      }
+    },
+    "实时预览" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live preview"
+          }
+        }
+      }
+    },
+    "输出 token 数" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Output token count"
+          }
+        }
+      }
+    },
+    "模型名" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model name"
+          }
+        }
+      }
+    },
+    "模型按钮" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model button"
+          }
+        }
+      }
+    },
+    "推理强度" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Effort"
+          }
+        }
+      }
+    },
+    "上下文窗口" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context window"
+          }
+        }
+      }
+    },
+    "焦点在弹窗关闭后回到了页面顶部。已改为回到打开弹窗的按钮，并补上 Esc 的处理。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After the dialog closed, focus went to the top of the page. It now returns to the button that opened the dialog, and Esc is handled."
+          }
+        }
+      }
+    },
+    "按 Esc 关闭时也回到这个按钮吗" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Does closing with Esc return there too"
+          }
+        }
+      }
+    },
+    "自动批准" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-approve"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

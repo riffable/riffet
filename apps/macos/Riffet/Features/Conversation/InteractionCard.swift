@@ -58,6 +58,8 @@ struct InteractionCardView: View {
     @State private var extendError: String?
     /// The action selected in the reader; its exact scope stays in the scrollable body.
     @State private var pickedAllow: String?
+    /// Which option's preview is currently shown when multiple options carry monospaced previews.
+    @State private var previewAnchorId: String?
     @FocusState private var cardFocused: Bool
     @AppStorage("riffet.touchid-approvals") private var requireTouchID = false
     private let drafts = InteractionDrafts.shared
@@ -77,17 +79,32 @@ struct InteractionCardView: View {
     private var shown: NativeInteraction { state.shown }
     private var current: InteractionDraft { state.currentDraft }
     private var isQuestion: Bool { shown.kind == .question }
+    private var isHookReview: Bool { Self.isHookReviewInteraction(shown) }
     private var selectsOptions: Bool { interactionSelectsOptions(interaction: shown) }
     private var answerPresent: Bool { !current.selectedIds.isEmpty || !current.otherText.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// The web card: px-3 py-2.5.
-    private var containerInsets: EdgeInsets { EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12) }
+    private var previewOptions: [NativeInteractionOption] {
+        guard showsOptions else { return [] }
+        return shown.options.filter { Self.optionPreview($0) != nil }
+    }
+
+    private var activePreviewOption: NativeInteractionOption? {
+        previewOptions.first { $0.id == previewAnchorId }
+            ?? previewOptions.first { current.selectedIds.contains($0.id) }
+            ?? previewOptions.first
+    }
+
+    private var containerInsets: EdgeInsets { EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md) }
 
     var body: some View {
         Group {
             if detailsOnly {
                 detailBody
-            } else if summaryOnly || !isQuestion {
+            } else if summaryOnly {
+                summaryBody
+            } else if isHookReview {
+                hookReviewBody
+            } else if !isQuestion {
                 summaryBody
             } else {
                 expandedCard
@@ -112,13 +129,20 @@ struct InteractionCardView: View {
             if old.revision != new.revision { extendError = nil }
             drafts.show(key, new)
         }
-        .onChange(of: shown.revision) { _, _ in pickedAllow = nil }
-        .onChange(of: key) { _, key in pickedAllow = nil; drafts.show(key, interaction) }
+        .onChange(of: shown.revision) { _, _ in
+            pickedAllow = nil
+            previewAnchorId = nil
+        }
+        .onChange(of: key) { _, key in
+            pickedAllow = nil
+            previewAnchorId = nil
+            drafts.show(key, interaction)
+        }
         .onChange(of: submission?.phase) { _, phase in
             if phase == .success { showingDetails = false }
         }
         .sheet(isPresented: $showingDetails) {
-            SheetScaffold("审批", width: .content, surface: .flush, primary: SheetAction("关闭") { showingDetails = false }, cancelTitle: nil) {
+            SheetScaffold(isHookReview ? "Hook 审核" : "审批", width: .content, surface: .flush, primary: SheetAction("关闭") { showingDetails = false }, cancelTitle: nil) {
                 detailBody
                     .frame(minHeight: 300, idealHeight: 520)
             }
@@ -192,8 +216,9 @@ struct InteractionCardView: View {
     /// rule show their scope only in the reader, so they are never quick actions.
     private var summaryActions: some View {
         let permission = shown.kind == .permission
-        let refuses = { (action: NativeInteractionAction) in ["deny", "decline", "reject", "cancel"].contains(action.id) || (permission && action.tone == "danger") }
-        let approves = { (action: NativeInteractionAction) in ["approve", "allow", "allow-once", "accept"].contains(action.id) || (permission && action.tone == "primary") }
+        let confirmation = shown.kind == .confirmation
+        let refuses = { (action: NativeInteractionAction) in ["deny", "decline", "reject", "cancel", "continue_untrusted"].contains(action.id) || (permission && action.tone == "danger") }
+        let approves = { (action: NativeInteractionAction) in ["approve", "allow", "allow-once", "accept", "trust_all"].contains(action.id) || ((permission || confirmation) && action.tone == "primary") }
         let quick = shown.actions.filter {
             $0.detail == nil && (approves($0) || refuses($0)) && ($0.shortLabel != nil || $0.label.count < 28)
         }.sorted { refuses($0) && !refuses($1) }
@@ -205,10 +230,157 @@ struct InteractionCardView: View {
             Button("查看详情", action: openDetails).buttonStyle(ChipButtonStyle())
             if showsQuick {
                 ForEach(quick, id: \.id) { action in
-                    actionButton(action.shortLabel ?? action.label, refuses(action) ? .secondary : .primary, posting: action.id == postingAction) { submit(action.id) }
+                    actionButton(hookActionLabel(action), refuses(action) ? .secondary : .primary, posting: action.id == postingAction) { submit(action.id) }
                         .disabled(action.id != postingAction && (!connected || busy))
                 }
             }
+        }
+    }
+
+    /// Codex / TRAE untrusted hook review card: shows each hook's path and command in a clean,
+    /// scrollable surface and makes trust vs. skip semantics explicit without decorative borders.
+    private var hookReviewBody: some View {
+        let parsed = HookReviewSummary.parse(shown.message)
+        let actions = orderedHookActions
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                Image(icon: "checkmark.shield")
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.warning)
+                    .accessibilityHidden(true)
+                Text(hookReviewTitle)
+                    .font(RiffetFont.barTitle)
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                titleStatus(buttonActions: actions.map(\.id))
+                if shown.expiresAt != nil, submission?.phase != .success, let sessionID = currentSessionID {
+                    ExpiryCountdown(workbench: workbench, sessionID: sessionID, interaction: shown, failed: { extendError = $0 })
+                }
+            }
+
+            Text(hookReviewSubtitle(parsed: parsed))
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.fg3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            hookEntriesSurface(parsed: parsed, maxHeight: 220)
+
+            notices
+
+            if isInteractionRenderable(interaction: shown) {
+                HStack(spacing: Space.sm) {
+                    submissionActions
+                    Button("查看详情", action: openDetails).buttonStyle(ChipButtonStyle())
+                    Spacer(minLength: Space.sm)
+                    ForEach(actions, id: \.id) { action in
+                        let role: ApprovalActionRole = action.tone == "danger" ? .danger : isPrimaryHookAction(action) ? .primary : .secondary
+                        actionButton(hookActionLabel(action), role, posting: action.id == postingAction) { submit(action.id) }
+                            .disabled(action.id != postingAction && (!connected || busy))
+                    }
+                }
+            } else {
+                Text("这个对话框需要在终端里处理。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                if let openTerminal { Button("打开终端", action: openTerminal).buttonStyle(SolidButtonStyle(kind: .secondary)) }
+            }
+        }
+        .padding(Space.md)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func hookEntriesSurface(parsed: HookReviewSummary, maxHeight: CGFloat) -> some View {
+        if !parsed.entries.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(parsed.entries.enumerated()), id: \.offset) { index, entry in
+                        if index > 0 { PanelRule() }
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                                Text(verbatim: entry.event)
+                                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                                    .foregroundStyle(palette.fg2)
+                                if let path = entry.path, !path.isEmpty {
+                                    Text(verbatim: path)
+                                        .font(RiffetFont.codeSmall)
+                                        .foregroundStyle(palette.fg3)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .textSelection(.enabled)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            if let command = entry.command, !command.isEmpty {
+                                Text(verbatim: command)
+                                    .font(RiffetFont.codeSmall)
+                                    .foregroundStyle(palette.fg)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, Space.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let overflow = parsed.overflowNote {
+                        PanelRule()
+                        Text(verbatim: overflow)
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xs)
+                    }
+                }
+            }
+            .frame(maxHeight: maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(blockFill, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
+        } else if let message = shown.message, !message.isEmpty {
+            ScrollView {
+                Text(verbatim: message)
+                    .font(RiffetFont.codeSmall)
+                    .foregroundStyle(palette.fg2)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.sm)
+            }
+            .frame(maxHeight: maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(blockFill, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
+        }
+    }
+
+    private var hookReviewTitle: String {
+        if shown.title.isEmpty || shown.title == "Hooks need review" || shown.title == "Review hooks" {
+            return String(localized: "未信任的 Hook 需审核")
+        }
+        return shown.title
+    }
+
+    private func hookReviewSubtitle(parsed: HookReviewSummary) -> String {
+        if !parsed.entries.isEmpty {
+            return String(localized: "信任后，以下 Hook 可在沙箱外执行；跳过则本次会话不运行。")
+        }
+        if !parsed.introLines.isEmpty {
+            return parsed.introLines.joined(separator: " ")
+        }
+        return String(localized: "信任后，Hook 可在沙箱外执行；跳过则本次会话不运行。")
+    }
+
+    private var orderedHookActions: [NativeInteractionAction] {
+        shown.actions.sorted { !isPrimaryHookAction($0) && isPrimaryHookAction($1) }
+    }
+
+    private func isPrimaryHookAction(_ action: NativeInteractionAction) -> Bool {
+        action.id == "trust_all" || action.tone == "primary"
+    }
+
+    private func hookActionLabel(_ action: NativeInteractionAction) -> String {
+        switch action.id {
+        case "trust_all": String(localized: "全部信任并继续")
+        case "continue_untrusted": String(localized: "跳过（不信任）")
+        default: action.shortLabel ?? action.label
         }
     }
 
@@ -218,46 +390,74 @@ struct InteractionCardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                        Text(title).font(.riffet(size: S(14), weight: .semibold)).foregroundStyle(palette.fg)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        Text(isHookReview ? hookReviewTitle : title)
+                            .font(RiffetFont.dialogTitle)
+                            .foregroundStyle(palette.fg)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                         Spacer(minLength: 0)
                         titleStatus(buttonActions: chosenAction.map { [$0.id] } ?? [])
                     }
                     if shown.expiresAt != nil, submission?.phase != .success, let sessionID = currentSessionID {
                         ExpiryCountdown(workbench: workbench, sessionID: sessionID, interaction: shown, failed: { extendError = $0 })
                     }
-                    if let message = shown.message, !message.isEmpty {
+                    if isHookReview {
+                        let parsed = HookReviewSummary.parse(shown.message)
+                        Text(hookReviewSubtitle(parsed: parsed))
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        hookEntriesSurface(parsed: parsed, maxHeight: 320)
+                    } else if let message = shown.message, !message.isEmpty {
                         if shown.kind == .plan {
                             MarkdownView(source: message, compact: true).frame(maxWidth: .infinity, alignment: .leading)
                         } else {
-                            Text(message).font(.riffet(size: S(13), design: .monospaced)).foregroundStyle(palette.fg2)
-                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                            Text(message)
+                                .font(RiffetFont.code)
+                                .foregroundStyle(palette.fg2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
                         }
                     }
-                    if selectsOptions { options }
+                    if selectsOptions {
+                        options
+                        optionPreviewBlock(maxHeight: 300)
+                    }
                     if isQuestion || selectsOptions, shown.allowOther?.boolValue == true || shown.options.isEmpty {
                         TextField(shown.options.isEmpty ? "输入回答" : "其他…", text: Binding(get: { current.otherText }, set: changeOther))
                             .textFieldStyle(RiffetFieldStyle()).disabled(busy || !connected || otherTextLocked(interaction: shown)).onSubmit(submitOnEnter)
                         if otherTextLocked(interaction: shown) {
-                            Text("其他回答暂不能清空。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                            Text("其他回答暂不能清空。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                         }
                     }
                     if !isQuestion, !selectsOptions {
                         ForEach(shown.actions, id: \.id) { action in
                             VStack(alignment: .leading, spacing: Space.xs) {
-                                optionRow(label: action.shortLabel ?? action.label, on: chosenAction?.id == action.id, multiple: false) { pickedAllow = action.id }
+                                optionRow(
+                                    label: isHookReview ? hookActionLabel(action) : (action.shortLabel ?? action.label),
+                                    description: nil,
+                                    on: chosenAction?.id == action.id,
+                                    multiple: false
+                                ) { pickedAllow = action.id }
                                 if let detail = action.detail, !detail.isEmpty {
-                                    Text(detail).font(.riffet(size: S(12), design: .monospaced)).foregroundStyle(palette.fg2)
-                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                    Text(detail)
+                                        .font(RiffetFont.codeSmall)
+                                        .foregroundStyle(palette.fg2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .textSelection(.enabled)
                                 } else if let shortLabel = action.shortLabel, shortLabel != action.label {
-                                    Text(action.label).font(.riffet(size: S(12))).foregroundStyle(palette.fg2)
-                                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                    Text(action.label)
+                                        .font(RiffetFont.caption)
+                                        .foregroundStyle(palette.fg2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .textSelection(.enabled)
                                 }
                             }
                         }
                     }
                     if !isInteractionRenderable(interaction: shown) {
-                        Text("这个对话框需要在终端里处理。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        Text("这个对话框需要在终端里处理。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                         if let openTerminal { Button("打开终端", action: openTerminal).buttonStyle(ChipButtonStyle()) }
                     }
                     notices
@@ -302,9 +502,10 @@ struct InteractionCardView: View {
     @ViewBuilder
     private var detailConfirmation: some View {
         if !isQuestion, !selectsOptions, let action = chosenAction {
+            let label = isHookReview ? hookActionLabel(action) : (action.shortLabel ?? action.label)
             Button { submit(action.id) } label: {
                 ViewThatFits(in: .horizontal) {
-                    Text(action.shortLabel ?? action.label).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    Text(label).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     Text("提交").lineLimit(1)
                 }
                 .opacity(action.id == postingAction ? 0 : 1)
@@ -319,32 +520,37 @@ struct InteractionCardView: View {
 
     private var chosenAction: NativeInteractionAction? {
         shown.actions.first { $0.id == pickedAllow }
-            ?? shown.actions.first { $0.detail == nil && ["approve", "allow", "accept", "allow-once"].contains($0.id) }
+            ?? shown.actions.first { $0.detail == nil && ["approve", "allow", "accept", "allow-once", "trust_all"].contains($0.id) }
+            ?? shown.actions.first { $0.tone == "primary" }
+            ?? shown.actions.first
     }
 
     private var expandedCard: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(alignment: .center, spacing: Space.sm) {
                 Text(title)
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 titleStatus(buttonActions: footerButtonIDs)
-                if cardFocused, let shortcutHint { Text(shortcutHint).font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
+                if cardFocused, let shortcutHint { Text(shortcutHint).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                 if shown.expiresAt != nil, submission?.phase != .success, let sessionID = currentSessionID {
                     ExpiryCountdown(workbench: workbench, sessionID: sessionID, interaction: shown, failed: { extendError = $0 })
                 }
                 if isQuestion, let count = shown.questionCount?.int64Value, count > 0 {
-                    Text("\(max(1, shown.questionIndex?.int64Value ?? 1)) / \(count)").font(.riffet(size: S(12)).monospacedDigit()).foregroundStyle(palette.fg3)
+                    Text("\(max(1, shown.questionIndex?.int64Value ?? 1)) / \(count)").font(RiffetFont.caption.monospacedDigit()).foregroundStyle(palette.fg3)
                 }
             }
 
             if let message = shown.message, !message.isEmpty { messageView(message) }
             Button("查看详情", action: openDetails).buttonStyle(ChipButtonStyle())
             if isInteractionRenderable(interaction: shown) {
-                if selectsOptions, !shown.options.isEmpty { options }
+                if selectsOptions, !shown.options.isEmpty {
+                    options
+                    optionPreviewBlock(maxHeight: 240)
+                }
                 if isQuestion, shown.allowOther?.boolValue == true || shown.options.isEmpty {
                     TextField(shown.options.isEmpty ? "输入回答" : "其他…", text: Binding(get: { current.otherText }, set: changeOther))
                         .textFieldStyle(RiffetFieldStyle())
@@ -353,14 +559,14 @@ struct InteractionCardView: View {
                         .onSubmit(submitOnEnter)
 
                     if otherTextLocked(interaction: shown) {
-                        Text("其他回答暂不能清空。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        Text("其他回答暂不能清空。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     }
                 }
                 notices
                 footer
             } else {
                 notices
-                Text("这个对话框需要在终端里处理。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                Text("这个对话框需要在终端里处理。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 if let openTerminal { Button("打开终端", action: openTerminal).buttonStyle(SolidButtonStyle(kind: .secondary)) }
             }
         }
@@ -469,32 +675,79 @@ struct InteractionCardView: View {
     private var blockFill: Color { palette.bg }
 
     private var options: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let hasDescriptions = shown.options.contains { Self.optionDescription($0) != nil }
+        return VStack(alignment: .leading, spacing: Space.xxs) {
             ForEach(shown.options, id: \.id) { option in
-                optionRow(label: option.label, on: current.selectedIds.contains(option.id), multiple: shown.multiple?.boolValue == true) {
+                optionRow(
+                    label: option.label,
+                    description: Self.optionDescription(option),
+                    alignTop: hasDescriptions,
+                    on: current.selectedIds.contains(option.id),
+                    multiple: shown.multiple?.boolValue == true
+                ) {
                     selectOption(option.id)
                 }
             }
         }
-
     }
 
-    /// One choice: a full-width row with a filled radio.
-    private func optionRow(label: String, on: Bool, multiple: Bool, wide: Bool = true, action: @escaping () -> Void) -> some View {
+    @ViewBuilder
+    private func optionPreviewBlock(maxHeight: CGFloat) -> some View {
+        if let active = activePreviewOption, let previewText = Self.optionPreview(active) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                if previewOptions.count > 1 {
+                    Text(verbatim: active.label)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(1)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.top, Space.sm)
+                }
+                ScrollView([.vertical, .horizontal]) {
+                    Text(verbatim: previewText)
+                        .font(RiffetFont.codeSmall)
+                        .foregroundStyle(palette.fg2)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, previewOptions.count > 1 ? Space.xs : Space.sm)
+                        .padding(.bottom, previewOptions.count > 1 ? Space.xs : 0)
+                }
+                .frame(maxHeight: maxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(blockFill, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
+        }
+    }
+
+    /// One choice: a full-width row with a neutral selection surface and mark-coloured glyph.
+    private func optionRow(label: String, description: String?, alignTop: Bool = false, on: Bool, multiple: Bool, wide: Bool = true, action: @escaping () -> Void) -> some View {
         let button = Button(action: action) {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: alignTop ? .top : .center, spacing: Space.sm) {
                 optionGlyph(on: on, multiple: multiple)
-                Text(label)
-                    .font(.riffet(size: S(13)))
-                    .foregroundStyle(on ? palette.fg : palette.fg2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, alignTop ? Space.xxs : 0)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(label)
+                        .font(RiffetFont.label)
+                        .foregroundStyle(on ? palette.fg : palette.fg2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let description {
+                        Text(description)
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if wide { Spacer(minLength: 0) }
             }
             .padding(.horizontal, Space.sm)
-            .padding(.vertical, Space.xs)
+            .padding(.vertical, alignTop ? Space.sm : Space.xs)
             .frame(minHeight: 32)
-            .background(on ? palette.accentSoft.opacity(0.55) : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(on ? palette.bgActive : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .contentShape(Rectangle())
         }
         return button.buttonStyle(HoverRowStyle())
@@ -505,15 +758,15 @@ struct InteractionCardView: View {
 
     @ViewBuilder
     private func optionGlyph(on: Bool, multiple: Bool) -> some View {
-        let ring: Color = on ? palette.accent : palette.lineStrong
+        let ring: Color = on ? palette.mark : palette.lineStrong
         if multiple {
-            RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(ring, lineWidth: 1.5)
-                .background(on ? palette.accent : Color.clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay { if on { Image(icon: "checkmark").font(.riffet(size: 9, weight: .bold)).foregroundStyle(.white) } }
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(ring, lineWidth: 1.5)
+                .background(on ? palette.mark : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay { if on { Image(icon: "checkmark").font(RiffetFont.footnote).foregroundStyle(.white) } }
                 .frame(width: 16, height: 16)
         } else {
             Circle().strokeBorder(ring, lineWidth: 1.5)
-                .overlay { if on { Circle().fill(palette.accent).frame(width: 8, height: 8) } }
+                .overlay { if on { Circle().fill(palette.mark).frame(width: 8, height: 8) } }
                 .frame(width: 16, height: 16)
         }
     }
@@ -612,7 +865,26 @@ struct InteractionCardView: View {
     // MARK: Draft
 
     private func selectOption(_ id: String) {
+        if let option = shown.options.first(where: { $0.id == id }), Self.optionPreview(option) != nil {
+            previewAnchorId = id
+        }
         drafts.update(key) { $0.selectOption(optionId: id) }
+    }
+
+    private static func optionDescription(_ option: NativeInteractionOption) -> String? {
+        guard let description = option.description_?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty else { return nil }
+        return description
+    }
+
+    private static func optionPreview(_ option: NativeInteractionOption) -> String? {
+        guard let preview = option.preview, !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return preview
+    }
+
+    private static func isHookReviewInteraction(_ interaction: NativeInteraction) -> Bool {
+        if interaction.id.contains(":hooks:") || interaction.revision.hasPrefix("hooks:") { return true }
+        if interaction.actions.contains(where: { $0.id == "trust_all" || $0.id == "continue_untrusted" }) { return true }
+        return interaction.kind == .confirmation && (interaction.title == "Hooks need review" || interaction.title == "Review hooks")
     }
 
     /// The reducer refuses what the server would: clearing a locked "Other", or any change while busy.
@@ -787,4 +1059,63 @@ private struct DefaultActionIf: ViewModifier {
 }
 
 private enum ApprovalActionRole { case primary, secondary, danger }
+
+/// Parses the protocol-level Codex / TRAE untrusted hook review message (`hookReviewInteraction`)
+/// into structured hook entries (event, path, command) while preserving graceful fallback for any
+/// custom or TUI-lifted format.
+private struct HookPreviewEntry {
+    let event: String
+    let path: String?
+    let command: String?
+}
+
+private struct HookReviewSummary {
+    let introLines: [String]
+    let entries: [HookPreviewEntry]
+    let overflowNote: String?
+
+    static func parse(_ message: String?) -> HookReviewSummary {
+        guard let message, !message.isEmpty else {
+            return HookReviewSummary(introLines: [], entries: [], overflowNote: nil)
+        }
+        let lines = message.components(separatedBy: .newlines)
+        var intro: [String] = []
+        var entries: [HookPreviewEntry] = []
+        var overflow: String?
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("• ") {
+                let header = String(trimmed.dropFirst(2))
+                let parts = header.components(separatedBy: " — ")
+                let event = parts.first?.trimmingCharacters(in: .whitespaces) ?? header
+                let path = parts.count > 1 ? parts.dropFirst().joined(separator: " — ").trimmingCharacters(in: .whitespaces) : nil
+                var commandLines: [String] = []
+                index += 1
+                while index < lines.count {
+                    let next = lines[index]
+                    let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
+                    if nextTrimmed.isEmpty || nextTrimmed.hasPrefix("• ") || nextTrimmed.hasPrefix("…") { break }
+                    commandLines.append(nextTrimmed)
+                    index += 1
+                }
+                entries.append(HookPreviewEntry(
+                    event: event,
+                    path: path,
+                    command: commandLines.isEmpty ? nil : commandLines.joined(separator: "\n")
+                ))
+                continue
+            }
+            if trimmed.hasPrefix("…") && !entries.isEmpty {
+                overflow = trimmed
+            } else if !trimmed.isEmpty && entries.isEmpty {
+                intro.append(trimmed)
+            }
+            index += 1
+        }
+        return HookReviewSummary(introLines: intro, entries: entries, overflowNote: overflow)
+    }
+}
+
 

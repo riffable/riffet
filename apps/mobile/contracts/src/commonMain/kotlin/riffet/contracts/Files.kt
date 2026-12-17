@@ -245,6 +245,8 @@ data class AppSettings(
     val pluginModels: Map<String, AuxiliaryModelRef>? = null,
     /** 语音输入; voice input is on when it names a recognizer. */
     val voiceInput: VoiceInputSettings? = null,
+    /** 对话规则; workbench-managed rules injected per session/context and toggled off via `Session.extensionsOff`. */
+    val conversationRules: List<ConversationRule>? = null,
 ) {
     /** The Agent new sessions start on, built-in or a plugin's; null when none was chosen. */
     val defaultAgent: String? get() = defaultAgentId ?: defaultBackendId?.let(AgentIds::wire)

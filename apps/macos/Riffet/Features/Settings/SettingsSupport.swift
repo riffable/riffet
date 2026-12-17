@@ -57,13 +57,19 @@ enum SettingsPatch {
 extension AppSettings {
     /// Whether a session view element is shown: the stored choice, else the element's default.
     func sessionViewShows(_ id: String) -> Bool {
-        sessionView?[id]?.boolValue ?? Self.sessionViewDefaults[id] ?? true
+        sessionView?[id]?.boolValue ?? Self.sessionViewDefault(id)
+    }
+
+    static func sessionViewDefault(_ id: String) -> Bool {
+        sessionViewDefaults[id] ?? true
     }
 
     /// Defaults of the elements the Mac draws; keep in step with `SESSION_VIEW_DEFAULTS` in packages/contracts/src/settings.ts.
     private static let sessionViewDefaults: [String: Bool] = [
-        "workingElapsed": true, "workingRate": true, "footerTime": true, "footerRate": true,
+        "workingElapsed": true, "workingTokens": true, "workingRate": true,
+        "footerTime": true, "footerModel": false, "footerTokens": true, "footerRate": true,
         "composerPermission": true, "composerContext": true, "composerFullscreen": true,
+        "composerEffort": false, "composerFast": false, "composerMax": false, "composerContextWindow": false,
     ]
 }
 

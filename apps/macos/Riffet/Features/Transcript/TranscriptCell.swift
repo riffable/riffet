@@ -265,7 +265,7 @@ final class TranscriptCell: NSView, FragmentHost {
         case let .disclosure(spec): (view as? DisclosureView)?.configure(spec, row: key)
         case let .footer(spec):
             guard let footer = view as? FooterView else { return }
-            footer.configure(spec)
+            footer.configure(enrichedFooter(spec))
             footer.revealed = rowHovered || footerPinned
             // The ⋯ button opens the row's menu on an answer that can be saved (收藏回复) or exported.
             footer.hasActions = !spec.copy.isEmpty && rowLayout != nil
@@ -292,6 +292,25 @@ final class TranscriptCell: NSView, FragmentHost {
         for (index, view) in shown where index < rowLayout.fragments.count {
             if case .progress = rowLayout.fragments[index].kind { (view as? WorkingView)?.configure(controller?.progress(in: key)) }
         }
+    }
+
+    /// Re-applies row-level token counts and optional model labels to settled answer footers without
+    /// relayout.
+    func refreshFooters() {
+        guard let rowLayout else { return }
+        for (index, view) in shown where index < rowLayout.fragments.count {
+            if case let .footer(spec) = rowLayout.fragments[index].kind {
+                (view as? FooterView)?.configure(enrichedFooter(spec))
+            }
+        }
+    }
+
+    private func enrichedFooter(_ spec: FooterSpec) -> FooterSpec {
+        guard !spec.trailing, spec.clock == nil else { return spec }
+        var enriched = spec
+        if enriched.tokens == nil { enriched.tokens = controller?.footerTokens(for: key) }
+        if enriched.model == nil { enriched.model = controller?.footerModelLabel(for: spec.turnRunId) }
+        return enriched
     }
 
     /// Re-reads clocks in headers, expanded task details and the working line.

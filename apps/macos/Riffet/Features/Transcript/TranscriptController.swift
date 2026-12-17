@@ -9,6 +9,7 @@ struct TranscriptRows {
     var rows: [any TimelineRow] = []
     var compact: [Bool] = []
     var speeds: [String: SpeedTag] = [:]
+    var tokens: [String: TokenTag] = [:]
     var turns: [TurnTick] = []
     /// Facts about the rows the view around the transcript needs, found while reading them.
     var flags: Set<String> = []
@@ -48,14 +49,17 @@ struct TranscriptFeed {
     var unconfirmedStopTarget: SessionBlockageTarget?
     /// `AppSettings.sessionView`: the footer elements are dropped at layout, the working line's in the feed.
     var hidden: Set<String> = []
+    /// Resolved model display labels keyed by runId, plus the conversation fallback, when `footerModel` is shown.
+    var footerModels: [String: String] = [:]
+    var fallbackFooterModel: String? = nil
     /// What plugin commands run on this conversation's answers have answered, drawn under those answers.
     var commandResults: [CommandResultSpec] = []
 
     func same(as other: TranscriptFeed) -> Bool {
-        unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
+        unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && footerModels == other.footerModels && fallbackFooterModel == other.fallbackFooterModel && commandResults == other.commandResults && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
             && failureActions == other.failureActions && suppressesHeldFooter == other.suppressesHeldFooter
             && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
-            && working?.speed?.label == other.working?.speed?.label && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
+            && working?.speed?.label == other.working?.speed?.label && working?.tokens?.label == other.working?.tokens?.label && working?.tokens?.estimated == other.working?.tokens?.estimated && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
             && working?.background == other.working?.background && (working == nil) == (other.working == nil) && lineage == other.lineage && handedOff == other.handedOff
     }
 }
@@ -235,6 +239,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     private struct BuildOutput: @unchecked Sendable {
         let entries: [Entry]
+        let tokens: [String: TokenTag]
         let turns: [TurnTick]
         let flags: Set<String>
         let held: String?
@@ -711,6 +716,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let states = ProcessFolds.states(data.rows)
         input.ui.sync(states) { input.reading.contains($0) }
         let speeds = Dictionary(data.speeds.map { (nativeString($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
+        let tokens = Dictionary(data.tokens.map { (nativeString($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
         let stale = !feed.sessionWorking
 
         var sources: [(key: String, source: RowSource, identity: AnyObject?)] = []
@@ -782,7 +788,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             builtHeight += layout.height
             result[index] = Entry(key: item.key, source: item.source, identity: item.identity, layout: layout, layoutKey: layoutKey(item), height: layout.height)
         }
-        return BuildOutput(entries: result.compactMap { $0 }, turns: data.turns, flags: data.flags, held: held, complete: complete, input: input)
+        return BuildOutput(entries: result.compactMap { $0 }, tokens: tokens, turns: data.turns, flags: data.flags, held: held, complete: complete, input: input)
     }
 
     nonisolated private static func layoutKey(key: String, source: RowSource, identity: AnyObject?, width: CGFloat, style: TranscriptStyle, ui: TranscriptUIStore, stale: Bool, suppressesHeldFooter: Bool, supportsRecovery: Bool, failureActions: Set<String>, blockageNoticeRunId: String?, messageCheckRunId: String?, messageCheckLabel: String?, unconfirmedStopTarget: SessionBlockageTarget?, refresh: [String: Int]) -> LayoutKey {
@@ -815,7 +821,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                 let processMatches = (row as? TimelineRowProcess)?.items.contains { ($0 as? TimelineItemUser)?.run?.id == messageCheckRunId } == true
                 if singleMatches || processMatches { checkRunId = messageCheckRunId }
             }
-        case let .working(spec): speed = "\(spec.step ?? "")|\(spec.since?.timeIntervalSince1970 ?? 0)|\(spec.speed?.label ?? "")|\(spec.stopping)|\(spec.progressLabel ?? "")|\(spec.background ?? "")"
+        case let .working(spec): speed = "\(spec.step ?? "")|\(spec.since?.timeIntervalSince1970 ?? 0)|\(spec.tokens?.label ?? "")|\(spec.tokens?.estimated == true)|\(spec.speed?.label ?? "")|\(spec.stopping)|\(spec.progressLabel ?? "")|\(spec.background ?? "")"
         case let .lineage(spec): speed = "lineage|\(spec.forked)|\(spec.agent ?? "")|\(spec.title)|\(spec.parentId)"
         case let .handedOff(spec): speed = "handedOff|\(spec.agent ?? "")|\(spec.successorId)"
         case let .commandResult(spec): speed = "result|\(spec.token)|\(spec.symbol)|\(spec.title)|\(spec.text?.hashValue ?? 0)|\(spec.error?.hashValue ?? 0)|\(spec.chooseModel)|\(spec.chooseUse)"
@@ -843,9 +849,23 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// The row whose held footer slot shows the working line, and the line it shows (`progress(in:)`).
     private var progressRow: String?
     private var progressSpec: WorkingSpec?
+    /// Per-row settled output tokens and optional run model labels, read by `TranscriptCell` for `FooterView`.
+    private var rowTokens: [String: TokenTag] = [:]
+    private var footerModels: [String: String] = [:]
+    private var fallbackFooterModel: String?
 
     /// The working line for the held footer slot of row [key]; nil when that row does not show it.
     func progress(in key: String) -> WorkingSpec? { key == progressRow ? progressSpec : nil }
+
+    func footerTokens(for key: String) -> TokenTag? {
+        style.hidden.contains("footerTokens") ? nil : rowTokens[key]
+    }
+
+    func footerModelLabel(for runId: String?) -> String? {
+        guard !style.hidden.contains("footerModel") else { return nil }
+        if let runId, let label = footerModels[runId], !label.isEmpty { return label }
+        return fallbackFooterModel
+    }
 
     private func captureAnchor() -> Anchor {
         if following { return .bottom }
@@ -907,6 +927,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let progressRows = Set([progressRow, output.held].compactMap { $0 })
         progressRow = output.held
         progressSpec = output.input.feed.working
+        let footersChanged = rowTokens != output.tokens
+            || footerModels != output.input.feed.footerModels
+            || fallbackFooterModel != output.input.feed.fallbackFooterModel
+        rowTokens = output.tokens
+        footerModels = output.input.feed.footerModels
+        fallbackFooterModel = output.input.feed.fallbackFooterModel
 
         if previous.isEmpty || oldKeys.count == 0 {
             table.reloadData()
@@ -950,7 +976,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         }
         // A row that was the newest keeps a cell whose layout did not change: hand the pin on here.
         let newest = entries.last { $0.key != "§bottom" }?.key
-        for cell in visibleCells() { cell.footerPinned = cell.key == newest }
+        for cell in visibleCells() {
+            cell.footerPinned = cell.key == newest
+            if footersChanged { cell.refreshFooters() }
+        }
         restore(anchor)
         holdKey = nil
         if scrollState.turns != output.turns {

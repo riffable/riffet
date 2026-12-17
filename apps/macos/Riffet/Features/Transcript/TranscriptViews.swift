@@ -777,7 +777,9 @@ final class FooterView: FragmentView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(_ spec: FooterSpec) {
-        if let current = self.spec, current.time == spec.time, current.copy == spec.copy, current.trailing == spec.trailing,
+        if let current = self.spec, current.time == spec.time, current.model == spec.model,
+           current.tokens?.label == spec.tokens?.label, current.tokens?.estimated == spec.tokens?.estimated,
+           current.copy == spec.copy, current.trailing == spec.trailing,
            current.speed?.label == spec.speed?.label, current.status?.0 == spec.status?.0, current.status?.1 === spec.status?.1, current.statusSymbol == spec.statusSymbol,
            current.turnRunId == spec.turnRunId, current.keepsShown == spec.keepsShown, current.source == spec.source {
             self.spec = spec
@@ -817,6 +819,7 @@ final class FooterView: FragmentView {
     private func pieces() -> [(NSAttributedString, String?)] {
         guard let spec, let style = host?.style else { return [] }
         let font = NSFont.riffetDigits(size: style.s(11))
+        let labelFont = style.font(11)
         var result: [(NSAttributedString, String?)] = []
         // A leading glyph and a label in one colour: the sender, then the delivery status.
         func labelled(_ text: String, symbol: String?, color: NSColor) -> NSAttributedString {
@@ -828,7 +831,7 @@ final class FooterView: FragmentView {
                 label.append(NSAttributedString(attachment: attachment))
                 label.append(NSAttributedString(string: " "))
             }
-            label.append(NSAttributedString(string: text, attributes: [.font: style.font(11), .foregroundColor: color]))
+            label.append(NSAttributedString(string: text, attributes: [.font: labelFont, .foregroundColor: color]))
             return label
         }
         if let source = spec.source { result.append((labelled(source, symbol: "person.crop.square", color: style.color(\.fg3)), "source")) }
@@ -836,8 +839,14 @@ final class FooterView: FragmentView {
         if let time = formatDateTime(value: spec.time) {
             result.append((NSAttributedString(string: time, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), "time"))
         }
+        if let model = spec.model, !model.isEmpty {
+            result.append((NSAttributedString(string: model, attributes: [.font: labelFont, .foregroundColor: style.color(\.fg3)]), "model"))
+        }
         if let clockText { result.append((NSAttributedString(string: clockText, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), "stats")) }
         // A provider's own count reads as the time does; an estimate (~) a step quieter.
+        if let tokens = spec.tokens {
+            result.append((NSAttributedString(string: tokens.label, attributes: [.font: font, .foregroundColor: style.color(tokens.estimated ? \.fg4 : \.fg3)]), "tokens"))
+        }
         if let speed = spec.speed { result.append((NSAttributedString(string: speed.label, attributes: [.font: font, .foregroundColor: style.color(speed.estimated ? \.fg4 : \.fg3)]), "speed")) }
         if leadsWithMore {
             if showsMore { result.insert((NSAttributedString(string: "\u{FFFC}"), "more"), at: 0) }
@@ -1763,7 +1772,13 @@ final class WorkingView: FragmentView, HoverTarget {
                 x += width + 8
             }
         }
-        if let speed = spec.speed {
+        if let tokens = spec.tokens, x < bounds.width {
+            let value = NSAttributedString(string: tokens.label, attributes: [.font: font, .foregroundColor: tokens.estimated ? style.color(\.fg4) : style.color(\.fg3)])
+            let width = ceil(value.lineWidth)
+            value.drawLine(in: NSRect(x: x, y: 0, width: min(width, max(0, bounds.width - x)), height: bounds.height))
+            x += width + 8
+        }
+        if let speed = spec.speed, x < bounds.width {
             NSAttributedString(string: speed.label, attributes: [.font: font, .foregroundColor: speed.estimated ? style.color(\.fg4) : style.color(\.fg3)])
                 .drawLine(in: NSRect(x: x, y: 0, width: max(0, bounds.width - x), height: bounds.height))
         }

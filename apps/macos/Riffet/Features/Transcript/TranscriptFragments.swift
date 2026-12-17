@@ -128,11 +128,13 @@ struct DisclosureSpec {
     var help: String?
 }
 
-/// Delivery progress, time, speed and a copy action under a message; all but the progress show only
-/// on the hovered or newest row (`FooterView.revealed`).
+/// Delivery progress, time, model, output tokens, speed and a copy action under a message; all but
+/// the progress show only on the hovered or newest row (`FooterView.revealed`).
 struct FooterSpec {
     var status: (String, NSColor)?
     var time: String?
+    var model: String? = nil
+    var tokens: TokenTag? = nil
     var speed: SpeedTag?
     var copy: String
     var trailing: Bool
@@ -239,6 +241,7 @@ struct WorkingSpec {
     let step: String?
     let since: Date?
     let speed: SpeedTag?
+    var tokens: TokenTag? = nil
     var stopping = false
     var progressLabel: String?
     /// The turn has ended but delegated work still runs: the quiet line says so, in place of the working line.

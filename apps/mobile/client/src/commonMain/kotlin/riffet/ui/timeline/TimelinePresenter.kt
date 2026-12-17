@@ -84,10 +84,14 @@ data class TimelinePresentation(
     val compactAbove: List<Boolean>,
     /** Output speed of the turn an answer row closes, keyed by row key; only measured turns appear. */
     val speeds: Map<String, SpeedTag> = emptyMap(),
+    /** Output token count of the turn an answer row closes, keyed by row key; only measured turns appear. */
+    val tokens: Map<String, TokenTag> = emptyMap(),
     /** The prompts, for the turn rail: each prompt row's key and a one-line preview. */
     val turns: List<TurnTick> = emptyList(),
     /** The recent rolling output speed, for the "正在处理" line (`WorkingIndicator`). */
     val sessionSpeed: SpeedTag? = null,
+    /** Output tokens accumulated so far for the running turn, for the "正在处理" line (`WorkingIndicator`). */
+    val workingTokens: TokenTag? = null,
     /** The store's `working` (BUSY or ATTENTION) the grouping was built with; one rule for every host. */
     val working: Boolean = false,
     /** Background jobs the transcript's tool calls own, in transcript order. */
@@ -140,6 +144,9 @@ data class TimelinePresentation(
 /** `tok/s` as the web prints it: an estimated rate keeps its `~` and reads dimmer. */
 data class SpeedTag(val label: String, val estimated: Boolean, val description: String)
 
+/** A turn's output token count as the web prints it (`↓ 2.3k tokens` / `↓ ~2.3k tokens`). */
+data class TokenTag(val outputTokens: Long, val label: String, val estimated: Boolean)
+
 data class TurnTick(val rowKey: String, val preview: String, val time: String?)
 
 /**
@@ -187,7 +194,14 @@ class TimelinePresenter(
     }
         .conflate()
         .map { riffet.ui.state.traced("client.present") { ClientPerf.measure("client.present") { present(it) } } }
-        .combine(metrics) { frame, byRun -> if (byRun.isEmpty()) frame else frame.copy(speeds = rowSpeeds(frame.grouping, byRun)) }
+        .combine(metrics) { frame, byRun ->
+            if (byRun.isEmpty()) frame
+            else frame.copy(
+                speeds = rowSpeeds(frame.grouping, byRun),
+                tokens = rowTokens(frame.grouping, byRun),
+                workingTokens = activeWorkingTokens(frame.grouping, byRun, frame.showsWorking, frame.heldFooter),
+            )
+        }
         .flowOn(context)
         .stateIn(scope, sharing, null)
 
@@ -523,7 +537,9 @@ internal fun presentTimeline(
             above != null && item != null && isCompactItem(above) && isCompactItem(item)
         },
         speeds = rowSpeeds(grouping, metricsByRun),
+        tokens = rowTokens(grouping, metricsByRun),
         sessionSpeed = outputRate?.let(::outputRateTag),
+        workingTokens = activeWorkingTokens(grouping, metricsByRun, working, heldFooterRow(grouping.rows)),
         turns = grouping.rows.filter { it is TimelineRow.Single && it.item is TimelineItem.User }.distinctBy { when (it) {
             is TimelineRow.Single -> it.turnKey
             is TimelineRow.Process -> it.turnKey
@@ -535,9 +551,8 @@ internal fun presentTimeline(
     )
 }
 
-private fun rowSpeeds(grouping: TimelineGrouping, metricsByRun: Map<String, RunMetrics>): Map<String, SpeedTag> {
-    if (metricsByRun.isEmpty()) return emptyMap()
-    val nativeMetricsByTurn = buildMap<String, RunMetrics> {
+private fun nativeMetricsByTurn(grouping: TimelineGrouping, metricsByRun: Map<String, RunMetrics>): Map<String, RunMetrics> =
+    buildMap {
         for (row in grouping.rows) {
             val trigger = (row as? TimelineRow.Single)?.item ?: continue
             if (trigger !is TimelineItem.User && trigger !is TimelineItem.TaskNotification) continue
@@ -545,6 +560,10 @@ private fun rowSpeeds(grouping: TimelineGrouping, metricsByRun: Map<String, RunM
             identities.firstNotNullOfOrNull { metricsByRun["native:$it"] }?.let { put(row.turnKey, it) }
         }
     }
+
+private fun rowMetrics(grouping: TimelineGrouping, metricsByRun: Map<String, RunMetrics>): Map<String, RunMetrics> {
+    if (metricsByRun.isEmpty()) return emptyMap()
+    val byNativeTurn = nativeMetricsByTurn(grouping, metricsByRun)
     return buildMap {
         for (row in grouping.rows) {
             // An answer row, or a process block that closes its turn with an answer.
@@ -553,10 +572,38 @@ private fun rowSpeeds(grouping: TimelineGrouping, metricsByRun: Map<String, RunM
                 row is TimelineRow.Process && row.settled && row.answerText != null -> row.turnKey
                 else -> continue
             }
-            val runMetrics = runIdFromTurnKey(turnKey)?.let { metricsByRun[it] } ?: nativeMetricsByTurn[turnKey] ?: continue
-            speedTag(runMetrics)?.let { put(row.key, it) }
+            val runMetrics = runIdFromTurnKey(turnKey)?.let { metricsByRun[it] } ?: byNativeTurn[turnKey] ?: continue
+            put(row.key, runMetrics)
         }
     }
+}
+
+private fun rowSpeeds(grouping: TimelineGrouping, metricsByRun: Map<String, RunMetrics>): Map<String, SpeedTag> =
+    rowMetrics(grouping, metricsByRun).mapNotNull { (key, metrics) -> speedTag(metrics)?.let { key to it } }.toMap()
+
+private fun rowTokens(grouping: TimelineGrouping, metricsByRun: Map<String, RunMetrics>): Map<String, TokenTag> =
+    rowMetrics(grouping, metricsByRun).mapNotNull { (key, metrics) -> tokenTag(metrics)?.let { key to it } }.toMap()
+
+private fun activeWorkingTokens(
+    grouping: TimelineGrouping,
+    metricsByRun: Map<String, RunMetrics>,
+    showsWorking: Boolean,
+    heldFooter: String?,
+): TokenTag? {
+    if (!showsWorking || metricsByRun.isEmpty()) return null
+    val activeRow = heldFooter?.let { key -> grouping.rows.lastOrNull { it.key == key } }
+        ?: grouping.rows.lastOrNull { row ->
+            (row is TimelineRow.Single && !row.settled) || (row is TimelineRow.Process && !row.settled)
+        }
+        ?: return null
+    val turnKey = when (activeRow) {
+        is TimelineRow.Single -> activeRow.turnKey
+        is TimelineRow.Process -> activeRow.turnKey
+        is TimelineRow.Trigger -> return null
+    }
+    val byNativeTurn = nativeMetricsByTurn(grouping, metricsByRun)
+    val metrics = runIdFromTurnKey(turnKey)?.let { metricsByRun[it] } ?: byNativeTurn[turnKey] ?: return null
+    return tokenTag(metrics)
 }
 
 private fun TimelineRow.lastItem(): TimelineItem? = when (this) {
@@ -569,6 +616,25 @@ private fun speedTag(metrics: RunMetrics): SpeedTag? {
     val rate = tokensPerSecond(metrics) ?: return null
     val estimated = metrics.tokens != RunMetricsTokenSource.PROVIDER
     return SpeedTag((if (estimated) "~" else "") + formatTokensPerSecond(rate) + " tok/s", estimated, speedDescription(metrics))
+}
+
+fun compactOutputTokens(value: Long): String = when {
+    value >= 1_000_000L -> oneDecimal(value.toDouble() / 1_000_000.0) + "M"
+    value >= 10_000L -> kotlin.math.round(value.toDouble() / 1_000.0).toLong().toString() + "k"
+    value >= 1_000L -> oneDecimal(value.toDouble() / 1_000.0) + "k"
+    else -> value.toString()
+}
+
+private fun oneDecimal(value: Double): String {
+    val scaled = kotlin.math.round(value * 10.0).toLong()
+    return "${scaled / 10}.${kotlin.math.abs(scaled % 10)}"
+}
+
+fun tokenTag(metrics: RunMetrics): TokenTag? {
+    if (metrics.outputTokens <= 0L) return null
+    val estimated = metrics.tokens != RunMetricsTokenSource.PROVIDER
+    val label = "↓ " + (if (estimated) "~" else "") + compactOutputTokens(metrics.outputTokens) + " tokens"
+    return TokenTag(metrics.outputTokens, label, estimated)
 }
 
 fun outputRateTag(sample: OutputRate): SpeedTag? {

@@ -243,10 +243,28 @@ extension EnvironmentValues {
     @Entry var composerToolsSlot: ComposerToolsSlot?
 }
 
-/// Which paired phones the agent may control, and which MCP servers and skills it keeps; Riffet's
-/// own tools need no pick. Inside a composer the rows go to its + menu (`ComposerToolsSlot`);
+/// One workbench conversation rule matched to the current session, toggled off via `rule:<id>` in `extensionsOff`.
+struct RulePickItem: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let reason: String
+
+    static func matchReason(_ rule: ConversationRule) -> String {
+        let match = rule.match
+        if let models = match.models, !models.isEmpty { return models.joined(separator: ", ") }
+        if match.profiles?.isEmpty == false || match.agents?.isEmpty == false { return String(localized: "指定配置") }
+        if match.directories?.isEmpty == false { return String(localized: "指定目录") }
+        if match.origins?.isEmpty == false { return String(localized: "指定来源") }
+        return String(localized: "全局")
+    }
+}
+
+/// Which paired phones the agent may control, and which MCP servers, skills and conversation rules it keeps;
+/// Riffet's own tools need no pick. Inside a composer the rows go to its + menu (`ComposerToolsSlot`);
 /// elsewhere the picker is a button of its own.
 struct ToolsPicker: View {
+    private enum ChangeKind { case none, rules, launch }
+
     let model: ToolsPickerModel
     let api: RiffetApi?
     let capabilities: NativeBackendCapabilities
@@ -263,18 +281,28 @@ struct ToolsPicker: View {
     var allowServers = false
     let groups: [String]
     let off: [String]
-    /// Shown under the rows, for a pick that applies at the next launch.
+    /// Workbench conversation rules matched to the current session context.
+    var rules: [RulePickItem] = []
+    /// Shown under the rows when launch-level options (tools, MCP, skills) apply at the next idle restart.
     var note: String?
+    /// Shown under the rows when only conversation rules changed.
+    var ruleNote: String? = nil
+    /// Opens Web settings on the conversation rules section.
+    var onManageRules: (() -> Void)? = nil
+    /// Surfaced inline inside the popover when saving a toggle failed.
+    var error: String? = nil
     let setGroups: ([String]) -> Void
     let setOff: ([String]) -> Void
 
     @Environment(\.palette) private var palette
     @Environment(\.composerToolsSlot) private var slot
     @State private var open = false
+    @State private var changedKind: ChangeKind = .none
     @State private var slotOwner = UUID()
 
-    private static let mcp = "mcp:"
-    private static let skill = "skill:"
+    private static let mcp = ExtensionsOff.shared.MCP_PREFIX
+    private static let skill = ExtensionsOff.shared.SKILL_PREFIX
+    private static let rule = ExtensionsOff.shared.RULE_PREFIX
 
     private var toggles: ExtensionToggles? { ToolsPickerModel.toggles(capabilities, agent: agent, projectId: projectId) }
     private var allowAgentCalls: Bool { allowAgents && capabilities.supportsRiffetTools }
@@ -351,7 +379,8 @@ struct ToolsPicker: View {
 
     private var mcpRows: [String] { toggles?.mcp == true ? rows(model.loaded?.mcp.map(\.name), prefix: Self.mcp) : [] }
     private var skillRows: [String] { toggles?.skills == true ? rows(model.loaded?.skills.map(\.name), prefix: Self.skill) : [] }
-    private var offered: Bool { allowAgentCalls || !phones.isEmpty || !linkedServers.isEmpty || !pluginGroups.isEmpty || !mcpRows.isEmpty || !skillRows.isEmpty }
+    private var hasLaunchSections: Bool { allowAgentCalls || !phones.isEmpty || !linkedServers.isEmpty || !pluginGroups.isEmpty || !mcpRows.isEmpty || !skillRows.isEmpty }
+    private var offered: Bool { hasLaunchSections || !rules.isEmpty }
 
     private var summary: String {
         let phonePicks = allowLocalTools ? groups.filter { $0.hasPrefix(ToolsPickerModel.devicePrefix) } : []
@@ -362,7 +391,12 @@ struct ToolsPicker: View {
             ? [ToolsPickerModel.agentCallGroup, ToolsPickerModel.sessionMessageGroup].filter { groups.contains($0) }.count
             : 0
         let count = phoneCount + serverCount + pluginCount + agentCount
-        let offCount = off.count
+        let ruleIds = Set(rules.map { Self.rule + $0.id })
+        let offCount = off.filter { item in
+            (toggles?.mcp == true && item.hasPrefix(Self.mcp))
+                || (toggles?.skills == true && item.hasPrefix(Self.skill))
+                || ruleIds.contains(item)
+        }.count
         let parts = [count > 0 ? String(localized: "\(count) 项") : "", offCount > 0 ? String(localized: "已关 \(offCount)") : ""].filter { !$0.isEmpty }
         return parts.isEmpty ? String(localized: "默认") : parts.joined(separator: " · ")
     }
@@ -382,6 +416,7 @@ struct ToolsPicker: View {
         .task(id: loadKey) { await reload() }
         .onChange(of: open) { _, isOpen in
             guard isOpen else { return }
+            changedKind = .none
             Task { await reload() }
         }
     }
@@ -396,8 +431,9 @@ struct ToolsPicker: View {
         phones.map { "\($0.id)|\($0.name)|\($0.online)|\($0.allowControl)" }
             + linkedServers.map { "\($0.id)|\($0.name)|\($0.alias ?? "")|\($0.online)|\($0.compatible)|\($0.outbound)|\(linkedStatus[$0.id] == .offline ? "offline" : "")" }
             + pluginGroups.map { "\($0.id)|\($0.name)|\($0.off)" }
+            + rules.map { "\($0.id)|\($0.name)|\($0.reason)" }
             + groups + off + mcpRows + ["|"] + skillRows
-            + [loadKey, "\(capabilities.supportsRiffetTools)", "\(allowAgentCalls)", "\(allowLocalTools)", "\(allowServers)", "\(model.devicesLoaded)", "\(model.loadingExtensions)", "\(model.loadFailed)", "\(model.loaded == nil)"]
+            + [loadKey, note ?? "", ruleNote ?? "", "\(onManageRules != nil)", "\(capabilities.supportsRiffetTools)", "\(allowAgentCalls)", "\(allowLocalTools)", "\(allowServers)", "\(model.devicesLoaded)", "\(model.loadingExtensions)", "\(model.loadFailed)", "\(model.loaded == nil)"]
     }
 
     private func publish(_ slot: ComposerToolsSlot) {
@@ -461,14 +497,27 @@ struct ToolsPicker: View {
             let on = !off.contains(item)
             entries.append(.item(name, checked: on) { toggleExtension(item, on: !on) })
         }
+        if !rules.isEmpty {
+            if !entries.isEmpty { entries.append(.separator) }
+            entries.append(.header(String(localized: "对话规则")))
+            for rule in rules {
+                let item = Self.rule + rule.id
+                let on = !off.contains(item)
+                entries.append(.item(rule.name, subtitle: rule.reason, checked: on) { toggleRule(rule.id, on: !on) })
+            }
+            if let onManageRules {
+                entries.append(.item(String(localized: "管理规则…"), symbol: "slider.horizontal.3", action: onManageRules))
+            }
+        }
         if loading { entries.append(.item(String(localized: "加载中…"), enabled: false) {}) }
         if failed {
             entries.append(.item(String(localized: "无法读取技能与工具"), enabled: false) {})
             entries.append(.item(String(localized: "重试")) { Task { await reload(force: true) } })
         }
-        if let note, offered {
+        let menuFootnote = hasLaunchSections ? note : (ruleNote ?? note)
+        if let menuFootnote, offered {
             entries.append(.separator)
-            entries.append(.item(note, enabled: false) {})
+            entries.append(.item(menuFootnote, symbol: "arrow.clockwise", enabled: false) {})
         }
         return entries
     }
@@ -484,20 +533,31 @@ struct ToolsPicker: View {
         .stylePopover(isPresented: $open, arrowEdge: .top) { panel }
     }
 
+    private var shownPanelNote: String? {
+        switch changedKind {
+        case .launch: note
+        case .rules: ruleNote ?? note
+        case .none: hasLaunchSections ? note : (ruleNote ?? note)
+        }
+    }
+
     private var panel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if allowAgentCalls {
                     row(String(localized: "调用其他 Agent"), on: groups.contains(ToolsPickerModel.agentCallGroup), trailing: nil) { on in
+                        markChanged(.launch)
                         setGroups(switched(ToolsPickerModel.agentCallGroup, on: on))
                     }
                     row(String(localized: "给其他会话发消息"), on: groups.contains(ToolsPickerModel.sessionMessageGroup), trailing: nil) { on in
+                        markChanged(.launch)
                         setGroups(switched(ToolsPickerModel.sessionMessageGroup, on: on))
                     }
                 }
                 ForEach(pluginGroups, id: \.id) { group in
                     let on = groups.contains(group.id)
                     row(group.name, on: on, trailing: group.off ? String(localized: "已停用") : nil, enabled: on || !group.off) { next in
+                        markChanged(.launch)
                         setGroups(switched(group.id, on: next))
                     }
                 }
@@ -507,6 +567,7 @@ struct ToolsPicker: View {
                     let on = groups.contains(group)
                     let usable = device.allowControl && device.online
                     row(String(localized: "控制 \(device.name)"), on: on, trailing: deviceStatus(device), enabled: on || usable) { next in
+                        markChanged(.launch)
                         setGroups(switched(group, on: next))
                     }
                 }
@@ -518,6 +579,7 @@ struct ToolsPicker: View {
                     let status = serverStatus(server)
                     let alias = status == nil ? serverAlias(server) : nil
                     row(server.name, on: on, trailing: status ?? alias, trailingMono: alias != nil, enabled: on || usable) { next in
+                        markChanged(.launch)
                         setGroups(switched(group, on: next))
                     }
                 }
@@ -525,12 +587,35 @@ struct ToolsPicker: View {
                 ForEach(mcpRows, id: \.self) { name in
                     let item = Self.mcp + name
                     let tools = model.loaded?.mcp.first { $0.name == name }?.tools
-                    row(name, on: !off.contains(item), trailing: tools.map { "\($0)" }) { toggleExtension(item, on: $0) }
+                    row(name, on: !off.contains(item), trailing: tools.map { "\($0)" }) {
+                        markChanged(.launch)
+                        toggleExtension(item, on: $0)
+                    }
                 }
                 if !skillRows.isEmpty { header("Skills") }
                 ForEach(skillRows, id: \.self) { name in
                     let item = Self.skill + name
-                    row(name, on: !off.contains(item), trailing: nil) { toggleExtension(item, on: $0) }
+                    row(name, on: !off.contains(item), trailing: nil) {
+                        markChanged(.launch)
+                        toggleExtension(item, on: $0)
+                    }
+                }
+                if !rules.isEmpty {
+                    if hasLaunchSections { PanelRule().padding(.vertical, Space.xs) }
+                    header("对话规则")
+                    ForEach(rules) { rule in
+                        let item = Self.rule + rule.id
+                        row(rule.name, on: !off.contains(item), trailing: rule.reason) { on in
+                            markChanged(.rules)
+                            toggleRule(rule.id, on: on)
+                        }
+                    }
+                    if let onManageRules {
+                        ToolsActionRow(title: String(localized: "管理规则…"), symbol: "slider.horizontal.3") {
+                            open = false
+                            onManageRules()
+                        }
+                    }
                 }
                 if toggles != nil, model.loadingExtensions, model.loaded == nil {
                     HStack { Spinner(size: .mini) }.frame(height: 28).padding(.horizontal, Space.sm)
@@ -542,32 +627,71 @@ struct ToolsPicker: View {
                             Spacer(minLength: Space.sm)
                             Text("重试").foregroundStyle(palette.fg2)
                         }
-                        .font(.riffet(size: S(13)))
+                        .font(RiffetFont.label)
                         .padding(.horizontal, Space.sm)
                         .frame(height: 28)
                     }
                     .buttonStyle(.plain)
                 }
-                if let note, offered {
-                    Text(note).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                        .padding(.horizontal, Space.sm).padding(.top, Space.xs).padding(.bottom, Space.xs)
+                if let error, !error.isEmpty {
+                    PanelRule().padding(.vertical, Space.xs)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Image(icon: "exclamationmark.circle")
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.danger)
+                            .accessibilityHidden(true)
+                        Text(verbatim: error)
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xs)
+                }
+                if let footnote = shownPanelNote, offered {
+                    PanelRule().padding(.vertical, Space.xs)
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Image(icon: "arrow.clockwise")
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .accessibilityHidden(true)
+                        Text(verbatim: footnote)
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(palette.fg3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xs)
                 }
             }
             .padding(Space.xs)
         }
-        .frame(width: 280)
-        .frame(maxHeight: 360)
+        .frame(width: 296)
+        .frame(maxHeight: 380)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func markChanged(_ kind: ChangeKind) {
+        if changedKind == .launch || kind == .launch {
+            changedKind = .launch
+        } else {
+            changedKind = .rules
+        }
     }
 
     private func toggleExtension(_ item: String, on: Bool) {
         setOff(on ? off.filter { $0 != item } : (off.contains(item) ? off : off + [item]))
     }
 
+    private func toggleRule(_ id: String, on: Bool) {
+        let item = Self.rule + id
+        setOff(on ? off.filter { $0 != item } : (off.contains(item) ? off : off + [item]))
+    }
+
     private func header(_ title: LocalizedStringKey) -> some View {
         // Set over the names, past the rows' check column, so a section reads as one block.
         Text(title)
-            .font(.riffet(size: S(12), weight: .medium))
+            .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
             .foregroundStyle(palette.fg3)
             .padding(.leading, Space.sm + ToolsRow.checkColumn + Space.sm)
             .padding(.trailing, Space.sm)
@@ -577,6 +701,36 @@ struct ToolsPicker: View {
 
     private func row(_ name: String, on: Bool, trailing: String?, trailingMono: Bool = false, enabled: Bool = true, toggle: @escaping (Bool) -> Void) -> some View {
         ToolsRow(name: name, on: on, trailing: trailing, trailingMono: trailingMono, enabled: enabled) { toggle(!on) }
+    }
+}
+
+private struct ToolsActionRow: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.sm) {
+                Image(icon: symbol)
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(palette.fg3)
+                    .frame(width: ToolsRow.checkColumn)
+                Text(verbatim: title)
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg2)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.sm)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(hovering ? palette.bgHover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -595,16 +749,22 @@ private struct ToolsRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.sm) {
-                Image(icon: "checkmark").font(.riffet(size: S(10), weight: .semibold)).foregroundStyle(palette.fg2).opacity(on ? 1 : 0).frame(width: Self.checkColumn)
+                Image(icon: "checkmark")
+                    .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
+                    .foregroundStyle(palette.mark)
+                    .opacity(on ? 1 : 0)
+                    .frame(width: Self.checkColumn)
                 Text(verbatim: name).lineLimit(1).truncationMode(.tail).foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
                 if let trailing {
                     Text(verbatim: trailing)
                         .font(trailingMono ? RiffetFont.mono(RiffetTextSize.x2xs.size) : RiffetFont.caption.monospacedDigit())
                         .foregroundStyle(trailingMono ? palette.fg4 : palette.fg3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
-            .font(.riffet(size: S(13)))
+            .font(RiffetFont.label)
             .padding(.horizontal, Space.sm)
             .frame(height: 30)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(hovering ? palette.bgHover : .clear))
@@ -619,6 +779,7 @@ private struct ToolsRow: View {
 }
 
 /// The open conversation's pick, saved with the session; the server restarts an idle CLI to apply it.
+/// Optimistically updates and reverts with an explicit error message if the server rejects the save.
 struct SessionToolsPicker: View {
     let workbench: Workbench
     let session: Session
@@ -626,10 +787,29 @@ struct SessionToolsPicker: View {
     @State private var model = ToolsPickerModel(remember: false)
     @State private var pendingGroups: [String]?
     @State private var pendingOff: [String]?
+    @State private var groupsRequest = 0
+    @State private var offRequest = 0
+    @State private var saveError: String?
 
     private static func scope(_ workbench: Workbench, _ session: Session) -> String? {
         if workbench.project(session.projectId)?.isTaskWorkspace == true { return ToolsPickerModel.projectlessScope }
         return session.projectId
+    }
+
+    private var matchedRules: [RulePickItem] {
+        guard !workbench.isRemoteSession(session), session.archivedAt == nil,
+              let rules = workbench.settings?.conversationRules, !rules.isEmpty else { return [] }
+        let project = workbench.project(session.projectId)
+        let originProject = project?.worktree.flatMap { workbench.project($0.originProjectId) }
+        let effectiveModel = workbench.settings?.defaultsFor(agent: session.agentID)?.model
+        let matched = ConversationRulesKt.matchConversationRules(
+            rules: rules,
+            session: session,
+            project: project,
+            originProject: originProject,
+            effectiveModel: effectiveModel
+        )
+        return matched.map { RulePickItem(id: $0.id, name: $0.name, reason: RulePickItem.matchReason($0)) }
     }
 
     var body: some View {
@@ -638,24 +818,72 @@ struct SessionToolsPicker: View {
             model: model, api: workbench.host.api, capabilities: capabilities,
             agent: session.agentID, profileId: session.backendProfileId, projectId: session.projectId,
             servers: workbench.servers, linkedStatus: workbench.linkedStatus,
-            allowAgents: session.origin?.kind != "call",
+            allowAgents: session.origin?.kind != "call" && session.origin?.kind != "room",
             allowLocalTools: local,
             allowServers: local,
-            groups: pendingGroups ?? session.toolGroups ?? [], off: pendingOff ?? session.extensionsOff ?? [],
+            groups: pendingGroups ?? session.toolGroups ?? [],
+            off: pendingOff ?? session.extensionsOff ?? [],
+            rules: matchedRules,
             note: session.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效"),
-            setGroups: { next in
-                // Only a change of the machines is remembered: switching a plugin here says nothing about them.
-                let servers = { (groups: [String]) in groups.filter { $0.hasPrefix(ToolsPickerModel.serverPrefix) } }
-                if local, servers(next) != servers(pendingGroups ?? session.toolGroups ?? []), let scope = Self.scope(workbench, session) {
-                    ToolsPickerModel.rememberServers(next, scope: scope)
-                }
-                pendingGroups = next
-                Task { await workbench.update(session, toolGroups: next); pendingGroups = nil }
-            },
-            setOff: { next in
-                pendingOff = next
-                Task { await workbench.update(session, extensionsOff: next); pendingOff = nil }
-            }
+            ruleNote: session.terminalId != nil || session.nativeSessionId != nil ? String(localized: "下条消息生效") : nil,
+            onManageRules: local && WebHandoff.isAvailable(workbench) ? { WebHandoff.open(.settings(section: "rules"), in: workbench) } : nil,
+            error: saveError,
+            setGroups: { next in saveGroups(next, local: local) },
+            setOff: { next in saveOff(next) }
         )
+        .onChange(of: session.id) { _, _ in
+            pendingGroups = nil
+            pendingOff = nil
+            saveError = nil
+        }
+    }
+
+    private func saveGroups(_ next: [String], local: Bool) {
+        let previous = pendingGroups ?? session.toolGroups ?? []
+        let servers = { (groups: [String]) in groups.filter { $0.hasPrefix(ToolsPickerModel.serverPrefix) } }
+        let serversChanged = local && servers(next) != servers(previous)
+        let scope = Self.scope(workbench, session)
+        groupsRequest += 1
+        let request = groupsRequest
+        let targetSessionId = session.id
+        saveError = nil
+        workbench.reportConfigurationError(nil, for: targetSessionId)
+        pendingGroups = next
+        Task {
+            do {
+                _ = try await workbench.updateThrowing(session, toolGroups: next)
+                guard request == groupsRequest, session.id == targetSessionId else { return }
+                if serversChanged, let scope { ToolsPickerModel.rememberServers(next, scope: scope) }
+                pendingGroups = nil
+            } catch {
+                guard request == groupsRequest, session.id == targetSessionId else { return }
+                pendingGroups = nil
+                let message = error.riffetMessage.isEmpty ? String(localized: "无法更新技能与工具") : String(localized: "无法更新技能与工具：\(error.riffetMessage)")
+                saveError = message
+                workbench.reportConfigurationError(message, for: targetSessionId)
+            }
+        }
+    }
+
+    private func saveOff(_ next: [String]) {
+        offRequest += 1
+        let request = offRequest
+        let targetSessionId = session.id
+        saveError = nil
+        workbench.reportConfigurationError(nil, for: targetSessionId)
+        pendingOff = next
+        Task {
+            do {
+                _ = try await workbench.updateThrowing(session, extensionsOff: next)
+                guard request == offRequest, session.id == targetSessionId else { return }
+                pendingOff = nil
+            } catch {
+                guard request == offRequest, session.id == targetSessionId else { return }
+                pendingOff = nil
+                let message = error.riffetMessage.isEmpty ? String(localized: "无法更新技能与工具") : String(localized: "无法更新技能与工具：\(error.riffetMessage)")
+                saveError = message
+                workbench.reportConfigurationError(message, for: targetSessionId)
+            }
+        }
     }
 }

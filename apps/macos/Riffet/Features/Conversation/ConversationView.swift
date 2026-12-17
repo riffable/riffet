@@ -9,6 +9,10 @@ struct ConversationView: View {
     @Environment(\.covered) private var covered
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var subagents: [SubagentTarget] = []
+    @State private var subagentPages = SubagentPages()
+    @AppStorage("riffet.subagent-split") private var subagentSplitPreferred = true
+    @AppStorage("riffet.subagent-width") private var subagentWidth: Double = SubagentSplitMetrics.defaultWidth
+    @State private var chatWidth: CGFloat = 0
     @State private var dropTargeted = false
     @State private var fullscreen = false
     @State private var catalogError: String?
@@ -79,7 +83,9 @@ struct ConversationView: View {
         )
     }
     private var feedbackScope: String { "\(workbench.baseURL.absoluteString)|\(session.projectId)|\(session.id)" }
-    private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && subagents.isEmpty && nativeNoticeDetail == nil }
+    private var subagentSplitFits: Bool { Double(chatWidth) >= SubagentSplitMetrics.splitMinContainerWidth }
+    private var subagentCoversChat: Bool { !subagents.isEmpty && !(subagentSplitPreferred && subagentSplitFits) }
+    private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && !subagentCoversChat && nativeNoticeDetail == nil }
 
     var body: some View {
         let state = state
@@ -168,9 +174,6 @@ struct ConversationView: View {
         .sheet(item: $visualization) { target in
             VisualizationSheet(path: target.path, title: target.title, projectId: session.projectId, wide: target.wide)
         }
-        .sheet(isPresented: Binding(get: { !subagents.isEmpty }, set: { if !$0 { subagents = [] } })) {
-            SubagentSheet(workbench: workbench, session: session, stack: $subagents)
-        }
     }
 
     // MARK: Chat
@@ -185,96 +188,131 @@ struct ConversationView: View {
             banner: shownBanner, providerMissing: missingBar,
             attentionText: attentionText, catalogStatus: status, notices: notices
         )
-        // Whether the column fits is decided by width alone.
-        let asideAllowed = DisplayPreferences.shared.sessionOverview && !quickChat && !fullscreen && !workbench.showsCanvas
+        let subagentOpen = !subagents.isEmpty
+        let splitFits = subagentSplitFits
+        let subagentSplit = subagentOpen && subagentSplitPreferred && splitFits
+        let subagentPage = subagentOpen && !subagentSplit
+        let splitColumnWidth = CGFloat(SubagentSplitMetrics.clampedWidth(subagentWidth, in: chatWidth))
+        // Whether the column fits is decided by width alone; an open subagent takes the side column's spot.
+        let asideAllowed = DisplayPreferences.shared.sessionOverview && !quickChat && !fullscreen && !workbench.showsCanvas && !subagentOpen
         let asideShown = asideAllowed && asideFits
         let floatingDock = !fullscreen && !workbench.showsCanvas
-        return ChatMotion(workbench: workbench, composer: composer, sessionId: session.id, layout: layout) {
-            VStack(spacing: 0) {
-                if !fullscreen {
-                    // The reading column arrives as one piece once the conversation has assembled.
+        return ZStack(alignment: .trailing) {
+            HStack(spacing: 0) {
+                ChatMotion(workbench: workbench, composer: composer, sessionId: session.id, layout: layout) {
                     VStack(spacing: 0) {
-                        SessionOriginBar(workbench: workbench, session: session)
-                            .frame(maxWidth: Column.width)
-                            .padding(.horizontal, Column.gutter)
-                            .frame(maxWidth: .infinity)
-                        // Persistent notices take their room from the transcript (it keeps the rows being read in place).
-                        persistentNoticeBars(notices)
-                            .frame(maxWidth: Column.width)
-                            .padding(.horizontal, Column.gutter)
-                            .frame(maxWidth: .infinity)
-                        if workbench.showsCanvas {
-                            CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? (workbench.control?.blockage == nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(EmptyView())) : AnyView(composerView(state, fullscreen: nil)), blockage: state.blockage != nil && !state.archived && !messageOwnsBlockageCheck ? AnyView(blockageNotice(state)) : nil, showTranscript: { workbench.showsCanvasPage = false })
-                        } else {
-                            // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
-                            TranscriptView(workbench: workbench, session: session, railHidden: asideShown, bottomInset: floatingDock ? composerDockHeight : 0, link: asideLink, restoreInput: { run in
-                                let composer = composer
-                                Task {
-                                    if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
+                        if !fullscreen {
+                            // The reading column arrives as one piece once the conversation has assembled.
+                            VStack(spacing: 0) {
+                                SessionOriginBar(workbench: workbench, session: session)
+                                    .frame(maxWidth: Column.width)
+                                    .padding(.horizontal, Column.gutter)
+                                    .frame(maxWidth: .infinity)
+                                // Persistent notices take their room from the transcript (it keeps the rows being read in place).
+                                persistentNoticeBars(notices)
+                                    .frame(maxWidth: Column.width)
+                                    .padding(.horizontal, Column.gutter)
+                                    .frame(maxWidth: .infinity)
+                                if workbench.showsCanvas {
+                                    CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? (workbench.control?.blockage == nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(EmptyView())) : AnyView(composerView(state, fullscreen: nil)), blockage: state.blockage != nil && !state.archived && !messageOwnsBlockageCheck ? AnyView(blockageNotice(state)) : nil, showTranscript: { workbench.showsCanvasPage = false })
+                                } else {
+                                    // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
+                                    TranscriptView(workbench: workbench, session: session, railHidden: asideShown, bottomInset: floatingDock ? composerDockHeight : 0, link: asideLink, restoreInput: { run in
+                                        let composer = composer
+                                        Task {
+                                            if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
+                                        }
+                                    })
+                                        .id(session.id)
+                                        .environment(\.openSubagent) { id, title in subagents = [SubagentTarget(id: id, title: title)] }
+                                        .environment(\.quoteMessage) { text in composer.quote(text) }
+                                        .overlay(alignment: .topTrailing) {
+                                            if workbench.find?.open == true {
+                                                FindBar(workbench: workbench)
+                                                    .padding(.top, Space.xs)
+                                                    .padding(.trailing, Space.md)
+                                                    .transition(.opacity)
+                                            }
+                                        }
+                                        // The dismissible one floats: it comes and goes without moving the transcript.
+                                        .overlay(alignment: .top) {
+                                            VStack(spacing: Space.xs) {
+                                                if state.blockage == nil { nativeNoticeBars(notices) }
+                                                bookmarkNoticeBar(notices)
+                                            }
+                                                .frame(maxWidth: Column.width)
+                                                .padding(.horizontal, Column.gutter)
+                                                .padding(.top, Space.xs)
+                                                .frame(maxWidth: .infinity)
+                                        }
                                 }
-                            })
-                                .id(session.id)
-                                .environment(\.openSubagent) { id, title in subagents = [SubagentTarget(id: id, title: title)] }
-                                .environment(\.quoteMessage) { text in composer.quote(text) }
-                                .overlay(alignment: .topTrailing) {
-                                    if workbench.find?.open == true {
-                                        FindBar(workbench: workbench)
-                                            .padding(.top, Space.xs)
-                                            .padding(.trailing, Space.md)
-                                            .transition(.opacity)
-                                    }
-                                }
-                                // The dismissible one floats: it comes and goes without moving the transcript.
-                                .overlay(alignment: .top) {
-                                    VStack(spacing: Space.xs) {
-                                        if state.blockage == nil { nativeNoticeBars(notices) }
-                                        bookmarkNoticeBar(notices)
-                                    }
-                                        .frame(maxWidth: Column.width)
-                                        .padding(.horizontal, Column.gutter)
-                                        .padding(.top, Space.xs)
-                                        .frame(maxWidth: .infinity)
+                            }
+                            .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+                        }
+                        if !floatingDock {
+                            composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
+                                .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
+                                .padding(.horizontal, Column.gutter)
+                                .padding(.bottom, Space.lg + 2)
+                                .padding(.top, fullscreen ? Space.lg : Space.xs)
+                                .frame(maxWidth: .infinity)
+                                // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
+                                .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if floatingDock {
+                            composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
+                                .frame(maxWidth: Column.width)
+                                .padding(.horizontal, Column.gutter)
+                                .padding(.bottom, Space.lg + 2)
+                                .padding(.top, Space.xs)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                    if abs(composerDockHeight - height) > 0.5 { composerDockHeight = height }
                                 }
                         }
                     }
-                    .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+                    .modifier(SessionAsideHost(
+                        workbench: workbench, session: session, link: asideLink, allowed: asideAllowed,
+                        needed: Column.width + Column.gutter * 2 + SessionAside.width, fits: $asideFits
+                    ))
                 }
-                if !floatingDock {
-                    composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
-                        .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
-                        .padding(.horizontal, Column.gutter)
-                        .padding(.bottom, Space.lg + 2)
-                        .padding(.top, fullscreen ? Space.lg : Space.xs)
-                        .frame(maxWidth: .infinity)
-                        // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
-                        .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if subagentSplit {
+                    Color.clear.frame(width: splitColumnWidth)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if floatingDock {
-                    composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
-                        .frame(maxWidth: Column.width)
-                        .padding(.horizontal, Column.gutter)
-                        .padding(.bottom, Space.lg + 2)
-                        .padding(.top, Space.xs)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if abs(composerDockHeight - height) > 0.5 { composerDockHeight = height }
-                        }
-                }
+            .allowsHitTesting(!subagentPage)
+            .accessibilityHidden(subagentPage)
+
+            if subagentOpen {
+                SubagentSplitPane(
+                    workbench: workbench,
+                    session: session,
+                    pages: subagentPages,
+                    stack: $subagents,
+                    presentation: subagentSplit ? .split : .page,
+                    canSplit: splitFits,
+                    onTogglePresentation: { subagentSplitPreferred.toggle() },
+                    width: $subagentWidth,
+                    maxWidth: { SubagentSplitMetrics.maxWidth(in: chatWidth) },
+                    onResetWidth: { subagentWidth = SubagentSplitMetrics.defaultWidth }
+                )
+                .frame(width: subagentSplit ? splitColumnWidth : nil)
+                .frame(maxWidth: subagentSplit ? nil : .infinity, maxHeight: .infinity)
             }
-            .modifier(SessionAsideHost(
-                workbench: workbench, session: session, link: asideLink, allowed: asideAllowed,
-                needed: Column.width + Column.gutter * 2 + SessionAside.width, fits: $asideFits
-            ))
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(chatWidth - width) > 0.5 { chatWidth = width }
         }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: Radius.floating)
+                RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
                     .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(palette.accentSoft.opacity(0.4), in: RoundedRectangle(cornerRadius: Radius.floating))
-                    .overlay(Label("松开以添加附件", icon: "paperclip").font(.headline).foregroundStyle(palette.accent))
-                    .padding(12)
+                    .background(palette.accentSoft.opacity(0.4), in: RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
+                    .overlay(Label("松开以添加附件", icon: "paperclip").font(RiffetFont.barTitle).foregroundStyle(palette.accent))
+                    .padding(Space.md)
                     .allowsHitTesting(false)
             }
         }
@@ -1368,287 +1406,3 @@ struct TodoDockView: View {
     }
 }
 
-/// A subagent's own transcript, read-only, opened from its Task row. A subagent row inside it opens
-/// that one on top (up to eight deep, like the web). Main-conversation confirmations stay in the
-/// main conversation; the header offers a way back without displacing this transcript.
-struct SubagentSheet: View {
-    let workbench: Workbench
-    let session: Session
-    @Binding var stack: [SubagentTarget]
-    @Environment(\.palette) private var palette
-    @State private var subscriptions = FlowSubscriptions()
-    @State private var pages = SubagentPages()
-    @State private var loadingSubagent: String?
-    @State private var subagentError: String?
-
-    private var target: SubagentTarget? { stack.last }
-    private var activePage: SubagentPresentation? { target.flatMap { pages.page($0.id) } }
-    private var activeTitle: String { stack.isEmpty ? String(localized: "子 Agent") : title(for: stack.count - 1) }
-
-    private var subtitle: String? {
-        let role = activePage?.info?.type ?? activePage?.transcript?.subagentType
-        let model = activePage?.info?.model ?? String(localized: "模型未提供")
-        return [role.flatMap { $0 == activeTitle ? nil : $0 }, model].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    var body: some View {
-        SheetScaffold(
-            Text(verbatim: activeTitle),
-            detail: subtitle.map { Text(verbatim: $0) },
-            width: .content,
-            surface: .flush,
-            primary: SheetAction("完成") { stack = [] },
-            cancelTitle: nil,
-            content: {
-                VStack(spacing: 0) {
-                    if stack.count > 1 {
-                        Text(stack.indices.dropLast().map { title(for: $0) }.joined(separator: " › "))
-                            .font(.riffet(size: S(10))).foregroundStyle(palette.fg4)
-                            .lineLimit(1).truncationMode(.head)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Space.lg + Space.xs)
-                            .padding(.bottom, Space.xs)
-                    }
-                    if let target, let page = activePage, page.loaded {
-                        if page.hasBefore {
-                            HStack {
-                                Spacer()
-                                olderRecordButton(toolCallId: target.id)
-                                Spacer()
-                            }
-                            .padding(.vertical, Space.sm)
-                        }
-                        SubagentTranscriptPane(
-                            workbench: workbench,
-                            pages: pages,
-                            toolCallId: target.id,
-                            projectId: session.projectId,
-                            running: page.running,
-                            openNested: { id, title in openNested(id: id, title: title) }
-                        )
-                        .id(target.id)
-                    } else if let target, let error = activePage?.error {
-                        // The lane's stream failed before anything arrived: say so instead of spinning for good.
-                        VStack(spacing: Space.sm) {
-                            Image(icon: "exclamationmark.triangle").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
-                            Text("无法加载子 Agent 执行记录").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
-                            Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(3).multilineTextAlignment(.center)
-                            Button("重试") { pages.reopen(target.id, stack: stack.map(\.id), presenter: workbench.presenter) }
-                                .buttonStyle(ChipButtonStyle())
-                        }
-                        .padding(.horizontal, Space.lg)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        VStack(spacing: Space.sm) {
-                            Spinner(size: .mini)
-                            Text("正在同步子 Agent 执行记录…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(minHeight: 300, idealHeight: 560)
-            },
-            leading: {
-                if stack.count > 1 {
-                    Button { stack.removeLast() } label: { Image(icon: "chevron.left") }
-                        .buttonStyle(IconButtonStyle())
-                        .tip("返回上一层")
-                }
-                HStack(spacing: 5) {
-                    if activePage?.loaded == true && activePage?.running == true { Spinner(size: .mini) } else { Circle().fill(statusColor).frame(width: 5, height: 5) }
-                    Text(statusLabel).foregroundStyle(statusColor)
-                }
-                .font(.riffet(size: S(11)))
-                if workbench.interaction != nil {
-                    Button("等待确认") { stack = [] }
-                        .buttonStyle(ChipButtonStyle())
-                        .tip("返回主会话")
-                }
-            }
-        )
-        .overlay { ImageViewerOverlay() }
-        .environment(\.conversationProjectId, session.projectId)
-        .onAppear {
-            subscriptions.observe(workbench.store.loadingSubagent) { loadingSubagent = $0 }
-            subscriptions.observe(workbench.store.subagentError) { subagentError = $0 }
-            pages.follow(stack.map(\.id), presenter: workbench.presenter)
-        }
-        .onChange(of: stack.map(\.id)) { _, ids in pages.follow(ids, presenter: workbench.presenter) }
-        .onChange(of: target?.id) { _, _ in workbench.store.clearSubagentError() }
-        .onDisappear {
-            subscriptions.cancelAll()
-            pages.follow([], presenter: nil)
-        }
-    }
-
-    private func title(for level: Int) -> String {
-        guard stack.indices.contains(level) else { return String(localized: "子 Agent") }
-        let target = stack[level]
-        return pages.page(target.id)?.info?.title ?? target.title
-    }
-
-    @ViewBuilder
-    private func olderRecordButton(toolCallId: String) -> some View {
-        if loadingSubagent == toolCallId {
-            HStack(spacing: Space.xs) {
-                Spinner(size: .mini)
-                Text("加载更早的执行记录…")
-            }
-            .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-        } else if let subagentError {
-            HStack(spacing: Space.sm) {
-                Text("加载失败").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).tip(subagentError)
-                Button("重试") {
-                    workbench.store.clearSubagentError()
-                    workbench.store.loadOlderSubagent(toolCallId: toolCallId)
-                }
-                .buttonStyle(ChipButtonStyle())
-            }
-        } else {
-            Button("加载更早的执行记录") { workbench.store.loadOlderSubagent(toolCallId: toolCallId) }
-                .buttonStyle(ChipButtonStyle())
-        }
-    }
-
-    private func openNested(id: String, title: String) {
-        if stack.last?.id != id { stack = Array((stack + [SubagentTarget(id: id, title: title)]).suffix(8)) }
-    }
-
-    private var statusLabel: String {
-        guard let page = activePage, page.loaded else { return String(localized: "同步中") }
-        return page.running ? String(localized: "运行中") : String(localized: "已结束")
-    }
-
-    private var statusColor: Color {
-        guard let page = activePage, page.loaded else { return palette.fg4 }
-        return page.running ? palette.accent : palette.success
-    }
-}
-
-/// The open levels of a subagent sheet, each the shared presenter's page of its child's lane
-/// (`TimelinePresenter.subagent`, as on iPhone and Android). A lane streams while its level is open.
-@MainActor
-@Observable
-final class SubagentPages {
-    private var pages: [String: SubagentPresentation] = [:]
-    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
-
-    func page(_ toolCallId: String) -> SubagentPresentation? { pages[toolCallId] }
-
-    /// Follows the levels in [stack] and stops the rest. A nested child is spawned in the level
-    /// below it, so that level's rows are its parent transcript; the first level reads the conversation's.
-    func follow(_ stack: [String], presenter: TimelinePresenter?) {
-        for id in Array(tasks.keys) where !stack.contains(id) {
-            tasks.removeValue(forKey: id)?.cancel()
-            pages.removeValue(forKey: id)
-        }
-        guard let presenter else { return }
-        for (level, id) in stack.enumerated() where tasks[id] == nil {
-            let parent: [any TimelineItem]? = level == 0 ? nil : pages[stack[level - 1]]?.items
-            tasks[id] = Task { @MainActor [weak self] in
-                for await next in presenter.subagent(toolCallId: id, parent: parent) {
-                    if Task.isCancelled { return }
-                    self?.pages[id] = next
-                }
-            }
-        }
-    }
-
-    /// Opens [toolCallId]'s lane again after its stream failed.
-    func reopen(_ toolCallId: String, stack: [String], presenter: TimelinePresenter?) {
-        tasks.removeValue(forKey: toolCallId)?.cancel()
-        pages.removeValue(forKey: toolCallId)
-        follow(stack, presenter: presenter)
-    }
-}
-
-/// One subagent's transcript in the same AppKit list as the conversation; its lane is grouped by the
-/// shared presenter, and completed tool work starts open.
-private struct SubagentTranscriptPane: View {
-    let workbench: Workbench
-    let pages: SubagentPages
-    let toolCallId: String
-    let projectId: String
-    let running: Bool
-    let openNested: (String, String) -> Void
-    @State private var scroll = TranscriptScrollState()
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SubagentTranscriptHost(workbench: workbench, pages: pages, toolCallId: toolCallId, projectId: projectId, scroll: scroll, openNested: openNested)
-                .overlay {
-                    if !scroll.loaded {
-                        Spinner(size: .small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if !scroll.hasRows {
-                        VStack(spacing: Space.md) {
-                            Image(icon: "sparkle.magnifyingglass").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
-                            Text(running ? "子 Agent 正在启动…" : "这个子 Agent 暂时没有执行记录。")
-                                .font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.bg)
-                    }
-                }
-        }
-    }
-}
-
-private struct SubagentTranscriptHost: NSViewControllerRepresentable {
-    let workbench: Workbench
-    let pages: SubagentPages
-    let toolCallId: String
-    let projectId: String
-    let scroll: TranscriptScrollState
-    let openNested: (String, String) -> Void
-
-    func makeNSViewController(context: Context) -> TranscriptController {
-        let workbench = workbench, pages = pages, toolCallId = toolCallId, projectId = projectId
-        let controller = TranscriptController(
-            ui: TranscriptUIStore(completedProcessesOpen: true),
-            scrollState: scroll,
-            feed: { Self.feed(workbench, pages: pages, toolCallId: toolCallId, projectId: projectId) }
-        )
-        controller.showsChrome = false
-        controller.actions = TranscriptActions(openSubagent: openNested, openFile: { path, line in
-            FileOpener.activate(path: path, line: line, projectId: projectId, workbench: workbench)
-        }, fileMenu: { path in
-            FileOpener.menuItems(path: path, projectId: projectId, workbench: workbench)
-        }, resolveFile: { path in
-            let items = pages.page(toolCallId)?.items ?? []
-            return FileMentionsKt.resolveFileMention(path: path, files: FileMentionsKt.conversationFiles(items: items, root: workbench.project(projectId)?.cwd))
-        })
-        return controller
-    }
-
-    func updateNSViewController(_ controller: TranscriptController, context: Context) {
-        controller.actions.openSubagent = openNested
-    }
-
-    @MainActor
-    static func feed(_ workbench: Workbench, pages: SubagentPages, toolCallId: String, projectId: String) -> TranscriptFeed? {
-        guard let page = pages.page(toolCallId), page.loaded else { return nil }
-        let compactionShowsProgress = page.running && page.grouping.items.contains { item in
-            guard let activity = item as? TimelineItemActivity else { return false }
-            return activity.activity.kind == .compaction && activity.activity.status.active
-        }
-        let working: WorkingSpec? = page.running && !page.items.isEmpty && !compactionShowsProgress
-            ? WorkingSpec(step: SessionActivityKt.currentStep(timeline: page.items), since: (page.transcript?.startedAt).flatMap { ServerTime.date($0) }, speed: nil)
-            : nil
-        return TranscriptFeed(
-            sessionId: toolCallId,
-            identity: page,
-            rows: {
-                let prompted = page.items.contains { $0.event.base.type == "user_message_chunk" }
-                return TranscriptRows(rows: page.grouping.rows, flags: prompted ? ["userPrompt"] : [], heldFooter: TimelineRowsKt.heldFooterRow(rows: page.grouping.rows))
-            },
-            older: nil,
-            working: working,
-            suppressesHeldFooter: compactionShowsProgress,
-            sessionWorking: page.running,
-            root: workbench.project(projectId)?.cwd,
-            projectId: projectId,
-            emptyText: false
-        )
-    }
-}
