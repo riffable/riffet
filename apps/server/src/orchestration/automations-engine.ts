@@ -12,6 +12,7 @@ import type {
   Session,
   SessionOrigin,
 } from '../../../../packages/contracts/src/index.js';
+import { WORKFLOW_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { AutomationStore } from './automation-store.js';
@@ -71,6 +72,24 @@ export class AutomationEngine {
     return this.automationStore.allRuns(Math.min(Math.max(Math.trunc(limit) || 50, 1), 500), visibleIds ?? this.automationStore.all().map(item => item.id));
   }
 
+  private workflows() {
+    const workflows = this.deps.workflows?.();
+    if (!workflows) throw new AppError('SERVICE_STARTING', 'Workflows are not available', 503);
+    return workflows;
+  }
+
+  resolveWorkflow(value: unknown, projectId: string | undefined) {
+    const raw = value as Record<string, unknown> | null;
+    const definitionId = requireString(raw?.definitionId, 'definitionId', WORKFLOW_BUDGET.historyPreviewChars);
+    const version = raw?.version;
+    if (!projectId || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw new AppError('INVALID_INPUT', 'Choose a project and a saved workflow version');
+    const pinned = this.workflows().definition(definitionId, version);
+    if (pinned.projectId !== projectId) {
+      throw new AppError('INVALID_INPUT', 'Choose a workflow version in this project');
+    }
+    return pinned;
+  }
+
   /**
    * Creates or edits an automation. A body with `followUp` creates a user's follow-up (send later);
    * its `by` is never taken from the request. An agent's follow-up is made by `scheduleWakeup`.
@@ -78,6 +97,9 @@ export class AutomationEngine {
   saveAutomation(id: string | undefined, body: Record<string, unknown>, creator: { createdBySessionId?: string } = {}, frozen?: FrozenInput): Automation {
     if (this.host.isClosed()) throw new AppError('SERVICE_CLOSED', 'The workbench is shutting down', 503);
     const current = id ? this.automation(id) : undefined;
+    if (body.workflow != null && (body.followUp !== undefined || creator.createdBySessionId || current?.createdBySessionId)) {
+      throw new AppError('INVALID_INPUT', 'Only an owner automation can start a workflow');
+    }
     if (body.followUp !== undefined) {
       if (current) throw new AppError('INVALID_INPUT', 'followUp cannot be changed');
       const raw = (body.followUp && typeof body.followUp === 'object' ? body.followUp : {}) as Record<string, unknown>;
@@ -112,9 +134,15 @@ export class AutomationEngine {
     let projectId = current?.projectId;
     if (body.projectId !== undefined) projectId = body.projectId === null || body.projectId === '' ? undefined : requireString(body.projectId, 'projectId', 100);
     if (projectId && projectId !== current?.projectId) this.deps.store.getProject(projectId);
+    const ref = body.workflow === undefined ? current?.workflow : body.workflow;
+    const workflow = ref == null ? undefined : this.resolveWorkflow(ref, projectId);
+    if (workflow && (body.isolate || body.target !== undefined || prompt.length > WORKFLOW_BUDGET.promptChars)) {
+      throw new AppError('INVALID_INPUT', 'A workflow uses its own steps and input limit');
+    }
     const triggers = body.triggers === undefined ? current?.triggers ?? [] : parseTriggers(body.triggers);
     if (triggers.length && !projectId) throw new AppError('INVALID_INPUT', 'Choose a project for an automation that runs by itself');
-    const delivery = body.delivery === undefined ? current?.delivery ?? 'new' : body.delivery;
+    const delivery = body.delivery === undefined ? (workflow ? 'new' : current?.delivery ?? 'new') : body.delivery;
+    if (workflow && delivery !== 'new') throw new AppError('INVALID_INPUT', 'A workflow starts a new run each time');
     if (delivery !== 'new' && delivery !== 'same') throw new AppError('INVALID_INPUT', 'delivery must be new or same');
     const catchUp = body.catchUp === undefined ? current?.catchUp ?? 'latest' : body.catchUp;
     if (catchUp !== 'latest' && catchUp !== 'skip') throw new AppError('INVALID_INPUT', 'catchUp must be latest or skip');
@@ -136,6 +164,13 @@ export class AutomationEngine {
       ...(next ? { nextRunAt: next } : {}),
       createdAt: current?.createdAt ?? stamp.toISOString(), updatedAt: stamp.toISOString(),
     };
+    if (workflow) {
+      item.workflow = { definitionId: workflow.id, version: workflow.version };
+      delete item.isolate;
+      delete item.lastSessionId;
+      for (const key of ['backendId', 'backendProfileId', 'model', 'mode', 'approval'] as const) delete item[key];
+    } else delete item.workflow;
+    if (!workflow || current?.projectId !== projectId) delete item.lastWorkflowRunId;
     if (!projectId) delete item.projectId;
     if (!item.isolate) delete item.isolate;
     // Another project must not keep sending into the old project's conversation.
@@ -200,7 +235,8 @@ export class AutomationEngine {
       const next: Automation = { ...current, lastRunAt: record.at, lastResult: record.result };
       if (record.result === 'failed' && record.error) next.lastError = record.error; else delete next.lastError;
       // A launch that finished after the project was changed must not restore a conversation of the old one.
-      if (record.sessionId && current.projectId === automation.projectId) next.lastSessionId = record.sessionId;
+      if (record.sessionId && !current.workflow && current.projectId === automation.projectId) next.lastSessionId = record.sessionId;
+      if (record.workflowRunId && current.workflow && current.projectId === automation.projectId) next.lastWorkflowRunId = record.workflowRunId;
       this.automationStore.put(next);
     });
     return record;
@@ -229,6 +265,22 @@ export class AutomationEngine {
     const previous = automation.lastSessionId;
     if (previous && this.sessionBusy(previous)) return skip('busy');
     try {
+      if (automation.workflow) {
+        const workflows = this.workflows();
+        if (automation.lastWorkflowRunId) {
+          try {
+            const last = workflows.get(automation.lastWorkflowRunId);
+            if (['running', 'paused', 'waiting'].includes(last.status)) return skip('busy');
+          } catch (error) {
+            // A completed run may already have aged out of the bounded history.
+            if (!(error instanceof AppError && error.statusCode === 404)) throw error;
+          }
+        }
+        return this.deps.store.transaction(() => {
+          const run = workflows.start({ ...automation.workflow!, projectId, requestId: `automation:${runId}`, input: renderPrompt(automation, project) });
+          return this.settle(automation, { ...base, result: 'started', workflowRunId: run.id, workflowProjectId: projectId });
+        });
+      }
       const reuse = automation.delivery === 'same' && previous ? (() => { try { const session = this.deps.store.getSession(previous); return session.archivedAt || session.handedOffTo ? undefined : session; } catch { return undefined; } })() : undefined;
       if (reuse) {
         const run = this.host.send(reuse.id, renderPrompt(automation, this.deps.store.getProject(reuse.projectId)), commandId);
@@ -357,7 +409,7 @@ export class AutomationEngine {
     for (const listed of this.automationStore.due(at.toISOString())) {
       // Earlier launches await I/O; another request may have edited or deleted a later row.
       if (this.host.isClosed()) return;
-      if (listed.followUp) continue;
+      if (listed.followUp || (listed.workflow && !this.deps.workflows?.())) continue;
       const slot = this.claim(listed.id, at);
       if (!slot) continue;
       const kind = this.slotKind(slot.automation, slot.due, at, slot.late);

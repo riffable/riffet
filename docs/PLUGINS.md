@@ -213,6 +213,23 @@ Mac：插件设置属于 M 类，原生插件页按单行显示文本字段，�
 
 结果含 `text`。提供商上报时附带 `model` 和 `usage`，后者按未命中缓存的输入 `input`、输出 `output`、缓存读 `cacheRead`、缓存写 `cacheWrite` 分列。缺测字段留空。输出到达上限时 `cutOff: true`，保留部分文本和用量。
 
+## 工作流（`host.workflows`）
+
+内置、开发包或明确受信任的安装包通过可选的 `host.workflows` 访问本机工作流。用户在定义中配置 `allowedPlugins`，默认列表为空。只有最新版本授权的插件可以发起该版本。移除授权后，旧运行的查询也关闭。
+
+```ts
+const workflows = host.workflows;
+const selected = workflows?.list(projectId).find(item => item.id === definitionId);
+if (workflows && selected) {
+  const run = workflows.start({ projectId, definitionId, version: selected.version, input, requestId });
+  const current = workflows.get(run.id);
+}
+```
+
+插件只传本次输入与稳定的请求 ID。工作流引擎按插件区分请求，保留期内相同请求返回同一次运行。查询仅限本插件发起的运行。整组完成、定义版本仍一致且没有追加或替换步骤时，才返回 Agent 产出。其他情况只返回状态。
+
+宿主沿用插件激活周期的 `AbortSignal`，停用插件会收回旧句柄。授权与运行状态分别由工作流定义、运行记录提供，插件没有额外的授权副本。验证覆盖跨插件查询、重复请求、收回授权和停用后的访问。
+
 ## 运行 Agent（`host.agents`）
 
 进程内插件可调用 `host.agents.run({ target, prompt, onProgress })`。每次回调给出本轮的 `sessionId`、`runId`、`status` 和截至当前的回答正文 `answer`。插件显示流式回答时用新的 `answer` 替换旧值。可选的 `activeTool` 和 `stepCount` 分别表示当前活动和已出现的工具或思考步骤数。`onProgress` 可以省略，`run()` 的 Promise 仍返回本轮结果。

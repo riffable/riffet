@@ -126,6 +126,16 @@ msgstr "Agents and models"
 msgid "Agent 会在所选目录里读写文件"
 msgstr "The Agent reads and writes files in the chosen directory"
 
+#: src/app/SessionInfo.tsx
+#: src/app/sidebarDestinations.ts
+#: src/app/Workbench.tsx
+#: src/app/workbenchPalette.tsx
+#: src/app/workspace/PaneTabBar.tsx
+#: src/app/workspace/PaneTabItems.tsx
+#: src/app/workspace/WorkspaceCanvas.tsx
+msgid "Agent 协作"
+msgstr "Flows"
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "Agent 等待审批、提问或完成时"
 msgstr "When an agent needs approval, has a question, or finishes"

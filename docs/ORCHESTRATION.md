@@ -66,6 +66,8 @@
 
 - 触发器：`{kind: 'once', at, timeZone?}` 只运行一次；`{kind: 'cron', cron, timeZone}` 按创建者的 IANA 时区重复，与服务器所在时区无关（Riffet 可以部署在任意服务器上）。每条最多 4 个触发器，下次时间取最早的一个。有触发器时必须有 `projectId`。
 - cron 为五段格式（分 时 日 月 周），支持 `*`、范围、列表、步长和 `@hourly`/`@daily`/`@weekly`/`@monthly`。日与周都不以 `*` 开头时任一匹配即运行；任一以 `*` 开头（包括 `*/2`）时两者都需匹配，遵循 [Cronie 的 Vixie cron 兼容规则](https://github.com/cronie-crond/cronie/blob/master/src/cron.c)。夏令时跳过的时刻不运行，重复的时刻只运行一次。解析器在本地实现，没有新增依赖。
+- 工作流自动化引用同项目的 `workflow: { definitionId, version }`，每次运行把展开占位符后的 `prompt` 交给指定版本。触发条件、补跑和运行历史沿用自动化。每次创建独立运行，不能同时指定会话目标、隔离目录或后续消息。经链接无法创建、编辑、删除或运行含本地成员或插件授权的工作流自动化。
+- `AutomationEngine` 复用已有触发器和 `Store.transaction`，自动化记录上次的 `lastWorkflowRunId`，历史按 `workflowRunId` 关联。执行状态归工作流，等待和暂停期间都算忙。测试覆盖同一命令重放、定时触发、版本固定和项目隔离。上游工作流状态直接决定能否再次启动，无需另一套定时器。
 - `delivery`：`new` 每次开新会话（`origin: {kind: 'automation', automationId}`）；`same` 在上次运行的会话里继续，那个会话归档、交接或删除后再开新会话。`{{date}}`、`{{project}}` 在运行时按触发器的时区填入，没有时区时用服务器时区。
 - `followUp: {sessionId, by}` 是某个会话的后续：只有一个 `once` 触发器，不能手动运行，待运行的 `by: 'user'` 后续仅可修改触发时间，运行时是该会话里的一轮，不会开新会话，会话不可用时记为失败。`by: 'agent'` 来自 `schedule_wakeup`，消息带唤醒说明，`commandId` 为 `wakeup-<id>`；`by: 'user'` 是输入框的「稍后发送」（设置 `composerSendLater` 打开后才显示），原样发送 `prompt` 与 `input` 里的附件、文件引用和会话引用，`commandId` 为 `follow-up-<id>`；会话引用在安排时冻结，附件在运行前不会被清理。运行过或取消的后续不再出现在列表里，保留 7 天供 `list_wakeups` 查看后删除；删除 agent 后续等同取消。上限沿用唤醒：每会话 20 个待运行、全部 500 个、agent 最远 30 天。其他自动化最多 250 个。
 - 调度：到期记录先写入下一次时间再启动，同一时间点最多运行一次。上一次的会话仍在运行时本次记为 `skipped`（`reason: 'busy'`），不排队。停机错过的时间点：`catchUp: 'latest'`（自动化默认）在 7 天内补跑最近一次，`skip`（后续默认）超过 1 小时记为 `missed`。项目不可用记为 `skipped`（`reason: 'project-unavailable'`）；后续的会话不可用记为 `failed`（`reason: 'session-unavailable'`）。已经到点的用户后续不能再取消（409）。

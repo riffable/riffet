@@ -1561,3 +1561,13 @@ export const PROSE_BUDGET = {
   streamingThrottleMaxMs: 1_000,
 } as const;
 
+
+/** Per plan/run bounds and history retained per project. */
+export const WORKFLOW_BUDGET = {
+  /** Per open editor. Keep coordinates in a range with reliable CSS pixel precision. */
+  editorHistory: 64, canvasExtent: 1_000_000,
+  importBytes: 2 * MIB,
+  steps: 24, attempts: 64, parallel: 5, rounds: 4, keptRuns: 50, keptVersions: 20,
+  promptChars: 12_000, answerChars: 8_000, definitions: 64, messages: 100, messageChars: 2_000,
+  active: 8, historyPreviewChars: 240, pollMs: 3_000,
+} as const;

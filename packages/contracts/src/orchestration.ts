@@ -46,6 +46,9 @@ export interface Automation extends LaunchTarget {
   id: string; name: string; prompt: string;
   /** Where runs start. Unset: chosen at each run by hand; a trigger needs one. */
   projectId?: string;
+  /** A saved version in this project. Each firing has a separate workflow run. */
+  workflow?: { definitionId: string; version: number };
+  lastWorkflowRunId?: string;
   /** Run each time in a fresh worktree of the project instead of its own checkout. */
   isolate?: boolean;
   triggers: AutomationTrigger[];
@@ -80,7 +83,7 @@ export interface AutomationRun {
   reason?: 'busy' | 'offline' | 'project-unavailable' | 'session-unavailable';
   /** What a failed run failed with. */
   error?: string;
-  sessionId?: string; runId?: string;
+  sessionId?: string; runId?: string; workflowRunId?: string; workflowProjectId?: string;
 }
 /** One review remark on a diff line or range, sent back to the agent as a message. */
 export interface ReviewComment { path: string; line?: number; endLine?: number; body: string; quote?: string; }

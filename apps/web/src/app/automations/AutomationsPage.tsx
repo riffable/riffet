@@ -15,6 +15,7 @@ import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, formatDateTime, newId } from '@/lib/utils';
 import { PageScaffold } from '../PageScaffold';
 import { ServerAction } from '../ServerAvailability';
+import { useCollaborationNavigation } from './workflows/navigation';
 import { useServerAvailability } from '../state/serverAvailability';
 import { automationKind, describeTrigger, formatWhen } from './automation';
 import { AutomationEditor, type AutomationEditorState } from './AutomationEditor';
@@ -86,6 +87,8 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
+  const open = useCollaborationNavigation();
+  const openWorkflow = (projectId: string, runId: string) => open({ projectId, runId });
   const [automations, setAutomations] = useState<Automation[]>();
   const [runs, setRuns] = useState<AutomationRun[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -132,7 +135,9 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
     try {
       const result = await api.runAutomation(item.id, { ...ids, ...(projectId ? { projectId } : {}) });
       requests.current.delete(key);
-      if (result.result === 'started' && result.sessionId) {
+      if (result.workflowRunId && item.projectId) {
+        openWorkflow(item.projectId, result.workflowRunId);
+      } else if (result.result === 'started' && result.sessionId) {
         const sessionId = result.sessionId;
         toast.success(t`已运行「${item.name}」`, { action: { label: t`打开`, onClick: () => onOpenSession(sessionId) } });
       }
@@ -175,7 +180,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
   const subOf = (item: Automation) => {
     const trigger = item.triggers[0];
     const where = item.followUp ? sessionById.get(item.followUp.sessionId)?.title : projectName(item.projectId);
-    return [trigger ? describeTrigger(trigger) : undefined, where].filter(Boolean).join(' · ');
+    return [item.workflow ? t`Agent 协作 v${item.workflow.version}` : undefined, trigger ? describeTrigger(trigger) : undefined, where].filter(Boolean).join(' · ');
   };
   const serverOffline = useServerAvailability().offline;
   const menu = (item: Automation) => (
@@ -185,6 +190,7 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
         <DropdownMenuItem variant="danger" disabled={serverOffline} onSelect={() => void remove(item)}><IconX /><Trans context="tasks-cancel-action">取消</Trans></DropdownMenuItem>
       </> : <>
         <DropdownMenuItem disabled={serverOffline || Boolean(running)} onSelect={() => item.projectId ? void run(item) : setChoosing(item)}><IconPlay /><Trans>立即运行</Trans></DropdownMenuItem>
+        {item.lastWorkflowRunId && item.projectId && <DropdownMenuItem onSelect={() => openWorkflow(item.projectId!, item.lastWorkflowRunId!)}><IconArrowLeft className="rotate-180" />{t`打开上次的协作`}</DropdownMenuItem>}
         {hasSession(item.lastSessionId) && <DropdownMenuItem onSelect={() => onOpenSession(item.lastSessionId!)}><IconArrowLeft className="rotate-180" /><Trans>打开上次的会话</Trans></DropdownMenuItem>}
         <DropdownMenuItem disabled={serverOffline} onSelect={() => setEditing({ automation: item })}><IconPencilLine /><Trans>编辑</Trans></DropdownMenuItem>
         {!item.triggers.length && <DropdownMenuItem disabled={serverOffline} onSelect={() => setEditing({ automation: item, focus: 'when' })}><IconCalendarClock /><Trans>添加计划</Trans></DropdownMenuItem>}
@@ -296,7 +302,8 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
                 {knownRuns.map((item) => {
                   const name = nameById.get(item.automationId)!;
                   const reason = reasonText(item);
-                  const openable = hasSession(item.sessionId);
+                  const projectId = item.workflowProjectId ?? (item.workflowRunId && automations?.find(task => task.id === item.automationId)?.projectId);
+                  const open = projectId ? () => openWorkflow(projectId, item.workflowRunId!) : hasSession(item.sessionId) ? () => onOpenSession(item.sessionId!) : undefined;
                   const tone = item.result === 'started' ? 'text-success' : item.result === 'failed' ? 'text-danger' : item.result === 'missed' ? 'text-warning' : 'text-fg-4';
                   const body = (
                     <>
@@ -309,8 +316,8 @@ export function AutomationsPage({ projects, project, sessions, backends, enterBe
                     </>
                   );
                   const rowClass = 'flex min-h-12 w-full items-center gap-3 px-4 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus max-md:px-3';
-                  return openable
-                    ? <button key={item.id} type="button" onClick={() => onOpenSession(item.sessionId!)} className={cn(rowClass, 'transition-colors hover:bg-hover')}>{body}</button>
+                  return open
+                    ? <button key={item.id} type="button" onClick={open} className={cn(rowClass, 'transition-colors hover:bg-hover')}>{body}</button>
                     : <div key={item.id} className={rowClass}>{body}</div>;
                 })}
               </div>

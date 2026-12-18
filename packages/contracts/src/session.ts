@@ -240,7 +240,7 @@ export interface ExternalSessionDirectory {
  * conversation opened from a linked server's workbench (docs/SERVER-LINKS.md §4); `serverId` names that server.
  */
 export interface SessionOrigin {
-  kind: 'fork' | 'handoff' | 'attempt' | 'automation' | 'template' | 'schedule' | 'discussion' | 'channel' | 'assistant' | 'council' | 'call' | 'room' | 'link' | 'plugin';
+  kind: 'fork' | 'handoff' | 'attempt' | 'automation' | 'template' | 'schedule' | 'discussion' | 'channel' | 'assistant' | 'council' | 'call' | 'room' | 'link' | 'plugin' | 'flow-edit';
   /**
    * An IM chat the conversation was opened from (docs/design/channels.md). `audience: 'public'`: opened in a group
    * or another person's private chat, so a team member launches without the owner's profile and its memory, and the
@@ -249,7 +249,9 @@ export interface SessionOrigin {
   channel?: { kind: string; account: string; chatId: string; audience?: 'public' };
   /** The plugin that opened this conversation via `host.agents` (docs/PLUGIN_ARCHITECTURE.md). */
   pluginId?: string;
-  sessionId?: string; runId?: string; groupId?: string; automationId?: string;
+  /** Owner of an editing conversation, local to its project. Linked sessions keep their link origin. */
+  workflowEditorId?: string;
+  sessionId?: string; runId?: string; groupId?: string; workflowProjectId?: string; automationId?: string;
   /** The linked server a `link` conversation was opened from. */
   serverId?: string;
   /** Set on conversations opened before templates and schedules became automations (0.7). */

@@ -66,6 +66,7 @@ export interface NativeSessionCreateInput extends NativeOutboxRecovery {
   agentMemberId?: string;
   /** Optional initial Model Chat configuration applied before the first turn dispatches. */
   chatConfig?: ModelChatConfigPatch;
+  workflowEditorId?: string;
   initialMessage: NativeMessageInput;
 }
 

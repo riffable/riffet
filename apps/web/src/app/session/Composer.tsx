@@ -7,7 +7,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
-import type { PromptContextReference } from '@/lib/api';
+import { isAgentReference, type PromptContextReference } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { usePlugins } from '@/lib/plugins';
 import { isTextField, keepsComposerFocus, pressTarget } from '@/lib/tap-focus';
@@ -21,6 +21,8 @@ import { useComposerAtomicMentions } from './useComposerAtomicMentions';
 import { ComposerAttachments } from './ComposerAttachments';
 import { ComposerActionButton, ComposerLeadingActions, ComposerWindowDropOverlay } from './ComposerControls';
 import { acknowledgeRecoveredCreationDraft, readDraft, readVoiceMode, writeDraft, writeVoiceMode } from './composerDraft';
+import { useComposerCollaboration } from './composerCollaboration';
+import { ComposerCollaborationMenu } from './ComposerCollaborationMenu';
 import { ComposerFullscreen } from './ComposerFullscreen';
 import { shouldForwardWheel } from './composerFullscreenGeometry';
 import { readEnterKeyBehavior, type EnterKeyBehavior } from './composerKeyboard';
@@ -329,7 +331,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const switchSettling = useSwitchSettling();
   const draftEmpty = hold ? hold.emptyDraft : !text;
   const holdInFooter = voice && !draftEmpty;
-  const compact = isMobile && variant === 'dock' && !focused && !mobileSettingsOpen && !dragging && !dictating && !voice
+  const collaboration = useComposerCollaboration(props, mountedRef);
+  const compact = !collaboration.choice && isMobile && variant === 'dock' && !focused && !mobileSettingsOpen && !dragging && !dictating && !voice
     && !text && !quotes.length && !attachments.length && !references.length && !uploading && !draftAtRisk;
   /**
    * Entrance motion for the controls the compact/full toggle adds.
@@ -350,7 +353,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const heldFeedback = useHeld(props.feedback);
   const minimumHeight = variant === 'hero' ? 76 : compact ? 44 : 52;
   const maximumHeight = props.embedded ? 120 : variant === 'hero' ? 320 : 240;
-  const effectiveSubmitIntent = props.submitIntent === 'steer' && (!props.canSteerDraft || props.canSteerDraft({
+  const effectiveSubmitIntent = !collaboration.choice && props.submitIntent === 'steer' && (!props.canSteerDraft || props.canSteerDraft({
     text: joinQuotes(quotes, text),
     attachments,
     pendingUploads,
@@ -495,6 +498,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       onPress={holdPress} onZone={holdZone} onEnd={holdEnd} />
   );
 
+  const insertMention = () => {
+    const caret = textareaRef.current?.selectionStart ?? textRef.current.length;
+    const prefix = caret > 0 && !/\s/.test(textRef.current[caret - 1]!) ? ' @' : '@';
+    updateText(textRef.current.slice(0, caret) + prefix + textRef.current.slice(caret));
+    setTrigger({ type: 'mention', query: '', start: caret + prefix.length - 1 });
+    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret + prefix.length, caret + prefix.length); });
+  };
   const removeReference = (index: number) => {
     updateReferences(referencesRef.current.filter((_, itemIndex) => itemIndex !== index));
     refocusDraft();
@@ -575,7 +585,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     saveDraft,
     currentDraft,
     setFocused,
-    onSubmit: props.onSubmit,
+    onSubmit: collaboration.choice ? collaboration.submit : props.onSubmit,
     onSendLater: props.onSendLater,
     onSubmitPersisted: props.onSubmitPersisted,
     onError,
@@ -853,13 +863,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               fileInputRef={fileInputRef}
               reselectUploadKeyRef={reselectUploadKeyRef}
               ingestFiles={ingestFiles}
-              onInsertMention={() => {
-                const caret = textareaRef.current?.selectionStart ?? textRef.current.length;
-                const prefix = caret > 0 && !/\s/.test(textRef.current[caret - 1]!) ? ' @' : '@';
-                updateText(textRef.current.slice(0, caret) + prefix + textRef.current.slice(caret));
-                setTrigger({ type: 'mention', query: '', start: caret + prefix.length - 1 });
-                requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret + prefix.length, caret + prefix.length); });
-              }}
+              onInsertMention={insertMention}
               onToggleVoice={() => setVoiceMode(!voice)}
             />
             {holdInFooter && holdBar(false, 'flex-1')}
@@ -873,7 +877,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             </OfflineActionTip>}
             {props.onSendLater && !compact && (
               <SendLaterMenu
-                disabled={sendLaterDisabled}
+                disabled={sendLaterDisabled || Boolean(collaboration.choice && !scheduledAt)}
                 scheduledAt={scheduledAt}
                 onClearSchedule={() => setScheduledAt(null)}
                 onPick={(at) => {
@@ -929,6 +933,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}
               {!isMobile && props.endPickers && <span className="hidden min-w-0 md:inline-flex">{props.endPickers}</span>}
+              {props.collaboration && props.agentMentions && !compact && (collaboration.guests.length > 0 || collaboration.choice) && (
+                <ComposerCollaborationMenu key={props.recipientSessionId ?? projectId}
+                  state={collaboration} host={props.collaboration} source={props.agentMentions}
+                  disabled={serverActionDisabled || submitting || Boolean(scheduledAt)}
+                  onAdd={insertMention}
+                  onEdit={(index, next) => {
+                    const refIndex = references.findIndex(ref => isAgentReference(ref) && ref === collaboration.guests[index]);
+                    if (refIndex >= 0) changeReference(refIndex, next);
+                    else collaboration.setGuest(index, next);
+                  }} />
+              )}
               {modelLeadsRow && fullscreenToggle}
               {(!compact || showStop) && (
                 <ComposerActionButton

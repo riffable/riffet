@@ -317,11 +317,12 @@ export class OrchestrationService {
    * A conversation the server opens on someone's behalf, like the 助理's background runs (docs/ASSISTANT.md §7):
    * resolved as the composer would, with [origin] recorded. The same [ids] return the conversation the first try made.
    */
-  async start(body: NativeSessionRequest, text: string, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource }): Promise<Session> {
+  async start(body: NativeSessionRequest, text: string, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource; beforeLaunch?: () => void }): Promise<Session> {
     const { session } = await this.withOperation(`launch:${ids.sessionId}`, async () => {
       const again = this.relaunched(ids, origin, body.projectId);
       if (again) return again;
       const input = await resolveNativeSessionInput(this.deps, body);
+      options?.beforeLaunch?.();
       return this.launch(input, text, origin, ids, undefined, options?.titleSource);
     });
     return session;
@@ -598,7 +599,12 @@ export class OrchestrationService {
 
   // ---- Automations (docs/ORCHESTRATION.md §5) --------------------------------------------------
 
+  resolveWorkflow(value: unknown, projectId: string | undefined) { return this.automationsEngine.resolveWorkflow(value, projectId); }
   automations(): Automation[] { return this.automationsEngine.automations(); }
+  /** In-use versions cannot be pruned or removed until the automation is deleted or retargeted. */
+  workflowVersionsInUse(definitionId: string): number[] {
+    return this.automations().flatMap(item => item.workflow?.definitionId === definitionId ? [item.workflow.version] : []);
+  }
   automation(id: string): Automation { return this.automationsEngine.automation(id); }
   runs(automationId?: string, limit = 50, visibleIds?: readonly string[]): AutomationRun[] { return this.automationsEngine.runs(automationId, limit, visibleIds); }
   saveAutomation(id: string | undefined, body: Record<string, unknown>, creator: { createdBySessionId?: string } = {}, frozen?: FrozenInput): Automation {

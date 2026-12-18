@@ -55,6 +55,7 @@ export function startingStopRun(runs: readonly Run[], status: NativeStatus, cont
  * outcome is unknown. Every command reads the store when it runs rather than a rendered copy, and
  * drops its answer once the view has moved to another conversation.
  */
+// Explicit Agent collaborations own their own submissions. Native stop/retry applies only to this session's original Run.
 export function useNativeRunCommands({ session, store, tracking, latest, control, connected, capabilities }: NativeRunCommandOptions) {
   const stores = useOptionalStores();
   const [recoveries, setRecoveries] = useState<Record<string, NativeRunRecovery>>({});

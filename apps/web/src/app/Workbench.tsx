@@ -88,6 +88,7 @@ import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
 const InboxPage = lazy(() => import('./work-items/InboxPage').then((module) => ({ default: module.InboxPage })));
 const WorkItemsPage = lazy(() => import('./work-items/WorkItemsPage').then((module) => ({ default: module.WorkItemsPage })));
+const CollaborationPage = lazy(() => import('./automations/workflows/CollaborationPage'));
 const AutomationsPage = lazy(() => import('./automations/AutomationsPage').then((module) => ({ default: module.AutomationsPage })));
 const CouncilPage = lazy(() => import('./council/CouncilPage').then((module) => ({ default: module.CouncilPage })));
 const ExtensionsPage = lazy(() => import('./extensions/ExtensionsPage').then((module) => ({ default: module.ExtensionsPage })));
@@ -143,6 +144,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const statsOpen = useNav((state) => state.statsOpen);
   const inboxOpen = useNav((state) => state.inboxOpen);
   const tasksOpen = useNav((state) => state.tasksOpen);
+  const collaborationsOpen = useNav(state => state.collaborationsOpen);
+  const collaboration = useUi(state => state.collaboration);
+  useEffect(() => {
+    if (!collaborationsOpen && collaboration) ui.set({ collaboration: undefined });
+  }, [collaborationsOpen, collaboration, ui]);
   const automationsOpen = useNav((state) => state.automationsOpen);
   const councilOpen = useNav((state) => state.councilOpen);
   const councilState = useCouncil((state) => councilAttention(state.items));
@@ -408,7 +414,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const openMainView = (viewId: string) => {
     void nav.navigate(() => { nav.openMainView(viewId); ui.setMobileSidebar(false); }, { history: 'push' });
   };
-  const pageOpen = settingsAsPage || pluginsOpen || statsOpen || inboxOpen || tasksOpen || automationsOpen || councilOpen || extensionsOpen || marksOpen || designOpen || Boolean(mainViewId);
+  const pageOpen = settingsAsPage || pluginsOpen || statsOpen || inboxOpen || tasksOpen || collaborationsOpen || automationsOpen || councilOpen || extensionsOpen || marksOpen || designOpen || Boolean(mainViewId);
   /** Every page that covers the conversation, the attempts comparison included. */
   const anyPageOpen = pageOpen || Boolean(attemptsGroupId);
   const sidebarSelectedSessionId = anyPageOpen ? '' : session?.id ?? '';
@@ -417,12 +423,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const assistantPage = Boolean((activeMember || isAssistantProject(project)) && !anyPageOpen);
   const useWorkspaceCanvas = desktop && !missingHome && Boolean(session) && !anyPageOpen && !assistantPage && !Boolean(activeMember && project);
   const workspaceMultiPane = desktop && workspacePanes.length > 1;
-  const workspaceHasNonSession = desktop && workspacePanes.some((pane) => pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review'));
+  const workspaceHasNonSession = desktop && workspacePanes.some((pane) => pane.tabs.some((tab) => tab.kind !== 'session'));
   const stripTabs = tabbed && tabStyle === 'strip' && !workspaceMultiPane && !workspaceHasNonSession;
   const inlineTabs = tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas;
   // On the 助理 page the inline style has no tab bar to host the header's actions, so the header keeps its own row.
   const tabChrome = useMemo(() => (tabbed && (stripTabs || inlineTabs)) ? { actions: tabActions } : null, [tabbed, stripTabs, inlineTabs, tabActions]);
-  useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件中心` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
+  useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件中心` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : collaborationsOpen ? t`Agent 协作` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
 
   const upsertSession = lists.upsertSession;
   const upsertTerminal = lists.upsertTerminal;
@@ -781,6 +787,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onEditMember={(member) => { openMemberConfig(member.id); ui.setMobileSidebar(false); }}
       onDeleteMember={deleteMember}
       {...(workItemsSupported ? { onOpenTasks: () => openPage('tasks'), tasksActive: tasksOpen, tasksCount: tasksAttentionCount } : {})}
+      onOpenCollaborations={() => openPage('collaborations')}
+      collaborationsActive={collaborationsOpen}
       onOpenAutomations={() => openPage('automations')}
       onOpenCouncil={() => openPage('council')}
       councilActive={councilOpen}
@@ -1072,6 +1080,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         onStart={startWorkItem}
       />
     );
+  } else if (collaborationsOpen) {
+    const close = () => nav.back(() => nav.set({ collaborationsOpen: false }));
+    content = <CollaborationPage key={collaboration?.visitId ?? 'library'} {...collaboration}
+      onUse={collaboration?.onUse ? plan => { collaboration.onUse?.(plan); close(); } : undefined}
+      onClose={close} onOpenSession={openSessionById} onToggleSidebar={desktop ? expandSidebar : openMobileSidebar} />;
   } else if (automationsOpen) {
     content = (
       <AutomationsPage

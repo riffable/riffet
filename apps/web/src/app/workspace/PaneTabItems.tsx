@@ -6,7 +6,7 @@ import { AgentLogo } from '@/components/AgentLogo';
 import {
   IconFolder,
   IconGitBranch,
-  IconGitCompare,
+  IconGitCompare, IconUsers,
   IconLink,
   IconMessageSquareText,
   IconServer,
@@ -286,10 +286,11 @@ export function ReviewTabItem({
   onCloseTab,
   onMenu,
 }: SharedTabEvents & {
-  tab: Extract<WorkspaceTab, { kind: 'review' }>;
+  tab: Extract<WorkspaceTab, { kind: 'review' | 'collaboration' }>;
 }) {
   const { t } = useLingui();
-  const title = t`文件改动`;
+  const title = tab.kind === 'collaboration' ? t`Agent 协作` : t`文件改动`;
+  const Icon = tab.kind === 'collaboration' ? IconUsers : IconGitCompare;
   return (
     <div
       role="tab"
@@ -320,7 +321,7 @@ export function ReviewTabItem({
       className={paneTabClass({ active, preview: tab.preview, paneFocused })}
     >
       <span className="grid size-3.5 shrink-0 place-items-center">
-        <IconGitCompare className="size-3.5 text-accent" aria-hidden />
+        <Icon className="size-3.5 text-accent" aria-hidden />
       </span>
       <span className={cn('min-w-0 flex-1 truncate', tab.preview && 'italic')}>{title}</span>
       <span className="grid size-5 shrink-0 place-items-center">

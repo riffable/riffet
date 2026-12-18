@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WorkItemService } from './service.js';
+import { Store } from '../store.js';
 import { createApp } from '../app.js';
 import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
@@ -441,4 +443,30 @@ describe('work items', () => {
     expect((await call('PATCH', `/api/work-items/${impl.id}`, { blockedBy: null })).statusCode).toBe(200);
     await vi.waitFor(() => expect(store.listSessions().filter(session => session.workItemId === impl.id)).toHaveLength(1));
   });
+});
+
+it('records recovered workflow deliveries once, only on the original task, without accepting them', () => {
+  const store = new Store(':memory:');
+  const board = new WorkItemService(store);
+  try {
+    const project = store.createProject('/tmp', 'Workflow');
+    const session = store.createSession({ projectId: project.id, kind: 'native' });
+    const item = board.create({ title: 'Test', projectId: project.id, status: 'doing' });
+    board.attachSession(session.id, item.id);
+    const run = { id: 'workflow-1', projectId: project.id, sessionId: session.id, workItemId: item.id, status: 'completed' as const, updatedAt: new Date().toISOString() };
+    const connect = () => board.connectWorkflows({ onChange: () => () => {}, getWorkItemRuns: () => [run] });
+    connect();
+    connect();
+    expect(board.get(item.id)).toMatchObject({ status: 'doing' });
+    expect(board.events(item.id).filter(e => e.kind === 'comment')).toHaveLength(1);
+    expect(board.submit(session.id, { summary: 'Ready' }).submission?.workflowRunIds).toEqual([run.id]);
+    expect(board.submit(session.id, { summary: 'Again' }).submission?.workflowRunIds).toBeUndefined();
+    board.attachSession(session.id, undefined);
+    run.id = 'workflow-2';
+    connect();
+    expect(board.events(item.id).filter(e => e.kind === 'comment')).toHaveLength(1);
+  } finally {
+    board.close();
+    store.close();
+  }
 });

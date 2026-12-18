@@ -66,12 +66,14 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       return {revision:store.listRevision,sessions,...(removed.length?{removed}:{})};
     });
   });
-  app.post<{Body:{projectId?:string;projectless?:boolean;kind:SessionKind;title?:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;resumePicker?:boolean;clientSessionId?:string;workItemId?:string;agentMemberId?:string|null;chatConfig?:ModelChatConfigPatch;initialMessage?:NativeMessageBody}&RequestedNativeSession}>('/api/sessions',async(request,reply)=>{
+  app.post<{Body:{projectId?:string;projectless?:boolean;kind:SessionKind;title?:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;resumePicker?:boolean;clientSessionId?:string;workItemId?:string;agentMemberId?:string|null;chatConfig?:ModelChatConfigPatch;initialMessage?:NativeMessageBody;workflowEditorId?:string}&RequestedNativeSession}>('/api/sessions',async(request,reply)=>{
     const create=async()=>{
     const body=request.body;
     try {
     if (!body||body.kind!=='native') throw new AppError('INVALID_SESSION_KIND','Choose a native conversation');
     if(body.projectless!==undefined&&typeof body.projectless!=='boolean')throw new AppError('INVALID_SUBMISSION','projectless must be a boolean');
+    if(body.workflowEditorId!==undefined && (!body.initialMessage || body.projectless || body.workItemId))
+      throw new AppError('INVALID_INPUT','Flow editing needs an initial message in a project');
     if(body.projectless===true){
       if(!clientSupportsFeature(request.headers,'projectless-tasks'))throw new AppError('FEATURE_REQUIRED','Update the client to create a task without a project',409);
       if(body.projectId!==undefined||(isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||requestedNativeSessionId(body)!==undefined||body.resumePicker)throw new AppError('INVALID_SUBMISSION','A projectless task must start a new agent conversation without a project');
@@ -122,7 +124,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const member=input.agentMemberId?teamService?.find(input.agentMemberId):teamService?.resolveFor(project);
         if(project.system==='assistant'&&!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
         // Quick chats and standing member conversations are not work on the board.
-        const workItemId=project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
+        const workItemId=input.origin?.workflowEditorId||project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
         if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId,{allowTopic:Boolean(body.agentMemberId)});
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
         let main;
@@ -145,7 +147,9 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     }
     const input=await resolveNativeSessionInput(deps,body,request.headers);
     if(body.chatConfig!==undefined&&((isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||nativeBackends.isModelChat(input.backendId)))deps.chat?.validateConfigPatch(body.chatConfig);
-    const created=store.createSession({...input,kind:body.kind});
+    const created = body.clientSessionId && body.kind === 'native' && !body.chatConfig && !body.resumePicker && !input.nativeSessionId
+      ? store.createIdleNativeSession(requireString(body.clientSessionId,'clientSessionId',100),input,submissionFingerprint({operation:'idle',body,input})).session
+      : store.createSession({...input,kind:body.kind});
     if(body.chatConfig!==undefined&&nativeBackends.isModelChat(created.backendId)&&deps.chat){
       deps.chat.updateConfig(created.id,body.chatConfig,created);
     }

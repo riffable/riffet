@@ -185,6 +185,9 @@ import type { ChannelProvider } from './channels/types.js';
 import type { StartupPhase } from './server-log.js';
 import { registerChannelRoutes } from './channels/routes.js';
 import { RIFFET_MCP_HTTP_ROUTE, RIFFET_MCP_ROUTE, registerRiffetMcpRoutes } from './routes/riffet-mcp.js';
+import { WorkflowService } from './workflows/service.js';
+import { registerWorkflowRoutes } from './routes/workflows.js';
+import { resultReady, turnState } from './agent-calls/state.js';
 import { AgentCallService } from './agent-calls/service.js';
 import { RoomService } from './room/service.js';
 import { SessionMessageService } from './session-messages/service.js';
@@ -391,6 +394,7 @@ export async function createApp(options: AppOptions = {}) {
     if(runStateIs(run,'app.workbenchAppearance.ended','ended')) workbenchAppearance.release(run.id);
   });
   // Agent calls (docs/AGENT-CALLS.md) need the orchestration and the timeline made further down; the MCP tools and delivery reach them through this.
+  let workflowsRef:WorkflowService|undefined;
   let agentCallsRef:AgentCallService|undefined;
   let roomRef:RoomService|undefined;
   let sessionMessagesRef:SessionMessageService|undefined;
@@ -427,7 +431,7 @@ export async function createApp(options: AppOptions = {}) {
     if(info.allowControl!==true) mediaHub.teardownDevice(deviceId);
     return info;
   };
-  const riffetMcp=new RiffetMcpService({terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
+  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},
@@ -442,7 +446,7 @@ export async function createApp(options: AppOptions = {}) {
   const pluginApprovals=new PluginApprovals({db:store.db,pluginName:id=>plugins.pluginName(id),pluginTitle:id=>plugins.pluginTitle(id),
     decide:async(pluginId,id,actionId)=>{const {handler,signal}=await plugins.approvalHandler(pluginId);return handler.decide(id,actionId,{signal});},
     opened:approval=>{void push.approval(approval).catch(()=>undefined);}});
-  const plugins=new PluginRegistry({stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
+  const plugins=new PluginRegistry({workflows:()=>workflowsRef,stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
     accountUsage: [{
       pluginId: 'riffet.codex-account', backendId: 'codex',
       run: (id, ref, signal) => nativeBackends.catalog.runAccountAction('codex', id, ref, signal),
@@ -606,7 +610,7 @@ export async function createApp(options: AppOptions = {}) {
   const offIndexFeed=journalFeed.subscribe((_sessionId,lane)=>lane==='main',batch=>liveIndex.observeEntities(batch.sessionId,latestEvents(batch.items)));
   const offServiceFeed=nativeBackends.readJournal(journalFeed);
   const sessionCommands=new SessionCommands();
-  const orchestration=new OrchestrationService({store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
+  const orchestration=new OrchestrationService({workflows:()=>workflowsRef,store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
   orchestrationRef=orchestration;
   const app=Fastify({logger:options.logger??false,bodyLimit:SERVER_BUDGET.httpBodyLimitBytes,requestTimeout:60_000});
   // Apps reach this port over TLS with the certificate pinned from the pairing code; browsers keep plain HTTP (docs/TRANSPORT-SECURITY.md §3).
@@ -820,6 +824,20 @@ export async function createApp(options: AppOptions = {}) {
     isModelChat:backendId=>nativeBackends.isModelChat(backendId),
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
+  const workflows=new WorkflowService({
+    store,resultReady,turnState,
+    target:(projectId,step,attempt)=>agentCalls.workflowTarget(projectId,step,attempt),
+    launch:(input,prompt,origin,ids,beforeLaunch)=>orchestration.start(input,prompt,origin,ids,{beforeLaunch}),
+    answer:(sessionId,runId)=>agentCalls.answerOf(sessionId,runId),
+    stop:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
+    worktree:projectId=>orchestration.callWorktree(projectId),
+    workItem:id=>workItems.get(id),pinned:id=>orchestration.workflowVersionsInUse(id),
+    log:error=>app.log.warn({err:error},'workflow execution'),
+  });
+  workflowsRef=workflows;
+  workItems.connectWorkflows(workflows);
+  registerWorkflowRoutes(app,workflows,deps);
+  app.addHook('onReady',async()=>{workflows.recover();if(!lite)await orchestration.tick();});
   app.addHook('onClose',async()=>agentCalls.close());
   registerAgentCallRoutes(app,{store,agentCalls});
   const room=new RoomService({
@@ -836,7 +854,7 @@ export async function createApp(options: AppOptions = {}) {
   registerRoomRoutes(app,{store,room,streams});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
-  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},agentCalls,room,conversationRules,riffetMcp,planFiles,
+  const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},workflows,agentCalls,room,conversationRules,riffetMcp,planFiles,
     onCleanupError:(sessionId,error)=>app.log.warn({err:error,sessionId},'deleted conversation file cleanup failed; retrying on next start')});
   deletionRef=deletion;
   // Seat conversations outlive a restart with their discussion; one no seat holds (its discussion is gone, or it was
@@ -1114,11 +1132,11 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }
   });
-  return {app,profile,cacheRegistry,links,registeredRoutes,workItems,pluginApprovals,team,assistant:assistantRef,assistantRuns:runs,assistantDelegations:delegations,channels,contextReferences,store,auth,riffetMcp,devices,push,notices,terminal,nativeBackends,plugins,tasks,dispatch,orchestration,workspace,git,settings,taskWorkspaces,themes,stateDir,timeline,ingest,quickChats};
+  return {app,profile,workflows,cacheRegistry,links,registeredRoutes,workItems,pluginApprovals,team,assistant:assistantRef,assistantRuns:runs,assistantDelegations:delegations,channels,contextReferences,store,auth,riffetMcp,devices,push,notices,terminal,nativeBackends,plugins,tasks,dispatch,orchestration,workspace,git,settings,taskWorkspaces,themes,stateDir,timeline,ingest,quickChats};
 }
 const gzipAsync=promisify(gzip);

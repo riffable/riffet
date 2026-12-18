@@ -1,3 +1,4 @@
+import { WORKFLOW_TOOLS } from './workflow-tools.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { AGENT_CALL_BUDGET, LINK_BUDGET, ROOM_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { DeviceCapability } from '../../../../packages/contracts/src/index.js';
@@ -277,7 +278,7 @@ export const DEVICE_TOOLS: readonly DeviceTool[] = [
   },
 ];
 
-export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, ROOM_READ_TOOL, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...IM_TOOLS, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
+export const CORE_NAMES = new Set([...TOOLS, ...TASK_TOOLS, ...AGENT_TOOLS, ...WORKFLOW_TOOLS, ROOM_READ_TOOL, SESSION_SEND_TOOL, SESSION_LIST_TOOL, ...IM_TOOLS, ...WORKBENCH_TOOLS, ...discoveryTools, deviceAppearanceTool].map(tool => tool.name).concat([...REMOTE_TOOL_NAMES]));
 
 /** `remote_*` as Extensions shows them; a conversation gets them per granted server (`remote.ts#buildRemoteTools`). */
 export const REMOTE_CATALOG: readonly ToolDefinition[] = [

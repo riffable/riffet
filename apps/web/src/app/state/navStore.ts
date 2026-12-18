@@ -41,7 +41,7 @@ type ConversationRoute =
   | { kind: 'session'; sessionId: string; markId?: string };
 
 type PageRoute =
-  | { kind: 'inbox' | 'automations' | 'extensions' | 'marks' }
+  | { kind: 'inbox' | 'collaborations' | 'automations' | 'extensions' | 'marks' }
   | { kind: 'council'; discussionId: string | null }
   | { kind: 'tasks'; taskId?: string }
   | { kind: 'stats'; filters: StatsUiState }
@@ -102,6 +102,8 @@ export interface NavState {
   /** 任务 (docs/TASK-BOARD.md). */
   tasksOpen: boolean;
   taskId?: string;
+  /** Agent 协作. */
+  collaborationsOpen?: boolean;
   /** 自动化. */
   automationsOpen: boolean;
   /** 多模型讨论. */
@@ -148,7 +150,7 @@ export interface NavState {
 }
 
 /** The pages that cover the conversation. */
-export type NavPage = 'stats' | 'inbox' | 'tasks' | 'automations' | 'council' | 'extensions' | 'marks' | 'design' | 'plugins';
+export type NavPage = 'stats' | 'inbox' | 'tasks' | 'collaborations' | 'automations' | 'council' | 'extensions' | 'marks' | 'design' | 'plugins';
 
 /** One way a conversation is shown, by view id: `chat`, `terminal`, or a plugin's `<pluginId>/<name>`. */
 export type SessionView = string;
@@ -213,7 +215,7 @@ function deepLink({ sessionId, projectId, markId }: PageAddress): DeepLink | und
 
 /** Closes every page that covers the conversation, for a destination that is a conversation or project. */
 export const NO_PAGE = {
-  statsOpen: false, inboxOpen: false, tasksOpen: false, automationsOpen: false, councilOpen: false,
+  statsOpen: false, inboxOpen: false, tasksOpen: false, collaborationsOpen: false, automationsOpen: false, councilOpen: false,
   marksOpen: false, designOpen: false, extensionsOpen: false, settingsOpen: false, pluginsOpen: false,
   mainViewId: '', attemptsGroupId: '', taskId: undefined, settingsDetail: undefined, pluginSubpage: undefined,
 } as const satisfies Partial<NavState>;
@@ -247,6 +249,7 @@ function pageOf(state: NavState): PageRoute | undefined {
   if (state.attemptsGroupId) return { kind: 'attempts', groupId: state.attemptsGroupId };
   if (state.inboxOpen) return { kind: 'inbox' };
   if (state.tasksOpen) return { kind: 'tasks', taskId: state.taskId };
+  if (state.collaborationsOpen) return { kind: 'collaborations' };
   if (state.automationsOpen) return { kind: 'automations' };
   if (state.councilOpen) return { kind: 'council', discussionId: state.councilDiscussionId };
 }
@@ -266,6 +269,7 @@ function routeFlags(route: WorkbenchRoute): Partial<NavState> {
     case 'council': return { councilOpen: true, councilDiscussionId: route.discussionId };
     case 'extensions': return { extensionsOpen: true, extensionsMounted: true };
     case 'inbox': return { inboxOpen: true };
+    case 'collaborations': return { collaborationsOpen: true };
     case 'automations': return { automationsOpen: true };
     case 'marks': return { marksOpen: true };
     default: return {};
@@ -324,6 +328,7 @@ function locationFromAddress(address: PageAddress, state: NavState, resumeSelect
   let route: WorkbenchRoute = conversation;
   switch (address.page) {
     case 'inbox':
+    case 'collaborations':
     case 'automations':
     case 'marks':
     case 'extensions':
@@ -439,6 +444,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
   let startingVisitId = opened.visit.id;
   let beforeLeave: BeforeLeave | undefined;
   let beforePluginLeave: BeforeLeave | undefined;
+  let beforeCollaborationLeave: BeforeLeave | undefined;
   let beforeSettingsLeave: BeforeLeave | undefined;
   let pending = false;
   let navigationRevision = 0;
@@ -545,6 +551,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
     const current = store.get();
     const active = current.settingsOpen && beforeSettingsLeave ? [beforeSettingsLeave] : [];
     if (!keepUnderlying) {
+      if (current.collaborationsOpen && beforeCollaborationLeave) active.push(beforeCollaborationLeave);
       if (current.pluginsOpen && beforePluginLeave) active.push(beforePluginLeave);
       if (current.extensionsOpen && beforeLeave) active.push(beforeLeave);
     }
@@ -718,6 +725,11 @@ export function createNavStore(cachedLists?: SelectionLists) {
     },
     registerPluginBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
       beforePluginLeave = confirm ? { confirm, shouldBlock } : undefined;
+    },
+    registerCollaborationBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
+      const guard = confirm ? { confirm, shouldBlock } : undefined;
+      beforeCollaborationLeave = guard;
+      return () => { if (beforeCollaborationLeave === guard) beforeCollaborationLeave = undefined; };
     },
     registerSettingsBeforeLeave(confirm: (() => Promise<boolean>) | undefined, shouldBlock = () => true) {
       const guard = confirm ? { confirm, shouldBlock } : undefined;

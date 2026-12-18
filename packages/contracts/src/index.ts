@@ -40,6 +40,7 @@ export * from './dictation.js';
 export * from './council.js';
 export * from './room.js';
 export type * from './agent-calls.js';
+export * from './workflows.js';
 export type * from './session.js';
 export type * from './run.js';
 export * from './run-lifecycle.js';

@@ -19,6 +19,7 @@
 
 | 功能 | Web | Mac | iOS | Android | 参考位置 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- |
+| Agent 协作的会话入口、进度、参与者会话和人工决定 | done | todo | todo | todo | `docs/AGENT-WORKFLOW.md` | 2026-12-18 |
 | 多参与者聊天室与 `<room_*>` 上下文折叠 | done | done | todo | todo | `apps/web/src/app/session/roomTimeline.ts` | 2026-12-18 |
 | 已有会话跨提供商切换模型家族与跨提供商搜索 | done | done | todo | todo | `apps/web/src/app/session/ModelPicker.tsx` | 2026-12-18 |
 | 成员记忆、职责、能力收进成员设置（会话详情去掉这三行） | done | todo | todo | todo | `docs/design/DECISIONS.md` | 2026-12-18 |

@@ -6,10 +6,15 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Flow step conversations appear in the web sidebar while open. Add one to the conversation list or pin it to keep it there.
+- Reopening a flow restores its AI editing history in the editor. These conversations stay out of the sidebar. The canvas follows the workbench theme even when the system theme differs.
+- On the web, design and add flows from a conversation. AI editing opens a separate conversation where you can adjust reasoning effort, follow up, stop, and preview changes. Export the flow from More actions.
 - The Web plugin center now has category tabs and cards showing each plugin’s icon, source, and version. Disabled plugins stay in their category.
+- In Flows on the web, drag steps, rewire dependencies, insert steps on a connection, and undo edits. Preview AI changes before applying them. Enter a task separately when starting a run.
 - On Android, you can scroll to the right edge of a wide terminal even after it exits or disconnects.
 - On Android and iPhone, edit team member settings, delete individual memories, and update the About me profile shared with your team.
 - On Android and iPhone, create pull requests, check CI, send inline reviews, and merge worktrees. You can also search terminal history, send signals to process groups, and reschedule or cancel pending messages.
+- In the web app, mention an Agent to choose how to collaborate and follow progress in the conversation. Use Flows in the sidebar to edit, import, and export flows, review results and usage, and retry failed steps. Automations can run a saved version and tasks can link to results.
 - On Android and iPhone, schedule messages, fork or hand off a conversation, preview and share it, and grant or revoke agent input in a standalone terminal. Use `/help` to see conversation commands.
 - On Android and iPhone, `/compact` stays in the conversation and uses `/summarize` for Cursor.
 - You can archive or delete the former personal assistant like any team member. Deleted members stay deleted after a restart, and new installations start with an empty team.
@@ -35,6 +40,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Adjacent Agent mentions in the web composer now have separate backgrounds. Flows uses a two-person icon. Branches connect at separate points on the canvas, and selecting a step highlights its connections.
 - Fixed a send failure when continuing a Codex conversation immediately after stopping a turn while the terminal still pointed to an exited backend.
 - Fixed multi-second freezes when switching web side-panel tabs, such as leaving an active terminal or Changes view, by keeping terminal rendering, Changes, and opened plugin views warm while hidden.
 - Phones can now pair from a linked server’s web page. The web app and `riffet pair` share a more compact QR code that adapts to the terminal width. Android and iPhone check the server certificate when scanning a direct connection code.

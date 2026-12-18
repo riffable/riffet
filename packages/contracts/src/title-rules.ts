@@ -8,7 +8,7 @@ import type { Project, Session, SessionOrigin } from './session.js';
  */
 
 /** Where a conversation came from, as a rule matches it: `manual` is one opened from the composer. A model discussion's or room's seats are never renamed. */
-export type TitleRuleOrigin = 'manual' | Exclude<SessionOrigin['kind'], 'council' | 'room'>;
+export type TitleRuleOrigin = 'manual' | Exclude<SessionOrigin['kind'], 'council' | 'room' | 'flow-edit'>;
 
 /**
  * Every condition given must hold; within one, any value does. A rule with no conditions applies to
@@ -56,7 +56,7 @@ type RuleSession = Pick<Session, 'title' | 'titleSource' | 'backendId' | 'origin
  */
 export function matchTitleRule(rules: readonly TitleRule[] | undefined, session: RuleSession, context: TitleRuleContext): TitleRule | undefined {
   if (!rules?.length) return undefined;
-  if (context.project?.system === 'assistant' || context.project?.system === 'council' || session.origin?.kind === 'council') return undefined;
+  if (context.project?.system === 'assistant' || context.project?.system === 'council' || session.origin?.kind === 'council' || session.origin?.workflowEditorId) return undefined;
   return rules.find(rule => (rule.scope === 'all' || session.titleSource !== 'user') && matches(rule.match, session, context));
 }
 

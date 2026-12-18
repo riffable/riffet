@@ -7,6 +7,11 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: zh-Hans\n"
 
+#. placeholder {0}: a.tokens.toLocaleString()
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "{0} tokens"
+msgstr "{0} tokens"
+
 #. placeholder {0}: item.name
 #: src/app/automations/AutomationsPage.tsx
 msgid "{0} 的操作"
@@ -28,9 +33,30 @@ msgstr "{hours} 小时 {mins} 分钟后"
 msgid "{hours} 小时后"
 msgstr "{hours} 小时后"
 
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "{name} 输入端口"
+msgstr "{name} 输入端口"
+
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "{name} 输出端口"
+msgstr "{name} 输出端口"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "{tokens} tokens"
+msgstr "{tokens} tokens"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "{tokens} tokens（部分）"
+msgstr "{tokens} tokens（部分）"
+
 #: src/app/automations/SendLater.tsx
 msgid "{totalMinutes} 分钟后"
 msgstr "{totalMinutes} 分钟后"
+
+#. placeholder {0}: unavailable.title
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "「{0}」的执行者不可用或权限不足。"
+msgstr "「{0}」的执行者不可用或权限不足。"
 
 #: src/app/automations/automation.ts
 msgid "1 小时后"
@@ -39,6 +65,26 @@ msgstr "1 小时后"
 #: src/app/automations/automation.ts
 msgid "10 分钟后"
 msgstr "10 分钟后"
+
+#: src/app/automations/AutomationEditor.tsx
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "Agent 协作"
+msgstr "Agent 协作"
+
+#. placeholder {0}: item.workflow.version
+#: src/app/automations/AutomationsPage.tsx
+msgid "Agent 协作 v{0}"
+msgstr "Agent 协作 v{0}"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "Agent 草稿"
+msgstr "Agent 草稿"
+
+#: src/app/automations/workflows/useFlowChat.ts
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "AI 编辑"
+msgstr "AI 编辑"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "Cron 表达式"
@@ -70,6 +116,31 @@ msgstr "下个月"
 msgid "下次 {0}"
 msgstr "下次 {0}"
 
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "不可用"
+msgstr "不可用"
+
+#: src/app/automations/workflows/graphOps.ts
+#: src/app/automations/workflows/shared.tsx
+msgid "不通过"
+msgstr "不通过"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "不重复"
+msgstr "不重复"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "两位 Agent 独立调研，最后对比分歧"
+msgstr "两位 Agent 独立调研，最后对比分歧"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "仅删除"
+msgstr "仅删除"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "仅我"
+msgstr "仅我"
+
 #: src/app/automations/SendLater.tsx
 msgid "今天"
 msgstr "今天"
@@ -78,9 +149,29 @@ msgstr "今天"
 msgid "今天 {time}"
 msgstr "今天 {time}"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "从这一步开始新运行？"
+msgstr "从这一步开始新运行？"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "从这一步开始新运行…"
+msgstr "从这一步开始新运行…"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "以下步骤使用独立的 Worktree，从 Git HEAD 开始：{isolated}"
+msgstr "以下步骤使用独立的 Worktree，从 Git HEAD 开始：{isolated}"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "任务"
 msgstr "任务"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "任务内容"
+msgstr "任务内容"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "任务说明"
+msgstr "任务说明"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "会话不可用"
@@ -90,13 +181,129 @@ msgstr "会话不可用"
 msgid "何时运行"
 msgstr "何时运行"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "使用"
+msgstr "使用"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "使用导入的协作方式？"
+msgstr "使用导入的协作方式？"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "依赖该步骤的结果也将重新生成。"
+msgstr "依赖该步骤的结果也将重新生成。"
+
 #: src/app/automations/AutomationEditor.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "保存"
 msgstr "保存"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "保存为协作方式"
+msgstr "保存为协作方式"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "保存范围"
+msgstr "保存范围"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "修改"
+msgstr "修改"
 
 #: src/app/automations/SendLater.tsx
 msgid "修改发送时间"
 msgstr "修改发送时间"
+
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/StepForm.tsx
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "修改文件"
+msgstr "修改文件"
+
+#: src/app/automations/workflows/flowEdit.ts
+msgid "修改时以当前画布为准，只改必要部分。沿用已有分工，无需查询 agent_list。直接用 workflow_draft 提交完整方案，再用一句话说明改动。"
+msgstr "修改时以当前画布为准，只改必要部分。沿用已有分工，无需查询 agent_list。直接用 workflow_draft 提交完整方案，再用一句话说明改动。"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "修改独立 Worktree"
+msgstr "修改独立 Worktree"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "修改项目文件"
+msgstr "修改项目文件"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "修改预览"
+msgstr "修改预览"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "停止"
+msgstr "停止"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "停止待确认"
+msgstr "停止待确认"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "停止整个协作？"
+msgstr "停止整个协作？"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "停止步骤"
+msgstr "停止步骤"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "停止这个步骤？"
+msgstr "停止这个步骤？"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "允许"
+msgstr "允许"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "允许互发消息"
+msgstr "允许互发消息"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "允许启动的插件 ID"
+msgstr "允许启动的插件 ID"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "允许追加只读步骤"
+msgstr "允许追加只读步骤"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "先拟方案，等我确认后再实现和验收"
+msgstr "先拟方案，等我确认后再实现和验收"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "全局"
+msgstr "全局"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "全部项目"
+msgstr "全部项目"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "关闭"
+msgstr "关闭"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "内置"
+msgstr "内置"
+
+#. placeholder {0}: limits.steps
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "最多添加 {0} 个步骤"
+msgstr "最多添加 {0} 个步骤"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "最多重复"
+msgstr "最多重复"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "最近运行"
@@ -114,21 +321,119 @@ msgstr "分钟"
 msgid "创建"
 msgstr "创建"
 
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "创建副本"
+msgstr "创建副本"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/GraphInspectors.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "删除"
+msgstr "删除"
+
 #: src/app/automations/AutomationsPage.tsx
 msgctxt "tasks-delete-action"
 msgid "删除"
 msgstr "删除"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "删除 {n} 个步骤？"
+msgstr "删除 {n} 个步骤？"
+
+#. placeholder {0}: name(nodes[0]!)
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "删除「{0}」？"
+msgstr "删除「{0}」？"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "删除协作方式"
+msgstr "删除协作方式"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "删除协作方式「{name}」？"
+msgstr "删除协作方式「{name}」？"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "删除并连接前后步骤"
+msgstr "删除并连接前后步骤"
 
 #. placeholder {0}: item.name
 #: src/app/automations/AutomationsPage.tsx
 msgid "删除自动化「{0}」？"
 msgstr "删除自动化「{0}」？"
 
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "删除连线"
+msgstr "删除连线"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "删除连线？"
+msgstr "删除连线？"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "协作名称"
+msgstr "协作名称"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "协作文件过大"
+msgstr "协作文件过大"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgctxt "flows"
+msgid "协作方式"
+msgstr "协作方式"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "协作消息"
+msgstr "协作消息"
+
+#: src/app/automations/workflows/useFlowChat.ts
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "协作画布"
+msgstr "协作画布"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "协作设置"
+msgstr "协作设置"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "协作详情"
+msgstr "协作详情"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "即将运行"
 msgstr "即将运行"
 
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "历史"
+msgstr "历史"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "原运行会保留，新运行将复用其他有效结果，文件不会回退。"
+msgstr "原运行会保留，新运行将复用其他有效结果，文件不会回退。"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "发起会话"
+msgstr "发起会话"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "发起协作"
+msgstr "发起协作"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "发送"
+msgstr "发送"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "发送后会新建独立会话，Agent 将收到完整画布和参与者信息。"
+msgstr "发送后会新建独立会话，Agent 将收到完整画布和参与者信息。"
+
 #: src/app/automations/SendLater.tsx
+#: src/app/automations/workflows/GraphInspectors.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/StartCollaboration.tsx
 msgid "取消"
 msgstr "取消"
 
@@ -143,6 +448,55 @@ msgstr "取消"
 msgid "取消定时"
 msgstr "取消定时"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "取消更换"
+msgstr "取消更换"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "另存为"
+msgstr "另存为"
+
+#: src/app/automations/workflows/flowEdit.ts
+msgid "只修改 {ids}，保留原 ID。"
+msgstr "只修改 {ids}，保留原 ID。"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "只修改选中的 {count} 个步骤"
+msgstr "只修改选中的 {count} 个步骤"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "只有同时运行的步骤能互发消息。"
+msgstr "只有同时运行的步骤能互发消息。"
+
+#: src/app/automations/workflows/graphOps.ts
+msgid "只能从当前步骤或上游步骤开始重复。"
+msgstr "只能从当前步骤或上游步骤开始重复。"
+
+#: src/app/automations/workflows/flowEdit.ts
+msgid "只设计流程，不执行步骤、修改文件或调用其他 Agent。讨论时用用户的语言简答。"
+msgstr "只设计流程，不执行步骤、修改文件或调用其他 Agent。讨论时用用户的语言简答。"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "只读"
+msgstr "只读"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "可修改文件的步骤：{writes}"
+msgstr "可修改文件的步骤：{writes}"
+
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "可写"
+msgstr "可写"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "可直接修改项目文件的步骤：{direct}"
+msgstr "可直接修改项目文件的步骤：{direct}"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "可选方案"
+msgstr "可选方案"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "名称"
 msgstr "名称"
@@ -155,17 +509,96 @@ msgstr "启用"
 msgid "周末 {time}"
 msgstr "周末 {time}"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "回归风险"
+msgstr "回归风险"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "回答已截断，全文在原会话中。"
+msgstr "回答已截断，全文在原会话中。"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "在会话中设计"
+msgstr "在会话中设计"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "在原项目中编辑"
+msgstr "在原项目中编辑"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "在同一会话继续"
 msgstr "在同一会话继续"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "在汇总前加一步独立复核"
+msgstr "在汇总前加一步独立复核"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "复制步骤"
+msgstr "复制步骤"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "失败"
+msgstr "失败"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "审查结果是否通过？"
+msgstr "审查结果是否通过？"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "对照两份报告，给出建议、分歧和待核实项。"
+msgstr "对照两份报告，给出建议、分歧和待核实项。"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "导入"
+msgstr "导入"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "导出"
+msgstr "导出"
 
 #: src/app/automations/SendLater.tsx
 msgid "小时"
 msgstr "小时"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "已保存"
+msgstr "已保存"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "已停止"
+msgstr "已停止"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已写入的改动会保留。"
+msgstr "已写入的改动会保留。"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已复用"
+msgstr "已复用"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "已完成"
+msgstr "已完成"
+
 #: src/app/automations/AutomationsPage.tsx
+#: src/app/automations/workflows/shared.tsx
 msgid "已暂停"
 msgstr "已暂停"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已暂停派发，正在执行的步骤会继续。"
+msgstr "已暂停派发，正在执行的步骤会继续。"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已替代"
+msgstr "已替代"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "已核对导入的指令、执行者和权限"
+msgstr "已核对导入的指令、执行者和权限"
 
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/AutomationsPage.tsx
@@ -181,14 +614,120 @@ msgctxt "tasks-schedule-ended"
 msgid "已结束"
 msgstr "已结束"
 
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "已调整"
+msgstr "已调整"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "已跳过"
+msgstr "已跳过"
+
 #. placeholder {0}: item.name
 #: src/app/automations/AutomationsPage.tsx
 msgid "已运行「{0}」"
 msgstr "已运行「{0}」"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "已选 {count} 项"
+msgstr "已选 {count} 项"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "平移"
+msgstr "平移"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "并发上限"
+msgstr "并发上限"
+
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "并行"
+msgstr "并行"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "并行上限"
+msgstr "并行上限"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "并行调研"
+msgstr "并行调研"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "应用修改"
+msgstr "应用修改"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "开始新运行"
+msgstr "开始新运行"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "开始运行"
+msgstr "开始运行"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StartCollaboration.tsx
+#: src/app/automations/workflows/StepForm.tsx
+#: src/app/automations/workflows/StepPalette.tsx
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "当前 Agent"
+msgstr "当前 Agent"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "当前会话"
+msgstr "当前会话"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "当前会话缺少匹配的参与者，仍可保存协作方式。"
+msgstr "当前会话缺少匹配的参与者，仍可保存协作方式。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "当前项目"
+msgstr "当前项目"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "当前项目没有可用的只读 Agent。"
+msgstr "当前项目没有可用的只读 Agent。"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "待决定的问题"
+msgstr "待决定的问题"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "待指定执行者"
+msgstr "待指定执行者"
+
 #: src/app/automations/QuickCreate.tsx
 msgid "总结昨天的提交"
 msgstr "总结昨天的提交"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "想怎么改选中的步骤？"
+msgstr "想怎么改选中的步骤？"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "想怎么调整这套协作？"
+msgstr "想怎么调整这套协作？"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "我"
+msgstr "我"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "我的协作"
+msgstr "我的协作"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "所有参与者都会收到，仅用于本次运行。"
+msgstr "所有参与者都会收到，仅用于本次运行。"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "所有启用通信的 Agent"
+msgstr "所有启用通信的 Agent"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "所有版本将被删除，运行记录会保留。"
+msgstr "所有版本将被删除，运行记录会保留。"
 
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/AutomationsPage.tsx
@@ -204,16 +743,130 @@ msgid "打开上次的会话"
 msgstr "打开上次的会话"
 
 #: src/app/automations/AutomationsPage.tsx
+msgid "打开上次的协作"
+msgstr "打开上次的协作"
+
+#: src/app/automations/AutomationsPage.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "打开会话"
 msgstr "打开会话"
+
+#: src/app/automations/AutomationEditor.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "执行方式"
+msgstr "执行方式"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "执行条件"
+msgstr "执行条件"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "执行者"
+msgstr "执行者"
+
+#: src/app/automations/workflows/graphOps.ts
+msgid "找不到前置步骤。"
+msgstr "找不到前置步骤。"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "找不到协作，或服务器版本过旧"
+msgstr "找不到协作，或服务器版本过旧"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "指令"
+msgstr "指令"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "接收者"
+msgstr "接收者"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "接收者已停止"
+msgstr "接收者已停止"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "描述要完成的任务和分工…"
+msgstr "描述要完成的任务和分工…"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "插入步骤"
+msgstr "插入步骤"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "搜索"
+msgstr "搜索"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "搜索协作"
+msgstr "搜索协作"
+
+#: src/app/automations/workflows/StepPalette.tsx
+msgid "搜索执行者"
+msgstr "搜索执行者"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "撤销"
+msgstr "撤销"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "放大"
+msgstr "放大"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "放弃"
+msgstr "放弃"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "放弃修改"
+msgstr "放弃修改"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "放弃未保存的修改？"
+msgstr "放弃未保存的修改？"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "新增"
+msgstr "新增"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "新建"
 msgstr "新建"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "新建会话"
+msgstr "新建会话"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgctxt "flows"
+msgid "新建协作"
+msgstr "新建协作"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "新建自动化"
 msgstr "新建自动化"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "方案没有变化。"
+msgstr "方案没有变化。"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "无可用的执行者"
+msgstr "无可用的执行者"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "无条件"
+msgstr "无条件"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "无法保存协作方式"
+msgstr "无法保存协作方式"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "无法保存自动化"
@@ -223,13 +876,26 @@ msgstr "无法保存自动化"
 msgid "无法修改发送时间"
 msgstr "无法修改发送时间"
 
+#: src/app/automations/workflows/useFlowChat.ts
+msgid "无法创建会话"
+msgstr "无法创建会话"
+
 #: src/app/automations/QuickCreate.tsx
 msgid "无法创建自动化"
 msgstr "无法创建自动化"
 
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "无法删除协作方式"
+msgstr "无法删除协作方式"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "无法删除自动化"
 msgstr "无法删除自动化"
+
+#: src/app/automations/workflows/graphOps.ts
+#: src/app/automations/workflows/shared.tsx
+msgid "无法判断"
+msgstr "无法判断"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "无法加载自动化"
@@ -239,21 +905,50 @@ msgstr "无法加载自动化"
 msgid "无法取消"
 msgstr "无法取消"
 
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "无法启动协作"
+msgstr "无法启动协作"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "无法复制所选步骤，请检查数量上限和依赖。"
+msgstr "无法复制所选步骤，请检查数量上限和依赖。"
+
 #: src/app/automations/SendLater.tsx
 msgid "无法安排发送"
 msgstr "无法安排发送"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "无法导入协作方式"
+msgstr "无法导入协作方式"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法更新协作"
+msgstr "无法更新协作"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "无法更新自动化"
 msgstr "无法更新自动化"
 
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "无法识别这个协作文件"
+msgstr "无法识别这个协作文件"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "无法识别这个时间表达式"
 msgstr "无法识别这个时间表达式"
 
+#: src/app/automations/workflows/shared.tsx
+#: src/app/automations/workflows/useFlowChat.ts
+msgid "无法读取协作"
+msgstr "无法读取协作"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "无法运行自动化"
 msgstr "无法运行自动化"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "无法连接这两个步骤，请检查依赖和重复条件。"
+msgstr "无法连接这两个步骤，请检查依赖和重复条件。"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "日期时间"
@@ -271,13 +966,142 @@ msgstr "明天 {time}"
 msgid "明天 9:00"
 msgstr "明天 9:00"
 
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "明确每一步要交付的证据"
+msgstr "明确每一步要交付的证据"
+
 #: src/app/automations/AutomationsPage.tsx
+#: src/app/automations/workflows/RunDetails.tsx
 msgid "暂停"
 msgstr "暂停"
+
+#: src/app/automations/workflows/useFlowChat.ts
+msgid "暂时无法确认是否已发送，请先检查状态"
+msgstr "暂时无法确认是否已发送，请先检查状态"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "更多操作"
+msgstr "更多操作"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "更换执行者"
+msgstr "更换执行者"
+
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "有步骤互相等待，或缺少前置步骤。"
+msgstr "有步骤互相等待，或缺少前置步骤。"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "服务器已离线"
+msgstr "服务器已离线"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "未保存"
+msgstr "未保存"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "未命名协作"
+msgstr "未命名协作"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/GraphInspectors.tsx
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "未命名步骤"
+msgstr "未命名步骤"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "未开始"
+msgstr "未开始"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "本次使用"
+msgstr "本次使用"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "本步骤"
+msgstr "本步骤"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "权限"
+msgstr "权限"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "条件、重复与通信"
+msgstr "条件、重复与通信"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "条件与重复"
+msgstr "条件与重复"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "来源步骤"
+msgstr "来源步骤"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "来源运行"
+msgstr "来源运行"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "查看协作方式"
+msgstr "查看协作方式"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "查阅本项目的实现和约束，列出相关源码与证据。"
+msgstr "查阅本项目的实现和约束，列出相关源码与证据。"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "检查依赖，找出可以并行的步骤"
+msgstr "检查依赖，找出可以并行的步骤"
 
 #: src/app/automations/QuickCreate.tsx
 msgid "检查依赖更新"
 msgstr "检查依赖更新"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "检查选中步骤的依赖是否必要"
+msgstr "检查选中步骤的依赖是否必要"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "模型"
+msgstr "模型"
+
+#: src/app/automations/AutomationEditor.tsx
+msgid "此项目还没有保存的协作方式"
+msgstr "此项目还没有保存的协作方式"
+
+#. placeholder {0}: steps.indexOf(item) + 1
+#: src/app/automations/workflows/StepForm.tsx
+msgid "步骤 {0}"
+msgstr "步骤 {0}"
+
+#: src/app/automations/workflows/graphOps.ts
+msgid "步骤不能互相等待。需要循环时，请设置重复条件。"
+msgstr "步骤不能互相等待。需要循环时，请设置重复条件。"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "步骤名称"
+msgstr "步骤名称"
+
+#: src/app/automations/workflows/graphOps.ts
+msgid "步骤标识不能用 owner。"
+msgstr "步骤标识不能用 owner。"
+
+#: src/app/automations/workflows/graphOps.ts
+msgid "步骤标识重复。"
+msgstr "步骤标识重复。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "步骤设置"
+msgstr "步骤设置"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "步骤顺序"
+msgstr "步骤顺序"
 
 #: src/app/automations/automation.ts
 msgid "每个工作日 {time}"
@@ -343,13 +1167,123 @@ msgstr "每次开新会话"
 msgid "每次新建 Worktree"
 msgstr "每次新建 Worktree"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "汇合 {selectedCount} 个步骤"
+msgstr "汇合 {selectedCount} 个步骤"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "汇总结论"
+msgstr "汇总结论"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "没有匹配的协作"
+msgstr "没有匹配的协作"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "没有匹配的协作方式"
+msgstr "没有匹配的协作方式"
+
+#: src/app/automations/workflows/StepPalette.tsx
+msgid "没有匹配的执行者"
+msgstr "没有匹配的执行者"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "没有正在运行的协作"
+msgstr "没有正在运行的协作"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "添加共同的后续步骤"
+msgstr "添加共同的后续步骤"
+
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "添加后续步骤"
+msgstr "添加后续步骤"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "添加并行步骤"
+msgstr "添加并行步骤"
+
+#: src/app/automations/workflows/StepPalette.tsx
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "添加步骤"
+msgstr "添加步骤"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "添加第一步"
+msgstr "添加第一步"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "添加计划"
 msgstr "添加计划"
 
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "添加项目后可以发起协作。"
+msgstr "添加项目后可以发起协作。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "版本"
+msgstr "版本"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "独立 Worktree（不含未提交改动）"
+msgstr "独立 Worktree（不含未提交改动）"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "独立审查"
+msgstr "独立审查"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "独立对照需求与当前改动，列出遗漏和证据。"
+msgstr "独立对照需求与当前改动，列出遗漏和证据。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "独立查找可选方案，说明依据、代价和适用条件。"
+msgstr "独立查找可选方案，说明依据、代价和适用条件。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "独立检查当前改动的回归风险，列出复现条件。"
+msgstr "独立检查当前改动的回归风险，列出复现条件。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "现有实现"
+msgstr "现有实现"
+
+#: src/app/automations/workflows/FlowParts.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/StepForm.tsx
+#: src/app/automations/workflows/StepPalette.tsx
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "由我决定"
+msgstr "由我决定"
+
+#: src/app/automations/workflows/useFlowChat.ts
+msgid "画布已变化，请让 Agent 根据最新画布调整。"
+msgstr "画布已变化，请让 Agent 根据最新画布调整。"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "目前只有你可以给这一步发消息。"
+msgstr "目前只有你可以给这一步发消息。"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "目标步骤"
+msgstr "目标步骤"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "目标步骤会收到来源步骤的结果。"
+msgstr "目标步骤会收到来源步骤的结果。"
+
 #: src/app/automations/SendLater.tsx
 msgid "移回输入框编辑"
 msgstr "移回输入框编辑"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "移除"
+msgstr "移除"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "移除条件后，目标步骤将不再检查这项结论。"
+msgstr "移除条件后，目标步骤将不再检查这项结论。"
 
 #: src/app/automations/SendLater.tsx
 msgid "稍后发送"
@@ -359,8 +1293,52 @@ msgstr "稍后发送"
 msgid "立即运行"
 msgstr "立即运行"
 
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/StartCollaboration.tsx
+#: src/app/automations/workflows/StepForm.tsx
+msgid "第 {n} 位提及的 Agent"
+msgstr "第 {n} 位提及的 Agent"
+
+#: src/app/automations/workflows/WorkflowGraph.tsx
+msgid "第 {rest} 位提及的 Agent"
+msgstr "第 {rest} 位提及的 Agent"
+
+#: src/app/automations/workflows/FlowParts.tsx
+msgid "第 {slot} 位提及的 Agent"
+msgstr "第 {slot} 位提及的 Agent"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "等你确认"
+msgstr "等你确认"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "等待"
+msgstr "等待"
+
+#: src/app/automations/workflows/shared.tsx
+msgid "等待中"
+msgstr "等待中"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "等待这些步骤完成"
+msgstr "等待这些步骤完成"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "结论"
+msgstr "结论"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "给参与者留言"
+msgstr "给参与者留言"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "继续"
+msgstr "继续"
+
 #: src/app/automations/AutomationsPage.tsx
 #: src/app/automations/SendLater.tsx
+#: src/app/automations/workflows/CollaborationLibrary.tsx
 msgid "编辑"
 msgstr "编辑"
 
@@ -368,9 +1346,25 @@ msgstr "编辑"
 msgid "编辑自动化"
 msgstr "编辑自动化"
 
+#: src/app/automations/workflows/flowEdit.ts
+msgid "编辑范围恢复为整张画布。"
+msgstr "编辑范围恢复为整张画布。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "编辑记录"
+msgstr "编辑记录"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "缩小"
+msgstr "缩小"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "自动化"
 msgstr "自动化"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "自动整理"
+msgstr "自动整理"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "自定义"
@@ -384,6 +1378,14 @@ msgstr "自定义…"
 msgid "自定义时间…"
 msgstr "自定义时间…"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "补充意见"
+msgstr "补充意见"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "补充意见（可选）"
+msgstr "补充意见（可选）"
+
 #: src/app/automations/QuickCreate.tsx
 msgid "要做什么…"
 msgstr "要做什么…"
@@ -396,6 +1398,31 @@ msgstr "让 Agent 做什么"
 msgid "设为发送时间"
 msgstr "设为发送时间"
 
+#. placeholder {0}: step.title
+#: src/app/automations/workflows/bindings.ts
+msgid "请为「{0}」指定参与者"
+msgstr "请为「{0}」指定参与者"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "请先修正步骤中的参与者编号。"
+msgstr "请先修正步骤中的参与者编号。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "请先核对各步骤的指令、执行者和写入范围。"
+msgstr "请先核对各步骤的指令、执行者和写入范围。"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "请先调整受影响的重复条件。"
+msgstr "请先调整受影响的重复条件。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "请填写协作名称。"
+msgstr "请填写协作名称。"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "请补全步骤名称、执行者和指令。"
+msgstr "请补全步骤名称、执行者和指令。"
+
 #: src/app/automations/SendLater.tsx
 msgid "请选择晚于当前的时间"
 msgstr "请选择晚于当前的时间"
@@ -407,6 +1434,16 @@ msgstr "跑一遍测试并汇报失败"
 #: src/app/automations/AutomationsPage.tsx
 msgid "运行"
 msgstr "运行"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+#: src/app/automations/workflows/shared.tsx
+msgid "运行中"
+msgstr "运行中"
+
+#. placeholder {0}: live.length
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "运行中 {0}"
+msgstr "运行中 {0}"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "运行失败"
@@ -424,9 +1461,66 @@ msgstr "运行时 <0>{dateToken}</0> 替换为当天日期，<1>{projectToken}</
 msgid "运行时选择"
 msgstr "运行时选择"
 
+#: src/app/automations/workflows/CollaborationPage.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "返回"
+msgstr "返回"
+
+#: src/app/automations/workflows/CollaborationLibrary.tsx
+msgid "还没有协作记录"
+msgstr "还没有协作记录"
+
+#: src/app/automations/workflows/CollaborationPage.tsx
+msgid "还没有可用的项目"
+msgstr "还没有可用的项目"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "还没有消息"
+msgstr "还没有消息"
+
 #: src/app/automations/AutomationsPage.tsx
 msgid "还没有自动化"
 msgstr "还没有自动化"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "这台服务器的所有项目"
+msgstr "这台服务器的所有项目"
+
+#: src/app/automations/workflows/StartCollaboration.tsx
+msgid "这次要做什么？"
+msgstr "这次要做什么？"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "连线设置"
+msgstr "连线设置"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+msgid "追加只读检查"
+msgstr "追加只读检查"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "追加步骤"
+msgstr "追加步骤"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "适应画布"
+msgstr "适应画布"
+
+#: src/app/automations/workflows/useFlowChat.ts
+msgid "选中的步骤发生了增删，请改用整张画布编辑。"
+msgstr "选中的步骤发生了增删，请改用整张画布编辑。"
+
+#: src/app/automations/workflows/WorkflowCanvas.tsx
+msgid "选择"
+msgstr "选择"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "选择 Agent"
+msgstr "选择 Agent"
+
+#: src/app/automations/AutomationEditor.tsx
+msgid "选择协作方式"
+msgstr "选择协作方式"
 
 #: src/app/automations/QuickCreate.tsx
 #: src/app/automations/SendLater.tsx
@@ -438,20 +1532,65 @@ msgstr "选择时间"
 msgid "选择项目"
 msgstr "选择项目"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "逗号分隔。受信任的进程内插件可启动此版本并读取自己发起的运行结果。"
+msgstr "逗号分隔。受信任的进程内插件可启动此版本并读取自己发起的运行结果。"
+
+#: src/app/automations/workflows/graphOps.ts
+#: src/app/automations/workflows/shared.tsx
+msgid "通过"
+msgstr "通过"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "重做"
+msgstr "重做"
+
 #: src/app/automations/AutomationEditor.tsx
+#: src/app/automations/workflows/ProposalChanges.tsx
 msgid "重复"
 msgstr "重复"
 
+#: src/app/automations/workflows/graphOps.ts
+msgid "重复执行前，请先汇合并行分支。"
+msgstr "重复执行前，请先汇合并行分支。"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "重复条件"
+msgstr "重复条件"
+
+#: src/app/automations/workflows/GraphInspectors.tsx
+msgid "重复条件和次数在来源步骤中调整。"
+msgstr "重复条件和次数在来源步骤中调整。"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "重复起点"
+msgstr "重复起点"
+
 #: src/app/automations/AutomationsPage.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+#: src/app/automations/workflows/shared.tsx
 msgid "重试"
 msgstr "重试"
+
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "重试发送"
+msgstr "重试发送"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "重试这个步骤？"
+msgstr "重试这个步骤？"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "错过后补跑"
 msgstr "错过后补跑"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "需求核对"
+msgstr "需求核对"
+
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/AutomationsPage.tsx
+#: src/app/automations/workflows/CollaborationLibrary.tsx
 msgid "项目"
 msgstr "项目"
 
@@ -459,11 +1598,26 @@ msgstr "项目"
 msgid "项目不可用"
 msgstr "项目不可用"
 
+#: src/app/automations/workflows/AiEditPanel.tsx
+msgid "预览上次方案"
+msgstr "预览上次方案"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "验收"
+msgstr "验收"
+
+#: src/app/automations/workflows/ProposalChanges.tsx
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "默认"
+msgstr "默认"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "默认 Agent"
 msgstr "默认 Agent"
 
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/QuickCreate.tsx
+#: src/app/automations/workflows/AiEditPanel.tsx
+#: src/app/automations/workflows/StepForm.tsx
 msgid "默认模型"
 msgstr "默认模型"

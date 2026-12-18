@@ -409,6 +409,10 @@ msgstr "Agent 与模型"
 msgid "Agent 与模型提供商"
 msgstr "Agent 与模型提供商"
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "Agent 协作"
+msgstr "Agent 协作"
+
 #: src/app/design/foundations/TypeChapter.tsx
 msgid "Agent 在 3 个文件里做了 12 处修改"
 msgstr "Agent 在 3 个文件里做了 12 处修改"
@@ -4038,6 +4042,10 @@ msgstr "审批与交互"
 #: src/app/design/overview/SystemChapter.tsx
 msgid "审批可以只用键盘回答"
 msgstr "审批可以只用键盘回答"
+
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "审查"
+msgstr "审查"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "审查当前改动"
@@ -7736,6 +7744,10 @@ msgstr "水平边距"
 msgid "永不"
 msgstr "永不"
 
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "汇总"
+msgstr "汇总"
+
 #: src/app/settings/ConversationRulesSection.tsx
 msgid "汇报阶段性进展"
 msgstr "汇报阶段性进展"
@@ -7835,6 +7847,10 @@ msgstr "浅色"
 #: src/app/design/android/StylesChapter.tsx
 msgid "浅色填充"
 msgstr "浅色填充"
+
+#: src/app/design/surfaces/SessionChapter.tsx
+msgid "测试"
+msgstr "测试"
 
 #: src/app/settings/AuxiliaryModelsSection.tsx
 msgid "测速"

@@ -131,6 +131,7 @@ export function WorkbenchEffects() {
   const memberId = useStore(nav, (state) => state.memberId);
   const taskProjectId = useStore(nav, (state) => state.taskProjectId);
   const sessionId = useStore(nav, (state) => state.sessionId);
+  const flowChatSessionId = useStore(ui, state => state.flowChatSessionId);
   const sidebarCollapsed = useStore(ui, (state) => state.sidebarCollapsed);
   const panelHeight = useStore(ui, (state) => state.panelHeight);
   const sidebarWidth = useStore(ui, (state) => state.sidebarWidth);
@@ -145,8 +146,9 @@ export function WorkbenchEffects() {
     let timer: number | undefined;
     const unseenOnScreen = () => {
       const state = nav.get();
-      if (document.visibilityState !== 'visible' || !document.hasFocus() || !state.sessionId || state.settingsOpen || state.pluginsOpen || state.statsOpen || state.inboxOpen || state.tasksOpen || state.automationsOpen || state.councilOpen || state.extensionsOpen || state.marksOpen || state.designOpen || state.mainViewId || state.attemptsGroupId) return undefined;
-      const session = lists.get().sessions.find((item) => item.id === state.sessionId);
+      const visibleId = state.collaborationsOpen ? flowChatSessionId : state.sessionId;
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || !visibleId || state.settingsOpen || state.pluginsOpen || state.statsOpen || state.inboxOpen || state.tasksOpen || state.automationsOpen || state.councilOpen || state.extensionsOpen || state.marksOpen || state.designOpen || state.mainViewId || state.attemptsGroupId) return undefined;
+      const session = lists.get().sessions.find((item) => item.id === visibleId);
       return session && isUnread(session) ? session : undefined;
     };
     const report = () => {
@@ -166,7 +168,7 @@ export function WorkbenchEffects() {
     document.addEventListener('visibilitychange', schedule);
     window.addEventListener('focus', schedule);
     return () => { window.clearTimeout(timer); unsubscribeLists(); unsubscribeNav(); document.removeEventListener('visibilitychange', schedule); window.removeEventListener('focus', schedule); };
-  }, [loaded, lists, nav]);
+  }, [loaded, lists, nav, flowChatSessionId]);
   useEffect(() => { if (loaded) writeStored(STORAGE_KEYS.project, projectId); }, [loaded, projectId]);
   useEffect(() => { if (loaded) writeStored(STORAGE_KEYS.session, sessionId); }, [loaded, sessionId]);
   useEffect(() => { if (loaded && taskProjectId !== undefined) writeStored(STORAGE_KEYS.taskProject, JSON.stringify(taskProjectId)); }, [loaded, taskProjectId]);

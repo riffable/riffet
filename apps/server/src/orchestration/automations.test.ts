@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
+import { registerOrchestrationRoutes } from '../routes/orchestration.js';
+import { WorkflowEngine } from '../workflows/engine.js';
 import { Store } from '../store.js';
 import { OrchestrationService } from './service.js';
 
@@ -60,4 +63,59 @@ describe('migrating templates, schedules and wake-ups', () => {
     const agentWakeup = service.scheduleWakeup(session.id, { dueAt: new Date(Date.now() + 600_000), note: 'agent note' });
     expect(() => service.saveAutomation(agentWakeup.id, { triggers: [{ kind: 'once', at: nextAt }] })).toThrow(/follow-up cannot be edited/i);
   });
+});
+
+it('pins a project workflow, replays one command and skips a trigger while its workflow is waiting', async () => {
+  const store = new Store(':memory:');
+  const project = store.createProject('/tmp', 'Sample');
+  const service = new OrchestrationService({ store, workflows: () => engine, schedulerIntervalMs: 3_600_000 } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
+  const engine = new WorkflowEngine(store, id => service.workflowVersionsInUse(id));
+  cleanup.push(async () => { await service.close(); store.close(); });
+  const plan = { name: 'Original', steps: [{ id: 'check', title: 'Check', prompt: 'Approve?' }] };
+  const def = engine.save({ projectId: project.id, plan });
+  const scheduledFor = new Date(Date.now() + 3_600_000);
+  const workflow = { definitionId: def.id, version: def.version };
+  const draft = { name: 'Daily', workflow, prompt: 'Check {{project}}', triggers: [{ kind: 'once', at: scheduledFor.toISOString() }] };
+  expect(() => service.saveAutomation(undefined, { ...draft, projectId: store.createProject('/', 'Other').id })).toThrow(/in this project/);
+  const item = service.saveAutomation(undefined, { ...draft, projectId: project.id });
+  engine.save({ id: def.id, projectId: project.id, plan: { ...plan, name: 'Changed' } });
+  expect(() => engine.remove(def.id)).toThrow(/automation/);
+  const request = { ids: { commandId: 'first' } };
+  const launch = await service.fire(item.id, request);
+  expect(launch.result).toBe('started');
+  expect(await service.fire(item.id, request)).toEqual(launch);
+  expect(engine.list(project.id)).toHaveLength(1);
+  expect(engine.get(launch.workflowRunId!)).toMatchObject({ version: 1, input: 'Check Sample', plan: { name: 'Original' } });
+  engine.claim(launch.workflowRunId!);
+  await service.tick(scheduledFor);
+  expect(service.runs(item.id)).toContainEqual(expect.objectContaining({ result: 'skipped', reason: 'busy' }));
+  expect(engine.list(project.id)).toHaveLength(1);
+  engine.act(launch.workflowRunId!, { kind: 'cancel' });
+  const next = new Date(scheduledFor.getTime() + 60_000);
+  service.saveAutomation(item.id, { triggers: [{ kind: 'once', at: next.toISOString() }] });
+  await service.tick(next);
+  await service.tick(next);
+  expect(engine.list(project.id)).toHaveLength(2);
+  expect(service.runs(item.id)).toContainEqual(expect.objectContaining({
+    cause: 'schedule', result: 'started', workflowRunId: service.automation(item.id).lastWorkflowRunId, workflowProjectId: project.id,
+  }));
+  service.deleteAutomation(item.id);
+  engine.remove(def.id);
+});
+
+it('does not let a linked server start a local member through an automation', async () => {
+  const store = new Store(':memory:');
+  const project = store.createProject('/tmp', 'Sample');
+  const workflows = new WorkflowEngine(store);
+  const orchestration = new OrchestrationService({ store, workflows: () => workflows } as unknown as ConstructorParameters<typeof OrchestrationService>[0]);
+  const app = Fastify();
+  cleanup.push(async () => { await app.close(); await orchestration.close(); store.close(); });
+  registerOrchestrationRoutes(app, { store, orchestration } as Parameters<typeof registerOrchestrationRoutes>[1]);
+  const def = workflows.save({ projectId: project.id, plan: { name: 'Check', steps: [{ id: 'check', title: 'Check', agent: 'member/local', prompt: 'Check' }] } });
+  const payload = { projectId: project.id, name: def.plan.name, prompt: 'Run', workflow: { definitionId: def.id, version: def.version } };
+  const item = orchestration.saveAutomation(undefined, payload);
+  const headers = { 'x-riffet-link': 'peer' };
+  expect((await app.inject({ method: 'POST', url: '/api/automations', headers, payload })).statusCode).toBe(403);
+  expect((await app.inject({ method: 'POST', url: `/api/automations/${item.id}/run`, headers })).statusCode).toBe(403);
+  expect(workflows.list(project.id)).toEqual([]);
 });

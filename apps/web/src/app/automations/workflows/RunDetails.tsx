@@ -1,0 +1,247 @@
+import { rememberRun } from './sessionRuns';
+import { useCallback, useRef, useState } from 'react';
+import { useLingui } from '@lingui/react/macro';
+import { WORKFLOW_BUDGET as limits, type WorkflowAction, type WorkflowAttempt, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep } from '@contracts';
+import { IconArrowUp, IconDownload, IconEllipsis, IconMessageSquareText, IconPause, IconPlay, IconPlus, IconRotateCcw, IconSquare } from '@/components/icons';
+import { Button } from '@/components/ui/button';
+import { Badge, Select, Textarea } from '@/components/ui/controls';
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { WorkflowCanvas } from './WorkflowCanvas';
+import { ensurePositions } from './graphOps';
+import { exportPlan } from './portable';
+import { Notice } from '@/components/ui/notice';
+import { api } from '@/lib/api';
+import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
+import { formatDuration } from '@/lib/format-duration';
+import { errorMessage, formatDateTime, newId } from '@/lib/utils';
+import { active, current, progress, Status, useVerdicts, useWorkflowRead } from './shared';
+import { Assignee, incomplete, newStep, StepForm, useEligibleTargets } from './StepForm';
+import type { Draft } from './WorkflowEditor';
+
+type Act = (action: WorkflowAction) => Promise<boolean>;
+type Open = (id: string) => void;
+const titleOf = (run: WorkflowRun, id: string) => run.plan.steps.find(s => s.id === id)?.title ?? id;
+
+export function CollaborationRun({ projectId, runId, onRun, onOpenSession, onSave }: {
+  projectId: string; runId: string; onRun: Open; onOpenSession: Open; onSave?: (plan: WorkflowPlan, input: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return <div className="h-full min-h-0 overflow-y-auto p-4">
+    <RunDetails key={runId} projectId={projectId} runId={runId} onRun={onRun} onOpenSession={onOpenSession}
+      onSave={onSave && (draft => onSave(draft.plan, draft.input ?? ''))} busy={busy} setBusy={setBusy} />
+  </div>;
+}
+
+export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, busy, setBusy }: {
+  projectId: string; runId: string; onRun: Open; onOpenSession: Open; onSave?: (draft: Draft) => void;
+  busy: boolean; setBusy: (busy: boolean) => void;
+}) {
+  const { t } = useLingui();
+  const read = useCallback((signal: AbortSignal) => api.workflowRun(projectId, runId, signal), [projectId, runId]);
+  const { data, feedback, reload } = useWorkflowRead(read, ({ run }) => active(run) || run.attempts.some(a => a.pendingStop));
+  const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [selected, setSelected] = useState<string>();
+  const replies = useRef(new Map<string, string>());
+  const mutate = async (execute: () => Promise<void>) => {
+    if (busy) return false;
+    setBusy(true); setError('');
+    try { await execute(); return true; }
+    catch (err) { setError(errorMessage(err, t`无法更新协作`)); return false; }
+    finally { reload(); setBusy(false); }
+  };
+  const act: Act = async action => {
+    if ((action.kind === 'stop' || action.kind === 'cancel') && !await confirmDialog({
+      title: action.kind === 'stop' ? t`停止这个步骤？` : t`停止整个协作？`,
+      description: t`已写入的改动会保留。`, destructive: true, confirmLabel: t`停止`,
+    })) return false;
+    return mutate(async () => {
+      const result = await api.workflowAction(projectId, runId, action);
+      rememberRun(result);
+      if (action.kind === 'fork') onRun(result.id);
+      if (action.kind === 'decide') setSelected(undefined);
+    });
+  };
+  if (!data) return feedback;
+  const { run, messages } = data;
+  const paused = run.status === 'paused';
+  const latest = run.attempts.filter(a => !a.supersededAt);
+  const focus = selected ?? latest.find(a => a.status === 'waiting' || a.inputRequired || a.pendingStop)?.stepId
+    ?? latest.find(a => a.status === 'failed')?.stepId ?? latest.find(a => a.status === 'running')?.stepId
+    ?? latest.findLast(a => a.status === 'completed')?.stepId;
+  const focused = run.plan.steps.find(s => s.id === focus) ?? run.plan.steps[0]!;
+  const canMessage = messages.length > 0 || run.plan.steps.some(s => s.group && current(run, s)?.status === 'running');
+  const elapsed = (active(run) ? Date.now() : Date.parse(run.updatedAt)) - Date.parse(run.createdAt);
+  const samples = run.attempts.filter(a => !a.reusedFrom && a.agent && a.status !== 'skipped');
+  const measured = samples.filter(a => a.tokens !== undefined);
+  const tokens = measured.reduce((count, a) => count + a.tokens!, 0).toLocaleString();
+  return <>
+    <div className="@container min-w-0 space-y-4">
+      {feedback}
+      {error && !adding && <Notice tone="danger">{error}</Notice>}
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="min-w-0 truncate text-base font-semibold">{run.plan.name}</h3>
+        {run.version && <Badge>v{run.version}</Badge>}
+        <Status status={run.status} />
+        <span className="text-xs tabular-nums text-fg-3">{progress(run)} · {formatDuration(elapsed)}
+          {measured.length > 0 && <> · {measured.length === samples.length ? t`${tokens} tokens` : t`${tokens} tokens（部分）`}</>}
+        </span>
+      </div>
+      {run.input && <p className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-sm text-fg-2">{run.input}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {run.sessionId && <Button size="sm" variant="ghost" onClick={() => onOpenSession(run.sessionId!)}>{t`发起会话`}</Button>}
+        {run.forkedFrom && <Button size="sm" variant="ghost" onClick={() => onRun(run.forkedFrom!)}>{t`来源运行`}</Button>}
+        {onSave && <Button size="sm" variant="secondary" disabled={busy}
+          onClick={() => onSave({ plan: { ...run.plan, allowedPlugins: undefined, scope: 'project' }, input: run.input })}>{t`保存为协作方式`}</Button>}
+        <Button size="sm" variant="ghost" onClick={() => exportPlan(run.plan)}><IconDownload />{t`导出`}</Button>
+        {active(run) && <>
+          <Button size="sm" disabled={busy || run.plan.steps.length >= limits.steps} onClick={() => { setError(''); setAdding(true); }}><IconPlus />{t`追加步骤`}</Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act({ kind: paused ? 'resume' : 'pause' })}>
+            {paused ? <><IconPlay />{t`继续`}</> : <><IconPause />{t`暂停`}</>}
+          </Button>
+          <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void act({ kind: 'cancel' })}><IconSquare />{t`停止`}</Button>
+        </>}
+      </div>
+      {paused && <Notice>{t`已暂停派发，正在执行的步骤会继续。`}</Notice>}
+      <div className="grid min-w-0 gap-5 @3xl:grid-cols-2">
+        <div className="h-80 min-w-0 overflow-hidden rounded-card border border-line @3xl:h-112">
+          <WorkflowCanvas plan={ensurePositions(run.plan)} selection={{ nodes: [focused.id], edges: [] }} onVisit={setSelected} run={run} />
+        </div>
+        <div className="min-w-0 space-y-5">
+          <StepDetails key={current(run, focused)?.id ?? focused.id} run={run} step={focused} act={act} busy={busy} open={onOpenSession} replies={replies.current} />
+          {canMessage && <Mailbox run={run} messages={messages} busy={busy}
+            send={(text, to) => mutate(async () => { await api.workflowMessage(projectId, runId, { text, to }); })} />}
+        </div>
+      </div>
+    </div>
+    {adding && <AppendStep run={run} busy={busy} act={act} onClose={() => { setAdding(false); setError(''); }} error={error} />}
+  </>;
+}
+
+function AppendStep({ run, busy, onClose, act, error }: { run: WorkflowRun; busy: boolean; onClose: () => void; act: Act; error: string }) {
+  const { t } = useLingui();
+  const { canRun } = useEligibleTargets(run.projectId);
+  const [draft, setDraft] = useState(() => newStep(run.plan.steps.find(s => s.agent)?.agent));
+  const guard = useDiscardGuard(Boolean(draft.prompt || draft.title), busy);
+  return <Dialog open onOpenChange={open => { if (!open) guard.close(onClose); }}>
+    <DialogContent size="content" mobileFullscreen aria-describedby={undefined}>
+      <DialogHeader><DialogTitle>{t`追加步骤`}</DialogTitle></DialogHeader>
+      <DialogBody>
+        <StepForm projectId={run.projectId} steps={[...run.plan.steps, draft]} step={draft} onChange={setDraft} appending />
+        {error && <Notice tone="danger">{error}</Notice>}
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => guard.close(onClose)}>{t`取消`}</Button>
+        <Button variant="primary" busy={busy} disabled={incomplete(draft) || !canRun(draft)} onClick={async () => { if (await act({ kind: 'append', steps: [draft] })) onClose(); }}>{t`追加步骤`}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
+function StepDetails({ run, step, act, busy, open, replies }: {
+  run: WorkflowRun; step: WorkflowStep; act: Act; busy: boolean; open: Open; replies: Map<string, string>;
+}) {
+  const { t } = useLingui();
+  const last = current(run, step);
+  const [answer, setAnswer] = useState(() => last && replies.get(last.id) || '');
+  const [replacement, setReplacement] = useState<WorkflowStep>();
+  const forkKey = useRef<string>(undefined);
+  const verdicts = useVerdicts();
+  const attempts = run.attempts.filter(a => a.stepId === step.id);
+  const canRetry = run.status !== 'cancelled' && last && !last.pendingStop && ['failed', 'completed', 'cancelled'].includes(last.status);
+  const fork = async () => {
+    if (!await confirmDialog({ title: t`从这一步开始新运行？`, description: t`原运行会保留，新运行将复用其他有效结果，文件不会回退。`, confirmLabel: t`开始新运行` })) return;
+    forkKey.current ??= newId();
+    await act({ kind: 'fork', stepId: step.id, requestId: forkKey.current });
+  };
+  return <section className="min-w-0 space-y-3 rounded-card border border-line p-4">
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="min-w-0 truncate text-sm font-medium">{step.title}</h3>
+      <div className="flex shrink-0 items-center gap-2">
+        <Status status={last?.status} />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-sm" variant="quiet" className="no-hover:size-11" aria-label={t`更多操作`} disabled={busy}><IconEllipsis /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void fork()}>{t`从这一步开始新运行…`}</DropdownMenuItem>
+            {last && ['running', 'waiting'].includes(last.status) && <DropdownMenuItem variant="danger"
+              onSelect={() => void act({ kind: 'stop', stepId: step.id, attemptId: last.id })}>{t`停止步骤`}</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+    <div className="flex flex-wrap gap-2 text-xs text-fg-3">
+      {!step.agent && <span>{t`由我决定`}</span>}
+      {step.group && <Badge>{t`允许互发消息`}</Badge>}
+      {step.worktree && <Badge>Worktree</Badge>}
+      {step.mode === 'work' && <Badge>{t`修改文件`}</Badge>}
+      {step.dependsOn?.map(id => <span key={id}>← {titleOf(run, id)}</span>)}
+    </div>
+    <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{step.prompt}</p>
+    {attempts.slice().reverse().map(a => <Attempt key={a.id} attempt={a} open={open} />)}
+    {last?.status === 'waiting' && !step.agent && <>
+      <Textarea value={answer} maxLength={limits.answerChars} onChange={e => { replies.set(last.id, e.target.value); setAnswer(e.target.value); }} placeholder={t`补充意见（可选）`} aria-label={t`补充意见`} />
+      <div className="flex flex-wrap gap-2">{verdicts.map(v =>
+        <Button key={v.value} variant={v.value === 'pass' ? 'primary' : 'secondary'} size="sm" disabled={busy}
+          onClick={async () => {
+            if (await act({ kind: 'decide', stepId: step.id, attemptId: last.id, verdict: v.value, output: answer.trim() || undefined })) replies.delete(last.id);
+          }}>{v.label}</Button>)}</div>
+    </>}
+    {canRetry && replacement && <Assignee projectId={run.projectId} step={replacement} patch={patch => setReplacement({ ...replacement, ...patch })} />}
+    <div className="flex flex-wrap items-center gap-2">
+      {canRetry && step.agent && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setReplacement(replacement ? undefined : step)}>{replacement ? t`取消更换` : t`更换执行者`}</Button>}
+      {canRetry && <Button size="sm" disabled={busy} onClick={async () => {
+        if (!await confirmDialog({ title: t`重试这个步骤？`, description: t`依赖该步骤的结果也将重新生成。`, confirmLabel: t`重试` })) return;
+        if (await act({ kind: 'retry', stepId: step.id, attemptId: last.id, agent: replacement?.agent, model: replacement?.model })) setReplacement(undefined);
+      }}><IconRotateCcw />{t`重试`}</Button>}
+    </div>
+  </section>;
+}
+
+function Attempt({ attempt: a, open }: { attempt: WorkflowAttempt; open: Open }) {
+  const { t } = useLingui();
+  const verdicts = useVerdicts();
+  return <div className="space-y-1.5 edge-t pt-2">
+    <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
+      <Status status={a.status} />
+      {a.supersededAt && <Badge>{t`已替代`}</Badge>}
+      {a.reusedFrom && <Badge>{t`已复用`}</Badge>}
+      {a.pendingStop && <Badge>{t`停止待确认`}</Badge>}
+      {a.inputRequired && <Badge>{t`等你确认`}</Badge>}
+      {a.verdict && <span>{verdicts.find(v => v.value === a.verdict)?.label}</span>}
+      <span>{[a.agent, a.model].filter(Boolean).join(' · ')}</span>
+      {a.tokens !== undefined && <span>{t`${a.tokens.toLocaleString()} tokens`}</span>}
+      {(a.sessionId || a.sourceSessionId) && <Button size="xs" variant="ghost" onClick={() => open(a.sessionId || a.sourceSessionId!)}><IconMessageSquareText />{t`打开会话`}</Button>}
+    </div>
+    {a.error && <Notice tone="danger">{a.error}</Notice>}
+    {a.output && <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm select-text">{a.output}</p>}
+    {a.outputTruncated && <p className="text-xs text-fg-3">{t`回答已截断，全文在原会话中。`}</p>}
+  </div>;
+}
+
+function Mailbox({ run, messages, busy, send }: {
+  run: WorkflowRun; messages: WorkflowMessage[]; busy: boolean;
+  send: (text: string, to?: string) => Promise<boolean>;
+}) {
+  const { t } = useLingui();
+  const [text, setText] = useState('');
+  const [to, setTo] = useState('');
+  const recipients = run.plan.steps.filter(s => s.group && s.agent && current(run, s)?.status === 'running');
+  const stale = to && !recipients.some(s => s.id === to);
+  return <section className="flex min-w-0 flex-col gap-3 edge-t pt-4">
+    <h3 className="text-sm font-medium">{t`协作消息`}</h3>
+    {run.status === 'running' && recipients.length > 0 && <>
+      <Select label={t`接收者`} value={to} placeholder={t`接收者已停止`} options={[{ value: '', label: t`所有启用通信的 Agent` }, ...recipients.map(s => ({ value: s.id, label: s.title }))]} onChange={setTo} />
+      <Textarea value={text} maxLength={limits.messageChars} onChange={e => setText(e.target.value)} placeholder={t`给参与者留言`} aria-label={t`给参与者留言`} />
+      <Button className="self-end" size="sm" disabled={busy || !text.trim() || Boolean(stale)}
+        onClick={async () => { if (await send(text.trim(), to || undefined)) setText(previous => previous === text ? '' : previous); }}><IconArrowUp />{t`发送`}</Button>
+    </>}
+    {messages.length === 0 && <span className="text-xs text-fg-3">{t`还没有消息`}</span>}
+    {messages.slice().reverse().map(message => <article key={message.id} className="space-y-1 edge-t pt-2">
+      <div className="text-xs text-fg-3">{message.from === 'owner' ? t`我` : titleOf(run, message.from)} {message.to && <>→ {titleOf(run, message.to)}</>} · {formatDateTime(message.createdAt)}</div>
+      <p className="whitespace-pre-wrap break-words text-sm select-text">{message.text}</p>
+    </article>)}
+  </section>;
+}

@@ -155,6 +155,22 @@ msgstr "{skipped} 行未改动"
 msgid "{title} · 预览不可用"
 msgstr "{title} · 预览不可用"
 
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 当前不可用"
+msgstr "{title} 的 Agent 当前不可用"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 缺少协作工具"
+msgstr "{title} 的 Agent 缺少协作工具"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 缺少只读模式"
+msgstr "{title} 的 Agent 缺少只读模式"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的成员不可用或没有相应权限"
+msgstr "{title} 的成员不可用或没有相应权限"
+
 #: src/app/session/failurePresentation.ts
 msgid "{title}，{hint}"
 msgstr "{title}，{hint}"
@@ -199,9 +215,21 @@ msgstr "「{title}」需要你在网页中选择"
 msgid "「{title}」需要你处理"
 msgstr "「{title}」需要你处理"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "Agent 协作"
+msgstr "Agent 协作"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "Agent 协作 · {label}"
+msgstr "Agent 协作 · {label}"
+
 #: src/app/session/CommandResults.tsx
 msgid "Agent 回复"
 msgstr "Agent 回复"
+
+#: src/app/session/CollaborationRows.tsx
+msgid "Agent 草稿"
+msgstr "Agent 草稿"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 设置"
@@ -454,6 +482,10 @@ msgstr "不入上下文"
 msgid "不选择项目"
 msgstr "不选择项目"
 
+#: src/app/session/composerCollaboration.ts
+msgid "与同组成员分工调查。用 workflow_message 交换关键发现，必要时等待同伴回复。提交你负责部分的证据。"
+msgstr "与同组成员分工调查。用 workflow_message 交换关键发现，必要时等待同伴回复。提交你负责部分的证据。"
+
 #: src/app/session/DictationBar.tsx
 msgid "与服务器的连接中断"
 msgstr "与服务器的连接中断"
@@ -506,6 +538,14 @@ msgstr "交互预览：{name}"
 msgid "交互预览不可用：{0}"
 msgstr "交互预览不可用：{0}"
 
+#: src/app/session/composerCollaboration.ts
+msgid "交叉审查"
+msgstr "交叉审查"
+
+#: src/app/session/composerCollaboration.ts
+msgid "交叉核对审查意见，去重并按严重程度排列，分开列出已验证的问题和仍需确认的内容。"
+msgstr "交叉核对审查意见，去重并按严重程度排列，分开列出已验证的问题和仍需确认的内容。"
+
 #: src/app/session/SessionHandoff.tsx
 msgid "交接"
 msgstr "交接"
@@ -534,9 +574,17 @@ msgstr "仅保存提问和回答文字，不含工具记录和附件内容"
 msgid "仅含部分历史"
 msgstr "仅含部分历史"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "从 Git HEAD 开始，不含未提交的改动。"
+msgstr "从 Git HEAD 开始，不含未提交的改动。"
+
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr "从此处另开会话"
+
+#: src/app/session/composerCollaboration.ts
+msgid "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
+msgstr "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
 
 #: src/app/session/CommandResults.tsx
 msgid "代码变更"
@@ -657,7 +705,7 @@ msgid "停止"
 msgstr "停止"
 
 #: src/app/session/Activities.tsx
-#: src/app/session/SideDiscussion.tsx
+#: src/app/session/EmbeddedConversation.tsx
 msgid "停止中"
 msgstr "停止中"
 
@@ -690,6 +738,10 @@ msgstr "停止并发送"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "停止此路输出"
 msgstr "停止此路输出"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "允许在各自的 Worktree 中写入"
+msgstr "允许在各自的 Worktree 中写入"
 
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
@@ -841,6 +893,15 @@ msgstr "匹配 {0}"
 msgid "协作"
 msgstr "协作"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgctxt "flows"
+msgid "协作"
+msgstr "协作"
+
+#: src/app/session/composerCollaboration.ts
+msgid "协作仅接收文字和 Agent 提及，请移除附件和其他引用。"
+msgstr "协作仅接收文字和 Agent 提及，请移除附件和其他引用。"
+
 #. placeholder {0}: formatBytes(max)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
@@ -889,6 +950,10 @@ msgstr "原文副本随本会话保存"
 #: src/app/session/nativeRunCommands.ts
 msgid "原消息不可用，无法重试"
 msgstr "原消息不可用，无法重试"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "参与者"
+msgstr "参与者"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "参数"
@@ -939,6 +1004,10 @@ msgstr "取消"
 msgid "取消上传 {0}"
 msgstr "取消上传 {0}"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "取消固定"
+msgstr "取消固定"
+
 #: src/app/session/marks.tsx
 msgid "取消收藏"
 msgstr "取消收藏"
@@ -981,6 +1050,10 @@ msgstr "只能收藏位图图片"
 #: src/app/session/ApprovalPicker.tsx
 msgid "只读问答，不修改文件"
 msgstr "只读问答，不修改文件"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "可写"
+msgstr "可写"
 
 #: src/app/session/Attempts.tsx
 msgid "各 Agent 一次"
@@ -1098,6 +1171,10 @@ msgstr "回退代码到本轮开始前"
 #: src/app/session/ComposerMenus.tsx
 msgid "团队成员"
 msgstr "团队成员"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "固定到本会话"
+msgstr "固定到本会话"
 
 #: src/app/session/image-upload.ts
 #: src/app/session/Markdown.tsx
@@ -1355,6 +1432,10 @@ msgstr "展开 {0} 的 Worktree"
 msgid "展开其余 {remaining} 个"
 msgstr "展开其余 {remaining} 个"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "展开回答"
+msgstr "展开回答"
+
 #. placeholder {0}: turn.compareAnswers.length
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
@@ -1428,6 +1509,7 @@ msgstr "已中断"
 msgid "已交接给 {0}"
 msgstr "已交接给 {0}"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
 #: src/app/session/SessionHandoff.tsx
 msgid "已保存"
 msgstr "已保存"
@@ -1546,6 +1628,10 @@ msgstr "已暂停"
 msgid "已汇报"
 msgstr "已汇报"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "已添加到 Agent 协作"
+msgstr "已添加到 Agent 协作"
+
 #: src/app/session/ModelPicker.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
 msgstr "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
@@ -1591,6 +1677,10 @@ msgstr "并排对比（最多 {0} 个）"
 msgid "并排显示"
 msgstr "并排显示"
 
+#: src/app/session/composerCollaboration.ts
+msgid "并行处理任务中第 {slot} / {count} 份工作。按用户指定的分工执行，未指定时独立分析，说明结论和证据。"
+msgstr "并行处理任务中第 {slot} / {count} 份工作。按用户指定的分工执行，未指定时独立分析，说明结论和证据。"
+
 #: src/app/session/Attempts.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "并行尝试"
@@ -1599,6 +1689,10 @@ msgstr "并行尝试"
 #: src/app/session/Attempts.tsx
 msgid "并行尝试暂不接受会话引用"
 msgstr "并行尝试暂不接受会话引用"
+
+#: src/app/session/composerCollaboration.ts
+msgid "并行工作"
+msgstr "并行工作"
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "延长"
@@ -1631,6 +1725,10 @@ msgstr "引用于 {0}"
 msgid "引用会话"
 msgstr "引用会话"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "引用回答"
+msgstr "引用回答"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "引用文件"
 msgstr "引用文件"
@@ -1658,6 +1756,10 @@ msgstr "当前 Agent 无法调用其他 Agent"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "当前主线"
 msgstr "当前主线"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "当前会话"
+msgstr "当前会话"
 
 #: src/app/session/VisualizationPreview.tsx
 msgid "当前会话未关联项目，无法预览"
@@ -1735,6 +1837,7 @@ msgstr "打开"
 msgid "打开交互预览：{name}"
 msgstr "打开交互预览：{name}"
 
+#: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "打开会话"
 msgstr "打开会话"
@@ -1906,6 +2009,7 @@ msgstr "收藏图片"
 msgid "收藏的目录"
 msgstr "收藏的目录"
 
+#: src/app/session/CollaborationRows.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SessionAside.tsx
@@ -1996,6 +2100,11 @@ msgstr "新建"
 msgid "新建 Worktree"
 msgstr "新建 Worktree"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgctxt "flows"
+msgid "新建协作"
+msgstr "新建协作"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "新文件"
 msgstr "新文件"
@@ -2020,6 +2129,10 @@ msgstr "无法丢弃"
 #: src/app/session/SessionHandoff.tsx
 msgid "无法交接会话"
 msgstr "无法交接会话"
+
+#: src/app/session/CollaborationRows.tsx
+msgid "无法保存协作方式"
+msgstr "无法保存协作方式"
 
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/SideDiscussion.tsx
@@ -2059,6 +2172,10 @@ msgstr "无法加载这处结果所在的历史"
 #: src/app/session/SideDiscussion.tsx
 msgid "无法发起侧边聊天"
 msgstr "无法发起侧边聊天"
+
+#: src/app/session/composerCollaboration.ts
+msgid "无法发起协作"
+msgstr "无法发起协作"
 
 #: src/app/session/nativeRunCommands.ts
 msgid "无法发送按键"
@@ -2293,6 +2410,10 @@ msgstr "本会话"
 msgid "本会话收藏"
 msgstr "本会话收藏"
 
+#: src/app/session/composerCollaboration.ts
+msgid "本次输入最多 {max} 个字符"
+msgstr "本次输入最多 {max} 个字符"
+
 #: src/app/session/TurnRail.tsx
 msgid "本话题"
 msgstr "本话题"
@@ -2351,6 +2472,10 @@ msgstr "查看 Wire 请求"
 msgid "查看全文"
 msgstr "查看全文"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "查看协作"
+msgstr "查看协作"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "查看原始错误"
 msgstr "查看原始错误"
@@ -2386,6 +2511,10 @@ msgstr "查看详情"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "标为已读"
 msgstr "标为已读"
+
+#: src/app/session/composerCollaboration.ts
+msgid "根据各方提供的证据回答用户的问题，说明分歧与未完成的部分。"
+msgstr "根据各方提供的证据回答用户的问题，说明分歧与未完成的部分。"
 
 #: src/app/session/NativeInteractionCard.tsx
 #: src/app/session/SideDiscussion.tsx
@@ -2492,6 +2621,10 @@ msgstr "正在载入预览…"
 msgid "正在重试"
 msgstr "正在重试"
 
+#: src/app/session/composerCollaboration.ts
+msgid "汇总"
+msgstr "汇总"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话"
 msgstr "没有匹配的会话"
@@ -2563,6 +2696,14 @@ msgstr "添加"
 msgid "添加为附件"
 msgstr "添加为附件"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "添加到协作"
+msgstr "添加到协作"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "添加参与者"
+msgstr "添加参与者"
+
 #: src/app/session/ComposerControls.tsx
 msgid "添加图片或文件"
 msgstr "添加图片或文件"
@@ -2588,6 +2729,10 @@ msgstr "版本不兼容"
 #: src/app/session/nativeRunCommands.ts
 msgid "状态更新中，请稍后再试"
 msgstr "状态更新中，请稍后再试"
+
+#: src/app/session/composerCollaboration.ts
+msgid "独立核对需求与实现，给出可验证的缺陷和缺失的证据。"
+msgstr "独立核对需求与实现，给出可验证的缺陷和缺失的证据。"
 
 #: src/app/session/SessionHandoff.tsx
 msgid "生成"
@@ -2726,6 +2871,7 @@ msgid "等待上一条消息确认"
 msgstr "等待上一条消息确认"
 
 #: src/app/session/Attempts.tsx
+#: src/app/session/EmbeddedConversation.tsx
 msgid "等待处理"
 msgstr "等待处理"
 
@@ -2745,6 +2891,10 @@ msgstr "等待确认"
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
 msgstr "等这个尝试完成后再采用"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "管理协作"
+msgstr "管理协作"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "管理规则…"
@@ -2850,6 +3000,7 @@ msgstr "缓存读取"
 msgid "缓存输入"
 msgstr "缓存输入"
 
+#: src/app/session/CollaborationRows.tsx
 #: src/app/session/ComposerDock.tsx
 msgid "编辑"
 msgstr "编辑"
@@ -2887,11 +3038,16 @@ msgstr "缩小 · {0}滚轮"
 msgid "脚注"
 msgstr "脚注"
 
+#: src/app/session/composerCollaboration.ts
+msgid "自主协作"
+msgstr "自主协作"
+
 #: src/app/session/ApprovalPicker.tsx
 msgid "自主读写文件、执行命令"
 msgstr "自主读写文件、执行命令"
 
 #: src/app/session/agentMentions.tsx
+#: src/app/session/composerCollaboration.ts
 msgid "自动"
 msgstr "自动"
 
@@ -2930,6 +3086,10 @@ msgstr "自定义"
 msgid "自定义 Agent"
 msgstr "自定义 Agent"
 
+#: src/app/session/composerCollaboration.ts
+msgid "自由讨论"
+msgstr "自由讨论"
+
 #: src/app/session/Composer.tsx
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/SideDiscussion.tsx
@@ -2949,6 +3109,10 @@ msgstr "补充"
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "补充到当前任务"
+
+#: src/app/session/EmbeddedConversation.tsx
+msgid "补充当前任务…"
+msgstr "补充当前任务…"
 
 #: src/app/session/speed.ts
 msgid "观测到的模型响应时间（含首字延迟）"
@@ -3013,6 +3177,10 @@ msgstr "语音输入"
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
 msgstr "语音输入已关闭"
+
+#: src/app/session/composerCollaboration.ts
+msgid "请先添加参与者"
+msgstr "请先添加参与者"
 
 #: src/app/session/useComposerSubmit.ts
 msgid "请先移除附件和引用"
@@ -3125,11 +3293,16 @@ msgstr "输入"
 msgid "输入 System Prompt"
 msgstr "输入 System Prompt"
 
+#: src/app/session/EmbeddedConversation.tsx
+msgid "输入下一条消息…"
+msgstr "输入下一条消息…"
+
 #: src/app/session/NativeInteractionCard.tsx
 msgid "输入回答"
 msgstr "输入回答"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/SideDiscussion.tsx
 msgid "输入消息"
 msgstr "输入消息"
@@ -3250,6 +3423,10 @@ msgstr "退出全屏"
 #: src/app/session/Composer.tsx
 msgid "退出全屏编辑"
 msgstr "退出全屏编辑"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "退出协作"
+msgstr "退出协作"
 
 #: src/app/session/TimelineTools.tsx
 msgid "退出码 {exitCode}"

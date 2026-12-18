@@ -91,6 +91,8 @@ interface Props {
   onCreateMember?: () => void;
   onEditMember?: (member: AgentMember) => void;
   onDeleteMember?: (member: AgentMember) => void;
+  onOpenCollaborations?: () => void;
+  collaborationsActive?: boolean;
   onOpenAutomations: () => void;
   onOpenCouncil?: () => void;
   councilActive?: boolean;
@@ -871,6 +873,7 @@ export function Sidebar(props: Props) {
       open: props.onOpenTasks, active: props.tasksActive,
       trailing: props.tasksCount ? <span className="ml-auto text-2xs tabular-nums text-fg-4">{props.tasksCount}</span> : null,
     } } : {}),
+    ...(props.onOpenCollaborations ? { collaborations: { open: props.onOpenCollaborations, active: props.collaborationsActive } } : {}),
     automations: { open: props.onOpenAutomations, active: props.automationsActive },
     ...(props.onOpenCouncil ? { council: {
       open: props.onOpenCouncil, active: props.councilActive,

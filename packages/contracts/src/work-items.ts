@@ -160,6 +160,8 @@ export interface WorkItemSubmission {
   /** The criteria as they were when submitted, each with the agent's word on it. */
   criteria: Array<{ text: string; met?: boolean; note?: string }>;
   evidence: WorkItemEvidence;
+  /** Completed workflows linked since the previous submission. */
+  workflowRunIds?: string[];
 }
 
 /**
@@ -219,7 +221,7 @@ export type WorkItemEvent = { id: string; workItemId: string; at: string } & (
   | { kind: 'status'; from: WorkItemStatus; to: WorkItemStatus }
   /** A conversation was attached (`sessionId`) or detached (`detached: true`). */
   | { kind: 'session'; sessionId: string; detached?: true }
-  | { kind: 'comment'; text: string }
+  | { kind: 'comment'; text: string; workflowRunId?: string; workflowProjectId?: string }
   | { kind: 'question'; question: WorkItemQuestion }
   /** The owner (or the task's supervisor, `by`) answered `questionId`; the text went to the conversation that asked. */
   | { kind: 'answer'; questionId: string; text: string; by?: 'assistant' }

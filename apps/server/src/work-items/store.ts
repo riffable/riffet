@@ -1,5 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
-import type { WorkItem, WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { WORKFLOW_BUDGET, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
 interface Row { json: string }
 type StatusEvent = Extract<WorkItemEvent, { kind: 'status' }>;
@@ -81,6 +81,19 @@ export class WorkItemStore {
   }
   events(workItemId: string): WorkItemEvent[] {
     return (this.sql('SELECT json FROM work_item_events WHERE work_item_id=? ORDER BY at, rowid').all(workItemId) as unknown as Row[]).map(row => JSON.parse(row.json) as WorkItemEvent);
+  }
+
+  hasWorkflowRun(itemId: string, runId: string): boolean {
+    return Boolean(this.sql("SELECT 1 FROM work_item_events WHERE work_item_id=? AND json_extract(json,'$.workflowRunId')=? LIMIT 1").get(itemId, runId));
+  }
+
+  /** Event order breaks ties when a workflow completes in the same millisecond as a submission. */
+  workflowRunsSinceSubmit(workItemId: string, projectId: string): string[] {
+    return this.sql(`SELECT json_extract(json,'$.workflowRunId') AS run FROM work_item_events
+      WHERE work_item_id=? AND rowid>coalesce((SELECT max(rowid) FROM work_item_events
+        WHERE work_item_id=? AND json_extract(json,'$.kind')='submit'),0)
+        AND json_extract(json,'$.workflowProjectId')=? AND json_extract(json,'$.workflowRunId') IS NOT NULL ORDER BY rowid DESC LIMIT ?`)
+      .all(workItemId, workItemId, projectId, WORKFLOW_BUDGET.keptRuns).map(row => String(row.run)).reverse();
   }
 
   latestEventId(workItemId: string): string | undefined {

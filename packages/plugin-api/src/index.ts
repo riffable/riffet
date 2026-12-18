@@ -664,6 +664,8 @@ export interface PluginHost {
    * and on a host that predates it.
    */
   agents?: PluginAgentHost;
+  /** Owner-authorized local workflows. Trusted in-process plugins only. */
+  workflows?: PluginWorkflowHost;
   /**
    * Peer server links (docs/SERVER-LINKS.md): inspect, join, update, remove, call peer endpoints, and open loopback
    * TCP tunnels to `127.0.0.1:<port>` on an inbound-enabled peer over the encrypted mTLS + HTTP/2 link. In-process
@@ -777,6 +779,20 @@ export interface PluginAgentRunResult {
   /** Resolved model and metering available in the run ledger when the turn ended. */
   model?: string;
   usage?: PluginModelUsage;
+}
+
+/** The plugin sees only outputs from its own runs, never the plan or the underlying sessions. */
+export interface PluginWorkflowResult {
+  id: string;
+  status: 'running' | 'waiting' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  outputs: Array<{ stepId: string; text: string }>;
+}
+
+export interface PluginWorkflowHost {
+  list(projectId: string): Array<{ id: string; version: number; name: string }>;
+  /** Pin the version returned by list and keep requestId stable across retries. */
+  start(request: { projectId: string; definitionId: string; version: number; input: string; requestId: string }): PluginWorkflowResult;
+  get(id: string): PluginWorkflowResult;
 }
 
 export interface PluginAgentHost {

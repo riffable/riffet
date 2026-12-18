@@ -20,6 +20,7 @@ import { formatDateTime, relativeTime } from '@/lib/i18n/format';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { MemberAvatar } from '../team/MemberAvatar';
+import { useCollaborationNavigation } from '../automations/workflows/navigation';
 import { useLists, useSettings, useStores } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import { Markdown } from '../session/Markdown';
@@ -236,7 +237,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             onRework={() => void rework()}
           />
 
-          {item.submission && <Delivery submission={item.submission} />}
+          {item.submission && <Delivery submission={item.submission} projectId={item.projectId} />}
 
           {(() => { const verification = currentVerification(item); return verification && <Verification verification={verification} onOpenSession={onOpenSession} />; })()}
 
@@ -601,7 +602,8 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
 const SHOWN_FILES = 8;
 
 /** The latest submission: the agent's account, and what the server saw the conversations run and change. */
-function Delivery({ submission }: { submission: WorkItemSubmission }) {
+function Delivery({ submission, projectId }: { submission: WorkItemSubmission; projectId?: string }) {
+  const open = useCollaborationNavigation();
   const { t } = useLingui();
   const [allFiles, setAllFiles] = useState(false);
   const { files, commands } = submission.evidence;
@@ -611,6 +613,8 @@ function Delivery({ submission }: { submission: WorkItemSubmission }) {
       <SectionHeading count={relativeTime(submission.at)}><Trans>交付</Trans></SectionHeading>
       {/* Agents write their account in Markdown, as they write their answers. */}
       <Markdown className="mb-3 min-w-0 px-1 text-sm text-fg select-text" text={submission.summary} />
+      {projectId && submission.workflowRunIds?.map((runId, i) =>
+        <Button key={runId} variant="ghost" size="sm" onClick={() => open({ projectId, runId })}>{t`协作 ${i + 1}`}</Button>)}
       {commands.length > 0 && (
         <div className="mb-3">
           <h3 className="px-1 pb-1 text-xs text-fg-3"><Trans>运行过的命令</Trans></h3>
@@ -684,6 +688,7 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
 
 /** Status changes, conversations attached and comments, oldest first, with the comment box under them. */
 function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
+  const open = useCollaborationNavigation();
   const { t } = useLingui();
   const server = useServerAvailability();
   const statusLabel = useStatusLabel();
@@ -715,7 +720,10 @@ function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
       case 'created': return t`创建`;
       case 'status': return t`${statusLabel(event.from)} → ${statusLabel(event.to)}`;
       case 'session': return event.detached ? t`移出会话「${sessionTitle(event.sessionId) ?? '…'}」` : t`加入会话「${sessionTitle(event.sessionId) ?? '…'}」`;
-      case 'comment': return <span className="whitespace-pre-wrap break-words text-fg select-text">{event.text}</span>;
+      case 'comment': return <>
+        <span className="whitespace-pre-wrap break-words text-fg select-text">{event.text}</span>
+        {(event.workflowProjectId || item.projectId) && event.workflowRunId && <Button size="xs" variant="ghost" onClick={() => open({ projectId: event.workflowProjectId ?? item.projectId!, runId: event.workflowRunId! })}>{t`查看协作`}</Button>}
+      </>;
       case 'question': return <span className="whitespace-pre-wrap break-words select-text">{t`提问：${event.question.text}`}</span>;
       case 'answer': return <span className="whitespace-pre-wrap break-words select-text">{event.by === 'assistant' ? t`跟进：${event.text}` : t`回答：${event.text}`}</span>;
       case 'submit': return t`交付`;

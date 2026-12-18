@@ -1,8 +1,9 @@
+import { workflowTarget } from './workflow.js';
 import { randomUUID } from 'node:crypto';
 import { isPublicSession } from '../session-audience.js';
 import {
   AGENT_CALL_BUDGET, isStandingMemberBackend,
-  type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
+  type WorkflowStep, type WorkflowAttempt, type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
   type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource,
 } from '../../../../packages/contracts/src/index.js';
@@ -696,6 +697,10 @@ export class AgentCallService {
     return { sessionId: session.id, runId: run.id };
   }
 
+  workflowTarget(projectId: string, step: WorkflowStep, attempt: WorkflowAttempt) {
+    return workflowTarget(this.deps, this.directory, projectId, step, attempt);
+  }
+
   private byServer(callId: string): boolean { return Boolean(this.calls.turns(callId)[0]?.byServer); }
 
   /** The answer of a turn of a called conversation, once it has ended. */
@@ -708,7 +713,7 @@ export class AgentCallService {
   private owned(caller: Session, callId: string): Session {
     let session: Session;
     try { session = this.deps.store.getSession(callId); } catch { throw new AppError('CALL_NOT_FOUND', `No call ${callId}`, 404); }
-    if (session.origin?.kind !== 'call' || session.origin.sessionId !== caller.id || this.byServer(session.id)) throw new AppError('CALL_NOT_FOUND', `No call ${callId} from this conversation`, 404);
+    if (session.origin?.kind !== 'call' || session.origin.sessionId !== caller.id || session.origin.groupId || this.byServer(session.id)) throw new AppError('CALL_NOT_FOUND', `No call ${callId} from this conversation`, 404);
     if (session.archivedAt) throw new AppError('CALL_NOT_FOUND', 'That call\'s conversation is archived', 404);
     return session;
   }

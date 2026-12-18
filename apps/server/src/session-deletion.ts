@@ -35,6 +35,7 @@ export interface SessionDeletionDeps {
   orchestration: { schedulesUsing(ids: readonly string[]): number; cancelWakeupsOf(ids: readonly string[]): void; forgetSessions(ids: readonly string[]): void };
   notices: { forget(ids: readonly string[]): void };
   /** The Agent calls the conversations made or were (docs/AGENT-CALLS.md §7). */
+  workflows?: { forget(ids: readonly string[]): void };
   agentCalls?: { forget(ids: readonly string[]): void };
   /** Multi-participant room seats hosted by a conversation (`apps/server/src/room/`). */
   room?: { forget(ids: readonly string[]): void };
@@ -104,6 +105,7 @@ export class SessionDeletion {
           }
           this.deps.orchestration.forgetSessions(ids);
           this.deps.notices.forget(ids);
+          this.deps.workflows?.forget(ids);
           this.deps.agentCalls?.forget(ids);
           this.deps.room?.forget(ids);
           this.deps.conversationRules?.forget(ids);

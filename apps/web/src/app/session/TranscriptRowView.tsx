@@ -1,3 +1,4 @@
+import { CollaborationRows } from './CollaborationRows';
 import { memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconChevronDown, IconChevronRight, IconRefreshCw, IconWrench } from '@/components/icons';
@@ -686,6 +687,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       // the footer's outward action pill.
       className={cn('-ml-1.5 min-w-0 pl-1.5', hasTurnFooter && 'turn-footer-row can-hover:-ml-5.5 can-hover:-mr-4 can-hover:pl-5.5 can-hover:pr-4', row.gap, highlighted && 'timeline-focus-hit', isFresh(fresh, item.key, row.key) && enter)}
     >
+      {item.kind === 'user' && <CollaborationRows before={item.key} />}
       {content}
       {item.kind !== 'task_notification' && item.kind !== 'tool' && !(item.kind === 'user' && !userDivider) && <TruncatedMore item={item} expand={context.onExpandRow} />}
     </div>

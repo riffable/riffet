@@ -1,6 +1,7 @@
 import type { ActivationScope, Contributions, PluginHost, PluginManifest } from '@riffet/plugin-api';
 import type { PluginEnablement } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { workflowHost } from './workflows.js';
 import { accountReader } from './account-usage.js';
 import { checkedContributions } from './descriptors.js';
 import {
@@ -217,6 +218,7 @@ async function activate(ctx: RegistryContext, entry: Entry): Promise<string | un
   const host: PluginHost = { ...entry.host, logger: Object.fromEntries((['debug', 'info', 'warn', 'error'] as const).map(level => [level, (message: string) => {
     ctx.journal.append({ pluginId: id, ...(version ? { version } : {}), generation: activation.generation, level, phase: 'runtime', message: String(message) });
   }])) as NonNullable<PluginHost['logger']> };
+  if (ctx.workflows && (entry.source !== 'installed' || entry.trusted)) host.workflows = workflowHost(ctx.workflows, id, signal);
   const account = accountReader(ctx.accountUsage(id), entry, signal);
   if (account) host.accountUsage = account;
   const scope: ActivationScope = {

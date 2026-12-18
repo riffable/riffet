@@ -133,6 +133,7 @@ export interface ComposerProps {
   sessionMentions?: boolean;
   /** Agents `@` offers to mention, and their model menus: the conversation's Agent may then call them (docs/AGENT-CALLS.md). */
   agentMentions?: AgentMentionSource;
+  collaboration?: import('./composerCollaboration').CollaborationHost;
   referenceSessions?: Session[];
   referenceProjects?: ProjectRecord[];
   recipientSessionId?: string;

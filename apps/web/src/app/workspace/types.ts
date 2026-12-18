@@ -8,6 +8,7 @@ export type SplitOrientation = 'auto' | 'horizontal' | 'vertical';
 export type ResolvedSplitOrientation = 'horizontal' | 'vertical';
 
 export type WorkspaceTab =
+  | { id: string; kind: 'collaboration'; projectId: string; runId: string; preview: boolean }
   | {
       id: string;
       kind: 'session';
@@ -76,3 +77,5 @@ export interface WorkspaceState {
 export const sessionTabId = (sessionId: string) => `session:${sessionId}`;
 export const fileTabId = (projectId: string, path: string) => `file:${projectId}:${path}`;
 export const REVIEW_TAB_ID = 'review:follow';
+
+export const collaborationTabId = (projectId: string, runId: string) => `collaboration:${projectId}:${runId}`;

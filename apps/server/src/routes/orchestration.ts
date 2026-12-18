@@ -3,6 +3,7 @@ import { AppError, requireString } from '../errors.js';
 import { launchTarget, reviewComments } from '../orchestration/service.js';
 import { backendVisibleToClient, defaultBackendForClient, projectVisibleToClient, requireProjectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleLaunchTargetForClient } from '../native/client-features.js';
 import type { Automation, Session } from '../../../../packages/contracts/src/index.js';
+import { checkLocal } from './workflows.js';
 import type { RouteDeps } from './deps.js';
 
 type Body = Record<string, unknown>;
@@ -136,7 +137,17 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     if (!automationVisible(request, item)) throw new AppError('AUTOMATION_NOT_FOUND', 'Automation does not exist', 404);
     return item;
   };
-  const checkBody = (request: Headers, body: Body) => {
+  const checkWorkflow = (request: Headers, item: Automation) => {
+    const linked = request.headers['x-riffet-link'];
+    if (linked && item.workflow) checkLocal(linked, orchestration.resolveWorkflow(item.workflow, item.projectId).plan);
+  };
+  const checkBody = (request: Headers, body: Body, current?: Automation) => {
+    if (current) checkWorkflow(request, current);
+    const linked = request.headers['x-riffet-link'];
+    if (linked && body.workflow != null) {
+      const projectId = typeof body.projectId === 'string' ? body.projectId : current?.projectId;
+      checkLocal(linked, orchestration.resolveWorkflow(body.workflow, projectId).plan);
+    }
     if (body.target !== undefined) visibleLaunchTargetForClient(request.headers, parseTarget(body.target));
     if (typeof body.projectId === 'string' && body.projectId) requireProjectVisibleToClient(request.headers, store.getProject(body.projectId));
     if (body.followUp !== undefined) {
@@ -170,11 +181,10 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   });
   app.patch<{ Params: { id: string }; Body: Body }>('/api/automations/:id', async request => {
     const body = request.body ?? {};
-    visibleAutomation(request, request.params.id);
-    checkBody(request, body);
+    checkBody(request, body, visibleAutomation(request, request.params.id));
     return withoutHiddenSession(request, orchestration.saveAutomation(request.params.id, body));
   });
-  app.delete<{ Params: { id: string } }>('/api/automations/:id', async (request, reply) => { visibleAutomation(request, request.params.id); orchestration.deleteAutomation(request.params.id); reply.code(204); });
+  app.delete<{ Params: { id: string } }>('/api/automations/:id', async (request, reply) => { checkWorkflow(request, visibleAutomation(request, request.params.id)); orchestration.deleteAutomation(request.params.id); reply.code(204); });
   /** Runs one now, under the same skip-while-busy rule as its timer; the next timed run is unchanged. */
   app.post<{ Params: { id: string }; Body: Body }>('/api/automations/:id/run', async (request, reply) => {
     const body = request.body ?? {};
@@ -182,7 +192,9 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     const projectId = optionalText(body.projectId, 'projectId', 100);
     if (projectId) requireProjectVisibleToClient(request.headers, store.getProject(projectId));
     // An unset backend would resolve the saved default inside the service; an old client gets the compatible default instead of a conversation it cannot decode.
-    const target = !item.followUp && item.backendId === undefined ? { backendId: await fallbackTarget(request) } : undefined;
+    const target = !item.workflow && !item.followUp && item.backendId === undefined ? { backendId: await fallbackTarget(request) } : undefined;
+    // A backend lookup can yield to an owner retargeting the automation. Check the actual target before firing.
+    checkWorkflow(request, target ? visibleAutomation(request, request.params.id) : item);
     const sessionId = optionalText(body.clientSessionId, 'clientSessionId', 100), commandId = optionalText(body.commandId, 'commandId', 100);
     reply.code(202);
     return withoutHiddenSession(request, await orchestration.fire(item.id, {

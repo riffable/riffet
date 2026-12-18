@@ -86,6 +86,7 @@ export function useSessionRoom(sessionId: string, enabled: boolean) {
   }, [sessionId, enabled, streamActive]);
 
   const send = useCallback(async (input: {
+    commandId?: string;
     text: string;
     targets: AgentMention[];
     agents?: AgentMention[];
@@ -95,7 +96,7 @@ export function useSessionRoom(sessionId: string, enabled: boolean) {
     setSending(true);
     try {
       const response = await api.sendRoomMessage(currentId, {
-        commandId: newId(),
+        commandId: input.commandId ?? newId(),
         text: input.text,
         targets: input.targets,
         ...(input.agents?.length ? { agents: input.agents } : {}),

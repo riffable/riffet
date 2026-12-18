@@ -661,6 +661,13 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         fileMentions={!quickChat && Boolean(project) && !isAssistantProject(project)}
         sessionMentions={!quickChat && sessionReferences && capabilities?.supportsSessionReferences === true}
         agentMentions={agentMentions}
+        collaboration={project && !project.system && !member && agentMentions && onOpenReferenceSession ? {
+          main: { backendId, backendProfileId: activeProfileId, model: submitSelection || undefined },
+          create: (clientSessionId, title) => api.createSession({
+            clientSessionId, title, projectId: project.id, kind: 'native', backendId, backendProfileId: activeProfileId,
+            agentMemberId: null, model: submitSelection || undefined, mode, approval, toolGroups: pickedToolGroups, extensionsOff,
+          }),
+        } : undefined}
         referenceSessions={referenceSessions}
         referenceProjects={directories}
         onOpenReferenceSession={onOpenReferenceSession}

@@ -1250,7 +1250,8 @@
                   "call",
                   "room",
                   "link",
-                  "plugin"
+                  "plugin",
+                  "flow-edit"
                 ],
                 "open": true
               },
@@ -1261,6 +1262,12 @@
                 "type": "string"
               },
               "groupId": {
+                "type": "string"
+              },
+              "workflowProjectId": {
+                "type": "string"
+              },
+              "workflowEditorId": {
                 "type": "string"
               },
               "automationId": {
@@ -1756,7 +1763,8 @@
                         "call",
                         "room",
                         "link",
-                        "plugin"
+                        "plugin",
+                        "flow-edit"
                       ],
                       "open": true
                     },
@@ -1767,6 +1775,12 @@
                       "type": "string"
                     },
                     "groupId": {
+                      "type": "string"
+                    },
+                    "workflowProjectId": {
+                      "type": "string"
+                    },
+                    "workflowEditorId": {
                       "type": "string"
                     },
                     "automationId": {
@@ -5113,7 +5127,8 @@
                           "call",
                           "room",
                           "link",
-                          "plugin"
+                          "plugin",
+                          "flow-edit"
                         ],
                         "open": true
                       },
@@ -5124,6 +5139,12 @@
                         "type": "string"
                       },
                       "groupId": {
+                        "type": "string"
+                      },
+                      "workflowProjectId": {
+                        "type": "string"
+                      },
+                      "workflowEditorId": {
                         "type": "string"
                       },
                       "automationId": {
@@ -19498,7 +19519,8 @@
                           "call",
                           "room",
                           "link",
-                          "plugin"
+                          "plugin",
+                          "flow-edit"
                         ],
                         "open": true
                       },
@@ -19509,6 +19531,12 @@
                         "type": "string"
                       },
                       "groupId": {
+                        "type": "string"
+                      },
+                      "workflowProjectId": {
+                        "type": "string"
+                      },
+                      "workflowEditorId": {
                         "type": "string"
                       },
                       "automationId": {

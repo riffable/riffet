@@ -21,7 +21,7 @@ import {
   IconChevronDown,
   IconColumns2,
   IconEyeOff,
-  IconGitCompare,
+  IconGitCompare, IconUsers,
   IconList,
   IconPin,
   IconPinOff,
@@ -371,6 +371,9 @@ export const PaneTabBar = memo(function PaneTabBar({
         objectId: tab.projectId,
       };
     }
+    if (tab.kind === 'collaboration') return {
+      title: t`Agent 协作`, lead: <IconUsers className="size-3.5 text-fg-3" aria-hidden />, objectId: tab.projectId,
+    };
     return {
       title: t`文件改动`,
       lead: <IconGitCompare className="size-3.5 text-accent" aria-hidden />,

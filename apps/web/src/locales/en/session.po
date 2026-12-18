@@ -155,6 +155,22 @@ msgstr "{skipped} unchanged lines"
 msgid "{title} · 预览不可用"
 msgstr "{title} · Preview unavailable"
 
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 当前不可用"
+msgstr "The agent for {title} is unavailable"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 缺少协作工具"
+msgstr "The agent for {title} lacks collaboration tools"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的 Agent 缺少只读模式"
+msgstr "The agent for {title} has no read-only mode"
+
+#: src/app/session/composerCollaboration.ts
+msgid "{title} 的成员不可用或没有相应权限"
+msgstr "The member for {title} is unavailable or lacks permission"
+
 #: src/app/session/failurePresentation.ts
 msgid "{title}，{hint}"
 msgstr "{title}. {hint}"
@@ -199,9 +215,21 @@ msgstr "“{title}” needs your choice on the web page"
 msgid "「{title}」需要你处理"
 msgstr "“{title}” needs your attention"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "Agent 协作"
+msgstr "Flows"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "Agent 协作 · {label}"
+msgstr "Flows · {label}"
+
 #: src/app/session/CommandResults.tsx
 msgid "Agent 回复"
 msgstr "Agent responses"
+
+#: src/app/session/CollaborationRows.tsx
+msgid "Agent 草稿"
+msgstr "Agent draft"
 
 #: src/app/session/TimelineBlocks.tsx
 msgid "Agent 设置"
@@ -454,6 +482,10 @@ msgstr "Excluded from context"
 msgid "不选择项目"
 msgstr "No project"
 
+#: src/app/session/composerCollaboration.ts
+msgid "与同组成员分工调查。用 workflow_message 交换关键发现，必要时等待同伴回复。提交你负责部分的证据。"
+msgstr "Divide the investigation with your group. Exchange key findings via workflow_message and wait for replies as needed. Provide evidence for your part."
+
 #: src/app/session/DictationBar.tsx
 msgid "与服务器的连接中断"
 msgstr "Lost the connection to the server"
@@ -506,6 +538,14 @@ msgstr "Interactive preview: {name}"
 msgid "交互预览不可用：{0}"
 msgstr "Interactive preview unavailable: {0}"
 
+#: src/app/session/composerCollaboration.ts
+msgid "交叉审查"
+msgstr "Cross-review"
+
+#: src/app/session/composerCollaboration.ts
+msgid "交叉核对审查意见，去重并按严重程度排列，分开列出已验证的问题和仍需确认的内容。"
+msgstr "Cross-check findings, remove duplicates and rank them by severity. Separate verified issues from those needing confirmation."
+
 #: src/app/session/SessionHandoff.tsx
 msgid "交接"
 msgstr "Hand off"
@@ -534,9 +574,17 @@ msgstr "Only question and answer text is saved; tool records and attachment cont
 msgid "仅含部分历史"
 msgstr "Partial history"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "从 Git HEAD 开始，不含未提交的改动。"
+msgstr "Starts from Git HEAD, excluding uncommitted changes."
+
 #: src/app/session/Timeline.tsx
 msgid "从此处另开会话"
 msgstr "Start another conversation from here"
+
+#: src/app/session/composerCollaboration.ts
+msgid "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
+msgstr "As independent reviewer {slot}, check for omissions and regressions. Include exact locations and reproduction conditions."
 
 #: src/app/session/CommandResults.tsx
 msgid "代码变更"
@@ -657,7 +705,7 @@ msgid "停止"
 msgstr "Stop"
 
 #: src/app/session/Activities.tsx
-#: src/app/session/SideDiscussion.tsx
+#: src/app/session/EmbeddedConversation.tsx
 msgid "停止中"
 msgstr "Stopping"
 
@@ -690,6 +738,10 @@ msgstr "Stop and send"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "停止此路输出"
 msgstr "Stop this stream"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "允许在各自的 Worktree 中写入"
+msgstr "Allow edits in separate worktrees"
 
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
@@ -841,6 +893,15 @@ msgstr "Matched {0}"
 msgid "协作"
 msgstr "Collaboration"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgctxt "flows"
+msgid "协作"
+msgstr "Flows"
+
+#: src/app/session/composerCollaboration.ts
+msgid "协作仅接收文字和 Agent 提及，请移除附件和其他引用。"
+msgstr "Flows accept text and Agent mentions. Remove attachments and other references."
+
 #. placeholder {0}: formatBytes(max)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
@@ -889,6 +950,10 @@ msgstr "The original text copy is saved with this session"
 #: src/app/session/nativeRunCommands.ts
 msgid "原消息不可用，无法重试"
 msgstr "Original message unavailable; cannot retry"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "参与者"
+msgstr "Participant"
 
 #: src/app/model-chat/ModelChatInspector.tsx
 msgid "参数"
@@ -939,6 +1004,10 @@ msgstr "Cancel"
 msgid "取消上传 {0}"
 msgstr "Cancel upload of {0}"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "取消固定"
+msgstr "Unpin"
+
 #: src/app/session/marks.tsx
 msgid "取消收藏"
 msgstr "Remove from favorites"
@@ -981,6 +1050,10 @@ msgstr "Only bitmap images can be favorited"
 #: src/app/session/ApprovalPicker.tsx
 msgid "只读问答，不修改文件"
 msgstr "Read-only Q&A; doesn't modify files"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "可写"
+msgstr "Can edit"
 
 #: src/app/session/Attempts.tsx
 msgid "各 Agent 一次"
@@ -1098,6 +1171,10 @@ msgstr "Revert code to before this turn"
 #: src/app/session/ComposerMenus.tsx
 msgid "团队成员"
 msgstr "Team members"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "固定到本会话"
+msgstr "Pin to this conversation"
 
 #: src/app/session/image-upload.ts
 #: src/app/session/Markdown.tsx
@@ -1355,6 +1432,10 @@ msgstr "Expand worktrees of {0}"
 msgid "展开其余 {remaining} 个"
 msgstr "Show {remaining} more"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "展开回答"
+msgstr "Expand answer"
+
 #. placeholder {0}: turn.compareAnswers.length
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "展开对比 ({0})"
@@ -1428,6 +1509,7 @@ msgstr "Interrupted"
 msgid "已交接给 {0}"
 msgstr "Handed off to {0}"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
 #: src/app/session/SessionHandoff.tsx
 msgid "已保存"
 msgstr "Saved"
@@ -1546,6 +1628,10 @@ msgstr "Paused"
 msgid "已汇报"
 msgstr "Reported"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "已添加到 Agent 协作"
+msgstr "Added to Flows"
+
 #: src/app/session/ModelPicker.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
 msgstr "Downgraded from {fallbackOriginalLabel} to {fallbackActualLabel}"
@@ -1591,6 +1677,10 @@ msgstr "Compare side by side (up to {0})"
 msgid "并排显示"
 msgstr "Side by side"
 
+#: src/app/session/composerCollaboration.ts
+msgid "并行处理任务中第 {slot} / {count} 份工作。按用户指定的分工执行，未指定时独立分析，说明结论和证据。"
+msgstr "Handle part {slot} of {count} in parallel. Follow the user's assignments or analyze independently if unspecified. Explain conclusions and evidence."
+
 #: src/app/session/Attempts.tsx
 #: src/app/session/useSessionReturn.ts
 msgid "并行尝试"
@@ -1599,6 +1689,10 @@ msgstr "Parallel attempts"
 #: src/app/session/Attempts.tsx
 msgid "并行尝试暂不接受会话引用"
 msgstr "Parallel attempts do not accept session references yet"
+
+#: src/app/session/composerCollaboration.ts
+msgid "并行工作"
+msgstr "Parallel work"
 
 #: src/app/session/NativeInteractionCard.tsx
 msgid "延长"
@@ -1631,6 +1725,10 @@ msgstr "Referenced at {0}"
 msgid "引用会话"
 msgstr "Reference session"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "引用回答"
+msgstr "Quote answer"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "引用文件"
 msgstr "Reference files"
@@ -1658,6 +1756,10 @@ msgstr "This Agent cannot call other Agents"
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "当前主线"
 msgstr "Active branch"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "当前会话"
+msgstr "Current session"
 
 #: src/app/session/VisualizationPreview.tsx
 msgid "当前会话未关联项目，无法预览"
@@ -1735,6 +1837,7 @@ msgstr "Open"
 msgid "打开交互预览：{name}"
 msgstr "Open interactive preview: {name}"
 
+#: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "打开会话"
 msgstr "Open conversation"
@@ -1906,6 +2009,7 @@ msgstr "Favorite image"
 msgid "收藏的目录"
 msgstr "Favorite folders"
 
+#: src/app/session/CollaborationRows.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/SessionAside.tsx
@@ -1996,6 +2100,11 @@ msgstr "New"
 msgid "新建 Worktree"
 msgstr "New Worktree"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgctxt "flows"
+msgid "新建协作"
+msgstr "New flow"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "新文件"
 msgstr "New file"
@@ -2020,6 +2129,10 @@ msgstr "Couldn't discard the attempt"
 #: src/app/session/SessionHandoff.tsx
 msgid "无法交接会话"
 msgstr "Couldn't hand off the session"
+
+#: src/app/session/CollaborationRows.tsx
+msgid "无法保存协作方式"
+msgstr "Could not save the flow"
 
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/SideDiscussion.tsx
@@ -2059,6 +2172,10 @@ msgstr "Couldn't load the history around this match"
 #: src/app/session/SideDiscussion.tsx
 msgid "无法发起侧边聊天"
 msgstr "Could not start side chat"
+
+#: src/app/session/composerCollaboration.ts
+msgid "无法发起协作"
+msgstr "Could not start the flow"
 
 #: src/app/session/nativeRunCommands.ts
 msgid "无法发送按键"
@@ -2293,6 +2410,10 @@ msgstr "This session"
 msgid "本会话收藏"
 msgstr "Favorites in this session"
 
+#: src/app/session/composerCollaboration.ts
+msgid "本次输入最多 {max} 个字符"
+msgstr "Input is limited to {max} characters"
+
 #: src/app/session/TurnRail.tsx
 msgid "本话题"
 msgstr "This topic"
@@ -2351,6 +2472,10 @@ msgstr "View Wire request"
 msgid "查看全文"
 msgstr "View full text"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "查看协作"
+msgstr "View run"
+
 #: src/app/session/TimelineBlocks.tsx
 msgid "查看原始错误"
 msgstr "Show raw error"
@@ -2386,6 +2511,10 @@ msgstr "View details"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "标为已读"
 msgstr "Mark read"
+
+#: src/app/session/composerCollaboration.ts
+msgid "根据各方提供的证据回答用户的问题，说明分歧与未完成的部分。"
+msgstr "Use evidence from the participants to answer the user. Note disagreements and unfinished work."
 
 #: src/app/session/NativeInteractionCard.tsx
 #: src/app/session/SideDiscussion.tsx
@@ -2492,6 +2621,10 @@ msgstr "Loading preview…"
 msgid "正在重试"
 msgstr "Retrying"
 
+#: src/app/session/composerCollaboration.ts
+msgid "汇总"
+msgstr "Synthesis"
+
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话"
 msgstr "No matching sessions"
@@ -2563,6 +2696,14 @@ msgstr "Add"
 msgid "添加为附件"
 msgstr "Add as attachment"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "添加到协作"
+msgstr "Add to Flows"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "添加参与者"
+msgstr "Add participant"
+
 #: src/app/session/ComposerControls.tsx
 msgid "添加图片或文件"
 msgstr "Add image or file"
@@ -2588,6 +2729,10 @@ msgstr "Incompatible version"
 #: src/app/session/nativeRunCommands.ts
 msgid "状态更新中，请稍后再试"
 msgstr "Status updating; try again shortly"
+
+#: src/app/session/composerCollaboration.ts
+msgid "独立核对需求与实现，给出可验证的缺陷和缺失的证据。"
+msgstr "Independently compare requirements to implementation. Report verifiable defects and missing evidence."
 
 #: src/app/session/SessionHandoff.tsx
 msgid "生成"
@@ -2726,6 +2871,7 @@ msgid "等待上一条消息确认"
 msgstr "Waiting for the previous message to be confirmed"
 
 #: src/app/session/Attempts.tsx
+#: src/app/session/EmbeddedConversation.tsx
 msgid "等待处理"
 msgstr "Waiting"
 
@@ -2745,6 +2891,10 @@ msgstr "Waiting for confirmation"
 #: src/app/session/Attempts.tsx
 msgid "等这个尝试完成后再采用"
 msgstr "Wait for this attempt to finish before adopting"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "管理协作"
+msgstr "Manage flows"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "管理规则…"
@@ -2850,6 +3000,7 @@ msgstr "Cache reads"
 msgid "缓存输入"
 msgstr "Cached input"
 
+#: src/app/session/CollaborationRows.tsx
 #: src/app/session/ComposerDock.tsx
 msgid "编辑"
 msgstr "Edit"
@@ -2887,11 +3038,16 @@ msgstr "Zoom out · {0}scroll"
 msgid "脚注"
 msgstr "Footnotes"
 
+#: src/app/session/composerCollaboration.ts
+msgid "自主协作"
+msgstr "Swarm"
+
 #: src/app/session/ApprovalPicker.tsx
 msgid "自主读写文件、执行命令"
 msgstr "Reads and writes files and runs commands on its own"
 
 #: src/app/session/agentMentions.tsx
+#: src/app/session/composerCollaboration.ts
 msgid "自动"
 msgstr "Auto"
 
@@ -2930,6 +3086,10 @@ msgstr "Custom"
 msgid "自定义 Agent"
 msgstr "Custom agents"
 
+#: src/app/session/composerCollaboration.ts
+msgid "自由讨论"
+msgstr "Open discussion"
+
 #: src/app/session/Composer.tsx
 #: src/app/session/nativeRunCommands.ts
 #: src/app/session/SideDiscussion.tsx
@@ -2949,6 +3109,10 @@ msgstr "Follow-up"
 #: src/app/session/ComposerDock.tsx
 msgid "补充到当前任务"
 msgstr "Add to current task"
+
+#: src/app/session/EmbeddedConversation.tsx
+msgid "补充当前任务…"
+msgstr "Add to current task…"
 
 #: src/app/session/speed.ts
 msgid "观测到的模型响应时间（含首字延迟）"
@@ -3013,6 +3177,10 @@ msgstr "Voice input"
 #: src/app/session/DictationBar.tsx
 msgid "语音输入已关闭"
 msgstr "Voice input is off"
+
+#: src/app/session/composerCollaboration.ts
+msgid "请先添加参与者"
+msgstr "Add a participant first"
 
 #: src/app/session/useComposerSubmit.ts
 msgid "请先移除附件和引用"
@@ -3125,11 +3293,16 @@ msgstr "Input"
 msgid "输入 System Prompt"
 msgstr "Enter System Prompt"
 
+#: src/app/session/EmbeddedConversation.tsx
+msgid "输入下一条消息…"
+msgstr "Enter your next message…"
+
 #: src/app/session/NativeInteractionCard.tsx
 msgid "输入回答"
 msgstr "Enter an answer"
 
 #: src/app/session/Composer.tsx
+#: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/SideDiscussion.tsx
 msgid "输入消息"
 msgstr "Enter a message"
@@ -3250,6 +3423,10 @@ msgstr "Exit fullscreen"
 #: src/app/session/Composer.tsx
 msgid "退出全屏编辑"
 msgstr "Exit fullscreen editing"
+
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "退出协作"
+msgstr "Exit flow"
 
 #: src/app/session/TimelineTools.tsx
 msgid "退出码 {exitCode}"

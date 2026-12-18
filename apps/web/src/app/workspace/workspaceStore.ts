@@ -16,6 +16,7 @@ import type { UiStore } from '../state/uiStore';
 import { isPageOpen, type TabEntry, type TabNewMode, type TabOpenMode, type TabStyle } from '../tabs/tabsStore';
 import { activeCall, forgetActiveCall, isScopedChild, readCallSplits, reconcileClosedCalls, rememberCall, restoreCall, showsCall, suspendCall } from './callSplits';
 import {
+  collaborationTabId,
   fileTabId,
   REVIEW_TAB_ID,
   sessionTabId,
@@ -165,6 +166,9 @@ function readLegacyTabs(): TabEntry[] {
 function parseTab(value: unknown): WorkspaceTab | undefined {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.kind !== 'string') return undefined;
   const preview = value.preview === true;
+  if (value.kind === 'collaboration' && typeof value.projectId === 'string' && value.projectId && typeof value.runId === 'string' && value.runId) {
+    return { id: collaborationTabId(value.projectId, value.runId), kind: 'collaboration', projectId: value.projectId, runId: value.runId, preview: false };
+  }
   if (value.kind === 'session' && typeof value.sessionId === 'string' && value.sessionId) {
     return { id: sessionTabId(value.sessionId), kind: 'session', sessionId: value.sessionId, preview };
   }
@@ -471,7 +475,7 @@ function defaultConfirmDiscard(files: readonly { projectId: string; path: string
 }
 
 export function shouldShowPaneTabs(state: WorkspaceState, pane: WorkspacePane): boolean {
-  return state.panes.length > 1 || pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review') || state.tabStyle !== 'off';
+  return state.panes.length > 1 || pane.tabs.some((tab) => tab.kind !== 'session') || state.tabStyle !== 'off';
 }
 
 export function paneTabZones(tabs: readonly WorkspaceTab[], sessions: ReadonlyMap<string, Session>, isPrimaryPane: boolean): PaneTabZones {
@@ -636,7 +640,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
     store.set({ panes });
     return id;
   };
-  const targetPane = (options: SideOptions, kind: 'session' | 'file' | 'review'): string => {
+  const targetPane = (options: SideOptions, kind: WorkspaceTab['kind']): string => {
     if (options.paneId && paneOf(options.paneId)) return options.paneId;
     const { panes, activePaneId, activeSessionPaneId } = store.get();
     if (!options.split && !(options.side ?? (kind !== 'session'))) {
@@ -792,6 +796,14 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
         if (showsCall(next.panes, callSplits[0]!)) store.set({ callSplits });
       }
       return opened;
+    },
+    openCollaboration(projectId: string, runId: string, options: SideOptions = {}) {
+      const id = collaborationTabId(projectId, runId);
+      const existing = tabLocation(id);
+      if (existing) { focus(existing.pane.id, id); return true; }
+      return insertTab(targetPane({ split: true, ...options }, 'collaboration'), {
+        id, kind: 'collaboration', projectId, runId, preview: false,
+      });
     },
     openFile(options: OpenFileOptions) {
       const id = fileTabId(options.projectId, options.path);

@@ -1,0 +1,138 @@
+.collaboration-flow {
+  --xy-background-color: color-mix(in srgb, var(--bg-grouped) 40%, var(--bg));
+  --xy-edge-stroke: color-mix(in srgb, var(--fg-4) 80%, var(--fg-3));
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--fg-2);
+  --xy-connectionline-stroke: var(--fg-2);
+  --xy-connectionline-stroke-width: 1.5;
+  --xy-selection-background-color: var(--accent-soft);
+  --xy-selection-border: 1px solid var(--focus-ring);
+}
+
+/* React Flow otherwise follows the OS even when the workbench forces a light theme. */
+.collaboration-flow .react-flow {
+  color-scheme: inherit;
+}
+
+.collaboration-flow .flow-card {
+  box-shadow: var(--shadow-composer);
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.collaboration-flow .react-flow__node-step:hover .flow-card {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-composer-focus);
+}
+
+.collaboration-flow .react-flow__node-step:is(.selected, :focus-visible) .flow-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 var(--spacing) var(--accent-soft), var(--shadow-composer-focus);
+}
+
+.collaboration-flow .react-flow__node-step.dragging .flow-card {
+  box-shadow: var(--shadow-pop);
+}
+
+.collaboration-flow .flow-port {
+  border-radius: 50%;
+  border: 1px solid var(--fg-4);
+  background: var(--bg-elevated);
+  opacity: 0;
+  transition: background var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+
+.collaboration-flow .flow-port-linked {
+  opacity: 1;
+  background: var(--xy-edge-stroke);
+  border-color: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.collaboration-flow .react-flow__node-step:is(:hover, :focus-within, .selected) .flow-port.connectable,
+.collaboration-flow:has(.connectingfrom, .clickconnecting) .flow-port.connectionindicator {
+  opacity: 1;
+}
+
+.collaboration-flow .react-flow__node-step.selected .flow-port-linked {
+  background: var(--accent);
+}
+
+/* Hit area grows independently of the handle geometry used for edge endpoints. */
+.collaboration-flow .flow-port::after {
+  content: '';
+  position: absolute;
+  inset: calc(-2 * var(--spacing));
+  border-radius: 50%;
+}
+
+@media (hover: none) {
+  .collaboration-flow .flow-port.connectable { opacity: 1; }
+  .collaboration-flow .flow-port::after { inset: calc(-4.5 * var(--spacing)); }
+}
+
+.collaboration-flow .flow-port:is(:focus-visible, .connectionindicator:hover, .connectingfrom, .clickconnecting, .valid) {
+  opacity: 1;
+  background: var(--accent);
+  border-color: var(--bg-elevated);
+  outline: 1px solid var(--fg);
+  box-shadow: 0 0 0 var(--spacing) var(--bg-active);
+}
+
+.collaboration-flow .flow-port.connectingto:not(.valid) {
+  opacity: 1;
+  background: var(--danger);
+  border-color: var(--danger);
+  cursor: not-allowed;
+}
+
+.collaboration-flow .flow-return { visibility: hidden; }
+.collaboration-flow .flow-return.source { top: 75%; }
+.collaboration-flow .flow-return.target { top: 25%; }
+
+.collaboration-flow .flow-wire-gap {
+  stroke: var(--xy-background-color);
+  stroke-width: 7;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+
+.collaboration-flow .react-flow__edge-path {
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke var(--duration-fast) var(--ease-standard);
+}
+
+.collaboration-flow .flow-adjacent .react-flow__edge-path {
+  stroke: color-mix(in srgb, var(--accent) 78%, var(--fg-4));
+}
+
+.collaboration-flow .react-flow__edge:is(.selected, :focus-visible, :hover) .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.collaboration-flow .react-flow__edge .flow-loop { stroke-dasharray: 6 4; }
+.collaboration-flow .react-flow__edge .flow-drop {
+  stroke: var(--fg);
+  stroke-width: 3;
+}
+
+/* Keep insertion inside the SVG hover boundary, including while moving onto its control. */
+.collaboration-flow .flow-insert,
+.collaboration-flow .flow-add {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.collaboration-flow .react-flow__node-step:is(:hover, :focus-within, .selected) .flow-add,
+.collaboration-flow .react-flow__edge:is(:hover, :focus-within, .selected) .flow-insert {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.collaboration-flow .react-flow__edgeupdater:hover {
+  fill: var(--bg-hover);
+  cursor: grab;
+}

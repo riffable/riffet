@@ -318,7 +318,7 @@ fun isDoneUnseen(session: Session): Boolean =
     (session.state == SessionState.IDLE || session.state == SessionState.FAILED || session.state == SessionState.INTERRUPTED) && isUnread(session)
 
 /** Origins whose conversations live elsewhere: the 个人助理, 议会 and 讨论 open their own. */
-internal val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion")
+internal val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion", "flow-edit")
 
 /**
  * Conversations the task lists leave out, as the web sidebar's `selectSidebarSessions` does: those

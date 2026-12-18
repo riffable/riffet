@@ -48,6 +48,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/terminals', methods: READ, policy: 'serve-local' },
   { path: '/api/projects', methods: READ, policy: 'serve-local' },
   { path: '/api/work-items', methods: READ, policy: 'serve-local' },
+  { path: '/api/workflows', methods: READ, policy: 'serve-local' },
   { path: '/api/automations', methods: READ, policy: 'serve-local' },
   { path: '/api/automation-runs', methods: READ, policy: 'serve-local' },
   { path: '/api/marks', methods: READ, policy: 'serve-local' },

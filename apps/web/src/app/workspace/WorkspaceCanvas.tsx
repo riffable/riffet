@@ -1,3 +1,4 @@
+import { useCollaborationNavigation } from '../automations/workflows/navigation';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, type Session } from '@contracts';
@@ -20,15 +21,17 @@ import { activeSessionIdOf, resolveSplitOrientation, shouldShowPaneTabs } from '
 import { useWorkspace } from './useWorkspace';
 import type { ResolvedSplitOrientation, WorkspacePane, WorkspaceTab } from './types';
 
+const CollaborationRun = lazy(() => import('../automations/workflows/RunDetails').then(module => ({ default: module.CollaborationRun })));
 const FileTabView = lazy(() => import('../panels/FileTabView').then((module) => ({ default: module.FileTabView })));
 
 const loadingPane = <div className="flex min-h-0 flex-1 items-center justify-center p-5"><Spinner /></div>;
 
-function paneTitle(pane: WorkspacePane, sessions: ReadonlyMap<string, Session>, fallback: string, reviewLabel: string): string {
+function paneTitle(pane: WorkspacePane, sessions: ReadonlyMap<string, Session>, fallback: string, reviewLabel: string, collaborationLabel: string): string {
   const active = pane.tabs.find((tab) => tab.id === pane.activeTabId) ?? pane.tabs[0];
   if (!active) return fallback;
   if (active.kind === 'session') return sessions.get(active.sessionId)?.title || fallback;
   if (active.kind === 'file') return active.path.split('/').at(-1) || active.path;
+  if (active.kind === 'collaboration') return collaborationLabel;
   if (active.kind === 'review') return active.path ? active.path.split('/').at(-1) || reviewLabel : reviewLabel;
   return fallback;
 }
@@ -223,7 +226,7 @@ export function WorkspaceCanvas({
                 onClick={() => workspace.focusPane(pane.id)}
                 className="max-w-44"
               >
-                <span className="truncate">{paneTitle(pane, sessionById, t`窗格 ${index + 1}`, t`文件改动`)}</span>
+                <span className="truncate">{paneTitle(pane, sessionById, t`窗格 ${index + 1}`, t`文件改动`, t`Agent 协作`)}</span>
               </Button>
             );
           })}
@@ -246,7 +249,7 @@ export function WorkspaceCanvas({
         {visiblePanes.map((pane, index) => {
           const isPrimaryPane = state.panes[0]?.id === pane.id;
           const isActivePane = pane.id === state.activePaneId;
-          const hasDocOrReview = pane.tabs.some((tab) => tab.kind === 'file' || tab.kind === 'review');
+          const hasDocOrReview = pane.tabs.some((tab) => tab.kind !== 'session');
           const showBar = !(usesOuterStrip && state.panes.length === 1 && !hasDocOrReview)
             && shouldShowPaneTabs(state, pane);
           const normalizedWeight = visiblePanes.length === 1 ? 1 : (pane.weight || 1) / visibleTotalWeight;
@@ -392,6 +395,7 @@ function WorkspacePaneSlot({
 }: WorkspacePaneSlotProps) {
   const { t } = useLingui();
   const { workspace } = useStores();
+  const openCollaboration = useCollaborationNavigation();
   const [actionsEl, setActionsEl] = useState<HTMLElement | null>(null);
   const chrome = useMemo<TabChrome | null>(() => (showBar ? { actions: actionsEl } : null), [showBar, actionsEl]);
   const activeTab: WorkspaceTab | undefined = pane.tabs.find((tab) => tab.id === pane.activeTabId) ?? pane.tabs[0];
@@ -414,6 +418,17 @@ function WorkspacePaneSlot({
     body = session
       ? renderSession(session, pane, isActivePane, isTopRightPane, siblingSessionId)
       : <EmptyState className="flex-1" title={t`会话不可用`} />;
+  } else if (activeTab.kind === 'collaboration') {
+    body = <ErrorBoundary resetKey={activeTab.id}>
+      <Suspense fallback={loadingPane}>
+        <div className="min-h-0 min-w-0 flex-1">
+          <CollaborationRun key={activeTab.runId} projectId={activeTab.projectId} runId={activeTab.runId}
+            onOpenSession={id => workspace.openSession(id, { keep: true, fromPaneId: pane.id, side: true })}
+            onSave={(plan, input) => openCollaboration({ projectId: activeTab.projectId, draft: { plan, input } })}
+            onRun={id => workspace.openCollaboration(activeTab.projectId, id, { paneId: pane.id })} />
+        </div>
+      </Suspense>
+    </ErrorBoundary>;
   } else if (activeTab.kind === 'file') {
     const fileProject = projectById.get(activeTab.projectId);
     const diffSessionId = activeTab.sessionId ?? (activeSession?.projectId === activeTab.projectId ? activeSession.id : undefined);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   WORK_ITEM_LIMITS, WORK_ITEM_STATUSES,
   type NativeBackendId, type WorkItem, type WorkItemAssignee, type WorkItemCreate, type WorkItemEvent, type WorkItemPatch, type WorkItemQuestion,
-  type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch,
+  type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch, type WorkflowRun,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { taskPart, type BriefLanguage } from '../prompts/index.js';
@@ -10,6 +10,8 @@ import type { Store } from '../store.js';
 import { AttentionLog } from './attention.js';
 import { collectEvidence } from './evidence.js';
 import { WorkItemStore } from './store.js';
+
+type LinkedWorkflow = Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'sessionId' | 'status' | 'updatedAt'> & { name?: string; plan?: WorkflowRun['plan'] };
 
 const invalid = (message: string) => new AppError('INVALID_WORK_ITEM', message);
 const notFound = () => new AppError('WORK_ITEM_NOT_FOUND', 'This task does not exist', 404);
@@ -139,6 +141,7 @@ export class WorkItemService {
   private readonly statusListeners = new Set<(workItemId: string) => void>();
   private readonly submitListeners = new Set<(workItemId: string) => void>();
 
+  private offWorkflows?: () => void;
   private readonly attention: AttentionLog;
   readonly close: () => void;
 
@@ -147,7 +150,32 @@ export class WorkItemService {
     this.attention = new AttentionLog(store, isModelChat);
     const stopAttention = this.attention.start();
     const offRelease = this.onStatusChange(id => { void this.releaseDependents(id); });
-    this.close = () => { offRelease(); stopAttention(); };
+    this.close = () => { this.offWorkflows?.(); offRelease(); stopAttention(); };
+  }
+
+  /** The board owns a reference to the result. Completion neither submits nor accepts the task. */
+  connectWorkflows(workflows: {
+    onChange(listener: (run: WorkflowRun) => void): () => void;
+    getWorkItemRuns(): Iterable<LinkedWorkflow>;
+  }): void {
+    this.offWorkflows?.();
+    const completed = (run: LinkedWorkflow) => {
+      if (run.status !== 'completed' || !run.workItemId) return;
+      const item = this.items.get(run.workItemId);
+      if (!item || item.projectId !== run.projectId || item.createdAt > run.updatedAt) return;
+      if (run.sessionId) {
+        const session = this.store.findSession(run.sessionId);
+        if (session?.workItemId !== item.id || session.projectId !== item.projectId) return;
+      }
+      if (this.items.hasWorkflowRun(item.id, run.id)) return;
+      this.write(() => {
+        this.record(item.id, { kind: 'comment', workflowRunId: run.id, workflowProjectId: run.projectId,
+          text: `工作流已完成 · ${run.plan?.name ?? run.name ?? run.id}`, at: run.updatedAt });
+        this.touch(item.id);
+      });
+    };
+    this.offWorkflows = workflows.onChange(completed);
+    for (const run of workflows.getWorkItemRuns()) completed(run);
   }
 
   /** The north star over [from, to) in `timeZone` (docs/TASK-BOARD.md §1). */
@@ -530,7 +558,9 @@ export class WorkItemService {
       let cwd: string | undefined;
       try { cwd = this.store.getProject(session.projectId).cwd; } catch { /* a removed project leaves paths absolute */ }
       const stamp = now();
+      const workflowRunIds = item.projectId ? this.items.workflowRunsSinceSubmit(item.id, item.projectId) : [];
       const submission: WorkItemSubmission = {
+        ...(workflowRunIds.length ? { workflowRunIds } : {}),
         sessionId, at: stamp, summary, criteria,
         evidence: collectEvidence(this.store.journal.db, this.sessionsOf(item.id), item.submission?.at ?? item.createdAt, cwd),
       };

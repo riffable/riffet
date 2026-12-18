@@ -62,6 +62,7 @@ export interface ResolvedCommand { declaration: CommandDeclaration; handler: Com
 export interface ResolvedQuery { declaration: QueryDeclaration; handler: PluginQueryHandler; signal: AbortSignal }
 
 export interface PluginRegistryOptions {
+  workflows?: RegistryContext['workflows'];
   accountUsage?: readonly AccountUsageBinding[];
   stateDir: string;
   /** Defaults to the built-in list. */
@@ -205,6 +206,7 @@ export class PluginRegistry {
     }
     this.accountBindings = accounts;
     this.ctx = {
+      ...(options.workflows ? { workflows: options.workflows } : {}),
       accountUsage: id => accounts.find(binding => binding.pluginId === id),
       store: this.store, journal: this.journal, entries: this.entries, rejected: this.rejected, declared: this.declared,
       packProblems: this.packProblems, packages: this.packages, stateDir: options.stateDir,

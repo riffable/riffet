@@ -176,6 +176,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/tasks', prefix: true, access: 'chat' },
   { path: '/api/tasks', access: 'chat' },
   { path: '/api/automations', prefix: true, methods: READ, access: 'read' },
+  { path: '/api/workflows', methods: READ, access: 'read' },
   { path: '/api/automations', methods: READ, access: 'read' },
   { path: '/api/automations', prefix: true, access: 'chat' },
   { path: '/api/automations', access: 'chat' },

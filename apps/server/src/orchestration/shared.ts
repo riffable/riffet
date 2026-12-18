@@ -13,6 +13,7 @@ import type {
   Run,
   Session,
   SessionOrigin,
+  WorkflowDefinition, WorkflowRun, WorkflowStart,
 } from '../../../../packages/contracts/src/index.js';
 import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
 import { isNativeBackendId } from '../backends/registry.js';
@@ -71,6 +72,11 @@ export interface OrchestrationNotices {
 }
 
 export interface OrchestrationDeps {
+  workflows?: () => {
+    definition(id: string, version: number): WorkflowDefinition;
+    start(input: WorkflowStart): WorkflowRun;
+    get(id: string): WorkflowRun;
+  } | undefined;
   store: Store;
   settings: SettingsService;
   nativeBackends: NativeBackendService;

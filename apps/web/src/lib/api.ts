@@ -2,6 +2,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
+  WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction,
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
@@ -246,6 +247,7 @@ export interface MergeOptions { strategy?: 'merge' | 'squash'; message?: string;
 export interface LaunchIds { clientSessionId: string; commandId: string }
 /** What a new automation is made of; the server fills the rest (delivery `new`, catch-up `latest`, enabled). */
 export type AutomationInput = {
+  workflow?: Automation['workflow'] | null;
   name: string; prompt: string; target?: LaunchTarget; projectId?: string | null; isolate?: boolean;
   triggers?: AutomationTrigger[]; delivery?: Automation['delivery']; catchUp?: Automation['catchUp']; enabled?: boolean;
   /** A follow-up of one conversation instead of a standalone task. */
@@ -347,7 +349,7 @@ export const api = {
   updateFolderFavorite: (id: string, body: { label?: string | null; used?: true }) => request<FolderFavorite>(`/api/folder-favorites/${encodeURIComponent(id)}`, json('PATCH', body)),
   reorderFolderFavorites: (ids: string[], projectId?: string) => request<FolderFavoritesResponse>('/api/folder-favorites/order', json('PUT', { ids, ...(projectId ? { projectId } : {}) })),
   deleteFolderFavorite: (id: string) => request<{ ok: true }>(`/api/folder-favorites/${encodeURIComponent(id)}`, json('DELETE')),
-  createSession: (body: { projectId: string; kind: 'native'; backendId?: NativeBackendId; backendProfileId?: string; nativeSessionId?: string; title?: string; model?: string; mode?: string; approval?: string; resumePicker?: boolean }) => request<Session>(serverPath('/api/sessions', serverOfObject(body.projectId)), json('POST', body)),
+  createSession: (body: { clientSessionId?: string; agentMemberId?: string | null; toolGroups?: string[]; extensionsOff?: string[]; projectId: string; kind: 'native'; backendId?: NativeBackendId; backendProfileId?: string; nativeSessionId?: string; title?: string; model?: string; mode?: string; approval?: string; resumePicker?: boolean }) => request<Session>(serverPath('/api/sessions', serverOfObject(body.projectId)), json('POST', body)),
   createNativeSession: (input: NativeSessionCreateInput, workbenchConnectionId?: string) => {
     const failure = nativeOutboxFailure(input);
     if (failure || input.rejected) return Promise.reject(new Error(failure?.error));
@@ -543,6 +545,21 @@ export const api = {
   adoptAttempt: (groupId: string, body: MergeOptions & { sessionId: string }) => request<{ group: AttemptGroup; merge: MergeResult; warnings: string[] }>(`/api/attempts/${encodeURIComponent(groupId)}/adopt`, json('POST', body)),
   addAttempt: (groupId: string, target: LaunchTarget) => request<{ group: AttemptGroup }>(`/api/attempts/${encodeURIComponent(groupId)}/attempts`, json('POST', { target })),
   discardAttempt: (groupId: string, sessionId: string, removeWorktree = false) => request<{ group: AttemptGroup; warnings: string[] }>(`/api/attempts/${encodeURIComponent(groupId)}/discard`, json('POST', { sessionId, removeWorktree })),
+  workflowLibrary: (signal: AbortSignal) => request<{ definitions: WorkflowDefinition[]; runs: WorkflowRun[]; drafts: { projectId: string; sessionId: string; plan: WorkflowPlan; input: string; createdAt: string }[] }>('/api/workflows', { signal }),
+  validateWorkflow: (projectId: string, plan: WorkflowPlan, signal?: AbortSignal) =>
+    request<WorkflowPlan>(`/api/projects/${encodeURIComponent(projectId)}/workflows/validate`, { ...json('POST', plan), signal }),
+  sessionWorkflows: (sessionId: string, signal?: AbortSignal) =>
+    request<{ runs: WorkflowRun[]; draft?: { projectId: string; sessionId: string; plan: WorkflowPlan; input: string; createdAt: string } }>(`/api/sessions/${encodeURIComponent(sessionId)}/workflows`, { signal }),
+  workflowChoices: (projectId: string, signal: AbortSignal) =>
+    request<{ definitions: WorkflowDefinition[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows?plans=1`, { signal }),
+  workflows: (projectId: string, signal?: AbortSignal) => request<{ definitions: WorkflowDefinition[]; runs: WorkflowRun[]; drafts?: { sessionId: string; plan: WorkflowPlan; input: string; createdAt: string }[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows`, { signal }),
+  saveWorkflow: (body: WorkflowSave) => request<WorkflowDefinition>(`/api/projects/${encodeURIComponent(body.projectId)}/workflows`, json('POST', body)),
+  workflowVersions: (projectId: string, id: string, signal?: AbortSignal) => request<{ versions: WorkflowDefinition[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(id)}/versions`, { signal }),
+  deleteWorkflow: (projectId: string, id: string) => request<{ ok: true }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  startWorkflow: (body: WorkflowStart) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(body.projectId)}/workflows/runs`, json('POST', body)),
+  workflowRun: (projectId: string, id: string, signal?: AbortSignal) => request<{ run: WorkflowRun; messages: WorkflowMessage[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}`, { signal }),
+  workflowAction: (projectId: string, id: string, action: WorkflowAction) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}/actions`, json('POST', action)),
+  workflowMessage: (projectId: string, id: string, body: { text: string; to?: string }) => request<WorkflowMessage>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}/messages`, json('POST', body)),
   automations: () => request<Automation[]>('/api/automations'),
   createAutomation: (body: AutomationInput) => request<Automation>('/api/automations', json('POST', body)),
   updateAutomation: (id: string, body: Partial<AutomationInput>) => request<Automation>(`/api/automations/${encodeURIComponent(id)}`, json('PATCH', body)),

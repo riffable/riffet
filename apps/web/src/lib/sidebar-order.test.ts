@@ -232,6 +232,21 @@ describe('selectSidebarSessions activeOnly and unreadCount isolation', () => {
     expect(selectSidebarSessions([{ ...caller, archivedAt: T2 }, call, ordinary], visibleProjects, base, assistantProjectIds)).toEqual(expected);
   });
 
+  it.each([undefined, 'caller'])('lists a Flow step only while selected or explicitly kept (caller %s)', sessionId => {
+    const project = makeProject({ id: 'p1' });
+    const projects = sidebarProjectMap([project], false);
+    const step = makeSession({ id: 'step', origin: { kind: 'call', groupId: 'run', sessionId } });
+    const caller = makeSession({ id: 'caller' });
+    const rows = (item: Session, selectedSessionId: string) => selectSidebarSessions([caller, item], projects,
+      { serverFilter: 'all', selectedSessionId, showArchived: false, filterTag: '', unreadOnly: false }).rows;
+    expect(rows(step, '')).toEqual([caller]);
+    expect(rows(step, step.id)).toEqual([caller, step]);
+    expect(rows(step, caller.id)).toEqual([caller]);
+    expect(canToggleCallListed(step, [caller, step], [project])).toBe(true);
+    expect(rows({ ...step, listed: true }, caller.id)).toHaveLength(2);
+    expect(rows({ ...step, pinnedAt: T1 }, caller.id)).toHaveLength(2);
+  });
+
   it('hides an ordinary call while its caller is live unless listed or pinned, and lists it when its caller is archived', () => {
     const project = makeProject({ id: 'p1' });
     const projects = sidebarProjectMap([project], false);

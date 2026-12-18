@@ -214,6 +214,11 @@ msgstr ""
 msgid "加入待办"
 msgstr ""
 
+#. placeholder {0}: i + 1
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "协作 {0}"
+msgstr ""
+
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "发表评论"
 msgstr ""
@@ -594,6 +599,10 @@ msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
 msgid "未达成"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
+msgid "查看协作"
 msgstr ""
 
 #: src/app/work-items/InboxAlertDock.tsx

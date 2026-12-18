@@ -1,3 +1,5 @@
+import { WorkflowCanvas } from '../../automations/workflows/WorkflowCanvas';
+import { ensurePositions } from '../../automations/workflows/graphOps';
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { OutputRate, Run, RunMetrics, RunStatus } from '@contracts';
@@ -476,6 +478,7 @@ const DICTATION_STATES: Array<{ prop: string; view: (text: { live: string }) => 
 
 function Composer() {
   const { t } = useLingui();
+  const [selected, setSelected] = useState('review');
   return (
     <div className="flex flex-col gap-10">
       <Frame className="flex flex-col gap-8 p-8 max-md:p-5">
@@ -501,6 +504,13 @@ function Composer() {
         <Specimen name="hero" prop="min-h 76"><div className="w-full"><ComposerCard shape="hero" placeholder={t`描述任务…`} /></div></Specimen>
         <Specimen name="embedded" prop="rounded-card"><div className="w-full"><ComposerCard shape="embedded" placeholder={t`输入消息…`} /></div></Specimen>
         <Specimen name="compact" prop="running"><div className="w-full"><ComposerCard shape="compact" placeholder={t`输入消息…`} running /></div></Specimen>
+        <Specimen name={t`Agent 协作`} prop="WorkflowCanvas" wide className="p-0 max-md:p-0">
+          <div className="h-96 w-full overflow-hidden rounded-card border border-line"><WorkflowCanvas selection={{ nodes: [selected], edges: [] }} onVisit={setSelected} plan={ensurePositions({ name: t`Agent 协作`, steps: [
+            { id: 'review', title: t`审查`, prompt: '', agent: 'codex' },
+            { id: 'test', title: t`测试`, prompt: '', agent: 'claude' },
+            { id: 'summary', title: t`汇总`, prompt: '', agent: '@current', dependsOn: ['review', 'test'] },
+          ] })} /></div>
+        </Specimen>
         <Specimen name="ApprovalPicker" prop="modes"><SplitPermissionMenu /></Specimen>
         <Specimen name="ApprovalPicker" prop="modeFallback"><SplitPermissionMenu fallback /></Specimen>
         <Specimen name="ApprovalPicker" prop="custom"><CustomPermissionMenu /></Specimen>

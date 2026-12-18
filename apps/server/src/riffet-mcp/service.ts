@@ -1,3 +1,4 @@
+import { workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
 import { canSessionAskUser, isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -83,7 +84,9 @@ export interface RoomReadTools {
 
 /** Questions outside a task (`ask_user`, `work-items/questions.ts`); handed in by the root. */
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
-export interface RiffetMcpDeps { workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; t2?: T2Bridge; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+export interface RiffetMcpDeps {
+  workflows?: () => { tool(session: Session, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> } | undefined;
+  workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; t2?: T2Bridge; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   terminal?: () => TerminalMcpHost | undefined;
@@ -178,7 +181,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return {
       serverName: RIFFET_MCP_NAME,
       core: TOOLS,
-      agents: [...AGENT_TOOLS, SESSION_LIST_TOOL, SESSION_SEND_TOOL],
+      agents: [...AGENT_TOOLS, ...WORKFLOW_TOOLS, SESSION_LIST_TOOL, SESSION_SEND_TOOL],
       task: TASK_TOOLS,
       remote: REMOTE_CATALOG,
       device: [...DEVICE_TOOLS.map(deviceDef), deviceAppearanceTool],
@@ -428,7 +431,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
     const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
     const terminalTools = !project.system && this.deps.terminal?.() ? TERMINAL_TOOLS : [];
-    const core = [...baseTools, ...(session.workItemId ? TASK_TOOLS : []),
+    const core = [...baseTools, ...(this.deps.workflows && (!assistant || session.origin?.kind === 'call') ? workflowTools(session) : []), ...(session.workItemId ? TASK_TOOLS : []),
       ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...terminalTools, ...chatTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
@@ -644,6 +647,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
       catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if (typeof raw.name === 'string' && WORKFLOW_TOOLS.some(tool => tool.name === raw.name)) {
+      const workflows = this.deps.workflows?.();
+      if (!workflows || (this.assistantRole(session) && session.origin?.kind !== 'call') || !workflowTools(session).some(tool => tool.name === raw.name)) {
+        return errorResult('TOOL_NOT_AVAILABLE', 'Workflow tool not available for this conversation');
+      }
+      try { return textResult(await workflows.tool(session, raw.name, args, signal)); }
+      catch (error) {
+        if (error instanceof AppError) return errorResult(error.code, error.message);
         throw error;
       }
     }

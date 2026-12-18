@@ -34,10 +34,11 @@ export function canToggleCallListed(
   projects: readonly ProjectRecord[],
 ): boolean {
   if (!session || session.archivedAt || session.pinnedAt || session.agentMemberId) return false;
-  if (session.origin?.kind !== 'call' || !session.origin.sessionId) return false;
-  const caller = sessions.find((item) => item.id === session.origin!.sessionId);
-  if (!caller || caller.archivedAt || caller.agentMemberId) return false;
-  if (projects.some((project) => project.id === caller.projectId && isAssistantProject(project))) return false;
+  const origin = session.origin;
+  if (origin?.kind !== 'call') return false;
+  const caller = origin.sessionId ? sessions.find(item => item.id === origin.sessionId) : undefined;
+  if (!origin.groupId && (!caller || caller.archivedAt)) return false;
+  if (caller && (caller.agentMemberId || projects.some(project => project.id === caller.projectId && isAssistantProject(project)))) return false;
   return !projects.some((project) => project.id === session.projectId && isAssistantProject(project));
 }
 
@@ -52,12 +53,13 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
     // Standing team member conversations live under the 团队 section, like the 个人助理's (docs/TEAM.md).
     if (session.agentMemberId || isUnlistedPluginSession(session)) continue;
     const origin = session.origin;
-    if (origin?.kind === 'assistant' || origin?.kind === 'council' || origin?.kind === 'discussion' || origin?.kind === 'room') continue;
+    if (origin?.workflowEditorId || origin?.kind === 'assistant' || origin?.kind === 'council' || origin?.kind === 'discussion' || origin?.kind === 'room') continue;
     const selected = session.id === filters.selectedSessionId;
-    if (origin?.kind === 'call' && origin.sessionId) {
-      const caller = sessionsById.get(origin.sessionId);
+    if (origin?.kind === 'call') {
+      const caller = origin.sessionId ? sessionsById.get(origin.sessionId) : undefined;
       if (caller && (caller.agentMemberId || assistantProjectIds?.has(caller.projectId))) continue;
-      if (caller && !caller.archivedAt && !session.listed && !session.pinnedAt) continue;
+      // Flows can start without a caller. Their step stays reachable from the run after leaving the workspace.
+      if (!session.listed && !session.pinnedAt && (origin.groupId ? !selected : caller && !caller.archivedAt)) continue;
     }
     const inScope = inSidebarServerScope(session, filters.serverFilter, filters.selfServerId);
     // Keep the open row reachable without admitting an out-of-scope session to the unread count.

@@ -16,13 +16,15 @@ export const SessionStateSchema = z.enum([
 /** Kotlin keeps this as a string, so a newer server may add a stronger source. */
 export const SessionTitleSourceSchema = z.enum(['prompt', 'provider', 'agent', 'generated', 'user']).meta({ open: true });
 
-export const SessionOriginKindSchema = z.enum(['fork', 'handoff', 'attempt', 'automation', 'template', 'schedule', 'discussion', 'channel', 'assistant', 'council', 'call', 'room', 'link', 'plugin']).meta({ open: true });
+export const SessionOriginKindSchema = z.enum(['fork', 'handoff', 'attempt', 'automation', 'template', 'schedule', 'discussion', 'channel', 'assistant', 'council', 'call', 'room', 'link', 'plugin', 'flow-edit']).meta({ open: true });
 
 export const SessionOriginSchema = z.object({
   kind: SessionOriginKindSchema,
   sessionId: z.string().optional(),
   runId: z.string().optional(),
   groupId: z.string().optional(),
+  workflowProjectId: z.string().optional(),
+  workflowEditorId: z.string().optional(),
   automationId: z.string().optional(),
   serverId: z.string().optional(),
   pluginId: z.string().optional(),

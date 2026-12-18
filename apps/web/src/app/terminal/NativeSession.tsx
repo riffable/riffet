@@ -1,3 +1,5 @@
+import { CollaborationRows, CollaborationRowsContext } from '../session/CollaborationRows';
+import { useSessionCollaborations } from '../automations/workflows/sessionRuns';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { failureSettings } from '../session/failurePresentation';
@@ -361,6 +363,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   if (roomVersionRef.current.turns !== room.turns) {
     roomVersionRef.current = { turns: room.turns, version: roomVersionRef.current.version + 1 };
   }
+  const collaborationRows = useSessionCollaborations(session.id,
+    view === 'chat' && !projectSystem && session.origin?.kind !== 'call' && session.origin?.kind !== 'room', mergedTimeline, working);
   const mergedTimelineVersion = native.timelineVersion + roomVersionRef.current.version;
   const openRoomSeat = useCallback((seatSessionId: string) => {
     (onOpenCall ?? onOpenSession)?.(seatSessionId);
@@ -674,6 +678,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     isSlashCommand: Boolean(text.trim() && (provider.result(text) || resolveConversationCommand(text))),
   }, backendCapabilities), [backendCapabilities, provider, resolveConversationCommand]);
 
+  const collaboration = useMemo<ComposerProps['collaboration']>(() =>
+    roomEnabled && !projectSystem && agentMentions && session.origin?.channel?.audience !== 'public' ? {
+      main: { backendId, backendProfileId: session.backendProfileId, model: session.model, memberId: session.agentMemberId,
+        label: agentMentions.members?.find(item => item.id === session.agentMemberId)?.name },
+      session: { id: session.id, workItemId: session.workItemId }, room: room.send,
+    } : undefined, [roomEnabled, room.send, projectSystem, agentMentions, backendId, session.id, session.workItemId,
+      session.backendProfileId, session.model, session.agentMemberId, session.origin?.channel?.audience]);
+
   /** What the chat view's composer and the one a session view draws in place both take: one draft, one way of sending. */
   const composerProps: ComposerProps = {
     projectId: session.projectId,
@@ -708,6 +720,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     fileMentions: !assistant && Boolean(root),
     sessionMentions: sessionReferences && backendCapabilities?.supportsSessionReferences === true,
     agentMentions,
+    collaboration,
     referenceSessions: referenceSessions,
     referenceProjects: referenceProjects,
     recipientSessionId: session.id,
@@ -791,6 +804,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
         <SessionMarksContext.Provider value={marks}>
         <ShareSessionContext.Provider value={shareSession}>
         <MessageCommandsContext.Provider value={messageCommands}>
+        <CollaborationRowsContext.Provider value={collaborationRows}>
         <RoomActionsContext.Provider value={roomActions}>
         <TranscriptView
           scrollHandleRef={transcriptScrollRef}
@@ -874,12 +888,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
                   onOpen={() => stores.ui.setSessionInfoOpen(session.id, true)}
                 />
               : undefined}
-          empty={!working && (
+          empty={!working && !collaborationRows.size && (
             <div className="flex flex-col items-center gap-2 py-24 text-center">
               <p className="text-xl font-semibold text-fg">{session.title}</p>
             </div>
           )}
         >
+          <CollaborationRows />
           {/* The parent card stays with its hidden transcript, preserving its draft and submission. */}
           {interaction && (!knownRequiredAction || recognizedInteraction) && (
             <div data-pending-confirmation>
@@ -917,6 +932,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           {handedOff}
       </TranscriptView>
         </RoomActionsContext.Provider>
+        </CollaborationRowsContext.Provider>
         </MessageCommandsContext.Provider>
         </ShareSessionContext.Provider>
         </SessionMarksContext.Provider>

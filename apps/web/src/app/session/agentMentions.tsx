@@ -165,8 +165,8 @@ export function droppedMentions(text: string, references: readonly PromptContext
   return keepWrittenReferences(text, references).length !== references.length;
 }
 
-/** The composer's mark for a mention; a 2px halo gives breathing room without shifting textarea mirror layout. */
-const MARK = 'rounded-piece bg-accent-soft ring-2 ring-accent-soft';
+/** Paint vertically only. A horizontal ring would cover the space between two mentions. */
+const MARK = 'box-decoration-clone rounded-piece bg-accent-soft py-0.5';
 /** Matches `.md a` (`docs/design/DECISIONS.md` 2026-11-18): accent text with an always-visible subtle underline. */
 const LINK = 'text-accent underline decoration-line-strong decoration-1 underline-offset-3 hover:decoration-accent';
 
@@ -193,7 +193,7 @@ export function MessageWithMentions({ text, agents, files, sessions }: {
     ...(sessions?.map(session => session.title || session.sessionId) ?? []),
   ];
   if (!labels.length) return <>{renderBareLinks(text)}</>;
-  return <>{withMentionMarks(text, labels, (value, _index, key) => <mark key={key} className={`${MARK} text-fg`}>{value}</mark>, renderBareLinks)}</>;
+  return <>{withMentionMarks(text, labels, (value, _index, key) => <mark key={key} className={`${MARK} mx-0.5 px-0.5 text-fg`}>{value}</mark>, renderBareLinks)}</>;
 }
 
 /** The Agents a message mentioned that its text does not name; older messages carried them beside the text. */
@@ -274,7 +274,8 @@ export function rememberAgentMentionModel(
 }
 
 /** The model menu of one mention, opened from where the mention is written. */
-export function AgentMentionPicker({ reference, source, open, onOpenChange, onChange }: {
+export function AgentMentionPicker({ reference, source, open, onOpenChange, onChange, visible }: {
+  visible?: boolean;
   reference: AgentContextReference;
   source: AgentMentionSource;
   open: boolean;
@@ -312,8 +313,8 @@ export function AgentMentionPicker({ reference, source, open, onOpenChange, onCh
       leading={null}
       open={open}
       onOpenChange={onOpenChange}
-      // The trigger lies over the written mention, unseen: the mark is what is pointed at.
-      className="pointer-events-none size-full p-0 opacity-0"
+      // Inline mentions supply their own trigger. The participants menu uses the visible one.
+      className={visible ? 'max-w-36 truncate' : 'pointer-events-none size-full p-0 opacity-0'}
       onChange={id => apply(pick(id))}
       onParamChange={(id, value) => apply(withParam(id, value))}
       usageTarget={{ serverId: source.serverId, backendId: reference.backendId, profileId }}
@@ -463,9 +464,13 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
   for (const item of marks) {
     if (item.start > cursor) parts.push(<Fragment key={`t${cursor}`}>{text.slice(cursor, item.start)}</Fragment>);
     const value = text.slice(item.start, item.end);
+    const picker = value.endsWith(AGENT_PICKER_SLOT);
+    // Leave the end of the 1em picker slot unpainted. Each margin is balanced so the
+    // mirror advances exactly as far as the textarea, even when there is no typed space.
     parts.push(
-      <mark key={`m${item.start}`} data-mention={item.mentionIndex} data-start={item.start} className={`${MARK} text-transparent`}>
-        {value.endsWith(AGENT_PICKER_SLOT) ? <>{value.slice(0, -1)}<span>{AGENT_PICKER_SLOT}</span></> : value}
+      <mark key={`m${item.start}`} data-mention={item.mentionIndex} data-start={item.start}
+        className={cn(MARK, 'text-transparent', picker && '-ms-0.5 ps-0.5 me-1')}>
+        {picker ? <>{value.slice(0, -1)}<span className="-me-1">{AGENT_PICKER_SLOT}</span></> : value}
       </mark>,
     );
     cursor = item.end;
@@ -504,7 +509,7 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
               isOpen ? 'text-accent' : (ref.model || ref.backendProfileId) ? 'text-fg-3 hover:text-fg' : 'text-fg-4 hover:text-fg-2',
             )}
           >
-            <IconChevronDown aria-hidden className="size-3 rotate-180" />
+            <IconChevronDown aria-hidden className="size-3 -translate-x-0.5 rotate-180" />
           </button>
         );
       })}

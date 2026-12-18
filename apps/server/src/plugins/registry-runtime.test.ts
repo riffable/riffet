@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginHost, PluginManifest, SharePublisher } from '@riffet/plugin-api';
+import { Store } from '../store.js';
+import { WorkflowEngine } from '../workflows/engine.js';
 import { AppError } from '../errors.js';
 import { PluginRegistry } from './registry.js';
 import { PluginStore } from './store.js';
@@ -411,4 +413,41 @@ describe('a manifest written for another host version', () => {
       expect(trustedHost.links).toBe(linksMock);
     } finally { await registry.close(); }
   });
+});
+
+it('limits plugin workflows to current grants and the starting plugin, including after revocation', async () => {
+  const store = new Store(':memory:');
+  const engine = new WorkflowEngine(store);
+  const projectId = store.createProject('/tmp', 'Plugin').id;
+  const plan = { name: 'Check', steps: [{ id: 'check', title: 'Check', prompt: 'Report', agent: 'codex' }], allowedPlugins: ['acme.first', 'acme.second'] };
+  const def = engine.save({ projectId, plan });
+  const handles = new Map<string, NonNullable<PluginHost['workflows']>>();
+  const registry = new PluginRegistry({ stateDir: await stateDir(), workflows: () => engine,
+    plugins: (['acme.first', 'acme.second', 'acme.denied'] as const).map(id =>
+      custom(id, host => { handles.set(id, host.workflows!); return {}; })) });
+  try {
+    await registry.refresh();
+    const first = handles.get('acme.first')!;
+    const input = { projectId, definitionId: def.id, version: def.version, requestId: 'one', input: 'Review' };
+    expect(handles.get('acme.denied')!.list(projectId)).toEqual([]);
+    expect(() => handles.get('acme.denied')!.start(input)).toThrow();
+    const launch = first.start(input);
+    expect(first.start(input)).toEqual(launch);
+    expect(() => handles.get('acme.second')!.get(launch.id)).toThrow();
+    const [attempt] = engine.claim(launch.id);
+    engine.settle(launch.id, attempt!.id, { status: 'completed', output: 'ok' });
+    expect(first.get(launch.id)).toEqual({ id: launch.id, status: 'completed', outputs: [{ stepId: 'check', text: 'ok' }] });
+    engine.act(launch.id, { kind: 'retry', agent: 'claude', stepId: 'check', attemptId: attempt!.id });
+    const [retry] = engine.claim(launch.id);
+    engine.settle(launch.id, retry!.id, { status: 'completed', output: 'private' });
+    expect(first.get(launch.id).outputs).toEqual([]);
+    expect(first.start(input).outputs).toEqual([]);
+    engine.save({ projectId, id: def.id, plan: { ...plan, allowedPlugins: [] } });
+    expect(() => first.get(launch.id)).toThrow();
+    expect(() => first.start(input)).toThrow();
+  } finally {
+    await registry.close();
+    store.close();
+  }
+  expect(() => handles.get('acme.first')!.list(projectId)).toThrow();
 });

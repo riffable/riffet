@@ -186,6 +186,9 @@ export interface UiState {
   addProjectOpen: boolean;
   /** The picker for conversations started in a terminal; `projectId` narrows it to one project's directory. */
   importSession?: { projectId?: string };
+  collaboration?: import('../automations/workflows/navigation').CollaborationTarget;
+  /** Native conversation currently visible in the flow editor. */
+  flowChatSessionId?: string;
   /** Fallback browser for hosts whose native folder chooser cannot be driven. */
   sessionDirectoryOpen: boolean;
   /** The server that `DirectoryPicker` opens on (`''` is the entry server; undefined falls back to the current project's). */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -9,28 +9,19 @@ import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type NativeSessionCreateResult } from '@/lib/api';
-import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { catalogParams, catalogSelection, parseSelection, serializeSelection } from '@/lib/models';
 import { cn, errorMessage, newId } from '@/lib/utils';
+import { EmbeddedConversation } from './EmbeddedConversation';
 import { Composer } from './Composer';
-import { TranscriptView } from './TranscriptView';
-import { AnswerBringBackContext, WorkingIndicator } from './Timeline';
-import { useSessionSync } from './useSessionSync';
-import { useSessionTranscript } from './useSessionTranscript';
 import { isUncertainRequest } from './nativeOutbox';
-import { markTargetOf, SessionMarksContext } from './marks';
+import { markTargetOf } from './marks';
 import type { TimelineItem } from './model';
-import { ImageSourceContext, sessionImageSource } from './imageSource';
-import { FileAccessContext } from './fileAccess';
-import { SubagentContext, SubagentStoreContext, NativeJobStoreContext } from './subagents';
-import { ActivityContext, useActivityControls } from './Activities';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { readNativeOutbox, writeNativeOutbox, removeNativeOutbox } from '@/lib/native-outbox-storage';
 import { ModelPicker } from './ModelPicker';
 import { isSessionDeleted, onSessionsDeleted } from '@/lib/session-deletion';
 import { requestSessionDeletion, useDeletionLoading } from '../SessionDeletion';
 import { useLists } from '../state/stores';
-import { runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 export interface DiscussionDraft { id: string; source: DiscussionSource; request?: DiscussionCreateRequest }
 export type DiscussionTarget = { draft: DiscussionDraft } | { session: Session; run?: Run };
@@ -450,111 +441,8 @@ function DiscussionModel({ models, value, disabled, onChange }: {
 function DiscussionConversation({ session, initialRun, enterBehavior, onSessionChanged, onBringBack }: {
   session: Session; initialRun?: Run; enterBehavior?: string; onSessionChanged: (session: Session) => void; onBringBack: (text: string) => void;
 }) {
-  const { t } = useLingui();
-  const [error, setError] = useState('');
-  const [switchingModel, setSwitchingModel] = useState(false);
-  const labelOf = useBackendLabel();
   const models = useDiscussionModels(session);
-  const [restoreDraft, setRestoreDraft] = useState<{ text: string; attachments: []; onPersisted?: () => void; nonce: number }>();
-  const consumeRestoreDraft = useCallback((consumed: object) => setRestoreDraft((current) => current === consumed ? undefined : current), []);
-  const native = useSessionSync(session, { onSessionChanged, onError: setError, notificationsEnabled: false, initialRun });
-  const activeTurn = native.control?.activeTurn;
-  const stopping = native.interrupting || activeTurn?.phase === 'stopping';
-  const working = stopping || native.sending || (native.control ? Boolean(activeTurn)
-    : native.status.phase === 'busy' || native.runs.some(run => run.native ? runStatusIn(run, 'running') : run.state === 'running'));
-  const busy = stopping || (working && activeTurn?.phase !== 'attention');
-  const turnProgress = !stopping && native.connected && !native.status.interaction && !native.status.requiredAction
-    && activeTurn?.phase === 'running' ? activeTurn.progress : undefined;
-  const transcript = useSessionTranscript(native, { working, busy, compacting: false });
-  const activities = useActivityControls(session.id, () => native.activities);
-  const source = useMemo(() => sessionImageSource(session.projectId, session.id), [session.projectId, session.id]);
-  return <>
-    <SessionMarksContext.Provider value={undefined}>
-    <AnswerBringBackContext.Provider value={onBringBack}>
-    <ImageSourceContext.Provider value={source}>
-    <FileAccessContext.Provider value={{ projectId: session.projectId }}>
-    <SubagentContext.Provider value={null}>
-    <SubagentStoreContext.Provider value={native.subagents}>
-    <NativeJobStoreContext.Provider value={native.jobs}>
-    <ActivityContext.Provider value={activities}>
-      <TranscriptView
-        embedded
-        sessionId={session.id}
-        timeline={transcript.visibleTimeline}
-        timelineVersion={native.timelineVersion}
-        resetVersion={native.resetVersion}
-        loaded={native.loaded}
-        catchingUp={native.catchingUp}
-        historyLoad={native.historyLoad}
-        onRetryHistory={native.retryConnection}
-        running={working}
-        activeTurnId={native.status.activeTurnId}
-        onOpenPath={() => {}}
-        hasMoreHistory={native.history?.hasMore}
-        loadingEarlier={native.loadingHistory}
-        onLoadEarlier={native.loadOlder}
-        hasMoreLater={native.hasMoreLater}
-        loadingLater={native.loadingLater}
-        onLoadLater={native.loadLater}
-        onReaderEnd={native.readerAtEnd}
-        onJumpToLatest={native.jumpToLatest}
-        onLoadTurn={native.loadTurn}
-        onFind={native.findInLane}
-        onLoadPlace={native.loadPlace}
-        onExpandRow={native.expandRow}
-        onRetryNativeRun={native.retryNativeRun}
-        onCheckNativeRun={native.checkNativeRun}
-        onContinueNativeRun={native.continueNativeRun}
-        nativeRecoveries={native.recoveries}
-        onCancelNativeRun={native.cancelNativeRun}
-        onRestoreNativeRun={async run => {
-          const restoredRun = await native.recoverNativeRun(run);
-          if (restoredRun) setRestoreDraft({ text: restoredRun.text, attachments: [], onPersisted: restoredRun.onPersisted, nonce: Date.now() });
-        }}
-        progress={busy ? <WorkingIndicator connected={native.connected} label={stopping ? t`停止中` : undefined} progress={turnProgress} agentLabel={labelOf(sessionBackend(session))} /> : undefined}
-      />
-    </ActivityContext.Provider>
-    </NativeJobStoreContext.Provider>
-    </SubagentStoreContext.Provider>
-    </SubagentContext.Provider>
-    </FileAccessContext.Provider>
-    </ImageSourceContext.Provider>
-    </AnswerBringBackContext.Provider>
-    </SessionMarksContext.Provider>
-    <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
-      <FeedbackNotice scope={session.id} message={error} tone="danger" />
-      <Composer
-        projectId={session.projectId}
-        serverObjectId={session.id}
-        serverOffline={native.statusKnown && !native.connected}
-        onRetryConnection={native.retryConnection}
-        draftKey={session.id}
-        autoFocus
-        embedded
-        windowDrop={false}
-        attachmentsAllowed={false}
-        placeholder={t`输入消息`}
-        enterBehavior={enterBehavior}
-        fileMentions={false}
-        references={[]}
-        onReferencesChange={() => {}}
-        endPickers={<DiscussionModel models={models} value={session.model} disabled={working || switchingModel || native.hasUnknownSubmission || Boolean(session.archivedAt)} onChange={model => {
-          setSwitchingModel(true); setError('');
-          void api.nativeSetModel(session.id, model).then(onSessionChanged).catch(failure => setError(errorMessage(failure))).finally(() => setSwitchingModel(false));
-        }} />}
-        mobileSettingsLabel={parseSelection(session.model).model.split(':').slice(2).join(':')}
-        running={working}
-        onStop={() => void native.cancel()}
-        stopWhileSubmitting={native.mayStopStartingRun}
-        stopping={stopping}
-        stopDisabled={stopping || Boolean(session.archivedAt) || native.statusKnown && !native.connected
-          || !native.mayStopStartingRun && (native.control ? activeTurn?.canStop !== true : native.status.phase !== 'busy' && native.status.phase !== 'attention')}
-        submitDisabled={working || switchingModel || !native.connected || native.hasUnknownSubmission || Boolean(session.archivedAt)}
-        restoreDraft={restoreDraft}
-        onRestoreDraftConsumed={consumeRestoreDraft}
-        onSubmit={async (prompt, attachments, references, onStored) => { setError(''); return native.send(prompt, attachments, references, onStored); }}
-        onError={setError}
-      />
-    </div>
-  </>;
+  return <EmbeddedConversation session={session} initialRun={initialRun} enterBehavior={enterBehavior}
+    onSessionChanged={onSessionChanged} onBringBack={onBringBack}
+    renderModel={(disabled, onChange) => <DiscussionModel models={models} value={session.model} disabled={disabled} onChange={onChange} />} />;
 }

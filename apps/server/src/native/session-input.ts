@@ -19,6 +19,7 @@ export function requireSessionModel(value: unknown, discussion = false): string 
 export interface NativeSessionRequest extends RequestedNativeSession {
   projectId?: string; projectless?: boolean; title?: string; backendId?: string; backendProfileId?: string;
   model?: string; mode?: string; approval?: string; resumePicker?: boolean;
+  workflowEditorId?: string;
   /** Team member id launching this conversation (docs/TEAM.md). `null` opts out of project-level member fallback. */
   agentMemberId?: string | null;
   /** The composer's pick; absent or empty means none. */
@@ -41,7 +42,8 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   if(linkedServer&&body.agentMemberId!==undefined&&body.agentMemberId!==null&&body.agentMemberId!==''){
     throw new AppError('LINK_FORBIDDEN','Team members are local to their server',403);
   }
-  const optOutMember=body.agentMemberId===null||Boolean(linkedServer);
+  const editor=body.workflowEditorId===undefined?undefined:requireString(body.workflowEditorId,'workflowEditorId',200);
+  const optOutMember=Boolean(editor)||body.agentMemberId===null||Boolean(linkedServer);
   const requestedMember=!optOutMember&&body.agentMemberId!==undefined&&body.agentMemberId!==''?team?.get(requireString(body.agentMemberId,'agentMemberId',100)):undefined;
   if(requestedMember?.archivedAt)throw new AppError('TEAM_MEMBER_ARCHIVED','Restore this team member before opening a conversation',409);
   const project=reservedProject??store.getProject(
@@ -105,6 +107,10 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   // support that internal mode can omit it from the interactive composer picker.
   const standingBackgroundApproval=headers===undefined&&approval==='dontAsk'&&standing;
   if(approval!==undefined&&!standingBackgroundApproval&&(!capabilities.supportsPermissionSelection||!capabilities.permissions.some(item=>item.id===approval)))throw new AppError('INVALID_APPROVAL_MODE','Choose a permission setting supported by this backend');
+  if(editor && (project.system || member || body.agentMemberId || nativeSessionId || body.resumePicker ||
+      !capabilities.consultPermission || approval!==capabilities.consultPermission ||
+      !(editor.startsWith('saved:') || editor.startsWith('draft:') || editor.startsWith('preset:'))))
+    throw new AppError('INVALID_INPUT','Choose a project and a read-only Agent for flow editing');
   return {
     projectId:project.id,title:body.title?.slice(0,200),backendId,
     terminalAppearance:resolveTerminalAppearance(readTerminalAppearance(headers)),
@@ -118,7 +124,8 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
     ...(extensionsOff.length?{extensionsOff}:{}),
     ...(member?{agentMemberId:member.id}:{}),
     // Opened from a linked server's workbench (docs/SERVER-LINKS.md §4): the lists mark it.
-    ...(linkedFrom(headers)?{origin:{kind:'link' as const,serverId:linkedFrom(headers)!}}:{}),
+    ...(linkedServer ? {origin:{kind:'link' as const,serverId:linkedServer,...(editor?{workflowEditorId:editor}:{})}}
+      : editor ? {origin:{kind:'flow-edit' as const,workflowEditorId:editor}} : {}),
   };
 }
 

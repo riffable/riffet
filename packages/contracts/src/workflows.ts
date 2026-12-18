@@ -1,0 +1,143 @@
+/** A definition describes reusable rules. A run owns a snapshot, never the grants of a previous run. */
+export type WorkflowVerdict = 'pass' | 'fail' | 'unclear';
+export interface WorkflowStep {
+  id: string;
+  /** Top left in canvas coordinates. Dragging a node never reorders execution. */
+  position?: { x: number; y: number };
+  title: string;
+  /** Omit agent for an owner decision. Targets use agent_call's backend[/profile] or member/id. */
+  agent?: string;
+  model?: string;
+  mode?: 'consult' | 'work';
+  worktree?: boolean;
+  prompt: string;
+  dependsOn?: string[];
+  when?: { stepId: string; verdict: WorkflowVerdict };
+  /** A bounded review loop, from an ancestor through this step. */
+  repeat?: { from: string; verdict: WorkflowVerdict; limit: number };
+  /** Only these steps can exchange messages. Both must opt in. */
+  group?: string;
+  /** Propose additional work within this run. */
+  dynamic?: boolean;
+}
+export interface WorkflowParticipant { agent: string; model?: string }
+export interface WorkflowPlan {
+  /** Global definitions are reusable on this server. Each execution still belongs to one project. */
+  scope?: 'project' | 'global';
+  allowedPlugins?: string[];
+  name: string;
+  steps: WorkflowStep[];
+  parallel?: number;
+}
+export interface WorkflowSave {
+  id?: string; projectId: string; plan: WorkflowPlan; version?: number;
+  /** Consume this exact conversation draft when saving a definition or revision. */
+  sourceDraft?: { sessionId: string; createdAt: string };
+  /** On first save, move the editing conversations of this draft to the new definition. */
+  editorSessionId?: string;
+}
+export interface WorkflowDefinition { id: string; version: number; projectId: string; plan: WorkflowPlan; createdAt: string }
+export interface WorkflowStart {
+  requestId: string;
+  projectId: string;
+  sessionId?: string;
+  workItemId?: string;
+  definitionId?: string;
+  version?: number;
+  plan?: WorkflowPlan;
+  input: string;
+}
+export type WorkflowStatus = 'running' | 'paused' | 'waiting' | 'completed' | 'failed' | 'cancelled';
+export interface WorkflowAttempt {
+  id: string;
+  stepId: string;
+  sessionId: string;
+  commandId: string;
+  runId?: string;
+  agent?: string;
+  model?: string;
+  status: 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'skipped';
+  createdAt: string;
+  finishedAt?: string;
+  output?: string;
+  error?: string;
+  tokens?: number;
+  verdict?: WorkflowVerdict;
+  reusedFrom?: string;
+  /** Evidence origin retained across branches for deletion, never a native dispatch target. */
+  sourceSessionId?: string;
+  supersededAt?: string;
+  pendingStop?: boolean;
+  inputRequired?: boolean;
+  outputTruncated?: boolean;
+  worktreeProjectId?: string;
+  preparingWorktree?: boolean;
+}
+export interface WorkflowRun extends Omit<WorkflowStart, 'plan'> {
+  id: string;
+  plan: WorkflowPlan;
+  status: WorkflowStatus;
+  attempts: WorkflowAttempt[];
+  createdAt: string;
+  updatedAt: string;
+  forkedFrom?: string;
+}
+export type WorkflowAction =
+  | { kind: 'pause' | 'resume' | 'cancel' }
+  | { kind: 'stop'; stepId: string; attemptId: string }
+  | { kind: 'retry'; stepId: string; attemptId: string; agent?: string; model?: string }
+  | { kind: 'decide'; stepId: string; attemptId: string; verdict: WorkflowVerdict; output?: string }
+  | { kind: 'append'; steps: WorkflowStep[] }
+  | { kind: 'fork'; stepId: string; requestId: string };
+export interface WorkflowMessage { id: string; from: string; to?: string; text: string; createdAt: string }
+
+/** A condition consumes the source result even if it isn't listed explicitly. */
+export function workflowDependencies(step: WorkflowStep): string[] {
+  return [...new Set([...(step.dependsOn ?? []), ...(step.when ? [step.when.stepId] : [])])];
+}
+
+/** The selected step and every step whose input would change on retry. */
+export function workflowDownstream(plan: WorkflowPlan, id: string): Set<string> {
+  const affected = new Set([id]);
+  for (const from of affected) {
+    for (const step of plan.steps) if (workflowDependencies(step).includes(from)) affected.add(step.id);
+  }
+  return affected;
+}
+
+/** Shared by the editor (including unfinished assignments) and the server. Only explicit repeats can loop. */
+export function workflowTopologyIssue(plan: WorkflowPlan) {
+  const byId = new Map(plan.steps.map(step => [step.id, step]));
+  if (byId.size !== plan.steps.length) return 'duplicate';
+  if (byId.has('owner')) return 'reserved';
+  const visiting = new Set<string>();
+  const ancestors = new Map<string, Set<string>>();
+  function visit(step: WorkflowStep): 'cycle' | 'unknown' | undefined {
+    if (ancestors.has(step.id)) return;
+    if (visiting.has(step.id)) return 'cycle';
+    visiting.add(step.id);
+    const inputs = new Set([step.id]);
+    for (const dep of workflowDependencies(step)) {
+      const upstream = byId.get(dep);
+      if (!upstream) return 'unknown';
+      const issue = visit(upstream);
+      if (issue) return issue;
+      for (const id of ancestors.get(dep)!) inputs.add(id);
+    }
+    visiting.delete(step.id);
+    ancestors.set(step.id, inputs);
+  }
+  for (const step of plan.steps) {
+    const issue = visit(step);
+    if (issue) return issue;
+  }
+  // A repeat must rejoin every side branch it could invalidate.
+  for (const step of plan.steps) {
+    if (!step.repeat) continue;
+    const inputs = ancestors.get(step.id)!;
+    if (!inputs.has(step.repeat.from)) return 'repeatSource';
+    for (const [id, branch] of ancestors) {
+      if (branch.has(step.repeat.from) && !inputs.has(id) && !branch.has(step.id)) return 'repeatJoin';
+    }
+  }
+}
