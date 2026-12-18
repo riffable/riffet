@@ -60,6 +60,10 @@ describe('server locale helpers', () => {
     expect(detectTextLanguage('/clear')).toBeUndefined();
     expect(detectTextLanguage('   ')).toBeUndefined();
     expect(detectTextLanguage(undefined)).toBeUndefined();
+    // Repeated calls on short CJK strings must not carry stateful regex lastIndex.
+    expect(detectTextLanguage('你好')).toBe('zh');
+    expect(detectTextLanguage('我')).toBe('zh');
+    expect(detectTextLanguage('好')).toBe('zh');
   });
 
   it('resolves requestPromptLanguage using headers -> ownerLocale -> fallback', () => {

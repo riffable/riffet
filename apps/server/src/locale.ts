@@ -1,7 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { CLIENT_LOCALE_HEADER, type AppLocale, type PromptLanguage } from '../../../packages/contracts/src/index.js';
 
-const CJK_RE = /[㐀-䶿一-鿿豈-﫿]/g;
+const CJK_TEST_RE = /[㐀-䶿一-鿿豈-﫿]/;
+const CJK_COUNT_RE = /[㐀-䶿一-鿿豈-﫿]/g;
 const LATIN_RE = /[A-Za-z]/g;
 const FENCED_CODE_RE = /```[\s\S]*?```/g;
 const INLINE_CODE_RE = /`[^`\n]*`/g;
@@ -101,7 +102,7 @@ export function detectTextLanguage(text: string | undefined): PromptLanguage | u
   if (typeof text !== 'string' || !text.trim()) return undefined;
   const prose = stripNonProse(text);
   if (!prose) return undefined;
-  if (CJK_RE.test(prose)) return 'zh';
+  if (CJK_TEST_RE.test(prose)) return 'zh';
   const latinCount = prose.match(LATIN_RE)?.length ?? 0;
   return latinCount >= 3 ? 'en' : undefined;
 }
@@ -141,7 +142,7 @@ export function resolvePromptLanguage(opts: {
   if (!textLang) return headerLang ?? ownerLang ?? fallback;
   if (headerLang === 'en' && textLang === 'zh' && opts.text) {
     const prose = stripNonProse(opts.text);
-    const cjkCount = prose.match(CJK_RE)?.length ?? 0;
+    const cjkCount = prose.match(CJK_COUNT_RE)?.length ?? 0;
     const latinCount = prose.match(LATIN_RE)?.length ?? 0;
     if (latinCount >= 12 && latinCount >= cjkCount * 3) return 'en';
   }
