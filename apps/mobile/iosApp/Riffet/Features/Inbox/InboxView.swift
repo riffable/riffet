@@ -213,8 +213,8 @@ struct InboxView: View {
     }
 
     @ViewBuilder
-    private func actionRow(_ item: InboxEntry) -> some View {
-        if let waiting = item as? InboxEntryWaitingSession {
+    private func actionRow(_ item: InboxEntry_) -> some View {
+        if let waiting = item as? InboxEntry_WaitingSession {
             let meta = [waiting.entry.sourceLabel.isEmpty ? nil : waiting.entry.sourceLabel,
                         workbench.serverBadge(for: waiting.entry.session.id)?.label].compactMap { $0 }.joined(separator: " · ")
             messageRow(
@@ -230,7 +230,7 @@ struct InboxView: View {
             ) {
                 sourceMark(member: waiting.entry.member, agent: waiting.entry.session.agent, fallbackSymbol: "bubble.left", fallbackTint: palette.warning)
             }
-        } else if let q = item as? InboxEntryQuestion {
+        } else if let q = item as? InboxEntry_Question {
             let sender = q.sourceLabel.isEmpty ? String(localized: "会话", bundle: .riffet) : q.sourceLabel
             messageRow(
                 primary: sender,
@@ -245,7 +245,7 @@ struct InboxView: View {
             ) {
                 sourceMark(member: q.member, agent: q.agent, fallbackSymbol: "questionmark.bubble", fallbackTint: palette.accent)
             }
-        } else if let approvalItem = item as? InboxEntryApproval {
+        } else if let approvalItem = item as? InboxEntry_Approval {
             let approval = approvalItem.entry.approval
             let label = approval.pluginLabel(locale: AppLanguage.current.wire)
             let header = [label.isEmpty ? nil : label, approvalItem.serverName].compactMap { $0 }.joined(separator: " · ")
@@ -263,7 +263,7 @@ struct InboxView: View {
             ) {
                 sourceMark(member: nil, agent: nil, fallbackSymbol: "checkmark.shield", fallbackTint: palette.warning)
             }
-        } else if let review = item as? InboxEntryReviewSession {
+        } else if let review = item as? InboxEntry_ReviewSession {
             let meta = [review.entry.sourceLabel.isEmpty ? nil : review.entry.sourceLabel,
                         workbench.serverBadge(for: review.entry.session.id)?.label].compactMap { $0 }.joined(separator: " · ")
             messageRow(
@@ -283,10 +283,10 @@ struct InboxView: View {
     }
 
     @ViewBuilder
-    private func updateRow(_ item: InboxEntry) -> some View {
-        if let noticeItem = item as? InboxEntryNotice {
+    private func updateRow(_ item: InboxEntry_) -> some View {
+        if let noticeItem = item as? InboxEntry_Notice {
             noticeRow(noticeItem)
-        } else if let failed = item as? InboxEntryFailedSession {
+        } else if let failed = item as? InboxEntry_FailedSession {
             let isInterrupted = failed.entry.session.state == .interrupted
             let meta = [failed.entry.sourceLabel.isEmpty ? nil : failed.entry.sourceLabel,
                         workbench.serverBadge(for: failed.entry.session.id)?.label].compactMap { $0 }.joined(separator: " · ")
@@ -304,7 +304,7 @@ struct InboxView: View {
             ) {
                 sourceMark(member: failed.entry.member, agent: failed.entry.session.agent, fallbackSymbol: "exclamationmark.circle", fallbackTint: isInterrupted ? palette.warning : palette.danger)
             }
-        } else if let done = item as? InboxEntryCompletedSession {
+        } else if let done = item as? InboxEntry_CompletedSession {
             let meta = [done.entry.sourceLabel.isEmpty ? nil : done.entry.sourceLabel,
                         workbench.serverBadge(for: done.entry.session.id)?.label].compactMap { $0 }.joined(separator: " · ")
             messageRow(
@@ -323,7 +323,7 @@ struct InboxView: View {
         }
     }
 
-    private func noticeRow(_ item: InboxEntryNotice) -> some View {
+    private func noticeRow(_ item: InboxEntry_Notice) -> some View {
         let notice = item.notice
         let unread = notice.readAt == nil
         let who = item.member?.name

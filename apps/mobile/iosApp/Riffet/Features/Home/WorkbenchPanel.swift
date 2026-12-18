@@ -265,33 +265,33 @@ struct WorkbenchPanel: View {
         }
     }
 
-    @ViewBuilder private func inboxPreviewRow(_ entry: InboxEntry, workbench: Workbench) -> some View {
-        if let waiting = entry as? InboxEntryWaitingSession {
+    @ViewBuilder private func inboxPreviewRow(_ entry: InboxEntry_, workbench: Workbench) -> some View {
+        if let waiting = entry as? InboxEntry_WaitingSession {
             Button { dismiss(); after(.session(waiting.entry.session.id, true)) } label: {
                 row(waiting.entry.session.shownTitle, value: String(localized: "等待你", bundle: .riffet), tone: palette.warning) {
                     previewMark(workbench: workbench, member: waiting.entry.member, agent: waiting.entry.session.agent, symbol: "bubble.left")
                 }
             }.buttonStyle(.plain)
-        } else if let q = entry as? InboxEntryQuestion {
+        } else if let q = entry as? InboxEntry_Question {
             Button { path.append(.inbox) } label: {
                 row(q.sourceLabel.isEmpty ? String(localized: "会话", bundle: .riffet) : q.sourceLabel,
                     value: String(localized: "要你回答", bundle: .riffet), tone: palette.accent) {
                     previewMark(workbench: workbench, member: q.member, agent: q.agent, symbol: "questionmark.bubble")
                 }
             }.buttonStyle(.plain)
-        } else if let approval = entry as? InboxEntryApproval {
+        } else if let approval = entry as? InboxEntry_Approval {
             Button { dismiss(); after(.approval(approval.entry.serverId, approval.entry.approval.key)) } label: {
                 row(approval.entry.approval.title, value: String(localized: "待你确认", bundle: .riffet), tone: palette.warning) {
                     icon("checkmark.shield")
                 }
             }.buttonStyle(.plain)
-        } else if let review = entry as? InboxEntryReviewSession {
+        } else if let review = entry as? InboxEntry_ReviewSession {
             Button { dismiss(); after(.session(review.entry.session.id, false)) } label: {
                 row(review.entry.session.shownTitle, value: String(localized: "待验收", bundle: .riffet), tone: palette.accent) {
                     previewMark(workbench: workbench, member: review.entry.member, agent: review.entry.session.agent, symbol: "checkmark.circle")
                 }
             }.buttonStyle(.plain)
-        } else if let failed = entry as? InboxEntryFailedSession {
+        } else if let failed = entry as? InboxEntry_FailedSession {
             let interrupted = failed.entry.session.state == .interrupted
             Button { dismiss(); after(.session(failed.entry.session.id, false)) } label: {
                 row(failed.entry.session.shownTitle,
@@ -300,13 +300,13 @@ struct WorkbenchPanel: View {
                     previewMark(workbench: workbench, member: failed.entry.member, agent: failed.entry.session.agent, symbol: "exclamationmark.circle")
                 }
             }.buttonStyle(.plain)
-        } else if let done = entry as? InboxEntryCompletedSession {
+        } else if let done = entry as? InboxEntry_CompletedSession {
             Button { dismiss(); after(.session(done.entry.session.id, false)) } label: {
                 row(done.entry.session.shownTitle, value: String(localized: "已完成", bundle: .riffet)) {
                     previewMark(workbench: workbench, member: done.entry.member, agent: done.entry.session.agent, symbol: "checkmark.circle")
                 }
             }.buttonStyle(.plain)
-        } else if let noticeItem = entry as? InboxEntryNotice {
+        } else if let noticeItem = entry as? InboxEntry_Notice {
             let who = noticeItem.member?.name
                 ?? (noticeItem.notice.senderName?.isEmpty == false ? noticeItem.notice.senderName : nil)
                 ?? (noticeItem.sessionTitle?.isEmpty == false ? noticeItem.sessionTitle : nil)
