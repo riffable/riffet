@@ -142,10 +142,11 @@ struct ConversationComposer: View {
                 updateMenu(value)
             }
         }
-        .onChange(of: focused) { _, now in if !now { draft.dropBlankText() } }
-        .onAppear { draft.dropBlankText() }
-        .onChange(of: focused) { _, now in if now, voice.mode { voice.setMode(false) }
+        .onChange(of: focused) { _, now in
+            if !now { draft.dropBlankText() }
+            if now, voice.mode { voice.setMode(false) }
         }
+        .onAppear { draft.dropBlankText() }
         .onChange(of: voice.mode) { _, on in if on { focused = false } }
         .onChange(of: focusRequest) { _, _ in
             voice.setMode(false)
