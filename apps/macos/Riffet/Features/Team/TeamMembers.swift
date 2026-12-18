@@ -85,6 +85,27 @@ extension Workbench {
         guard page == nil, attemptGroupSelection == nil, !showingHome else { return nil }
         return selected?.id
     }
+
+    /// Reports this Mac's time zone and UI language to `assistant` when either differs from the saved settings.
+    func syncAssistantContextIfNeeded() {
+        guard role == .main, connected, list.loaded, list.error == nil,
+              !(teamMembers ?? []).isEmpty, let api = host.api else { return }
+        let zone = TimeZone.current.identifier
+        let locale = AppLanguage.running.rawValue
+        let nextZone = settings?.assistant?.timeZone != zone ? zone : nil
+        let nextLocale = settings?.assistant?.locale != locale ? locale : nil
+        guard nextZone != nil || nextLocale != nil else { return }
+        let key = "\(zone)|\(locale)"
+        guard lastReportedAssistantContext != key else { return }
+        lastReportedAssistantContext = key
+        Task {
+            if let saved = try? await api.reportAssistantContext(timeZone: nextZone, locale: nextLocale) {
+                store.applySavedSettings(settings: saved)
+            } else if lastReportedAssistantContext == key {
+                lastReportedAssistantContext = nil
+            }
+        }
+    }
 }
 
 // MARK: Avatar

@@ -1,6 +1,7 @@
 import type { AccountActionResult, AccountUsageSnapshot } from '@riffet/plugin-api';
 import type { AgentDiscussionRequest, AgentDispatchHold, AgentExtensionLayout, AgentInterruptOutcome } from '@riffet/plugin-api/experimental/agent';
 import type {
+  AppLocale,
   CapabilityReport, CommandObservation, CommandResult, ConfigFile, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendProfile, NativeBackendUsage, NativeModelApiProtocol, ExtensionRuntimeReport, ExtensionActionRequest, ExtensionActionResult, ExtensionItem, ExtensionManagementCapabilities,
   NativeInteraction, NativeInteractionResponse, NativeInteractionResult,
   NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeWorkbenchEvent, NativeTurnTarget,
@@ -715,7 +716,7 @@ export interface NativeBackendDriver {
 
   /** Profile objects are server side; the core strips config before building the public catalog. */
   profiles(host: NativeBackendHost): NativeBackendProfileConfig[];
-  capabilities(host: NativeBackendHost, profile: NativeBackendProfileConfig): NativeBackendCapabilities | Promise<NativeBackendCapabilities>;
+  capabilities(host: NativeBackendHost, profile: NativeBackendProfileConfig, options?: { locale?: AppLocale }): NativeBackendCapabilities | Promise<NativeBackendCapabilities>;
   available(host: NativeBackendHost, profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability>;
   normalizeModel?(model: string, profile: NativeBackendProfileConfig): string;
   /** Validates an API-supplied persisted provider reference before it is stored. */

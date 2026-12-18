@@ -1,4 +1,5 @@
-import { DEFAULT_SIDEBAR_PINNED, MODEL_PICKER_BUDGET, rememberProfileModel, type AppSettings, type AssistantSettings, type AssistantSettingsUpdate, type NativeBackendDefaults, type NativeBackendId, type WorkItemSettings, type WorkItemSettingsUpdate } from '@contracts';
+import { DEFAULT_SIDEBAR_PINNED, MODEL_PICKER_BUDGET, rememberProfileModel, type AppLocale, type AppSettings, type AssistantSettings, type AssistantSettingsUpdate, type NativeBackendDefaults, type NativeBackendId, type WorkItemSettings, type WorkItemSettingsUpdate } from '@contracts';
+import { i18n } from '@lingui/core';
 import { api } from '@/lib/api';
 import { mergeSavedSettings, preserveNewerDefaultModel } from '@/lib/reconcile';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
@@ -200,14 +201,20 @@ export function createSettingsStore(initial: AppSettings, hooks: SettingsHooks =
         await api.updateSettings(body);
       }).catch((error) => { console.warn('Could not save the default backend', error); });
     },
-    /** Reports this client's time zone to the 助理 when it differs from the saved one. */
-    syncAssistantTimeZone(): void { this.rememberAssistant({}); },
+    /** Reports this client's time zone and UI locale to the 助理 when they differ from the saved ones. */
+    syncAssistantTimeZone(locale?: AppLocale): void { this.rememberAssistant({}, locale); },
     /** The 助理's agent, provider and model: shown at once, saved in the background. `null` clears a field. */
-    rememberAssistant(given: AssistantSettingsUpdate): void {
+    rememberAssistant(given: AssistantSettingsUpdate, clientLocale?: AppLocale): void {
       const latest = get();
-      // The 助理 tells the time in the owner's zone, which only a client knows: report it with whatever is saved, once per change.
+      // The 助理 tells the time in the owner's zone and reports in their language, which only a client knows: report them with whatever is saved, once per change.
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const patch: AssistantSettingsUpdate = zone && given.timeZone === undefined && latest.assistant?.timeZone !== zone ? { ...given, timeZone: zone } : given;
+      const activeLocale: AppLocale | undefined = clientLocale
+        ?? (i18n.locale === 'en' || i18n.locale === 'pseudo' ? 'en' : i18n.locale === 'zh-Hans' ? 'zh-Hans' : undefined);
+      const patch: AssistantSettingsUpdate = {
+        ...given,
+        ...(zone && given.timeZone === undefined && latest.assistant?.timeZone !== zone ? { timeZone: zone } : {}),
+        ...(activeLocale && given.locale === undefined && latest.assistant?.locale !== activeLocale ? { locale: activeLocale } : {}),
+      };
       if (Object.keys(patch).length === 0) return;
       const next: Record<string, unknown> = { ...latest.assistant };
       for (const [key, value] of Object.entries(patch)) {

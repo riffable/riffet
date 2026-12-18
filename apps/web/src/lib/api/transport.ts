@@ -1,5 +1,6 @@
-import type { ApiError } from '@contracts';
-import { CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, TERMINAL_APPEARANCE_HEADER, pluginCapabilitiesValue } from '@contracts';
+import type { ApiError, AppLocale } from '@contracts';
+import { CLIENT_FEATURES_HEADER, CLIENT_LOCALE_HEADER, PLUGIN_CAPABILITIES_HEADER, TERMINAL_APPEARANCE_HEADER, pluginCapabilitiesValue } from '@contracts';
+import { i18n } from '@lingui/core';
 import { HttpError } from '../errors';
 import { serverPath } from '../server-routing';
 import { pageTerminalAppearance } from '../terminal-theme';
@@ -81,6 +82,11 @@ export async function requestResponse(path: string, init: RequestInit = {}): Pro
   const headers = new Headers(init.headers);
   // The web has the quick-chat and pi surfaces, so every read asks the server to include them.
   headers.set(CLIENT_FEATURES_HEADER, CLIENT_FEATURES);
+  if (!headers.has(CLIENT_LOCALE_HEADER)) {
+    const active = i18n.locale;
+    const locale: AppLocale = active === 'en' || active === 'pseudo' ? 'en' : 'zh-Hans';
+    headers.set(CLIENT_LOCALE_HEADER, locale);
+  }
   // A caller may name another client's set (the plugin preview in plugin management).
   if (!headers.has(PLUGIN_CAPABILITIES_HEADER)) headers.set(PLUGIN_CAPABILITIES_HEADER, PLUGIN_CAPABILITIES);
   // A FormData body gets its multipart boundary from the browser.

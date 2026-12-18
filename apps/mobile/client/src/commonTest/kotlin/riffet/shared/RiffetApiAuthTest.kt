@@ -72,6 +72,29 @@ class RiffetApiAuthTest {
     }
 
     @Test
+    fun localeHeaderFollowsCurrentL10nLocalePerRequest() = runTest {
+        val seen = mutableListOf<HttpRequestData>()
+        val client = HttpClient(MockEngine { request ->
+            seen += request
+            respond("[]", HttpStatusCode.OK, jsonHeaders)
+        }) { installRiffetClient() }
+        val api = RiffetApi(client, "http://127.0.0.1:9")
+        val previous = L10n.locale
+        try {
+            L10n.locale = "zh-Hans"
+            api.sessions()
+            L10n.locale = "en"
+            api.sessions()
+            assertEquals("zh-Hans", seen[0].headers[LocaleHeader])
+            assertEquals("en", seen[1].headers[LocaleHeader])
+            assertEquals("en", api.resourceHeaders("http://127.0.0.1:9/api/sessions/x/blobs/y")[LocaleHeader])
+        } finally {
+            L10n.locale = previous
+            client.close()
+        }
+    }
+
+    @Test
     fun bearerTokenAndIdentityEncodingAreAttached() = runTest {
         val seen = mutableListOf<HttpRequestData>()
         val engine = MockEngine { request ->

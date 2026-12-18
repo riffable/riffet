@@ -160,7 +160,8 @@ import { SyncService } from './sync/service.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerTraceRoutes } from './routes/trace.js';
 import type { RouteDeps } from './routes/deps.js';
-import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, DEFAULT_QUICK_CHAT_PRESETS, PROTOCOL_INFO, SETTING_DEFAULTS, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
+import { AGENT_PROCESS_BUDGET, ASSISTANT_BUDGET, CODE_INDEX_BUDGET, defaultQuickChatPresets, PROTOCOL_INFO, SETTING_DEFAULTS, isAssistantBackend, memberChoice, titleTemplateKeepsTitle, workItemAgentChoice, type SecurityActor } from '../../../packages/contracts/src/index.js';
+import { requestLocale } from './locale.js';
 import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
@@ -567,7 +568,7 @@ export async function createApp(options: AppOptions = {}) {
     serverPorts:plugins.serverPorts,
   });
   const claudeAdapter=new ClaudeBackendAdapter({stateDir,paneProcesses:()=>terminal.paneProcesses()});
-  const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>nativeBackends.isModelChat(session.backendId)&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:()=>settings.getSettings().quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS,recordAuxiliaryCall});
+  const chatAdapter=new ChatBackendAdapter({stateDir,get catalog(){return nativeBackends.catalog;},gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),defaultModel:()=>settings.getSettings().auxiliaryModels?.chat,latestModel:except=>store.listSessions().find(session=>nativeBackends.isModelChat(session.backendId)&&session.origin?.kind!=='discussion'&&session.id!==except&&session.model)?.model,presets:locale=>settings.getSettingsForLocale(locale).quickChat?.presets??defaultQuickChatPresets(locale),recordAuxiliaryCall});
   const backendRegistry=new NativeBackendRegistry()
     .register(new CodexBackendAdapter(undefined, undefined, plugins, {stateDir}))
     .register(claudeAdapter)
@@ -684,7 +685,7 @@ export async function createApp(options: AppOptions = {}) {
   // including through `tailscale serve` or a reverse proxy, which reach a loopback binding too.
   const loopbackBinding=['127.0.0.1','localhost','::1'].includes((options.host??'127.0.0.1').replace(/^\[|\]$/g,'').toLowerCase());
   const allowOutsideRead=(headers?:import('node:http').IncomingHttpHeaders)=>settings.getSettings().allowOutsideRead??(loopbackBinding&&!proxiedRequest(headers));
-  const effectiveSettings=async(headers?:import('node:http').IncomingHttpHeaders)=>({...await effectiveSettingsForClient(headers,settings.getSettings(),nativeBackends),allowOutsideRead:allowOutsideRead(headers)});
+  const effectiveSettings=async(headers?:import('node:http').IncomingHttpHeaders)=>({...await effectiveSettingsForClient(headers,settings.getSettingsForLocale(requestLocale(headers)),nativeBackends),allowOutsideRead:allowOutsideRead(headers)});
   const {accessOf,recordSecurity,requireAccess}=createRequestAccessHelpers({auth,settings,securityAudit,routePatterns,links:()=>linksRef,...(options.trustedNetworks?{trustedNetworks:options.trustedNetworks}:{})});
   const cacheRegistry=new ServerCacheRegistry();
   const monitor=new ServiceMonitor({store,terminal,streams,profile,resources:toResourcePolicySummary(resourcePolicy),agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
@@ -822,7 +823,7 @@ export async function createApp(options: AppOptions = {}) {
       return orchestrationRef.automations();
     },work:()=>assistantWork,dispatch:memberId=>(memberId?team.find(memberId)?.dispatch:undefined)??'edits',isModelChat:id=>nativeBackends.isModelChat(id)});
   const workbenchQueries=createAssistantWorkbenchQueries({
-    store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,
+    store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,locale:()=>settings.getSettings().assistant?.locale,
     nativeStatus:id=>nativeBackends.status(id),pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory:()=>plugins.workbenchInventory(),
     pluginToolGroups:session=>riffetMcp.pluginToolGroups(session),restartability:()=>dispatch.restartability(),
     canAdministerWorkbench:(session,project)=>{const member=team.resolveFor(project,session);return Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin);},

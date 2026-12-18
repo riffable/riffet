@@ -434,6 +434,7 @@ internal fun Workbench(
         installed = installed,
         navigation = navigation,
         savedZone = list.settings?.assistant?.timeZone,
+        savedLocale = list.settings?.assistant?.locale,
         teamCurrentPresent = teamCurrent != null,
         teamPageOpen = teamPage != null,
         teamMain = teamMain,

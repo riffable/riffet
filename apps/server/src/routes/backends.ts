@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { applyProcessEnvironment, currentEnvironmentReport, terminalEnvironment } from '../environment.js';
 import { AppError, requireString } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
-import type { NativeBackendProfileSettingsUpdate, NativeModelApiProtocol, NativeModelSource } from '../../../../packages/contracts/src/index.js';
+import { CLIENT_LOCALE_HEADER, type NativeBackendProfileSettingsUpdate, type NativeModelApiProtocol, type NativeModelSource } from '../../../../packages/contracts/src/index.js';
+import { requestLocale } from '../locale.js';
 import { loopHealth } from '../loop-health.js';
 import { clientSupportsFeature, requireBackendVisibleToClient, requireProjectVisibleToClient, requireSessionVisibleToClient, visibleBackendsForClient } from '../native/client-features.js';
 import type { RouteDeps } from './deps.js';
@@ -37,12 +38,13 @@ export function registerBackendRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const environment=currentEnvironmentReport()??await applyProcessEnvironment({stateDir});
     return {environment:{...environment,terminal:terminalEnvironment(environment)},backends:visibleBackendsForClient(request.headers,(await nativeBackends.catalog.listBackends()).filter(entry=>!nativeBackends.isModelChat(entry.backendId))),eventLoop:loopHealth()};
   });
-  app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;allModels?:string}}>('/api/backends/:id/catalog',async(request)=>{
+  app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;allModels?:string}}>('/api/backends/:id/catalog',async(request,reply)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);
     const {project,session}=queryContext(request);
+    if (isNativeBackendId(request.params.id) && nativeBackends.isModelChat(request.params.id)) reply.header('Vary', CLIENT_LOCALE_HEADER);
     // The settings page curates the list and so needs every model the backend reports; pickers
     // get the curated subset.
-    return nativeBackends.catalog.entry(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{allModels:request.query.allModels==='1'});
+    return nativeBackends.catalog.entry(request.params.id,project,session?.backendProfileId??request.query.profileId,session,{allModels:request.query.allModels==='1',locale:requestLocale(request.headers)});
   });
   app.get<{Params:{id:string};Querystring:{scope?:string;projectId?:string;profileId?:string;sessionId?:string;refresh?:string;wait?:string}}>('/api/backends/:id/usage',async(request)=>{
     requireBackendVisibleToClient(request.headers,request.params.id);

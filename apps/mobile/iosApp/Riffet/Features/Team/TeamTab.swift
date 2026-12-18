@@ -54,6 +54,16 @@ struct TeamTab: View {
             topic = TeamTopicState(owner: target.memberID, picked: target.sessionID)
             attention = target.sessionID
         }
+        .task(id: "\(workbench.teamMembers?.first?.id ?? "")|\(AppLocalization.shared.language)|\(workbench.settings?.assistant?.timeZone ?? "")|\(workbench.settings?.assistant?.locale ?? "")") {
+            let zone = TimeZone.current.identifier
+            let locale = AppLocalization.shared.language
+            let nextZone = workbench.settings?.assistant?.timeZone != zone ? zone : nil
+            let nextLocale = workbench.settings?.assistant?.locale != locale ? locale : nil
+            guard !(workbench.teamMembers ?? []).isEmpty, let api = workbench.api, nextZone != nil || nextLocale != nil else { return }
+            if let saved = try? await api.reportAssistantContext(timeZone: nextZone, locale: nextLocale) {
+                workbench.store.applySavedSettings(settings: saved)
+            }
+        }
     }
 
     @ViewBuilder private var phone: some View {
@@ -83,11 +93,6 @@ struct TeamTab: View {
         .environment(\.teamNavigator, refreshedRootNavigator)
         // A topic is its member's: another member's never shows here.
         .onChange(of: resolved?.id) { _, id in if topic.owner != id { topic = TeamTopicState() } }
-        .task(id: resolved?.id) {
-            let zone = TimeZone.current.identifier
-            guard resolved != nil, let api = workbench.api, workbench.settings?.assistant?.timeZone != zone else { return }
-            if let saved = try? await api.reportAssistantTimeZone(zone: zone) { workbench.store.applySavedSettings(settings: saved) }
-        }
         .sheet(isPresented: $creating) { NewMemberView(workbench: workbench) { switchTo($0) } }
     }
 

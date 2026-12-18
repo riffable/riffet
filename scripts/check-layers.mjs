@@ -78,7 +78,7 @@ if (added.size && !update) {
 
 // A module is a directory or a top-level file of apps/server/src; `backends/` is three kinds of module.
 const LAYERS = [
-  ['base', ['changes', 'assistant-capability.ts', 'errors.ts', 'extension-toggles.ts', 'exec.ts', 'version.ts', 'environment.ts', 'wsl.ts', 'compat.ts', 'server-log.ts', 'server-id.ts', 'mdns-name.ts',
+  ['base', ['changes', 'assistant-capability.ts', 'errors.ts', 'extension-toggles.ts', 'exec.ts', 'locale.ts', 'version.ts', 'environment.ts', 'wsl.ts', 'compat.ts', 'server-log.ts', 'server-id.ts', 'mdns-name.ts',
     'connection-addresses.ts', 'discovery.ts', 'service-files.ts', 'loop-health.ts', 'crash-diagnostics.ts', 'compat-signals.ts', 'surface-drift.ts', 'safe-boundary.ts', 'pairing.ts', 'auth.ts',
     'process', 'prose', 'clientLogs.ts', 'sqlite-storage.ts', 'wal-checkpoint.ts', 'session-identity.ts', 'session-audience.ts', 'session-title.ts', 'task-workspace-identity.ts', 'task-params.ts', 'preview-formats.ts', 'memory', 'metrics', 'prompts', 'links', 'access']],
   ['kernel-fact', ['store.ts', 'store', 'settings', 'journal']],

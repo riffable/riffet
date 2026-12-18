@@ -14,7 +14,7 @@ import { isNativeBackendId } from '../backends/registry.js';
 import { LEGACY_DEFAULT_BACKEND_ID } from '../session-identity.js';
 import { validateBackendDefaults } from '../settings/backend-defaults.js';
 import { backendVisibleToClient, hiddenBackendIds, hidesPluginAgents, preserveInvisibleSettingsForClient, requireBackendVisibleToClient, visibleBackendsForClient } from '../native/client-features.js';
-import type { NativeBackendId } from '../../../../packages/contracts/src/index.js';
+import { CLIENT_LOCALE_HEADER, type NativeBackendId } from '../../../../packages/contracts/src/index.js';
 import type { RouteDeps } from './deps.js';
 
 export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): void {
@@ -39,7 +39,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
   app.post<{Params:{id:string};Body:{kind:'rules'|'skills'|'commands';path:string;content:string}}>('/api/projects/:id/configs',async(request)=>nativeBackends.admin.createProjectConfig(store.getProject(request.params.id),request.body));
   app.get<{Params:{id:string;configId:string}}>('/api/projects/:id/configs/:configId',async(request)=>nativeBackends.admin.readProjectConfig(store.getProject(request.params.id),request.params.configId));
   app.put<{Params:{id:string;configId:string};Body:{content:string;expectedHash:string}}>('/api/projects/:id/configs/:configId',async(request)=>nativeBackends.admin.writeProjectConfig(store.getProject(request.params.id),request.params.configId,request.body.content,request.body.expectedHash));
-  app.get('/api/settings',async(request)=>effectiveSettings(request.headers));
+  app.get('/api/settings',async(request,reply)=>{reply.header('Vary',CLIENT_LOCALE_HEADER);return effectiveSettings(request.headers);});
   app.get('/api/task-workspaces/location',async()=>deps.taskWorkspaces.location());
   app.patch<{Body:Record<string,unknown>}>('/api/settings',async(request)=>{
     // Validate what this client can see; hidden settings it did not send stay as they were and are

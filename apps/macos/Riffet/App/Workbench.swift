@@ -214,6 +214,7 @@ final class Workbench {
     var owner: OwnerInfo?
     /// The next healthy list frame re-reads the owner: set at start and whenever the list failed or went offline.
     @ObservationIgnored private var ownerStale = true
+    @ObservationIgnored var lastReportedAssistantContext: String?
     @ObservationIgnored private var activation: NSObjectProtocol?
 
     /// The new-conversation page is showing instead of a transcript.
@@ -397,6 +398,7 @@ final class Workbench {
                 NotificationCenterBridge.shared.refreshBadge()
             }
             guard self.role == .main else { return }
+            self.syncAssistantContextIfNeeded()
             // A server that was late or offline at launch has not told the Agents or its features yet: ask once it answers.
             if self.connected, list.loaded, list.error == nil, !self.backendsLoaded || !self.serverFeaturesLoaded, self.backendReadID == nil {
                 Task { await self.loadBackends() }

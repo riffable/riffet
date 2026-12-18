@@ -9,10 +9,15 @@ import riffet.contracts.NativeBackendId
 import riffet.contracts.WorkItemSettingsPatch
 import riffet.contracts.WorkItemSettingsUpdate
 
+/** Tells the server the owner's time zone and unattended reporting language for background assistants. */
+@Throws(Exception::class)
+suspend fun RiffetApi.reportAssistantContext(timeZone: String? = null, locale: String? = null): AppSettings =
+    patchAssistant(AssistantSettingsUpdate(timeZone = timeZone, locale = locale))
+
 /** Tells the server the owner's time zone, which standing members are told the time in. */
 @Throws(Exception::class)
 suspend fun RiffetApi.reportAssistantTimeZone(zone: String): AppSettings =
-    patchAssistant(AssistantSettingsUpdate(timeZone = zone))
+    reportAssistantContext(timeZone = zone)
 
 private suspend fun RiffetApi.patchAssistant(update: AssistantSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(AssistantSettingsPatch(update))).decode()

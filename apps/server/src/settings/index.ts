@@ -2,10 +2,11 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
-import { AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
+import { AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, defaultQuickChatPresets, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type AppLocale, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { isContributionOf, PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
+import { normalizeAppLocale } from '../locale.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import { AUXILIARY_MODEL_BACKENDS } from '../auxiliary/gateway.js';
 import { CursorSettingsCompat, type StoredCursorCli } from './cursor-compat.js';
@@ -378,7 +379,7 @@ export class SettingsService {
   readLegacyAssistant(): LegacyAssistantSettings | undefined {
     const raw = this.rawLegacy()?.assistant;
     if (!raw) return undefined;
-    const { timeZone: _timeZone, supervision: _supervision, ...legacy } = raw;
+    const { timeZone: _timeZone, locale: _locale, supervision: _supervision, ...legacy } = raw;
     const taken: LegacyAssistantSettings = {};
     if (typeof legacy.backendId === 'string' && isNativeBackendId(legacy.backendId)) taken.backendId = legacy.backendId as NativeBackendId;
     for (const key of ['profileId', 'model'] as const) if (typeof legacy[key] === 'string' && legacy[key]) taken[key] = legacy[key] as string;
@@ -393,21 +394,22 @@ export class SettingsService {
     const found = this.rawLegacy();
     if (!found) return;
     const { data, assistant } = found;
-    const { timeZone, supervision } = assistant;
+    const { timeZone, locale, supervision } = assistant;
     const next: Record<string, unknown> = { ...data };
-    if (timeZone === undefined) delete next.assistant; else next.assistant = { timeZone };
+    const kept = { ...(timeZone !== undefined ? { timeZone } : {}), ...(locale !== undefined ? { locale } : {}) };
+    if (Object.keys(kept).length === 0) delete next.assistant; else next.assistant = kept;
     const board = data.workItems && typeof data.workItems === 'object' && !Array.isArray(data.workItems) ? data.workItems as Record<string, unknown> : {};
     if (supervision === true && board.supervisor === undefined) next.workItems = { ...board, supervisor: 'default' };
     atomicWritePrivateFile(this.settingsPath(), JSON.stringify(next, null, 2) + '\n');
   }
 
-  /** The settings file and its `assistant` object while that still has a key other than `timeZone`. */
+  /** The settings file and its `assistant` object while that still has a key other than `timeZone`/`locale`. */
   private rawLegacy(): { data: Record<string, unknown>; assistant: Record<string, unknown> } | undefined {
     let data: Record<string, unknown>;
     try { data = JSON.parse(readFileSync(this.settingsPath(), 'utf8')) as Record<string, unknown>; } catch { return undefined; }
     const assistant = data.assistant;
     if (!assistant || typeof assistant !== 'object' || Array.isArray(assistant)) return undefined;
-    return Object.keys(assistant).some(key => key !== 'timeZone') ? { data, assistant: assistant as Record<string, unknown> } : undefined;
+    return Object.keys(assistant).some(key => key !== 'timeZone' && key !== 'locale') ? { data, assistant: assistant as Record<string, unknown> } : undefined;
   }
 
   private readSettings(): AppSettings {
@@ -419,10 +421,10 @@ export class SettingsService {
       // tool groups) gave way to the composer's per-conversation pick. `workItemCards`: a composer conversation no longer opens a task.
       const {defaultBackend:_retiredBackend,riffetTools:_retiredTools,workItemCards:_retiredWorkItemCards,titleModel,...settings}=data as Record<string,unknown>;
       if(titleModel&&settings.auxiliaryModels===undefined)settings.auxiliaryModels={title:titleModel};
-      // The 个人助理 settings other than the time zone became the `default` member's own (`readLegacyAssistant`).
+      // The 个人助理 settings other than time zone and locale became the `default` member's own (`readLegacyAssistant`).
       if(settings.assistant&&typeof settings.assistant==='object'&&!Array.isArray(settings.assistant)){
-        const {timeZone}=settings.assistant as Record<string,unknown>;
-        settings.assistant=timeZone===undefined?{}:{timeZone};
+        const {timeZone,locale}=settings.assistant as Record<string,unknown>;
+        settings.assistant={...(timeZone!==undefined?{timeZone}:{}),...(locale!==undefined?{locale}:{})};
       }
       if(Array.isArray(settings.sidebarPinned)){
         settings.sidebarPinned=settings.sidebarPinned.filter(id=>id!=='assistant');
@@ -441,17 +443,23 @@ export class SettingsService {
     catch{return 'absent';}
   }
 
-  private cachedSettings?:{stamp:string;value:AppSettings};
+  private cachedSettings?:{stamp:string;value:AppSettings;customPresets:boolean};
 
   /** Read on most requests; the files change on a save, so a read is reused until they do. */
   getSettings(): AppSettings {
     const stamp=`${this.fileStamp(this.settingsPath())}|${this.fileStamp(this.cursor.path)}`;
-    if(this.cachedSettings?.stamp!==stamp)this.cachedSettings={stamp,value:this.loadSettings()};
+    if(this.cachedSettings?.stamp!==stamp){const general=this.readSettings();this.cachedSettings={stamp,value:this.loadSettings(general),customPresets:Boolean(general.quickChat?.presets)};}
     return structuredClone(this.cachedSettings.value);
   }
 
-  private loadSettings(): AppSettings {
-    const general=this.readSettings();
+  /** Returns settings with default `quickChat.presets` localized to `locale` unless the user saved custom presets. */
+  getSettingsForLocale(locale?: AppLocale): AppSettings {
+    const base=this.getSettings();
+    if(locale!=='en'||this.cachedSettings?.customPresets)return base;
+    return {...base,quickChat:{...base.quickChat,presets:defaultQuickChatPresets('en').map(preset=>({...preset}))}};
+  }
+
+  private loadSettings(general: AppSettings): AppSettings {
     const {cursorCli:legacyCursorCli,...rest}=general;
     // Readers always see the presets in effect; only a list someone saved is stored.
     const settings:AppSettings={...rest,quickChat:{...rest.quickChat,presets:rest.quickChat?.presets??DEFAULT_QUICK_CHAT_PRESETS.map(preset=>({...preset}))}};
@@ -731,12 +739,17 @@ const QUICK_CHAT_PRESET_ID=/^[a-z0-9-]{1,32}$/;
 function validateAssistant(raw: unknown): AssistantSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_SETTINGS', 'assistant must be an object');
   const values = raw as Record<string, unknown>;
-  if (Object.keys(values).some(key => key !== 'timeZone')) throw new AppError('INVALID_SETTINGS', 'assistant contains an unknown field');
+  if (Object.keys(values).some(key => key !== 'timeZone' && key !== 'locale')) throw new AppError('INVALID_SETTINGS', 'assistant contains an unknown field');
   const result: AssistantSettings = {};
   if (values.timeZone !== undefined) {
     if (typeof values.timeZone !== 'string' || values.timeZone.length > 64) throw new AppError('INVALID_SETTINGS', 'assistant.timeZone is invalid');
     // A client reports its zone with whatever else it saves; one this server's ICU does not know is left out rather than failing the save.
     if (isTimeZone(values.timeZone)) result.timeZone = values.timeZone;
+  }
+  if (values.locale !== undefined) {
+    if (typeof values.locale !== 'string' || values.locale.length > 64) throw new AppError('INVALID_SETTINGS', 'assistant.locale is invalid');
+    const normalized = normalizeAppLocale(values.locale);
+    if (normalized) result.locale = normalized;
   }
   return result;
 }

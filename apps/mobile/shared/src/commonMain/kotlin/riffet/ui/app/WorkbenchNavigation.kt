@@ -2,6 +2,7 @@ package riffet.ui.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -21,7 +22,7 @@ import riffet.shared.PreferenceKeys
 import riffet.shared.archiveTeamMember
 import riffet.shared.deleteTeamMember
 import riffet.shared.isAssistant
-import riffet.shared.reportAssistantTimeZone
+import riffet.shared.reportAssistantContext
 import riffet.shared.setTeamMemberPinned
 import riffet.ui.assistant.AssistantSetup
 import riffet.ui.assistant.AssistantSheet
@@ -174,6 +175,7 @@ internal fun BindAssistantTab(
     installed: InstalledWorkbench,
     navigation: RiffetNavigation,
     savedZone: String?,
+    savedLocale: String? = null,
     teamCurrentPresent: Boolean,
     teamPageOpen: Boolean,
     teamMain: Session?,
@@ -203,8 +205,12 @@ internal fun BindAssistantTab(
         teamController?.load(main.agent ?: "cursor", main.backendProfileId, main.projectId)
     }
     val zone = riffet.ui.timeline.platformTimeZoneId()
-    if (savedZone != zone) LaunchedEffect(store, main.id, savedZone, zone) {
-        runCatching { installed.api.reportAssistantTimeZone(zone) }.getOrNull()?.let(store::applySavedSettings)
+    val locale = riffet.i18n.L10n.changes.collectAsState().value
+    val nextZone = zone.takeIf { savedZone != it }
+    val nextLocale = locale.takeIf { savedLocale != it }
+    if (nextZone != null || nextLocale != null) LaunchedEffect(store, main.id, nextZone, nextLocale) {
+        runCatching { installed.api.reportAssistantContext(timeZone = nextZone, locale = nextLocale) }
+            .getOrNull()?.let(store::applySavedSettings)
     }
 }
 

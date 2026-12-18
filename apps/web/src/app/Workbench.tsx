@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AgentMember, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, TerminalInfo, WorkItem } from '@contracts';
+import type { AgentMember, AppLocale, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, TerminalInfo, WorkItem } from '@contracts';
+import { useLocale } from '@/lib/i18n';
 import { focusTask } from '@/lib/tasks';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -571,7 +572,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     return true;
   };
   const hasActiveMember = Boolean(activeMember);
-  useEffect(() => { if (hasActiveMember) settingsStore.syncAssistantTimeZone(); }, [hasActiveMember, settings.assistant?.timeZone]);
+  const catalogLocale = useLocale();
+  const appLocale: AppLocale = catalogLocale === 'en' || catalogLocale === 'pseudo' ? 'en' : 'zh-Hans';
+  useEffect(() => { if (hasActiveMember) settingsStore.syncAssistantTimeZone(appLocale); }, [hasActiveMember, settings.assistant?.timeZone, settings.assistant?.locale, appLocale]);
   const { inboxAlerts, inboxUnreadCount, openNoticeFromAlert, markNoticeReadFromAlert, dismissInboxAlert, onUserMenuOpenChange } = useInboxAlerts({
     sessions, teamMembers, inboxOpen, anyPageOpen, settingsOpen, selectedSessionId, activeMember, notifications: settings.notifications, openSessionById, openPage,
   });

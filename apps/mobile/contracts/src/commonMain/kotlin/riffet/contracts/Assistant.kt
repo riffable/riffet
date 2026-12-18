@@ -7,16 +7,21 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /* Ported from packages/contracts/src/settings.ts: the 助理's settings, instructions, memory and delegations. */
 
-/** `AppSettings.assistant`: only the owner's time zone; each member's agent and model live on `AgentMember`. */
+/** `AppSettings.assistant`: the owner's time zone and unattended reporting language; each member's agent and model live on `AgentMember`. */
 @Serializable
 data class AssistantSettings(
     /** The owner's IANA time zone, as the last client reports it. */
     val timeZone: String? = null,
+    /** Default reporting language (`zh-Hans` or `en`) for background assistants and unattended tasks; never syncs back to or overrides any client's local UI language. */
+    val locale: String? = null,
 )
 
 /** A PATCH of [AssistantSettings]; the server refuses any other key. */
 @Serializable
-data class AssistantSettingsUpdate(val timeZone: String? = null) {
+data class AssistantSettingsUpdate(
+    val timeZone: String? = null,
+    val locale: String? = null,
+) {
     companion object {
         /** A string to store, or the `null` that clears the field. */
         fun clearable(value: String?): JsonElement = if (value == null) JsonNull else JsonPrimitive(value)

@@ -2,7 +2,7 @@ import type { AccountActionResult, AccountUsageSnapshot } from '@riffet/plugin-a
 import { catalogEntry } from '../../../../packages/contracts/src/index.js';
 import { createHash } from 'node:crypto';
 import type {
-  AccountUsageSummary, GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
+  AccountUsageSummary, AppLocale, GatewayProtocol, LoadedExtensions, ModelInfo, NativeBackendCapabilities, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfileFields, NativeBackendUsage,
   NativeBackendProfileSettings, NativeBackendProfilesResponse, NativeModelApiProtocol, NativeModelSource, NativeProfileContinuation, NativeSlashCatalog, NativeSlashItem, Project, Session,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError, redactError } from '../errors.js';
@@ -380,8 +380,8 @@ export class BackendCatalog {
   }
 
   /** A driver's capabilities, with whether its launches carry the Riffet MCP server. */
-  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, usageProfile: NativeBackendProfileConfig | null = profile) {
-    const capabilities = await driver.capabilities(this.host, profile);
+  async driverCapabilities(driver: NativeBackendDriver, profile: NativeBackendProfileConfig, usageProfile: NativeBackendProfileConfig | null = profile, options?: { locale?: AppLocale }) {
+    const capabilities = await driver.capabilities(this.host, profile, options);
     const profileFields = capabilities.profileFields ?? defaultProfileFields(driver.id, capabilities.interactionTransport);
     return { ...capabilities, supportsRecovery: true, supportsTargetedStop: capabilities.supportsTargetedStop ?? true,
       supportsDiscussion: Boolean(driver.streamDiscussion || driver.gatewayProfile),
@@ -394,10 +394,10 @@ export class BackendCatalog {
       consumesProtocols: [...(driver.traits?.consumesProtocols ?? [])] };
   }
 
-  async capabilitiesFor(backendId: NativeBackendId, profileId?: string) {
+  async capabilitiesFor(backendId: NativeBackendId, profileId?: string, options?: { locale?: AppLocale }) {
     const driver = this.registry.require(backendId);
     const profile = this.validateProfile(backendId, profileId);
-    return this.driverCapabilities(driver, profile);
+    return this.driverCapabilities(driver, profile, profile, options);
   }
 
   normalizeModel(backendId: NativeBackendId, profileId: string | undefined, model: string): string {
@@ -644,7 +644,7 @@ export class BackendCatalog {
     return entries.filter((entry): entry is NativeBackendCatalogEntry => entry !== undefined);
   }
 
-  async entry(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { allModels?: boolean } = {}): Promise<NativeBackendCatalogEntry> {
+  async entry(backendId: string, project: Project | undefined, profileId?: string, session?: Session, options: { allModels?: boolean; locale?: AppLocale } = {}): Promise<NativeBackendCatalogEntry> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
     const profiles = this.profiles(driver);
@@ -663,7 +663,7 @@ export class BackendCatalog {
     // from the last 30 seconds stands, while an unavailable one is probed again for its reason.
     const [capabilities, { result: availability }] = await Promise.all([
       // The CLI check can strip an adapter or use a launch snapshot. Quota follows the saved account.
-      this.driverCapabilities(driver, check, saved ?? null),
+      this.driverCapabilities(driver, check, saved ?? null, options.locale ? { locale: options.locale } : undefined),
       this.backendAvailability(driver, selected, { recheckUnavailable: true }),
     ]);
     const hostIssue = await this.terminalHostIssue(driver, capabilities, availability.cliMissing);

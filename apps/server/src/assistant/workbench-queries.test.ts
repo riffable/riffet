@@ -33,7 +33,7 @@ it('projects workbench identity, plugin authorization and restart impact from co
     const work = store.createProject(join(directory, 'work'), 'Work');
     const visible = store.createSession({ projectId: work.id, kind: 'native', title: 'Visible' });
     const queries = createAssistantWorkbenchQueries({
-      store, ownerName: () => undefined, timeZone: () => 'Asia/Shanghai',
+      store, ownerName: () => undefined, timeZone: () => 'Asia/Shanghai', locale: () => 'en',
       nativeStatus: () => ({ phase: 'busy', model: 'reported' }),
       pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory: () => plugins.workbenchInventory(),
       pluginToolGroups: session => plugins.agentToolGroups().filter(({ declaration }) => session.toolGroups?.some(id => id === declaration.id))
@@ -49,8 +49,21 @@ it('projects workbench identity, plugin authorization and restart impact from co
 
     expect(() => queries.identity(background.id)).toThrow('only available to a member with workbench management enabled');
     expect(queries.identity(main.id)).toMatchObject({
-      owner: { name: null, timeZone: 'Asia/Shanghai', timeZoneSource: 'configured' },
+      owner: { name: null, timeZone: 'Asia/Shanghai', timeZoneSource: 'configured', locale: 'en', localeSource: 'configured' },
       assistant: { role: 'main', backendId: 'codex', configuredModel: 'configured', runtimeModel: 'reported' },
+    });
+    const fallbackQueries = createAssistantWorkbenchQueries({
+      store, ownerName: () => 'Alex', timeZone: () => undefined,
+      nativeStatus: () => ({ phase: 'idle' }),
+      pluginSettings: (id, offset, limit) => plugins.workbenchSettingFields(id, offset, limit),
+      pluginInventory: () => plugins.workbenchInventory(),
+      pluginToolGroups: () => [],
+      restartability: () => ({ restartable: true, draining: false, blockers: [] }),
+    });
+    expect(fallbackQueries.identity(main.id).owner).toMatchObject({
+      name: 'Alex',
+      timeZoneSource: 'server',
+      localeSource: 'server',
     });
     expect(await queries.plugins(main.id, { query: '浏览器' })).toMatchObject({ plugins: [{ id: 'acme.browser', active: true }], total: 1 });
     expect(await queries.plugin(main.id, 'acme.browser')).toMatchObject({ toolGroups: [{ authorized: false, serverAvailable: false, reasons: ['not_authorized_for_session'] }] });

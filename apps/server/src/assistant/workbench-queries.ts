@@ -3,6 +3,7 @@ import type { NativeStatus, Project, Session } from '../../../../packages/contra
 import { ASSISTANT_QUERY_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
 import { defineRead } from '../assistant-capability.js';
 import { AppError } from '../errors.js';
+import { normalizeAppLocale } from '../locale.js';
 import type { RestartAssessment } from '../native/dispatch.js';
 import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import type { Store } from '../store.js';
@@ -29,6 +30,7 @@ interface WorkbenchSources {
   store: Pick<Store, 'getSession' | 'getProject'>;
   ownerName(): string | undefined;
   timeZone(): string | undefined;
+  locale?(): string | undefined;
   nativeStatus(sessionId: string): NativeStatus;
   pluginSettings(id: string, offset: number, limit: number): Promise<Record<string,unknown>>;
   pluginInventory(): Promise<PluginInventoryEntry[]>;
@@ -75,13 +77,21 @@ export function createAssistantWorkbenchQueries(sources: WorkbenchSources) {
       const session = main(sessionId);
       const configuredZone = sources.timeZone();
       const timeZone = zoneOf(configuredZone);
+      const configuredLocale = normalizeAppLocale(sources.locale?.());
+      const locale = configuredLocale ?? normalizeAppLocale(Intl.DateTimeFormat().resolvedOptions().locale) ?? 'en';
       let runtimeModel: string | undefined;
       try {
         const runtime = sources.nativeStatus(session.id);
         if (runtime.phase !== 'offline' && runtime.phase !== 'starting') runtimeModel = runtime.model;
       } catch { /* runtime state is optional */ }
       return {
-        owner: { name: sources.ownerName() ?? null, timeZone, timeZoneSource: timeZone === configuredZone ? 'configured' : 'server' },
+        owner: {
+          name: sources.ownerName() ?? null,
+          timeZone,
+          timeZoneSource: timeZone === configuredZone ? 'configured' : 'server',
+          locale,
+          localeSource: configuredLocale ? 'configured' : 'server',
+        },
         assistant: {
           sessionId: session.id, role: 'main', backendId: session.backendId,
           configuredModel: session.model ?? null, runtimeModel: runtimeModel ?? null,
@@ -163,7 +173,7 @@ export function createAssistantWorkbenchQueries(sources: WorkbenchSources) {
 
 export function workbenchReads(queries: ReturnType<typeof createAssistantWorkbenchQueries>) {
   return [
-    defineRead('workbench.identity', 'Read the owner nickname, effective time zone and the current personal assistant session and model.', ['owner', 'nickname', 'time zone', 'identity', '昵称', '主人', '时区', '模型', '身份'], z.strictObject({}), id => queries.identity(id)),
+    defineRead('workbench.identity', 'Read the owner nickname, effective time zone, reporting locale and the current personal assistant session and model.', ['owner', 'nickname', 'time zone', 'locale', 'language', 'identity', '昵称', '主人', '时区', '语言', '模型', '身份'], z.strictObject({}), id => queries.identity(id)),
     defineRead('plugins.list', 'Search installed workbench plugins and see their enablement and last known activation state. Filter by plug-in name or ID.', ['plugin', 'installation', 'browser', '插件', '浏览器插件', '安装', '启用'], pluginFilter, (id, args) => queries.plugins(id, args)),
     defineRead('settings.plugin', 'Find the configuration fields an installed plugin declares and the settings page for entering them. Values and secrets are never returned.',
       ['plugin settings','credential','secret','插件设置','配置','密钥'], z.strictObject({pluginId:z.string().min(1).max(200),offset:z.number().int().nonnegative().optional(),limit:pageSize.optional()}),

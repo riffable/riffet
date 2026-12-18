@@ -124,6 +124,7 @@ class SyncStream(
                         }
                         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
                         header(FeaturesHeader, (config.features + "session-references-v1").distinct().joinToString(","))
+                        header(LocaleHeader, riffet.i18n.L10n.locale)
                         pluginCapabilities(config)
                     },
                 ) {

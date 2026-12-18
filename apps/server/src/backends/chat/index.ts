@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   MODEL_CHAT_BUDGET,
   MODEL_CHAT_DEFAULT_CONFIG,
+  type AppLocale,
   type AuxiliaryModelRef,
   type ModelChatConfig,
   type ModelChatConfigPatch,
@@ -22,6 +23,7 @@ import {
 } from '../../../../../packages/contracts/src/index.js';
 import { join } from 'node:path';
 import { AppError } from '../../errors.js';
+import { toPromptLanguage } from '../../locale.js';
 import {
   AUXILIARY_MODEL_BACKENDS,
   gatewayEfforts,
@@ -102,7 +104,7 @@ export interface ChatBackendOptions {
   /** Without a default, the model and switches of the latest chat other than `exceptSessionId`. */
   latestModel?(exceptSessionId: string): string | undefined;
   /** `quickChat.presets` in effect, read on every use. */
-  presets(): readonly QuickChatPreset[];
+  presets(locale?: AppLocale): readonly QuickChatPreset[];
   fetchImpl?: typeof fetch;
   recordAuxiliaryCall?: AuxiliaryCallRecorder;
 }
@@ -611,11 +613,13 @@ export class ChatBackendAdapter implements NativeBackendDriver {
   }
 
   /** Presets are the backend's modes, so every client's mode picker offers them and a chat remembers its own. */
-  capabilities(): NativeBackendCapabilities {
-    const presets = this.options.presets().map(preset => ({ id: `${PRESET_MODE}${preset.id}`, label: preset.name, description: preset.prompt }));
+  capabilities(_host?: NativeBackendHost, _profile?: NativeBackendProfileConfig, options?: { locale?: AppLocale }): NativeBackendCapabilities {
+    const locale = options?.locale;
+    const lang = toPromptLanguage(locale);
+    const presets = this.options.presets(locale).map(preset => ({ id: `${PRESET_MODE}${preset.id}`, label: preset.name, description: preset.prompt }));
     // A chat takes files (`readChatAttachments`); images, PDFs and text, decided per model when sent.
     return {
-      backendId: BACKEND_ID, label: this.label, modes: [{ id: PLAIN_MODE, label: '对话' }, ...presets], permissions: [], interactionTransport: 'none',
+      backendId: BACKEND_ID, label: this.label, modes: [{ id: PLAIN_MODE, label: lang === 'en' ? 'Chat' : '对话' }, ...presets], permissions: [], interactionTransport: 'none',
       supportsResume: true, supportsInterrupt: true, supportsHistory: true, supportsModelSelection: true,
       supportsModeSelection: true, supportsPermissionSelection: false, supportsTerminal: false, supportsPrewarm: false,
       slashCommands: [{ name: 'clear', description: 'Start over with an empty context' }],

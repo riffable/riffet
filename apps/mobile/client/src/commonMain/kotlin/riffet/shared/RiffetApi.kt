@@ -38,6 +38,7 @@ import riffet.contracts.ServerInfo
 import riffet.contracts.Session
 import riffet.contracts.TerminalInfo
 import riffet.contracts.TerminalAppearance
+import riffet.i18n.L10n
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import riffet.contracts.RiffetJson
@@ -117,6 +118,7 @@ class RiffetApi(
         val token = readToken()
         return buildMap {
             put(FeaturesHeader, negotiatedFeatures)
+            put(LocaleHeader, L10n.locale)
             config.pluginCapabilitiesValue?.let { put(PluginCapabilitiesHeader, it) }
             if (!token.isNullOrEmpty()) put(HttpHeaders.Authorization, "Bearer $token")
         }
@@ -320,6 +322,7 @@ class RiffetApi(
         if (direct) attributes.put(DirectRoute, Unit)
         if (!token.isNullOrEmpty()) header(HttpHeaders.Authorization, "Bearer $token")
         header(FeaturesHeader, negotiatedFeatures)
+        header(LocaleHeader, L10n.locale)
         pluginCapabilities(config)
         terminalAppearance?.let { colors ->
             if (HEX_COLOR_PATTERN.matches(colors.foreground) && HEX_COLOR_PATTERN.matches(colors.background)) {
@@ -403,6 +406,7 @@ internal fun NativeBackendId.wire(): String = AgentIds.wire(this)
 
 /** Names the contract extensions this build understands; the server withholds the rest. */
 internal const val FeaturesHeader = "X-Riffet-Features"
+internal const val LocaleHeader = "X-Riffet-Locale"
 
 @kotlinx.serialization.Serializable
 internal class WorkItemSummaryList(val items: List<WorkItemSummary> = emptyList())

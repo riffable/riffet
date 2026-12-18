@@ -3,6 +3,7 @@ import type { AssistantJob } from './session.js';
 import type { WorkItemStatus } from './work-items.js';
 import type { TitleRule } from './title-rules.js';
 import type { ConversationRule } from './conversation-rules.js';
+import type { AppLocale, PromptLanguage } from './protocol.js';
 import type { TerminalProfile, TerminalServerSettings } from './terminal.js';
 
 /** What a message's `{name}` placeholders are filled with. */
@@ -149,12 +150,16 @@ export const SIDEBAR_PINNED_MAX = 32;
 /** The most ids `teamMemberOrder` holds; past it the server refuses the list. */
 export const TEAM_MEMBER_ORDER_MAX = 128;
 /**
- * The owner's time zone, as the client they last used reports it: members are told the time in it. Unset, the
- * server's. What each member runs on, how it works in the background and how it starts tasks are its own
- * (`AgentMember`, docs/TEAM.md), not settings.
+ * The owner's time zone and preferred unattended reporting language, as the client they last used
+ * reports them. Unset, the server's time zone / default language. `locale` serves as the default
+ * reporting language for background assistants and unattended tasks; it never syncs back to or
+ * overrides any client's local UI language. What each member runs on, how it works in the
+ * background and how it starts tasks are its own (`AgentMember`, docs/TEAM.md), not settings.
  */
 export interface AssistantSettings {
   timeZone?: string;
+  /** Default reporting language for background assistants and unattended tasks; does not sync back to or override client local UI language. */
+  locale?: string;
 }
 /**
  * 任务看板's settings (docs/TASK-BOARD.md §10), on every device. `backendId`, `profileId` and `model` are what a new
@@ -284,6 +289,14 @@ export const DEFAULT_QUICK_CHAT_PRESETS: readonly QuickChatPreset[] = [
   { id: 'explain', name: '解释', prompt: '用用户的语言简明解释用户发来的内容：先说它是什么，再说最要紧的一两点。不要开场白。' },
   { id: 'polish', name: '润色', prompt: '改写用户发来的文字，使其清楚自然，保持原有语言、意思和语气。只回复改写后的文字。' },
 ];
+const DEFAULT_QUICK_CHAT_PRESETS_EN: readonly QuickChatPreset[] = [
+  { id: 'translate', name: 'Translate', prompt: 'Translate non-English text into natural English. If the input is already in English, translate it into the language requested or explain it concisely. For a single word or phrase, also include pronunciation, part of speech, and one short example. Reply with the translation only, no commentary.' },
+  { id: 'explain', name: 'Explain', prompt: 'Briefly explain the user\'s input in their language: first state what it is, then cover the one or two most important points. No preamble.' },
+  { id: 'polish', name: 'Polish', prompt: 'Rewrite the text so it is clear and natural while preserving the original language, meaning, and tone. Reply with the rewritten text only.' },
+];
+export function defaultQuickChatPresets(locale?: PromptLanguage | AppLocale): readonly QuickChatPreset[] {
+  return locale === 'en' ? DEFAULT_QUICK_CHAT_PRESETS_EN : DEFAULT_QUICK_CHAT_PRESETS;
+}
 /**
  * The session view's optional parts, by where they sit: the line under a running turn, the footer
  * under an answer, and the composer's toolbar. Core parts (the label, actions, send) are not listed.
