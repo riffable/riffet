@@ -986,7 +986,7 @@ struct SessionTitleView: View {
                 if let projectTitle {
                     Text(projectTitle)
                 }
-                if let backend = session.agent, !standing {
+                if let backend = session.agent, standingMember == nil {
                     Text("·")
                     Label { Text(backendLabel(backend)) } icon: {
                         AgentIcon(id: backend, size: 13, color: agentMarkColor(backend, palette))

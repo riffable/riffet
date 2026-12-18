@@ -31,7 +31,6 @@ struct CallRowSpec: Equatable {
     let memberAvatarURL: String?
     let memberEmoji: String?
     let memberInitial: String?
-    let memberIsDefault: Bool
     let state: String // "working" | "input-required" | "completed" | "failed" | "cancelled"
     let latest: String?
     let answerPreview: String?
@@ -74,7 +73,7 @@ struct CallRowSpec: Equatable {
             memberAvatarURL: member.flatMap { memberAvatarURLs[$0.id] },
             memberEmoji: member?.avatar?.kind == "emoji" ? member?.avatar?.value : nil,
             memberInitial: member.map { String($0.name.prefix(1)).uppercased() },
-            memberIsDefault: member?.isDefault ?? false, state: projected.state, latest: projected.latest,
+            state: projected.state, latest: projected.latest,
             answerPreview: projected.answerPreview, previewOpen: previewOpen,
             isCurrent: projected.callId != nil && projected.callId == activeCallId
         )
@@ -409,10 +408,6 @@ final class CallRowView: FragmentView, HoverTarget {
                 if let emoji = spec.memberEmoji, !emoji.isEmpty {
                     let attr = NSAttributedString(string: emoji, attributes: [.font: style.font(RiffetTextSize.x2xs.size)])
                     attr.drawLine(in: rect)
-                } else if spec.memberIsDefault {
-                    let sym = rect.insetBy(dx: Space.xxs, dy: Space.xxs)
-                    symbolImage("person.crop.square", size: style.s(RiffetTextSize.x2xs.size), color: style.color(\.fg2))?
-                        .drawSymbol(in: sym, of: self)
                 } else if let initial = spec.memberInitial, !initial.isEmpty {
                     let attr = NSAttributedString(string: initial, attributes: [
                         .font: style.font(RiffetTextSize.x2xs.size, .medium),
