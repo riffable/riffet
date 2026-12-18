@@ -1,0 +1,12 @@
+<resources>
+    <string name="term_history_entry">Search and command history</string>
+    <string name="term_process_title">Terminal processes</string>
+    <string name="term_process_foreground">Foreground processes</string>
+    <string name="term_process_tree">Child process tree</string>
+    <string name="term_process_incomplete">Some processes or ports are unavailable</string>
+    <string name="term_process_ports">Listening ports</string>
+    <string name="term_process_empty">No running processes</string>
+    <string name="term_process_confirm">Send %2$s to %1$s?</string>
+    <string name="term_process_kill">Processes will exit immediately. Unsaved work may be lost.</string>
+    <string name="term_process_result">Sent to %1$d, failed for %2$d</string>
+</resources>

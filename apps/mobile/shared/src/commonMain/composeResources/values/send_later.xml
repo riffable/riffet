@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Send later (one-shot follow-up) -->
+    <string name="send_later">稍后发送</string>
+    <string name="send_later_title">选择时间</string>
+    <string name="send_later_preset_10m">10 分钟后</string>
+    <string name="send_later_preset_1h">1 小时后</string>
+    <string name="send_later_preset_tomorrow">明天 9:00</string>
+    <string name="send_later_custom">自定义时间…</string>
+    <string name="send_later_change">修改发送时间</string>
+    <string name="send_later_clear">取消定时</string>
+    <string name="send_later_confirm">设为发送时间</string>
+    <string name="send_later_future_required">请选择晚于当前的时间</string>
+    <string name="send_later_time_passed">定时发送时间已过，请重新选择</string>
+    <string name="send_later_failed">无法安排发送</string>
+    <string name="send_later_today_time">今天 %1$s</string>
+    <string name="send_later_tomorrow_time">明天 %1$s</string>
+    <string name="send_later_date_time">%1$d月%2$d日 %3$s</string>
+    <string name="send_later_rel_minutes">%1$d 分钟后</string>
+    <string name="send_later_rel_hours">%1$d 小时后</string>
+    <string name="send_later_rel_hm">%1$d 小时 %2$d 分钟后</string>
+    <string name="send_later_rel_days">%1$d 天后</string>
+    <string name="scheduled_messages_entry">定时消息</string>
+</resources>

@@ -83,6 +83,8 @@ import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSessionCreateInput
 import riffet.shared.AttachmentRef
+import riffet.shared.DiscussionCreateInput
+import riffet.shared.createDiscussion
 import riffet.ui.composer.newClientId
 import riffet.ui.composer.outboxIO
 import riffet.ui.composer.NativeSessionCreationOutbox
@@ -719,6 +721,7 @@ class SessionStore(
 
     /** Invalidate the stream before the linked object's route can disappear. */
     private fun closeSelected() {
+        pendingDiscussion = null
         sync.clear()
         _liveMetrics.value = emptyMap()
         core.update { state ->
@@ -996,6 +999,7 @@ class SessionStore(
             sync.jumpToLatest()
             return
         }
+        pendingDiscussion = null
         log("select ${session.id} state=${session.state}")
         sync.open(session.id, session)
     }
@@ -1081,6 +1085,7 @@ class SessionStore(
 
     /** Cancels the stream and drops every per-session value. The store returns to [Idle]. */
     fun clear() {
+        pendingDiscussion = null
         log("clear")
         lists.clear()
         sync.clear()
@@ -1223,6 +1228,65 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun enqueue(text: String, attachments: List<Attachment>, context: List<PromptContextReference>, onStored: (() -> Unit)? = null): Boolean =
         composer.enqueue(text, attachments, context, onStored)
+
+    // Keep a single unconfirmed question so a retry of the same draft reuses both request IDs.
+    private var pendingDiscussion: Pair<Int, DiscussionCreateInput>? = null
+
+    @Throws(Exception::class)
+    suspend fun askAboutLatest(sessionId: String, question: String): Session {
+        val opened = core.value
+        if (opened.sessionId != sessionId || opened.selected?.origin?.kind == "discussion" || question.isBlank()) {
+            error(L10n.errorText("COMMAND_UNAVAILABLE").orEmpty())
+        }
+        val current = lists.captureTarget(sessionId)
+        val owner = api.serverOf(sessionId)
+        val pending = pendingDiscussion?.takeIf { it.first == opened.epoch && it.second.text == question }
+        val request = pending?.second ?: run {
+            val answer = opened.timeline.lastOrNull { it is TimelineItem.Assistant && it.text.any(Char::isLetterOrDigit) }
+                as? TimelineItem.Assistant
+            if (answer == null || opened.hasNewerHistory) error(L10n.errorText("DISCUSSION_SOURCE_UNAVAILABLE").orEmpty())
+            val event = answer.event
+            val exact = answer.text.trim().take(240).dropLastWhile { it.isHighSurrogate() }
+            DiscussionCreateInput(
+                anchor = riffet.contracts.MarkAnchor(
+                    messageId = event.nativeId ?: event.sequence.toString(), aliases = event.nativeAliases,
+                    runId = event.runId, nativeTurnId = event.nativeTurnId, sequence = event.sequence,
+                ),
+                quote = riffet.contracts.MarkQuote(exact, "", ""),
+                clientSessionId = newClientId(), commandId = newClientId(), text = question,
+            ).also { pendingDiscussion = opened.epoch to it }
+        }
+        val result = api.forServer(owner).createDiscussion(sessionId, request).session
+        if (pendingDiscussion?.second === request) pendingDiscussion = null
+        if (!current() || core.value.epoch != opened.epoch) throw CancellationException("Conversation changed")
+        lists.applySession(result, owner, localChange = true)
+        return result
+    }
+
+    /** Recheck command ownership before a toolbar action can invoke a project skill. */
+    @Throws(Exception::class)
+    suspend fun enqueueCompaction(session: Session, command: String): Boolean {
+        val opened = core.value
+        if (opened.sessionId != session.id) return false
+        val catalog = try {
+            slashCatalog(session)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            null
+        }
+        val current = core.value
+        if (current.epoch != opened.epoch || current.selected?.backendProfileId != session.backendProfileId ||
+            current.selected?.agent != session.agent || current.selected?.configRevision != session.configRevision) return false
+        val item = catalog?.items?.firstOrNull { it.name.equals(command.removePrefix("/"), true) }
+        // A partial catalog can still explicitly identify the provider's compression command.
+        val confirmed = item?.kind == "command" && item.result == "conversation"
+        if (catalog == null || (catalog.reason != null && !confirmed) || item?.isSkill == true || item?.path != null) {
+            core.updateSend(opened.epoch) { it.copy(error = L10n.errorText("COMMAND_UNAVAILABLE")) }
+            return false
+        }
+        return enqueue(command, emptyList(), emptyList())
+    }
 
     private fun writableSteerTarget(): riffet.contracts.NativeTurnTarget? {
         val state = core.value

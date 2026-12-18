@@ -21,6 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.heightIn
+import riffet_mobile.shared.generated.resources.slash_btw
+import riffet_mobile.shared.generated.resources.slash_fast
+import riffet_mobile.shared.generated.resources.slash_question
+import riffet.ui.composer.fastSelection
 import riffet_mobile.shared.generated.resources.session_details
 import riffet_mobile.shared.generated.resources.pickers_close
 import androidx.compose.foundation.clickable
@@ -232,6 +236,10 @@ import riffet_mobile.shared.generated.resources.session_turn_thought
 import riffet_mobile.shared.generated.resources.session_turn_tool
 import riffet_mobile.shared.generated.resources.session_turn_user
 import riffet_mobile.shared.generated.resources.session_waiting_for_you
+import riffet_mobile.shared.generated.resources.sq_help_title
+import riffet_mobile.shared.generated.resources.sq_mcp_title
+import riffet_mobile.shared.generated.resources.sq_skills_title
+import riffet_mobile.shared.generated.resources.sq_usage_title
 
 /**
  * The session view's shell: a top bar, the "agent is blocked on you" strip, and the transcript.
@@ -408,6 +416,7 @@ fun SessionScreen(
     }
     var sheet by remember { mutableStateOf<SessionSheet?>(null) }
     var contextOpen by remember { mutableStateOf(false) }
+    var slashQuery by remember { mutableStateOf<SlashQueryKind?>(null) }
 
     // The controller is the workbench's (it also feeds the details pane beside this screen), so the
     // catalog is fetched once per session rather than once per surface that shows it.
@@ -699,6 +708,55 @@ fun SessionScreen(
         }
     } else {
         null
+    }
+    // Workbench-local `/` entries. The Composer merges them with the provider catalog through the
+    // same ownership rules as the web (slashRouting.ts); the /help sheet reads this same list.
+    val modelCmdDesc = stringResource(Res.string.session_select_model)
+    val planCmdDesc = stringResource(Res.string.session_mode)
+    val contextCmdDesc = stringResource(Res.string.session_context)
+    val diffCmdDesc = stringResource(Res.string.session_changes)
+    val terminalCmdDesc = stringResource(Res.string.session_terminal)
+    val detailsCmdDesc = stringResource(Res.string.session_details)
+    val renameCmdDesc = stringResource(Res.string.session_rename_session)
+    val permissionsCmdDesc = stringResource(Res.string.session_permission)
+    val usageCmdDesc = stringResource(Res.string.sq_usage_title)
+    val mcpCmdDesc = stringResource(Res.string.sq_mcp_title)
+    val skillsCmdDesc = stringResource(Res.string.sq_skills_title)
+    val helpCmdDesc = stringResource(Res.string.sq_help_title)
+    val permissionSupported = !quickChat &&
+        capabilities?.supportsPermissionSelection == true && capabilities.permissions.isNotEmpty()
+    val usageSupported = capabilities?.supportsUsage == true
+    val mcpSupported = current.projectId != null && capabilities?.supportsMcpQuery == true
+    val fastDescription = stringResource(Res.string.slash_fast)
+    val btwDescription = stringResource(Res.string.slash_btw)
+    val questionHint = stringResource(Res.string.slash_question)
+    val canDiscuss = onOpenSession != null && capabilities?.supportsDiscussion == true &&
+        current.origin?.kind != "discussion" && project?.system != "assistant"
+    val canChangeFast = controller != null && capabilities?.supportsModelSelection == true &&
+        remember(catalog, intended.model) { fastSelection(catalog, intended.model, "") != null }
+    val workbenchSlashItems = remember(
+        fastDescription, btwDescription, questionHint, canDiscuss, canChangeFast,
+        quickChat, context != null, onOpenGit != null, openSessionTerminal != null, controller != null,
+        permissionSupported, usageSupported, mcpSupported,
+        modelCmdDesc, planCmdDesc, contextCmdDesc, diffCmdDesc, terminalCmdDesc, detailsCmdDesc, renameCmdDesc,
+        permissionsCmdDesc, usageCmdDesc, mcpCmdDesc, skillsCmdDesc, helpCmdDesc,
+    ) {
+        buildList {
+            if (canChangeFast) add(riffet.contracts.NativeSlashItem("fast", fastDescription, hint = "[on|off]"))
+            if (canDiscuss) add(riffet.contracts.NativeSlashItem("btw", btwDescription, hint = questionHint))
+            if (controller != null) add(riffet.contracts.NativeSlashItem("model", modelCmdDesc))
+            if (!quickChat && controller != null) add(riffet.contracts.NativeSlashItem("plan", planCmdDesc))
+            if (permissionSupported) add(riffet.contracts.NativeSlashItem("permissions", permissionsCmdDesc))
+            if (context != null && !quickChat) add(riffet.contracts.NativeSlashItem("context", contextCmdDesc))
+            if (usageSupported) add(riffet.contracts.NativeSlashItem("usage", usageCmdDesc))
+            if (mcpSupported) add(riffet.contracts.NativeSlashItem("mcp", mcpCmdDesc))
+            add(riffet.contracts.NativeSlashItem("skills", skillsCmdDesc))
+            add(riffet.contracts.NativeSlashItem("help", helpCmdDesc))
+            if (onOpenGit != null && !quickChat) add(riffet.contracts.NativeSlashItem("diff", diffCmdDesc))
+            if (openSessionTerminal != null) add(riffet.contracts.NativeSlashItem("terminal", terminalCmdDesc))
+            add(riffet.contracts.NativeSlashItem("status", detailsCmdDesc))
+            if (controller != null) add(riffet.contracts.NativeSlashItem("rename", renameCmdDesc, hint = "<title>"))
+        }
     }
     val markFailed = stringResource(Res.string.session_mark_failed)
     val marksBySession = marks?.bySession?.collectAsState()?.value
@@ -1073,27 +1131,6 @@ fun SessionScreen(
 
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
                         // and the send button reports the disconnected state instead of disappearing.
-                        val modelCmdDesc = stringResource(Res.string.session_select_model)
-                        val planCmdDesc = stringResource(Res.string.session_mode)
-                        val contextCmdDesc = stringResource(Res.string.session_context)
-                        val diffCmdDesc = stringResource(Res.string.session_changes)
-                        val terminalCmdDesc = stringResource(Res.string.session_terminal)
-                        val detailsCmdDesc = stringResource(Res.string.session_details)
-                        val renameCmdDesc = stringResource(Res.string.session_rename_session)
-                        val workbenchSlashItems = remember(
-                            quickChat, context != null, onOpenGit != null, openSessionTerminal != null, controller != null,
-                            modelCmdDesc, planCmdDesc, contextCmdDesc, diffCmdDesc, terminalCmdDesc, detailsCmdDesc, renameCmdDesc,
-                        ) {
-                            buildList {
-                                if (controller != null) add(riffet.contracts.NativeSlashItem("model", modelCmdDesc))
-                                if (!quickChat && controller != null) add(riffet.contracts.NativeSlashItem("plan", planCmdDesc))
-                                if (context != null && !quickChat) add(riffet.contracts.NativeSlashItem("context", contextCmdDesc))
-                                if (onOpenGit != null && !quickChat) add(riffet.contracts.NativeSlashItem("diff", diffCmdDesc))
-                                if (openSessionTerminal != null) add(riffet.contracts.NativeSlashItem("terminal", terminalCmdDesc))
-                                add(riffet.contracts.NativeSlashItem("status", detailsCmdDesc))
-                                if (controller != null) add(riffet.contracts.NativeSlashItem("rename", renameCmdDesc, hint = "<title>"))
-                            }
-                        }
                         Composer(
                             store = store,
                             session = current,
@@ -1102,8 +1139,14 @@ fun SessionScreen(
                             mentions = riffet.ui.composer.rememberMentionTargets(api, store, current),
                             api = api,
                             workbenchCommands = workbenchSlashItems,
+                            openDiscussion = onOpenSession.takeIf { canDiscuss },
                             onWorkbenchCommand = { cmd, arg ->
                                 when (cmd) {
+                                    "fast" -> {
+                                        val selection = if (canChangeFast) fastSelection(catalog, intended.model, arg) else null
+                                        if (selection != null) controller?.setModel(selection)
+                                        selection != null
+                                    }
                                     "model" -> {
                                         sheet = if (detail != null) SessionSheet.Model else SessionSheet.Settings
                                         true
@@ -1122,6 +1165,23 @@ fun SessionScreen(
                                     }
                                     "context" -> {
                                         if (context != null) { contextOpen = true; true } else false
+                                    }
+                                    "permissions" -> {
+                                        if (permissionSupported) { sheet = SessionSheet.Approval; true } else false
+                                    }
+                                    "usage" -> {
+                                        if (usageSupported) { slashQuery = SlashQueryKind.USAGE; true } else false
+                                    }
+                                    "mcp" -> {
+                                        if (mcpSupported) { slashQuery = SlashQueryKind.MCP; true } else false
+                                    }
+                                    "skills" -> {
+                                        slashQuery = SlashQueryKind.SKILLS
+                                        true
+                                    }
+                                    "help" -> {
+                                        slashQuery = SlashQueryKind.HELP
+                                        true
                                     }
                                     "diff" -> {
                                         if (onOpenGit != null) { onOpenGit(); true } else false
@@ -1537,16 +1597,28 @@ fun SessionScreen(
         }
     }
     if (contextOpen && context != null) {
+        val compact = riffet.ui.composer.compactPrompt(capabilities, null)
         val canCompact = current.archivedAt == null && current.terminalHold == null && !remoteOffline && !quickChat && connection is RiffetConnectionState.Live
         ContextBreakdownSheet(
             usage = context,
             onDismiss = { contextOpen = false },
             onBack = { contextOpen = false; sheet = SessionSheet.Settings },
-            onCompact = if (canCompact) ({
+            onCompact = if (canCompact && compact != null) ({
                 (writeScope ?: scope).launch {
-                    store.enqueue("/compact", emptyList(), emptyList())
+                    store.enqueueCompaction(current, compact)
                 }
             }) else null,
+        )
+    }
+    slashQuery?.let { kind ->
+        SlashQuerySheet(
+            kind = kind,
+            session = current,
+            // Read from the server that owns this conversation, like the project branch fetch.
+            api = api?.forServer(ownerId),
+            extraCommands = workbenchSlashItems,
+            modelCatalog = detail?.catalog.orEmpty(),
+            onDismiss = { slashQuery = null },
         )
     }
 }

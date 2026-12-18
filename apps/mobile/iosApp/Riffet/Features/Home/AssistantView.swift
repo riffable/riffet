@@ -12,13 +12,28 @@ final class AssistantSetup {
     var memoryFailed = false
     var delegations: [AssistantDelegation]?
     /// Set for a team member's pages: its own memory, rules, files and delegations (`/api/team/members/:id/…`).
-    var memberID: String?
+    /// The same setup instance can be rebound to another member (ConversationDetails' `ownSetup`);
+    /// switching drops the previous member's caches and invalidates its reads still in flight.
+    var memberID: String? {
+        didSet {
+            guard oldValue != memberID else { return }
+            memoryGeneration += 1
+            memory = nil
+            memoryFailed = false
+            instructions = nil
+            delegations = nil
+            files = []
+        }
+    }
     /// The project 能力 lists the extensions of.
     var projectID: String?
     /// What the member left in its `files/`; 文件 shows only when there is some.
     var files: [AgentMemberFile] = []
     /// The capability packs (docs/ASSISTANT.md §8.2); shared across the team.
     var packs: [AssistantPack] = []
+
+    /// Discard reads superseded by a newer refresh, deletion or member switch.
+    private var memoryGeneration = 0
 
     /// Adds or removes a pack; throws what the server says.
     func setPack(_ api: RiffetApi, id: String, on: Bool) async throws {
@@ -29,19 +44,46 @@ final class AssistantSetup {
         guard let api else { return }
         if let id = memberID {
             async let rules = try? api.memberInstructions(id: id)
-            async let notes = try? api.memberMemory(id: id)
             async let follows = try? api.memberDelegations(id: id)
             async let held = try? api.memberFiles(id: id)
-            if let value = await rules { instructions = value }
-            if let value = await notes { memory = value; memoryFailed = false } else if memory == nil { memoryFailed = true }
-            if let value = await follows { delegations = value }
-            if let value = await held { files = value }
+            await refreshMemory(api)
+            if let value = await rules, id == memberID { instructions = value }
+            if let value = await follows, id == memberID { delegations = value }
+            if let value = await held, id == memberID { files = value }
             return
         }
         async let follows = try? api.teamDelegations()
         async let offered = try? api.teamPacks()
-        if let value = await follows { delegations = value }
-        if let value = await offered { packs = value }
+        let (sharedDelegations, sharedPacks) = await (follows, offered)
+        guard memberID == nil else { return }
+        if let sharedDelegations { delegations = sharedDelegations }
+        if let sharedPacks { packs = sharedPacks }
+    }
+
+    func refreshMemory(_ api: RiffetApi?) async {
+        guard let api, let id = memberID else { return }
+        memoryGeneration += 1
+        let generation = memoryGeneration
+        let result = try? await api.memberMemory(id: id)
+        guard generation == memoryGeneration, id == memberID else { return }
+        if let result { memory = result }
+        memoryFailed = result == nil && memory == nil
+    }
+
+    func forgetMemory(_ api: RiffetApi, memberID expectedMemberID: String, name: String) async throws {
+        guard memberID == expectedMemberID else { return }
+        try await api.forgetTeamMemberMemory(id: expectedMemberID, name: name)
+        guard memberID == expectedMemberID else { return }
+        // The old index may still mention the removed file. Only display the refreshed one.
+        if let current = memory {
+            memory = AssistantMemory(
+                profile: current.profile,
+                index: "",
+                entries: current.entries.filter { $0.name != name },
+                updatedAt: current.updatedAt
+            )
+        }
+        await refreshMemory(api)
     }
 }
 
@@ -96,7 +138,7 @@ enum AssistantPage: String, Identifiable {
     }
     @MainActor @ViewBuilder func destination(workbench: Workbench, setup: AssistantSetup) -> some View {
         switch self {
-        case .memory: AssistantMemoryView(setup: setup)
+        case .memory: AssistantMemoryView(workbench: workbench, setup: setup)
         case .rules: AssistantRulesView(workbench: workbench, setup: setup)
         case .abilities: NativeExtensionsView(workbench: workbench, assistantProjectID: setup.projectID ?? workbench.list.projects.first(where: { $0.isAssistant && $0.archivedAt == nil })?.id)
         }
@@ -147,10 +189,16 @@ struct AssistantSetupRows: View {
     }
 }
 
-/// What a member remembers, read-only: to change it, tell the member.
+/// What a member remembers: the owner's profile, then one row per thing it wrote down, each of
+/// which can be forgotten. Read again on entry; the profile and the index are never deleted.
 struct AssistantMemoryView: View {
+    let workbench: Workbench
     let setup: AssistantSetup
     @State private var expanded: String?
+    @State private var confirming: ConfirmTarget?
+    @State private var busyMember: String?
+    @State private var busyName: String?
+    @State private var error: String?
     @Environment(\.palette) private var palette
 
     private struct Note: Identifiable {
@@ -161,12 +209,23 @@ struct AssistantMemoryView: View {
         var id: String { entry.name }
     }
 
+    /// A confirm dialog bound to the member it was opened for, so a member switch mid-dialog
+    /// cannot direct the delete at the new member's same-named file.
+    private struct ConfirmTarget: Identifiable {
+        let note: Note
+        let memberID: String
+        var id: String { note.id }
+    }
+
     var body: some View {
         let memory = setup.memory
         let notes = (memory?.entries ?? []).map(Self.describe)
         let profile = memory?.profile.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let index = notes.isEmpty ? (memory?.index.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
         RiffetList {
+            if let error {
+                Section { RiffetNotice(kind: .error, message: error) }
+            }
             if !profile.isEmpty {
                 Section { Text(profile).riffetFont(.body).foregroundStyle(palette.fg) } header: { RiffetSectionTitle(String(localized: "关于你", bundle: .riffet)) }
             }
@@ -174,20 +233,25 @@ struct AssistantMemoryView: View {
                 Section {
                     if !index.isEmpty { Text(index).riffetFont(.body).foregroundStyle(palette.fg) }
                     ForEach(notes) { note in
-                        Button { withAnimation { expanded = expanded == note.id ? nil : note.id } } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 8) {
-                                    Text(note.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    if let time = relativeText(note.entry.modifiedAt) { Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
-                                }
-                                if expanded == note.id {
-                                    if !note.body.isEmpty { Text(note.body).riffetFont(.body).foregroundStyle(palette.fg2).textSelection(.enabled) }
-                                } else if !note.note.isEmpty {
-                                    Text(note.note).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 4) {
+                                Button { withAnimation { expanded = expanded == note.id ? nil : note.id } } label: {
+                                    HStack(spacing: 8) {
+                                        Text(note.title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        if let time = relativeText(note.entry.modifiedAt) { Text(time).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
+                                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                deleteControl(note)
+                            }
+                            if expanded == note.id {
+                                if !note.body.isEmpty { Text(note.body).riffetFont(.body).foregroundStyle(palette.fg2).textSelection(.enabled) }
+                            } else if !note.note.isEmpty {
+                                Text(note.note).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { withAnimation { expanded = note.id } }
+                            }
+                        }
                     }
                 } header: { RiffetSectionTitle(String(localized: "记下的事", bundle: .riffet)) }
             }
@@ -197,6 +261,69 @@ struct AssistantMemoryView: View {
             else if profile.isEmpty && notes.isEmpty && index.isEmpty { Text("还没有记忆").riffetFont(.body).foregroundStyle(palette.fg3) }
         }
         .navigationTitle(String(localized: "记忆", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .task(id: setup.memberID) { await setup.refreshMemory(workbench.api) }
+        .onChange(of: setup.memberID) { _, _ in
+            expanded = nil
+            confirming = nil
+            busyMember = nil
+            busyName = nil
+            error = nil
+        }
+        .confirmationDialog(
+            confirming.map { String(localized: "忘掉「\($0.note.title)」？", bundle: .riffet) } ?? "",
+            isPresented: Binding(get: { confirming != nil }, set: { presented in if !presented { confirming = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "忘掉", bundle: .riffet), role: .destructive) {
+                let target = confirming
+                confirming = nil
+                if let target { Task { await forget(target) } }
+            }
+        }
+    }
+
+    private func deleteControl(_ note: Note) -> some View {
+        Group {
+            if busyMember == setup.memberID, busyName == note.id {
+                ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+            } else {
+                Button {
+                    if let memberID = setup.memberID { confirming = ConfirmTarget(note: note, memberID: memberID) }
+                } label: {
+                    Image(systemName: "trash")
+                        .riffetFont(.label)
+                        .foregroundStyle(palette.fg3)
+                        .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busyMember != nil)
+                .accessibilityLabel(String(localized: "忘掉「\(note.title)」", bundle: .riffet))
+            }
+        }
+    }
+
+    private func forget(_ target: ConfirmTarget) async {
+        guard let api = workbench.api, busyMember == nil else { return }
+        error = nil
+        busyMember = target.memberID
+        busyName = target.note.id
+        defer {
+            // A member switch may have started another delete; only clear this target's spinner.
+            if busyMember == target.memberID, busyName == target.note.id {
+                busyMember = nil
+                busyName = nil
+            }
+        }
+        do {
+            try await setup.forgetMemory(api, memberID: target.memberID, name: target.note.entry.name)
+            if setup.memberID == target.memberID, expanded == target.note.id { expanded = nil }
+        } catch is CancellationError {
+            // The view went away; the entry stays as the server still holds it.
+        } catch {
+            // A switch may have happened mid-request; the failure belongs to the member targeted.
+            if setup.memberID == target.memberID { self.error = error.riffetMessage }
+        }
     }
 
     /// A topic file's front matter names it and says what it holds; without one its first heading does, else the file name.

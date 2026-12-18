@@ -9,7 +9,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.headersOf
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import riffet.ui.session.SessionDetailController
+import riffet.contracts.AutomationTrigger
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeInteractionKind
 import riffet.contracts.NativeBackendProfileSettingsUpdate
@@ -46,11 +49,13 @@ class RiffetApiIOSCoverageTest {
         } finally { http.close() }
     }
 
+    private val catalogEntry = """{"backendId":"codex","label":"Codex","available":true,"capabilities":{"backendId":"codex","label":"Codex","interactionTransport":"protocol","supportsResume":true,"supportsInterrupt":true,"supportsHistory":true,"supportsModelSelection":false,"supportsModeSelection":false,"supportsPermissionSelection":false,"supportsTerminal":false}}"""
+
     @Test fun readsSessionSpecificCapabilities() = runTest {
         var seen: HttpRequestData? = null
         val http = HttpClient(MockEngine { request ->
             seen = request
-            respond("""{"backendId":"codex","label":"Codex","available":true,"capabilities":{"backendId":"codex","label":"Codex","interactionTransport":"protocol","supportsResume":true,"supportsInterrupt":true,"supportsHistory":true,"supportsModelSelection":false,"supportsModeSelection":false,"supportsPermissionSelection":false,"supportsTerminal":false}}""", headers = headers)
+            respond(catalogEntry, headers = headers)
         }) { installRiffetClient() }
         try {
             val result = RiffetApi(http, "http://mac:8080").sessionCatalog("session one")
@@ -59,6 +64,68 @@ class RiffetApiIOSCoverageTest {
             assertEquals(NativeBackendId.CODEX, result.backendId)
             assertFalse(result.capabilities.supportsModelSelection)
             assertEquals(false, result.capabilities.supportsTerminal)
+        } finally { http.close() }
+    }
+
+    @Test fun sessionCatalogRetriesAfterUsingBootstrapCapabilities() = runTest {
+        var attempts = 0
+        val http = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/backends" -> respond("[$catalogEntry]", headers = headers)
+                "/api/sessions/s/native/catalog" -> if (++attempts == 1) {
+                    respond("{}", io.ktor.http.HttpStatusCode.ServiceUnavailable, headers)
+                } else respond(catalogEntry, headers = headers)
+                else -> error("Unexpected request")
+            }
+        }) { installRiffetClient() }
+        try {
+            val controller = SessionDetailController(RiffetApi(http, "http://mac:8080"), this, "s") {}
+            controller.load("codex", null, "p")
+            val fallback = controller.state.first { !it.catalogLoading }
+            assertEquals(NativeBackendId.CODEX, fallback.capabilities?.backendId)
+            kotlin.test.assertNotNull(fallback.catalogError)
+            controller.load("codex", null, "p")
+            assertNull(controller.state.first { !it.catalogLoading }.catalogError)
+            assertEquals(2, attempts)
+        } finally { http.close() }
+    }
+
+    @Test fun reschedulingAUserFollowUpOnlyReplacesItsTrigger() = runTest {
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            assertEquals("/api/automations/item-123", request.url.encodedPath)
+            val body = RiffetJson.instance.parseToJsonElement((request.body as TextContent).text)
+            assertEquals(RiffetJson.instance.parseToJsonElement(
+                """{"triggers":[{"kind":"once","at":"2030-02-01T11:00:00Z","timeZone":"Asia/Shanghai"}]}"""
+            ), body)
+            respond("""{"id":"item-123","name":"test","prompt":"hello","createdAt":"now","updatedAt":"now"}""", headers = headers)
+        }) { installRiffetClient() }
+        try {
+            RiffetApi(http, "http://mac:8080").updateAutomation(
+                "item-123",
+                triggers = listOf(AutomationTrigger("once", at = "2030-02-01T11:00:00Z", timeZone = "Asia/Shanghai")),
+            )
+        } finally { http.close() }
+    }
+
+    @Test fun schedulingRetriesReuseTheRequestIdUntilAcknowledged() = runTest {
+        val requests = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            val body = RiffetJson.instance.parseToJsonElement((request.body as TextContent).text).jsonObject
+            requests += body.getValue("id").jsonPrimitive.content
+            assertEquals("s", body.getValue("followUp").jsonObject.getValue("sessionId").jsonPrimitive.content)
+            if (requests.size == 1) respond("{}", io.ktor.http.HttpStatusCode.Conflict, headers)
+            else respond("""{"id":"test","name":"test","prompt":"hello","createdAt":"now","updatedAt":"now"}""", headers = headers)
+        }) { installRiffetClient() }
+        try {
+            val draft = riffet.ui.composer.SendLaterDraft()
+            val api = RiffetApi(http, "http://mac:8080")
+            suspend fun submit() = draft.schedule(api, "s", "hello", "2027-01-02T09:00:00Z", "UTC", emptyList(), emptyList())
+            kotlin.test.assertFailsWith<RiffetHttpException> { submit() }
+            submit()
+            submit()
+            assertEquals(requests[0], requests[1])
+            kotlin.test.assertNotEquals(requests[1], requests[2])
         } finally { http.close() }
     }
 

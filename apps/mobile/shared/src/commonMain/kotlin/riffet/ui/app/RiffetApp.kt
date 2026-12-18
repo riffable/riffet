@@ -548,6 +548,13 @@ fun RiffetApp(
                                     )
                                     RiffetPage.ReleaseNotes -> riffet.ui.settings.ReleaseNotesPage(onBack = back)
                                     RiffetPage.Stats -> if (api != null) StatsScreen(api = api, onBack = back)
+                                    is RiffetPage.EditMember -> {
+                                        val pageBack = riffet.ui.page.LocalPageBack.current
+                                        riffet.ui.team.MemberEditPage(
+                                            store = store, api = api, member = page.member, onBack = back,
+                                            onCreated = { pageBack?.leaveConfirmed() ?: back() },
+                                        )
+                                    }
                                     RiffetPage.Abilities -> if (api != null) ExtensionsPage(
                                         api = api,
                                         projectId = navigation.abilitiesProject ?: store.list.collectAsState().value.projects.firstOrNull { it.isAssistant && it.archivedAt == null }?.id,
@@ -577,6 +584,7 @@ fun RiffetApp(
                                         if (api != null) {
                                             when (page.panel) {
                                                 ProjectPanel.GIT -> GitPanel(
+                                                    project = store.list.value.projects.firstOrNull { it.id == page.projectId },
                                                     api = api, projectId = page.projectId, sessionId = page.sessionId,
                                                     onBack = back,
                                                     writeScope = scope,

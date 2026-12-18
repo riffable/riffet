@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import riffet.contracts.TERMINAL_KEPT_ROWS_PHONE
 import riffet.contracts.TerminalClipboardWrite
+import riffet.contracts.TerminalKind
 import riffet.contracts.TerminalState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -97,6 +98,8 @@ import riffet.ui.theme.LocalRiffetDarkTheme
 import riffet.ui.theme.LocalRiffetThemeEntry
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.shared.interruptTerminal
+import riffet.shared.patchTerminal
+import riffet.ui.settings.settingsMessage
 import riffet_mobile.shared.generated.resources.*
 
 /** The terminal's default size: about 52 columns on a 392dp-wide phone. */
@@ -105,6 +108,8 @@ private const val BASE_FONT_SP = 12.5f
 private const val MIN_FONT_SP = 8f
 /** Upper bound for two-finger pinch-to-zoom on mobile screens. */
 private const val MAX_FONT_SP = 20f
+
+private enum class TerminalPanel { HISTORY, PROCESSES }
 
 private fun compactPath(path: String?): String? {
     val trimmed = path?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
@@ -189,7 +194,10 @@ internal fun TerminalScreen(
     }
     var attachmentError by remember(terminalId) { mutableStateOf<String?>(null) }
     var uploading by remember(terminalId) { mutableStateOf(false) }
+    var agentAccessBusy by remember(terminalId) { mutableStateOf(false) }
+    var agentAccessError by remember(terminalId) { mutableStateOf<String?>(null) }
     val unknownPaste = stringResource(Res.string.terminal_paste_unknown)
+    val agentAccessFailed = stringResource(Res.string.terminal_access_failed)
     fun pasteFiles(files: List<PickedAttachment>) {
         if (files.isEmpty() || uploading) return
         uploading = true
@@ -247,6 +255,36 @@ internal fun TerminalScreen(
     }
     val link by connection.link.collectAsState()
     val info by connection.info.collectAsState()
+    // Only a standalone shell can be authorized for the agent (server PATCH guard).
+    val agentAccessAllowed = info?.let { it.kind == TerminalKind.SHELL && it.sessionId == null } == true
+    val agentWritable = info?.agentWritable == true
+    val serverId = api.serverOf(terminalId) ?: info?.projectId?.let { api.serverOf(it) } ?: api.targetServerId
+    val target = remember(api, serverId) { api.forServer(serverId) }
+    var panel by remember(target, terminalId) { mutableStateOf<TerminalPanel?>(null) }
+    androidx.compose.runtime.key(target, terminalId) {
+        when (panel) {
+            TerminalPanel.HISTORY -> TerminalHistorySheet(target, terminalId) { panel = null }
+            TerminalPanel.PROCESSES -> TerminalProcessesSheet(target, terminalId) { panel = null }
+            null -> Unit
+        }
+    }
+    fun setAgentWritable(value: Boolean) {
+        if (agentAccessBusy) return
+        agentAccessError = null
+        agentAccessBusy = true
+        scope.launch {
+            try {
+                // The ordered state stream carries the change. A late HTTP reply could restore an old lease.
+                target.patchTerminal(terminalId, agentWritable = value)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                agentAccessError = failure.settingsMessage(agentAccessFailed)
+            } finally {
+                agentAccessBusy = false
+            }
+        }
+    }
     val dark = LocalRiffetDarkTheme.current
     val appearance = riffet.contracts.TerminalAppearance.fromArgb(colors.fg.toArgb(), colors.bg.toArgb())
     val palette = remember(entry, dark, appearance) { TerminalPalette.from(entry, dark, appearance) }
@@ -306,7 +344,7 @@ internal fun TerminalScreen(
                     ?: title
                 val cwdLabel = compactPath(info?.cwd)
                 PageTopBar(title = displayTitle, onBack = onBack, subtitle = listOfNotNull(linkLabel, leaseLabel, cwdLabel).joinToString(" · ").ifEmpty { null }) {
-                    if (uploading) { riffet.ui.design.RiffetProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp) }
+                    if (uploading || agentAccessBusy) { riffet.ui.design.RiffetProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp) }
                     if (link is TerminalLink.Live && owner != null && !mine) {
                         SettingsButton(text = stringResource(Res.string.timeline_terminal_take_over), onClick = { connection.takeOver() })
                     }
@@ -376,6 +414,33 @@ internal fun TerminalScreen(
                                         customizeKeysOpen = true
                                     },
                                 )
+                                if (agentAccessAllowed) {
+                                    RiffetMenuItem(
+                                        text = stringResource(Res.string.term_history_entry), icon = RiffetIcons.Search,
+                                        onClick = { actionsOpen = false; closeKeyboard(); panel = TerminalPanel.HISTORY },
+                                    )
+                                    RiffetMenuItem(
+                                        text = stringResource(Res.string.term_process_title), icon = RiffetIcons.Activity,
+                                        onClick = { actionsOpen = false; closeKeyboard(); panel = TerminalPanel.PROCESSES },
+                                    )
+                                    RiffetMenuItem(
+                                        onClick = {
+                                            actionsOpen = false
+                                            setAgentWritable(!agentWritable)
+                                        },
+                                        selected = agentWritable,
+                                        showCheck = true,
+                                        enabled = !agentAccessBusy,
+                                    ) {
+                                        Text(
+                                            stringResource(Res.string.terminal_access_label),
+                                            style = RiffetMenuText,
+                                            color = colors.fg,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                                 RiffetMenuSeparator()
                                 RiffetMenuItem(
                                     text = stringResource(Res.string.timeline_terminal_interrupt_process),
@@ -410,7 +475,7 @@ internal fun TerminalScreen(
                         )
                     }
                 }
-                (notice ?: attachmentError)?.let { Text(it, style = typography.caption, color = colors.danger, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                (notice ?: attachmentError ?: agentAccessError)?.let { Text(it, style = typography.caption, color = colors.danger, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
             }
         },
         bottomBar = if (link !is TerminalLink.Exited && link != TerminalLink.Unauthenticated) ({

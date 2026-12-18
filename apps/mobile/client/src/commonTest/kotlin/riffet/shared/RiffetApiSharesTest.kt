@@ -10,6 +10,10 @@ import io.ktor.utils.io.writeStringUtf8
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineStart
+import riffet.ui.session.SessionShareController
+import riffet.ui.session.SessionShareEvent
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -26,6 +30,55 @@ import kotlin.test.assertTrue
 class RiffetApiSharesTest {
     private val draft = """{"id":"d1","sessionId":"a/b","capturedAt":"2026-10-29T00:00:00Z","previewUrl":"/api/shares/drafts/d1/files/index.html","warnings":[],"bytes":20}"""
     private val headers = headersOf(HttpHeaders.ContentType, "application/x-ndjson")
+
+    @Test
+    fun removingALinkWaitsForThePublishersConfirmation() = runTest {
+        val record = """{"id":"link","sessionId":"s","title":"title","alias":"alias","username":"owner","updatedAt":"now","state":"published"}"""
+        val pending = record.dropLast(1) + ""","operation":"removing"}"""
+        var receipt = record
+        val http = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/shares/link" -> {
+                    receipt = pending
+                    respond(pending)
+                }
+                "/api/sessions/s/share/status" -> respond(
+                    """{"share":$receipt,"capability":{"available":true},"actions":{"preview":false,"publish":false,"remove":true,"reconcile":false,"retry":false}}"""
+                )
+                else -> error("Unexpected share request")
+            }
+        }) { installRiffetClient() }
+        try {
+            val controller = SessionShareController(RiffetApi(http, "http://localhost"), this, "s")
+            controller.refreshStatus().join()
+            val outcome = async(start = CoroutineStart.UNDISPATCHED) { controller.events.first() }
+            controller.revoke()
+            controller.state.first { it.share?.operation == "removing" }
+            controller.refreshStatus().join()
+            assertTrue(controller.state.value.busy)
+            assertTrue(!outcome.isCompleted)
+            receipt = record.replace("published", "removed")
+            controller.refreshStatus().join()
+            assertEquals(SessionShareEvent.Revoked, outcome.await())
+        } finally { http.close() }
+    }
+
+    @Test
+    fun previewReadsOnlyFilesWithinTheSelectedDraft() = runTest {
+        val requests = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            requests += request.url.encodedPath
+            respond("ok")
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://localhost")
+            for (invalid in listOf("..", "%2e%2e", "a/b", "a\\b")) {
+                assertFailsWith<IllegalArgumentException> { api.streamShareFile("d1", listOf(invalid), null) {} }
+            }
+            api.streamShareFile("d1", listOf("assets", "page.js"), null) {}
+            assertEquals(listOf("/api/shares/drafts/d1/files/assets/page.js"), requests)
+        } finally { http.close() }
+    }
 
     @Test
     fun fragmentedLinesHeartbeatsAndFinalLineKeepTheirContract() = runTest {

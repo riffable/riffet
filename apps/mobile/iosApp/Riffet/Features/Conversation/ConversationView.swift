@@ -90,6 +90,8 @@ struct ConversationView: View {
     @State private var composerFocus = 0
     @State private var renaming = false
     @State private var renameTitle = ""
+    /// The bare local slash queries (/help /skills /mcp /usage /permissions) shown as sheets.
+    @State private var slashQuery: ConversationSlashQuery?
     @State private var findState: FindState?
     @State private var probe = ConversationTranscriptProbe()
     /// What the transcript's drawn prose reaches: links, quoting, and the views of blocks that stay SwiftUI.
@@ -550,6 +552,12 @@ struct ConversationView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(item: $slashQuery) { query in
+            ConversationSlashQuerySheet(
+                kind: query, session: session, workbench: workbench, catalog: catalog,
+                extraCommands: workbenchSlashItems(session)
+            )
+        }
         .alert("重启并应用？", isPresented: Binding(get: { restartBinding != nil }, set: { if !$0 { restartBinding = nil } })) {
             Button("取消", role: .cancel) { restartBinding = nil }
             Button("重启并应用", role: .destructive) {
@@ -610,7 +618,8 @@ struct ConversationView: View {
             && session.archivedAt == nil && !resuming && connectionStatus?.starting != true
             && connectionStatus?.connectionNotice == nil && catalog?.capabilities.supportsResume == true
             && workbench.serverBadge(for: session.id)?.offline != true
-        return ConversationDetails(workbench: workbench, session: session, catalog: catalog, connectionStatus: connectionStatus,
+        return ConversationDetails(workbench: workbench, session: session, catalog: catalog,
+                            slashCatalog: slash.catalog(for: slash.key(catalogCacheKey, session: session, workbench: workbench)), connectionStatus: connectionStatus,
                             supportsTerminal: supportsTerminal, assistant: assistant, member: member ?? workbench.member(of: session),
                             find: { workbench.store.find.open(readingPos: nil) }, openTerminal: { openSessionTerminal(session) },
                             rename: { renameTitle = session.title; renaming = true }, resumeInTerminal: { terminalResume = true },
@@ -998,7 +1007,7 @@ struct ConversationView: View {
         submittedInteractionRevision += 1
     }
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
-        let slashKey = catalogCacheKey + "|" + workbench.serverOf(session.id) + "|" + session.projectId
+        let slashKey = slash.key(catalogCacheKey, session: session, workbench: workbench)
         return VStack(spacing: 0) {
             if let blockage, blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
                 || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
@@ -1157,12 +1166,8 @@ struct ConversationView: View {
     }
 
     private func workbenchSlashItems(_ session: Session) -> [NativeSlashItem] {
-        ConversationWorkbenchCommands.slashItems(
-            supportsPlan: catalog?.capabilities.modes.contains(where: { $0.id.lowercased() == "plan" }) == true,
-            hasContext: workbench.context != nil,
-            supportsDiff: session.agentID != AgentID.chat && !inAssistant(session) && workbench.project(session.projectId) != nil,
-            supportsTerminal: supportsTerminal
-        )
+        ConversationWorkbenchCommands.items(session: session, catalog: catalog, workbench: workbench,
+                                            assistant: inAssistant(session), supportsTerminal: supportsTerminal)
     }
 
     private func handleWorkbenchCommand(_ cmd: String, arg: String, session: Session) -> Bool {
@@ -1170,6 +1175,7 @@ struct ConversationView: View {
             cmd, arg: arg, session: session, workbench: workbench, catalog: catalog,
             supportsDiff: session.agentID != AgentID.chat && !inAssistant(session) && workbench.project(session.projectId) != nil,
             supportsTerminal: supportsTerminal,
+            available: { workbenchSlashItems(session) }, openQuery: { slashQuery = $0 },
             openModel: { openModelPanelTrigger += 1 },
             openDetails: { if padLayout.isTablet { padScene?.inspectorOpen = true } else { information = true } },
             openDiff: { openGitChanges = true },

@@ -25,6 +25,8 @@ struct ConversationComposer: View {
     @Binding var menu: ComposerMenuToken?
     let slash: NativeSlashCatalog?
     let onSent: () -> Void
+    @Environment(\.sessionNavigator) private var sessionNavigator
+    @State private var commandBusy = false
     @State private var files = false
     @State private var photos = false
     /// The token Escape closed; it stays closed as that token is typed on.
@@ -32,6 +34,12 @@ struct ConversationComposer: View {
     /// The model chip's picker panel.
     @State private var modelPanel = false
     @State private var expandedEditor = false
+    /// Armed send-later time; nil sends immediately. Kept per session and reset on switch.
+    @State private var laterDraft = SendLaterDraft()
+    @State private var sendLaterAt: Date?
+    @State private var sendLaterSheet = false
+    @State private var scheduleRequest: UUID?
+    private var sendLaterBusy: Bool { scheduleRequest != nil }
     @FocusState private var focused: Bool
     @State private var voice = ComposerVoice()
     @Environment(\.padLayout) private var padLayout
@@ -46,8 +54,7 @@ struct ConversationComposer: View {
     private var holdInFooter: Bool { voiceActive && !textEmpty }
     private var archived: Bool { session.archivedAt != nil }
     private var quickChat: Bool { session.agentID == AgentID.chat }
-    private var busy: Bool { workbench.sendState.sending || workbench.sendState.interrupting }
-    private var submission: SlashSubmission { slashSubmission(text: draft.text, catalog: slash, capabilities: catalog?.capabilities) }
+    private var busy: Bool { commandBusy || workbench.sendState.sending || workbench.sendState.interrupting }
     private var canSteerNow: Bool {
         SteerRulesKt.canSteerTurn(
             control: workbench.control,
@@ -68,7 +75,6 @@ struct ConversationComposer: View {
         )
     }
     private var defaultSendSteers: Bool { workbench.store.prefersSteerWhileRunning() && canSteerNow && draftSteerable }
-    private var sendLabel: String { defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet) }
     private var modelName: String { NativeConfigurationSummary.shortModel(catalog: catalog, selection: session.model) }
     /// How full the context window is, once the agent has reported it for this session.
     private var contextRatio: Double? {
@@ -125,9 +131,16 @@ struct ConversationComposer: View {
                     .navigationTitle(String(localized: "编辑消息", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button("收起") { draft.save(); expandedEditor = false } }
-                        ToolbarItem(placement: .confirmationAction) { Button(defaultSendSteers ? "补充到当前任务" : workbench.working ? "加入队列" : "发送") { send(interrupt: false) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating).accessibilityLabel(sendLabel) }
+                        ToolbarItem(placement: .confirmationAction) { Button(defaultSendSteers ? "补充到当前任务" : workbench.working ? "加入队列" : "发送") { primarySend() }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating || sendLaterBusy).accessibilityLabel(sendLabel) }
                     }
             }.presentationDetents([.large])
+        }
+        .sheet(isPresented: $sendLaterSheet) {
+            SendLaterTimeSheet(
+                initial: sendLaterAt ?? SendLater.Preset.oneHour.date(),
+                onCancel: { sendLaterSheet = false },
+                onConfirm: { at in sendLaterSheet = false; pickSendLater(at) }
+            )
         }
         .focusedSceneValue(\.workbenchSend,
             canSend ? { send(interrupt: false) } : nil)
@@ -147,6 +160,12 @@ struct ConversationComposer: View {
         .onChange(of: focusRequest) { _, _ in
             voice.setMode(false)
             Task { focused = true }
+        }
+        .onChange(of: session.id) { _, _ in
+            // An armed time belongs to the session it was picked for; a switch must not carry it over.
+            sendLaterAt = nil
+            sendLaterSheet = false
+            scheduleRequest = nil
         }
         .onChange(of: openModelPanelTrigger) { _, count in
             if count > 0 { focused = false; modelPanel = true }
@@ -243,7 +262,11 @@ struct ConversationComposer: View {
     static let barHeight: CGFloat = RiffetMetrics.sendButton + 2 * sendEdge
     private static let toolWidth: CGFloat = 40
     private static let glyphSize: CGFloat = 20
-    private var canSend: Bool { acceptsMessages && !configSwitching && draft.canSend && !draft.uploading && !busy && !voice.dictating }
+    private var canSend: Bool { acceptsMessages && !configSwitching && draft.canSend && !draft.uploading && !busy && !voice.dictating && !sendLaterBusy }
+    private var sendLabel: String {
+        if let at = sendLaterAt { return String(localized: "定时发送：\(SendLater.label(at))", bundle: .riffet) }
+        return defaultSendSteers ? String(localized: "补充到当前任务", bundle: .riffet) : workbench.working ? String(localized: "加入发送队列", bundle: .riffet) : String(localized: "发送消息", bundle: .riffet)
+    }
     private var tools: some View {
         HStack(spacing: 0) {
             plusMenu
@@ -261,12 +284,24 @@ struct ConversationComposer: View {
                 }
             }
             if padLayout.isTablet && !holdInFooter { Spacer(minLength: RiffetMetrics.floatingGap) }
+            if !holdInFooter && (sendLaterAt != nil || workbench.settings?.composerSendLater?.boolValue == true) {
+                SendLaterControl(
+                    at: sendLaterAt,
+                    enabled: acceptsMessages && !configSwitching,
+                    busy: sendLaterBusy,
+                    onPick: pickSendLater,
+                    onClear: { sendLaterAt = nil },
+                    onCustom: { sendLaterSheet = true }
+                )
+            }
             if draft.uploading { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
             else if showsStop { stopButton }
             else {
-                RiffetSendButton(enabled: canSend) { send(interrupt: false) }
+                RiffetSendButton(enabled: canSend, busy: sendLaterBusy) { primarySend() }
                     .accessibilityLabel(sendLabel).accessibilityIdentifier("sendMessage")
                     .contextMenu {
+                        Button(String(localized: "稍后发送", bundle: .riffet)) { sendLaterSheet = true }
+                            .disabled(!acceptsMessages || configSwitching || sendLaterBusy)
                         if defaultSendSteers { Button("加入队列") { send(interrupt: false, enqueue: true) }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating) }
                         if canStopTurn { Button("停止当前任务", action: stop).disabled(!canStop) }
                         if workbench.working && canStopTurn {
@@ -348,15 +383,54 @@ struct ConversationComposer: View {
     private var picked: (Result<[ImportedAttachment], Error>) -> Void {
         draft.attachmentReceiver(workbench: workbench, projectID: session.projectId)
     }
+    private func runLocalCommand(_ action: @escaping @MainActor () async throws -> Session?) {
+        let text = draft.text, revision = draft.textRevision
+        commandBusy = true
+        draft.error = nil
+        Task { @MainActor in
+            defer { commandBusy = false }
+            do {
+                let next = try await action()
+                guard workbench.visibleSessionID == session.id else { return }
+                draft.clear(sentText: text, sentAttachments: [], sentRevision: revision)
+                if let next { sessionNavigator.open(next.id) }
+            } catch is CancellationError {
+                return
+            } catch {
+                draft.error = error.riffetMessage
+            }
+        }
+    }
+
     private func send(interrupt: Bool, enqueue: Bool = false) {
-        guard acceptsMessages, !configSwitching else { return }
-        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !enqueue, trimmed.hasPrefix("/"), let onWorkbenchCommand {
-            let body = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-            let split = body.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
-            let cmd = split.first.map { String($0).lowercased() } ?? ""
-            let arg = split.count > 1 ? String(split[1]).trimmingCharacters(in: .whitespaces) : ""
-            if !cmd.isEmpty, onWorkbenchCommand(cmd, arg) {
+        guard acceptsMessages, !configSwitching, !commandBusy, !sendLaterBusy else { return }
+        if !enqueue, let command = parseLeadingSlashCommand(text: draft.text), let onWorkbenchCommand {
+            let name = command.name.lowercased()
+            let local = isLocalSlash(name: name, args: command.args, catalog: slash)
+            if local, let catalog, name == "fast", catalog.capabilities.supportsModelSelection,
+               fastSelection(catalog: catalog.models, selection: session.model ?? catalog.defaultModel, args: "") != nil {
+                guard let model = fastSelection(catalog: catalog.models, selection: session.model ?? catalog.defaultModel, args: command.args),
+                      let api = workbench.apiForServer(workbench.serverOf(session.id)) else {
+                    draft.error = "/fast [on|off]"
+                    return
+                }
+                runLocalCommand {
+                    let updated = try await api.nativeSetModel(id: session.id, model: model)
+                    if workbench.selected?.id == session.id { workbench.store.applySession(session: updated) }
+                    return nil
+                }
+                return
+            }
+            if local, name == "btw" || name == "side", catalog?.capabilities.supportsDiscussion?.boolValue == true,
+               session.origin?.kind != "discussion", workbench.project(session.projectId)?.isAssistant != true {
+                guard !command.args.isEmpty, draft.attachments.isEmpty, draft.references.isEmpty else {
+                    draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
+                    return
+                }
+                runLocalCommand { try await workbench.store.askAboutLatest(sessionId: session.id, question: command.args) }
+                return
+            }
+            if local, onWorkbenchCommand(name, command.args) {
                 draft.error = nil
                 draft.text = ""
                 draft.save()
@@ -364,7 +438,9 @@ struct ConversationComposer: View {
                 return
             }
         }
-        let action = submission
+        let route = routeSlash(text: draft.text, catalog: slash, capabilities: catalog?.capabilities,
+                               supportsNewTopic: supportsNewTopic(session: session, projects: workbench.list.projects))
+        let action = route.submission
         guard action != .reject else {
             draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
             return
@@ -394,9 +470,72 @@ struct ConversationComposer: View {
         }
         Task {
             if mentioned.isEmpty {
-                _ = await workbench.send(text, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
+                _ = await workbench.send(route.text, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
             } else {
-                _ = await workbench.sendMentioning(text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
+                _ = await workbench.sendMentioning(route.text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
+            }
+        }
+    }
+
+    /// The send button's action: an armed time schedules a follow-up instead of sending now.
+    private func primarySend() {
+        if let at = sendLaterAt { scheduleLater(at) } else { send(interrupt: false) }
+    }
+
+    /// Picks a time: a ready draft schedules immediately (web parity); an empty draft just arms.
+    private func pickSendLater(_ at: Date) {
+        guard !sendLaterBusy else { return }
+        guard at > Date() else {
+            draft.error = String(localized: "定时发送时间已过，请重新选择", bundle: .riffet)
+            return
+        }
+        let hasDraft = draft.hasNonBlankText && !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if sendLaterAt == nil && hasDraft && !draft.uploading && acceptsMessages && !configSwitching {
+            scheduleLater(at)
+        } else {
+            sendLaterAt = at
+        }
+    }
+
+    /// Creates the one-shot follow-up via the session's owning server. The draft is cleared only on
+    /// acceptance; a failure keeps the text, attachments and references in place.
+    private func scheduleLater(_ at: Date) {
+        guard acceptsMessages, !configSwitching, !commandBusy, !sendLaterBusy else { return }
+        guard at > Date() else {
+            draft.error = String(localized: "定时发送时间已过，请重新选择", bundle: .riffet)
+            return
+        }
+        let route = routeSlash(text: draft.text, catalog: slash, capabilities: catalog?.capabilities,
+                               supportsNewTopic: supportsNewTopic(session: session, projects: workbench.list.projects))
+        guard route.submission != .reject, canScheduleDraft(text: draft.text, catalog: slash) else {
+            draft.error = L10n.shared.errorText(code: "COMMAND_UNAVAILABLE", params: [:], message: "")
+            return
+        }
+        draft.error = nil
+        sendLaterAt = at
+        let request = UUID()
+        scheduleRequest = request
+        // Capture the session and its server before the await: switching conversations must not
+        // clear or route this request against the new session.
+        let sessionID = session.id
+        let text = draft.text, attachments = draft.attachments, references = draft.references, revision = draft.textRevision
+        let attempt = laterDraft
+        let submitted = draft
+        Task { @MainActor in
+            defer { if scheduleRequest == request { scheduleRequest = nil } }
+            do {
+                try await SendLater.schedule(attempt: attempt, workbench: workbench, sessionID: sessionID, prompt: route.text,
+                                             attachments: attachments, references: references, at: at)
+                submitted.clear(sentText: text, sentAttachments: attachments, sentReferences: references, sentRevision: revision)
+                guard scheduleRequest == request, workbench.visibleSessionID == sessionID else { return }
+                sendLaterAt = nil
+                focused = false
+                expandedEditor = false
+                onSent()
+            } catch is CancellationError {
+                return
+            } catch {
+                if scheduleRequest == request { submitted.error = error.riffetMessage }
             }
         }
     }

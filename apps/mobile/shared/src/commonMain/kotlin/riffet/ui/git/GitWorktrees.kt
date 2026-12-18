@@ -10,9 +10,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.WorktreeInfo
 import riffet.ui.design.EmptyState
@@ -66,7 +68,17 @@ internal fun GitWorktreePage(
     val missing = worktree == null && state.worktrees != null
     LaunchedEffect(missing) { if (missing) onBack() }
     var confirm by remember { mutableStateOf(false) }
+    var mergeOpen by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val detached = stringResource(Res.string.git_detached_head)
+    // Merge is only offered for the registered worktree project this panel is itself opened on: the
+    // merge endpoint takes that project's id, so a plain listed directory can never be merged by path.
+    val ownProject = controller.project
+    val worktreeRef = ownProject?.worktree
+    val isSelfWorktree = worktree != null && ownProject != null &&
+        (worktree.current == true || sameWorktreePath(worktree.path, ownProject.cwd))
+    val canMerge = worktreeRef != null && isSelfWorktree
+    val mergeLabel = stringResource(Res.string.gitwm_title_origin)
 
     SettingsPage(title = worktree?.let { it.branch ?: detached } ?: "", onBack = onBack, actions = { if (state.busy) riffet.ui.page.PageBarProgress() }) {
         GitErrorBanner(state.error)
@@ -75,6 +87,9 @@ internal fun GitWorktreePage(
                 SettingsValueRow(stringResource(Res.string.gitp_branch), worktree.branch ?: detached, mono = true)
                 SettingsValueRow(stringResource(Res.string.git_head), worktree.head.take(8), mono = true)
                 SettingsValueRow(stringResource(Res.string.gitp_path), tildePath(worktree.path), mono = true)
+            }
+            if (canMerge) SettingsGroup(title = "") {
+                SettingsActionRow(title = mergeLabel, enabled = !state.busy, onClick = { mergeOpen = true })
             }
             if (onOpenWorktree != null && worktree.bare != true) SettingsGroup(title = "") {
                 SettingsActionRow(title = stringResource(Res.string.git_start_here), enabled = !state.busy, onClick = { onOpenWorktree(worktree.path) })
@@ -89,9 +104,26 @@ internal fun GitWorktreePage(
                 onConfirm = { confirm = false; controller.requestRemove(worktree); controller.confirmRemove() },
                 onDismiss = { confirm = false },
             )
+            if (mergeOpen && canMerge) GitWorktreeMergeDialog(
+                api = controller.projectApi,
+                worktreeProjectId = controller.projectId,
+                originProjectId = worktreeRef.originProjectId,
+                branch = worktreeRef.branch,
+                onDismiss = { mergeOpen = false },
+                onMerged = { result ->
+                    if (result.removedWorktree == true) onBack()
+                    else scope.launch {
+                        controller.refreshWorktrees()
+                        controller.refreshStatus()
+                    }
+                },
+            )
         }
     }
 }
+
+private fun sameWorktreePath(a: String, b: String): Boolean =
+    a.trimEnd('/') == b.trimEnd('/')
 
 /** A new worktree: the branch it is on and, optionally, what it starts from. */
 @Composable

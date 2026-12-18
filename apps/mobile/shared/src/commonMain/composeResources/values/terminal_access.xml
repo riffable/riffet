@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Standalone shell terminal: the Agent's write authorization (web/mac parity). -->
+    <string name="terminal_access_label">允许 Agent 写入</string>
+    <string name="terminal_access_failed">写入权限未更新，请重试</string>
+</resources>

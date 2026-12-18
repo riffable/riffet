@@ -38,6 +38,10 @@ struct ComposerSlashCatalog {
     var retry = 0
     var loaded: (key: String, catalog: NativeSlashCatalog?, error: String?)?
 
+    @MainActor func key(_ catalogKey: String, session: Session, workbench: Workbench) -> String {
+        catalogKey + "|" + workbench.serverOf(session.id) + "|" + session.projectId
+    }
+
     func catalog(for key: String) -> NativeSlashCatalog? { loaded?.key == key ? loaded?.catalog : nil }
 }
 
@@ -120,7 +124,9 @@ struct ComposerMenuDock: View {
             var merged = catalog?.items ?? []
             if leading, !extraCommands.isEmpty {
                 let existing = Set(merged.map { $0.name.lowercased() })
-                merged.append(contentsOf: extraCommands.filter { !existing.contains($0.name.lowercased()) })
+                merged.append(contentsOf: extraCommands.filter {
+                    !existing.contains($0.name.lowercased()) && isLocalSlash(name: $0.name, args: "", catalog: catalog)
+                })
             }
             guard !merged.isEmpty else { return [] }
             let items = slashCandidates(items: merged, leading: leading, inlineSkills: catalog?.inlineSkills ?? false)

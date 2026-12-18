@@ -30,19 +30,20 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 - 底栏用 `RiffetRetainedTabPager` 非对称常驻。`LocalPageVisibility` 和 `collectAsStateWhileShown()` 隔离切 Tab 重组。
 - `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
 - 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
-- 图标与主题表是生成物，不手改。
+- 图标与主题表由脚本生成。
 
 ## 外部行为
 
+- 成员配置、资料和可绑定项目都在入口服务器。未改绑定时保留全部项目。
+- 压缩命令改写后仍按原文清草稿。
 - 团队话题按成员 ID 隔离。
-- 扫码重试时地址和码未变就复用完整 `PairingPayload`。
+- 同地址、同码重试复用完整 `PairingPayload`。
 
-- Android 客户端更新由 `src/androidMain/kotlin/riffet/shared/AppUpdates.android.kt` 按进程持有，独立于配对和服务器。APK 只交给 `src/androidMain/kotlin/riffet/shared/ApkInstaller.android.kt` 校验，授权往返沿用 `InstallDownloadActivity`。
+- `AppUpdates` 按进程管理更新，独立于配对和服务器。仅 `ApkInstaller` 校验 APK，授权往返沿用 `InstallDownloadActivity`。
 - WebView 会对 206 媒体响应再跳一次偏移。
-- 外部链接的预填消息使用临时草稿，离开后恢复原草稿。主转录投影跟随 InstalledWorkbench，速率更新单独订阅。下载记录按入口和对端匹配，来源未知的旧记录只保留文件操作。
+- 外链预填用临时草稿，离开即恢复。主转录投影跟随 InstalledWorkbench，速率单独订阅。下载按入口和对端匹配，来源未知时仅留文件操作。
 
-- 依赖 `:client` 的同步、缓存与 API，`:terminal` 的终端模拟，`:contracts` 的数据结构。
-- Android 宿主（`apps/mobile/androidApp`）提供通知、前台服务与设备能力，本模块经接口使用。
+- 同步、缓存和 API 用 `:client`，终端用 `:terminal`，数据结构用 `:contracts`。通知、前台服务和设备能力走 Android 宿主接口。
 - 会话有 `control.blockage` 时，原因与出路在输入框上方显示，原有运行时、设置延后和同因等待条让位；独立的首次设置、登录与信任提示保留。快照未提供阻塞时沿用旧字段。只能检查结果的阻塞保留消息处的检查入口。
 - 停止结果未确认时，按阻塞指名的 Run 或原生回合隐藏该回合的旧「已停止」标记；时间与复制保留，阻塞解除后恢复原标记。
 - 界面默认用 Lucide，七个旧内置图标包的偏好回退到 Lucide。外观插件图标包按服务器加载，暂不可用时保留选择。

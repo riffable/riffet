@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gitpr_entry">拉取请求</string>
+    <string name="gitpr_title">拉取请求</string>
+    <string name="gitpr_create">创建拉取请求</string>
+    <string name="gitpr_create_title">新建拉取请求</string>
+    <string name="gitpr_state_open">开启</string>
+    <string name="gitpr_state_draft">草稿</string>
+    <string name="gitpr_state_closed">已关闭</string>
+    <string name="gitpr_state_merged">已合并</string>
+    <string name="gitpr_review_approved">已批准</string>
+    <string name="gitpr_review_changes">请求修改</string>
+    <string name="gitpr_review_required">待审查</string>
+    <string name="gitpr_conflicts">有冲突</string>
+    <string name="gitpr_checks">检查</string>
+    <string name="gitpr_checks_passed">%1$d/%2$d 项通过</string>
+    <string name="gitpr_checks_running">%1$d 项进行中</string>
+    <string name="gitpr_checks_failed">%1$d 项失败</string>
+    <string name="gitpr_check_success">通过</string>
+    <string name="gitpr_check_failure">失败</string>
+    <string name="gitpr_check_pending">进行中</string>
+    <string name="gitpr_check_neutral">未运行</string>
+    <string name="gitpr_open_external">在浏览器打开</string>
+    <string name="gitpr_branch_upstream_label">上游分支</string>
+    <string name="gitpr_upstream_none">尚未推送</string>
+    <string name="gitpr_remote_none">没有配置远程仓库</string>
+    <string name="gitpr_no_pr">当前分支还没有拉取请求</string>
+    <string name="gitpr_load_failed">读取拉取请求失败</string>
+    <string name="gitpr_create_failed">创建拉取请求失败</string>
+    <string name="gitpr_gh_unavailable">需要安装 GitHub CLI（gh）才能创建 PR 并查看 CI</string>
+    <string name="gitpr_gh_auth">先运行 gh auth login，或添加 GitHub 远程仓库</string>
+    <string name="gitpr_title_label">标题</string>
+    <string name="gitpr_title_placeholder">留空则按提交自动生成</string>
+    <string name="gitpr_body_label">描述</string>
+    <string name="gitpr_body_placeholder">可选</string>
+    <string name="gitpr_body_locked">先填写标题</string>
+    <string name="gitpr_base_label">目标分支</string>
+    <string name="gitpr_base_placeholder">默认分支</string>
+    <string name="gitpr_draft">草稿</string>
+    <string name="gitpr_hint_push">将先推送 %1$s；标题留空时按提交自动生成</string>
+    <string name="gitpr_hint_from">从 %1$s 创建；标题留空时按提交自动生成</string>
+</resources>

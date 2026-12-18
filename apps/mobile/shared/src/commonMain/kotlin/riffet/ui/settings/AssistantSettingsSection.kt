@@ -18,7 +18,7 @@ import riffet_mobile.shared.generated.resources.*
 
 /** 团队: the capability packs shared by every member and the delegations members follow. */
 @Composable
-internal fun AssistantSettingsSection(api: RiffetApi) {
+internal fun AssistantSettingsSection(api: RiffetApi, onProfile: () -> Unit) {
     val scope = rememberCoroutineScope()
     val setup = remember(api) { AssistantSetup(api, scope) }
     var sheet by remember { mutableStateOf<AssistantSheet?>(null) }
@@ -45,6 +45,9 @@ internal fun AssistantSettingsSection(api: RiffetApi) {
 
     val activeDelegations = setup.delegations?.count { it.state == "active" }
 
+    SettingsGroup("") {
+        SettingsNavigationRow(stringResource(Res.string.team_user_profile), "", onClick = onProfile)
+    }
     val packs = setup.packs.orEmpty()
     if (packs.isNotEmpty()) {
         SettingsGroup(stringResource(Res.string.assistant_packs)) {

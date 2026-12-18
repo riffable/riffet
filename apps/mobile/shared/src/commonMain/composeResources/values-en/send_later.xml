@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Send later (one-shot follow-up) -->
+    <string name="send_later">Send later</string>
+    <string name="send_later_title">Choose time</string>
+    <string name="send_later_preset_10m">In 10 minutes</string>
+    <string name="send_later_preset_1h">In 1 hour</string>
+    <string name="send_later_preset_tomorrow">Tomorrow 9:00</string>
+    <string name="send_later_custom">Custom time…</string>
+    <string name="send_later_change">Change send time</string>
+    <string name="send_later_clear">Cancel schedule</string>
+    <string name="send_later_confirm">Set send time</string>
+    <string name="send_later_future_required">Choose a time later than now</string>
+    <string name="send_later_time_passed">The scheduled time has passed; choose again</string>
+    <string name="send_later_failed">Could not schedule the message</string>
+    <string name="send_later_today_time">Today %1$s</string>
+    <string name="send_later_tomorrow_time">Tomorrow %1$s</string>
+    <string name="send_later_date_time">%1$d/%2$d %3$s</string>
+    <string name="send_later_rel_minutes">In %1$d min</string>
+    <string name="send_later_rel_hours">In %1$d h</string>
+    <string name="send_later_rel_hm">In %1$d h %2$d min</string>
+    <string name="send_later_rel_days">In %1$d d</string>
+    <string name="scheduled_messages_entry">Scheduled messages</string>
+</resources>

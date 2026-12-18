@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import RiffetKit
 
 /// A picker sheet of the conversation's prompts (mobile.md §2.5): reads full `/outline` turns when
@@ -78,11 +79,41 @@ enum ConversationWorkbenchCommands {
         }
     }
 
+    @MainActor
+    static func items(session: Session, catalog: NativeBackendCatalogEntry?, workbench: Workbench,
+                      assistant: Bool, supportsTerminal: Bool) -> [NativeSlashItem] {
+        let caps = catalog?.capabilities
+        var items = slashItems(
+            supportsPlan: caps?.modes.contains(where: { $0.id.lowercased() == "plan" }) == true,
+            hasContext: workbench.context != nil,
+            supportsDiff: session.agentID != AgentID.chat && !assistant && workbench.project(session.projectId) != nil,
+            supportsTerminal: supportsTerminal,
+            supportsPermissions: session.agentID != AgentID.chat
+                && caps?.supportsPermissionSelection == true
+                && !(caps?.permissions.isEmpty ?? true),
+            supportsUsage: caps?.supportsUsage?.boolValue == true,
+            supportsMcp: caps?.supportsMcpQuery?.boolValue == true
+        )
+        if let catalog, catalog.capabilities.supportsModelSelection,
+           fastSelection(catalog: catalog.models, selection: session.model ?? catalog.defaultModel, args: "") != nil {
+            items.append(NativeSlashItem(name: "fast", description: String(localized: "切换快速模式（用量更高）", bundle: .riffet),
+                                         hint: "[on|off]", kind: "command", path: nil, result: nil, goal: nil))
+        }
+        if caps?.supportsDiscussion?.boolValue == true, session.origin?.kind != "discussion", !assistant {
+            items.append(NativeSlashItem(name: "btw", description: String(localized: "针对最近的回答另开讨论", bundle: .riffet),
+                                         hint: String(localized: "问题", bundle: .riffet), kind: "command", path: nil, result: nil, goal: nil))
+        }
+        return items
+    }
+
     static func slashItems(
         supportsPlan: Bool,
         hasContext: Bool,
         supportsDiff: Bool,
-        supportsTerminal: Bool
+        supportsTerminal: Bool,
+        supportsPermissions: Bool = false,
+        supportsUsage: Bool = false,
+        supportsMcp: Bool = false
     ) -> [NativeSlashItem] {
         var items: [NativeSlashItem] = [
             NativeSlashItem(name: "model", description: String(localized: "切换模型与参数", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil),
@@ -92,9 +123,20 @@ enum ConversationWorkbenchCommands {
         if supportsPlan {
             items.append(NativeSlashItem(name: "plan", description: String(localized: "切换规划模式", bundle: .riffet), hint: "off", kind: "command", path: nil, result: nil, goal: nil))
         }
+        if supportsPermissions {
+            items.append(NativeSlashItem(name: "permissions", description: String(localized: "权限模式", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+        }
         if hasContext {
             items.append(NativeSlashItem(name: "context", description: String(localized: "查看上下文用量", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
         }
+        if supportsUsage {
+            items.append(NativeSlashItem(name: "usage", description: String(localized: "账号额度", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+        }
+        if supportsMcp {
+            items.append(NativeSlashItem(name: "mcp", description: String(localized: "MCP 服务", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+        }
+        items.append(NativeSlashItem(name: "skills", description: String(localized: "会话技能", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+        items.append(NativeSlashItem(name: "help", description: String(localized: "可用命令", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
         if supportsDiff {
             items.append(NativeSlashItem(name: "diff", description: String(localized: "查看项目变更", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
         }
@@ -167,12 +209,18 @@ enum ConversationWorkbenchCommands {
         catalog: NativeBackendCatalogEntry?,
         supportsDiff: Bool,
         supportsTerminal: Bool,
+        available: () -> [NativeSlashItem],
+        openQuery: (ConversationSlashQuery) -> Void,
         openModel: () -> Void,
         openDetails: () -> Void,
         openDiff: () -> Void,
         openTerminal: () -> Void,
         openRename: () -> Void
     ) -> Bool {
+        if let query = ConversationSlashQuery(rawValue: cmd), available().contains(where: { $0.name == cmd }) {
+            openQuery(query)
+            return true
+        }
         switch cmd {
         case "model":
             openModel(); return true
@@ -317,3 +365,475 @@ final class PagePresence {
             rows = rows.filter { ids.contains($0.key) }
         }
     }
+
+// MARK: - Local slash queries (/help /skills /mcp /usage /permissions)
+
+enum ConversationSlashQuery: String, Identifiable {
+    case help, skills, mcp, usage, permissions
+    var id: String { rawValue }
+}
+
+/// The workbench-local query sheets, ported from web `ConversationQueries.tsx`. Each reads the
+/// session's owning server (`Workbench.apiForServer(serverOf:)`), never the entry API.
+struct ConversationSlashQuerySheet: View {
+    let kind: ConversationSlashQuery
+    let session: Session
+    let workbench: Workbench
+    let catalog: NativeBackendCatalogEntry?
+    let extraCommands: [NativeSlashItem]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch kind {
+                case .help:
+                    SlashQueryDirectory(skills: false, session: session, workbench: workbench, extraCommands: extraCommands)
+                case .skills:
+                    SlashQueryDirectory(skills: true, session: session, workbench: workbench, extraCommands: [])
+                case .mcp:
+                    SlashMcpDirectory(session: session, workbench: workbench)
+                case .usage:
+                    SlashUsageView(session: session, workbench: workbench, modelCatalog: catalog?.models ?? [])
+                case .permissions:
+                    SlashPermissionsView(session: session, workbench: workbench, catalog: catalog)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(String(localized: "关闭", bundle: .riffet))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var title: String {
+        switch kind {
+        case .help: String(localized: "可用命令", bundle: .riffet)
+        case .skills: String(localized: "会话技能", bundle: .riffet)
+        case .mcp: String(localized: "MCP 服务", bundle: .riffet)
+        case .usage: String(localized: "账号额度", bundle: .riffet)
+        case .permissions: String(localized: "权限模式", bundle: .riffet)
+        }
+    }
+}
+
+private struct SlashQueryRow: Identifiable {
+    let name: String
+    var detail: String?
+    var meta: String?
+    var copy: String?
+    var id: String { name }
+}
+
+private struct SlashQueryRowView: View {
+    let row: SlashQueryRow
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: RiffetMetrics.floatingGap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).riffetFont(.monoSmall).foregroundStyle(palette.fg).lineLimit(1)
+                if let detail = row.detail, !detail.isEmpty {
+                    Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if let meta = row.meta, !meta.isEmpty {
+                Text(meta).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+            }
+            if row.copy != nil {
+                Button { copy() } label: {
+                    Image(systemName: "doc.on.doc")
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "复制", bundle: .riffet))
+            }
+        }
+        .padding(.vertical, RiffetMetrics.floatingGap / 4)
+    }
+
+    private func copy() {
+        UIPasteboard.general.string = row.copy ?? row.name
+        RiffetToastCenter.shared.show(String(localized: "已复制", bundle: .riffet), kind: .success)
+    }
+}
+
+private struct SlashQueryStatusOverlay: View {
+    let loading: Bool
+    let error: String?
+    let emptyMessage: String
+    let onRetry: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error {
+                VStack(spacing: 10) {
+                    Text(error).riffetFont(.caption).foregroundStyle(palette.danger).multilineTextAlignment(.center)
+                    Button(String(localized: "重试", bundle: .riffet)) { onRetry() }
+                        .buttonStyle(.bordered)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView(emptyMessage, systemImage: "list.bullet")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(palette.bg)
+    }
+}
+
+private struct SlashQueryDirectory: View {
+    let skills: Bool
+    let session: Session
+    let workbench: Workbench
+    let extraCommands: [NativeSlashItem]
+    @State private var catalog: NativeSlashCatalog?
+    @State private var loadError: String?
+    @State private var loading = true
+    @State private var retry = 0
+    @State private var query = ""
+    @Environment(\.palette) private var palette
+
+    private var api: RiffetApi? { workbench.apiForServer(workbench.serverOf(session.id)) }
+
+    private var rows: [SlashQueryRow] {
+        if skills {
+            return (catalog?.items ?? []).filter { $0.isSkill }.map { item in
+                let disabled = session.extensionsOff?.contains("skill:\(item.name)") ?? false
+                return SlashQueryRow(
+                    name: "/\(item.name)",
+                    detail: item.description,
+                    meta: disabled ? String(localized: "已停用", bundle: .riffet) : item.hint,
+                    copy: "/\(item.name)"
+                )
+            }
+        }
+        let local = extraCommands.filter { isLocalSlash(name: $0.name, args: "", catalog: catalog) }
+        let localNames = Set(local.map { $0.name.lowercased() })
+        let provider = (catalog?.items ?? []).filter { !$0.isSkill && !localNames.contains($0.name.lowercased()) }
+        return local.map { SlashQueryRow(name: "/\($0.name)", detail: $0.description, meta: $0.hint, copy: "/\($0.name)") }
+            + provider.map { SlashQueryRow(name: "/\($0.name)", detail: $0.description, meta: $0.hint, copy: "/\($0.name)") }
+    }
+
+    private var visible: [SlashQueryRow] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return rows }
+        return rows.filter { row in
+            [row.name, row.detail ?? "", row.meta ?? ""].contains { $0.lowercased().contains(needle) }
+        }
+    }
+
+    var body: some View {
+        RiffetList {
+            if let reason = catalog?.reason, !reason.isEmpty {
+                Section {
+                    Text(String(localized: "命令目录未完整加载", bundle: .riffet))
+                        .riffetFont(.caption).foregroundStyle(palette.fg3)
+                }
+            }
+            ForEach(visible) { row in SlashQueryRowView(row: row) }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: String(localized: "搜索", bundle: .riffet))
+        .overlay {
+            if rows.isEmpty {
+                SlashQueryStatusOverlay(
+                    loading: loading,
+                    error: loadError,
+                    emptyMessage: skills
+                        ? String(localized: "当前会话没有可用技能", bundle: .riffet)
+                        : String(localized: "没有可用命令", bundle: .riffet),
+                    onRetry: { retry += 1 }
+                )
+            }
+        }
+        .task(id: retry) { await load() }
+    }
+
+    private func load() async {
+        guard let api else {
+            loadError = String(localized: "未连接服务器", bundle: .riffet)
+            loading = false
+            return
+        }
+        loading = true
+        loadError = nil
+        do {
+            let result = try await api.agentSlashCatalog(
+                agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
+            try Task.checkCancellation()
+            catalog = result
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled { loadError = error.riffetMessage }
+        }
+        loading = false
+    }
+}
+
+private struct SlashMcpDirectory: View {
+    let session: Session
+    let workbench: Workbench
+    @State private var extensions: LoadedExtensions?
+    @State private var loadError: String?
+    @State private var loading = true
+    @State private var retry = 0
+    @State private var query = ""
+    @Environment(\.palette) private var palette
+
+    private var api: RiffetApi? { workbench.apiForServer(workbench.serverOf(session.id)) }
+
+    private var rows: [SlashQueryRow] {
+        guard let data = extensions else { return [] }
+        let disabled = String(localized: "已停用", bundle: .riffet)
+        let toolsText = { (count: Int?) -> String? in
+            guard let count, count > 0 else { return nil }
+            return String(localized: "\(count) 个工具", bundle: .riffet)
+        }
+        if let runtime = data.runtimeMcp {
+            return runtime.map { item in
+                let state: String
+                switch item.state.lowercased() {
+                case "loaded", "connected", "ready", "active": state = String(localized: "已连接", bundle: .riffet)
+                case "error", "failed": state = String(localized: "连接异常", bundle: .riffet)
+                case "pending", "connecting": state = String(localized: "待连接", bundle: .riffet)
+                default: state = String(localized: "状态未知", bundle: .riffet)
+                }
+                return SlashQueryRow(
+                    name: item.name,
+                    detail: item.enabled?.boolValue == false ? disabled : state,
+                    meta: toolsText(item.tools?.intValue)
+                )
+            }
+        }
+        return data.mcp.map { item in
+            let off = session.extensionsOff?.contains("mcp:\(item.name)") ?? false
+            return SlashQueryRow(name: item.name, detail: off ? disabled : nil, meta: toolsText(item.tools?.intValue))
+        }
+    }
+
+    private var visible: [SlashQueryRow] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return rows }
+        return rows.filter { row in
+            [row.name, row.detail ?? "", row.meta ?? ""].contains { $0.lowercased().contains(needle) }
+        }
+    }
+
+    var body: some View {
+        RiffetList {
+            if let data = extensions {
+                Section {
+                    Text(note(data))
+                        .riffetFont(.caption).foregroundStyle(palette.fg3)
+                }
+            }
+            ForEach(visible) { row in SlashQueryRowView(row: row) }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: String(localized: "搜索", bundle: .riffet))
+        .overlay {
+            if rows.isEmpty {
+                SlashQueryStatusOverlay(
+                    loading: loading,
+                    error: loadError,
+                    emptyMessage: String(localized: "没有 MCP 服务", bundle: .riffet),
+                    onRetry: { retry += 1 }
+                )
+            }
+        }
+        .task(id: retry) { await load() }
+    }
+
+    private func note(_ data: LoadedExtensions) -> String {
+        let scope = data.runtimeMcp != nil
+            ? String(localized: "当前会话", bundle: .riffet)
+            : String(localized: "启动配置", bundle: .riffet)
+        guard let date = ServerTime.date(data.checkedAt) else { return scope }
+        let when = date.formatted(.relative(presentation: .named))
+        return "\(scope) · \(when)"
+    }
+
+    private func load() async {
+        guard let api else {
+            loadError = String(localized: "未连接服务器", bundle: .riffet)
+            loading = false
+            return
+        }
+        loading = true
+        loadError = nil
+        do {
+            let result = try await api.loadedSessionExtensions(
+                agentId: session.agentID, profileId: session.backendProfileId, sessionId: session.id)
+            try Task.checkCancellation()
+            extensions = result
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled { loadError = error.riffetMessage }
+        }
+        loading = false
+    }
+}
+
+private struct SlashUsageView: View {
+    let session: Session
+    let workbench: Workbench
+    let modelCatalog: [ModelInfo]
+    @State private var usage: NativeBackendUsage?
+    @State private var loadError: String?
+    @State private var loading = true
+    @State private var retry = 0
+    @Environment(\.palette) private var palette
+
+    private var api: RiffetApi? { workbench.apiForServer(workbench.serverOf(session.id)) }
+
+    var body: some View {
+        Group {
+            if loading && usage == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError, usage == nil {
+                VStack(spacing: 10) {
+                    Text(loadError).riffetFont(.caption).foregroundStyle(palette.danger)
+                    Button(String(localized: "重试", bundle: .riffet)) { retry += 1 }.buttonStyle(.bordered)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let usage {
+                RiffetList {
+                    if let account = usage.account {
+                        Section { ModelAccountUsageSummary(account: account) }
+                    }
+                    let modelKeys = usage.models.keys.sorted()
+                    if !modelKeys.isEmpty {
+                        Section(String(localized: "模型", bundle: .riffet)) {
+                            ForEach(modelKeys, id: \.self) { key in
+                                let status = usage.models[key]
+                                HStack(spacing: RiffetMetrics.floatingGap) {
+                                    Text(modelName(key)).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if let label = modelUsageLabel(status), !label.isEmpty {
+                                        Text(label).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if usage.account == nil && modelKeys.isEmpty {
+                        Section {
+                            Text(String(localized: "暂无额度数据", bundle: .riffet))
+                                .riffetFont(.caption).foregroundStyle(palette.fg3)
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView(String(localized: "暂无额度数据", bundle: .riffet), systemImage: "gauge")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: retry) { await load() }
+    }
+
+    private func modelName(_ key: String) -> String {
+        modelCatalog.first { $0.value == key }?.name ?? key
+    }
+
+    private func load() async {
+        guard let api else {
+            loadError = String(localized: "未连接服务器", bundle: .riffet)
+            loading = false
+            return
+        }
+        loading = true
+        loadError = nil
+        do {
+            let profileId = session.backendProfileId
+            // Matches web ProviderUsage: a profile-scoped read is global account quota; otherwise pin the session.
+            let result: NativeBackendUsage
+            if let profileId {
+                result = try await api.agentUsage(
+                    agentId: session.agentID, projectId: nil, profileId: profileId, sessionId: nil, global: true)
+            } else {
+                result = try await api.agentUsage(
+                    agentId: session.agentID, projectId: nil, profileId: nil, sessionId: session.id, global: false)
+            }
+            try Task.checkCancellation()
+            usage = result
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled { loadError = error.riffetMessage }
+        }
+        loading = false
+    }
+}
+
+private struct SlashPermissionsView: View {
+    let session: Session
+    let workbench: Workbench
+    let catalog: NativeBackendCatalogEntry?
+    @State private var selected: String?
+    @State private var pending = false
+    @State private var error: String?
+    @Environment(\.palette) private var palette
+
+    private var api: RiffetApi? { workbench.apiForServer(workbench.serverOf(session.id)) }
+    private var options: [NativeBackendOption] { catalog?.capabilities.permissions ?? [] }
+    private var current: String? {
+        selected ?? NativeConfigurationSummary.approval(
+            status: workbench.status, agent: session.agentID, sessionApproval: session.approval)
+    }
+
+    var body: some View {
+        RiffetList {
+            ForEach(options, id: \.id) { option in
+                Button { Task { await choose(option.id) } } label: {
+                    HStack(spacing: RiffetMetrics.floatingGap) {
+                        Text(NativeConfigurationSummary.permissionTitle(option.id, agent: session.agentID, label: option.label))
+                            .riffetFont(.body).foregroundStyle(palette.fg)
+                        Spacer(minLength: 8)
+                        if current == option.id {
+                            Image(systemName: "checkmark").foregroundStyle(palette.accent)
+                        }
+                        if pending && selected == option.id { ProgressView() }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(pending)
+            }
+            if let error {
+                Section { Text(error).riffetFont(.caption).foregroundStyle(palette.danger) }
+            }
+        }
+        .overlay {
+            if options.isEmpty {
+                ContentUnavailableView(String(localized: "当前会话不支持切换权限模式", bundle: .riffet), systemImage: "checkmark.shield")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func choose(_ id: String) async {
+        guard let api, !pending else { return }
+        pending = true
+        error = nil
+        do {
+            _ = try await api.nativeSetApproval(id: session.id, approval: id)
+            selected = id
+        } catch {
+            if !Task.isCancelled { error = error.riffetMessage }
+        }
+        pending = false
+    }
+}

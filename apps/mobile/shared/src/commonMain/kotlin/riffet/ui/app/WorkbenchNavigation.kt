@@ -228,6 +228,10 @@ internal fun memberPaneEntries(
             navigation.detailsOpen = false
             if (target.id != currentSessionId) openSession(target)
         },
+        onEdit = {
+            navigation.detailsOpen = false
+            navigation.pages.push(RiffetPage.EditMember(member))
+        },
         onPin = { pinned -> write { store.applyTeamMember(api.setTeamMemberPinned(member.id, pinned)) } },
         onArchive = {
             val visit = navigation.visit

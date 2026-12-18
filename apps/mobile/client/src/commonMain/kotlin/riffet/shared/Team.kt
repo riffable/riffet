@@ -6,8 +6,15 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import riffet.contracts.AgentMember
+import riffet.contracts.AgentMemberAvatarInput
+import riffet.contracts.AgentMemberBudget
+import riffet.contracts.AgentMemberCapabilities
 import riffet.contracts.AgentMemberCreate
+import riffet.contracts.AgentMemberMemorySettings
+import riffet.contracts.AgentMemberScope
+import riffet.contracts.AgentMemberTarget
 import riffet.contracts.AgentMemberUpdate
+import riffet.contracts.AgentMemberUserProfile
 import riffet.contracts.AssistantDelegation
 import riffet.contracts.AssistantDelegations
 import riffet.contracts.AssistantInstructions
@@ -36,6 +43,50 @@ private data class AgentMemberFiles(val files: List<AgentMemberFile> = emptyList
 /** `POST /api/team/members`. */
 @Throws(Exception::class)
 suspend fun RiffetApi.createTeamMember(input: AgentMemberCreate): AgentMember = post("/api/team/members", wireBody(input)).decode()
+
+/** Diff against the snapshot the editor opened. The server merges individual target and permission keys. */
+@Throws(Exception::class)
+suspend fun RiffetApi.updateTeamMember(
+    member: AgentMember, name: String, description: String, emoji: String?,
+    scope: AgentMemberScope, sessionMode: String, target: AgentMemberTarget?,
+    capabilities: AgentMemberCapabilities, dispatch: String, consolidation: Boolean,
+    dailyRuns: Int, toolGroups: List<String>?,
+): AgentMember {
+    val previous = member.target
+    val selection = target?.let {
+        buildJsonObject {
+            fun field(key: String, old: String?, value: String?) {
+                val next = value?.takeIf(String::isNotBlank)
+                if (old != next) put(key, next?.let(::JsonPrimitive) ?: JsonNull)
+            }
+            field("backendId", previous?.backendId, it.backendId)
+            field("profileId", previous?.profileId, it.profileId)
+            field("model", previous?.model, it.model)
+            field("permissionMode", previous?.permissionMode, it.permissionMode)
+        }.takeIf { changes -> changes.isNotEmpty() }
+    }
+    val permissions = buildJsonObject {
+        val old = member.capabilities
+        if (capabilities.workspace != old.workspace) put("workspace", JsonPrimitive(capabilities.workspace))
+        if (capabilities.orchestrate != old.orchestrate) put("orchestrate", JsonPrimitive(capabilities.orchestrate))
+        if (capabilities.delegations != old.delegations) put("delegations", JsonPrimitive(capabilities.delegations))
+        if (capabilities.workbenchAdmin != old.workbenchAdmin) put("workbenchAdmin", JsonPrimitive(capabilities.workbenchAdmin))
+    }
+    val changes = AgentMemberUpdate(
+        name = name.trim().takeIf { it != member.name },
+        description = description.trim().takeIf { it != member.description.orEmpty() },
+        avatar = emoji?.takeIf { it.isNotBlank() && it != member.avatar?.value }?.let { AgentMemberAvatarInput("emoji", it) },
+        scope = scope.takeIf { it != member.scope },
+        sessionMode = sessionMode.takeIf { it != member.sessionMode },
+        target = selection,
+        capabilities = permissions.takeIf { it.isNotEmpty() },
+        dispatch = dispatch.takeIf { it != (member.dispatch ?: "edits") },
+        memory = AgentMemberMemorySettings(consolidation).takeIf { it != member.memory },
+        budget = AgentMemberBudget(dailyRuns).takeIf { it != member.budget },
+        toolGroups = toolGroups?.takeIf { it != member.toolGroups.orEmpty() },
+    )
+    return patch("/api/team/members/${member.id.enc()}", wireBody(changes)).decode()
+}
 
 @Throws(Exception::class)
 suspend fun RiffetApi.setTeamMemberPinned(id: String, pinned: Boolean): AgentMember =
@@ -72,6 +123,18 @@ suspend fun RiffetApi.saveMemberInstructions(id: String, text: String?): Assista
 
 @Throws(Exception::class)
 suspend fun RiffetApi.memberMemory(id: String): AssistantMemory = get("/api/team/members/${id.enc()}/memory").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.forgetTeamMemberMemory(id: String, name: String) {
+    delete("/api/team/members/${id.enc()}/memory/${name.enc()}").discard()
+}
+
+@Throws(Exception::class)
+suspend fun RiffetApi.teamUserProfile(): AgentMemberUserProfile = get("/api/team/user-profile").decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.saveTeamUserProfile(text: String): AgentMemberUserProfile =
+    put("/api/team/user-profile", buildJsonObject { put("text", JsonPrimitive(text)) }).decode()
 
 @Throws(Exception::class)
 suspend fun RiffetApi.memberFiles(id: String): List<AgentMemberFile> =

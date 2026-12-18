@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="member_config_edit_title">Edit member</string>
+    <string name="member_config_description">Bio</string>
+    <string name="member_config_workspace">Code workspace access</string>
+    <string name="member_config_orchestrate">Orchestration</string>
+    <string name="member_config_orchestrate_desc">Assigns tasks to members and Agents and follows them up</string>
+    <string name="member_config_dispatch">Before starting tasks</string>
+    <string name="member_config_dispatch_edits">Ask before edits</string>
+    <string name="member_config_dispatch_all">Ask every time</string>
+    <string name="member_config_delegations">Delegations</string>
+    <string name="member_config_delegations_desc">Create scheduled or event-driven background runs</string>
+    <string name="member_config_workbench_admin">Workbench admin</string>
+    <string name="member_config_workbench_admin_desc">Read status and adjust appearance settings</string>
+    <string name="member_config_consolidation">Memory consolidation</string>
+    <string name="member_config_consolidation_desc">Nightly, and before the main conversation is compacted</string>
+    <string name="member_config_daily_runs">Daily run limit</string>
+    <string name="member_config_daily_runs_hint">1–%1$d runs</string>
+    <string name="member_config_name_required">Enter a member name</string>
+    <string name="member_config_project_required">Select a project</string>
+    <string name="member_config_daily_runs_invalid">Daily run limit must be a whole number from 1 to %1$d</string>
+    <string name="member_config_tool_groups">Tool groups</string>
+</resources>

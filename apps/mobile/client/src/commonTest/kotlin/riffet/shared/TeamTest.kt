@@ -1,10 +1,19 @@
 package riffet.shared
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMemberScope
+import riffet.contracts.AgentMemberTarget
+import riffet.contracts.RiffetJson
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionKind
@@ -19,6 +28,49 @@ class TeamTest {
         id = "member-a", name = "Assistant", scope = AgentMemberScope("personal"),
         sessionMode = "continuous", projectId = assistantProject.id, createdAt = time, updatedAt = time,
     )
+
+    @Test fun memberPatchOmitsUntouchedSettingsAndExplicitlyClearsAnOldModel() = runTest {
+        val target = AgentMemberTarget("claude", "personal", "old", "default")
+        val original = member.copy(target = target, description = "old", toolGroups = listOf("device:one"))
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            assertEquals("/api/team/members/member-a", request.url.encodedPath)
+            val json = RiffetJson.instance
+            assertEquals(json.parseToJsonElement(
+                """{"description":"","target":{"model":null},"capabilities":{"delegations":true},"toolGroups":[]}"""
+            ), json.parseToJsonElement((request.body as TextContent).text))
+            respond(json.encodeToString(AgentMember.serializer(), member.copy(name = "Renamed elsewhere")))
+        }) { installRiffetClient() }
+        try {
+            val saved = RiffetApi(http, "http://entry").updateTeamMember(
+                original, original.name, "", null, original.scope, original.sessionMode, target.copy(model = null),
+                original.capabilities.copy(delegations = true), "edits", true, 0, emptyList(),
+            )
+            assertEquals("Renamed elsewhere", saved.name)
+        } finally { http.close() }
+    }
+
+    @Test fun forgettingOneNoteAndClearingTheSharedProfileUseSeparateResources() = runTest {
+        val http = HttpClient(MockEngine { request ->
+            when (request.method) {
+                HttpMethod.Delete -> {
+                    assertEquals("/api/team/members/member-a/memory/one%20%23two.md", request.url.encodedPath)
+                    respond("", HttpStatusCode.NoContent)
+                }
+                HttpMethod.Put -> {
+                    assertEquals("/api/team/user-profile", request.url.encodedPath)
+                    assertEquals("""{"text":""}""", (request.body as TextContent).text)
+                    respond("""{"text":"","maxChars":1000}""")
+                }
+                else -> error("Unexpected request")
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry")
+            api.forgetTeamMemberMemory(member.id, "one #two.md")
+            assertEquals("", api.saveTeamUserProfile("").text)
+        } finally { http.close() }
+    }
 
     @Test
     fun `member calls stay out of the main list and ordinary calls require listed or pinned while caller is live`() {

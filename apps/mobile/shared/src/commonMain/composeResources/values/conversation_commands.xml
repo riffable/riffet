@@ -1,0 +1,5 @@
+<resources>
+    <string name="slash_fast">切换快速模式（用量更高）</string>
+    <string name="slash_btw">针对最近的回答另开讨论</string>
+    <string name="slash_question">问题</string>
+</resources>

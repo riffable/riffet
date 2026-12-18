@@ -205,6 +205,9 @@ internal fun SessionDetailsPane(
     var taskStatusOpen by remember(current.id) { mutableStateOf(false) }
     var taskStatusBusy by remember(current.id) { mutableStateOf(false) }
     var deletingMember by remember(current.id) { mutableStateOf(false) }
+    var scheduledMessages by remember(current.id, api) { mutableStateOf(false) }
+    var sharing by remember(current.id, api) { mutableStateOf(false) }
+    var forkHandoff by remember(current.id) { mutableStateOf<ForkHandoffMode?>(null) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
     // Nothing left to list: fall back to the first level.
     val shownAll = showAll?.takeIf {
@@ -488,12 +491,13 @@ internal fun SessionDetailsPane(
     }
 
     if (contextOpen && context != null) {
+        val compact = riffet.ui.composer.compactPrompt(detail?.capabilities, null)
         val canCompact = current.archivedAt == null && current.terminalHold == null && !quickChat && connection is RiffetConnectionState.Live
         riffet.ui.pickers.ContextBreakdownSheet(
             usage = context!!,
             onDismiss = { contextOpen = false },
-            onCompact = if (canCompact) ({
-                terminalScope.launch { store.enqueue("/compact", emptyList(), emptyList()) }
+            onCompact = if (canCompact && compact != null) ({
+                terminalScope.launch { store.enqueueCompaction(current, compact) }
             }) else null,
         )
     }
@@ -559,6 +563,10 @@ internal fun SessionDetailsPane(
             mark = { if (member != null) riffet.ui.team.MemberAvatar(member.member, SidePaneSheetMark.dp) else AgentGlyph(backendWire, SidePaneSheetMark.dp) },
             onDismiss = { moreOpen = false },
         ) { act ->
+            if (api != null) {
+                SheetActionRow(stringResource(Res.string.scheduled_messages_entry), RiffetIcons.Clock,
+                    enabled = connection is RiffetConnectionState.Live, onClick = { act { scheduledMessages = true } })
+            }
             if (task != null && api != null) {
                 TaskStatusActionRow(task = task, enabled = !taskStatusBusy, onClick = { act { taskStatusOpen = true } })
             }
@@ -578,13 +586,34 @@ internal fun SessionDetailsPane(
             if (canReopenCli) SheetActionRow(stringResource(Res.string.session_resume), RiffetIcons.Refresh, enabled = !resumingCli && writeBlocked == null, onClick = { act(reopenCli) })
             if (canResume) SheetActionRow(stringResource(Res.string.session_resume_title), RiffetIcons.SquareTerminal, onClick = { act { resumeOpen = true } })
             if (member != null) {
-                riffet.ui.team.MemberPinRow(member, act)
+                riffet.ui.team.MemberSettingsRows(member, act)
                 // A member's tiles are its own; the conversation's destinations are here instead.
                 tools.forEach { tool -> SheetActionRow(tool.label, tool.icon, enabled = tool.enabled, onClick = { act(tool.onClick) }) }
                 riffet.ui.team.MemberDeleteRow(member, act) { deletingMember = true }
-            } else if (onDelete != null) {
-                PaneSheetGap()
-                SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = !deleteBusy, onClick = { act(onDelete) })
+            } else {
+                // Fork/handoff start another conversation; the assistant's and archived ones do not offer them (web parity).
+                if (api != null && !inAssistant && current.archivedAt == null) {
+                    PaneSheetGap()
+                    SheetActionRow(
+                        stringResource(Res.string.fork_handoff_fork_entry), RiffetIcons.Branch,
+                        onClick = { act { forkHandoff = ForkHandoffMode.FORK } },
+                    )
+                    // An already handed-off conversation keeps no second handoff entry.
+                    if (current.handedOffTo == null) {
+                        SheetActionRow(
+                            stringResource(Res.string.fork_handoff_handoff_entry), RiffetIcons.ArrowRightLeft,
+                            onClick = { act { forkHandoff = ForkHandoffMode.HANDOFF } },
+                        )
+                    }
+                    SheetActionRow(
+                        stringResource(Res.string.fork_handoff_share_entry), RiffetIcons.ExternalLink,
+                        onClick = { act { sharing = true } },
+                    )
+                }
+                if (onDelete != null) {
+                    PaneSheetGap()
+                    SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = !deleteBusy, onClick = { act(onDelete) })
+                }
             }
         }
     }
@@ -612,6 +641,32 @@ internal fun SessionDetailsPane(
     }
     if (member != null) riffet.ui.team.MemberDeleteDialog(member, deletingMember) { deletingMember = false }
     if (resumeOpen && api != null) TerminalResumeDialog(api = api, sessionId = current.id, onDismiss = { resumeOpen = false })
+    if ((sharing || scheduledMessages) && api != null) {
+        val target = remember(api, current.id, agentServer) { api.forServer(agentServer.ifEmpty { api.serverOf(current.id) }) }
+        androidx.compose.runtime.key(target, current.id) {
+            if (sharing) SessionShareSheet(target, current.id, current.title, onDismiss = { sharing = false })
+            if (scheduledMessages) riffet.ui.composer.ScheduledMessagesSheet(target, current.id) { scheduledMessages = false }
+        }
+    }
+    forkHandoff?.let { mode ->
+        val actionApi = api
+        if (actionApi != null) {
+            ForkHandoffSheet(
+                api = actionApi,
+                serverId = agentServer.ifEmpty { actionApi.serverOf(current.id) },
+                session = current,
+                mode = mode,
+                working = running,
+                onDismiss = { forkHandoff = null },
+                // Reuse the call-session route: the host closes the drawer and opens the created conversation.
+                onLaunched = { launched ->
+                    forkHandoff = null
+                    store.applySession(launched)
+                    onOpenCall(launched)
+                },
+            )
+        }
+    }
 }
 
 /** The head's mark for a conversation: the Agent's own, with a small turning arc on its lower right while it runs. */

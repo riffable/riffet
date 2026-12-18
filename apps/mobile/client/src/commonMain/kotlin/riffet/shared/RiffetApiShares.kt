@@ -91,3 +91,14 @@ fun ShareDraft.localizedWarnings(): List<String> = warnings.mapIndexed { index, 
     val ref = warningRefs?.getOrNull(index)
     riffet.i18n.L10n.serverError(ref?.code, ref?.params.orEmpty().mapValues { it.value.content }, message)
 }
+
+/** Only relative files in this frozen snapshot may be read by the preview. */
+suspend fun <T> RiffetApi.streamShareFile(
+    draftId: String, segments: List<String>, range: String?, read: suspend (SiteResourceResponse) -> T,
+): T {
+    fun valid(value: String) = value.isNotEmpty() && value != "." && value != ".." &&
+        value.none { it == '/' || it == '\\' || it == '%' || it.isISOControl() }
+    require(valid(draftId) && segments.isNotEmpty() && segments.all(::valid))
+    val path = "/api/shares/drafts/${draftId.enc()}/files/" + segments.joinToString("/") { it.enc() }
+    return streamGet(path, emptyList(), seekable = range != null, range = range) { read(it.siteResource()) }
+}

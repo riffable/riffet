@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sq_usage_title">Account usage</string>
+    <string name="sq_mcp_title">MCP servers</string>
+    <string name="sq_skills_title">Session skills</string>
+    <string name="sq_help_title">Commands</string>
+    <string name="sq_search">Search</string>
+    <string name="sq_no_skills">No skills available in this session</string>
+    <string name="sq_no_commands">No commands available</string>
+    <string name="sq_no_match">No matches</string>
+    <string name="sq_no_mcp">No MCP servers</string>
+    <string name="sq_no_usage">No usage data yet</string>
+    <string name="sq_mcp_connected">Connected</string>
+    <string name="sq_mcp_error">Connection error</string>
+    <string name="sq_mcp_pending">Waiting to connect</string>
+    <string name="sq_mcp_unknown">Status unknown</string>
+    <string name="sq_disabled">Disabled</string>
+    <string name="sq_mcp_tools">%1$d tools</string>
+    <string name="sq_mcp_session_scope">Current session</string>
+    <string name="sq_mcp_config_scope">Startup configuration</string>
+    <string name="sq_mcp_unavailable">Can’t read this session’s MCP status right now</string>
+    <string name="sq_load_failed">Couldn’t load. Try again.</string>
+    <string name="sq_catalog_incomplete">Command catalog not fully loaded</string>
+    <string name="sq_fetched_just_now">Updated just now</string>
+    <string name="sq_fetched_ago">Updated %1$s ago</string>
+    <string name="sq_usage_models">Models</string>
+</resources>

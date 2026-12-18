@@ -71,6 +71,7 @@ import riffet_mobile.shared.generated.resources.session_details
 import riffet_mobile.shared.generated.resources.session_files
 import riffet_mobile.shared.generated.resources.session_permission
 import riffet_mobile.shared.generated.resources.team_archive
+import riffet_mobile.shared.generated.resources.member_config_edit_title
 import riffet_mobile.shared.generated.resources.team_called_by
 import riffet_mobile.shared.generated.resources.team_delete
 import riffet_mobile.shared.generated.resources.team_delete_message
@@ -96,6 +97,7 @@ internal class MemberPaneEntries(
     /** The open conversation, marked 当前 in the list. */
     val currentSessionId: String?,
     val onOpenSession: (Session) -> Unit,
+    val onEdit: () -> Unit,
     val onPin: (Boolean) -> Unit,
     /** Takes the member out of the list, which leaves its page. */
     val onArchive: () -> Unit,
@@ -201,9 +203,10 @@ internal fun MemberPaneFacts(entries: MemberPaneEntries, store: SessionStore, mo
     }
 }
 
-/** 置顶成员 / 取消置顶成员 in a ⋯ sheet. */
+/** Shared by the standalone and conversation panes. */
 @Composable
-internal fun MemberPinRow(entries: MemberPaneEntries, act: (() -> Unit) -> Unit) {
+internal fun MemberSettingsRows(entries: MemberPaneEntries, act: (() -> Unit) -> Unit) {
+    SheetActionRow(stringResource(Res.string.member_config_edit_title), RiffetIcons.Pencil, onClick = { act(entries.onEdit) })
     val pinned = entries.member.pinned == true
     SheetActionRow(
         stringResource(if (pinned) Res.string.team_unpin_member else Res.string.team_pin_member),
@@ -308,7 +311,7 @@ internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStor
         onDismiss = { moreOpen = false },
     ) { act ->
         SheetActionRow(stringResource(Res.string.team_archive), RiffetIcons.Archive, onClick = { act(entries.onArchive) })
-        MemberPinRow(entries, act)
+        MemberSettingsRows(entries, act)
         MemberDeleteRow(entries, act) { deleting = true }
     }
     MemberDeleteDialog(entries, deleting) { deleting = false }

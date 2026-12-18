@@ -7,6 +7,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - The Web plugin center now has category tabs and cards showing each plugin’s icon, source, and version. Disabled plugins stay in their category.
+- On Android and iPhone, edit team member settings, delete individual memories, and update the About me profile shared with your team.
+- On Android and iPhone, create pull requests, check CI, send inline reviews, and merge worktrees. You can also search terminal history, send signals to process groups, and reschedule or cancel pending messages.
+- On Android and iPhone, schedule messages, fork or hand off a conversation, preview and share it, and grant or revoke agent input in a standalone terminal. Use `/help` to see conversation commands.
+- On Android and iPhone, `/compact` stays in the conversation and uses `/summarize` for Cursor.
 - You can archive or delete the former personal assistant like any team member. Deleted members stay deleted after a restart, and new installations start with an empty team.
 - Existing conversations now show models added in provider settings. Claude Code and Codex can switch model families across compatible providers without starting a new conversation. On the web, model search covers all those providers.
 - Floating panels now show a quiet grab bar in a slim strip above the tab row, marking the panel as draggable. Dragging and resizing the floating panel also move it on the compositor instead of relaying out the heavy panel and its shadow each frame, so it follows the pointer more smoothly.

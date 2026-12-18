@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Inline review on the diff page -->
+    <string name="git_review_add_cd">给这一行添加评论</string>
+    <string name="git_review_edit_cd">编辑这一行的评论</string>
+    <string name="git_review_add_title">添加评论</string>
+    <string name="git_review_edit_title">编辑评论</string>
+    <string name="git_review_placeholder">希望 Agent 怎么改？</string>
+    <string name="git_review_add">添加</string>
+    <string name="git_review_save">保存</string>
+    <string name="git_review_cancel">取消</string>
+    <string name="git_review_list_title">待发送评论</string>
+    <string name="git_review_edit">编辑</string>
+    <string name="git_review_delete_cd">删除评论</string>
+    <string name="git_review_clear">清空</string>
+    <string name="git_review_send">发送给 Agent</string>
+    <string name="git_review_count_one">%1$d 条评论</string>
+    <string name="git_review_count_other">%1$d 条评论</string>
+    <string name="git_review_sent_one">已发送 %1$d 条评论</string>
+    <string name="git_review_sent_other">已发送 %1$d 条评论</string>
+    <string name="git_review_send_failed">评论发送失败</string>
+    <string name="git_review_need_session">从会话打开项目后才能发送</string>
+</resources>

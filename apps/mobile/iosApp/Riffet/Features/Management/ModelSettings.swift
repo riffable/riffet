@@ -257,6 +257,7 @@ struct TaskBoardSettingsView: View {
 /// 团队: the capability packs every member shares and the delegations members follow.
 struct AssistantSettingsView: View {
     let workbench: Workbench
+    @State private var editingProfile = false
     @State private var setup = AssistantSetup()
     @State private var usage: AssistantRunUsage?
     @State private var saving = false
@@ -267,6 +268,12 @@ struct AssistantSettingsView: View {
     var body: some View {
         let active = setup.delegations?.filter { $0.state == "active" }.count
         RiffetForm {
+            Section {
+                Button { editingProfile = true } label: {
+                    SettingsRowLabel(title: String(localized: "关于我（USER.md）", bundle: .riffet))
+                }
+                .disabled(workbench.api == nil)
+            }
             if !setup.packs.isEmpty {
                 Section {
                     ForEach(setup.packs, id: \.id) { pack in
@@ -297,6 +304,9 @@ struct AssistantSettingsView: View {
             }
         } message: { Text(String(localized: "它的文件夹会删除，可以从个人助理目录的提交历史找回", bundle: .riffet)) }
         .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $editingProfile) {
+            if let api = workbench.api { TeamProfileEditor(api: api) }
+        }
         .task { await setup.refresh(workbench.api) }
         .task { await loadUsage() }
     }
@@ -329,5 +339,63 @@ struct AssistantSettingsView: View {
     private func loadUsage() async {
         guard let api = workbench.api else { return }
         if let value = try? await api.teamRunUsage() { usage = value }
+    }
+}
+
+private struct TeamProfileEditor: View {
+    let api: RiffetApi
+    @State private var profile: AgentMemberUserProfile?
+    @State private var draft = ""
+    @State private var failure: String?
+    @State private var reload = 0
+
+    private var length: Int { draft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count }
+
+    var body: some View {
+        RiffetEditPage(
+            title: String(localized: "关于我（USER.md）", bundle: .riffet),
+            dirty: profile != nil && draft != profile?.text,
+            canSave: profile.map { length <= Int($0.maxChars) } ?? false,
+            save: save
+        ) {
+            if let profile {
+                RiffetNotice.section(.error, failure)
+                Section {
+                    TextEditor(text: $draft).riffetFont(.mono)
+                        .frame(minHeight: RiffetMetrics.hitTarget * 4)
+                } footer: {
+                    VStack(alignment: .leading, spacing: RiffetMetrics.footnoteGap) {
+                        Text(String(localized: "所有团队成员都能读取，清空后保存会恢复默认模板。", bundle: .riffet))
+                        Text(verbatim: "\(length)/\(profile.maxChars)")
+                    }
+                }
+            } else if let failure {
+                RiffetNotice.section(.error, failure, actionTitle: String(localized: "重试", bundle: .riffet)) { reload += 1 }
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: reload) {
+            guard profile == nil else { return }
+            failure = nil
+            do {
+                let saved = try await api.teamUserProfile()
+                try Task.checkCancellation()
+                profile = saved
+                draft = saved.text
+            } catch is CancellationError {
+                return
+            } catch { failure = error.riffetMessage }
+        }
+    }
+
+    private func save() async -> Bool {
+        do {
+            _ = try await api.saveTeamUserProfile(text: draft)
+            return true
+        } catch {
+            failure = error.riffetMessage
+            return false
+        }
     }
 }

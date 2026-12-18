@@ -887,6 +887,14 @@ export class BackendCatalog {
       catch (error) { reason = safeBackendReason(error instanceof Error ? error.message : 'Could not list skills', profile); }
     }
     let items = mergeSlashItems(builtins, discovered);
+    // Discovery may omit the compression command or its destination. Keep explicit routes and skills.
+    const compact = capabilities.compactCommand?.trim().replace(/^\//, '');
+    if (compact) {
+      const index = items.findIndex(item => item.name === compact);
+      const item = items[index];
+      if (!item) items.push({ name: compact, kind: 'command', result: 'conversation' });
+      else if (item.kind === 'command' && !item.path && !item.result) items[index] = { ...item, result: 'conversation' };
+    }
     // Standing continuous conversations (personal assistant & continuous team members) start a new
     // topic in place of opening a second conversation; keep `host.standing.newTopic` as the sole
     // source of truth so catalog and dispatch never diverge.

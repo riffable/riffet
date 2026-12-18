@@ -1,0 +1,4 @@
+<resources>
+    <string name="team_user_profile">关于我（USER.md）</string>
+    <string name="team_user_profile_scope">所有团队成员都能读取，清空后保存会恢复默认模板。</string>
+</resources>

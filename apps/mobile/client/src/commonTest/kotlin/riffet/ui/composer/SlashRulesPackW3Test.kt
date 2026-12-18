@@ -1,12 +1,26 @@
 package riffet.ui.composer
 
+import riffet.contracts.ModelConfigOption
+import riffet.contracts.ModelConfigOptionValue
+import riffet.contracts.ModelInfo
+import riffet.contracts.NativeBackendCapabilities
+import riffet.contracts.NativeBackendId
+import riffet.contracts.NativeInteractionTransport
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.NativeSlashItem
+import riffet.contracts.NativeSlashPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class SlashRulesPackW3Test {
+    private fun capabilities() = NativeBackendCapabilities(
+        backendId = NativeBackendId.CURSOR, label = "Cursor", interactionTransport = NativeInteractionTransport.BOTH,
+        supportsResume = true, supportsInterrupt = true, supportsHistory = true,
+        supportsModelSelection = true, supportsModeSelection = true, supportsPermissionSelection = true,
+        supportsTerminal = true, compactCommand = "summarize", slashPolicy = NativeSlashPolicy(result = "terminal"),
+    )
+
     @Test
     fun `slashTokenRanges highlights leading commands and inline skills only when supported`() {
         val items = listOf(
@@ -49,5 +63,51 @@ class SlashRulesPackW3Test {
         assertEquals(LeadingSlashCommand("plan", "重构路由"), parseLeadingSlashCommand("  /plan   重构路由  "))
         assertEquals(LeadingSlashCommand("context", ""), parseLeadingSlashCommand("/context"))
         assertNull(parseLeadingSlashCommand("hello /plan"))
+    }
+
+    @Test
+    fun `compact follows the provider spelling without opening a terminal`() {
+        val cursor = capabilities()
+        assertEquals(SlashRoute("/summarize Keep ABC", SlashSubmission.CONVERSATION),
+            routeSlash("/Compact Keep ABC", NativeSlashCatalog(), cursor, false))
+        assertEquals(SlashRoute("/compact", SlashSubmission.CONVERSATION),
+            routeSlash("/Compact", null, cursor.copy(compactCommand = "compact"), false))
+        assertEquals(SlashSubmission.CONVERSATION, slashSubmission("/compact", NativeSlashCatalog(slashPolicy = cursor.slashPolicy), null))
+        assertEquals(SlashSubmission.CONVERSATION, slashSubmission("/Compact", null, cursor.copy(compactCommand = null)))
+        assertNull(compactPrompt(cursor, NativeSlashCatalog(listOf(NativeSlashItem("summarize", kind = "skill")))))
+        assertEquals(SlashSubmission.TERMINAL, slashSubmission("/other", NativeSlashCatalog(), cursor))
+    }
+
+    @Test
+    fun `a local alias waits for discovery and yields to a skill`() {
+        val cursor = capabilities()
+        assertEquals(SlashSubmission.REJECT, slashSubmission("/compact", NativeSlashCatalog(reason = "offline"), cursor))
+        val skills = NativeSlashCatalog(listOf(NativeSlashItem("compact", kind = "skill"), NativeSlashItem("rename", kind = "skill")))
+        assertEquals(SlashRoute("/compact", SlashSubmission.MESSAGE), routeSlash("/compact", skills, cursor, false))
+        assertEquals(false, isLocalSlash("rename", "x", skills))
+        assertEquals(false, isLocalSlash("plan", "", null))
+    }
+
+    @Test
+    fun `only a bare new in a standing conversation gets the topic fallback`() {
+        val caps = capabilities()
+        assertEquals(SlashSubmission.CONVERSATION, routeSlash("/new", null, caps, true).submission)
+        assertEquals(SlashSubmission.TERMINAL, routeSlash("/new topic", null, caps, true).submission)
+        assertEquals(SlashSubmission.TERMINAL, routeSlash("/new", null, caps, false).submission)
+    }
+
+    @Test
+    fun `fast preserves effort and native queries own arguments`() {
+        val options = listOf("true", "false").map { ModelConfigOptionValue(it, it) }
+        val fast = ModelConfigOption("fast", "Fast", category = "model_config", type = "select", currentValue = "false", options = options)
+        val effort = ModelConfigOption("effort", "Effort", category = "thought_level", type = "select", currentValue = "low",
+            options = listOf("low", "high").map { ModelConfigOptionValue(it, it) })
+        val models = listOf(ModelInfo("test", "Test", listOf(effort, fast)))
+        val changed = fastSelection(models, "test[effort=high]", "on")
+        assertEquals(mapOf("fast" to "true", "effort" to "high"), riffet.ui.pickers.parseSelection(changed).params)
+        assertNull(fastSelection(models, "test", "other"))
+        val catalog = NativeSlashCatalog(listOf(NativeSlashItem("usage", result = "terminal")))
+        assertEquals(true, isLocalSlash("usage", "", catalog))
+        assertEquals(false, isLocalSlash("usage", "account", catalog))
     }
 }

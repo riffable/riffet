@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="member_memory_forget_title">忘掉「%1$s」？</string>
+    <string name="member_memory_forget">忘掉</string>
+    <string name="member_memory_forget_label">忘掉「%1$s」</string>
+    <string name="member_memory_forget_failed">无法删除</string>
+</resources>

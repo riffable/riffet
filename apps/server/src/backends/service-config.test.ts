@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ModelInfo, NativeInteraction, NativeRunConfig, Run, Session } from '../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeInteraction, NativeRunConfig, NativeSlashItem, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendDriver, NativeBackendProfileConfig as ProfileConfig } from './types.js';
 import { BackendCatalog } from './catalog.js';
@@ -390,8 +390,8 @@ describe('NativeBackendService controls after a pending provider is deleted', ()
 
 describe('NativeBackendService.slashCatalog', () => {
   function catalogService(
-    slashItems?: (host: unknown, proj: unknown, profile: unknown, sess?: { id: string; agentMemberId?: string }) => Promise<Array<{ name: string; kind: 'command' | 'skill'; description?: string }>>,
-    options: { startsNewTopic?: boolean; newTopic?: (sessionId: string, text: string) => boolean } = {},
+    slashItems?: (host: unknown, proj: unknown, profile: unknown, sess?: { id: string; agentMemberId?: string }) => Promise<NativeSlashItem[]>,
+    options: { startsNewTopic?: boolean; newTopic?: (sessionId: string, text: string) => boolean; compactCommand?: string } = {},
   ) {
     const driver = {
       id: 'claude',
@@ -404,6 +404,7 @@ describe('NativeBackendService.slashCatalog', () => {
         supportsModelSelection: false, supportsModeSelection: false, supportsPermissionSelection: false,
         slashCommands: [{ name: '/model', description: 'static', result: 'terminal' }, { name: 'permissions' }],
         inlineSkills: true,
+        ...(options.compactCommand ? { compactCommand: options.compactCommand } : {}),
       }),
       ...(slashItems ? { slashItems } : {}),
     } as unknown as NativeBackendDriver;
@@ -456,6 +457,18 @@ describe('NativeBackendService.slashCatalog', () => {
     const member = await service.catalog.slashCatalog('claude', project as never, undefined, memberSession);
     expect(member.items.map(item => item.name)).toEqual(['new', 'model', 'permissions', 'member-pm']);
     expect(member.items[0]).toMatchObject({ name: 'new', kind: 'command' });
+  });
+
+  it('routes compression to the conversation unless a skill owns the name', async () => {
+    const target = async (name: string, items: NativeSlashItem[]) => {
+      const service = catalogService(async () => items, { compactCommand: name });
+      const catalog = await service.catalog.slashCatalog('claude', project as never);
+      return catalog.items.filter(item => item.name === name);
+    };
+    expect(await target('compact', [])).toEqual([{ name: 'compact', kind: 'command', result: 'conversation' }]);
+    expect(await target('summarize', [{ name: 'summarize', kind: 'command' }])).toMatchObject([{ result: 'conversation' }]);
+    const skill = { name: 'compact', kind: 'skill' } as const;
+    expect(await target('compact', [skill])).toEqual([skill]);
   });
 });
 

@@ -102,7 +102,9 @@ internal fun homeConfigSummary(config: HomeConfig): String =
 
 /** The Agent and model panel for [config] alone, without the settings behind 更多设置: what a page that only picks them opens. */
 @Composable
-internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, settings: riffet.contracts.AppSettings?, onDismiss: () -> Unit) {
+internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, settings: riffet.contracts.AppSettings?,
+    onDismiss: () -> Unit, onUserChange: () -> Unit = {},
+) {
     LaunchedEffect(config, projectId, config.agent, config.catalogLoading, config.knownProfiles, config.providerCatalogsLoaded) {
         config.ensureProviderCatalogsLoaded(projectId)
     }
@@ -110,7 +112,7 @@ internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, setting
         items = agentChips(config.backends),
         selected = config.agent,
         onSelect = { name ->
-            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, projectId, settings) }
+            config.backends.firstOrNull { it.agent == name && it.available }?.let { config.selectAgent(it.agent, projectId, settings); onUserChange() }
         },
     )
     PickerSheet(page = Unit, onDismiss = onDismiss, depth = { 0 }) {
@@ -120,15 +122,15 @@ internal fun HomeConfigModelSheet(config: HomeConfig, projectId: String, setting
             catalogError = config.catalogError,
             selection = config.model,
             disabledReason = null,
-            onSelect = { config.model = it },
-            onParamChange = { config.model = it },
+            onSelect = { config.model = it; onUserChange() },
+            onParamChange = { config.model = it; onUserChange() },
             onRetryCatalog = { config.load(projectId, settings, force = true) },
             loadUsage = config.usageLoader(projectId),
             remembered = config.rememberedModels,
             groups = config.providerGroups(),
             activeProfileId = config.profileId,
             usageScopeKey = "${config.usageServerKey()}|${config.agent}|$projectId|${config.profileId.orEmpty()}",
-            onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection) },
+            onSelectChoice = { profileId, selection -> config.selectProviderModel(profileId, selection); onUserChange() },
             onRetryGroup = { profileId -> config.retryProviderCatalog(projectId, profileId) },
             agents = agents,
         )

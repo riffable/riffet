@@ -182,11 +182,13 @@ data class GitPanelState(
  */
 class GitPanelController(
     private val api: RiffetApi,
-    private val projectId: String,
-    private val sessionId: String?,
+    val projectId: String,
+    val sessionId: String?,
     private val scope: CoroutineScope,
     private val writeScope: CoroutineScope,
+    val project: riffet.contracts.Project? = null,
 ) {
+    val projectApi = api.forServer(api.serverOf(projectId) ?: api.serverOf(sessionId) ?: api.targetServerId)
     private val _state = MutableStateFlow(GitPanelState())
     val state: StateFlow<GitPanelState> = _state.asStateFlow()
 

@@ -16,6 +16,7 @@ import riffet.shared.DownloadCenter
 import riffet.shared.RiffetApi
 import riffet.shared.addTeamPack
 import riffet.shared.endTeamDelegation
+import riffet.shared.forgetTeamMemberMemory
 import riffet.shared.memberDelegations
 import riffet.shared.memberFiles
 import riffet.shared.memberInstructions
@@ -47,6 +48,12 @@ internal class AssistantSetup(private val api: RiffetApi?, private val scope: Co
         private set
     private var loaded = false
 
+    /**
+     * Ignore superseded memory reads: a refresh started before a delete (or before a newer refresh)
+     * must not land afterwards and restore the row that went away.
+     */
+    private var memoryGeneration = 0
+
     /** Reads once; the sheets call [refresh] when they open. */
     fun load() {
         if (loaded) return
@@ -59,16 +66,38 @@ internal class AssistantSetup(private val api: RiffetApi?, private val scope: Co
         val member = memberId
         if (member != null) {
             scope.launch { runCatching { client.memberInstructions(member) }.onSuccess { instructions = it } }
-            scope.launch {
-                runCatching { client.memberMemory(member) }
-                    .onSuccess { memory = it; memoryFailed = false }
-                    .onFailure { if (it is CancellationException) throw it else memoryFailed = true }
-            }
+            scope.launch { refreshMemory(client, member) }
             scope.launch { runCatching { client.memberDelegations(member) }.onSuccess { delegations = it } }
             scope.launch { runCatching { client.memberFiles(member) }.onSuccess { files = it } }
         } else {
             scope.launch { runCatching { client.teamDelegations() }.onSuccess { delegations = it } }
         }
+    }
+
+    private suspend fun refreshMemory(client: RiffetApi, member: String) {
+        val generation = ++memoryGeneration
+        try {
+            val fresh = client.memberMemory(member)
+            if (generation == memoryGeneration) {
+                memory = fresh
+                memoryFailed = false
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            if (generation == memoryGeneration && memory == null) memoryFailed = true
+        }
+    }
+
+    suspend fun forgetMemoryEntry(name: String) {
+        val client = api ?: return
+        val member = memberId ?: return
+        client.forgetTeamMemberMemory(member, name)
+        // The old index may still mention the removed file. Only display the refreshed one.
+        memory = memory?.let { current ->
+            current.copy(index = "", entries = current.entries.filterNot { it.name == name })
+        }
+        refreshMemory(client, member)
     }
 
     /** Saves one of [files] to the phone's downloads, like a project file. */

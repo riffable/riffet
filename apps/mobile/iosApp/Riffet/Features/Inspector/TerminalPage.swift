@@ -25,9 +25,15 @@ struct TerminalPage: View {
     @AppStorage(TerminalOsc52Policy.key) private var terminalOsc52Policy = TerminalOsc52Policy.ask
     @State private var controller = IOSTerminalController()
     @State private var terminals: [TerminalInfo] = []
+    private enum Panel: String, Identifiable {
+        case history, processes
+        var id: String { rawValue }
+    }
+    @State private var panel: Panel?
     @State private var selectedID: String?
     @State private var error: String?
     @State private var busy = false
+    @State private var agentWritableBusy = false
     @State private var terminate = false
     @State private var backgroundGraceTask: Task<Void, Never>?
     @State private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -108,6 +114,20 @@ struct TerminalPage: View {
                             if !controller.live, !controller.exited { Button("重新连接", systemImage: "arrow.triangle.2.circlepath") { reconnect() } }
                             if controller.live { Button("中断当前命令 (Ctrl+C)", systemImage: "stop.circle") { Task { await sendInterrupt() } } }
                         }
+                        if selected?.kind == .shell && selected?.sessionId == nil {
+                            Section {
+                                Button(String(localized: "搜索与命令历史", bundle: .riffet), systemImage: "magnifyingglass") { panel = .history }
+                                Button(String(localized: "终端进程", bundle: .riffet), systemImage: "waveform.path.ecg") { panel = .processes }
+                                Toggle(isOn: Binding(
+                                    get: { selected?.agentWritable?.boolValue ?? false },
+                                    set: { newValue in Task { await setAgentWritable(newValue) } }
+                                )) {
+                                    Text(String(localized: "允许 Agent 写入", bundle: .riffet))
+                                }
+                                .tint(palette.primary)
+                                .disabled(agentWritableBusy)
+                            }
+                        }
                         if selected?.kind == .shell && selected?.state != .exited {
                             Section { Button("结束这个 Shell", systemImage: "xmark.circle", role: .destructive) { terminate = true } }
                         }
@@ -120,6 +140,14 @@ struct TerminalPage: View {
                 } label: { Label("终端操作", systemImage: "ellipsis.circle") }
             }
         }
+        .sheet(item: $panel) { active in
+            if let selectedID, let api = try? terminalAPI() {
+                switch active {
+                case .history: TerminalHistorySheet(api: api, terminalID: selectedID).riffetTypeBoundary()
+                case .processes: TerminalProcessesSheet(api: api, terminalID: selectedID).riffetTypeBoundary()
+                }
+            }
+        }
         .task(id: [projectID, sessionID, terminalID]) {
             selectedID = nil
             await load()
@@ -129,6 +157,7 @@ struct TerminalPage: View {
             if exited, sessionID != nil { selectedID = nil }
         }
         .onChange(of: selectedID) { _, id in
+            panel = nil
             cancelBackgroundGrace()
             controller.stop()
             if let id, phase == .active { controller.start(workbench: workbench, terminalID: id) }
@@ -301,6 +330,29 @@ struct TerminalPage: View {
             _ = try await api.interruptTerminal(id: selectedID)
             error = nil
         } catch { self.error = error.riffetMessage }
+    }
+
+    /// Authorizes the Agent to type and run commands in this standalone shell. Revoked by toggling back;
+    /// the server rejects agent writes while `agentWritable` is false.
+    private func setAgentWritable(_ value: Bool) async {
+        guard let selectedID, !agentWritableBusy else { return }
+        agentWritableBusy = true
+        defer { agentWritableBusy = false }
+        do {
+            let api = try terminalAPI()
+            let updated = try await api.patchTerminal(
+                id: selectedID,
+                title: nil,
+                clearTitle: false,
+                agentWritable: KotlinBoolean(bool: value)
+            )
+            if let index = terminals.firstIndex(where: { $0.id == updated.id }) {
+                terminals[index] = updated
+            }
+            error = nil
+        } catch {
+            self.error = error.riffetMessage
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+<resources>
+    <string name="term_history_entry">搜索与命令历史</string>
+    <string name="term_process_title">终端进程</string>
+    <string name="term_process_foreground">前台进程</string>
+    <string name="term_process_tree">子进程树</string>
+    <string name="term_process_incomplete">部分进程或端口不可见</string>
+    <string name="term_process_ports">监听端口</string>
+    <string name="term_process_empty">没有运行中的进程</string>
+    <string name="term_process_confirm">向%1$s发送 %2$s？</string>
+    <string name="term_process_kill">进程会立即退出，未保存的工作可能丢失。</string>
+    <string name="term_process_result">已发送 %1$d，失败 %2$d</string>
+</resources>

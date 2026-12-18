@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Current session's user-scheduled messages: list, reschedule and cancel. Entry title is scheduled_messages_entry in send_later.xml. -->
+    <string name="scheduled_messages_refresh">Refresh</string>
+    <string name="scheduled_messages_loading">Loading…</string>
+    <string name="scheduled_messages_empty">No scheduled messages</string>
+    <string name="scheduled_messages_load_failed">Could not load. Refresh to try again.</string>
+    <string name="scheduled_messages_retry">Retry</string>
+    <string name="scheduled_messages_reschedule">Change send time</string>
+    <string name="scheduled_messages_cancel">Cancel schedule</string>
+    <string name="scheduled_messages_cancel_title">Cancel this scheduled message?</string>
+    <string name="scheduled_messages_cancel_message">This cannot be undone.</string>
+    <string name="scheduled_messages_keep">Keep</string>
+    <string name="scheduled_messages_reschedule_failed">Could not change the time. Try again.</string>
+    <string name="scheduled_messages_cancel_failed">Could not cancel. Try again.</string>
+    <string name="scheduled_messages_attachment_count">Attachments %1$d</string>
+</resources>

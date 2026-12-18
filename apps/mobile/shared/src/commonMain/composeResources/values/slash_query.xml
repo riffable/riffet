@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sq_usage_title">账号额度</string>
+    <string name="sq_mcp_title">MCP 服务</string>
+    <string name="sq_skills_title">会话技能</string>
+    <string name="sq_help_title">可用命令</string>
+    <string name="sq_search">搜索</string>
+    <string name="sq_no_skills">当前会话没有可用技能</string>
+    <string name="sq_no_commands">没有可用命令</string>
+    <string name="sq_no_match">没有匹配项</string>
+    <string name="sq_no_mcp">没有 MCP 服务</string>
+    <string name="sq_no_usage">暂无额度数据</string>
+    <string name="sq_mcp_connected">已连接</string>
+    <string name="sq_mcp_error">连接异常</string>
+    <string name="sq_mcp_pending">待连接</string>
+    <string name="sq_mcp_unknown">状态未知</string>
+    <string name="sq_disabled">已停用</string>
+    <string name="sq_mcp_tools">%1$d 个工具</string>
+    <string name="sq_mcp_session_scope">当前会话</string>
+    <string name="sq_mcp_config_scope">启动配置</string>
+    <string name="sq_mcp_unavailable">暂时无法读取当前会话的 MCP 状态</string>
+    <string name="sq_load_failed">读取失败，请重试</string>
+    <string name="sq_catalog_incomplete">命令目录未完整加载</string>
+    <string name="sq_fetched_just_now">刚刚读取</string>
+    <string name="sq_fetched_ago">%1$s前读取</string>
+    <string name="sq_usage_models">模型</string>
+</resources>

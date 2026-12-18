@@ -180,21 +180,23 @@ suspend fun <T> streamFileSite(
     return client.prepareRequest(url) {
         this.method = httpMethod
         for ((name, value) in forwarded) header(name, value)
-    }.execute { response ->
-        val contentType = response.contentType()
-        val mimeType = contentType?.withoutParameters()?.toString() ?: "application/octet-stream"
-        val encoding = contentType?.parameter("charset")?.takeIf { it.isNotBlank() }
-        val status = response.status.value
-        val reason = response.status.description.ifBlank { "OK" }
-        val headers = buildMap {
-            response.headers.forEach { name, values ->
-                if (name.lowercase() !in skippedSiteResponseHeaders && values.isNotEmpty()) {
-                    put(name, values.joinToString(", "))
-                }
+    }.execute { response -> read(response.siteResource()) }
+}
+
+internal suspend fun HttpResponse.siteResource(): SiteResourceResponse {
+    val contentType = this.contentType()
+    val mimeType = contentType?.withoutParameters()?.toString() ?: "application/octet-stream"
+    val encoding = contentType?.parameter("charset")?.takeIf { it.isNotBlank() }
+    val status = this.status.value
+    val reason = this.status.description.ifBlank { "OK" }
+    val headers = buildMap {
+        this@siteResource.headers.forEach { name, values ->
+            if (name.lowercase() !in skippedSiteResponseHeaders && values.isNotEmpty()) {
+                put(name, values.joinToString(", "))
             }
         }
-        read(SiteResourceResponse(status, reason, mimeType, encoding, headers, response.bodyAsChannel()))
     }
+    return SiteResourceResponse(status, reason, mimeType, encoding, headers, bodyAsChannel())
 }
 
 /**

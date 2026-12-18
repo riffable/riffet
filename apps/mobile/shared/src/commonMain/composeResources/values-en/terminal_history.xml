@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Standalone terminal: server-side output search and OSC 133 command-block history. -->
+    <string name="term_history_tab_search">Search</string>
+    <string name="term_history_tab_commands">Commands</string>
+    <string name="term_history_search_placeholder">Search terminal output</string>
+    <string name="term_history_no_matches">No matches</string>
+    <string name="term_history_search_failed">Search failed. Try again.</string>
+    <string name="term_history_match_total">%1$d matches</string>
+    <string name="term_history_match_capped">Showing the first %1$d positions</string>
+    <string name="term_history_position">Line %1$d · Col %2$d</string>
+    <string name="term_history_on_screen">On screen</string>
+    <string name="term_history_commands_empty">No command blocks yet</string>
+    <string name="term_history_commands_failed">Couldn’t load command history</string>
+    <string name="term_history_status_running">Running</string>
+    <string name="term_history_status_completed">Completed</string>
+    <string name="term_history_status_failed">Failed</string>
+    <string name="term_history_exit_code">Exit %1$d</string>
+</resources>

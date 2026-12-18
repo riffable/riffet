@@ -72,6 +72,10 @@ data class AgentMember(
 @Serializable
 data class AgentMemberList(val members: List<AgentMember> = emptyList())
 
+/** USER.md belongs to the entry server and is shared by its team. */
+@Serializable
+data class AgentMemberUserProfile(val text: String, val maxChars: Int, val updatedAt: String? = null)
+
 /** `{ kind: 'emoji', value }`: the only avatar input the phone sends. */
 @Serializable
 data class AgentMemberAvatarInput(val kind: String, val value: String)
@@ -94,4 +98,14 @@ data class AgentMemberUpdate(
     val archived: Boolean? = null,
     /** An object of [AgentMemberTarget]'s fields, a JSON `null` in one clearing it. */
     val target: JsonElement? = null,
+    val name: String? = null,
+    val description: String? = null,
+    val avatar: AgentMemberAvatarInput? = null,
+    val scope: AgentMemberScope? = null,
+    val sessionMode: String? = null,
+    val capabilities: JsonElement? = null,
+    val dispatch: String? = null,
+    val memory: AgentMemberMemorySettings? = null,
+    val budget: AgentMemberBudget? = null,
+    val toolGroups: List<String>? = null,
 )

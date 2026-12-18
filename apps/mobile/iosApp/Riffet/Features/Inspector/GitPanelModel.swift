@@ -57,6 +57,8 @@ struct PendingDiscard {
 final class GitPanelModel {
     let workbench: Workbench
     let project: Project
+    let reviewStore = GitReviewStore()
+    private let sourceSessionID: String?
     private(set) var status: GitStatus?
     private(set) var branch: BranchInfo?
     private(set) var statusError: String?
@@ -70,13 +72,14 @@ final class GitPanelModel {
     init(workbench: Workbench, project: Project) {
         self.workbench = workbench
         self.project = project
+        sourceSessionID = workbench.selected?.projectId == project.id ? workbench.selected?.id : nil
     }
 
     /// The conversation this panel was opened from, when it belongs to this project.
-    var sessionID: String? { workbench.selected?.projectId == project.id ? workbench.selected?.id : nil }
+    var sessionID: String? { workbench.selected?.id == sourceSessionID ? sourceSessionID : nil }
 
     func api() throws -> RiffetApi {
-        guard let api = workbench.api else { throw InspectorFailure.disconnected }
+        guard let api = workbench.apiForServer(workbench.serverOf(project.id)) else { throw InspectorFailure.disconnected }
         return api
     }
 

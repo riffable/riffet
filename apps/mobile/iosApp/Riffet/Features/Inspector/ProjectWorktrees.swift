@@ -86,6 +86,7 @@ private struct WorktreeDetail: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmRemove = false
+    @State private var showMerge = false
     @State private var opened: Project?
     @State private var showOpened = false
     @Environment(\.dismiss) private var dismiss
@@ -93,6 +94,14 @@ private struct WorktreeDetail: View {
 
     private var current: Bool { sameDirectory(tree.path, project.cwd) }
     private var actionable: Bool { tree.bare?.boolValue != true && !current }
+    /// Merge is offered only on the registered worktree project this panel is itself opened on; the
+    /// merge endpoint takes that project's id, so a plain listed directory is never merged by path.
+    private var mergeRef: (originProjectId: String, branch: String)? {
+        guard current, let ref = project.worktree else { return nil }
+        return (ref.originProjectId, ref.branch)
+    }
+    /// Route the write to the server that owns this project, not necessarily the primary connection.
+    private var mergeApi: RiffetApi? { workbench.apiForServer(workbench.serverOf(project.id)) }
 
     var body: some View {
         RiffetList {
@@ -101,6 +110,15 @@ private struct WorktreeDetail: View {
                 RiffetValueRow(label: gitText("Branch"), value: tree.branch ?? "Detached HEAD")
                 RiffetValueRow(label: gitText("Path"), value: tree.path, truncation: .head)
                 RiffetValueRow(label: gitText("HEAD"), value: String(tree.head.prefix(8)), mono: true)
+            }
+            if mergeRef != nil {
+                Section {
+                    RiffetActionRow(
+                        verbatim: String(localized: "合并到原项目", bundle: .riffet),
+                        symbol: "arrow.triangle.merge",
+                        enabled: !busy && mergeApi != nil
+                    ) { showMerge = true }
+                }
             }
             if actionable {
                 Section {
@@ -115,6 +133,22 @@ private struct WorktreeDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $showOpened) {
             if let opened { ProjectFilesView(workbench: workbench, project: opened) }
+        }
+        .sheet(isPresented: $showMerge) {
+            if let api = mergeApi, let ref = mergeRef {
+                GitWorktreeMergeSheet(
+                    api: api,
+                    worktreeProjectId: project.id,
+                    originProjectId: ref.originProjectId,
+                    branch: ref.branch,
+                    onMerged: { result in
+                        Task {
+                            await changed()
+                            if result.removedWorktree?.boolValue == true { dismiss() }
+                        }
+                    }
+                )
+            }
         }
         .confirmationDialog(gitText("Remove \"\(tree.branch ?? (tree.path as NSString).lastPathComponent)\"?"), isPresented: $confirmRemove, titleVisibility: .visible) {
             Button(gitText("Remove Worktree"), role: .destructive) { Task { await remove() } }

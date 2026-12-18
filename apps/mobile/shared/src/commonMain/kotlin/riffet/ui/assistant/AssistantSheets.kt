@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,6 +31,7 @@ import riffet.contracts.AssistantMemoryEntry
 import riffet.ui.page.PaneIcon
 import riffet.ui.page.PaneRow
 import riffet.ui.page.PaneSection
+import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.RiffetProgressIndicator
 import riffet.ui.design.Group
 import riffet.ui.design.GroupField
@@ -36,6 +39,7 @@ import riffet.ui.design.GroupRow
 import riffet.ui.design.GroupTitle
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetButton
+import riffet.ui.design.RiffetIconButton
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetInset
@@ -88,9 +92,9 @@ internal fun AssistantPaneRows(entries: AssistantEntries) {
 /** The sheet [open] names, over whatever page is showing. */
 @Composable
 internal fun AssistantSheets(setup: AssistantSetup, open: AssistantSheet?, onDismiss: () -> Unit) {
-    LaunchedEffect(open) { if (open != null) setup.refresh() }
+    LaunchedEffect(setup, open) { if (open != null) setup.refresh() }
     when (open) {
-        AssistantSheet.MEMORY -> MemorySheet(setup, onDismiss)
+        AssistantSheet.MEMORY -> key(setup) { MemorySheet(setup, onDismiss) }
         AssistantSheet.RULES -> RulesSheet(setup, onDismiss)
         AssistantSheet.DELEGATIONS -> DelegationsSheet(setup, onDismiss)
         null -> Unit
@@ -118,14 +122,40 @@ private fun describe(entry: AssistantMemoryEntry): MemoryNote {
     )
 }
 
-/** Memory is read-only: to change it, tell the assistant. */
+/** A topic file can be forgotten; the profile and index are seeded memory and stay. */
 @Composable
 private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
+    val metrics = LocalInterfaceStyle.current.metrics
+    val scope = rememberCoroutineScope()
     val memory = setup.memory
     val notes = remember(memory?.entries) { memory?.entries.orEmpty().map(::describe) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var confirming by remember { mutableStateOf<MemoryNote?>(null) }
+    var forgetting by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val forgetFailed = stringResource(Res.string.member_memory_forget_failed)
+
+    fun forget(note: MemoryNote) {
+        if (forgetting != null) return
+        forgetting = note.entry.name
+        error = null
+        scope.launch {
+            try {
+                setup.forgetMemoryEntry(note.entry.name)
+                if (expanded == note.entry.name) expanded = null
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Throwable) {
+                // The row stays: only the server accepting the delete removes it.
+                error = failure.message?.takeIf { it.isNotBlank() } ?: forgetFailed
+            } finally {
+                forgetting = null
+            }
+        }
+    }
+
     PickerOverlay(title = stringResource(Res.string.assistant_memory), onDismiss = onDismiss, fullHeight = true) {
         when {
             memory == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -147,10 +177,25 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
                         if (notes.isEmpty()) Text(memory.index.trim(), style = type.body, color = colors.fg, modifier = Modifier.padding(LocalInterfaceStyle.current.metrics.rowPadding))
                         notes.forEach { note ->
                             val shown = expanded == note.entry.name
+                            val busy = forgetting == note.entry.name
                             GroupRow(
                                 title = note.title, subtitle = note.note.takeIf { it.isNotEmpty() && !shown },
                                 value = relativeTimeAgo(note.entry.modifiedAt, platformNowMillis()),
                                 onClick = { expanded = if (shown) null else note.entry.name },
+                                trailing = {
+                                    if (busy) RiffetProgressIndicator(modifier = Modifier.size(metrics.smallIconSize))
+                                    else RiffetIconButton(
+                                        onClick = { confirming = note },
+                                        enabled = forgetting == null,
+                                    ) {
+                                        Icon(
+                                            RiffetIcons.Trash,
+                                            contentDescription = stringResource(Res.string.member_memory_forget_label, note.title),
+                                            tint = colors.fg3,
+                                            modifier = Modifier.size(metrics.iconSize),
+                                        )
+                                    }
+                                },
                             )
                             if (shown && note.body.isNotEmpty()) Text(
                                 note.body, style = type.body, color = colors.fg2,
@@ -162,6 +207,21 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
                 androidx.compose.foundation.layout.Spacer(Modifier.size(SheetInset))
             }
         }
+        error?.let { message ->
+            Text(
+                message, style = type.caption, color = colors.danger,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
+            )
+        }
+    }
+    confirming?.let { note ->
+        ConfirmDialog(
+            title = stringResource(Res.string.member_memory_forget_title, note.title),
+            confirmLabel = stringResource(Res.string.member_memory_forget),
+            danger = true,
+            onConfirm = { confirming = null; forget(note) },
+            onDismiss = { confirming = null },
+        )
     }
 }
 

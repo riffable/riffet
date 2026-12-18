@@ -273,6 +273,7 @@ struct MemberPanel: View {
     let setup: AssistantSetup
     let open: (String) -> Void
     let onDeleted: () -> Void
+    @State private var editingMember = false
     @State private var route: MemberRoute?
     @State private var scroll = RiffetPaneScroll()
     @State private var confirming = false
@@ -304,6 +305,9 @@ struct MemberPanel: View {
                 MemberRouteDestination(workbench: workbench, member: member, setup: setup, route: target, currentID: nil, open: { dismiss(); open($0) })
             }
         }
+        .sheet(isPresented: $editingMember) {
+            NewMemberView(workbench: workbench, member: member) { _ in }
+        }
         .confirmationDialog(String(localized: "删除成员「\(member.name)」？", bundle: .riffet), isPresented: $confirming, titleVisibility: .visible) {
             Button(String(localized: "删除", bundle: .riffet), role: .destructive) { Task { if await workbench.delete(member) { dismiss(); onDeleted() } } }
         } message: { Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
@@ -318,6 +322,7 @@ struct MemberPanel: View {
     private var more: some View {
         let pinned = member.pinned?.boolValue == true
         return Menu {
+            Button(String(localized: "编辑成员", bundle: .riffet), systemImage: "pencil") { editingMember = true }
             Button(String(localized: "归档", bundle: .riffet), systemImage: "archivebox") {
                 Task { if await workbench.archive(member) { dismiss(); onDeleted() } }
             }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gitwm_title">Merge into %1$s</string>
+    <string name="gitwm_title_origin">Merge into the original project</string>
+    <string name="gitwm_target_branch">the original project’s branch</string>
+    <string name="gitwm_description">Merges “%1$s” into the original project. A conflict abandons the whole merge, leaving no half-merged files.</string>
+    <string name="gitwm_strategy">Merge strategy</string>
+    <string name="gitwm_strategy_squash">Squash into One Commit</string>
+    <string name="gitwm_strategy_merge">Keep All Commits</string>
+    <string name="gitwm_message">Commit message</string>
+    <string name="gitwm_message_squash_placeholder">Squash %1$s</string>
+    <string name="gitwm_message_merge_placeholder">Merge %1$s into %2$s</string>
+    <string name="gitwm_pending">Uncommitted changes</string>
+    <string name="gitwm_pending_hint">They are committed first with this message.</string>
+    <string name="gitwm_pending_placeholder">WIP on %1$s</string>
+    <string name="gitwm_remove">Remove Worktree After Merging</string>
+    <string name="gitwm_remove_hint">The branch is kept; this worktree’s project is archived.</string>
+    <string name="gitwm_merge">Merge</string>
+    <string name="gitwm_conflict_title">Conflicts; merge abandoned</string>
+    <string name="gitwm_conflict_hint">Ask the agent to merge the target into the worktree and resolve the conflicts, then merge again.</string>
+    <string name="gitwm_more_files">%1$d more files</string>
+    <string name="gitwm_target_dirty">%1$s has uncommitted changes. Commit or stash them there first.</string>
+    <string name="gitwm_failed">Merge failed</string>
+    <string name="gitwm_done_squash">Squashed into %1$s</string>
+    <string name="gitwm_done_merge">Merged into %1$s</string>
+    <string name="gitwm_done_nothing">%1$s already has every commit of this branch</string>
+</resources>

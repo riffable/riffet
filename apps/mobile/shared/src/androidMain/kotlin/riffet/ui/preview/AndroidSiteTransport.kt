@@ -12,29 +12,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import riffet.shared.SiteResourceResponse
 import riffet.shared.streamFileSite
 import java.io.ByteArrayInputStream
 
-/** Proxies same-origin `/api/file-sites/` requests from [PlatformSitePreview] through `:client`'s pinned transport. */
-internal class AndroidSiteTransport {
+/** Streams one intercepted resource to the WebView until the reader closes it. */
+internal class AndroidSiteTransport(
+    private val fetch: suspend (WebResourceRequest, suspend (SiteResourceResponse) -> Unit) -> Unit = { request, read ->
+        streamFileSite(request.url.toString(), request.method, request.requestHeaders.orEmpty(), request.isForMainFrame, read = read)
+    },
+) {
     private val scope = CoroutineScope(Dispatchers.IO)
 
     fun response(request: WebResourceRequest, onError: (String) -> Unit): WebResourceResponse? {
         val method = request.method.uppercase()
         if (method != "GET" && method != "HEAD") return emptyResponse(405, "Method Not Allowed")
-        val url = request.url.toString()
         val requestHeaders = request.requestHeaders.orEmpty()
         val range = requestHeaders.entries.firstOrNull { it.key.equals(HttpHeaders.Range, ignoreCase = true) }?.value
 
         val result = CompletableDeferred<WebResourceResponse?>()
         val job = scope.launch {
             try {
-                streamFileSite(
-                    url = url,
-                    method = method,
-                    requestHeaders = requestHeaders,
-                    mainFrame = request.isForMainFrame,
-                ) { response ->
+                fetch(request) { response ->
                     if (method == "HEAD" || response.status == HttpStatusCode.NoContent.value || response.status == HttpStatusCode.NotModified.value) {
                         result.complete(WebResourceResponse(response.mimeType, response.encoding, response.status, response.reason, response.headers, ByteArrayInputStream(ByteArray(0))))
                     } else {

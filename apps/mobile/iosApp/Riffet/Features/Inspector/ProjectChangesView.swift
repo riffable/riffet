@@ -87,6 +87,7 @@ private struct ProjectChangesList: View {
     @State private var shown = 300
     @State private var message = ""
     @State private var committing = false
+    @State private var showPullRequest = false
     @Environment(\.palette) private var palette
 
     private var status: GitStatus? { model.status }
@@ -124,6 +125,12 @@ private struct ProjectChangesList: View {
         .onChange(of: scopes) { if !scopes.contains(scope) { scope = .uncommitted } }
         .gitPanelChrome(model, scope: "list", notice: false)
         .toolbar {
+            if status != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showPullRequest = true } label: { Image(systemName: "arrow.triangle.pull") }
+                        .accessibilityLabel(gitPRText("拉取请求"))
+                }
+            }
             if scope == .uncommitted, status != nil {
                 if !staged.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -148,6 +155,9 @@ private struct ProjectChangesList: View {
                 RiffetNotice.section(.error, model.error)
                 Section { RiffetField(prompt: gitText("Message"), text: $message, axis: .vertical) }
             }
+        }
+        .sheet(isPresented: $showPullRequest) {
+            NavigationStack { GitPullRequestView(model: model) }
         }
     }
 

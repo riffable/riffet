@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Current session's user-scheduled messages: list, reschedule and cancel. Entry title is scheduled_messages_entry in send_later.xml. -->
+    <string name="scheduled_messages_refresh">刷新</string>
+    <string name="scheduled_messages_loading">正在读取…</string>
+    <string name="scheduled_messages_empty">暂无定时消息</string>
+    <string name="scheduled_messages_load_failed">读取失败，请刷新重试</string>
+    <string name="scheduled_messages_retry">重试</string>
+    <string name="scheduled_messages_reschedule">修改发送时间</string>
+    <string name="scheduled_messages_cancel">取消定时</string>
+    <string name="scheduled_messages_cancel_title">取消这条定时消息？</string>
+    <string name="scheduled_messages_cancel_message">取消后无法恢复</string>
+    <string name="scheduled_messages_keep">保留</string>
+    <string name="scheduled_messages_reschedule_failed">修改失败，请重试</string>
+    <string name="scheduled_messages_cancel_failed">取消失败，请重试</string>
+    <string name="scheduled_messages_attachment_count">附件 %1$d</string>
+</resources>

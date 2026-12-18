@@ -9,6 +9,7 @@ struct ConversationDetails: View {
     let workbench: Workbench
     let session: Session
     let catalog: NativeBackendCatalogEntry?
+    let slashCatalog: NativeSlashCatalog?
     let connectionStatus: ConversationStatus?
     let supportsTerminal: Bool
     /// Set for the assistant's main conversation: its setup rows, a fixed title, no code or list actions.
@@ -32,12 +33,16 @@ struct ConversationDetails: View {
     var dismissPane: () -> Void = {}
     /// Set on the 团队 tab's root, whose bar has no ⋯: what that menu held is offered here.
     var menuExtras: ConversationMenuExtras? = nil
+    @State private var scheduledMessages = false
+    @State private var sharing = false
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var destination: Destination?
     @State private var stopping: Item?
+    @State private var editingMember = false
     @State private var memberRoute: MemberRoute?
+    @State private var forkHandoff: ForkHandoffMode?
     @Binding var paneSubagent: ConversationSubagentRoute?
     @State private var fullScreenSubagent: Item?
     @State private var ownSetup = AssistantSetup()
@@ -219,6 +224,28 @@ struct ConversationDetails: View {
                 }
             }
         }
+        .sheet(isPresented: $editingMember) {
+            if let member {
+                NewMemberView(workbench: workbench, member: member) { _ in }
+            }
+        }
+        .sheet(isPresented: $scheduledMessages) {
+            if let api = workbench.apiForServer(workbench.serverOf(current.id)) {
+                ScheduledMessagesSheet(api: api, sessionID: current.id).id(current.id).riffetTypeBoundary()
+            }
+        }
+        .sheet(isPresented: $sharing) {
+            SessionShareSheet(workbench: workbench, sessionID: current.id, sessionTitle: current.title).riffetTypeBoundary()
+        }
+        .sheet(item: $forkHandoff) { mode in
+            ForkHandoffSheet(workbench: workbench, session: current, mode: mode, working: isWorking,
+                             onDismiss: { forkHandoff = nil },
+                             onLaunched: { launched in
+                                 forkHandoff = nil
+                                 close { openSession(launched.id) }
+                             })
+                .riffetTypeBoundary()
+        }
         .task(id: marksWatch) {
             let watch = marksWatch
             guard let marks = workbench.marks else { return }
@@ -330,6 +357,8 @@ struct ConversationDetails: View {
         let editable = online && !archived
         return Menu {
             Group {
+                Button(String(localized: "定时消息", bundle: .riffet), systemImage: "clock") { scheduledMessages = true }
+                    .disabled(!online)
                 if let extras = menuExtras, let member {
                     teamRootMenu(extras, member: member)
                 } else {
@@ -366,11 +395,29 @@ struct ConversationDetails: View {
                     Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
                         .disabled(!online)
                 }
+                if workbench.api != nil, !inAssistant, !archived {
+                    Button(String(localized: "另开会话", bundle: .riffet), systemImage: "arrow.triangle.branch") {
+                        forkHandoff = .fork
+                    }
+                    .disabled(!online)
+                    .accessibilityIdentifier("conversationFork")
+                    if current.handedOffTo == nil {
+                        Button(String(localized: "交接会话", bundle: .riffet), systemImage: "arrow.left.arrow.right") {
+                            forkHandoff = .handoff
+                        }
+                        .disabled(!online)
+                        .accessibilityIdentifier("conversationHandoff")
+                    }
+                    Button(String(localized: "分享会话…", bundle: .riffet), systemImage: "square.and.arrow.up") { sharing = true }
+                        .disabled(!online)
+                }
                 if let extras = menuExtras, extras.resync {
                     ConversationResyncItem(workbench: workbench)
                 }
                 if let member {
                     let memberPinned = member.pinned?.boolValue == true
+                    Button(String(localized: "编辑成员", bundle: .riffet), systemImage: "pencil") { editingMember = true }
+                        .disabled(!online)
                     Button(memberPinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet),
                            systemImage: memberPinned ? "pin.slash" : "pin") { Task { await workbench.setPinned(member, !memberPinned) } }
                         .disabled(!online)
@@ -400,6 +447,11 @@ struct ConversationDetails: View {
     private var resumable: Bool {
         let current = current
         return current.nativeSessionId != nil && current.terminalHold == nil && current.archivedAt == nil && !quickChat && !inAssistant
+    }
+
+    /// A turn in flight: a handoff brief would describe a moving target, so the sheet blocks generation.
+    private var isWorking: Bool {
+        current.state == .running || current.state == .starting || current.state == .cancelling
     }
 
     /// The ⋯ of a member's conversation on the 团队 tab's root, whose bar has no ⋯ (`ConversationMenuExtras`): the bar
@@ -448,6 +500,8 @@ struct ConversationDetails: View {
                 Button(String(localized: "在终端恢复", bundle: .riffet), systemImage: "apple.terminal") { close(resumeInTerminal) }
                     .disabled(!online)
             }
+            Button(String(localized: "编辑成员", bundle: .riffet), systemImage: "pencil") { editingMember = true }
+                .disabled(!online)
             Button(memberPinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet),
                    systemImage: memberPinned ? "pin.slash" : "pin") { Task { await workbench.setPinned(member, !memberPinned) } }
                 .disabled(!online)
@@ -872,7 +926,12 @@ struct ConversationDetails: View {
         }
     }
 
+    private var compressionCommand: String? {
+        compactPrompt(capabilities: catalog?.capabilities, catalog: slashCatalog)
+    }
+
     private var canCompact: Bool {
+        compressionCommand != nil &&
         current.archivedAt == nil && current.terminalHold == nil
             && workbench.selected?.id == session.id && workbench.connection is RiffetConnectionStateLive
     }
@@ -919,11 +978,11 @@ struct ConversationDetails: View {
     }
 
     private func compactContext() async {
-        guard canCompact, !compacting, workbench.store.openSession.value.sessionId == session.id else { return }
+        guard canCompact, let compressionCommand, !compacting, workbench.store.openSession.value.sessionId == session.id else { return }
         compacting = true
         defer { compacting = false }
         do {
-            if try await workbench.store.enqueue(text: "/compact", attachments: [], context: [], onStored: nil).boolValue {
+            if try await workbench.store.enqueueCompaction(session: current, command: compressionCommand).boolValue {
                 showingContext = false
             }
         } catch {

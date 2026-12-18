@@ -1,9 +1,20 @@
 package riffet.ui.composer
 
+import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCapabilities
+import riffet.ui.pickers.ParamKind
+import riffet.ui.pickers.catalogParams
+import riffet.ui.pickers.isOn
+import riffet.ui.pickers.paramKind
+import riffet.ui.pickers.resolveModelSelection
+import riffet.ui.pickers.selectionWithParam
+import riffet.ui.pickers.toggledValue
 import riffet.contracts.NativeInteractionTransport
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.NativeSlashItem
+import riffet.contracts.Project
+import riffet.contracts.Session
+import riffet.shared.isAssistant
 
 /*
  * The `/` menu's rules, ported from `apps/web/src/app/session/slashMenu.ts`: a slash opens a token at
@@ -16,6 +27,8 @@ data class SlashTrigger(val query: String, val start: Int, val leading: Boolean)
 
 /** Commands go through the normal queue, never into a running turn as steering text. */
 enum class SlashSubmission { MESSAGE, CONVERSATION, TERMINAL, REJECT }
+
+data class SlashRoute(val text: String, val submission: SlashSubmission)
 
 // Same token boundary as the Web composer. A path or inline mention stays ordinary input.
 private val leadingCommand = Regex("""^\s*/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?=\s|$)""")
@@ -122,29 +135,99 @@ fun slashTokenRanges(
     return ranges
 }
 
-fun slashSubmission(
+fun supportsNewTopic(session: Session, projects: List<Project>): Boolean =
+    session.origin?.kind != "assistant" && session.origin?.kind != "call" &&
+        (session.agentMemberId != null || projects.any { it.id == session.projectId && it.isAssistant })
+
+private val managedCommands = setOf("plan", "rename", "fast", "btw", "side")
+
+/** Use the same model family and parameter dependencies as the model picker. */
+fun fastSelection(catalog: List<ModelInfo>, selection: String?, args: String): String? {
+    if (selection.isNullOrBlank()) return null
+    val current = resolveModelSelection(catalog, selection)
+    val fast = catalogParams(catalog, current.model, current.params).firstOrNull { paramKind(it) == ParamKind.FAST } ?: return null
+    val enable = when (args.lowercase()) {
+        "" -> !isOn(fast)
+        "on" -> true
+        "off" -> false
+        else -> return null
+    }
+    return selectionWithParam(catalog, selection, fast.id, toggledValue(fast, enable))
+}
+
+/** Local queries can open a view, but their arguments belong to the provider. */
+fun isLocalSlash(name: String, args: String, catalog: NativeSlashCatalog?): Boolean {
+    val item = catalog?.items?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    if (item?.isSkill == true || item?.path != null) return false
+    if (name.lowercase() in managedCommands) return item == null && catalog != null && catalog.reason == null
+    return when (name.lowercase()) {
+        "status", "context", "usage", "mcp", "skills", "help" -> args.isEmpty() && item?.result != "conversation"
+        else -> name.isNotEmpty() && item == null
+    }
+}
+
+/** A background run has no open composer or picker to handle a local shortcut. */
+fun canScheduleDraft(text: String, catalog: NativeSlashCatalog?): Boolean {
+    val command = parseLeadingSlashCommand(text) ?: return text.isNotBlank()
+    val name = command.name.lowercase()
+    if (name !in managedCommands && name !in viewCommands) return true
+    return !isLocalSlash(name, command.args, catalog)
+}
+
+private val viewCommands = setOf("context", "status", "model", "permissions", "usage", "skills", "mcp", "help", "diff", "terminal", "details")
+
+fun compactPrompt(capabilities: NativeBackendCapabilities?, catalog: NativeSlashCatalog?): String? {
+    val target = capabilities?.compactCommand?.trim()?.removePrefix("/")?.takeIf { it.isNotBlank() } ?: return null
+    if (catalog?.items?.any { it.name.equals(target, true) && (it.isSkill || it.path != null) } == true) return null
+    return "/$target"
+}
+
+fun routeSlash(
     text: String,
     catalog: NativeSlashCatalog?,
     capabilities: NativeBackendCapabilities?,
-): SlashSubmission {
-    val name = leadingCommand.find(text)?.groupValues?.get(1) ?: return SlashSubmission.MESSAGE
-    val item = catalog?.items?.firstOrNull { it.name == name }
-    if (item?.isSkill == true) return SlashSubmission.MESSAGE
-    val builtin = capabilities?.slashCommands?.firstOrNull { it.name.removePrefix("/") == name }
-    val compact = capabilities?.compactCommand?.removePrefix("/")?.trim() == name
+    supportsNewTopic: Boolean,
+): SlashRoute {
+    val token = parseLeadingSlashCommand(text) ?: return SlashRoute(text, SlashSubmission.MESSAGE)
+    val name = token.name.lowercase()
+    val item = catalog?.items?.firstOrNull { it.name.equals(name, true) }
+    if (item?.isSkill == true) return SlashRoute(text, SlashSubmission.MESSAGE)
+    if (supportsNewTopic && name == "new" && token.args.isEmpty() && capabilities?.supportsStandingMember != false && item?.path == null) {
+        return SlashRoute("/new", SlashSubmission.CONVERSATION)
+    }
+
+    val complete = catalog != null && catalog.reason == null
+    val builtin = capabilities?.slashCommands?.firstOrNull { it.name.removePrefix("/").equals(name, true) }
+    val target = compactPrompt(capabilities, catalog)?.removePrefix("/")
+    val alias = name == "compact" && item == null && builtin == null && target != null && !target.equals(name, true)
+    // A project skill may still claim the alias. Keep the draft until discovery finishes.
+    val pendingAction = name in managedCommands && item == null && builtin == null
+    if (!complete && (alias || pendingAction)) return SlashRoute(text, SlashSubmission.REJECT)
+    val compact = target != null && (alias || target.equals(name, true))
     val policy = catalog?.slashPolicy ?: capabilities?.slashPolicy
     if (item == null && builtin == null && !compact && policy?.unknown == "reject") {
-        // Queue unclassified tokens for provider verification. Steering could inject a command into a live turn.
-        return if (catalog != null && catalog.reason == null) SlashSubmission.REJECT else SlashSubmission.CONVERSATION
+        return SlashRoute(text, if (complete) SlashSubmission.REJECT else SlashSubmission.CONVERSATION)
     }
-    val result = item?.result ?: builtin?.result ?: when {
-        compact -> "conversation"
+    val delivered = if (compact) "/$target" + text.trimStart().drop(token.name.length + 1) else text
+    val result = if (alias) {
+        catalog?.items?.firstOrNull { it.name.equals(target, true) }?.result
+            ?: capabilities?.slashCommands?.firstOrNull { it.name.removePrefix("/").equals(target, true) }?.result
+    } else item?.result ?: builtin?.result
+    val destination = result ?: when {
+        compact || (name == "compact" && item?.path == null) -> "conversation"
         policy?.result != null -> policy.result
         capabilities?.interactionTransport == NativeInteractionTransport.BOTH -> "terminal"
         else -> "conversation"
     }
-    return if (result == "terminal" && capabilities?.supportsTerminal != false) SlashSubmission.TERMINAL else SlashSubmission.CONVERSATION
+    val terminal = destination == "terminal" && capabilities != null && capabilities.supportsTerminal != false
+    return SlashRoute(delivered, if (terminal) SlashSubmission.TERMINAL else SlashSubmission.CONVERSATION)
 }
+
+fun slashSubmission(
+    text: String,
+    catalog: NativeSlashCatalog?,
+    capabilities: NativeBackendCapabilities?,
+): SlashSubmission = routeSlash(text, catalog, capabilities, supportsNewTopic = false).submission
 
 fun detectSlashTrigger(text: String, caret: Int): SlashTrigger? {
     var index = caret - 1

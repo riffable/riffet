@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Standalone shell terminal: the Agent's write authorization (web/mac parity). -->
+    <string name="terminal_access_label">Allow agent input</string>
+    <string name="terminal_access_failed">Couldn’t update write access; try again.</string>
+</resources>

@@ -19,7 +19,7 @@ import riffet.contracts.NativeBackendUsage
 import riffet.contracts.Session
 import riffet.shared.SessionUpdate
 import riffet.shared.RiffetApi
-import riffet.shared.agentCatalog
+import riffet.shared.backends
 import riffet.shared.agentUsage
 import riffet.i18n.L10n
 import riffet.shared.nativeRuntimeAction
@@ -87,12 +87,8 @@ data class SessionDetailState(
  * when the server refuses one, the intent is dropped, the UI falls back to the session's value and
  * the error is surfaced. The stream's own `session` frame is the other half and lands in the store.
  *
- * ## The catalog is the CLI's, not ours
- *
- * `GET /api/backends/:id/catalog` returns `ModelInfo[]` (with `configOptions`) plus the backend's
- * `NativeBackendCapabilities` - the same call `Workbench.tsx` makes before handing `catalog` and
- * `backendCapabilities` to `NativeSession`. Both the model list and the mode/permission option
- * lists therefore come from the running CLI.
+ * The session catalog owns models, capabilities and profile continuations. If it fails,
+ * bootstrap capabilities still let the composer route commands while the model picker offers retry.
  */
 class SessionDetailController(
     private val api: RiffetApi,
@@ -112,6 +108,12 @@ class SessionDetailController(
 
     private var loadedKey: String? = null
 
+    /**
+     * Token of the newest catalog read. A slower older read (profile/project switch or retry) is
+     * dropped after its await, so it cannot paint its models, error or loading flag over the newer one.
+     */
+    private var catalogGeneration = 0
+
     /** Loads the catalog once per (backend, profile, project) triple. */
     fun load(backendId: NativeBackendId, profileId: String?, projectId: String) = load(AgentIds.wire(backendId), profileId, projectId)
 
@@ -119,9 +121,8 @@ class SessionDetailController(
     fun load(agentId: String, profileId: String?, projectId: String) {
         val key = keyOf(agentId, profileId, projectId)
         val current = _state.value
-        if (loadedKey == key && (current.catalogLoading || current.catalogError != null || current.catalog.isNotEmpty())) return
-        loadedKey = key
-        fetchCatalog(agentId, profileId, projectId)
+        if (loadedKey == key && (current.catalogLoading || current.catalogError == null)) return
+        retryCatalog(agentId, profileId, projectId)
     }
 
     /** Quota and load for the profile and project this session runs on. */
@@ -136,37 +137,62 @@ class SessionDetailController(
 
     /** [retryCatalog] for any Agent id. */
     fun retryCatalog(agentId: String, profileId: String?, projectId: String) {
-        loadedKey = keyOf(agentId, profileId, projectId)
-        fetchCatalog(agentId, profileId, projectId)
+        val key = keyOf(agentId, profileId, projectId)
+        val changed = loadedKey != key
+        loadedKey = key
+        fetchCatalog(agentId, changed)
     }
 
     private fun keyOf(agentId: String, profileId: String?, projectId: String): String =
         "$agentId:${profileId ?: "default"}:$projectId"
 
-    private fun fetchCatalog(agentId: String, profileId: String?, projectId: String) {
+    private fun fetchCatalog(agentId: String, changed: Boolean) {
+        val generation = ++catalogGeneration
+        _state.update {
+            val current = if (changed) it.copy(
+                catalog = emptyList(), capabilities = null, profiles = emptyList(), continuations = emptyList(),
+            ) else it
+            current.copy(catalogLoading = true, catalogError = null)
+        }
         scope.launch {
-            _state.update { it.copy(catalogLoading = true, catalogError = null) }
             try {
-                val entry = api.agentCatalog(agentId = agentId, profileId = profileId, projectId = projectId)
-                _state.update { it.copy(catalog = entry.models, capabilities = entry.capabilities) }
-                // Which providers this conversation can move to is the session's own answer; without it the picker stays one provider.
-                val own = try {
-                    api.sessionCatalog(sessionId)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (_: Throwable) {
-                    null
+                val entry = api.sessionCatalog(sessionId)
+                if (generation != catalogGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        catalog = entry.models, capabilities = entry.capabilities,
+                        profiles = entry.profiles, continuations = entry.continuations,
+                        catalogError = entry.reason?.takeIf { it.isNotBlank() }
+                            ?: if (!entry.available) L10n.uiText("sessionDetail.catalogError") else null,
+                    )
                 }
-                _state.update { it.copy(profiles = own?.profiles.orEmpty(), continuations = own?.continuations.orEmpty()) }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
-                _state.update { it.copy(catalogError = failure.message ?: L10n.uiText("sessionDetail.catalogError")) }
+                if (generation != catalogGeneration) return@launch
+                val capabilities = _state.value.capabilities ?: bootstrapCapabilities(agentId)
+                if (generation != catalogGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        capabilities = capabilities,
+                        catalogError = failure.message ?: L10n.uiText("sessionDetail.catalogError"),
+                    )
+                }
             } finally {
-                _state.update { it.copy(catalogLoading = false) }
+                if (generation == catalogGeneration) _state.update { it.copy(catalogLoading = false) }
             }
         }
     }
+
+    /** The bootstrap `/api/backends` entry for [agentId]; null when that read fails too. */
+    private suspend fun bootstrapCapabilities(agentId: String): NativeBackendCapabilities? =
+        try {
+            api.backends().firstOrNull { it.agent == agentId }?.capabilities
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            null
+        }
 
     fun setModel(value: String) = request(ConfigField.MODEL, value)
 

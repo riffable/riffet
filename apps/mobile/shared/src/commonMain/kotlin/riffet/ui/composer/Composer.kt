@@ -24,6 +24,8 @@ import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.ComponentBackend
 import androidx.compose.foundation.LocalIndication
 import riffet.ui.timeline.Chevron
+import riffet.ui.timeline.platformNowMillis
+import riffet.ui.timeline.platformTimeZoneId
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.EmphasisWeight
 import androidx.compose.ui.graphics.Color
@@ -225,7 +227,6 @@ class ComposerSettings(
 /** A message to quote into the draft; [token] lets the same text be quoted twice. */
 data class ComposerQuote(val text: String, val token: Long)
 
-private val commandSpace = Regex("\\s+")
 // The full-width ＠ too: a Chinese keyboard types it in place of @.
 private val mentionPattern = Regex("(?:^|\\s)[@＠]([^\\s@＠]*)$")
 
@@ -269,6 +270,7 @@ fun Composer(
     /** API client for `@` project file search. */
     api: riffet.shared.RiffetApi? = null,
     /** Intercepts workbench-local `/` commands (e.g. /model, /plan, /diff, /terminal, /context, /rename). Returns true if handled. */
+    openDiscussion: ((Session) -> Unit)? = null,
     onWorkbenchCommand: ((command: String, arg: String) -> Boolean)? = null,
     /** Extra workbench `/` commands offered in the slash popup. */
     workbenchCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
@@ -381,7 +383,13 @@ fun Composer(
     }
     val uploading = upload != null
 
-    val awaitingSubmission = uncertain.any { it.canRetry() }
+    var asking by remember(session.id) { mutableStateOf(false) }
+    val awaitingSubmission = asking || uncertain.any { it.canRetry() }
+
+    // Send-later is armed per session and keyed with the composer's other session-scoped state.
+    val laterDraft = remember(store, session.id) { SendLaterDraft() }
+    var scheduledAt by remember(session.id) { mutableStateOf<Long?>(null) }
+    var sendLaterBusy by remember(session.id) { mutableStateOf(false) }
 
     val dictation = rememberComposerDictation(store)
     val noDictation = remember { MutableStateFlow(DictationState()) }
@@ -398,21 +406,53 @@ fun Composer(
     )
     val steer = store.prefersSteerWhileRunning() && canSteerNow && draftSteerable
     fun submit(enqueue: Boolean = false) {
+        if (sendLaterBusy) return
         val prompt = text.trim()
         if (prompt.isEmpty() || isBareComposerTrigger(prompt) || uploading || !connected || configSwitching || awaitingSubmission) return
-        if (!enqueue && prompt.startsWith("/") && onWorkbenchCommand != null) {
-            val parts = prompt.substring(1).trim().split(commandSpace, limit = 2)
-            val cmd = parts.firstOrNull().orEmpty().lowercase()
-            val arg = parts.getOrNull(1).orEmpty().trim()
-            if (cmd.isNotEmpty() && onWorkbenchCommand(cmd, arg)) {
+        val command = parseLeadingSlashCommand(prompt)
+        if (!enqueue && command != null && onWorkbenchCommand != null) {
+            val name = command.name.lowercase()
+            val local = isLocalSlash(name, command.args, slash)
+            if (local && (name == "btw" || name == "side") && openDiscussion != null) {
+                if (command.args.isEmpty() || attachments.isNotEmpty() || references.isNotEmpty()) {
+                    localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+                    return
+                }
+                val unchanged = draft.captureRevision()
+                asking = true
+                localError = null
+                scope.launch {
+                    try {
+                        val discussion = store.askAboutLatest(session.id, command.args)
+                        if (unchanged()) {
+                            text = ""
+                            drafts?.save(session.id, draft)
+                        }
+                        openDiscussion(discussion)
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Throwable) {
+                        localError = { error.message ?: L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+                    } finally {
+                        asking = false
+                    }
+                }
+                return
+            }
+            if (local && onWorkbenchCommand(name, command.args)) {
                 localError = null
                 text = ""
                 drafts?.save(session.id, draft)
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 return
             }
+            if (local && name == "fast" && workbenchCommands.any { it.name == name }) {
+                localError = { "/fast [on|off]" }
+                return
+            }
         }
-        val submission = slashSubmission(prompt, slash, capabilities)
+        val route = routeSlash(prompt, slash, capabilities, supportsNewTopic(session, sessionList.projects))
+        val submission = route.submission
         if (submission == SlashSubmission.REJECT) {
             localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
             return
@@ -425,7 +465,8 @@ fun Composer(
         localError = null
         store.clearComposerMessages()
         onSubmit()
-        val completion = draft.submit(writeScope ?: scope, { drafts?.save(session.id, draft) }) { submitted, sent, sentContext, onStored ->
+        val completion = draft.submit(writeScope ?: scope, { drafts?.save(session.id, draft) }) { _, sent, sentContext, onStored ->
+            val submitted = route.text
             val called = mentions?.named(submitted).orEmpty()
             // A queued message calls who it mentions as well, as on the web.
             if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = queue, onStored = onStored)
@@ -439,6 +480,88 @@ fun Composer(
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 if (submission == SlashSubmission.TERMINAL) onOpenTerminal?.invoke()
             }
+        }
+    }
+
+    // Creates a one-shot follow-up through the session's owning server. The draft is only cleared
+    // after the server accepts; a failure leaves text, attachments and references untouched.
+    fun submitLater(atMillis: Long) {
+        if (sendLaterBusy) return
+        val prompt = text.trim()
+        if (prompt.isEmpty() || isBareComposerTrigger(prompt) || uploading || !connected || configSwitching || awaitingSubmission) return
+        if (atMillis <= platformNowMillis()) {
+            localError = { stringResource(Res.string.send_later_time_passed) }
+            return
+        }
+        // Local workbench commands must not run now for a message fired later; only the slash
+        // rewrite and rejection rules apply (the compact alias still rewrites the stored prompt).
+        val route = routeSlash(prompt, slash, capabilities, supportsNewTopic(session, sessionList.projects))
+        if (route.submission == SlashSubmission.REJECT || !canScheduleDraft(prompt, slash)) {
+            localError = { L10n.errorText("COMMAND_UNAVAILABLE").orEmpty() }
+            return
+        }
+        if (session.agent == "chat" && attachments.any { it.size > MAX_ATTACHMENT_BYTES }) {
+            localError = { stringResource(Res.string.composer_chat_attachment_limit) }
+            return
+        }
+        localError = null
+        sendLaterBusy = true
+        // Capture the target session and its owning server: a session switch mid-request must clear
+        // this draft, not the one now on screen, and must route to the same server.
+        val targetSessionId = session.id
+        val targetServerId = serverId
+        val submittedText = route.text
+        scheduledAt = atMillis
+        var failure: Throwable? = null
+        val completion = draft.submit(writeScope ?: scope, { drafts?.save(targetSessionId, draft) }) { _, sent, sentContext, _ ->
+            try {
+                val routedApi = api?.forServer(targetServerId)
+                    ?: throw IllegalStateException("Riffet API is unavailable")
+                laterDraft.schedule(
+                    api = routedApi,
+                    sessionId = targetSessionId,
+                    prompt = submittedText,
+                    at = isoUtc(atMillis),
+                    timeZone = platformTimeZoneId(),
+                    attachments = sent,
+                    context = sentContext,
+                )
+                true
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                failure = error
+                false
+            }
+        }
+        scope.launch {
+            val accepted = completion.await()
+            sendLaterBusy = false
+            if (accepted) {
+                scheduledAt = null
+                val retained = attachments.mapTo(mutableSetOf()) { it.id }
+                thumbnails = thumbnails.filterKeys { it in retained }
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            } else {
+                val message = failure?.message?.takeIf { it.isNotBlank() }
+                localError = { message ?: stringResource(Res.string.send_later_failed) }
+            }
+        }
+    }
+
+    // Picking a time with a ready draft schedules immediately (web parity); an empty draft or an
+    // already armed time just arms the send button's schedule.
+    fun pickSendLater(atMillis: Long) {
+        if (sendLaterBusy) return
+        if (atMillis <= platformNowMillis()) {
+            localError = { stringResource(Res.string.send_later_time_passed) }
+            return
+        }
+        val hasDraft = text.isNotBlank() && !isBareComposerTrigger(text)
+        if (scheduledAt == null && hasDraft && !uploading && connected && !configSwitching && !awaitingSubmission) {
+            submitLater(atMillis)
+        } else {
+            scheduledAt = atMillis
         }
     }
 
@@ -527,11 +650,18 @@ fun Composer(
             onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
             stopEnabled = stopEnabled,
-            sendEnabled = connected && !configSwitching && text.isNotBlank() && !isBareComposerTrigger(text) && !uploading && !busy && !awaitingSubmission && !dictationState.active,
-            sendBusy = sendState.sending,
-            onSend = { submit() },
+            sendEnabled = connected && !configSwitching && text.isNotBlank() && !isBareComposerTrigger(text) && !uploading && !busy && !awaitingSubmission && !dictationState.active && !sendLaterBusy,
+            sendBusy = sendState.sending || sendLaterBusy,
+            onSend = { scheduledAt?.let { submitLater(it) } ?: submit() },
             onQueue = if (steer) ({ submit(enqueue = true) }) else null,
-            sendDescription = if (sessionList.settings?.composerRunningBehavior == "steer" && steer) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
+            sendDescription = scheduledAt?.let { sendLaterLabel(it) }
+                ?: if (sessionList.settings?.composerRunningBehavior == "steer" && steer) stringResource(Res.string.composer_steer_action) else if (working) stringResource(Res.string.composer_send_queued) else stringResource(Res.string.composer_send),
+            scheduledAt = scheduledAt,
+            sendLaterBusy = sendLaterBusy,
+            showScheduleClock = sessionList.settings?.composerSendLater == true || scheduledAt != null,
+            sendLaterEnabled = connected && !configSwitching && !busy && !awaitingSubmission,
+            onPickSendLater = { at -> pickSendLater(at) },
+            onClearSendLater = { scheduledAt = null },
             allowCompact = riffet.ui.page.LocalTabletPanes.current == null,
             focusRequester = inputFocus,
             slash = slash,
@@ -679,6 +809,15 @@ internal fun ComposerCard(
     mentions: MentionTargets? = null,
     /** The `@name` texts already inserted: a backspace into one takes it whole. */
     mentionTokens: List<String> = emptyList(),
+    /** Armed send-later time (epoch millis); null when no schedule is pending. */
+    scheduledAt: Long? = null,
+    /** A follow-up request is in flight: the send button shows its busy state. */
+    sendLaterBusy: Boolean = false,
+    /** The clock entry is usable (connected and not config-switching). */
+    showScheduleClock: Boolean = false,
+    sendLaterEnabled: Boolean = false,
+    onPickSendLater: ((Long) -> Unit)? = null,
+    onClearSendLater: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -751,6 +890,7 @@ internal fun ComposerCard(
     val windowInfo = LocalWindowInfo.current
     var restoringIme by remember { mutableStateOf(false) }
     var wantsIme by remember { mutableStateOf(false) }
+    var sendLaterCustomOpen by remember { mutableStateOf(false) }
     LaunchedEffect(smallTyping) {
         if (smallTyping) {
             androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame IME focus yield
@@ -863,10 +1003,9 @@ internal fun ComposerCard(
     val slashGroups = remember(slash, extraCommands, trigger) {
         if (trigger == null) emptyList() else buildList {
             val base = slash?.groupsFor(trigger).orEmpty()
-            val providerCmdNames = base.filter { !it.first }.flatMap { it.second }.mapTo(mutableSetOf()) { it.name.lowercase() }
             val matchedExtra = if (trigger.start == 0) {
                 extraCommands.filter { item ->
-                    item.name.lowercase() !in providerCmdNames &&
+                    slash?.items?.none { it.name.equals(item.name, true) } != false && isLocalSlash(item.name, "", slash) &&
                         (trigger.query.isEmpty() || item.name.contains(trigger.query, ignoreCase = true) ||
                             item.description.orEmpty().contains(trigger.query, ignoreCase = true))
                 }
@@ -1304,6 +1443,17 @@ internal fun ComposerCard(
             )
             }
             if (singleLineDock) {
+                if (showScheduleClock && onPickSendLater != null) {
+                    SendLaterClockControl(
+                        scheduledAt = scheduledAt,
+                        enabled = sendLaterEnabled,
+                        busy = sendLaterBusy,
+                        compact = true,
+                        onPick = { onPickSendLater(it) },
+                        onClear = { onClearSendLater?.invoke() },
+                        onCustom = { sendLaterCustomOpen = true },
+                    )
+                }
                 RoundAction(
                     icon = RiffetIcons.Send, description = stringResource(Res.string.composer_send),
                     enabled = readyToSend, busy = sendBusy,
@@ -1364,6 +1514,17 @@ internal fun ComposerCard(
                     }
                     Spacer(Modifier.width(metrics.controlInset * 2 / 3))
                 }
+                if (showScheduleClock && onPickSendLater != null) {
+                    SendLaterClockControl(
+                        scheduledAt = scheduledAt,
+                        enabled = sendLaterEnabled,
+                        busy = sendLaterBusy,
+                        onPick = { onPickSendLater(it) },
+                        onClear = { onClearSendLater?.invoke() },
+                        onCustom = { sendLaterCustomOpen = true },
+                    )
+                    Spacer(Modifier.width(metrics.controlInset * 2 / 3))
+                }
                 // The settings chip takes whatever the send button leaves and truncates only then; with a draft in voice
                 // mode, the hold bar takes its place.
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -1400,10 +1561,11 @@ internal fun ComposerCard(
                                 background = LocalRiffetSurfaces.current.primaryAction,
                                 tint = LocalRiffetSurfaces.current.primaryActionContent,
                                 onClick = onSend,
-                                onLongClick = if (onQueue != null || running && onStop != null) ({ menuOpen = true }) else null,
+                                onLongClick = if (onQueue != null || running && onStop != null || onPickSendLater != null) ({ menuOpen = true }) else null,
                             )
                             RiffetDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 if (onQueue != null) RiffetMenuItem(text = stringResource(Res.string.composer_send_queued), icon = RiffetIcons.Send, enabled = readyToSend, onClick = { menuOpen = false; onQueue() })
+                                if (onPickSendLater != null) RiffetMenuItem(text = stringResource(Res.string.send_later), icon = RiffetIcons.Clock, enabled = sendLaterEnabled && !sendLaterBusy, onClick = { menuOpen = false; sendLaterCustomOpen = true })
                                 if (running && onStop != null) RiffetMenuItem(text = stopDescription, icon = RiffetIcons.Stop, enabled = stopEnabled && !stopping, onClick = { menuOpen = false; onStop() })
                             }
                         }
@@ -1413,6 +1575,17 @@ internal fun ComposerCard(
         }
     }
     }
+    }
+
+    if (sendLaterCustomOpen) {
+        SendLaterTimeSheet(
+            initial = scheduledAt,
+            onDismiss = { sendLaterCustomOpen = false },
+            onConfirm = { at ->
+                sendLaterCustomOpen = false
+                onPickSendLater?.invoke(at)
+            },
+        )
     }
 }
 
@@ -1554,52 +1727,6 @@ internal fun RoundAction(
 }
 
 @Composable
-private fun QueueSection(
-    queued: List<Run>,
-    running: Boolean,
-    /** Authoritative inbox actions. Null keeps the local stop/steer rules. */
-    control: SessionControlSnapshot? = null,
-    canSendNow: Boolean = true,
-    /** An earlier message whose delivery is unconfirmed holds the queue; it is settled on that message. */
-    unconfirmed: Boolean = false,
-    pendingRunIds: Set<String>,
-    enabled: Boolean,
-    onSendNow: (Run) -> Unit,
-    onSteer: ((Run) -> Unit)? = null,
-    steerEnabled: Boolean = false,
-    canSteerRun: (Run) -> Boolean = { true },
-    onEdit: (Run) -> Unit,
-    onCancel: (Run) -> Unit,
-) {
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (queued.isNotEmpty()) {
-            QueueDock(
-                runs = queued,
-                running = running,
-                control = control,
-                canSendNow = canSendNow,
-                unconfirmed = unconfirmed,
-                pendingRunIds = pendingRunIds,
-                enabled = enabled,
-                onSendNow = onSendNow,
-                onSteer = onSteer,
-                steerEnabled = steerEnabled,
-                canSteerRun = canSteerRun,
-                onEdit = onEdit,
-                onRemove = onCancel,
-            )
-        }
-
-
-    }
-}
-
-@Composable
 private fun UploadRow(batch: UploadBatch) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -1683,176 +1810,8 @@ private fun AttachmentChips(
     }
 }
 
-/**
- * The web's `QueueDock`: one card above the input. A single message is one row; several fold
- * under a "N 条排队消息" header. Each row keeps its actions as always-visible icons — 停止并发送
- * (only while a turn runs, since it interrupts it), 编辑 (back into the input) and 移出队列.
- */
 @Composable
-private fun QueueDock(
-    runs: List<Run>,
-    running: Boolean,
-    /** When set, each row's buttons are that entry's `actions`. `send_now` stays hidden without it. */
-    control: SessionControlSnapshot? = null,
-    canSendNow: Boolean = true,
-    /** An earlier message whose delivery is unconfirmed holds the queue; it is settled on that message. */
-    unconfirmed: Boolean = false,
-    pendingRunIds: Set<String>,
-    enabled: Boolean,
-    onSendNow: (Run) -> Unit,
-    onSteer: ((Run) -> Unit)? = null,
-    steerEnabled: Boolean = false,
-    canSteerRun: (Run) -> Boolean = { true },
-    onEdit: (Run) -> Unit,
-    onRemove: (Run) -> Unit,
-) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val motion = LocalRiffetMotion.current
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    var open by remember { mutableStateOf(false) }
-    val expandable = runs.size > 1
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.groupRadius)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(LocalRiffetSurfaces.current.card)
-            .cardEdge(shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        if (expandable) {
-            val toggleLabel = if (open) stringResource(Res.string.composer_collapse) else stringResource(Res.string.composer_expand)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = metrics.buttonHeight)
-                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .clickable(role = Role.Button, onClickLabel = toggleLabel) { open = !open }
-                    .semantics { stateDescription = toggleLabel }
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(Res.string.composer_queued_count, runs.size),
-                    style = typography.subhead.copy(fontWeight = EmphasisWeight),
-                    color = colors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Chevron(open, size = 14.dp, tint = colors.fg4, icon = RiffetIcons.ChevronDown, openAngle = 180f)
-            }
-        }
-        AnimatedVisibility(visible = !expandable || open, enter = motion.expandIn(), exit = motion.collapseOut()) {
-            Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-                runs.forEach { run ->
-                    // A send still submitting has no run on the server to act on yet.
-                    val blocked = run.id in pendingRunIds || !enabled || !inQueue(run, control)
-                    val actions = control?.let { queuedActions(it, run.id, run.commandId) }
-                    // Without a snapshot the row still offers steer or send-now from local rules.
-                    // With one, a missing action is not shown: a direct send never grows "停止并发送".
-                    val fallbackSteer = onSteer != null && canSteerRun(run)
-                    val showSteer = actions?.contains("steer") ?: (fallbackSteer && running && steerEnabled)
-                    val canStopTurn = actions != null && control.activeTurn?.canStop == true
-                    val allowSendNow = canSendNow && (if (actions != null) "send_now" in actions && canStopTurn else true)
-                    val showSendNow = if (actions != null) allowSendNow else canSendNow && !showSteer
-                    val showEdit = actions?.contains("edit") ?: true
-                    val showCancel = actions?.contains("cancel") ?: true
-                    val menuSend = showSteer && allowSendNow
-                    val menuSteer = !showSteer && (actions?.contains("steer") ?: fallbackSteer)
-                    val showMenu = menuSend || menuSteer || showEdit || showCancel
-                    var menuOpen by remember(run.id) { mutableStateOf(false) }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = metrics.buttonHeight).padding(start = 6.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!expandable) {
-                            Icon(RiffetIcons.Message, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = run.prompt,
-                                style = typography.bodySmall,
-                                color = colors.fg2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val wait = control?.blockage
-                            if (wait != null && wait.reason in setOf("config_pending", "send_waiting_for_config") &&
-                                (wait.target?.runId == null || wait.target?.runId == run.id)) {
-                                Text(L10n.blockageQueueLabel(), style = typography.caption, color = colors.fg3)
-                            }
-                        }
-                        riffet.ui.timeline.steerFallbackLabel(run)?.let { label ->
-                            Spacer(Modifier.width(6.dp))
-                            Text(text = label, style = typography.caption, color = colors.fg3, maxLines = 1)
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (showSteer && onSteer != null) {
-                                IconAction(RiffetIcons.Steer, stringResource(Res.string.composer_steer_action), enabled = !blocked && (actions != null || running && steerEnabled), onClick = { onSteer(run) }, size = 32.dp)
-                            } else if (showSendNow) {
-                                IconAction(RiffetIcons.Send, stringResource(Res.string.composer_send_now), enabled = !blocked && (actions != null || running), onClick = { onSendNow(run) }, size = 32.dp)
-                            }
-                            if (showMenu) Box {
-                                IconAction(RiffetIcons.Ellipsis, stringResource(Res.string.timeline_more_actions), enabled = !blocked, onClick = { menuOpen = true }, size = 32.dp)
-                                RiffetDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    if (menuSend) {
-                                        RiffetMenuItem(
-                                            text = stringResource(Res.string.composer_send_now),
-                                            icon = RiffetIcons.Send,
-                                            enabled = !blocked && (actions != null || running),
-                                            onClick = { menuOpen = false; onSendNow(run) },
-                                        )
-                                    } else if (menuSteer && onSteer != null) {
-                                        RiffetMenuItem(
-                                            text = stringResource(Res.string.composer_steer_action),
-                                            icon = RiffetIcons.Steer,
-                                            enabled = !blocked && (actions != null || running && steerEnabled),
-                                            onClick = { menuOpen = false; onSteer(run) },
-                                        )
-                                    }
-                                    if (showEdit) RiffetMenuItem(
-                                        text = stringResource(Res.string.composer_edit),
-                                        icon = RiffetIcons.Pencil,
-                                        enabled = !blocked,
-                                        onClick = { menuOpen = false; onEdit(run) },
-                                    )
-                                    if (showCancel && (showEdit || menuSend || menuSteer && onSteer != null)) RiffetMenuSeparator()
-                                    if (showCancel) RiffetMenuItem(
-                                        text = stringResource(Res.string.composer_remove_queued),
-                                        icon = RiffetIcons.Trash,
-                                        danger = true,
-                                        enabled = !blocked,
-                                        onClick = { menuOpen = false; onRemove(run) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if (unconfirmed && control?.blockage == null) {
-            Text(
-                text = stringResource(Res.string.composer_queue_unconfirmed),
-                style = typography.caption,
-                color = colors.fg3,
-                modifier = Modifier.padding(start = 6.dp, bottom = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun IconAction(
+internal fun IconAction(
     icon: ImageVector,
     description: String,
     enabled: Boolean,

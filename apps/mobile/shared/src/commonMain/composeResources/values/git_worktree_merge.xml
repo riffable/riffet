@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gitwm_title">合并到「%1$s」</string>
+    <string name="gitwm_title_origin">合并到原项目</string>
+    <string name="gitwm_target_branch">原项目分支</string>
+    <string name="gitwm_description">将「%1$s」合并回原项目。冲突会中止整个合并，不会留下半合并的文件。</string>
+    <string name="gitwm_strategy">合并方式</string>
+    <string name="gitwm_strategy_squash">压成一个提交</string>
+    <string name="gitwm_strategy_merge">保留全部提交</string>
+    <string name="gitwm_message">提交信息</string>
+    <string name="gitwm_message_squash_placeholder">压缩 %1$s</string>
+    <string name="gitwm_message_merge_placeholder">合并 %1$s 到 %2$s</string>
+    <string name="gitwm_pending">未提交的变更</string>
+    <string name="gitwm_pending_hint">会先用这条信息提交这些改动。</string>
+    <string name="gitwm_pending_placeholder">WIP on %1$s</string>
+    <string name="gitwm_remove">合并后移除工作树</string>
+    <string name="gitwm_remove_hint">分支会保留；该工作树对应的项目将被归档。</string>
+    <string name="gitwm_merge">合并</string>
+    <string name="gitwm_conflict_title">存在冲突，合并已中止</string>
+    <string name="gitwm_conflict_hint">可让 Agent 把目标分支合并进工作树并解决冲突，然后再次合并。</string>
+    <string name="gitwm_more_files">还有 %1$d 个文件</string>
+    <string name="gitwm_target_dirty">%1$s 有未提交的改动，请先在那里提交或储藏。</string>
+    <string name="gitwm_failed">合并失败</string>
+    <string name="gitwm_done_squash">已压缩合并到 %1$s</string>
+    <string name="gitwm_done_merge">已合并到 %1$s</string>
+    <string name="gitwm_done_nothing">%1$s 已包含该分支的全部提交</string>
+</resources>

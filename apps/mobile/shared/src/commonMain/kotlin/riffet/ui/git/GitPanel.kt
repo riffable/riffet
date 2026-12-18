@@ -156,6 +156,8 @@ internal sealed interface GitPage {
     data class Checkpoint(val id: String) : GitPage
     data class Worktree(val path: String) : GitPage
     data object NewWorktree : GitPage
+    data object PullRequest : GitPage
+    data object NewPullRequest : GitPage
 }
 
 /** A one-field question asked in a dialog; the answer starts a write. */
@@ -201,11 +203,18 @@ fun GitPanel(
     onOpenFile: ((path: String, line: Int?) -> Unit)? = null,
     onOpenWorktree: ((path: String) -> Unit)? = null,
     writeScope: CoroutineScope = rememberCoroutineScope(),
+    project: riffet.contracts.Project? = null,
 ) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val scope = rememberCoroutineScope()
-    val controller = remember(api, projectId, sessionId) { GitPanelController(api, projectId, sessionId, scope, writeScope) }
+    val controller = remember(api, projectId, sessionId, project?.worktree) {
+        GitPanelController(api, projectId, sessionId, scope, writeScope, project)
+    }
+    val reviewStore = remember(controller) { GitReviewStore() }
     val history = remember(controller) { GitHistoryController(api, projectId, scope, writeScope) { controller.refreshStatus() } }
+    // The PR/CI surface reads and writes the same project but keeps its own state; it routes to the
+    // server that owns the project inside the controller.
+    val prController = remember(api, projectId) { GitPullRequestController(api, projectId, scope, writeScope) }
     val state by controller.state.collectAsState()
     val historyState by history.state.collectAsState()
     val tabLabels = mapOf(
@@ -266,6 +275,14 @@ fun GitPanel(
 
             is GitPage.NewWorktree -> GitNewWorktreePage(state, controller, back)
 
+            is GitPage.PullRequest -> GitPullRequestPage(
+                controller = prController,
+                onBack = back,
+                onCreate = { pages.push(GitPage.NewPullRequest) },
+            )
+
+            is GitPage.NewPullRequest -> GitCreatePullRequestPage(prController, onBack = back)
+
             // The page's colour reaches under the system bars, as RiffetPageScaffold's does; otherwise the pane it
             // was opened from shows through above and below it. The content keeps to the safe area.
             else -> Column(Modifier.fillMaxSize().coverSystemBars(gitBars).pageBackground(pageColor()).padding(gitBars)) {
@@ -296,6 +313,7 @@ fun GitPanel(
                         history = history,
                         onPrompt = { prompt = it },
                         onNewWorktree = { pages.push(GitPage.NewWorktree) },
+                        onOpenPullRequest = { pages.push(GitPage.PullRequest) },
                     )
 
                     is GitPage.Commit -> {
@@ -347,6 +365,7 @@ fun GitPanel(
                 when (page) {
                     is GitPage.Diff -> GitDiffPage(
                         target = page.target,
+                        reviewStore = reviewStore,
                         state = state,
                         controller = controller,
                         onOpenFile = onOpenFile,
@@ -465,6 +484,7 @@ private fun RowScope.GitTabActions(
     history: GitHistoryController,
     onPrompt: (GitPrompt) -> Unit,
     onNewWorktree: () -> Unit,
+    onOpenPullRequest: () -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val publish = gitPublish(state.branch)
@@ -507,6 +527,7 @@ private fun RowScope.GitTabActions(
             if (publish.canPush && publish.choose) publish.remotes.forEach { remote ->
                 RiffetMenuItem(text = stringResource(Res.string.gitp_push_to_remote, remote), enabled = !busy, onClick = { close(); controller.push(remote) })
             }
+            RiffetMenuItem(text = stringResource(Res.string.gitpr_entry), enabled = !busy, onClick = { close(); onOpenPullRequest() })
         }
         RiffetMenuItem(text = stringResource(Res.string.git_fetch), enabled = !busy, onClick = { close(); history.fetch() })
         if (tab == GitPanelTab.HISTORY) {

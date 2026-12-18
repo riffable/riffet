@@ -91,6 +91,7 @@ private sealed interface SettingsPageRoute {
     data class Section(val section: SettingsSection, val searchTargetId: String? = null) : SettingsPageRoute
     data class Profile(val backend: NativeBackendId, val id: String, val launchOnly: Boolean = false) : SettingsPageRoute
     data class Add(val backend: NativeBackendId) : SettingsPageRoute
+    data object TeamProfile : SettingsPageRoute
     data object Owner : SettingsPageRoute
     data object TerminalBench : SettingsPageRoute
     data object PairDevice : SettingsPageRoute
@@ -303,7 +304,7 @@ internal fun SettingsScreen(
                         SettingsSection.AUXILIARY -> AuxiliaryModelsSection(controller, auxiliaryOptions.first, auxiliaryOptions.second)
                         SettingsSection.NOTIFICATIONS -> NotificationsSection()
                         SettingsSection.INTERACTION -> InteractionSection(controller)
-                        SettingsSection.ASSISTANT -> AssistantSettingsSection(api)
+                        SettingsSection.ASSISTANT -> AssistantSettingsSection(api) { pages.push(SettingsPageRoute.TeamProfile) }
                         SettingsSection.TASK_BOARD -> TaskBoardSettingsSection(api, controller)
                         SettingsSection.BACKENDS -> Unit
                         SettingsSection.PROVIDERS -> Unit
@@ -332,6 +333,7 @@ internal fun SettingsScreen(
             }
             is SettingsPageRoute.Profile -> BackendProfilePage(controller, route.backend, route.id, back, onDeleted = { pages.pop() }, launchOnly = route.launchOnly)
             is SettingsPageRoute.Add -> AddProfilePage(controller, route.backend, back, onCreated = { pages.pop() })
+            SettingsPageRoute.TeamProfile -> TeamProfilePage(api, back)
             SettingsPageRoute.Owner -> OwnerProfilePages(owner, back)
             SettingsPageRoute.PairDevice -> SettingsPage(stringResource(Res.string.settings_pair_device), back) { PairDeviceSection(api) }
             SettingsPageRoute.WirelessDebugging -> SettingsPage(stringResource(Res.string.settings_device_wireless_setup), back) { WirelessDebuggingSection() }

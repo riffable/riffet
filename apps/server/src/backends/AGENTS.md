@@ -45,7 +45,8 @@ verify:
 - App Server 驱动经 `appServerRuntime` 报告已加载的实际进程；关闭已加载进程走驱动，重启后未重连时按存储地址清理。强停仅在已确认停止或进程已退出时成功，地址仍被占用或查验不全返回 `NATIVE_STOP_SHUTDOWN_UNCONFIRMED`。
 - Pi 项目初次信任报待操作，终端确认后恢复原队列；DeepSeek Harness 可执行文件或版本检查失败显示 Agent 设置入口；模型对话 HTTP 401/403 随失败回答保留提供商入口。
 - DSH 会话与分享读取共用 `dsh/log-store.ts#mountDshLogReader`，按安装版本交给 Cordis 挂载类或模块插件，读完释放 fiber；直接调模块 `apply` 会让 0.2.0-rc.2 丢回执。斜杠技能来自原生 `runtime/skills`，首次读 DSH 目录也要初始化 profile；用户技能在 `DSH_HOME/skills` 与共享 agents home，profile 子目录只放配置。
-- 命令目录按驱动返回顺序处理同名项：动态命令可补静态命令描述并保留其结果位置和目标操作；动态 Skill 替换同名命令不继承这些行为。侧聊能力取自 `streamDiscussion` 或 `gatewayProfile`，发送时再校验该会话模型和凭据。
+- 同名项按驱动顺序合并。动态命令补描述、保留结果位置和目标操作，同名技能替换命令。侧聊按 `streamDiscussion` 或 `gatewayProfile` 判断，发送时校验会话模型和凭据。
+- `compactCommand` 默认在会话输出，显式结果、技能和文件命令优先。
 - Pi 1.7 斜杠菜单把技能列为 `/skill:name`；同名技能依次取项目 `.pi/skills`、父目录 `.agents/skills`（含最近 Git 根）、profile `skills`、用户 `~/.agents/skills`。
 - 侧边聊天沿用主会话 profile：直跑 CLI 的驱动经 `streamDiscussion` 执行无工具独立文本请求；同一 profile 可连多个提供方时用 `discussionModelScope` 约束模型切换。
 - `cliMissing` 表示所有提供商都确认找不到 CLI；`GET /api/backends?recheckMissing=1` 重探缓存缺失项，已安装的沿用正常缓存时限。

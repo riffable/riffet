@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gitpr_entry">Pull Request</string>
+    <string name="gitpr_title">Pull Request</string>
+    <string name="gitpr_create">Create Pull Request</string>
+    <string name="gitpr_create_title">New Pull Request</string>
+    <string name="gitpr_state_open">Open</string>
+    <string name="gitpr_state_draft">Draft</string>
+    <string name="gitpr_state_closed">Closed</string>
+    <string name="gitpr_state_merged">Merged</string>
+    <string name="gitpr_review_approved">Approved</string>
+    <string name="gitpr_review_changes">Changes requested</string>
+    <string name="gitpr_review_required">Review required</string>
+    <string name="gitpr_conflicts">Conflicts</string>
+    <string name="gitpr_checks">Checks</string>
+    <string name="gitpr_checks_passed">%1$d/%2$d passed</string>
+    <string name="gitpr_checks_running">%1$d running</string>
+    <string name="gitpr_checks_failed">%1$d failed</string>
+    <string name="gitpr_check_success">Passed</string>
+    <string name="gitpr_check_failure">Failed</string>
+    <string name="gitpr_check_pending">Running</string>
+    <string name="gitpr_check_neutral">Not run</string>
+    <string name="gitpr_open_external">Open in browser</string>
+    <string name="gitpr_branch_upstream_label">Upstream branch</string>
+    <string name="gitpr_upstream_none">Not pushed yet</string>
+    <string name="gitpr_remote_none">No remote configured</string>
+    <string name="gitpr_no_pr">No pull request for this branch</string>
+    <string name="gitpr_load_failed">Could not load the pull request</string>
+    <string name="gitpr_create_failed">Could not create the pull request</string>
+    <string name="gitpr_gh_unavailable">Install the GitHub CLI (gh) to create PRs and see CI</string>
+    <string name="gitpr_gh_auth">Run gh auth login, or add a GitHub remote</string>
+    <string name="gitpr_title_label">Title</string>
+    <string name="gitpr_title_placeholder">Automatic from commits</string>
+    <string name="gitpr_body_label">Description</string>
+    <string name="gitpr_body_placeholder">Optional</string>
+    <string name="gitpr_body_locked">Add a title first</string>
+    <string name="gitpr_base_label">Base branch</string>
+    <string name="gitpr_base_placeholder">Default branch</string>
+    <string name="gitpr_draft">Draft</string>
+    <string name="gitpr_hint_push">Pushes %1$s first. An empty title is filled from the commits</string>
+    <string name="gitpr_hint_from">Creates from %1$s. An empty title is filled from the commits</string>
+</resources>

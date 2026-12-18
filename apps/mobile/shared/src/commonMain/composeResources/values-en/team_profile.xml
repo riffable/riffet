@@ -1,0 +1,4 @@
+<resources>
+    <string name="team_user_profile">About me (USER.md)</string>
+    <string name="team_user_profile_scope">All team members can read this. Saving an empty profile restores the default template.</string>
+</resources>

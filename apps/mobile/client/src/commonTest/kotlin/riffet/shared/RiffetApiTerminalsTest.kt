@@ -54,16 +54,22 @@ class RiffetApiTerminalsTest {
     }
 
     @Test fun signalsProcessesAndDecodesCounts() = runTest {
-        var seen: HttpRequestData? = null
+        val requests = mutableListOf<HttpRequestData>()
         val http = HttpClient(MockEngine { request ->
-            seen = request
-            respond("""{"signaled":2,"failed":1,"targetPids":[101,102]}""", headers = jsonHeaders)
+            requests += request
+            if (request.method == HttpMethod.Get) respond(
+                """{"terminalId":"term 1","alive":true,"rootPid":42,"totalRssBytes":1024,"processCount":1,"processes":[{"pid":42,"ppid":1,"pgid":42,"start":"start","name":"sh","rssBytes":1024,"elapsedSec":0.5}],"listeningPorts":[],"complete":true,"sampledAt":123}""",
+                headers = jsonHeaders,
+            ) else respond("""{"signaled":2,"failed":1,"targetPids":[101,102]}""", headers = jsonHeaders)
         }) { installRiffetClient() }
         try {
-            val result = RiffetApi(http, "http://mac:8080").signalTerminal("term 1", signal = "SIGTERM", target = "tree")
-            assertEquals(HttpMethod.Post, seen?.method)
-            assertEquals("/api/terminals/term%201/signal", seen?.url?.encodedPath)
-            val body = RiffetJson.instance.parseToJsonElement((seen?.body as TextContent).text).jsonObject
+            val api = RiffetApi(http, "http://mac:8080").forServer("peer")
+            assertEquals(42L, api.terminalProcesses("term 1").processes.single().pid)
+            assertEquals("/api/servers/peer/terminals/term%201/processes", requests.single().url.encodedPath)
+            val result = api.signalTerminal("term 1", signal = "SIGTERM", target = "tree")
+            val seen = requests.single { it.method == HttpMethod.Post }
+            assertEquals("/api/servers/peer/terminals/term%201/signal", seen.url.encodedPath)
+            val body = RiffetJson.instance.parseToJsonElement((seen.body as TextContent).text).jsonObject
             assertEquals("SIGTERM", body["signal"]?.jsonPrimitive?.content)
             assertEquals("tree", body["target"]?.jsonPrimitive?.content)
             assertEquals(2, result.signaled)

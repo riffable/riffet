@@ -1,0 +1,5 @@
+<resources>
+    <string name="slash_fast">Toggle fast mode (higher usage)</string>
+    <string name="slash_btw">Discuss the latest answer separately</string>
+    <string name="slash_question">question</string>
+</resources>

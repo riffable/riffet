@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Session fork / handoff sheet (SessionDetailsPane + ForkHandoffSheet) -->
+    <string name="fork_handoff_fork_entry">另开会话</string>
+    <string name="fork_handoff_handoff_entry">交接会话</string>
+    <string name="fork_handoff_share_entry">分享会话…</string>
+    <string name="fork_handoff_fork_title">另开会话</string>
+    <string name="fork_handoff_handoff_title">交接会话</string>
+    <string name="fork_handoff_model">模型</string>
+    <string name="fork_handoff_model_default">默认</string>
+    <string name="fork_handoff_goal">后续任务</string>
+    <string name="fork_handoff_goal_placeholder">先确认现状和未完成的部分，然后继续完成它</string>
+    <string name="fork_handoff_draft">交接摘要</string>
+    <string name="fork_handoff_generate">生成</string>
+    <string name="fork_handoff_regenerate">重新生成</string>
+    <string name="fork_handoff_confirm_handoff">交接</string>
+    <string name="fork_handoff_confirm_fork">另开</string>
+    <string name="fork_handoff_origin_generated">由 %1$s · %2$s 生成</string>
+    <string name="fork_handoff_origin_fallback">摘要模型不可用，已改用对话记录：%1$s</string>
+    <string name="fork_handoff_origin_assembled">由对话记录拼成</string>
+    <string name="fork_handoff_working_handoff">%1$s 还在运行，先停止当前任务再交接。</string>
+    <string name="fork_handoff_working_fork">%1$s 还在运行，先停止当前任务再另开。</string>
+    <string name="fork_handoff_busy_handoff">先停止当前任务再交接</string>
+    <string name="fork_handoff_busy_fork">先停止当前任务再另开</string>
+    <string name="fork_handoff_draft_failed">无法生成交接摘要</string>
+    <string name="fork_handoff_handoff_failed">无法交接会话</string>
+    <string name="fork_handoff_fork_failed">无法另开会话</string>
+    <string name="fork_handoff_handoff_done">已交接给 %1$s</string>
+    <string name="fork_handoff_loading_targets">正在读取可用 Agent…</string>
+    <string name="fork_handoff_no_targets">没有可用的 Agent</string>
+    <string name="fork_handoff_targets_failed">无法读取 Agent 列表</string>
+</resources>

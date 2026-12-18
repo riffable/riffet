@@ -21,7 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.GitDiff
 import riffet.contracts.GitLineChange
@@ -47,6 +52,7 @@ import riffet.ui.design.surfaces
 import riffet.ui.files.gitStaged
 import riffet.ui.files.gitUnstaged
 import riffet.ui.files.tildePath
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.settings.SettingsMessageBanner
 import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.theme.EmphasisWeight
@@ -174,6 +180,7 @@ internal fun GitDiffPage(
     state: GitPanelState,
     controller: GitPanelController,
     onOpenFile: ((String, Int?) -> Unit)?,
+    reviewStore: GitReviewStore? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -189,6 +196,36 @@ internal fun GitDiffPage(
     val prepared = remember(rawRows) { preparePatch(rawRows) }
     val added = if (rawRows.isNotEmpty()) prepared.added.toLong() else entry?.added
     val removed = if (rawRows.isNotEmpty()) prepared.removed.toLong() else entry?.removed
+
+    // Inline review belongs to the working tree's own changes; base/commit comparisons are read-only.
+    val reviewEnabled = reviewStore != null && target.entry != null && target.base == null && target.commit == null
+    var editorTarget by remember { mutableStateOf<GitReviewTarget?>(null) }
+    var reviewListOpen by remember { mutableStateOf(false) }
+    val reviewScope = rememberCoroutineScope()
+    val snackbar = LocalRiffetSnackbar.current
+    val reviewCount = reviewStore?.drafts?.size ?: 0
+    val reviewSentText = stringResource(
+        if (reviewCount == 1) Res.string.git_review_sent_one else Res.string.git_review_sent_other,
+        reviewCount.coerceAtLeast(1),
+    )
+    val reviewFailedText = stringResource(Res.string.git_review_send_failed)
+    val openReviewEditor: (String, Int, String) -> Unit = { path, line, quote ->
+        val store = reviewStore
+        if (store != null) {
+            val existing = store.draftAt(path, line, quote)
+            editorTarget = GitReviewTarget(path, line, quote, existing?.id, existing?.body ?: "")
+        }
+    }
+    val sendReviews: () -> Unit = {
+        val store = reviewStore
+        val sessionId = controller.sessionId
+        if (store != null && sessionId != null && !store.sending) {
+            reviewScope.launch {
+                val sent = store.send(controller.projectApi, sessionId, reviewFailedText)
+                if (sent) snackbar?.show(reviewSentText)
+            }
+        }
+    }
 
     val statsText = buildAnnotatedString {
         if (added != null && added > 0) withStyle(SpanStyle(color = colors.success)) { append("+$added") }
@@ -252,15 +289,47 @@ internal fun GitDiffPage(
             diff == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(stringResource(Res.string.git_diff_failed), style = typography.row, color = colors.fg3)
             }
-            else -> DiffBody(
-                diff = diff,
-                prepared = prepared,
-                staged = staged,
-                busy = busy,
-                onChunk = controller::applyChunk,
-                onOpenFile = onOpenFile,
-            )
+            else -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                DiffBody(
+                    diff = diff,
+                    prepared = prepared,
+                    staged = staged,
+                    busy = busy,
+                    onChunk = controller::applyChunk,
+                    onOpenFile = onOpenFile,
+                    reviewStore = reviewStore,
+                    reviewEnabled = reviewEnabled,
+                    onOpenEditor = openReviewEditor,
+                )
+            }
         }
+        GitReviewBar(
+            store = reviewStore,
+            sessionId = controller.sessionId,
+            onOpenList = { reviewListOpen = true },
+            onSend = sendReviews,
+        )
+    }
+
+    editorTarget?.let { target ->
+        GitReviewEditorDialog(
+            target = target,
+            onSave = { body ->
+                reviewStore?.upsert(target, body)
+                editorTarget = null
+            },
+            onDismiss = { editorTarget = null },
+        )
+    }
+    if (reviewListOpen && reviewStore != null) {
+        GitReviewListDialog(
+            store = reviewStore,
+            onEdit = { draft ->
+                reviewListOpen = false
+                editorTarget = GitReviewTarget(draft.path, draft.line, draft.quote, draft.id, draft.body)
+            },
+            onDismiss = { reviewListOpen = false },
+        )
     }
 }
 
@@ -367,6 +436,9 @@ private fun DiffBody(
     busy: Boolean,
     onChunk: (action: String, change: GitLineChange) -> Unit,
     onOpenFile: ((String, Int?) -> Unit)?,
+    reviewStore: GitReviewStore?,
+    reviewEnabled: Boolean,
+    onOpenEditor: (path: String, line: Int, quote: String) -> Unit,
 ) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
@@ -428,6 +500,10 @@ private fun DiffBody(
                             row = row,
                             hasNumbers = hasNumbers,
                             numColWidth = numColWidth,
+                            reviewPath = diff.path,
+                            reviewEnabled = reviewEnabled,
+                            reviewStore = reviewStore,
+                            onOpenEditor = onOpenEditor,
                         )
                     }
                 }
@@ -546,11 +622,20 @@ private fun DiffPatchLineRow(
     row: DiffDisplayRow.Line,
     hasNumbers: Boolean,
     numColWidth: Dp,
+    reviewPath: String,
+    reviewEnabled: Boolean,
+    reviewStore: GitReviewStore?,
+    onOpenEditor: (path: String, line: Int, quote: String) -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val s = surfaces
     val typography = LocalRiffetTypography.current
+    // A replacement can have the same old and new line number. Keep both remarks distinct.
+    val quote = "${row.sign}${row.text}"
+    val anchorLine = row.newLine ?: row.oldLine
+    val reviewLocked = reviewStore?.sending == true
+    val draft = if (reviewEnabled && !reviewLocked && anchorLine != null) reviewStore?.draftAt(reviewPath, anchorLine, quote) else null
     val background = when (row.sign) {
         '+' -> colors.diffAdd
         '-' -> colors.diffDel
@@ -579,6 +664,7 @@ private fun DiffPatchLineRow(
     val hairlineWidth = metrics.hairlineWidth
     val numberStyle = remember(typography.monoSmall) { typography.monoSmall.copy(fontFeatureSettings = "tnum") }
 
+    Column(Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -630,7 +716,26 @@ private fun DiffPatchLineRow(
             text = row.text.ifEmpty { " " },
             style = typography.monoSmall,
             color = if (row.sign == '\\') colors.fg3 else colors.fg,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
+            modifier = Modifier.weight(1f).padding(end = 4.dp),
         )
+        if (reviewEnabled && reviewStore != null && anchorLine != null) {
+            val line = anchorLine
+            GitReviewLineButton(
+                hasDraft = draft != null,
+                enabled = !reviewLocked,
+            ) {
+                if (!reviewLocked) onOpenEditor(reviewPath, line, quote)
+            }
+            Spacer(Modifier.width(2.dp))
+        }
+    }
+        draft?.let { item ->
+            GitReviewInlineCard(
+                draft = item,
+                startIndent = gutterTotalWidth + 18.dp,
+                onEdit = { if (!reviewLocked) onOpenEditor(item.path, item.line, item.quote) },
+                onRemove = { reviewStore?.remove(item.id) },
+            )
+        }
     }
 }

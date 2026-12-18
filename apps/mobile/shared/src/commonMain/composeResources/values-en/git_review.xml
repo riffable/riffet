@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Inline review on the diff page -->
+    <string name="git_review_add_cd">Add a comment to this line</string>
+    <string name="git_review_edit_cd">Edit this line\'s comment</string>
+    <string name="git_review_add_title">Add comment</string>
+    <string name="git_review_edit_title">Edit comment</string>
+    <string name="git_review_placeholder">What should the agent change?</string>
+    <string name="git_review_add">Add</string>
+    <string name="git_review_save">Save</string>
+    <string name="git_review_cancel">Cancel</string>
+    <string name="git_review_list_title">Pending comments</string>
+    <string name="git_review_edit">Edit</string>
+    <string name="git_review_delete_cd">Delete comment</string>
+    <string name="git_review_clear">Clear</string>
+    <string name="git_review_send">Send to agent</string>
+    <string name="git_review_count_one">%1$d comment</string>
+    <string name="git_review_count_other">%1$d comments</string>
+    <string name="git_review_sent_one">Sent %1$d comment</string>
+    <string name="git_review_sent_other">Sent %1$d comments</string>
+    <string name="git_review_send_failed">Could not send comments</string>
+    <string name="git_review_need_session">Open the project from a conversation to send</string>
+</resources>

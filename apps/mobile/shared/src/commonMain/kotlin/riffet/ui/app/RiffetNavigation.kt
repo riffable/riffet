@@ -368,6 +368,7 @@ internal sealed interface RiffetPage {
     data object Stats : RiffetPage
     data object ReleaseNotes : RiffetPage
     data object Downloads : RiffetPage
+    data class EditMember(val member: AgentMember) : RiffetPage
     data object Abilities : RiffetPage
     data object Plugins : RiffetPage
     data object Inbox : RiffetPage

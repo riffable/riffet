@@ -30,7 +30,6 @@
     <string name="team_project">Project</string>
     <string name="team_agent_model">Agent and model</string>
     <string name="team_create">Create</string>
-    <string name="team_footer_web">Capabilities and the daily run limit are changed on the web</string>
     <string name="team_mention_members">Members</string>
     <string name="team_mention_agents">Agents</string>
     <string name="team_switch_member">Switch member</string>
