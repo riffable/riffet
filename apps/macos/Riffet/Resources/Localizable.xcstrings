@@ -1,6 +1,76 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "Fast": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast"
+          }
+        }
+      }
+    },
+    "MAX": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MAX"
+          }
+        }
+      }
+    },
+    ":%d": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ":%d"
+          }
+        }
+      }
+    },
+    ":%d · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ":%d · %@"
+          }
+        }
+      }
+    },
+    "模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mode"
+          }
+        }
+      }
+    },
+    "工作目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working Directory"
+          }
+        }
+      }
+    },
+    "说明": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Description"
+          }
+        }
+      }
+    },
     "选择目录": {
       "localizations": {
         "en": {
@@ -3500,22 +3570,6 @@
         }
       }
     },
-    "没有匹配的会话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matching sessions"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配的会话"
-          }
-        }
-      }
-    },
     "仅含部分历史": {
       "localizations": {
         "en": {
@@ -5444,16 +5498,6 @@
         }
       }
     },
-    "Agent 端点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent endpoint"
-          }
-        }
-      }
-    },
     "Agent 终端": {
       "localizations": {
         "en": {
@@ -5526,16 +5570,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Command"
-          }
-        }
-      }
-    },
-    "Cursor CLI": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cursor CLI"
           }
         }
       }
@@ -7129,26 +7163,6 @@
         }
       }
     },
-    "使用 Cursor 默认服务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use Cursor's default service"
-          }
-        }
-      }
-    },
-    "使用 Cursor 默认端点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use Cursor default endpoint"
-          }
-        }
-      }
-    },
     "使用全部模型": {
       "localizations": {
         "en": {
@@ -8473,16 +8487,6 @@
         }
       }
     },
-    "单独设置 Agent 端点": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set Agent endpoint separately"
-          }
-        }
-      }
-    },
     "占位文本": {
       "localizations": {
         "en": {
@@ -8589,26 +8593,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current branch of the original project"
-          }
-        }
-      }
-    },
-    "参数需要是字符串数组 JSON，或用空格分隔": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The parameter must be a JSON array of strings, or space-separated"
-          }
-        }
-      }
-    },
-    "参数（空格分隔，或以 JSON 字符串数组）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Arguments (space-separated, or a JSON string array)"
           }
         }
       }
@@ -8829,16 +8813,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Deselect"
-          }
-        }
-      }
-    },
-    "受服务器允许列表限制。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restricted by the server allowlist."
           }
         }
       }
@@ -9245,26 +9219,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Command failed"
-          }
-        }
-      }
-    },
-    "命令超时。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command timed out."
-          }
-        }
-      }
-    },
-    "命令输出": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command output"
           }
         }
       }
@@ -10130,16 +10084,6 @@
         }
       }
     },
-    "复制输出": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy output"
-          }
-        }
-      }
-    },
     "复制配对码": {
       "localizations": {
         "en": {
@@ -10287,16 +10231,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Install"
-          }
-        }
-      }
-    },
-    "安装情况": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Installation"
           }
         }
       }
@@ -11235,16 +11169,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "An authorization link has been generated; complete authentication on the computer running the server."
-          }
-        }
-      }
-    },
-    "已登录": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Signed in"
           }
         }
       }
@@ -12344,16 +12268,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Add model ID manually"
-          }
-        }
-      }
-    },
-    "手动运行命令": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run command manually"
           }
         }
       }
@@ -14988,16 +14902,6 @@
         }
       }
     },
-    "更新 CLI": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update CLI"
-          }
-        }
-      }
-    },
     "更新中": {
       "localizations": {
         "en": {
@@ -15832,26 +15736,6 @@
         }
       }
     },
-    "检查": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check"
-          }
-        }
-      }
-    },
-    "检查中": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking"
-          }
-        }
-      }
-    },
     "检查中…": {
       "localizations": {
         "en": {
@@ -15958,16 +15842,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Model ranking"
-          }
-        }
-      }
-    },
-    "模型未提供": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model not provided"
           }
         }
       }
@@ -16544,16 +16418,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No matching extensions"
-          }
-        }
-      }
-    },
-    "没有匹配的文件": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matching files"
           }
         }
       }
@@ -18528,16 +18392,6 @@
         }
       }
     },
-    "网关地址": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gateway address"
-          }
-        }
-      }
-    },
     "置顶": {
       "localizations": {
         "en": {
@@ -19148,16 +19002,6 @@
         }
       }
     },
-    "账户": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Account"
-          }
-        }
-      }
-    },
     "资源回收": {
       "localizations": {
         "en": {
@@ -19358,16 +19202,6 @@
         }
       }
     },
-    "输入文件名进行搜索": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type a file name to search"
-          }
-        }
-      }
-    },
     "输入标签后按回车": {
       "localizations": {
         "en": {
@@ -19404,16 +19238,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Output"
-          }
-        }
-      }
-    },
-    "输出已截断。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Output was truncated."
           }
         }
       }
@@ -19590,16 +19414,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Back"
-          }
-        }
-      }
-    },
-    "返回上一层": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go back one level"
           }
         }
       }
@@ -19892,16 +19706,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tokens for this turn"
-          }
-        }
-      }
-    },
-    "这个 Shell 及其中运行的进程将结束。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Shell and its running processes will end."
           }
         }
       }
@@ -20328,16 +20132,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Exit code %lld"
-          }
-        }
-      }
-    },
-    "退出码 ?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exit code ?"
           }
         }
       }
@@ -21552,16 +21346,6 @@
         }
       }
     },
-    "（无输出）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "(No output)"
-          }
-        }
-      }
-    },
     "，server.log 没有新内容：launchd 可能没能拉起内置的 node": {
       "localizations": {
         "en": {
@@ -21632,17 +21416,6 @@
         }
       }
     },
-    "Cursor": {},
-    "Cursor 默认服务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cursor default service"
-          }
-        }
-      }
-    },
     "Dock 中的应用图标与权限图标": {
       "localizations": {
         "en": {
@@ -21653,8 +21426,6 @@
         }
       }
     },
-    "cursor-agent": {},
-    "~/.cursor": {},
     "⇧↩ 换行": {
       "localizations": {
         "en": {
@@ -22532,16 +22303,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pair a new device"
-          }
-        }
-      }
-    },
-    "重启 Riffet 后生效。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Takes effect after Riffet restarts."
           }
         }
       }

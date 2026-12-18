@@ -274,7 +274,7 @@ struct MacDictationBarModel: Equatable {
         phase: .recording,
         elapsedMs: 12_400,
         levels: [0.04, 0.08, 0.14, 0.22, 0.18, 0.09, 0.05, 0.12, 0.26, 0.31, 0.21, 0.15, 0.07, 0.19, 0.28, 0.24, 0.11, 0.06, 0.16, 0.25, 0.29, 0.18, 0.10, 0.20, 0.14, 0.08, 0.12, 0.17],
-        live: "把这段接口改动补上单测"
+        live: "把这段接口改动补上单测" // i18n-ignore 预览样本数据
     )
 
     static let previewFinishing = MacDictationBarModel(

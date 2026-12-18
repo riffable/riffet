@@ -314,7 +314,7 @@ enum WorkbenchSlashCommands {
             let enabled = actions(workbench: workbench, session: session, catalog: catalog, slash: slash, working: working)
                 .first { $0.name == "handoff" }?.enabled ?? false
             guard enabled else {
-                composer.notice = String(localized: "当前会话无法使用 /handoff")
+                composer.notice = String(localized: "当前会话无法使用 /\(name)")
                 return true
             }
             composer.clear()
@@ -326,7 +326,7 @@ enum WorkbenchSlashCommands {
             let planId = slash?.slashPolicy?.planMode ?? caps?.slashPolicy?.planMode ?? "plan"
             let hasPlan = caps?.supportsModeSelection == true && caps?.modes.contains(where: { $0.id == planId }) == true
             guard !working, hasPlan, session.archivedAt == nil else {
-                composer.notice = String(localized: "当前会话无法使用 /plan")
+                composer.notice = String(localized: "当前会话无法使用 /\(name)")
                 return true
             }
             let defaultMode = caps?.defaultMode ?? caps?.modes.first(where: { $0.id != planId })?.id ?? "agent"

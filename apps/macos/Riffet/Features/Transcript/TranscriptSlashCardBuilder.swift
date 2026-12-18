@@ -23,7 +23,7 @@ enum SlashCardBuilder {
         let kind = SlashCardSpec.Kind(rawValue: name) ?? .status
         let lines = detail.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         let rows: [SlashCardSpec.MetricRow] = lines.prefix(12).map { line in
-            if let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) {
+            if let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) { // i18n-ignore 解析中英文冒号
                 let left = line[..<colon].trimmingCharacters(in: .whitespaces)
                 let right = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 if !left.isEmpty, !right.isEmpty, left.count <= 24 {

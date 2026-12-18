@@ -586,12 +586,12 @@ struct TranscriptRoomDisclosurePreview: View {
         RoomContextSectionModel(
             id: "brief-1",
             kind: .brief,
-            content: "你正在作为客座参与者协助主对话评审时间线合并方案。直接给出可执行结论，不重复主对话已完成的改动。"
+            content: "你正在作为客座参与者协助主对话评审时间线合并方案。直接给出可执行结论，不重复主对话已完成的改动。" // i18n-ignore: 离屏截图预览样本
         ),
         RoomContextSectionModel(
             id: "history-1",
             kind: .history,
-            content: "主对话已将 <room_brief>/<room_history>/<room_updates>/<room_note> 解析逻辑迁入 KMP 共享层，并在 commonTest 补齐了顺序与孪生气泡去重测试。"
+            content: "主对话已将 <room_brief>/<room_history>/<room_updates>/<room_note> 解析逻辑迁入 KMP 共享层，并在 commonTest 补齐了顺序与孪生气泡去重测试。" // i18n-ignore: 离屏截图预览样本
         ),
     ]
 
@@ -599,17 +599,17 @@ struct TranscriptRoomDisclosurePreview: View {
         RoomContextSectionModel(
             id: "brief-2",
             kind: .brief,
-            content: "仅基于增量上下文核对边界条件，保持输出简洁，必要时指出可复用组件。"
+            content: "仅基于增量上下文核对边界条件，保持输出简洁，必要时指出可复用组件。" // i18n-ignore: 离屏截图预览样本
         ),
         RoomContextSectionModel(
             id: "updates-2",
             kind: .updates,
-            content: "Claude Code 更新了 RoomTimeline.kt，补充了行首 @ 路由与 afterMainRunId 锚定逻辑。\n修改文件：RoomTimeline.kt、RoomTimelineTest.kt"
+            content: "Claude Code 更新了 RoomTimeline.kt，补充了行首 @ 路由与 afterMainRunId 锚定逻辑。\n修改文件：RoomTimeline.kt、RoomTimelineTest.kt" // i18n-ignore: 离屏截图预览样本
         ),
         RoomContextSectionModel(
             id: "note-2",
             kind: .note,
-            content: "注意 macOS 转录行内不引入厚重卡片套卡片，折叠态保持单行紧凑。"
+            content: "注意 macOS 转录行内不引入厚重卡片套卡片，折叠态保持单行紧凑。" // i18n-ignore: 离屏截图预览样本
         ),
     ]
 
@@ -620,7 +620,7 @@ struct TranscriptRoomDisclosurePreview: View {
             backendId: "claude",
             model: "claude-sonnet-4-6",
             status: .completed,
-            body: "已核对时间线合并逻辑：当主对话与客座在同一条消息中被同时 @ 时，以 room-main-<messageId> 跳过重复的用户气泡，并将客座回复紧贴在主回合结束后插入。",
+            body: "已核对时间线合并逻辑：当主对话与客座在同一条消息中被同时 @ 时，以 room-main-<messageId> 跳过重复的用户气泡，并将客座回复紧贴在主回合结束后插入。", // i18n-ignore: 离屏截图预览样本
             changedFileCount: 2,
             timestamp: "10:24"
         ),
@@ -630,7 +630,7 @@ struct TranscriptRoomDisclosurePreview: View {
             backendId: "codex",
             model: "gpt-5.4",
             status: .running,
-            body: "正在验证 Kotlin/Native 导出符号与 macosArm64 交叉编译兼容性…"
+            body: "正在验证 Kotlin/Native 导出符号与 macosArm64 交叉编译兼容性…" // i18n-ignore: 离屏截图预览样本
         ),
         RoomTurnItemModel(
             id: "turn-qa",
@@ -639,7 +639,7 @@ struct TranscriptRoomDisclosurePreview: View {
             memberId: "qa",
             model: nil,
             status: .waiting,
-            body: "已准备好浅色与深色两套离屏截图用例，确认后将执行视觉回归对比。"
+            body: "已准备好浅色与深色两套离屏截图用例，确认后将执行视觉回归对比。" // i18n-ignore: 离屏截图预览样本
         ),
     ]
 
@@ -652,7 +652,7 @@ struct TranscriptRoomDisclosurePreview: View {
                         sections: Self.sampleCollapsedSections,
                         initiallyExpanded: false
                     )
-                    userBubble("请检查多参与者时间线合并逻辑在孪生消息下的排序边界。")
+                    userBubble("请检查多参与者时间线合并逻辑在孪生消息下的排序边界。") // i18n-ignore: 离屏截图预览样本
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
@@ -662,7 +662,7 @@ struct TranscriptRoomDisclosurePreview: View {
                         sections: Self.sampleExpandedSections,
                         initiallyExpanded: true
                     )
-                    userBubble("核对完请直接指出潜在遗漏。")
+                    userBubble("核对完请直接指出潜在遗漏。") // i18n-ignore: 离屏截图预览样本
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
@@ -674,7 +674,7 @@ struct TranscriptRoomDisclosurePreview: View {
                 VStack(alignment: .leading, spacing: Space.lg) {
                     HStack {
                         Spacer(minLength: Space.xxl)
-                        userBubble("@Claude Code @Codex @Riffet QA：各自评估共享层移植与 macOS 转录呈现。")
+                        userBubble("@Claude Code @Codex @Riffet QA：各自评估共享层移植与 macOS 转录呈现。") // i18n-ignore: 离屏截图预览样本
                     }
 
                     ForEach(Self.sampleTurns) { turn in

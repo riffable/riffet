@@ -377,9 +377,9 @@ struct OptionMenu: View, Equatable {
         var lines: [String] = []
         if showsModes, let mode = modes.first(where: { $0.id == modeSelection }) {
             let modeTitle = String(localized: "工作模式")
-            lines.append("\(modeTitle)：\(mode.label)")
+            lines.append(String(localized: "\(modeTitle)：\(mode.label)"))
         }
-        lines.append("\(title)：\(currentLabel)")
+        lines.append(String(localized: "\(title)：\(currentLabel)"))
         if let caution, !caution.isEmpty { lines.append(caution) }
         return lines.joined(separator: "\n")
     }
@@ -413,7 +413,7 @@ struct OptionMenu: View, Equatable {
         var parts = [currentLabel]
         if showsModes, let mode = modes.first(where: { $0.id == modeSelection }) {
             let modeTitle = String(localized: "工作模式")
-            parts.append("\(modeTitle)：\(mode.label)")
+            parts.append(String(localized: "\(modeTitle)：\(mode.label)"))
         }
         if let approvalDifference { parts.append(approvalDifference) }
         else if let modeFallbackTip { parts.append(modeFallbackTip) }
