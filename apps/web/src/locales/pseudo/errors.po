@@ -783,6 +783,11 @@ msgid "error.DEVICE_CERTIFICATE_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_CONTROL_DISABLED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_NOT_ALLOWED"
 msgstr ""
@@ -793,6 +798,11 @@ msgid "error.DEVICE_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_TOKEN_REQUIRED"
 msgstr ""
@@ -800,6 +810,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_UNREACHABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICES_UNAVAILABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1025,6 +1040,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.FEATURE_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.FETCH_FAILED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -4288,6 +4308,111 @@ msgid "error.SYSTEM_PROJECT"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_ADB_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_AUTH_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CAPTURE_EMPTY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DAEMON_EXITED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DEX_MISSING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_FORWARD_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_NOT_RUNNING"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_CALL_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_NO_RECEIPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PUSH_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_BAD"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SESSION_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SOCKET_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SPAWN_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_TIMEOUT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_WRITE_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr ""
@@ -4635,6 +4760,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_OPERATION"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.UNKNOWN_TOOL"
 msgstr ""
 
 #. js-lingui-explicit-id

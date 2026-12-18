@@ -783,6 +783,11 @@ msgid "error.DEVICE_CERTIFICATE_REQUIRED"
 msgstr "This device signs in with its own certificate over an encrypted connection. Update the app or pair it again"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_CONTROL_DISABLED"
+msgstr "Control is off on this device; allow control in the Riffet app on it"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_NOT_ALLOWED"
 msgstr "This device isn't allowed to do this; turn on control in the Riffet app on it"
@@ -793,6 +798,11 @@ msgid "error.DEVICE_NOT_FOUND"
 msgstr "This paired device was not found; it may have been unpaired"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_REQUIRED"
+msgstr "Multiple Android devices are bound; specify which device to control"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_TOKEN_REQUIRED"
 msgstr "Only a paired device can do this; use the Riffet app on that device"
@@ -801,6 +811,11 @@ msgstr "Only a paired device can do this; use the Riffet app on that device"
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_UNREACHABLE"
 msgstr "The device is offline or didn't respond; open Riffet on it and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICES_UNAVAILABLE"
+msgstr "This server does not offer paired-device calls to plugins"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -1026,6 +1041,11 @@ msgstr "This conversation is no longer stored on this machine"
 #: ../../i18n/errors/sessions.json
 msgid "error.FEATURE_REQUIRED"
 msgstr "Update the client and try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.FETCH_FAILED"
+msgstr "Failed to fetch the subscription: {message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -4288,6 +4308,111 @@ msgid "error.SYSTEM_PROJECT"
 msgstr "This is a system project kept by Riffet itself; this action isn't allowed"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_ADB_UNAVAILABLE"
+msgstr "The phone isn't reachable over ADB; connect it, enable USB debugging, and allow the prompt"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_AUTH_TIMEOUT"
+msgstr "The device-control daemon did not finish authentication in time; reopen the phone screen"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CAPTURE_EMPTY"
+msgstr "The virtual display returned no frame; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_FAILED"
+msgstr "Could not connect to the device-control channel: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_TIMEOUT"
+msgstr "Timed out connecting to the device-control channel; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DAEMON_EXITED"
+msgstr "The device-control daemon exited before becoming ready; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DEX_MISSING"
+msgstr "The device-control component is incomplete; reinstall or update Riffet"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_FORWARD_FAILED"
+msgstr "Failed to set up ADB port forwarding: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_NOT_RUNNING"
+msgstr "The virtual-display session has ended; reopen the phone screen"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_CALL_FAILED"
+msgstr "The on-device virtual-screen call failed: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_FAILED"
+msgstr "The virtual-screen plugin on the phone rejected the operation: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_NO_RECEIPT"
+msgstr "The virtual-screen plugin on the phone did not respond; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_UNAVAILABLE"
+msgstr "The virtual-screen channel on the phone is not configured"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PUSH_FAILED"
+msgstr "Failed to push the device-control component to the phone: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_BAD"
+msgstr "The device-control daemon sent an invalid ready response: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_TIMEOUT"
+msgstr "The device-control daemon did not become ready in time; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SESSION_CLOSED"
+msgstr "The phone-screen session was stopped"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SOCKET_CLOSED"
+msgstr "The device-control channel is closed; reopen the phone screen"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SPAWN_FAILED"
+msgstr "The device-control daemon failed to start: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_TIMEOUT"
+msgstr "The device-control daemon did not respond in time: {message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_WRITE_FAILED"
+msgstr "Failed to write to the device-control channel: {message}"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr "This agent cannot stop the specified task individually. Check the running task."
@@ -4636,6 +4761,11 @@ msgstr "The named device is not paired"
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_OPERATION"
 msgstr "This CLI operation is not in the safe command registry"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.UNKNOWN_TOOL"
+msgstr "The plugin does not support this operation: {message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json

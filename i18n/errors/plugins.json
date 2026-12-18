@@ -378,5 +378,13 @@
   "VIEW_ICON_NOT_FOUND": {
     "zh": "该视图未声明图标",
     "en": "This view does not declare an icon"
+  },
+  "FETCH_FAILED": {
+    "zh": "订阅内容获取失败：{message}",
+    "en": "Failed to fetch the subscription: {message}"
+  },
+  "UNKNOWN_TOOL": {
+    "zh": "插件不支持这个操作：{message}",
+    "en": "The plugin does not support this operation: {message}"
   }
 }

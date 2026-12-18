@@ -783,6 +783,11 @@ msgid "error.DEVICE_CERTIFICATE_REQUIRED"
 msgstr "这台设备需要用自己的证书经加密连接登录，请更新 App 或重新配对"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_CONTROL_DISABLED"
+msgstr "这台设备未开启控制，请在该设备的 Riffet App 中允许控制"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_NOT_ALLOWED"
 msgstr "这台设备没有操作权限，请在 Riffet App 中开启控制"
@@ -793,6 +798,11 @@ msgid "error.DEVICE_NOT_FOUND"
 msgstr "找不到这台设备，可能已解除配对"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICE_REQUIRED"
+msgstr "绑定了多台 Android 设备，请指定要控制的设备"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_TOKEN_REQUIRED"
 msgstr "此操作仅限已配对设备，请在该设备的 Riffet App 中操作"
@@ -801,6 +811,11 @@ msgstr "此操作仅限已配对设备，请在该设备的 Riffet App 中操作
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_UNREACHABLE"
 msgstr "设备不在线或没有响应，请在该设备上打开 Riffet 后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.DEVICES_UNAVAILABLE"
+msgstr "这台服务器不向插件开放配对设备调用"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -1026,6 +1041,11 @@ msgstr "这个会话已不在本机"
 #: ../../i18n/errors/sessions.json
 msgid "error.FEATURE_REQUIRED"
 msgstr "请更新客户端后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.FETCH_FAILED"
+msgstr "订阅内容获取失败：{message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
@@ -4288,6 +4308,111 @@ msgid "error.SYSTEM_PROJECT"
 msgstr "这是 Riffet 自行管理的系统项目，不能执行此操作"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_ADB_UNAVAILABLE"
+msgstr "无法通过 ADB 连接手机，请确认已连接、开启 USB 调试并允许授权"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_AUTH_TIMEOUT"
+msgstr "设备控制守护程序认证超时，请重新打开手机画面"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CAPTURE_EMPTY"
+msgstr "虚拟屏没有返回画面，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_FAILED"
+msgstr "无法连接设备控制通道：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_CONNECT_TIMEOUT"
+msgstr "连接设备控制通道超时，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DAEMON_EXITED"
+msgstr "设备控制守护程序在就绪前退出，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_DEX_MISSING"
+msgstr "设备控制组件不完整，请重新安装或更新 Riffet"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_FORWARD_FAILED"
+msgstr "建立 ADB 端口转发失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_NOT_RUNNING"
+msgstr "虚拟屏会话已结束，请重新打开手机画面"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_CALL_FAILED"
+msgstr "调用手机虚拟屏失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_FAILED"
+msgstr "手机上的虚拟屏插件拒绝了操作：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_NO_RECEIPT"
+msgstr "手机上的虚拟屏插件没有响应，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PLUGIN_UNAVAILABLE"
+msgstr "手机上的虚拟屏通道未配置"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_PUSH_FAILED"
+msgstr "推送设备控制组件到手机失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_BAD"
+msgstr "设备控制守护程序的就绪响应无效：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_READY_TIMEOUT"
+msgstr "设备控制守护程序启动超时，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SESSION_CLOSED"
+msgstr "手机画面会话已停止"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SOCKET_CLOSED"
+msgstr "设备控制通道已关闭，请重新打开手机画面"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_SPAWN_FAILED"
+msgstr "设备控制守护程序启动失败：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_TIMEOUT"
+msgstr "设备控制守护程序未及时响应：{message}"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.T2_WRITE_FAILED"
+msgstr "向设备控制通道写入失败：{message}"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.TARGETED_STOP_UNSUPPORTED"
 msgstr "当前 Agent 无法单独停止指定任务，请检查正在运行的任务。"
@@ -4636,6 +4761,11 @@ msgstr "指定的设备未配对或已移除"
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_OPERATION"
 msgstr "这个 CLI 操作不在安全命令注册表中"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/plugins.json
+msgid "error.UNKNOWN_TOOL"
+msgstr "插件不支持这个操作：{message}"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
