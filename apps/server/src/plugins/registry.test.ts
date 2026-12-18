@@ -12,7 +12,9 @@ import { byId, custom, plugin, source } from '../../../../tests/helpers/plugin-r
 const directories: string[] = [];
 afterEach(async () => { for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
 async function stateDir(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'riffet-integrations-'));
+  // Canonicalize the macOS /var -> /private/var symlink so the stored developmentPath
+  // (the registry realpaths it) matches even after the directory is removed.
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'riffet-integrations-')));
   directories.push(directory);
   return directory;
 }

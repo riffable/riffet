@@ -21,7 +21,11 @@ afterEach(() => {
 });
 
 function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  // macOS caps unix socket paths at 104 chars; the per-user TMPDIR under
+  // /var/folders/.../T is long enough that nested state-native/riffet-index.sock
+  // trips listen EINVAL. /tmp resolves to /private/tmp and stays short.
+  const root = process.platform === 'darwin' ? '/tmp' : tmpdir();
+  const dir = realpathSync(mkdtempSync(path.join(root, prefix)));
   dirs.push(dir);
   return dir;
 }
