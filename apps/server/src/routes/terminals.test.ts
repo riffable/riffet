@@ -133,6 +133,13 @@ describe.skipIf(!hasMux)('terminal routes with a real mux host', () => {
       expect(result.json()).toEqual({ signaled: 1, failed: 0, targetPids: [summary.listeningPorts[0]!.pid] });
       expect(processDiagnostics()).toMatchObject({ activePins: before.activePins, signals: before.signals + 1 });
       await vi.waitFor(async () => expect(await readFile(join(h.dir, 'interrupted'), 'utf8')).toBe('yes'));
+      // The SIGINT handler writes the marker before listener.close() and exit, so wait for the
+      // foreground listener to actually be reaped; otherwise the tree signal below can enumerate
+      // the dying node, include its pid and count its ESRCH as a failed signal under load.
+      const listenerPid = summary.listeningPorts[0]!.pid;
+      await vi.waitFor(async () => {
+        expect((await probe(listenerPid)).kind).toBe('gone');
+      }, { timeout: 8_000 });
       const background = summary.processes.find(row => row.name === 'sleep')!;
       expect(await probe(background.pid)).toMatchObject({ start: background.start });
       const tree = await h.call('POST', shell.id, '/signal', { signal: 'SIGKILL', target: 'tree' });
