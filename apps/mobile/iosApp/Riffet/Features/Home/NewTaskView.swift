@@ -117,7 +117,7 @@ struct NewTaskView: View {
     /// a linked server uses its own read-only defaults (`docs/SERVER-LINKS.md §5`).
     private var settings: AppSettings? {
         if let member { return workbench.memberSettings(member) }
-        if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends, member: workbench.teamMembers?.first(where: \.isDefault)) }
+        if assistant != nil { return AssistantKt.assistantSettings(settings: workbench.settings, backends: workbench.backends, member: nil) }
         return activeServerID.isEmpty ? workbench.settings : workbench.settings(for: activeServerID)
     }
     private var catalog: NativeBackendCatalogEntry? {
@@ -145,7 +145,7 @@ struct NewTaskView: View {
     }
     private var project: Project? {
         if let member { return workbench.project(member.projectId) }
-        if assistant != nil { return workbench.assistantProject }
+        if assistant != nil { return workbench.list.projects.first(where: { $0.isAssistant && $0.archivedAt == nil }) }
         guard !projectless, let found = workbench.projects.first(where: { $0.id == draft.projectID }) else { return nil }
         if !homeServerOptions.isEmpty, workbench.serverOf(found.id) != activeServerID { return nil }
         return found
@@ -161,11 +161,8 @@ struct NewTaskView: View {
                            mode: choice.mode, approval: choice.approval, agentId: AgentID.builtin(agent) == nil ? agent : nil, claimId: nil)
     }
     private var toolsKey: String { "riffet.ios.\(workbench.baseURL.absoluteString).tool-groups" }
-    /// The member whose configured tool groups this composer inherits: an explicit team member, or the
-    /// server's default assistant member on the 个人助理 page.
-    private var effectiveMember: AgentMember? {
-        member ?? (assistant != nil ? workbench.teamMembers?.first(where: \.isDefault) : nil)
-    }
+    /// The member whose configured tool groups this composer inherits.
+    private var effectiveMember: AgentMember? { member }
     private var isMemberComposer: Bool { effectiveMember != nil || assistant != nil }
     private var memberToolsKey: String {
         if let m = effectiveMember {
@@ -1073,13 +1070,9 @@ struct NewTaskView: View {
             try workbench.store.acknowledgePreparedCreation(id: request.id)
             draft.pendingCreationID = nil
             writing = false
-            // Every device opens the assistant's composer on what this one started with.
+            // Every device opens the member's composer on what this one started with.
             if let member, let api = workbench.api {
                 if let saved = try? await api.rememberMemberTarget(id: member.id, backendId: agent, profileId: draft.profileID, model: draft.model) {
-                    workbench.store.applyTeamMember(member: saved)
-                }
-            } else if assistant != nil, let api = workbench.api {
-                if let saved = try? await api.rememberAssistant(agentId: agent, profileId: draft.profileID, model: draft.model) {
                     workbench.store.applyTeamMember(member: saved)
                 }
             }

@@ -27,7 +27,7 @@ export function AssistantSettingsSection() {
   useEffect(() => {
     let live = true;
     api.teamUserProfile().then((value) => { if (live) { setProfile(value.text); setProfileBaseline(value.text); } }, () => undefined);
-    api.assistantPacks().then((value) => { if (live) setPacks(value.packs); }, () => undefined);
+    api.teamPacks().then((value) => { if (live) setPacks(value.packs); }, () => undefined);
     return () => { live = false; };
   }, []);
 
@@ -46,7 +46,7 @@ export function AssistantSettingsSection() {
   const togglePack = async (pack: AssistantPack, on: boolean) => {
     if (!on && !pack.builtIn && !await confirmDialog({ title: t`去掉「${pack.title}」？`, detail: t`它的文件夹会删除，可以从成员目录的提交历史找回`, confirmLabel: t`去掉`, destructive: true })) return;
     setPackBusy(pack.id);
-    try { setPacks((on ? await api.addAssistantPack(pack.id) : await api.removeAssistantPack(pack.id)).packs); }
+    try { setPacks((on ? await api.addTeamPack(pack.id) : await api.removeTeamPack(pack.id)).packs); }
     catch (error) { toast.error(errorMessage(error, t`无法保存`)); }
     finally { setPackBusy(undefined); }
   };

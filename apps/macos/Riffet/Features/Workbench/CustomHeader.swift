@@ -79,9 +79,12 @@ struct CustomHeader<Status: View>: View {
     }
 
     private func titleLabel(_ session: Session, style: StyleSpec) -> some View {
-        let label = workbench.isAssistantMain(session) ? String(localized: "个人助理") : session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle
+        let standingMember = workbench.standingMember(of: session)
+        let label = standingMember?.name ?? (session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
         return HStack(spacing: 6) {
-            if let agent = session.agent, !workbench.isAssistantMain(session) {
+            if let standingMember {
+                MemberAvatar(workbench: workbench, member: standingMember, size: S(style.text.body))
+            } else if let agent = session.agent {
                 AgentIcon(id: agent, size: S(style.text.body), color: agentMarkColor(agent, palette) ?? palette.fg3)
             }
             Text(label)

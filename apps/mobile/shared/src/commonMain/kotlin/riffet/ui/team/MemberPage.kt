@@ -60,8 +60,7 @@ internal fun MemberPage(
 ) {
     val list by store.list.collectAsState() // compose-pitfalls: allow pushed member page
     val config = rememberMemberConfig(api, member.id)
-    val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
-    val settings = remember(list.settings, config.backends, member.target, defaultMember?.target) { memberSettings(list.settings, member, defaultMember, config.backends) }
+    val settings = remember(list.settings, config.backends, member.target) { memberSettings(list.settings, member, null, config.backends) }
     if (project != null) LaunchedEffect(config, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
     val fold = rememberNewSessionFold()
     val tablet = LocalTabletPanes.current != null

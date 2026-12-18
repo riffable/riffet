@@ -9,7 +9,7 @@ import riffet.contracts.AssistantRunUsage
 import riffet.contracts.ModelInfo
 import riffet.ui.design.ConfirmDialog
 import riffet.shared.RiffetApi
-import riffet.shared.assistantRunUsage
+import riffet.shared.teamRunUsage
 import riffet.stats.compactCount
 import riffet.ui.assistant.AssistantSetup
 import riffet.ui.assistant.AssistantSheet
@@ -24,7 +24,7 @@ internal fun AssistantSettingsSection(api: RiffetApi) {
     var sheet by remember { mutableStateOf<AssistantSheet?>(null) }
     var usage by remember(api) { mutableStateOf<AssistantRunUsage?>(null) }
     LaunchedEffect(api) {
-        try { usage = api.assistantRunUsage() } catch (cancellation: CancellationException) { throw cancellation } catch (_: Throwable) { }
+        try { usage = api.teamRunUsage() } catch (cancellation: CancellationException) { throw cancellation } catch (_: Throwable) { }
     }
     LaunchedEffect(setup, sheet) { if (sheet == null) setup.load() }
     LaunchedEffect(setup) { setup.loadPacks() }

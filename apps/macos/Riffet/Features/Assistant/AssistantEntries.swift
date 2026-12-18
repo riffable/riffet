@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import RiffetKit
 
-/// The 个人助理's installed capability packs, one entry each, above its composer (docs/ASSISTANT.md §8.2).
+/// The team's installed capability packs, one entry each, above a member's composer (docs/TEAM.md).
 /// An entry puts the pack's command at the start of the draft, so the message is answered with that
 /// pack's skill. Nothing shows until a pack is added in Settings; read again as the main window
 /// comes back to the front, which is when Settings closes.
@@ -34,7 +34,7 @@ struct AssistantEntries: View {
     }
 
     private func load() async {
-        if let list = try? await workbench.host.api?.assistantPacks() { packs = list }
+        if let list = try? await workbench.host.api?.teamPacks() { packs = list }
     }
 
     /// The command goes first; what was typed stays after it, on its own line.

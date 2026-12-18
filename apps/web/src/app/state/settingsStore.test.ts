@@ -31,7 +31,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('settings store write queue', () => {
   it('marks settings loaded only after the server provides them', () => {
-    const store = createSettingsStore({ sidebarPinned: ['assistant'] });
+    const store = createSettingsStore({ sidebarPinned: ['council'] });
     expect(store.get().loaded).toBe(false);
     const settings = { sidebarPinned: ['tasks'] };
     store.absorb(settings, store.bootstrapRevision());
@@ -76,20 +76,20 @@ describe('settings store write queue', () => {
   });
 
   it('combines sidebar changes, retains unavailable slots, and skips unchanged drops', async () => {
-    const initial = { sidebarPinned: ['assistant', 'activity', 'tasks', 'plugins', 'other/hidden'] };
+    const initial = { sidebarPinned: ['council', 'activity', 'tasks', 'plugins', 'other/hidden'] };
     const { bodies, current } = fakeServer(initial);
     const store = createSettingsStore(initial);
-    const offered = ['assistant', 'tasks', 'plugins', 'studio/workbench'];
+    const offered = ['council', 'tasks', 'plugins', 'studio/workbench'];
 
-    expect(await store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'assistant', 'assistant'))).toBe(false);
-    await store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'assistant', 'tasks'));
+    expect(await store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'council', 'council'))).toBe(false);
+    await store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'council', 'tasks'));
     await store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'plugins', null));
     expect(bodies).toEqual([]);
 
-    const pin = store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'studio/workbench', 'assistant'));
+    const pin = store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'studio/workbench', 'council'));
     const reorder = store.updateSidebarPinned((saved) => moveSidebarPinned(saved, offered, 'tasks', 'studio/workbench'));
     const unpin = store.updateSidebarPinned((saved) => toggleSidebarPinned(saved, 'plugins', false));
-    const expected = ['tasks', 'activity', 'studio/workbench', 'assistant', 'other/hidden'];
+    const expected = ['tasks', 'activity', 'studio/workbench', 'council', 'other/hidden'];
     expect(store.get().sidebarPinnedDraft).toEqual(expected);
     expect(store.current()).toBe(initial);
     expect(await Promise.all([pin, reorder, unpin])).toEqual([false, false, true]);
@@ -99,7 +99,7 @@ describe('settings store write queue', () => {
   });
 
   it('restores the last saved sidebar order after a later write fails and ignores stale bootstrap reads', async () => {
-    const initial = { sidebarPinned: ['assistant', 'tasks'] };
+    const initial = { sidebarPinned: ['council', 'tasks'] };
     const store = createSettingsStore(initial);
     const firstResponse = pendingResponse();
     const secondResponse = pendingResponse();
@@ -108,14 +108,14 @@ describe('settings store write queue', () => {
       .mockReturnValueOnce(secondResponse.promise);
 
     const beforeWrites = store.bootstrapRevision();
-    const first = store.updateSidebarPinned(() => ['tasks', 'assistant']);
+    const first = store.updateSidebarPinned(() => ['tasks', 'council']);
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-    const second = store.updateSidebarPinned(() => ['tasks', 'assistant', 'plugins']);
+    const second = store.updateSidebarPinned(() => ['tasks', 'council', 'plugins']);
     const whileWriting = store.bootstrapRevision();
     store.absorb(initial, beforeWrites);
-    expect(store.get().sidebarPinnedDraft).toEqual(['tasks', 'assistant', 'plugins']);
+    expect(store.get().sidebarPinnedDraft).toEqual(['tasks', 'council', 'plugins']);
 
-    const committed = { sidebarPinned: ['tasks', 'assistant'] };
+    const committed = { sidebarPinned: ['tasks', 'council'] };
     firstResponse.resolve(committed);
     await first;
     await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));

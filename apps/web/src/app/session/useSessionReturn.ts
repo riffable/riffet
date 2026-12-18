@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { DEFAULT_AGENT_MEMBER_ID, type AgentMember, type Session } from '@contracts';
+import type { AgentMember, Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
 import { NO_PAGE } from '../state/navStore';
@@ -24,8 +24,7 @@ function sessionTitle(
     : project?.agentMemberId
       ? teamMembers.find((item) => item.id === project.agentMemberId)
       : isAssistantProject(project)
-        ? (teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
-          ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID))
+        ? teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
         : undefined;
   const isAssistantMain = Boolean(
     (project && mainSessionIdOf(project) === target.id)
@@ -49,8 +48,7 @@ function resolveStructuralParentId(
   if (origin.kind === 'assistant') {
     const member = session.agentMemberId
       ? teamMembers.find((item) => item.id === session.agentMemberId)
-      : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId)
-        ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID);
+      : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId);
     const mainId = member?.mainSessionId;
     const main = mainId ? sessions.find((item) => item.id === mainId) : undefined;
     return main && !main.archivedAt && main.id !== session.id ? main.id : undefined;

@@ -33,7 +33,7 @@ struct ExtensionsPage: View {
     init(workbench: Workbench) {
         self.workbench = workbench
         store = workbench.pageModels.extensions
-        _projectId = State(initialValue: workbench.assistant.focusesExtensions ? workbench.assistantProject?.id ?? "" : "")
+        _projectId = State(initialValue: workbench.extensionsFocusProjectId ?? "")
     }
 
     /// The catalog is read again when the Agent profiles, the project or the server change.
@@ -62,9 +62,9 @@ struct ExtensionsPage: View {
                 projectId: projectId.isEmpty ? nil : projectId,
                 projectName: scopeProjects.first { $0.id == projectId }?.name
             )
-            // From the assistant's 能力 the page opens on the assistant's own agent; the next visit starts as usual.
-            if workbench.assistant.focusesExtensions {
-                workbench.assistant.focusesExtensions = false
+            // From a member's 能力 the page opens on skills; the next visit starts as usual.
+            if workbench.extensionsFocusProjectId != nil {
+                workbench.extensionsFocusProjectId = nil
                 store.browse(kind: "skill", backend: .claude)
             }
             await store.loadAll(force: false)
@@ -100,9 +100,15 @@ struct ExtensionsPage: View {
             .disabled(store.busy)
     }
 
-    /// The projects a scope can be picked from: the assistant's directory is one, under its own name.
+    /// The projects a scope can be picked from: non-project team members' directories, then user projects.
     private var scopeProjects: [(id: String, name: String)] {
-        (workbench.assistantProject.map { [($0.id, String(localized: "个人助理"))] } ?? []) + workbench.projects.map { ($0.id, $0.name) }
+        let memberProjects = workbench.sortedTeamMembers.compactMap { member -> (String, String)? in
+            guard member.scope.kind != "project",
+                  let project = workbench.project(member.projectId),
+                  project.archivedAt == nil else { return nil }
+            return (project.id, member.name)
+        }
+        return memberProjects + workbench.projects.map { ($0.id, $0.name) }
     }
 
     private var projectTitle: String { scopeProjects.first { $0.id == projectId }?.name ?? String(localized: "用户配置") }

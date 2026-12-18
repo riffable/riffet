@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Store } from '../store.js';
-import { assistantProject } from '../work-items/index.js';
 import { AgentTeamService } from './team.js';
 import { exportMemberPackage, importMemberPackage, previewMemberImport } from './member-package.js';
 
@@ -20,8 +19,6 @@ async function boot() {
   const team = new AgentTeamService({
     store,
     stateDir,
-    defaultProject: () => assistantProject(store, stateDir),
-    defaultInstructions: () => ({ text: '', custom: false }),
     isModelChat: id => id === 'chat',
   });
   return { team, stateDir, context: { pluginToolGroupEnabled: () => false } };

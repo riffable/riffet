@@ -5,16 +5,19 @@ import RiffetKit
 /// The team members the sidebar lists (docs/TEAM.md §5.1): which conversation a member's row opens,
 /// which ones it lists, and the new-conversation page of a member without one.
 extension Workbench {
-    /// The server has active members: the sidebar draws the 团队 group, and it stands in for 个人助理.
-    var showsTeamGroup: Bool { teamMembers?.contains { $0.archivedAt == nil } == true }
-
-    /// The active members in the Web sidebar's order: the one arranged there, else pinned, the default member,
-    /// then creation.
+    /// The active members in the Web sidebar's order: the one arranged there, else pinned then creation.
     var sortedTeamMembers: [AgentMember] { sortTeamMembers(members: teamMembers ?? [], order: settings?.teamMemberOrder) }
 
     func member(of session: Session) -> AgentMember? {
         guard let members = teamMembers else { return nil }
         return memberOf(session: session, projects: list.projects, members: members)
+    }
+
+    /// The continuous member whose standing main conversation [session] is, or nil for any other conversation.
+    func standingMember(of session: Session) -> AgentMember? {
+        guard let member = member(of: session), member.continuous else { return nil }
+        let main = memberMain(member: member, projects: list.projects, sessions: list.sessions)
+        return main?.id == session.id ? member : nil
     }
 
     /// The member's conversations as its row lists them: a continuous member's main one first, then by activity.
@@ -61,14 +64,13 @@ extension Workbench {
             showInMain { $0.openNewConversationPage(of: member) }
             return
         }
-        memberPageId = member.isDefault ? nil : member.id
+        memberPageId = member.id
         page = .assistant
-        if member.isDefault { Task { await assistant.refresh() } }
     }
 
     /// The member whose new-conversation page is open.
     var memberOfPage: AgentMember? {
-        memberPageId.flatMap { id in teamMembers?.first { $0.id == id } } ?? defaultTeamMember
+        memberPageId.flatMap { id in teamMembers?.first { $0.id == id } }
     }
 
     /// The member the row stands for is the current context: its page, or one of its conversations, is open
@@ -93,8 +95,8 @@ extension Workbench {
 
 // MARK: Avatar
 
-/// A member's picture, its emoji, or for one without either the first letter of its name (a bot for the
-/// default member), in a small circle without a ring.
+/// A member's picture, its emoji, or for one without either the first letter of its name, in a small
+/// circle without a ring.
 struct MemberAvatar: View {
     let workbench: Workbench
     let member: AgentMember
@@ -110,8 +112,6 @@ struct MemberAvatar: View {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
             } else if member.avatar?.kind == "emoji", let emoji = member.avatar?.value, !emoji.isEmpty {
                 Text(emoji).font(.riffet(size: size * 0.62))
-            } else if member.isDefault {
-                Image(icon: "person.crop.square").font(.riffet(size: size * 0.6)).foregroundStyle(palette.fg2)
             } else {
                 Text(String(member.name.prefix(1)).uppercased())
                     .font(.riffet(size: size * 0.55, weight: .medium))

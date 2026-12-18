@@ -17,7 +17,7 @@ export function AssistantEntries({ onPick, className }: { onPick: (command: stri
   useEffect(() => {
     if (settingsOpen) return;
     let live = true;
-    api.assistantPacks().then((value) => { if (live) setPacks(value.packs); }, () => undefined);
+    api.teamPacks().then((value) => { if (live) setPacks(value.packs); }, () => undefined);
     return () => { live = false; };
   }, [settingsOpen]);
   const entries = packs.filter((pack): pack is AssistantPack & { entry: string } => pack.installed && Boolean(pack.entry));

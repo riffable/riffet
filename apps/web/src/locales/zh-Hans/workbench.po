@@ -245,9 +245,6 @@ msgid "个人事务"
 msgstr "个人事务"
 
 #: src/app/Header.tsx
-#: src/app/SessionInfo.tsx
-#: src/app/sidebarDestinations.ts
-#: src/app/use-session-actions.ts
 #: src/app/Workbench.tsx
 msgid "个人助理"
 msgstr "个人助理"
@@ -1586,10 +1583,6 @@ msgstr "打开"
 #: src/app/plugins/PluginsPage.tsx
 msgid "打开{0}"
 msgstr "打开{0}"
-
-#: src/app/workbenchPalette.tsx
-msgid "打开个人助理"
-msgstr "打开个人助理"
 
 #: src/app/workbenchPalette.tsx
 msgid "打开任务看板"

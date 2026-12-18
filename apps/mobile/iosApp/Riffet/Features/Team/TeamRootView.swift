@@ -20,6 +20,16 @@ struct TeamRootView: View {
         .listRowSpacing(0)
         .scrollContentBackground(.hidden)
         .background(palette.bg)
+        .overlay {
+            if workbench.list.loaded && members.isEmpty {
+                ContentUnavailableView {
+                    Label(String(localized: "还没有成员", bundle: .riffet), systemImage: "person.2")
+                } actions: {
+                    Button(String(localized: "新建成员", bundle: .riffet)) { creating = true }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
         .refreshable { await workbench.refreshAndWait() }
         .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -58,7 +68,7 @@ private struct TeamMemberRow: View {
     }
 }
 
-/// 置顶 on the leading swipe; 归档 and 删除 (not for the default member) on the trailing one; all in the long-press menu.
+/// 置顶 on the leading swipe; 归档 and 删除 on the trailing one; all in the long-press menu.
 private struct TeamMemberActions: View {
     let workbench: Workbench
     let member: AgentMember
@@ -73,8 +83,7 @@ private struct TeamMemberActions: View {
                 Task { await workbench.setPinned(member, !pinned) }
             }.tint(palette.accent)
         }
-        // The default member is neither archived nor deleted (the server refuses both).
-        if edge != .leading, !member.isDefault {
+        if edge != .leading {
             Button(String(localized: "归档", bundle: .riffet), systemImage: "archivebox") { Task { await workbench.archive(member) } }.tint(palette.fg3)
             Button(String(localized: "删除", bundle: .riffet), systemImage: "trash", role: .destructive) { onDelete(member) }.tint(palette.danger)
         }

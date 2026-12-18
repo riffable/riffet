@@ -18,7 +18,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
   await mkdir(webRoot);
   await writeFile(join(webRoot, 'index.html'), '<!doctype html><html><head><title>Riffet</title></head><body></body></html>');
   const token = 'workbench-appearance-test-access-token';
-  const { app, store, dispatch, nativeBackends, riffetMcp, settings, themes, plugins } = await createApp({
+  const { app, store, dispatch, nativeBackends, riffetMcp, settings, themes, plugins, team } = await createApp({
     stateDir: join(temporary, 'state'), webRoot, token, cliPath: '/nonexistent/cursor-agent', plugins: [],
   });
   const kick = vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
@@ -56,7 +56,8 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const web = { ...headers, 'x-riffet-workbench': connectionId as string };
     let received = 0;
     socket.on('message', () => { received++; });
-    const project = store.listProjects().find(project => project.system === 'assistant')!;
+    const member = await team.create({ name: '工作台助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const project = store.getProject(member.projectId);
     const warm = riffetMcp.provisional(project.id)!;
     warm.revoke();
     const created = await app.inject({

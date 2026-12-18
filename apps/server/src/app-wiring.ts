@@ -34,7 +34,7 @@ import { measuredRun } from './stats/query.js';
 import type { Store } from './store.js';
 import type { TranscriptIngest } from './sync/ingest.js';
 import type { TimelineService } from './timeline/service.js';
-import { assistantProject, type WorkItemService } from './work-items/index.js';
+import type { WorkItemService } from './work-items/index.js';
 import type { WorkspaceService } from './workspace/index.js';
 
 export function createActiveWorkbenchRunResolver(deps: {
@@ -44,11 +44,12 @@ export function createActiveWorkbenchRunResolver(deps: {
 }): (sessionId: string) => string | undefined {
   return (sessionId) => {
     const session = deps.store.getSession(sessionId);
-    if (session.archivedAt || session.state === 'archived') return undefined;
+    if (session.archivedAt || session.state === 'archived' || session.origin?.kind === 'assistant') return undefined;
     const project = deps.store.getProject(session.projectId);
-    if (project.system !== 'assistant' || project.archivedAt || project.mainSessionId !== sessionId || session.origin?.kind === 'assistant') return undefined;
+    if (project.archivedAt) return undefined;
     const member = deps.team()?.resolveFor(project, session);
-    if (member && !member.capabilities.workbenchAdmin) return undefined;
+    if (!member || member.archivedAt || !member.capabilities.workbenchAdmin || member.sessionMode !== 'continuous') return undefined;
+    if (sessionId !== member.mainSessionId && !(member.scope.kind !== 'project' && sessionId === project.mainSessionId)) return undefined;
     const turn = deps.nativeBackends().ownedForegroundTurn(sessionId);
     if (!turn) return undefined;
     const run = deps.store.getRun(turn.ownerRunId);
@@ -532,7 +533,8 @@ export function createCouncilService(deps: {
         return item.id;
       },
       openSession: async (input) => {
-        const fallbackProject = input.projectId ?? store.listProjects().find((p) => !p.archivedAt && !p.system)?.id ?? assistantProject(store, stateDir).id;
+        const fallbackProject = input.projectId ?? store.listProjects().find((p) => !p.archivedAt && !p.system)?.id;
+        if (!fallbackProject) throw new AppError('PROJECT_NOT_FOUND', 'Add a project before opening a conversation', 409);
         const created = await orchestration.open({ projectId: fallbackProject, ...(input.backendId ? { backendId: input.backendId } : {}), ...(input.model ? { model: input.model } : {}), title: input.title }, input.prompt, () => {});
         return created.id;
       },
@@ -579,8 +581,9 @@ export function startAppMaintenance(deps: {
         const archivedIds = store.archivedSessionsBefore(archivedBefore);
         if (archivedIds.length) store.journal.trimArchivedToolBlobs(archivedIds);
       }
-      const assistantCold = store.assistantMainForTrimming();
-      if (assistantCold) store.journal.trimArchivedToolBlobs([assistantCold.sessionId], { beforeAt: assistantCold.beforeAt });
+      for (const memberCold of store.memberMainsForTrimming()) {
+        store.journal.trimArchivedToolBlobs([memberCold.sessionId], { beforeAt: memberCold.beforeAt });
+      }
       store.journal.maintainAll();
       store.reclaimSpace();
     } catch (error) { log.warn({ err: error }, 'journal maintenance failed'); }

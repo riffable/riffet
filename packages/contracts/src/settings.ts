@@ -141,9 +141,9 @@ export interface VoiceInputSettingsUpdate {
  * actions and always rows; 个人资料, 主题 and 设置 stay in the account menu. A client offers the ones
  * it has (`activity` is the Mac's).
  */
-export const SIDEBAR_DESTINATIONS = ['assistant', 'tasks', 'automations', 'council', 'marks', 'plugins', 'extensions', 'stats', 'activity'] as const;
+export const SIDEBAR_DESTINATIONS = ['tasks', 'automations', 'council', 'marks', 'plugins', 'extensions', 'stats', 'activity'] as const;
 export type SidebarDestination = typeof SIDEBAR_DESTINATIONS[number];
-export const DEFAULT_SIDEBAR_PINNED: readonly SidebarDestination[] = ['assistant', 'tasks', 'plugins'];
+export const DEFAULT_SIDEBAR_PINNED: readonly SidebarDestination[] = ['tasks', 'plugins'];
 /** The most ids `sidebarPinned` holds; past it the server refuses the list. */
 export const SIDEBAR_PINNED_MAX = 32;
 /** The most ids `teamMemberOrder` holds; past it the server refuses the list. */
@@ -210,8 +210,9 @@ export interface AssistantDelegation {
   updatedAt: string;
 }
 /**
- * `GET /api/assistant/runs/usage`: the background runs of the last `days` days by job, with the tokens their
- * conversations reported; `started` counts the last 24 hours against `limit`, and `waiting` the runs held back by it.
+ * `GET /api/team/runs/usage` or `/api/team/members/:id/runs/usage`: the background runs of the last `days` days by job,
+ * with the tokens their conversations reported; `started` counts the last 24 hours against `limit`, and `waiting` the
+ * runs held back by it.
  */
 export interface AssistantRunUsage {
   days: number;
@@ -251,7 +252,7 @@ export interface AssistantPack {
   /** The plugin that provides this pack while it is enabled; the pack is not removed on its own. */
   providedBy?: string;
 }
-/** `GET`/`PUT /api/assistant/instructions`; `custom` is false while the file holds Riffet's own text. A `PUT` of `null` restores it. */
+/** `GET`/`PUT /api/team/members/:id/instructions`; a `PUT` of `null` restores the starter template. */
 export interface AssistantInstructions { text: string; custom: boolean; }
 /** A file the 助理 made for the owner in its `files/` folder; `path` is relative to it. */
 export interface AssistantFile { path: string; size: number; modifiedAt: string }

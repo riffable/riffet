@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID, WEBHOOK_BUDGET, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET, WEBHOOK_BUDGET, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
+import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 
 /*
  * Delegations (docs/ASSISTANT.md §7.3): what the owner handed the 助理 to follow over time. The server checks each
@@ -49,7 +50,7 @@ export interface AssistantDelegationsDeps {
   expired(delegation: AssistantDelegation): void;
   fetch?: typeof fetch;
   /** Listeners of the list (clients refresh the 助理 page). */
-  changed?(): void;
+  changed?(delegation: AssistantDelegation): void;
 }
 
 interface Row { delegation: AssistantDelegation; nextCheckAt: number }
@@ -70,17 +71,17 @@ export class AssistantDelegations {
   private write(delegation: AssistantDelegation, nextCheckAt: number): void {
     this.db.prepare('INSERT INTO assistant_delegations(id,state,next_check_at,created_at,json) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,next_check_at=excluded.next_check_at,json=excluded.json')
       .run(delegation.id, delegation.state, nextCheckAt, Date.parse(delegation.createdAt), JSON.stringify(delegation));
-    this.deps.changed?.();
+    this.deps.changed?.(delegation);
   }
   private row(raw: unknown): Row | undefined {
     if (!raw) return undefined;
     const { json, next_check_at } = raw as { json: string; next_check_at: number };
     const parsed = JSON.parse(json) as AssistantDelegation;
-    return { delegation: { memberId: DEFAULT_AGENT_MEMBER_ID, ...parsed }, nextCheckAt: next_check_at };
+    return { delegation: { memberId: LEGACY_DEFAULT_MEMBER_ID, ...parsed }, nextCheckAt: next_check_at };
   }
 
   private ownerOf(delegation: Pick<AssistantDelegation, 'memberId'>): string {
-    return delegation.memberId || DEFAULT_AGENT_MEMBER_ID;
+    return delegation.memberId || LEGACY_DEFAULT_MEMBER_ID;
   }
 
   get(id: string): AssistantDelegation {
@@ -98,18 +99,18 @@ export class AssistantDelegations {
       .sort((a, b) => Number(b.state === 'active') - Number(a.state === 'active'));
   }
 
-  create(input: Record<string, unknown>, memberId = DEFAULT_AGENT_MEMBER_ID): AssistantDelegation {
-    const owner = memberId || DEFAULT_AGENT_MEMBER_ID;
+  create(input: Record<string, unknown>, memberId: string): AssistantDelegation {
+    if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
     const openCount = this.db.prepare("SELECT json, next_check_at FROM assistant_delegations WHERE state='active'").all()
       .map(raw => this.row(raw)!.delegation)
-      .filter(item => this.ownerOf(item) === owner).length;
+      .filter(item => this.ownerOf(item) === memberId).length;
     if (openCount >= ASSISTANT_BUDGET.delegations) throw new AppError('TOO_MANY_DELEGATIONS', `At most ${ASSISTANT_BUDGET.delegations} delegations can be open; end one first`, 409);
     const now = new Date();
     const trigger = this.trigger(input.trigger);
     const end = until(input.until, now, trigger.trigger.kind);
     const delegation: AssistantDelegation = {
       id: randomUUID(),
-      memberId: owner,
+      memberId,
       goal: text(input.goal, 'goal', 4000, true)!,
       attention: text(input.attention, 'attention', 4000, true)!,
       ...trigger,

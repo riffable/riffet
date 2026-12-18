@@ -207,7 +207,7 @@ struct TaskBoardSettingsView: View {
         let saved = workbench.settings?.workItems
         let savedAgent = saved?.agent
         let backend = workbench.backends.first { $0.agent == savedAgent }
-        let projectID = workbench.assistantProject?.id ?? workbench.projects.first?.id
+        let projectID = workbench.list.projects.first(where: { $0.isAssistant && $0.archivedAt == nil })?.id ?? workbench.projects.first?.id
         let agents = workbench.pickableAgents().filter { $0.available || $0.agent == savedAgent }
         RiffetForm {
             Section {
@@ -328,6 +328,6 @@ struct AssistantSettingsView: View {
 
     private func loadUsage() async {
         guard let api = workbench.api else { return }
-        if let value = try? await api.assistantRunUsage() { usage = value }
+        if let value = try? await api.teamRunUsage() { usage = value }
     }
 }

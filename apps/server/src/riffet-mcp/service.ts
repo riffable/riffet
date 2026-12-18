@@ -3,7 +3,6 @@ import { toolObject as object, type BoundAssistantTool, type ToolDefinition } fr
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
 import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion, NativeBackendId } from '../../../../packages/contracts/src/index.js';
-import { DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
 import { type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
@@ -249,14 +248,15 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return session ? this.signatureOf(session) : undefined;
   }
 
-  private toolListKey(memberId?: string): string {
-    return !memberId || memberId === DEFAULT_AGENT_MEMBER_ID ? 'assistant:last-tool-list' : `member:last-tool-list:${memberId}`;
+  private toolListKey(memberId: string): string {
+    return `member:last-tool-list:${memberId}`;
   }
 
   private rememberMainTools(session: Session, signature: string): void {
     if (this.assistantRole(session) !== 'main') return;
     const member = this.memberOf(session);
-    const key = this.toolListKey(member?.id);
+    if (!member) return;
+    const key = this.toolListKey(member.id);
     const value = `${session.id}:${signature}`;
     if (this.deps.store.getSetting(key, '') !== value) this.deps.store.setSetting(key, value);
   }
@@ -264,6 +264,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   /** A running CLI may survive a service upgrade with an older list; low-frequency reads do not affect this signature. */
   mainNeedsToolRefresh(sessionId: string, memberId?: string): boolean {
     const resolvedMember = memberId ?? (() => { try { return this.memberOf(this.deps.store.getSession(sessionId))?.id; } catch { return undefined; } })();
+    if (!resolvedMember) return false;
     return this.deps.store.getSetting(this.toolListKey(resolvedMember), '') !== `${sessionId}:${this.signature(sessionId)}`;
   }
 
@@ -374,18 +375,15 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   private assistantRole(session: Session, draft = false): AssistantRole | undefined {
     const project = this.deps.store.getProject(session.projectId);
     const member = this.deps.team?.()?.resolveFor(project, session);
-    if (!member && project.system !== 'assistant') return undefined;
-    if (project.archivedAt || session.archivedAt || session.state === 'archived' || member?.archivedAt) return undefined;
+    if (!member) return undefined;
+    if (project.archivedAt || session.archivedAt || session.state === 'archived' || member.archivedAt) return undefined;
     if (session.origin?.kind === 'assistant') {
       if (session.origin.job === 'supervise') return this.deps.boundWorkItem?.(session.id) ? 'supervise' : 'consolidate';
       if (session.origin.job === 'consolidate') return 'consolidate';
       return this.deps.boundWorkItem?.(session.id) ? 'task-watch' : 'run';
     }
-    if (member) {
-      if (member.sessionMode === 'continuous' && (draft || session.id === member.mainSessionId || (member.scope.kind !== 'project' && session.id === project.mainSessionId))) return 'main';
-      return 'assistant';
-    }
-    return draft || session.id === project.mainSessionId ? 'main' : 'assistant';
+    if (member.sessionMode === 'continuous' && (draft || session.id === member.mainSessionId || (member.scope.kind !== 'project' && session.id === project.mainSessionId))) return 'main';
+    return 'assistant';
   }
 
   private canManageMember(session: Session): boolean {
@@ -417,7 +415,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         .filter(entry => allowsAssistantTool(role, entry.audience) && this.memberAllowsTool(member, entry.definition.name, session))
         .map(entry => entry.definition)
       : [];
-    const main = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
+    const main = role === 'main' && !isPublicSession(session) && Boolean(member && member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
     // at call time, while autonomous calls are enforced by AgentCallService against the member's `orchestrate`.
     const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call' && session.origin?.kind !== 'room');
@@ -516,7 +514,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     }
     const role = this.assistantRole(session);
     const member = role ? this.memberOf(session) : undefined;
-    const mainAdmin = role === 'main' && !isPublicSession(session) && (!member || member.capabilities.workbenchAdmin);
+    const mainAdmin = role === 'main' && !isPublicSession(session) && Boolean(member && member.capabilities.workbenchAdmin);
     if (discoveryTools.some(tool => tool.name === raw.name)) {
       const catalog = this.catalog;
       if (!catalog || !mainAdmin) return errorResult('TOOL_NOT_AVAILABLE', 'This conversation has no workbench catalog.');

@@ -64,19 +64,35 @@ struct TeamTab: View {
             if let member = resolved {
                 page(member, members: members)
             } else {
-                palette.bg.ignoresSafeArea().overlay { if !workbench.list.loaded { ProgressView() } }
-                    .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+                palette.bg.ignoresSafeArea().overlay {
+                    if !workbench.list.loaded {
+                        ProgressView()
+                    } else {
+                        ContentUnavailableView {
+                            Label(String(localized: "还没有成员", bundle: .riffet), systemImage: "person.2")
+                        } actions: {
+                            Button(String(localized: "新建成员", bundle: .riffet)) { creating = true }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                }
+                .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
             }
         }
         .background(TabBarVisibility(hidden: false))
         .environment(\.teamNavigator, refreshedRootNavigator)
         // A topic is its member's: another member's never shows here.
         .onChange(of: resolved?.id) { _, id in if topic.owner != id { topic = TeamTopicState() } }
+        .task(id: resolved?.id) {
+            let zone = TimeZone.current.identifier
+            guard resolved != nil, let api = workbench.api, workbench.settings?.assistant?.timeZone != zone else { return }
+            if let saved = try? await api.reportAssistantTimeZone(zone: zone) { workbench.store.applySavedSettings(settings: saved) }
+        }
         .sheet(isPresented: $creating) { NewMemberView(workbench: workbench) { switchTo($0) } }
     }
 
     private func resolve(_ members: [AgentMember]) -> AgentMember? {
-        members.first(where: { $0.id == memberID }) ?? members.first(where: \.isDefault) ?? members.first
+        members.first(where: { $0.id == memberID }) ?? members.first
     }
 
     private var refreshedRootNavigator: TeamNavigator {

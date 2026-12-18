@@ -247,8 +247,13 @@ try {
     reads.map(result => result.content.slice(0, 160)));
 
   // Exercise the real scheduler's internal dontAsk launch and the actual sandbox inside the member's writable directory.
-  await server.call('PATCH', '/api/settings', { assistant: { backendId: 'traex', model } });
-  const assistant = server.services.store.listProjects().find(p => p.system === 'assistant')!;
+  const bgMember = await server.call<{ id: string; projectId: string }>('POST', '/api/team/members', {
+    name: 'Background Probe',
+    scope: { kind: 'global' },
+    sessionMode: 'continuous',
+    target: { backendId: 'traex', model },
+  });
+  const assistant = server.services.store.getProject(bgMember.projectId);
   const rules = join(assistant.cwd, 'AGENTS.md');
   const before = await readFile(rules, 'utf8');
   const marker = 'member-probe-created';
@@ -265,10 +270,10 @@ try {
     }
     return replyText('OK');
   } });
-  const delegation = server.services.assistantDelegations.create({ goal: jobTag, attention: 'nothing', trigger: { kind: 'schedule', cron: '0 8 * * 5' } });
+  const delegation = server.services.assistantDelegations.create({ goal: jobTag, attention: 'nothing', trigger: { kind: 'schedule', cron: '0 8 * * 5' } }, bgMember.id);
   const queued = server.services.assistantRuns.enqueue('delegation', 'member-probe-delegation', {
     goal: jobTag, attention: 'nothing', trigger: '{}', until: new Date(Date.now() + 86_400_000).toISOString(), cursor: 'v1', reason: jobTag, payload: 'none',
-  }, delegation.id);
+  }, delegation.id, bgMember.id);
   const background = await until(() => {
     const job = server!.services.assistantRuns.get(queued.id);
     if (job?.state === 'failed' && !job.sessionId) throw new Error(job.error);

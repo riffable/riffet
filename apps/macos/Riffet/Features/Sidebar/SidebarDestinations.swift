@@ -6,9 +6,9 @@ import RiffetKit
 /// `packages/contracts/src/settings.ts`). Ids this Mac does not offer keep their places and are skipped.
 extension WorkbenchPage {
     /// The pages this Mac offers, in the catalog's order.
-    static let destinations: [WorkbenchPage] = [.assistant, .tasks, .marks, .plugins, .extensions, .stats, .activity]
+    static let destinations: [WorkbenchPage] = [.tasks, .marks, .plugins, .extensions, .stats, .activity]
 
-    private static let defaultPinned = ["assistant", "tasks", "automations"]
+    private static let defaultPinned = ["tasks", "automations"]
 
     /// The stored id: 自动化 is `automations` on every client.
     var destinationId: String { self == .tasks ? "automations" : rawValue }
@@ -50,19 +50,16 @@ extension Workbench {
     /// The Web-only destinations, pinned as rows or under 更多 as the saved list says; none while no server is connected.
     var webSidebarDestinations: (pinned: [WebSidebarPage], more: [WebSidebarPage]) {
         guard WebHandoff.isAvailable(self) else { return ([], []) }
-        let saved = settings?.sidebarPinned ?? ["assistant", "tasks", "automations"]
+        let saved = settings?.sidebarPinned ?? ["tasks", "automations"]
         let pinned = saved.compactMap { id in WebSidebarPage(rawValue: id) }
         return (pinned, WebSidebarPage.allCases.filter { !pinned.contains($0) })
     }
 
-    /// [page]'s sidebar row is the open one: for the assistant, its conversation counts as the page.
-    func shows(_ page: WorkbenchPage) -> Bool { page == .assistant ? onAssistantPage : self.page == page }
+    /// [page]'s sidebar row is the open one.
+    func shows(_ page: WorkbenchPage) -> Bool { self.page == page }
 
-    /// With team members the 团队 group stands in for the 个人助理 row, as on the Web.
     var sidebarDestinations: (pinned: [WorkbenchPage], more: [WorkbenchPage]) {
-        let split = WorkbenchPage.split(saved: settings?.sidebarPinned)
-        guard showsTeamGroup else { return split }
-        return (split.pinned.filter { $0 != .assistant }, split.more.filter { $0 != .assistant })
+        WorkbenchPage.split(saved: settings?.sidebarPinned)
     }
 
     /// The 更多 row's menu: the unpinned pages, then 自定义侧栏. The chosen action runs after the menu closes.

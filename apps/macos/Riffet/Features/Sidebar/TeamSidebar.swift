@@ -19,18 +19,35 @@ struct TeamSidebarGroup<Row: View>: View {
 
     var body: some View {
         let members = workbench.sortedTeamMembers
-        if !members.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                if !collapsed {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if !collapsed {
+                if members.isEmpty {
+                    emptyRow
+                } else {
                     let expandedIds = Set(expandedRaw.split(separator: ",").map(String.init))
                     ForEach(members, id: \.id) { member in
                         block(of: member, expanded: expandedIds.contains(member.id), members: members)
                     }
                 }
             }
-            .padding(.horizontal, Space.sm)
-            .padding(.bottom, Space.xs)
+        }
+        .padding(.horizontal, Space.sm)
+        .padding(.bottom, Space.xs)
+    }
+
+    /// Creating a member is Web's (M 类, docs/TEAM.md §8.4): open Web when a server is connected.
+    @ViewBuilder private var emptyRow: some View {
+        if WebHandoff.isAvailable(workbench) {
+            TeamEmptyCreateRow(style: style) {
+                WebHandoff.open(.home, in: workbench)
+            }
+        } else {
+            Text("暂无成员")
+                .font(.riffet(size: S(style.text.secondary)))
+                .foregroundStyle(palette.fg4)
+                .padding(.leading, rowInset + iconColumn + Space.sm)
+                .frame(height: style.layout.sidebarRow)
         }
     }
 
@@ -235,5 +252,43 @@ private struct QuietRowToolStyle: ButtonStyle {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+    }
+}
+
+/// Compact empty-state row under 团队 that hands off member creation to the Web.
+private struct TeamEmptyCreateRow: View {
+    let style: StyleSpec
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.sm) {
+                Image(icon: "plus")
+                    .font(.riffet(size: S(style.text.label), weight: .medium))
+                    .foregroundStyle(hovering ? palette.fg2 : palette.fg4)
+                    .frame(width: iconColumn)
+                Text("新建成员")
+                    .font(.riffet(size: S(style.text.secondary)))
+                    .foregroundStyle(hovering ? palette.fg2 : palette.fg3)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(icon: "arrow.up.right.square")
+                    .font(.riffet(size: S(style.text.label)))
+                    .foregroundStyle(palette.fg4)
+            }
+            .padding(.horizontal, rowInset)
+            .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(hovering ? palette.bgHover : .clear)
+            )
+            .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

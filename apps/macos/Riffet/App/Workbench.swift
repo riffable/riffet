@@ -9,7 +9,7 @@ enum WorkbenchPage: String, Equatable {
 
     var title: String {
         switch self {
-        case .assistant: String(localized: "个人助理")
+        case .assistant: String(localized: "团队")
         case .tasks: String(localized: "自动化")
         case .plugins: String(localized: "插件")
         case .extensions: String(localized: "扩展管理")
@@ -200,10 +200,10 @@ final class Workbench {
     let catalogs: CatalogCache
     /// The pages' models, kept across visits.
     @ObservationIgnored private(set) lazy var pageModels = PageModels(workbench: self)
-    /// The 个人助理's server-side state: its main conversation and saved choice.
-    let assistant = AssistantModel()
     /// Unified inbox (`ask_user` questions, notices, plugin approvals), mirrored from the shared stores.
     let inbox: InboxController
+    /// The project the extensions page opens scoped to once, cleared on load.
+    var extensionsFocusProjectId: String?
     /// One clock for every relative time on screen, instead of a timer per row.
     private(set) var minute = Date()
     private var clock: Timer?
@@ -235,7 +235,7 @@ final class Workbench {
             sidebar.openSessionChanged()
         }
     }
-    /// The team member whose new-conversation page `page == .assistant` shows; nil for the default member.
+    /// The team member whose new-conversation page `page == .assistant` shows.
     var memberPageId: String?
     /// The statistics page, kept as a flag for the callers that only know that page.
     var showingStats: Bool {
@@ -984,16 +984,19 @@ final class Workbench {
             showInMain { $0.showHome(projectId: projectId) }
             return
         }
-        // Nothing lands on the assistant's project without a conversation: it is the standing one, or the page without one.
+        // A member's own directory opens that member's new-conversation page rather than the code-project home.
         if let projectId, project(projectId)?.isAssistant == true {
-            openAssistant(excluding: selected?.projectId == projectId ? selected?.id : nil)
-            return
+            if let member = teamMembers?.first(where: { $0.projectId == projectId }) {
+                openNewConversationPage(of: member)
+                return
+            }
         }
         navigationIntent += 1
         terminalDock.hide()
         exitInspectorMaximized()
         if let projectId {
-            if project(projectId)?.isTaskWorkspace == true { selectHomeProject(nil) }
+            if project(projectId)?.isAssistant == true { homeProjectId = homeTaskProjectId }
+            else if project(projectId)?.isTaskWorkspace == true { selectHomeProject(nil) }
             else { homeProjectId = projectId }
         } else {
             homeProjectId = homeTaskProjectId
@@ -1941,9 +1944,6 @@ final class Workbench {
         guard let project, !project.isSystemProject else { return false }
         return objectServers[project.id] != nil
     }
-
-    /// The default standing team member (个人助理), when the server reports team members.
-    var defaultTeamMember: AgentMember? { teamMembers?.first { $0.isDefault } }
 }
 
 extension Project {

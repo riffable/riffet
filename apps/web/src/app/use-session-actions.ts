@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment, AttemptGroup, MarkLocation, NativeBackendId, Session, TerminalInfo, ToolGroupId } from '@contracts';
-import { DEFAULT_AGENT_MEMBER_ID } from '@contracts';
 import { api, apiFor, HttpError, messageContext, restoreNewSessionContext, listNativeCreateRequests, nativeOutboxFailure, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, SERVER_UNAVAILABLE_CODES, type ForkSessionResult, type MessageSearchHit, type NativeSessionCreateInput, type NativeSessionCreateResult, type ProjectRecord, type PromptContextReference, type Bootstrap } from '@/lib/api';
 import { isShellTerminal } from '@/lib/backends';
 import { serverOfObject } from '@/lib/server-routing';
@@ -329,10 +328,15 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         acceptedCreation.current = body;
         if (result.project) lists.upsertProject(result.project);
         // Persist the full accepted selector, including effort, even when the first turn used a catalog default.
-        // A team member's or 助理's choice belongs to that member, not the composer's global defaults.
-        if (!matching && targetBackendId !== 'chat' && body.model && (agentMemberId || isAssistantProject(lists.get().projects.find((item) => item.id === targetProjectId)))) {
-          // The 个人助理's project without a member id is the `default` member's.
-          void api.updateTeamMember(agentMemberId ?? DEFAULT_AGENT_MEMBER_ID, {
+        // A team member's choice belongs to that member, not the composer's global defaults.
+        const targetProject = lists.get().projects.find((item) => item.id === targetProjectId);
+        const ownerMemberId = agentMemberId
+          ?? targetProject?.agentMemberId
+          ?? (isAssistantProject(targetProject)
+            ? lists.get().teamMembers.find((item) => !item.archivedAt && item.projectId === targetProjectId)?.id
+            : undefined);
+        if (!matching && targetBackendId !== 'chat' && body.model && ownerMemberId) {
+          void api.updateTeamMember(ownerMemberId, {
             target: { backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model },
           }).then((member) => lists.upsertTeamMember(member), () => undefined);
         }
@@ -513,7 +517,12 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           } catch (error) { toast.error(errorMessage(error, t`撤销失败`)); }
         };
         // Its page's name, not the stored title, as the header shows it.
-        const shownTitle = lists.get().projects.some((item) => item.mainSessionId === target.id) ? t`个人助理` : target.title;
+        const ownerMember = target.agentMemberId
+          ? lists.get().teamMembers.find((item) => item.id === target.agentMemberId)
+          : lists.get().teamMembers.find((item) => item.mainSessionId === target.id);
+        const shownTitle = ownerMember && (ownerMember.mainSessionId === target.id || lists.get().projects.some((item) => item.mainSessionId === target.id))
+          ? ownerMember.name
+          : target.title;
         if (archiving) toast.success(t`已归档「${shownTitle}」`, { action: { label: t`撤销`, onClick: () => void undo() } });
       }
     } catch (error) { toast.error(errorMessage(error, t({ message: '操作失败', context: 'workbench-action-failed' }))); }

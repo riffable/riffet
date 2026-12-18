@@ -1798,7 +1798,6 @@ SPLriffet/contracts/AgentMember;->getMainSessionId()Ljava/lang/String;
 SPLriffet/contracts/AgentMember;->getPinned()Ljava/lang/Boolean;
 SPLriffet/contracts/AgentMember;->getProjectId()Ljava/lang/String;
 SPLriffet/contracts/AgentMember;->getScope()Lriffet/contracts/AgentMemberScope;
-SPLriffet/contracts/AgentMember;->isDefault()Z
 HSPLriffet/contracts/AgentMemberAvatar$$serializer;-><clinit>()V
 HSPLriffet/contracts/AgentMemberAvatar$$serializer;-><init>()V
 HSPLriffet/contracts/AgentMemberAvatar$$serializer;->childSerializers()[Lkotlinx/serialization/KSerializer;
@@ -2575,8 +2574,6 @@ SPLriffet/shared/AppLog;->timestamp(J)Ljava/lang/String;
 SPLriffet/shared/AppPreferences_androidKt;->createAppPreferences()Lriffet/shared/AppPreferences;
 SPLriffet/shared/AppPreferences_androidKt;->preloadAppPreferences(Landroid/content/Context;)V
 SPLriffet/shared/AssistantKt;-><clinit>()V
-SPLriffet/shared/AssistantKt;->assistantMain(Lriffet/contracts/Project;Ljava/util/List;)Lriffet/contracts/Session;
-SPLriffet/shared/AssistantKt;->assistantProject(Ljava/util/List;)Lriffet/contracts/Project;
 HSPLriffet/shared/CommandDeclaration$$serializer;-><clinit>()V
 HSPLriffet/shared/CommandDeclaration$$serializer;-><init>()V
 HSPLriffet/shared/CommandDeclaration$$serializer;->deserialize(Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;

@@ -544,12 +544,9 @@ describe('backend conformance suite', () => {
     });
 
     const project = store.createProject(join(stateDir, 'workspace'), 'MCP Conformance');
-    let assistantSystemProject: ReturnType<Store['createProject']> | undefined;
     const team = new AgentTeamService({
       store,
       stateDir,
-      defaultProject: () => (assistantSystemProject ??= store.updateProject(store.createProject(join(stateDir, 'assistant'), 'Assistant').id, { system: 'assistant' })),
-      defaultInstructions: () => ({ text: '', custom: false }),
       isModelChat: id => id === 'chat',
     });
     const member = await team.create({

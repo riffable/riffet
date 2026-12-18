@@ -87,7 +87,6 @@ internal fun ResolveWorkbenchRequest(
     navigation: RiffetNavigation,
     store: SessionStore,
     prepared: SessionListPresentation,
-    assistantMain: Session?,
     switchMember: (AgentMember) -> Unit,
     openSession: (Session) -> Unit,
 ) {
@@ -97,7 +96,7 @@ internal fun ResolveWorkbenchRequest(
     LaunchedEffect(requested, prepared) {
         if (requested !== navigation.requested || store.unauthenticated.value) return@LaunchedEffect
         when (requested) {
-            is SessionRequest -> navigation.openRequestedSession(requested, prepared, assistantMain, switchMember, openSession)
+            is SessionRequest -> navigation.openRequestedSession(requested, prepared, switchMember, openSession)
             is StartRequest -> {
                 navigation.restored = true
                 navigation.openStart()
@@ -168,18 +167,14 @@ private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: Str
         ?: live.firstOrNull()
 }
 
-/** The assistant and team roots share one selection. A queued frame can arrive after a new visit. */
+/** The team tab root selection. A queued frame can arrive after a new visit. */
 @Composable
 internal fun BindAssistantTab(
     installed: InstalledWorkbench,
     navigation: RiffetNavigation,
-    setup: AssistantSetup,
     savedZone: String?,
-    legacyAssistant: Boolean,
     main: Session?,
 ) {
-    // Packs may have changed in settings since the previous visit.
-    if (legacyAssistant) LaunchedEffect(setup) { setup.loadPacks() }
     if (main == null) return
     val store = installed.store
     LaunchedEffect(store, main.id) {
@@ -187,7 +182,6 @@ internal fun BindAssistantTab(
         if (navigation.tab != HomeTab.ASSISTANT || navigation.session != null || store.unauthenticated.value) return@LaunchedEffect
         if (store.selected.value?.id != main.id) store.select(main)
     }
-    if (!legacyAssistant) return
     val zone = riffet.ui.timeline.platformTimeZoneId()
     if (savedZone != zone) LaunchedEffect(store, main.id, savedZone, zone) {
         runCatching { installed.api.reportAssistantTimeZone(zone) }.getOrNull()?.let(store::applySavedSettings)

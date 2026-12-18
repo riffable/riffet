@@ -612,25 +612,33 @@ describe('native backend session identity', () => {
     } finally { store.close(); }
   });
 
-  it('selects idle personal-assistant main conversation for cold trimming bounded by consolidation cursor', () => {
+  it('selects idle continuous member standing conversations for cold trimming bounded by consolidation cursor', () => {
     const store = new Store(':memory:');
     try {
-      const assistant = store.createProject('/tmp/assistant-trim', '个人助理');
-      store.updateProject(assistant.id, { system: 'assistant' });
-      const main = store.createSession({ projectId: assistant.id, kind: 'native', state: 'idle' });
-      store.updateProject(assistant.id, { mainSessionId: main.id });
+      const memberProject = store.createProject('/tmp/member-trim', '研究助手');
+      store.updateProject(memberProject.id, { system: 'assistant', agentMemberId: 'member-1' });
+      const main = store.createSession({ projectId: memberProject.id, kind: 'native', state: 'idle', agentMemberId: 'member-1' });
+      store.updateProject(memberProject.id, { mainSessionId: main.id });
+      store.setSetting('team:members', [{
+        id: 'member-1',
+        sessionMode: 'continuous',
+        scope: { kind: 'personal' },
+        projectId: memberProject.id,
+        mainSessionId: main.id,
+        memory: { consolidation: true },
+      }]);
       const now = Date.parse('2026-11-21T00:00:00.000Z');
-      expect(store.assistantMainForTrimming(now)).toEqual({
+      expect(store.memberMainsForTrimming(now)).toEqual([{
         sessionId: main.id,
         beforeAt: '2026-11-07T00:00:00.000Z',
-      });
-      store.setSetting('assistant-consolidated-through', '2026-11-01T04:00:00.000Z');
-      expect(store.assistantMainForTrimming(now)).toEqual({
+      }]);
+      store.setSetting('member-consolidated-through:member-1', '2026-11-01T04:00:00.000Z');
+      expect(store.memberMainsForTrimming(now)).toEqual([{
         sessionId: main.id,
         beforeAt: '2026-11-01T04:00:00.000Z',
-      });
+      }]);
       store.updateSession(main.id, { state: 'running' });
-      expect(store.assistantMainForTrimming(now)).toBeUndefined();
+      expect(store.memberMainsForTrimming(now)).toEqual([]);
     } finally { store.close(); }
   });
 

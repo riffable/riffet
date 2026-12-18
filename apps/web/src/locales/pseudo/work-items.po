@@ -332,6 +332,10 @@ msgid "已达成"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
+msgid "开启自动追踪"
+msgstr ""
+
+#: src/app/work-items/WorkItemPanel.tsx
 msgid "开启追踪"
 msgstr ""
 
@@ -514,7 +518,7 @@ msgid "无法完成这项操作"
 msgstr ""
 
 #: src/app/work-items/WorkItemPanel.tsx
-msgid "无法开启个人助理追踪"
+msgid "无法开启自动追踪"
 msgstr ""
 
 #: src/app/work-items/PlanDock.tsx
@@ -793,11 +797,7 @@ msgid "要改什么"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx
-msgid "要新增或修改，直接告诉个人助理"
-msgstr ""
-
-#: src/app/work-items/WorkItemPanel.tsx
-msgid "让个人助理自动追踪"
+msgid "要新增或修改，直接在对话里告诉成员"
 msgstr ""
 
 #: src/app/work-items/AssistantSetup.tsx

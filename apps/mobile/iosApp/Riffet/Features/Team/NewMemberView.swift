@@ -34,8 +34,12 @@ struct NewMemberView: View {
         let picked = AgentID.normalized(draft.backendName)
         return offered.first { $0.agent == picked }?.agent ?? offered.first { $0.available }?.agent ?? offered.first?.agent ?? "claude"
     }
-    /// Models are read in a project: the chosen one, else the assistant's own.
-    private var contextProject: String? { scope == "project" ? projectID : workbench.assistantProject?.id }
+    /// Models are read in a project: the chosen one, else an active assistant project or any active project.
+    private var contextProject: String? {
+        scope == "project" ? projectID
+            : workbench.list.projects.first(where: { $0.isAssistant && $0.archivedAt == nil })?.id
+                ?? workbench.list.projects.first(where: { $0.archivedAt == nil })?.id
+    }
     private var contextKey: String { "\(agent)|\(draft.profileID ?? "")|\(contextProject ?? "")|\(workbench.list.backendRevision)" }
     private var canCreate: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (scope != "project" || projectID != nil) }
 

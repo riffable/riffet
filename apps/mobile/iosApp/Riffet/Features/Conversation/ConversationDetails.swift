@@ -376,11 +376,9 @@ struct ConversationDetails: View {
                         .disabled(!online)
                     // A member's tiles are its own; the conversation's destinations are here instead.
                     ForEach(destinations) { item in Button(item.title, systemImage: item.symbol, action: item.action) }
-                    if !member.isDefault {
-                        Divider()
-                        Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
-                            .disabled(!online)
-                    }
+                    Divider()
+                    Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
+                        .disabled(!online)
                 } else if workbench.list.canDeleteSessions {
                     Divider()
                     // The server's preview of what goes with it is the confirmation, on the conversation.
@@ -456,7 +454,7 @@ struct ConversationDetails: View {
             ConversationPluginItems(workbench: workbench, sessionID: current.id, blocked: extras.blocked)
             if extras.resync { ConversationResyncItem(workbench: workbench) }
         }
-        if workbench.list.canDeleteSessions || !member.isDefault { Divider() }
+        Divider()
         if workbench.list.canDeleteSessions {
             // The server's preview of what goes with it is the confirmation, on the conversation.
             Button(String(localized: "删除…", bundle: .riffet), systemImage: "trash", role: .destructive) {
@@ -464,10 +462,8 @@ struct ConversationDetails: View {
             }
             .disabled(!online || workbench.deletionLoading != nil)
         }
-        if !member.isDefault {
-            Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
-                .disabled(!online)
-        }
+        Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { deletingMember = true }
+            .disabled(!online)
     }
 
     // MARK: Destinations

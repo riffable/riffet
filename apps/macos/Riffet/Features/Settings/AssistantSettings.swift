@@ -57,7 +57,7 @@ struct AssistantSettingsView: View {
         .confirmSheet(
             item: $removing,
             title: { Text("去掉「\($0.title)」？") },
-            message: { _ in Text("它的文件夹会删除，可以从个人助理目录的提交历史找回") },
+            message: { _ in Text("它的文件夹会删除，可以从团队目录的提交历史找回") },
             action: { pack in SheetAction("去掉", kind: .danger) { setPack(workbench, pack, on: false) } }
         )
         .sheet(isPresented: $showsDelegations, onDismiss: { Task { await loadDelegations(workbench) } }) {
@@ -84,9 +84,9 @@ struct AssistantSettingsView: View {
         refreshedAt = .now
         guard let api = workbench.host.api else { return }
         async let latest = try? api.settings()
-        async let used = try? api.assistantRunUsage()
+        async let used = try? api.teamRunUsage()
         async let listed: Void = loadDelegations(workbench)
-        if let list = try? await api.assistantPacks() { packs = list }
+        if let list = try? await api.teamPacks() { packs = list }
         if let used = await used { usage = used }
         await listed
         if let settings = await latest { workbench.store.applySavedSettings(settings: settings) }
@@ -100,7 +100,7 @@ struct AssistantSettingsView: View {
         } header: {
             SettingsSectionHeader(title: String(localized: "能力包"))
         } footer: {
-            Text("个人助理空闲时生效；去掉后记忆保留")
+            Text("团队成员空闲时生效；去掉后记忆保留")
                 .font(RiffetFont.text(RiffetTextSize.x2xs))
                 .foregroundStyle(palette.fg3)
         }
@@ -131,12 +131,12 @@ struct AssistantSettingsView: View {
     private func setPack(_ workbench: Workbench, _ pack: AssistantPack, on: Bool) {
         guard let api = workbench.host.api else { return }
         Task {
-            await save.run { packs = try await on ? api.addAssistantPack(id: pack.id) : api.removeAssistantPack(id: pack.id) }
+            await save.run { packs = try await on ? api.addTeamPack(id: pack.id) : api.removeTeamPack(id: pack.id) }
         }
     }
 
     private func loadDelegations(_ workbench: Workbench) async {
-        if let api = workbench.host.api, let list = try? await api.assistantDelegations() { delegations = list }
+        if let api = workbench.host.api, let list = try? await api.teamDelegations() { delegations = list }
     }
 }
 
@@ -168,7 +168,7 @@ private struct AssistantDelegationsSheet: View {
                 if let error { SettingsErrorText(message: error) }
             }
         }
-        .task { items = try? await workbench.host.api?.assistantDelegations() ?? [] }
+        .task { items = try? await workbench.host.api?.teamDelegations() ?? [] }
         .confirmSheet(
             item: $ending,
             title: { _ in Text("结束这项委托？") },
@@ -202,7 +202,7 @@ private struct AssistantDelegationsSheet: View {
         busy = item.id
         error = nil
         do {
-            let ended = try await api.endAssistantDelegation(id: item.id)
+            let ended = try await api.endTeamDelegation(id: item.id)
             items = items?.map { $0.id == ended.id ? ended : $0 }
         } catch {
             self.error = error.riffetMessage

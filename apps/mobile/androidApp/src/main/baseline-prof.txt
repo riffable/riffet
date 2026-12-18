@@ -2779,7 +2779,6 @@ SPLriffet/contracts/AgentMember;->getScope()Lriffet/contracts/AgentMemberScope;
 PLriffet/contracts/AgentMember;->getTarget()Lriffet/contracts/AgentMemberTarget;
 PLriffet/contracts/AgentMember;->getToolGroups()Ljava/util/List;
 PLriffet/contracts/AgentMember;->hashCode()I
-SPLriffet/contracts/AgentMember;->isDefault()Z
 PLriffet/contracts/AgentMember;->write$Self$riffet_mobile_contracts(Lriffet/contracts/AgentMember;Lkotlinx/serialization/encoding/CompositeEncoder;Lkotlinx/serialization/descriptors/SerialDescriptor;)V
 HSPLriffet/contracts/AgentMemberAvatar$$serializer;-><clinit>()V
 HSPLriffet/contracts/AgentMemberAvatar$$serializer;-><init>()V
@@ -4391,8 +4390,6 @@ PLriffet/shared/AssistantChoice;->getProfileId()Ljava/lang/String;
 SPLriffet/shared/AssistantKt;-><clinit>()V
 PLriffet/shared/AssistantKt;->assistantAgentChoice(Lriffet/contracts/AgentMemberTarget;Ljava/util/List;)Lriffet/shared/AssistantChoice;
 PLriffet/shared/AssistantKt;->assistantAgentIds(Ljava/util/List;)Ljava/util/List;
-SPLriffet/shared/AssistantKt;->assistantMain(Lriffet/contracts/Project;Ljava/util/List;)Lriffet/contracts/Session;
-SPLriffet/shared/AssistantKt;->assistantProject(Ljava/util/List;)Lriffet/contracts/Project;
 PLriffet/shared/AssistantKt;->assistantSettings(Lriffet/contracts/AppSettings;Ljava/util/List;Lriffet/contracts/AgentMember;)Lriffet/contracts/AppSettings;
 PLriffet/shared/AssistantKt;->isStandingMemberAgent(Lriffet/contracts/NativeBackendCatalogEntry;)Z
 PLriffet/shared/AssistantKt;->isStandingMemberBackend(Lriffet/contracts/NativeBackendCatalogEntry;)Z

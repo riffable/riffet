@@ -51,7 +51,7 @@ export const AGENT_MEMBER_TOOL: ToolDefinition = {
     consolidation: { type: 'boolean', description: 'Whether periodic memory consolidation is enabled (default true on create).' },
     dailyRuns: { type: 'integer', minimum: 1, maximum: TEAM_BUDGET.maxDailyRuns, description: `Daily background run budget (1-${TEAM_BUDGET.maxDailyRuns}, default ${TEAM_BUDGET.defaultDailyRuns}).` },
     pinned: { type: 'boolean', description: 'Pin this member to the top of the Team list.' },
-    archived: { type: 'boolean', description: 'For action="update": archive or unarchive the member (the default member cannot be archived).' },
+    archived: { type: 'boolean', description: 'For action="update": archive or unarchive the member.' },
   }, ['action']),
 };
 

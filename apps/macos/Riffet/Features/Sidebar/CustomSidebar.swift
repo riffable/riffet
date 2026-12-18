@@ -86,7 +86,7 @@ struct CustomSidebar: View {
             }
             .tip("搜索内容 (⌘K)")
             ForEach(destinations.pinned, id: \.self) { page in
-                CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), mark: page == .assistant ? AnyView(AssistantStatusMark(workbench: workbench)) : nil, style: style) {
+                CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), style: style) {
                     workbench.sidebar.pick("page:" + page.rawValue)
                 }
                 .tip(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)

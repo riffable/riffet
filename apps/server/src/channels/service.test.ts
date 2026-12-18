@@ -61,7 +61,7 @@ async function boot() {
   const projectDir = await mkdtemp(join(tmpdir(), 'riffet-channels-project-'));
   const taskRoot = await mkdtemp(join(tmpdir(), 'riffet-channels-tasks-'));
   const fake = fakeProvider();
-  const { app, channels, store, dispatch, nativeBackends } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [fake.provider], taskWorkspaceDefaultRoot: taskRoot });
+  const { app, channels, store, dispatch, nativeBackends, team } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [fake.provider], taskWorkspaceDefaultRoot: taskRoot });
   cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); await rm(taskRoot, { recursive: true, force: true }); });
   vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
   vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
@@ -79,7 +79,7 @@ async function boot() {
     inbound(fake.message('m-bind', `/bind ${channels.bindCode(account.id).code}`, sender));
     await vi.waitFor(() => expect(channels.state().identities).toHaveLength(1));
   };
-  return { ...fake, app, channels, store, nativeBackends, project, account, inbound, bind, useProject, stateDir };
+  return { ...fake, app, channels, store, nativeBackends, team, project, account, inbound, bind, useProject, stateDir };
 }
 
 describe('channel core', () => {
@@ -194,12 +194,13 @@ describe('channel core', () => {
   });
 
   it("continues the personal member's one main conversation in a private chat, and opens a public, projectless one for it in a group", async () => {
-    const { channels, store, account, inbound, bind, message, sent } = await boot();
+    const { channels, store, team, account, inbound, bind, message, sent } = await boot();
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
     await bind();
-    await channels.updateAccount(account.id, { rules: { handler: { kind: 'member', memberId: 'default' } } });
+    await channels.updateAccount(account.id, { rules: { handler: { kind: 'member', memberId: member.id } } });
     inbound(message('m1', 'hello'));
     // Its agent is chosen from the catalog, which a first read probes.
-    await vi.waitFor(() => expect(store.listSessions().filter(session => session.agentMemberId === 'default')).toHaveLength(1), { timeout: 15_000 });
+    await vi.waitFor(() => expect(store.listSessions().filter(session => session.agentMemberId === member.id)).toHaveLength(1), { timeout: 15_000 });
     const main = store.listSessions()[0]!;
     expect(main.origin?.channel?.audience).toBeUndefined();
     // Another topic of the same chat is the same conversation, not a second one.
@@ -212,14 +213,15 @@ describe('channel core', () => {
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(2), { timeout: 15_000 });
     const pub = store.listSessions().find(session => session.id !== main.id)!;
     expect(pub.origin).toMatchObject({ kind: 'channel', channel: { audience: 'public', chatId: 'oc_group' } });
-    expect(pub.agentMemberId).toBe('default');
+    expect(pub.agentMemberId).toBe(member.id);
     expect(store.getProject(pub.projectId).system).toBe('task-workspace');
     expect(sent).toEqual(['已绑定']);
   });
 
   it('reads the project, flat and model a chat stored before rules as its overrides', async () => {
-    const { channels, store, project, account } = await boot();
-    const assistant = store.listProjects().find(item => item.system === 'assistant')!;
+    const { channels, store, team, project, account } = await boot();
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const assistant = store.getProject(member.projectId);
     const at = new Date().toISOString();
     const chat = (chatId: string, extra: object) => [`${account.id}:${chatId}`, { key: `${account.id}:${chatId}`, account: account.id, chatId, chatType: 'p2p', updatedAt: at, ...extra }];
     store.setSetting('channels:chats', Object.fromEntries([
@@ -388,13 +390,14 @@ describe('channel core', () => {
       meta: { fields: [] },
       connect: connectSpy,
     };
-    const { app, channels, store, dispatch, nativeBackends } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [proxyProvider] });
+    const { app, channels, store, dispatch, nativeBackends, team } = await createApp({ stateDir, auth: false, cliPath: '/nonexistent/cursor-agent', channelProviders: [proxyProvider] });
     cleanups.push(async () => { await app.close(); await rm(stateDir, { recursive: true, force: true }); await rm(projectDir, { recursive: true, force: true }); });
     vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
     vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
     vi.spyOn(nativeBackends.catalog, 'availableBackendIds').mockResolvedValue(['claude']);
     const project = store.createProject(projectDir, 'workspace');
-    const assistant = store.listProjects().find(item => item.system === 'assistant')!;
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const assistant = store.getProject(member.projectId);
 
     // Secretless channel connects without any secret fields and auto-binds `ownerIdentity`.
     const account = await channels.createAccount({ kind: 'demo.proxy/proxy', enabled: true });

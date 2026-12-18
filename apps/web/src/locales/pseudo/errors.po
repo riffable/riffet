@@ -314,7 +314,17 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_HANDOFF_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NO_DIALOG"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2985,6 +2995,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.NESTED_GIT_REPOSITORY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.NO_DELEGATION_MEMBER"
 msgstr ""
 
 #. js-lingui-explicit-id

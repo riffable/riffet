@@ -212,23 +212,34 @@ export function coldSessionsForTrimming(port: StorePort, nowMs = Date.now()): st
   return ids;
 }
 
-/** The active personal-assistant main conversation and an age cutoff (`beforeAt`) for trimming old oversized tool outputs. */
-export function assistantMainForTrimming(port: StorePort, nowMs = Date.now()): { sessionId: string; beforeAt: string } | undefined {
-  if (STORAGE_BUDGET.assistantTrimDays <= 0) return undefined;
-  const project = port.listProjects().find(item => item.system === 'assistant' && typeof item.mainSessionId === 'string');
-  const mainId = project?.mainSessionId;
-  if (!mainId) return undefined;
-  const session = port.get<Session>('sessions', mainId);
-  if (!session || typeof session.archivedAt === 'string' || ACTIVE_SESSION_STATES.has(session.state)) return undefined;
-  let beforeAt = new Date(nowMs - STORAGE_BUDGET.assistantTrimDays * 86_400_000).toISOString();
-  // The 个人助理 is the `default` member: its main conversation is trimmed only as far as its memory was consolidated.
-  const members = port.getSetting<Array<{ id?: string; memory?: { consolidation?: boolean } }> | undefined>('team:members', undefined);
-  const consolidation = Array.isArray(members) ? members.find(member => member.id === 'default')?.memory?.consolidation !== false : true;
-  if (consolidation) {
-    const consolidatedThrough = port.getSetting<string | undefined>('assistant-consolidated-through', undefined);
-    if (consolidatedThrough && consolidatedThrough < beforeAt) beforeAt = consolidatedThrough;
+/** Active continuous members' standing conversations and age cutoffs (`beforeAt`) for trimming old oversized tool outputs. */
+export function memberMainsForTrimming(port: StorePort, nowMs = Date.now()): Array<{ sessionId: string; beforeAt: string }> {
+  if (STORAGE_BUDGET.assistantTrimDays <= 0) return [];
+  const members = port.getSetting<Array<{ id?: string; sessionMode?: string; archivedAt?: string; projectId?: string; mainSessionId?: string; scope?: { kind?: string }; memory?: { consolidation?: boolean } }> | undefined>('team:members', undefined);
+  if (!Array.isArray(members) || !members.length) return [];
+  const defaultCutoff = new Date(nowMs - STORAGE_BUDGET.assistantTrimDays * 86_400_000).toISOString();
+  const projectsById = new Map(port.listProjects().map(project => [project.id, project]));
+  const seen = new Set<string>();
+  const targets: Array<{ sessionId: string; beforeAt: string }> = [];
+  for (const member of members) {
+    if (!member.id || member.archivedAt || member.sessionMode !== 'continuous') continue;
+    const project = member.projectId ? projectsById.get(member.projectId) : undefined;
+    const mainId = member.mainSessionId ?? (member.scope?.kind !== 'project' ? project?.mainSessionId : undefined);
+    if (!mainId || seen.has(mainId)) continue;
+    const session = port.get<Session>('sessions', mainId);
+    if (!session || typeof session.archivedAt === 'string' || ACTIVE_SESSION_STATES.has(session.state)) continue;
+    let beforeAt = defaultCutoff;
+    if (member.memory?.consolidation !== false) {
+      let consolidatedThrough = port.getSetting<string | undefined>(`member-consolidated-through:${member.id}`, undefined);
+      if (consolidatedThrough === undefined && member.id === 'default') {
+        consolidatedThrough = port.getSetting<string | undefined>('assistant-consolidated-through', undefined);
+      }
+      if (consolidatedThrough && consolidatedThrough < beforeAt) beforeAt = consolidatedThrough;
+    }
+    seen.add(mainId);
+    targets.push({ sessionId: mainId, beforeAt });
   }
-  return { sessionId: mainId, beforeAt };
+  return targets;
 }
 
 /** Attachments a message still points at: every unfinished run's, and every run's accepted since `since`. */
@@ -297,9 +308,9 @@ export function reclaimSpace(port: StorePort, options: { busy?: () => boolean; c
     try {
       const coldIds = coldSessionsForTrimming(port);
       if (coldIds.length) trimmedBlobs = port.journal.trimArchivedToolBlobs(coldIds, { limit: 20 });
-      const assistant = assistantMainForTrimming(port);
-      if (assistant && trimmedBlobs < 20) {
-        trimmedBlobs += port.journal.trimArchivedToolBlobs([assistant.sessionId], { limit: 20 - trimmedBlobs, beforeAt: assistant.beforeAt });
+      for (const target of memberMainsForTrimming(port)) {
+        if (trimmedBlobs >= 20) break;
+        trimmedBlobs += port.journal.trimArchivedToolBlobs([target.sessionId], { limit: 20 - trimmedBlobs, beforeAt: target.beforeAt });
       }
     } catch { /* best-effort cold trimming */ }
     if (trimmedBlobs > 0 && !isBusy()) {

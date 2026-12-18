@@ -71,8 +71,6 @@ import riffet.shared.PreferenceKeys
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
 import riffet.shared.SessionUpdate
-import riffet.shared.assistantMain
-import riffet.shared.assistantProject
 import riffet.shared.createAppPreferences
 import riffet.shared.deliveryMember
 import riffet.shared.deliveryWorktree
@@ -80,10 +78,8 @@ import riffet.shared.memberAvatarUrl
 import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
-import riffet.shared.rememberAssistant
 import riffet.shared.rememberMemberTarget
 import riffet.shared.sortTeamMembers
-import riffet.ui.assistant.AssistantEntries
 import riffet.ui.assistant.AssistantSetup
 import riffet.ui.assistant.AssistantSheet
 import riffet.ui.assistant.AssistantSheets
@@ -93,7 +89,6 @@ import riffet.ui.design.AdaptiveDetailsWidth
 import riffet.ui.design.AdaptiveDockedSidebarMinWidth
 import riffet.ui.focus.keyboardPadding
 import riffet.ui.gesture.swipeSurface
-import riffet.ui.home.AssistantHome
 import riffet.ui.home.ProjectHome
 import riffet.ui.home.rememberHomeConfigs
 import riffet.ui.icons.RiffetIcons
@@ -114,6 +109,7 @@ import riffet.ui.team.LocalMemberAvatarUrl
 import riffet.ui.team.MemberEditPage
 import riffet.ui.team.MemberPage
 import riffet.ui.team.MemberPaneStandalone
+import riffet.ui.team.TeamEmptyState
 import riffet.ui.team.TeamTab
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
@@ -159,26 +155,27 @@ internal fun Workbench(
 
     RestoreWorkbenchNavigation(navigation, store, prepared, preferences)
 
-    // A server with team members (docs/TEAM.md) shows 团队 as a list of them; without any, the tab is the one assistant.
+    // Standing team members (docs/TEAM.md): 团队 shows the active member, or an empty state until one is created.
     val team = list.teamMembers
     val teamPage = navigation.teamPage
     val sessionMember = remember(session?.id, session?.agentMemberId, list.projects, team) {
         if (session != null && team != null) memberOf(session, list.projects, team) else null
     }
-    // The member the 团队 tab rests on (mobile.md §9.12): the one last opened on this device, else the default.
+    // The member the 团队 tab rests on (mobile.md §9.12): the one last opened on this device, else the first in order.
     var teamMemberId by remember(preferences) { mutableStateOf(preferences.string(PreferenceKeys.TEAM_MEMBER)) }
     val teamCurrent = remember(team, prepared, teamMemberId) {
         team?.let { members ->
             val sorted = if (prepared.locale.isNotEmpty()) prepared.sortedTeamMembers
                 else sortTeamMembers(members, list.settings?.teamMemberOrder)
-            sorted.firstOrNull { it.id == teamMemberId } ?: sorted.firstOrNull { it.isDefault } ?: sorted.firstOrNull()
+            sorted.firstOrNull { it.id == teamMemberId } ?: sorted.firstOrNull()
         }
     }
     // Which conversation the tab shows for it: a fresh member's picked topic else its newest, none while a new one is
     // being started; a conversation sent from the member's own page, until the list has it.
-    var teamTopicId by remember { mutableStateOf<String?>(null) }
-    var teamNewTopic by remember { mutableStateOf(false) }
-    var teamStarted by remember { mutableStateOf<Session?>(null) }
+    var teamTopicId by remember(teamCurrent?.id) { mutableStateOf<String?>(null) }
+    var newTopicMemberId by remember { mutableStateOf<String?>(null) }
+    val teamNewTopic = teamCurrent != null && newTopicMemberId == teamCurrent.id
+    var teamStarted by remember(teamCurrent?.id) { mutableStateOf<Session?>(null) }
     val teamMain = remember(teamCurrent, list.projects, list.sessions, teamTopicId, teamNewTopic, teamStarted) {
         teamCurrent?.let { member ->
             val picked = teamTopicId?.let { id -> prepared.sessionById(id) ?: teamStarted?.takeIf { it.id == id } }
@@ -194,43 +191,22 @@ internal fun Workbench(
         preferences.setString(PreferenceKeys.TEAM_MEMBER, member.id)
         teamTopicId = null
         teamStarted = null
-        teamNewTopic = newTopic
+        newTopicMemberId = member.id.takeIf { newTopic }
     }
     val switchMember: (AgentMember) -> Unit = { switchTeam(it, false) }
-    val legacyAssistant = rememberUpdatedState(team == null)
-    val teamRoot = rememberUpdatedState(team != null && teamPage == null)
+    val teamRoot = rememberUpdatedState(teamCurrent != null && teamPage == null)
     val onTeamRoot by remember(navigation) { derivedStateOf { teamRoot.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
     // The member the panel on the right speaks for: the open conversation's, else the one the 团队 tab rests on.
     val detailsMember = if (session != null) sessionMember else teamCurrent.takeIf { onTeamRoot }
 
-    // The assistant's one long conversation, shown by its tab once it exists (docs/ASSISTANT.md §3).
     val assistantSetup = remember(api, scope, detailsMember?.id) { AssistantSetup(api, scope, detailsMember?.id) }
-    val assistantProject = remember(list.projects) { assistantProject(list.projects) }
-    var assistantStarted by remember { mutableStateOf<Session?>(null) }
-    val assistantMain = remember(assistantProject, list.sessions, assistantStarted) {
-        // A conversation just made shows before the project's own `mainSessionId` arrives.
-        assistantMain(assistantProject, list.sessions)
-            ?: assistantStarted?.let { made -> prepared.sessionById(made.id) ?: made }
-                ?.takeIf { assistantProject != null && it.projectId == assistantProject.id && it.archivedAt == null }
-    }
-    // Derived reads of the tab here and below: a swipe between tabs recomposes this workbench only
-    // when one of these answers changes, not on every tab.
-    val onAssistantPage by remember(navigation) { derivedStateOf { legacyAssistant.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
-    // What the session info and the composer's pickers act on: the visit, the assistant's page, or the 团队 tab's.
-    val active = session ?: assistantMain.takeIf { onAssistantPage } ?: teamMain.takeIf { onTeamRoot }
+    // What the session info and the composer's pickers act on: the visit, or the 团队 tab's root conversation.
+    val active = session ?: teamMain.takeIf { onTeamRoot }
     var assistantSheet by remember { mutableStateOf<AssistantSheet?>(null) }
     BindAssistantTab(
-        installed, navigation, assistantSetup, list.settings?.assistant?.timeZone,
-        legacyAssistant = onAssistantPage,
-        main = active.takeIf { onAssistantPage || onTeamRoot },
+        installed, navigation, list.settings?.assistant?.timeZone,
+        main = teamMain.takeIf { onTeamRoot },
     )
-    val assistantEntries = remember(assistantSetup) {
-        AssistantEntries(assistantSetup, onSheet = { assistantSheet = it }, onAbilities = {
-            navigation.detailsOpen = false
-            navigation.abilitiesProject = null
-            navigation.abilitiesOpen = true
-        })
-    }
 
     fun selectOpenedSession(target: Session) {
         val visit = navigation.visit
@@ -249,7 +225,7 @@ internal fun Workbench(
         selectOpenedSession(target)
     }
     val backFromSession: () -> Unit = {
-        val tabSessionId = if (navigation.tab == HomeTab.ASSISTANT) (teamMain ?: assistantMain)?.id else null
+        val tabSessionId = if (navigation.tab == HomeTab.ASSISTANT) teamMain?.id else null
         navigation.backFromSession(tabSessionId) { id -> store.list.value.sessions.firstOrNull { it.id == id } }
             ?.let(::selectOpenedSession)
     }
@@ -261,7 +237,7 @@ internal fun Workbench(
         openSession = openSession,
     )
 
-    ResolveWorkbenchRequest(navigation, store, prepared, assistantMain, switchMember, openSession)
+    ResolveWorkbenchRequest(navigation, store, prepared, switchMember, openSession)
 
     // The session's catalog and its four writes, held here rather than in the screen below: the
     // details pane on the right shows the same 模型 / 权限 and issues the same writes, and one
@@ -277,13 +253,8 @@ internal fun Workbench(
         if (api == null || teamMain == null) null
         else store.sessionDetails(teamMain.id, scope)
     }
-    val assistantController = remember(api, assistantMain?.id) {
-        if (api == null || assistantMain == null) null
-        else store.sessionDetails(assistantMain.id, scope)
-    }
     val controller = when {
         session != null -> sessionController
-        onAssistantPage -> assistantController
         onTeamRoot -> teamController
         else -> null
     }
@@ -498,7 +469,7 @@ internal fun Workbench(
         LocalMemberAvatarUrl provides avatarUrl,
         LocalDeliveryMember provides deliveryResolver,
         LocalDeliveryWorktree provides deliveryRoot,
-        LocalHasTeam provides (team != null),
+        LocalHasTeam provides true,
     ) {
     AdaptiveWorkbench { layout ->
         AndroidShortcutAction(AndroidShortcut.newSession, stringResource(Res.string.session_new_session)) {
@@ -541,7 +512,7 @@ internal fun Workbench(
         // The conversation occupies one slot across all window sizes.
         val covering = session != null
         // The new-member form is a page over the tabs too.
-        val teamCovering = teamPage != null && team != null
+        val teamCovering = teamPage != null
         val overTabs = covering || teamCovering
         // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
         // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
@@ -550,7 +521,7 @@ internal fun Workbench(
         val sessionPage = session?.let { open -> key(open.id) {
             rememberPageBackState(animateEntrance = navigation.visit != initialVisit && !layout.tablet && !layout.small && layout.tabletop == null)
         } }
-        val teamPageState = teamPage?.takeIf { team != null }?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
+        val teamPageState = teamPage?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
         val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
             navigation.drawerOpen = false
             val request = navigation.requestFavorite()
@@ -704,7 +675,6 @@ internal fun Workbench(
                         },
                         calls = prepared.calledSessionsOf(open.id),
                         onOpenCall = { target -> if (navigation.openCall(open.id, target)) selectOpenedSession(target) },
-                        assistant = assistantEntries.takeIf { team == null && open.id == assistantMain?.id },
                         member = memberEntries,
                         onClose = close,
                     )
@@ -760,10 +730,10 @@ internal fun Workbench(
                         // The tabs' swipes, over the pages and the bar alike; the drawers are the surface outside.
                         .swipeSurface(tabSwipe)) {
                         val tabs = rememberSaveableStateHolder()
-                        val mergedTabs = remember(homeProject != null, list.loaded, list.error == null, team != null) {
+                        val mergedTabs = remember(homeProject != null, list.loaded, list.error == null, teamCurrent != null) {
                             buildSet {
                                 if (homeProject != null || list.loaded && list.error == null) add(HomeTab.NEW_SESSION)
-                                if (team != null) add(HomeTab.ASSISTANT)
+                                if (teamCurrent != null) add(HomeTab.ASSISTANT)
                             }
                         }
                         val onSelectTab: (HomeTab) -> Unit = remember(load, tabSwipeScope, tabSwipe, navigation) {
@@ -780,8 +750,7 @@ internal fun Workbench(
                             waiting = waiting.tasks + allApprovals.size,
                             teamWaiting = waiting.team,
                             rail = false,
-                            // Without a team the assistant's composer folds the bar beside it.
-                            dockTab = HomeTab.ASSISTANT.takeIf { !layout.tablet && team == null && assistantMain != null },
+                            dockTab = null,
                             // The composer and bar are one dock wherever a tab root ends in a composer (mobile.md §1.1): 新会话
                             // (or its setup card) once the projects are known, and 团队's conversation or fresh member's page.
                             mergedTabs = mergedTabs,
@@ -861,7 +830,7 @@ internal fun Workbench(
                                                     onSwitch = switchTeam,
                                                     onPickTopic = { picked ->
                                                         teamTopicId = picked.id
-                                                        teamNewTopic = false
+                                                        newTopicMemberId = null
                                                     },
                                                     onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                     onOpenSession = openSession,
@@ -910,7 +879,7 @@ internal fun Workbench(
                                                                 store.refresh()
                                                                 teamStarted = made
                                                                 teamTopicId = made.id
-                                                                teamNewTopic = false
+                                                                newTopicMemberId = null
                                                             },
                                                             head = if (member.continuous) null else ({ FreshMemberIntro(member) }),
                                                             onStarted = { backend, profile, model ->
@@ -921,61 +890,10 @@ internal fun Workbench(
                                                             },
                                                         ) }
                                                     },
-                                                ) else when {
-                                                    // A conversation opened over the tabs owns the transcript, so this page waits behind it.
-                                                    assistantMain != null -> if (session == null) key(assistantMain.id) {
-                                                        TabComposerDock(enabled = true) { SessionScreen(
-                                                            store = store,
-                                                            session = assistantMain,
-                                                            writeScope = scope,
-                                                            onBack = openMenu,
-                                                            onOpenMenu = if (layout.tablet) openTabletMenu else openMenu,
-                                                            assistantPacks = assistantSetup.packs.orEmpty(),
-                                                            project = assistantProject,
-                                                            api = api,
-                                                            controller = assistantController,
-                                                            context = store.context.collectAsState().value,
-                                                            onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
-                                                            onOpenSession = openSession,
-                                                            onOpenSubagent = tabletSubagent,
-                                                            onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, assistantMain.title) },
-                                                            onOpenAgentSettings = if (api != null && assistantMain.agent != "chat" && !list.objectServers.containsKey(assistantMain.id)) ({
-                                                                launchOnly -> navigation.pages.push(RiffetPage.AgentSettings(assistantMain, launchOnly))
-                                                            }) else null,
-                                                            onOpenFile = { path, line -> navigation.openFiles(assistantMain, path, line) },
-                                                            onOpenVisualization = { path -> navigation.openFiles(assistantMain, path, visualization = true) },
-                                                            focus = navigation.focus
-                                                                ?.takeIf { it.sessionId == assistantMain.id }
-                                                                ?.let { TimelineFocusTarget(it.sequence, it.token) },
-                                                            presenter = installed.presenter,
-                                                            onReading = installed.onReading,
-                                                            marks = installed.marks,
-                                                        ) }
-                                                    }
-                                                    assistantProject != null -> AssistantHome(
-                                                        store = store,
-                                                        api = api,
-                                                        project = assistantProject,
-                                                        configs = homeConfigs,
-                                                        entries = assistantEntries,
-                                                        onOpenMenu = if (layout.tablet) openTabletMenu else openMenu,
-                                                        onOpenSession = { made ->
-                                                            assistantStarted = made
-                                                            store.refresh()
-                                                            navigationScope.launch {
-                                                                androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame selection yield
-                                                                if (navigation.session == null) store.select(made)
-                                                            }
-                                                        },
-                                                        onStarted = { backend, profile, model ->
-                                                            scope.launch {
-                                                                val saved = runCatching { api?.rememberAssistant(backend, profile, model) }.getOrNull()
-                                                                if (saved != null) store.applyTeamMember(saved)
-                                                            }
-                                                        },
-                                                    )
-                                                    else -> EmptyPane()
-                                                }
+                                                ) else if (list.loaded) TeamEmptyState(
+                                                    onNewMember = { navigation.teamPage = TeamPage.New },
+                                                    onOpenMenu = if (layout.tablet) openTabletMenu.takeIf { panes?.sidebarDocked == false } else openMenu,
+                                                ) else EmptyPane()
                                                 HomeTab.TASKS -> if (layout.tablet) {
                                                     Box(Modifier.fillMaxSize()) {
                                                         EmptyPane()

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
-import { AUXILIARY_MODEL_PURPOSES, DEFAULT_AGENT_MEMBER_ID, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
+import { AUXILIARY_MODEL_PURPOSES, MODEL_PICKER_BUDGET, rememberProfileModel, DEFAULT_QUICK_CHAT_PRESETS, NATIVE_MODEL_API_PROTOCOLS, SESSION_VIEW_ELEMENTS, SIDEBAR_PINNED_MAX, TEAM_MEMBER_ORDER_MAX, type SessionViewChoices, type NativeModelApiProtocol, type QuickChatSettings, type AssistantSettings, type RemoteSpeechSettings, type VoiceInputSettings, type WorkItemSettings, type AppSettings, type AppSettingsUpdate, type AuxiliaryModelPurpose, type AuxiliaryModelRef, type AuxiliaryModels, type ModelContextWindows, type ModelInputModalities, type ModelInputModality, type NativeBackendDefaults, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeBackendProfilesResponse, type NativeModelSource, type TerminalProfile, type TerminalServerSettings } from '../../../../packages/contracts/src/index.js';
 import type { AgentProfile } from '@riffet/plugin-api/experimental/agent';
 import { isContributionOf, PLUGIN_ID } from '../../../../packages/contracts/src/plugins.js';
 import { AppError } from '../errors.js';
@@ -397,7 +397,7 @@ export class SettingsService {
     const next: Record<string, unknown> = { ...data };
     if (timeZone === undefined) delete next.assistant; else next.assistant = { timeZone };
     const board = data.workItems && typeof data.workItems === 'object' && !Array.isArray(data.workItems) ? data.workItems as Record<string, unknown> : {};
-    if (supervision === true && board.supervisor === undefined) next.workItems = { ...board, supervisor: DEFAULT_AGENT_MEMBER_ID };
+    if (supervision === true && board.supervisor === undefined) next.workItems = { ...board, supervisor: 'default' };
     atomicWritePrivateFile(this.settingsPath(), JSON.stringify(next, null, 2) + '\n');
   }
 
@@ -423,6 +423,9 @@ export class SettingsService {
       if(settings.assistant&&typeof settings.assistant==='object'&&!Array.isArray(settings.assistant)){
         const {timeZone}=settings.assistant as Record<string,unknown>;
         settings.assistant=timeZone===undefined?{}:{timeZone};
+      }
+      if(Array.isArray(settings.sidebarPinned)){
+        settings.sidebarPinned=settings.sidebarPinned.filter(id=>id!=='assistant');
       }
       return this.validateSettings(settings);
     } catch (error) {

@@ -314,22 +314,18 @@ struct MemberPanel: View {
         .task { await setup.refresh(workbench.api) }
     }
 
-    /// 归档 takes the member out of the list, so it leaves the page like 删除; the default member can be neither.
+    /// 归档 takes the member out of the list, so it leaves the page like 删除.
     private var more: some View {
         let pinned = member.pinned?.boolValue == true
         return Menu {
-            if !member.isDefault {
-                Button(String(localized: "归档", bundle: .riffet), systemImage: "archivebox") {
-                    Task { if await workbench.archive(member) { dismiss(); onDeleted() } }
-                }
+            Button(String(localized: "归档", bundle: .riffet), systemImage: "archivebox") {
+                Task { if await workbench.archive(member) { dismiss(); onDeleted() } }
             }
             Button(pinned ? String(localized: "取消置顶成员", bundle: .riffet) : String(localized: "置顶成员", bundle: .riffet), systemImage: pinned ? "pin.slash" : "pin") {
                 Task { await workbench.setPinned(member, !pinned) }
             }
-            if !member.isDefault {
-                Divider()
-                Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { confirming = true }
-            }
+            Divider()
+            Button(String(localized: "删除成员…", bundle: .riffet), systemImage: "trash", role: .destructive) { confirming = true }
         } label: { Image(systemName: "ellipsis").accessibilityLabel(String(localized: "更多", bundle: .riffet)) }
     }
 }

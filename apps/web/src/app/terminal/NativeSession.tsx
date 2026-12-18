@@ -4,7 +4,7 @@ import { failureSettings } from '../session/failurePresentation';
 import { composerRunningIntent } from '../session/composerRunning';
 import { useComposerQuotes } from '../session/composerQuotes';
 import { IconChevronDown, IconMessagesSquare, IconRotateCw, IconSquareTerminal } from '@/components/icons';
-import { canSteerInput, DEFAULT_AGENT_MEMBER_ID, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
+import { canSteerInput, NATIVE_STARTUP_SLOW_NOTICE, SESSION_BLOCKAGE_REASON, type AssistantRunSummary, type AttemptGroup, type DiscussionSource, type ModelInfo, type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendProfile, type NativeProfileContinuation, type Run, type Session, type TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { FeedbackNotice, FeedbackNotices } from '@/components/ui/feedback-notice';
@@ -187,9 +187,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     && session.origin?.kind !== 'assistant'
     && session.origin?.kind !== 'call';
   const discussionAllowed = session.origin?.kind !== 'discussion' && !assistant;
-  const memberRunsOwnerId = session.origin?.kind === 'assistant'
-    ? undefined
-    : (session.agentMemberId ?? (assistant ? DEFAULT_AGENT_MEMBER_ID : undefined));
+  const memberRunsOwnerId = useLists((state) => {
+    if (session.origin?.kind === 'assistant') return undefined;
+    if (session.agentMemberId) return session.agentMemberId;
+    const project = state.projects.find((item) => item.id === session.projectId);
+    return project?.agentMemberId ?? (project?.system === 'assistant' ? state.teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)?.id : undefined);
+  });
   const memberRuns = useMemberBackgroundRuns(memberRunsOwnerId, Boolean(memberRunsOwnerId));
   const [inspectedMemberRun, setInspectedMemberRun] = useState<AssistantRunSummary>();
   const activeMemberRuns = memberRuns.some(runIsActive);

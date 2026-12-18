@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowRightLeft, IconGitBranch } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, type Session } from '@contracts';
+import type { Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { isDescendantWorktree } from '@/lib/project-family';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
@@ -69,8 +69,7 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
   const runOwnerMember = session.origin?.kind === 'assistant'
     ? (session.agentMemberId
       ? teamMembers.find((item) => item.id === session.agentMemberId)
-      : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId)
-        ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID))
+      : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId))
     : undefined;
   const runOwnerMainId = runOwnerMember?.mainSessionId;
   const lineage = parentId && session.origin?.kind !== 'call' ? (

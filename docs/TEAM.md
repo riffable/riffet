@@ -26,7 +26,7 @@
 
 - 一个机器人（飞书 / Telegram 账号或群）可以绑定到任意项目或任意成员，不限制组合。
 - 自动化（闹钟）保留其轻量价值；本期不改动自动化，远期可将自动化的执行目标扩展为唤醒指定成员（含 Webhook 等外部信号），见 §4.4。
-- 原「个人助理」不再是硬编码特例，而是初始化或迁移后默认自带的第一个成员，可改名、调整配置或归档。
+- 原「个人助理」不再是硬编码特例：全新安装团队为空，仅在存在旧版单例个人助理数据时执行一次性迁移（写入持久化标记，不重复创建）；迁移后的成员与新建成员完全一致，可改名、调整作用范围/会话方式、归档或删除。
 
 ### 1.3 术语约定
 
@@ -248,17 +248,17 @@ Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirect
 
 升级必须无损，不丢失任何记忆、对话或通道绑定：
 
-1. **目录与数据**：首次启动检测到旧 `<stateDir>/assistant/` 且无 `<stateDir>/team/` 时，执行一次性幂等迁移：
+1. **目录与数据**：仅在未迁移且检测到旧 `<stateDir>/assistant/`、旧 `system: 'assistant'` 项目或旧 `AppSettings.assistant` 键时执行一次性幂等迁移（全新安装不自动创建成员，直接写入 `team:legacy-default-migrated` 标记）：
    - 将原 `USER.md` 复制到 `<stateDir>/team/USER.md`（若超过全局上限，保留副本并在通知中提示整理）；
-   - 将 `<stateDir>/assistant/` 迁为 `<stateDir>/team/default/`（保留完整 git 历史、`AGENTS.md`、`memory/`、`.claude/skills/`、`packs/`、`files/`、`.mcp.json`）；
-   - 创建默认 `AgentMember`（`id: 'default'`，`name: '个人助理'`，`scope: { kind: 'global' }`，`sessionMode: 'continuous'`，开启 `global` 的默认能力）。
+   - 保留原 `<stateDir>/assistant/` 目录（完整 git 历史、`AGENTS.md`、`memory/`、`.claude/skills/`、`packs/`、`files/`、`.mcp.json`）供迁移出的成员继续使用；
+   - 创建迁移成员（`id: 'default'`，`name: '个人助理'`，`scope: { kind: 'global' }`，`sessionMode: 'continuous'`，开启 `global` 的默认能力），之后与普通成员完全平权（可修改作用范围/会话方式、归档或删除，删除后不再自动重建）。
    - 2026-12-10 起 `AppSettings.assistant` 只剩 `timeZone`。服务端启动时一次性把旧的 `backendId` / `profileId` / `model`（默认成员没有 `target` 时）、`consolidation: false`、`dailyRuns`、`dispatch` 移进默认成员，`supervision: true` 变成 `workItems.supervisor = 'default'`，并从设置文件里删掉这些键（`SettingsService.readLegacyAssistant` 读、成员存好后 `clearLegacyAssistant` 删）。之后客户端再写这些键会被拒绝。
 2. **数据库关联**：
    - 原系统项目 `Project.system === 'assistant'` 与 `mainSessionId` 绑定至 `default` 成员；
-   - `assistant_runs`、`delegations`、`pending_notices` 增加 `agent_member_id` 列，存量行回填 `'default'`；
-   - IM 通道中绑定到「个人助理」的聊天记录自动映射到 `member: 'default'`。
-3. **能力包（Packs）**：原全局助理能力包机制保留，变为可安装到任意成员的 `packs/`；同时支持在「新建成员」时直接从能力包生成独立成员（如基于理财包创建「投资理财」成员）。
-4. **旧客户端兼容**：通过 `ProtocolFeature` 声明团队能力；未升级的旧客户端继续读写 `default` 成员对应的兼容接口（`/api/assistant/*` 转发到 `default` 成员），不中断使用。
+   - 读取 `assistant_runs` 和 `assistant_delegations` 时，缺少成员 ID 的旧记录归属 `default`。旧通知在 `assistant_pending` 增加 `member_id` 列时回填 `default`；
+   - IM 通道中已绑定成员的聊天记录按 `project.agentMemberId` 映射。
+3. **能力包（Packs）**：团队共享能力包存放于 `<stateDir>/team/packs/`（经 `/api/team/packs` 管理），成员也可在自身目录的 `packs/` 中安装专属包。旧目录里由插件安装的副本停止加载，启用的插件统一同步到共享目录。
+4. **旧单助理路由下线**：原 `/api/assistant/*` 接口与侧栏旧 `assistant` 目的项已移除，各端统一通过 `/api/team/*` 接口操作。
 
 ## 8. 接口、预算、多服务器与客户端范围
 
@@ -277,9 +277,11 @@ Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirect
 | `GET /api/team/members/:id/runs` | 成员历次独立运行与后台运行记录 |
 | `POST /api/team/members/:id/sessions` | 为该成员发起新会话（`fresh` 模式新建；`continuous` 模式返回或初始化主对话） |
 
-成员导出为文件、在另一台服务器或另一个用户处导入的接口（`POST /api/team/members/:id/export`、`POST /api/team/import/preview`、`POST /api/team/import`）见 [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md)。
+| `GET /api/team/delegations`、`POST /api/team/delegations/:id/end` | 列出团队委托、结束指定委托并同步解绑任务追踪 |
+| `GET/PUT/DELETE /api/team/packs[/:id]` | 管理 `<stateDir>/team/packs/` 下的团队共享能力包 |
+| `GET /api/team/runs/usage`、`GET /api/team/members/:id/runs/usage` | 查看团队汇总或单成员近 7 天后台运行用量 |
 
-原有 `/api/assistant/*` 接口作为兼容别名保留一个过渡周期，默认指向 `default` 成员。
+成员导出为文件、在另一台服务器或另一个用户处导入的接口（`POST /api/team/members/:id/export`、`POST /api/team/import/preview`、`POST /api/team/import`）见 [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md)。
 
 ### 8.2 资源预算
 

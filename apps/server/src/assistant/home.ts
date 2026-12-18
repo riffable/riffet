@@ -31,6 +31,7 @@ const COMMITTED = ['AGENTS.md', 'CLAUDE.md', USER_FILE, MEMORY_DIR, SKILLS_DIR, 
  * servers they need), loaded with Riffet's own. A pack's `memory.md` seeds a topic file of the same name once.
  */
 const PACKS_DIR = 'packs';
+export const PLUGIN_PACK_MARKER = '.riffet-plugin.json';
 /**
  * The owner's files: the rules the 助理 runs under and what its CLI starts with. It reads them; a change is the
  * owner's to make. MCP files are here because the launch starts their servers without asking again.
@@ -169,10 +170,11 @@ export function ensureMemberHome(stateDir: string, cwd: string, options: MemberH
   if (read(systemPromptFile) !== text) writeFileSync(systemPromptFile, text, { mode: 0o600 });
   const protectedFiles = [
     ...PROTECTED.map(file => join(cwd, file)),
+    join(stateDir, 'team', PACKS_DIR, '**'),
     ...(globalUserFile ? [globalUserFile] : []),
   ];
   return {
-    systemPromptFile, memoryDir, pluginDir, packDirs: () => packs(cwd, memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [], protectedFiles,
+    systemPromptFile, memoryDir, pluginDir, packDirs: () => packs([join(cwd, PACKS_DIR), join(stateDir, 'team', PACKS_DIR)], memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [], protectedFiles,
     instructionFiles: [join(cwd, 'AGENTS.md'), userFile, join(memoryDir, MEMORY_INDEX)], skillsDir: join(cwd, SKILLS_DIR),
   };
 }
@@ -195,31 +197,34 @@ function ensurePublicMemberHome(stateDir: string, cwd: string, options: MemberHo
   const text = publicMemberSystemPrompt(options);
   if (read(systemPromptFile) !== text) writeFileSync(systemPromptFile, text, { mode: 0o600 });
   return {
-    systemPromptFile, memoryDir, pluginDir, packDirs: () => packs(cwd, memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [],
-    protectedFiles: PROTECTED.map(file => join(cwd, file)),
+    systemPromptFile, memoryDir, pluginDir, packDirs: () => packs([join(cwd, PACKS_DIR), join(stateDir, 'team', PACKS_DIR)], memoryDir), mcpConfigFiles: () => existsSync(mcp) ? [mcp] : [],
+    protectedFiles: [...PROTECTED.map(file => join(cwd, file)), join(stateDir, 'team', PACKS_DIR, '**')],
     instructionFiles: [join(cwd, 'AGENTS.md')], skillsDir: join(cwd, SKILLS_DIR),
     hiddenPaths: [join(cwd, MEMORY_DIR), join(cwd, 'files'), join(cwd, USER_FILE), globalUserProfilePath(stateDir)],
     publicStateRoot: stateDir,
   };
 }
 
-/** The files a conversation of the 助理 starts with; each is written only when missing. */
-export function ensureAssistantHome(stateDir: string, cwd: string): AssistantHome {
-  return ensureMemberHome(stateDir, cwd, { workbenchAdmin: true });
-}
-
-/** The pack folders that are plugins; each one's memory seed is written once, beside the index, as `<pack>.md`. */
-function packs(cwd: string, memoryDir: string): string[] {
-  const root = join(cwd, PACKS_DIR);
-  let names: string[];
-  try { if (!lstatSync(root).isDirectory()) return []; names = readdirSync(root); } catch { return []; }
-  return names.filter(name => !name.startsWith('.')).flatMap(name => {
-    const dir = join(root, name);
-    try { if (!lstatSync(dir).isDirectory() || !lstatSync(join(dir, '.claude-plugin', 'plugin.json')).isFile()) return []; } catch { return []; }
-    const seedFile = join(dir, 'memory.md');
-    try { if (lstatSync(seedFile).isFile() && /^[\w.-]+$/.test(name)) seed(join(memoryDir, `${name}.md`), readFileSync(seedFile, 'utf8')); } catch { /* no seed */ }
-    return [dir];
-  });
+/** The pack folders that are plugins across [roots] (earlier roots take precedence on name collisions); each one's memory seed is written once, beside the index, as `<pack>.md`. */
+function packs(roots: readonly string[], memoryDir: string): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const root of roots) {
+    let names: string[];
+    try { if (!lstatSync(root).isDirectory()) continue; names = readdirSync(root); } catch { continue; }
+    for (const name of names) {
+      if (name.startsWith('.') || seen.has(name)) continue;
+      const dir = join(root, name);
+      try { if (!lstatSync(dir).isDirectory() || !lstatSync(join(dir, '.claude-plugin', 'plugin.json')).isFile()) continue; } catch { continue; }
+      // Plugin-managed copies from the old assistant directory are superseded by the shared plugin sync.
+      if (root === roots[0] && existsSync(join(dir, PLUGIN_PACK_MARKER))) continue;
+      seen.add(name);
+      const seedFile = join(dir, 'memory.md');
+      try { if (lstatSync(seedFile).isFile() && /^[\w.-]+$/.test(name)) seed(join(memoryDir, `${name}.md`), readFileSync(seedFile, 'utf8')); } catch { /* no seed */ }
+      found.push(dir);
+    }
+  }
+  return found;
 }
 
 function read(path: string): string | undefined { try { return readFileSync(path, 'utf8'); } catch { return undefined; } }

@@ -915,7 +915,7 @@ struct SessionTitleView: View {
     /// The sleeping glyph turns into the play it leads to under the pointer, as on Web.
     @State private var resumeHovered = false
 
-    private var standing: Bool { workbench.isAssistantMain(session) }
+    private var standingMember: AgentMember? { workbench.standingMember(of: session) }
 
     private var projectTitle: String? {
         guard session.agentID != AgentDirectory.quickChat, let project = workbench.project(session.projectId), !project.isAssistant else { return nil }
@@ -946,9 +946,9 @@ struct SessionTitleView: View {
     var body: some View {
         VStack(spacing: 1) {
             TitleWithStatusLayout(spacing: 6) {
-                if standing {
-                    // The assistant's one conversation has a fixed title and no rename.
-                    Text("个人助理")
+                if let standingMember {
+                    // A continuous member's main conversation carries the member's name and has no rename.
+                    Text(standingMember.name)
                         .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
                         .foregroundStyle(palette.fg)
                         .lineLimit(1)

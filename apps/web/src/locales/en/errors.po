@@ -314,8 +314,18 @@ msgstr "You declined this browser action"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_FAILED"
+msgstr "Browser action failed; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_HANDOFF_REQUIRED"
 msgstr "This step looks like a payment; complete it yourself in the Riffet browser"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_NO_DIALOG"
+msgstr "No browser dialog is currently open on this tab"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
@@ -2986,6 +2996,11 @@ msgstr "This agent is unavailable. Check that it is installed and enabled."
 #: ../../i18n/errors/git.json
 msgid "error.NESTED_GIT_REPOSITORY"
 msgstr "This directory contains other Git repositories; open one of them as the project instead"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/tasks.json
+msgid "error.NO_DELEGATION_MEMBER"
+msgstr "No team member can track this task"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json

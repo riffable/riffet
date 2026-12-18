@@ -45,7 +45,7 @@ import type { SettingsSection } from './settings/settingsSections';
 import { SidebarUpdateButton } from './SidebarUpdateButton';
 import { SidebarSettingsButton, SidebarUserMenu } from './SidebarUserMenu';
 import { StatusIcon, useStatusLabel } from './work-items/parts';
-import { isDefaultMember, moveTeamMemberToTop, reorderTeamMembers, sortTeamMembers } from './work-items/assistant';
+import { moveTeamMemberToTop, reorderTeamMembers, sortTeamMembers } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionRow, orderMemberSessions } from './team/MemberSidebarSessions';
 
@@ -83,11 +83,6 @@ interface Props {
   /** What the 任务 inbox holds, shown at the end of its row. */
   tasksCount?: number;
   tasksActive?: boolean;
-  /** The 个人助理 page (docs/ASSISTANT.md), second in the navigation; absent while there is no 助理 project. */
-  onOpenAssistant?: () => void;
-  assistantActive?: boolean;
-  /** Its main conversation, whose state the row shows: the sidebar's lists do not hold it. */
-  assistantSession?: Session;
   /** Standing team members on this server (docs/TEAM.md). */
   teamMembers?: AgentMember[];
   activeMemberId?: string;
@@ -566,21 +561,19 @@ export function Sidebar(props: Props) {
     const sessionsById = new Map(sessions.map((item) => [item.id, item]));
     const assistantProjectsById = new Map(projects.filter(isAssistantProject).map((project) => [project.id, project]));
     const membersByProjectId = new Map(orderedTeam.filter((member) => member.scope.kind !== 'project').map((member) => [member.projectId, member]));
-    const defaultMember = orderedTeam.find(isDefaultMember);
     const waitingCallsByMemberId = new Map<string, Session>();
     for (const item of sessions) {
       if (item.archivedAt || item.state !== 'waiting' || item.agentMemberId || item.origin?.kind !== 'call' || !item.origin.sessionId) continue;
       const caller = sessionsById.get(item.origin.sessionId);
-      // The team list describes members on the entry server, including its reserved default ID.
       if (!caller || serverOfObject(caller.id)) continue;
       const project = assistantProjectsById.get(caller.projectId);
-      const memberId = caller.agentMemberId ?? (project && (project.agentMemberId ?? membersByProjectId.get(project.id)?.id ?? defaultMember?.id));
+      const memberId = caller.agentMemberId ?? (project && (project.agentMemberId ?? membersByProjectId.get(project.id)?.id));
       if (memberId && !waitingCallsByMemberId.has(memberId)) waitingCallsByMemberId.set(memberId, item);
     }
     for (const member of orderedTeam) {
       const owned = sessions.filter((item) => !item.archivedAt && item.origin?.kind !== 'room' && (
         item.agentMemberId === member.id
-        || (isDefaultMember(member) && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
+        || (member.scope.kind !== 'project' && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
       ));
       const waiting = owned.find((item) => item.state === 'waiting') ?? waitingCallsByMemberId.get(member.id);
       if (waiting) { map.set(member.id, waiting); continue; }
@@ -874,10 +867,6 @@ export function Sidebar(props: Props) {
   const mainViews = props.mainViews ?? [];
   const mainViewMap = useMemo(() => new Map(mainViews.map((view) => [view.id, view])), [mainViews]);
   const destinations: Partial<Record<WebSidebarDestination, { open: () => void; active?: boolean | undefined; trailing?: ReactNode }>> = {
-    ...(props.onOpenAssistant && !orderedTeam.length ? { assistant: {
-      open: props.onOpenAssistant, active: props.assistantActive,
-      trailing: props.assistantSession && <span className="ml-auto inline-flex"><SessionIndicator session={props.assistantSession} mobile={mobile} selected={Boolean(props.assistantActive)} /></span>,
-    } } : {}),
     ...(props.onOpenTasks ? { tasks: {
       open: props.onOpenTasks, active: props.tasksActive,
       trailing: props.tasksCount ? <span className="ml-auto text-2xs tabular-nums text-fg-4">{props.tasksCount}</span> : null,
@@ -991,7 +980,7 @@ export function Sidebar(props: Props) {
       {insecureBanner}
 
       <div ref={scrollRef} onScroll={hover.hideNow} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {orderedTeam.length > 0 && props.onSelectMember && (
+        {props.onSelectMember && (
           <div data-sidebar-team className="mb-1">
             <div data-touch-row className={cn('group/team flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-1 h-7')}>
               <button
@@ -1004,7 +993,7 @@ export function Sidebar(props: Props) {
                 <IconChevronRight className={cn('size-3 shrink-0 transition-transform duration-[var(--duration-fast)]', !teamCollapsed && 'rotate-90')} />
               </button>
               {props.onCreateMember && (
-                <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/team:opacity-100 focus-within:opacity-100 no-hover:opacity-100">
+                <div className={cn('ml-auto flex items-center gap-0.5', orderedTeam.length > 0 && 'opacity-0 transition-opacity group-hover/team:opacity-100 focus-within:opacity-100 no-hover:opacity-100')}>
                   <ServerAction>
                     {({ offline }) => (
                       <Tip label={t`新建成员`} disabled={offline}>
@@ -1019,6 +1008,11 @@ export function Sidebar(props: Props) {
             </div>
             <Collapse open={!teamCollapsed}>
               <div className="flex flex-col gap-px">
+                {orderedTeam.length === 0 ? props.onCreateMember && (
+                  <ServerAction>{({ offline }) => (
+                    <ListRow disabled={offline} onClick={props.onCreateMember} leading={<IconPlus className="size-3.5" />} className={cn('cursor-default select-none text-fg-3', !mobile && 'px-2')}><Trans>新建成员</Trans></ListRow>
+                  )}</ServerAction>
+                ) : (
                 <SortableList
                   ids={orderedTeamIds}
                   drag="row"
@@ -1095,7 +1089,7 @@ export function Sidebar(props: Props) {
                                       <IconArrowUp /><Trans>移到顶部</Trans>
                                     </DropdownMenuItem>
                                   )}
-                                  {!isDefaultMember(member) && props.onDeleteMember && (
+                                  {props.onDeleteMember && (
                                     <>
                                       <DropdownMenuSeparator />
                                       <DropdownMenuItem variant="danger" onSelect={() => props.onDeleteMember?.(member)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
@@ -1136,6 +1130,7 @@ export function Sidebar(props: Props) {
                     );
                   }}
                 </SortableList>
+                )}
               </div>
             </Collapse>
           </div>

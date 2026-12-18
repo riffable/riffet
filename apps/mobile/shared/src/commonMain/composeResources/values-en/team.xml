@@ -38,6 +38,7 @@
     <string name="team_topics">Topics</string>
     <string name="team_new_topic">New topic</string>
     <string name="team_no_sessions">No sessions yet</string>
+    <string name="team_empty">No members yet</string>
     <string name="team_approve">Approve</string>
     <string name="team_reject">Reject</string>
 </resources>

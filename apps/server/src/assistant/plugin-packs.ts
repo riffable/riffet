@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSy
 import { join, resolve, sep } from 'node:path';
 import { ASSISTANT_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { builtInPackIds, PACK_ID } from './packs.js';
-import { commitAssistantHome } from './home.js';
+import { commitAssistantHome, PLUGIN_PACK_MARKER } from './home.js';
 
 /*
  * Capability packs a plugin ships (docs/ASSISTANT.md §8.2). While the plugin is enabled its folder
@@ -12,7 +12,7 @@ import { commitAssistantHome } from './home.js';
  * files; the marker is what tells such a pack from the owner's, so a sync only ever replaces or removes folders it made.
  */
 
-export const PLUGIN_PACK_MARKER = '.riffet-plugin.json';
+export { PLUGIN_PACK_MARKER };
 const PACKS_DIR = 'packs';
 
 export interface PluginPackSource { pluginId: string; version: string; root: string; path: string }

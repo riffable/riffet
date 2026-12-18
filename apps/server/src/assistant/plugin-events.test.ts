@@ -14,8 +14,8 @@ it('queues one run per subscribed delegation and event key, and drops an oversiz
     taskStatuses: { baseline: () => ({ workItemId: 'w', taskNumber: 1, cursor: 'c' }), events: () => [], subscribe: () => () => {} },
     pluginEvents: { declared: topic => topic === 'acme.fin/alert', backlog: () => 0 },
   });
-  expect(() => delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'plugin-event', topic: 'acme.fin/other' } })).toThrow();
-  const watch = delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'plugin-event', topic: 'acme.fin/alert' } });
+  expect(() => delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'plugin-event', topic: 'acme.fin/other' } }, 'member-1')).toThrow();
+  const watch = delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'plugin-event', topic: 'acme.fin/alert' } }, 'member-1');
   expect(delegations.pluginEvent('acme.fin/alert', { symbol: 'X' }, 'k1')).toEqual({ delegations: 1 });
   expect(delegations.pluginEvent('acme.fin/alert', { symbol: 'X' }, 'k1')).toEqual({ delegations: 0 });
   expect(fire).toHaveBeenCalledTimes(1);

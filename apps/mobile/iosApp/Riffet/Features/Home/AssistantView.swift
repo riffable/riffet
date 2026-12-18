@@ -1,35 +1,28 @@
 import SwiftUI
 import RiffetKit
 
-// The 个人助理 tab (docs/ASSISTANT.md §3): the main conversation once it exists, else the new-session
-// composer in the assistant's project with 记忆 / 规则 / 能力 under it.
+// Standing team member setup pages (memory, rules, abilities, delegations) and shared team packs.
 
-extension Workbench {
-    /// The server-owned project the assistant's conversations live in.
-    var assistantProject: Project? { AssistantKt.assistantProject(projects: list.projects) }
-    /// The one long conversation; a `mainSessionId` naming an archived or deleted session counts as none.
-    var assistantMain: Session? { AssistantKt.assistantMain(project: assistantProject, sessions: list.sessions) }
-}
-
-/// Memory, rules and delegations as their pages read them; one per tab, read when the tab shows.
+/// Memory, rules, files and delegations as their pages read them: per member when [memberID] is set
+/// (`/api/team/members/:id/…`), or team-wide packs and delegations (`/api/team/…`) when nil.
 @MainActor @Observable
 final class AssistantSetup {
     var instructions: AssistantInstructions?
     var memory: AssistantMemory?
     var memoryFailed = false
     var delegations: [AssistantDelegation]?
-    /// Set for a team member's pages: its own memory, rules and delegations (`/api/team/members/:id/…`) instead of the assistant's.
+    /// Set for a team member's pages: its own memory, rules, files and delegations (`/api/team/members/:id/…`).
     var memberID: String?
-    /// The project 能力 lists the extensions of; the assistant's own when unset.
+    /// The project 能力 lists the extensions of.
     var projectID: String?
     /// What the member left in its `files/`; 文件 shows only when there is some.
     var files: [AgentMemberFile] = []
-    /// The capability packs (docs/ASSISTANT.md §8.2); the installed ones with an entry show above the composer.
+    /// The capability packs (docs/ASSISTANT.md §8.2); shared across the team.
     var packs: [AssistantPack] = []
 
     /// Adds or removes a pack; throws what the server says.
     func setPack(_ api: RiffetApi, id: String, on: Bool) async throws {
-        packs = on ? try await api.addAssistantPack(id: id) : try await api.removeAssistantPack(id: id)
+        packs = on ? try await api.addTeamPack(id: id) : try await api.removeTeamPack(id: id)
     }
 
     func refresh(_ api: RiffetApi?) async {
@@ -45,12 +38,8 @@ final class AssistantSetup {
             if let value = await held { files = value }
             return
         }
-        async let rules = try? api.assistantInstructions()
-        async let notes = try? api.assistantMemory()
-        async let follows = try? api.assistantDelegations()
-        async let offered = try? api.assistantPacks()
-        if let value = await rules { instructions = value }
-        if let value = await notes { memory = value; memoryFailed = false } else if memory == nil { memoryFailed = true }
+        async let follows = try? api.teamDelegations()
+        async let offered = try? api.teamPacks()
         if let value = await follows { delegations = value }
         if let value = await offered { packs = value }
     }
@@ -109,7 +98,7 @@ enum AssistantPage: String, Identifiable {
         switch self {
         case .memory: AssistantMemoryView(setup: setup)
         case .rules: AssistantRulesView(workbench: workbench, setup: setup)
-        case .abilities: NativeExtensionsView(workbench: workbench, assistantProjectID: setup.projectID ?? workbench.assistantProject?.id)
+        case .abilities: NativeExtensionsView(workbench: workbench, assistantProjectID: setup.projectID ?? workbench.list.projects.first(where: { $0.isAssistant && $0.archivedAt == nil })?.id)
         }
     }
 }
@@ -158,46 +147,7 @@ struct AssistantSetupRows: View {
     }
 }
 
-/// The tab's root.
-struct AssistantRootView: View {
-    let workbench: Workbench
-    /// Opens another conversation (one a message references) in the tab's stack.
-    let onOpenSession: (String) -> Void
-    @State private var setup = AssistantSetup()
-    /// The conversation just made, shown before the project's own `mainSessionId` arrives.
-    @State private var started: String?
-    @Environment(\.palette) private var palette
-
-    private var mainID: String? {
-        if let id = workbench.assistantMain?.id { return id }
-        guard let id = started else { return nil }
-        let held = workbench.listedSession(id)
-        return held?.archivedAt == nil ? id : nil
-    }
-
-    var body: some View {
-        Group {
-            if let id = mainID {
-                ConversationView(workbench: workbench, sessionID: id, assistant: setup).id(id)
-            } else if workbench.assistantProject != nil {
-                NewTaskView(workbench: workbench, onStart: { started = $0.id }, onOpenSession: onOpenSession, assistant: setup)
-            } else {
-                palette.bg.ignoresSafeArea().overlay { if !workbench.list.loaded { ProgressView() } }
-                    .navigationTitle(String(localized: "个人助理", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-            }
-        }
-        .background(TabBarVisibility(hidden: false))
-        .task { await setup.refresh(workbench.api) }
-        // The model is told the time in the owner's zone (docs/ASSISTANT.md §5.1).
-        .task(id: mainID) {
-            let zone = TimeZone.current.identifier
-            guard mainID != nil, let api = workbench.api, workbench.settings?.assistant?.timeZone != zone else { return }
-            if let saved = try? await api.reportAssistantTimeZone(zone: zone) { workbench.store.applySavedSettings(settings: saved) }
-        }
-    }
-}
-
-/// What the assistant remembers, read-only: to change it, tell the assistant.
+/// What a member remembers, read-only: to change it, tell the member.
 struct AssistantMemoryView: View {
     let setup: AssistantSetup
     @State private var expanded: String?
@@ -319,12 +269,11 @@ struct AssistantRulesView: View {
     }
 
     private func write(_ value: String?) async {
-        guard let api = workbench.api, !busy else { return }
+        guard let api = workbench.api, let id = setup.memberID, !busy else { return }
         busy = true; error = nil
         defer { busy = false }
         do {
-            if let id = setup.memberID { setup.instructions = try await api.saveMemberInstructions(id: id, text: value) }
-            else { setup.instructions = try await api.saveAssistantInstructions(text: value) }
+            setup.instructions = try await api.saveMemberInstructions(id: id, text: value)
             dismiss()
         } catch { self.error = error.riffetMessage }
     }
@@ -390,7 +339,7 @@ struct AssistantDelegationsView: View {
         guard let api = workbench.api, busy == nil else { return }
         busy = item.id
         defer { busy = nil }
-        if let ended = try? await api.endAssistantDelegation(id: item.id) {
+        if let ended = try? await api.endTeamDelegation(id: item.id) {
             setup.delegations = setup.delegations?.map { $0.id == ended.id ? ended : $0 }
         }
     }

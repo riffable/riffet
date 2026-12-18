@@ -2,102 +2,41 @@ import AppKit
 import SwiftUI
 import RiffetKit
 
-/// The 个人助理 (docs/ASSISTANT.md §3): a sidebar destination that opens its one standing conversation,
-/// or an empty page while there is none. The conversation is an ordinary one in the assistant's
-/// project; what differs on its page is `Workbench.assistantContext` and `isAssistantMain`.
+/// A team member's empty page and shared non-code context helpers (docs/TEAM.md).
+/// A personal or global member's conversations live in its own system project (`project.isAssistant`);
+/// nothing about project code applies to those conversations.
 extension Workbench {
-    /// The assistant's own project, which is never listed as a project.
-    var assistantProject: Project? { projectList.first { $0.isAssistant && $0.archivedAt == nil } }
-
-    /// The standing conversation, when the project names one that is still in the list and not archived.
-    var assistantMain: Session? {
-        guard let project = assistantProject, let id = assistant.mainSessionId else { return nil }
-        return list.sessions.first { $0.id == id && $0.projectId == project.id && $0.archivedAt == nil }
-    }
-
     func isAssistantSession(_ session: Session) -> Bool { project(session.projectId)?.isAssistant == true }
 
-    func isAssistantMain(_ session: Session) -> Bool {
-        session.id == assistant.mainSessionId && isAssistantSession(session)
-    }
-
-    /// A conversation of the assistant's directory is on screen: nothing about project code applies to it.
+    /// A conversation of a member's own directory is on screen: nothing about project code applies to it.
     var assistantContext: Bool {
         guard !showingHome, page == nil, let selected else { return false }
         return isAssistantSession(selected)
     }
 
-    /// The assistant page is open: its empty state, or its main conversation.
-    var onAssistantPage: Bool {
-        if page == .assistant { return true }
-        guard page == nil, !showingHome, let selected else { return false }
-        return isAssistantMain(selected)
-    }
-
-    /// The side panel has nothing to show: a quick chat, or an assistant conversation without plugin views.
+    /// The side panel has nothing to show: a quick chat, or a non-code member conversation without plugin views.
     var inspectorUnavailable: Bool { quickChatContext || (assistantContext && inspectorViews.isEmpty) }
 
-    /// Opens the main conversation, or the empty page while there is none. [excluding] is a
-    /// conversation just left for good (archived), which the list may still show as open.
-    func openAssistant(excluding: String? = nil) {
-        if role == .window {
-            showInMain { $0.openAssistant(excluding: excluding) }
-            return
-        }
-        if let main = assistantMain, main.id != excluding {
-            open(main)
-            Task { await assistant.refresh() }
-            return
-        }
-        memberPageId = nil
-        page = .assistant
-        Task {
-            await assistant.refresh()
-            if page == .assistant, let main = assistantMain, main.id != excluding { open(main) }
-        }
-    }
-
-    /// Opens [destination], which for the assistant is its conversation rather than a page.
+    /// Opens [destination].
     func show(_ destination: WorkbenchPage) {
-        if destination == .assistant { openAssistant() } else { page = destination }
-    }
-}
-
-/// The status mark at the end of the 个人助理 row: what a session row shows for its conversation.
-struct AssistantStatusMark: View {
-    let workbench: Workbench
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        let main = workbench.assistantMain
-        let sessionIds = workbench.list.sessions.filter { $0.projectId == workbench.assistantProject?.id }.map(\.id)
-        Group {
-            if let main {
-                if SessionStatePill.shows(main.state, unread: UnreadStore.shared.isUnread(main)) {
-                    SessionStatePill(state: main.state)
-                } else if SessionStatePill.running(main.state) {
-                    Spinner(size: .mini).tip("运行中").accessibilityLabel("运行中")
-                } else if UnreadStore.shared.isUnread(main) {
-                    Circle().fill(palette.fg).frame(width: 6, height: 6).accessibilityLabel("未读")
-                }
-            }
-        }
-        // A conversation made on another device, or archived here, changes which one the project names.
-        .task(id: sessionIds) { await workbench.assistant.refresh() }
+        page = destination
     }
 }
 
 // MARK: Empty state
 
-/// The 个人助理 page while there is no main conversation: its composer, then 记忆, 规则 and 能力
-/// (`AssistantSetup.tsx`). The first message creates the conversation in the assistant's project,
-/// where the server makes it the main one. For another team member (`Workbench.memberPageId`) it is that
-/// member's empty page: its name and avatar, its project, a composer and no cards; the conversation
-/// is created for the member (`agentMemberId`).
+/// A team member's new-conversation page (`Workbench.memberOfPage`): its avatar and name, its composer
+/// targeting `member.projectId`, and its 记忆, 规则 and 能力 cards. The first message creates a conversation
+/// for the member (`agentMemberId: member.id`) and remembers the chosen Agent/provider/model on the member.
 struct AssistantPage: View {
+    private struct Choice: Equatable {
+        var backendId: String?
+        var profileId: String?
+        var model: String?
+    }
+
     @Bindable var workbench: Workbench
     @Environment(\.palette) private var palette
-    private var composer: ComposerModel { workbench.pageModels.composers.model(for: isDefaultMember ? "assistant" : "assistant:\(member?.id ?? "")") }
     @State private var backend = ""
     @State private var profileId: String?
     @State private var model: String?
@@ -108,37 +47,30 @@ struct AssistantPage: View {
     @State private var creating = false
     @State private var error: String?
     @State private var setup = AssistantSetup()
-    /// Assistant conversations inherit the member's own `toolGroups`, never regular sessions' UserDefaults.
+    /// Member conversations inherit the member's own `toolGroups`, never regular sessions' UserDefaults.
     @State private var tools = ToolsPickerModel(remember: false)
     @State private var pickedToolGroups: (key: String, groups: [String])?
 
     private var member: AgentMember? { workbench.memberOfPage }
-    private var isDefaultMember: Bool { member?.isDefault ?? true }
-    private var project: Project? { isDefaultMember ? workbench.assistantProject : member.flatMap { workbench.project($0.projectId) } }
-    private var pageTitle: String { isDefaultMember ? WorkbenchPage.assistant.title : member?.name ?? WorkbenchPage.assistant.title }
-    /// The agent and model the page opens on: the assistant's saved choice, or the member's own target.
-    private var savedChoice: AssistantModel.Choice {
-        guard let member, !member.isDefault else { return workbench.assistant.saved }
-        return .init(backendId: member.target?.backendId, profileId: member.target?.profileId, model: member.target?.model)
-    }
-    private var memberToolGroupsKey: String { "\(member?.id ?? "")|\((member?.toolGroups ?? []).joined(separator: ","))" }
-    private var hasCustomToolGroups: Bool { pickedToolGroups?.key == memberToolGroupsKey }
-    private var effectiveToolGroups: [String] { hasCustomToolGroups ? (pickedToolGroups?.groups ?? []) : (member?.toolGroups ?? []) }
-    private var toolsScope: String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")" }
-    private var catalogKey: String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)" }
-    private var currentCatalog: NativeBackendCatalogEntry? {
-        loadedKey == catalogKey ? catalog : workbench.catalogs.cached(backend, profileId: profileId, projectId: project?.id)
-    }
 
     var body: some View {
-        ScrollView {
+        if let member {
+            content(for: member)
+        } else {
+            Color.clear
+                .onAppear { workbench.showHome() }
+        }
+    }
+
+    private func content(for member: AgentMember) -> some View {
+        let composer = workbench.pageModels.composers.model(for: "assistant:\(member.id)")
+        let project = workbench.project(member.projectId)
+        let pageTitle = member.name
+        let key = catalogKey(project: project)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(spacing: Space.lg) {
-                    if let member, !member.isDefault {
-                        MemberAvatar(workbench: workbench, member: member, size: 52)
-                    } else {
-                        LiveBrandMark(front: palette.fg, back: palette.fg4).frame(width: 52, height: 52)
-                    }
+                    MemberAvatar(workbench: workbench, member: member, size: 52)
                     Text(pageTitle)
                         .font(RiffetFont.text(RiffetTextSize.x2xl, weight: .medium))
                         .foregroundStyle(palette.fg)
@@ -146,8 +78,8 @@ struct AssistantPage: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, Space.xl)
-                composerSection
-                if isDefaultMember { cards.padding(.top, Space.xxl) }
+                composerSection(member: member, project: project, composer: composer)
+                cards(for: member).padding(.top, Space.xxl)
             }
             .frame(maxWidth: 720)
             .padding(.horizontal, Column.gutter)
@@ -158,18 +90,49 @@ struct AssistantPage: View {
         .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(pageTitle)
         .pageChrome(.assistant, workbench: workbench, title: pageTitle)
-        .onAppear { applyChoice(); if isDefaultMember { Task { await setup.load(workbench) } } }
-        .onChange(of: workbench.backends.map(\.agent)) { _, _ in if backend.isEmpty { applyChoice() } }
-        .onChange(of: savedChoice) { _, _ in if backend.isEmpty { applyChoice() } }
-        .task(id: catalogKey) { await loadCatalog() }
+        .onAppear { applyChoice(for: member) }
+        .task(id: member.id) { await setup.load(workbench, memberId: member.id) }
+        .onChange(of: workbench.backends.map(\.agent)) { _, _ in if backend.isEmpty { applyChoice(for: member) } }
+        .onChange(of: savedChoice(for: member)) { _, _ in if backend.isEmpty { applyChoice(for: member) } }
+        .task(id: key) { await loadCatalog(project: project) }
         .onDisappear { composer.flushDraft() }
         .assistantSetupSheets(setup, workbench: workbench)
     }
 
+    private func savedChoice(for member: AgentMember) -> Choice {
+        Choice(backendId: member.target?.backendId, profileId: member.target?.profileId, model: member.target?.model)
+    }
+
+    private func memberToolGroupsKey(for member: AgentMember) -> String {
+        "\(member.id)|\((member.toolGroups ?? []).joined(separator: ","))"
+    }
+
+    private func hasCustomToolGroups(for member: AgentMember) -> Bool {
+        pickedToolGroups?.key == memberToolGroupsKey(for: member)
+    }
+
+    private func effectiveToolGroups(for member: AgentMember) -> [String] {
+        hasCustomToolGroups(for: member) ? (pickedToolGroups?.groups ?? []) : (member.toolGroups ?? [])
+    }
+
+    private func toolsScope(project: Project?) -> String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")" }
+
+    private func catalogKey(project: Project?) -> String {
+        "\(backend)|\(profileId ?? "")|\(project?.id ?? "")|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)"
+    }
+
+    private func currentCatalog(project: Project?) -> NativeBackendCatalogEntry? {
+        loadedKey == catalogKey(project: project) ? catalog : workbench.catalogs.cached(backend, profileId: profileId, projectId: project?.id)
+    }
+
     // MARK: Composer
 
-    private var composerSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func composerSection(member: AgentMember, project: Project?, composer: ComposerModel) -> some View {
+        let activeCatalog = currentCatalog(project: project)
+        let key = catalogKey(project: project)
+        let scope = toolsScope(project: project)
+        let toolGroupsKey = memberToolGroupsKey(for: member)
+        return VStack(alignment: .leading, spacing: 0) {
             ComposerView(
                 model: composer,
                 placeholder: String(localized: "发送消息…"),
@@ -177,13 +140,13 @@ struct AssistantPage: View {
                 sendState: nil,
                 minLines: 3,
                 features: ComposerFeatures(enterSends: workbench.settings?.composerEnterBehavior != "newline", menuBelow: true),
-                sendEnabled: !creating && project != nil && currentCatalog?.available != false,
+                sendEnabled: !creating && project != nil && activeCatalog?.available != false,
                 busy: creating,
-                onSend: { _ in send() },
+                onSend: { _ in send(member: member, project: project, composer: composer) },
                 onStop: nil,
                 upload: { file in try await workbench.upload(file, projectId: project?.id) }
             ) {
-                if let catalog = currentCatalog ?? catalog {
+                if let catalog = activeCatalog ?? catalog {
                     if catalog.capabilities.supportsPermissionSelection, !catalog.capabilities.permissions.isEmpty {
                         let defaultApproval = catalog.capabilities.defaultPermission.flatMap { id in catalog.capabilities.permissions.first { $0.id == id }?.id }
                             ?? catalog.capabilities.permissions.first?.id ?? ""
@@ -196,28 +159,27 @@ struct AssistantPage: View {
                         agent: backend, profileId: profileId, projectId: project?.id,
                         servers: workbench.servers, linkedStatus: workbench.linkedStatus,
                         allowAgents: true, allowLocalTools: local, allowServers: local,
-                        groups: effectiveToolGroups, off: tools.offItems(scope: toolsScope),
-                        setGroups: { pickedToolGroups = (key: memberToolGroupsKey, groups: $0) },
-                        setOff: { tools.setOff($0, scope: toolsScope) }
+                        groups: effectiveToolGroups(for: member), off: tools.offItems(scope: scope),
+                        setGroups: { pickedToolGroups = (key: toolGroupsKey, groups: $0) },
+                        setOff: { tools.setOff($0, scope: scope) }
                     )
                 }
             } trailing: {
                 agentMenu
-                if let catalog = currentCatalog ?? catalog, catalog.capabilities.supportsModelSelection {
+                if let catalog = activeCatalog ?? catalog, catalog.capabilities.supportsModelSelection {
                     ModelControls(
                         catalog: catalog.models,
-                        selection: effectiveModel,
-                        loading: currentCatalog == nil,
-                        scope: catalogKey,
-                        refresh: { await loadCatalog(reload: true) }
+                        selection: effectiveModel(project: project),
+                        loading: activeCatalog == nil,
+                        scope: key,
+                        refresh: { await loadCatalog(project: project, reload: true) }
                     ) { value in
                         model = value
-                        saveChoice()
                     }
-                    .id(catalogKey)
+                    .id(key)
                 }
             }
-            status
+            status(project: project)
                 .font(RiffetFont.caption)
                 .padding(.top, Space.sm)
                 .padding(.leading, Space.xs)
@@ -225,20 +187,20 @@ struct AssistantPage: View {
     }
 
     @ViewBuilder
-    private var status: some View {
-        if let catalog = currentCatalog, !catalog.available {
+    private func status(project: Project?) -> some View {
+        if let catalog = currentCatalog(project: project), !catalog.available {
             Label(catalog.reason ?? String(localized: "\(catalog.label) 当前不可用"), icon: "exclamationmark.triangle").foregroundStyle(palette.danger)
         } else if let error {
             Label(error, icon: "xmark.octagon").foregroundStyle(palette.danger)
         } else if let catalogError {
             HStack(spacing: Space.sm) {
                 Text("模型列表加载失败：\(catalogError)").foregroundStyle(palette.danger).lineLimit(3)
-                Button("重试") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
+                Button("重试") { Task { await loadCatalog(project: project, reload: true) } }.buttonStyle(ChipButtonStyle())
             }
         }
     }
 
-    /// The agent and, when it has several, its provider: the choice the assistant is started with.
+    /// The agent and, when it has several, its provider: the choice the member is started with.
     @ViewBuilder
     private var agentMenu: some View {
         let entries = workbench.backends.filter { AssistantKt.isStandingMemberBackend(entry: $0) }
@@ -246,7 +208,6 @@ struct AssistantPage: View {
             [.header("Agent")] + entries.map { entry in
                 .item(entry.label, subtitle: entry.available ? nil : entry.reason, checked: entry.agent == backend, enabled: entry.available) {
                     select(entry.agent, profile: nil, model: nil)
-                    saveChoice()
                 }
             }
         }
@@ -257,7 +218,6 @@ struct AssistantPage: View {
                     .item(profile.name, checked: profile.id == profileId) {
                         profileId = profile.id
                         model = nil
-                        saveChoice()
                     }
                 }
             }
@@ -266,21 +226,27 @@ struct AssistantPage: View {
 
     // MARK: Cards
 
-    private var cards: some View {
+    private func cards(for member: AgentMember) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: Space.sm)], spacing: Space.sm) {
-            QuickAction(symbol: "brain", title: String(localized: "记忆"), detail: setup.memoryNote) { setup.showsMemory = true }
-            QuickAction(symbol: "checkmark.shield", title: String(localized: "规则"), detail: setup.instructionsNote) { Task { await setup.openRules(workbench) } }
-            QuickAction(symbol: "sparkles", title: String(localized: "能力"), detail: "") { setup.openAbilities(workbench) }
+            QuickAction(symbol: "brain", title: String(localized: "记忆"), detail: setup.memoryNote) {
+                setup.openMemory(memberId: member.id)
+            }
+            QuickAction(symbol: "checkmark.shield", title: String(localized: "规则"), detail: setup.instructionsNote) {
+                Task { await setup.openRules(workbench, memberId: member.id) }
+            }
+            QuickAction(symbol: "sparkles", title: String(localized: "能力"), detail: "") {
+                setup.openAbilities(workbench, projectId: member.projectId)
+            }
         }
     }
 
     // MARK: Choice
 
-    /// The saved agent and model while that agent is still offered and one the assistant runs on; else the first
+    /// The saved agent and model while that agent is still offered and one a standing member runs on; else the first
     /// of `assistantAgents` that can run (`assistantChoice` in `packages/contracts/src/assistant-choice.ts`).
-    private func applyChoice() {
+    private func applyChoice(for member: AgentMember) {
         guard backend.isEmpty else { return }
-        let saved = savedChoice
+        let saved = savedChoice(for: member)
         if saved.backendId == "traex", !workbench.backends.contains(where: { $0.agent == "traex" && AssistantKt.isStandingMemberBackend(entry: $0) }) {
             select("traex", profile: saved.profileId, model: saved.model)
             return
@@ -301,63 +267,61 @@ struct AssistantPage: View {
         loadedKey = nil
     }
 
-    private func saveChoice() {
-        // A member remembers its choice when a conversation starts with it.
-        guard isDefaultMember else { return }
-        workbench.assistant.save(.init(backendId: backend, profileId: profileId, model: model))
-    }
-
-    private var effectiveModel: String? {
-        let candidate = model ?? currentCatalog?.defaultModel
+    private func effectiveModel(project: Project?) -> String? {
+        let activeCatalog = currentCatalog(project: project)
+        let candidate = model ?? activeCatalog?.defaultModel
         guard let candidate, !candidate.isEmpty else { return nil }
-        guard let models = currentCatalog?.models, !models.isEmpty else { return candidate }
+        guard let models = activeCatalog?.models, !models.isEmpty else { return candidate }
         let resolved = resolveModelSelection(catalog: models, selection: candidate)
         return models.contains { $0.value == resolved.model }
             ? catalogSelection(catalog: models, model: resolved.model, overrides: resolved.params, preferredParam: nil)
             : nil
     }
 
-    private var effectiveMode: String {
-        guard let capabilities = currentCatalog?.capabilities else { return "agent" }
+    private func effectiveMode(project: Project?) -> String {
+        guard let capabilities = currentCatalog(project: project)?.capabilities else { return "agent" }
         let modes = capabilities.modes
         if let declared = capabilities.defaultMode, !declared.isEmpty, modes.contains(where: { $0.id == declared }) { return declared }
         return modes.first { $0.id == "agent" }?.id ?? modes.first?.id ?? "agent"
     }
 
-    private func loadCatalog(reload: Bool = false) async {
+    private func loadCatalog(project: Project?, reload: Bool = false) async {
         guard !backend.isEmpty, let project else { return }
-        let key = catalogKey
+        let key = catalogKey(project: project)
         do {
             let loaded = try await workbench.catalogs.loadCatalog(backend, profileId: profileId, projectId: project.id, reload: reload)
-            guard key == catalogKey else { return }
+            guard key == catalogKey(project: project) else { return }
             catalog = loaded
             loadedKey = key
             catalogError = nil
         } catch {
-            guard key == catalogKey else { return }
+            guard key == catalogKey(project: project) else { return }
             catalogError = error.riffetMessage
         }
     }
 
     // MARK: Send
 
-    private func send() {
-        guard !creating, composer.canSend, let project, currentCatalog?.available != false else { return }
+    private func send(member: AgentMember, project: Project?, composer: ComposerModel) {
+        let activeCatalog = currentCatalog(project: project)
+        guard !creating, composer.canSend, let project, activeCatalog?.available != false else { return }
         creating = true
         error = nil
         let intent = workbench.creationNavigationIntent
         let submission = composer.submission()
-        let agent = backend, profile = profileId, selected = effectiveModel, mode = effectiveMode, permission = approval
+        let agent = backend, profile = profileId, selected = effectiveModel(project: project)
+        let mode = effectiveMode(project: project), permission = approval
         let localProject = !workbench.isRemoteProject(project)
-        let memberId = member.flatMap { $0.isDefault ? nil : $0.id }
+        let memberId = member.id
+        let scope = toolsScope(project: project)
         let selectedTools = tools.creation(
-            capabilities: currentCatalog?.capabilities, agent: agent, projectId: project.id, scope: toolsScope,
+            capabilities: activeCatalog?.capabilities, agent: agent, projectId: project.id, scope: scope,
             servers: workbench.servers, linkedStatus: workbench.linkedStatus,
             allowAgents: true, allowLocalTools: localProject, allowServers: localProject,
-            groups: effectiveToolGroups, keepSelectedServers: true
+            groups: effectiveToolGroups(for: member), keepSelectedServers: true
         )
         // Leave toolGroups nil when untouched so the server inherits member.toolGroups directly.
-        let explicitToolGroups = hasCustomToolGroups ? selectedTools.groups : nil
+        let explicitToolGroups = hasCustomToolGroups(for: member) ? selectedTools.groups : nil
         Task {
             var prepared: PendingSessionCreation?
             do {
@@ -371,12 +335,8 @@ struct AssistantPage: View {
                 composer.clear(sent: submission)
                 composer.flushDraft()
                 try? workbench.store.acknowledgePreparedCreation(id: request.id)
-                if let memberId {
-                    if let saved = try? await workbench.host.api?.rememberMemberTarget(id: memberId, backendId: agent, profileId: profile, model: selected) {
-                        workbench.store.applyTeamMember(member: saved)
-                    }
-                } else {
-                    await workbench.assistant.refresh()
+                if let saved = try? await workbench.host.api?.rememberMemberTarget(id: memberId, backendId: agent, profileId: profile, model: selected) {
+                    workbench.store.applyTeamMember(member: saved)
                 }
             } catch {
                 if ((error as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.creationRejectedBeforeAcceptance == true, let prepared {
@@ -391,31 +351,51 @@ struct AssistantPage: View {
 
 // MARK: Memory, rules and abilities
 
-/// What the 个人助理 is made of, read for the page's cards and the conversation's 会话信息.
+/// What a team member is made of, read for its page's cards and its conversations' 会话信息.
 @MainActor @Observable
 final class AssistantSetup {
-    private(set) var instructions: AssistantModel.Instructions?
-    private(set) var memory: AssistantModel.Memory?
+    private(set) var memberId: String?
+    private(set) var instructions: AssistantInstructions?
+    private(set) var memory: AssistantMemory?
     private(set) var memoryFailed = false
     var showsMemory = false
     var showsRules = false
 
-    /// The memory is read again each time it opens: the assistant writes it while it works.
-    func load(_ workbench: Workbench) async {
-        async let rules = try? workbench.assistant.instructions()
-        async let notes = try? workbench.assistant.memory()
-        if let rules = await rules { instructions = rules }
-        if let notes = await notes { memory = notes; memoryFailed = false } else if memory == nil { memoryFailed = true }
+    private func bind(_ memberId: String) {
+        guard self.memberId != memberId else { return }
+        self.memberId = memberId
+        instructions = nil
+        memory = nil
+        memoryFailed = false
+    }
+
+    /// The memory is read again each time it opens: the member writes it while it works.
+    func load(_ workbench: Workbench, memberId: String) async {
+        bind(memberId)
+        guard let api = workbench.host.api else { return }
+        async let rules = try? api.memberInstructions(id: memberId)
+        async let notes = try? api.memberMemory(id: memberId)
+        let loadedRules = await rules
+        let loadedNotes = await notes
+        guard self.memberId == memberId else { return }
+        if let loadedRules { instructions = loadedRules }
+        if let loadedNotes { memory = loadedNotes; memoryFailed = false } else if memory == nil { memoryFailed = true }
+    }
+
+    func openMemory(memberId: String) {
+        bind(memberId)
+        showsMemory = true
     }
 
     /// The rules are read when the page opens; one that failed then is read again, and a second failure says nothing opens.
-    func openRules(_ workbench: Workbench) async {
-        if instructions == nil { await reloadRules(workbench) }
+    func openRules(_ workbench: Workbench, memberId: String) async {
+        bind(memberId)
+        if instructions == nil { await reloadRules(workbench, memberId: memberId) }
         if instructions != nil { showsRules = true }
     }
 
-    func openAbilities(_ workbench: Workbench) {
-        workbench.assistant.focusesExtensions = true
+    func openAbilities(_ workbench: Workbench, projectId: String?) {
+        workbench.extensionsFocusProjectId = projectId
         workbench.page = .extensions
     }
 
@@ -430,15 +410,35 @@ final class AssistantSetup {
         return ServerTime.relative(memory.updatedAt) ?? ""
     }
 
-    func reloadMemory(_ workbench: Workbench) async {
-        do { memory = try await workbench.assistant.memory(); memoryFailed = false } catch { memoryFailed = memory == nil }
+    func reloadMemory(_ workbench: Workbench, memberId: String) async {
+        bind(memberId)
+        guard let api = workbench.host.api else { memoryFailed = memory == nil; return }
+        do {
+            let loaded = try await api.memberMemory(id: memberId)
+            guard self.memberId == memberId else { return }
+            memory = loaded
+            memoryFailed = false
+        } catch {
+            if self.memberId == memberId { memoryFailed = memory == nil }
+        }
     }
 
-    func reloadRules(_ workbench: Workbench) async {
-        if let rules = try? await workbench.assistant.instructions() { instructions = rules }
+    func reloadRules(_ workbench: Workbench, memberId: String) async {
+        bind(memberId)
+        guard let api = workbench.host.api else { return }
+        if let rules = try? await api.memberInstructions(id: memberId), self.memberId == memberId {
+            instructions = rules
+        }
     }
 
-    func store(_ value: AssistantModel.Instructions) { instructions = value }
+    func saveInstructions(_ workbench: Workbench, memberId: String, text: String?) async throws -> AssistantInstructions {
+        guard let api = workbench.host.api else { throw URLError(.notConnectedToInternet) }
+        let saved = try await api.saveMemberInstructions(id: memberId, text: text)
+        if self.memberId == memberId { instructions = saved }
+        return saved
+    }
+
+    func store(_ value: AssistantInstructions) { instructions = value }
 }
 
 enum AssistantText {
@@ -454,7 +454,7 @@ enum AssistantText {
     }
 
     /// A topic file's front matter names it; without one its first heading does, else the file name.
-    static func describe(_ entry: AssistantModel.MemoryEntry) -> (title: String, body: String) {
+    static func describe(_ entry: AssistantMemoryEntry) -> (title: String, body: String) {
         var text = entry.text
         var name = ""
         if text.hasPrefix("---\n"), let end = text.range(of: "\n---", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) {
@@ -490,14 +490,16 @@ private struct AssistantSetupSheets: ViewModifier {
         content
             .sheet(isPresented: $setup.showsMemory) { AssistantMemorySheet(setup: setup, workbench: workbench) }
             .sheet(isPresented: $setup.showsRules) {
-                if let instructions = setup.instructions {
-                    AssistantRulesSheet(workbench: workbench, value: instructions) { setup.store($0) }
+                if let memberId = setup.memberId, let instructions = setup.instructions {
+                    AssistantRulesSheet(workbench: workbench, setup: setup, memberId: memberId, value: instructions) {
+                        setup.store($0)
+                    }
                 }
             }
     }
 }
 
-/// What the assistant remembers, read-only: its profile of the owner, then one row per thing it wrote down.
+/// What the member remembers, read-only: its profile of the owner, then one row per thing it wrote down.
 private struct AssistantMemorySheet: View {
     let setup: AssistantSetup
     let workbench: Workbench
@@ -510,7 +512,11 @@ private struct AssistantMemorySheet: View {
             content
                 .frame(height: 380)
         }
-        .task { await setup.reloadMemory(workbench) }
+        .task {
+            if let memberId = setup.memberId {
+                await setup.reloadMemory(workbench, memberId: memberId)
+            }
+        }
     }
 
     @ViewBuilder
@@ -530,7 +536,7 @@ private struct AssistantMemorySheet: View {
                         if !entries.isEmpty || !index.isEmpty {
                             section(String(localized: "记下的事")) {
                                 if !index.isEmpty { MarkdownView(source: index) }
-                                ForEach(entries, id: \.0.id) { entry, shown in row(entry, title: shown.title, body: shown.body) }
+                                ForEach(entries, id: \.0.name) { entry, shown in row(entry, title: shown.title, body: shown.body) }
                             }
                         }
                     }
@@ -555,10 +561,10 @@ private struct AssistantMemorySheet: View {
         }
     }
 
-    private func row(_ entry: AssistantModel.MemoryEntry, title: String, body: String) -> some View {
-        let open = expanded == entry.id
+    private func row(_ entry: AssistantMemoryEntry, title: String, body: String) -> some View {
+        let open = expanded == entry.name
         return VStack(alignment: .leading, spacing: 0) {
-            Button { expanded = open ? nil : entry.id } label: {
+            Button { expanded = open ? nil : entry.name } label: {
                 HStack(spacing: Space.sm) {
                     Image(icon: "chevron.right")
                         .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
@@ -583,11 +589,13 @@ private struct AssistantMemorySheet: View {
     }
 }
 
-/// The assistant's AGENTS.md: saved for the next launch; a changed one can be put back to Riffet's own.
+/// The member's AGENTS.md: saved for the next launch; a changed one can be put back to Riffet's own.
 private struct AssistantRulesSheet: View {
     let workbench: Workbench
-    let value: AssistantModel.Instructions
-    let saved: (AssistantModel.Instructions) -> Void
+    let setup: AssistantSetup
+    let memberId: String
+    let value: AssistantInstructions
+    let saved: (AssistantInstructions) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
     @State private var text = ""
@@ -625,7 +633,7 @@ private struct AssistantRulesSheet: View {
         error = nil
         Task {
             do {
-                saved(try await workbench.assistant.saveInstructions(next))
+                saved(try await setup.saveInstructions(workbench, memberId: memberId, text: next))
                 dismiss()
             } catch {
                 self.error = error.riffetMessage

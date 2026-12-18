@@ -24,6 +24,7 @@ verify:
 
 ## 外部行为
 
+- 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理。删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误的参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限。隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
 - 插件更新由 Web 打开工作台时请求 `GET /api/integrations/updates`，`apps/server/src/plugins/update-check.ts` 按安装来源保存 24 小时检查结果；插件清单定期读取，勿将检查挂到 `GET /api/integrations`。
 - 修改提供商连接时，`settings/index.ts#saveNativeBackendProfile` 用合并后的地址和 Key 校验适配器，等候期间同一档案变更返回 409，其他档案的变更保留；读取标准目录时仍由宿主直接访问显式配置的网关。

@@ -46,8 +46,8 @@ import riffet_mobile.shared.generated.resources.team_waiting
 internal val LocalMemberAvatarUrl = compositionLocalOf<(AgentMember) -> String?> { { null } }
 
 /**
- * A member's avatar: its picture, else its emoji on the active fill, the bot glyph for the default member without
- * one, else the name's first character. A picture stands on its own: its transparent parts show what is behind
+ * A member's avatar: its picture, else its emoji on the active fill, the bot glyph when the name is blank,
+ * else the name's first character. A picture stands on its own: its transparent parts show what is behind
  * the row, not a disc. No outer ring.
  */
 @Composable
@@ -72,7 +72,7 @@ internal fun MemberAvatar(
         when {
             loaded && painter != null -> Image(painter, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             emoji != null -> Text(emoji, Modifier.offset(x = faceOffset), style = type.headline.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.6f).sp), maxLines = 1, overflow = TextOverflow.Clip)
-            member.isDefault || member.name.isBlank() -> Icon(RiffetIcons.Bot, null, Modifier.offset(x = faceOffset).size(size * 0.5f), colors.fg2)
+            member.name.isBlank() -> Icon(RiffetIcons.Bot, null, Modifier.offset(x = faceOffset).size(size * 0.5f), colors.fg2)
             else -> Text(
                 member.name.trim().take(1).uppercase(),
                 Modifier.offset(x = faceOffset),

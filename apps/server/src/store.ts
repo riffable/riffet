@@ -903,7 +903,7 @@ export class Store {
   pruneRunSnapshots(sessionId: string, runId?: string): number { return maintenance.pruneRunSnapshots(this.port, sessionId, runId); }
   archivedSessionsBefore(cutoffIso: string): string[] { return maintenance.archivedSessionsBefore(this.port, cutoffIso); }
   coldSessionsForTrimming(nowMs = Date.now()): string[] { return maintenance.coldSessionsForTrimming(this.port, nowMs); }
-  assistantMainForTrimming(nowMs = Date.now()) { return maintenance.assistantMainForTrimming(this.port, nowMs); }
+  memberMainsForTrimming(nowMs = Date.now()) { return maintenance.memberMainsForTrimming(this.port, nowMs); }
   referencedAttachmentIds(since: string): Set<string> { return maintenance.referencedAttachmentIds(this.port, since); }
   pruneExitedTerminals(before: string): number { return maintenance.pruneExitedTerminals(this.port, before); }
   reclaimSpace(options: { busy?: () => boolean; checkpoint?: boolean; vacuumOnly?: boolean } = {}) { return maintenance.reclaimSpace(this.port, options); }

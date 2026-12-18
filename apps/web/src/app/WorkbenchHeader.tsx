@@ -1,5 +1,4 @@
 import { useLingui } from '@lingui/react/macro';
-import { DEFAULT_AGENT_MEMBER_ID } from '@contracts';
 import { IconFolderPlus, IconSquareTerminal } from '@/components/icons';
 import { api } from '@/lib/api';
 import { promptDialog } from '@/lib/dialogs';
@@ -72,8 +71,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       : project?.agentMemberId
         ? teamMembers.find((item) => item.id === project.agentMemberId)
         : project?.system === 'assistant'
-          ? (teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)
-            ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID))
+          ? teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)
           : undefined;
   const isAssistantMain = Boolean(
     (project && session && mainSessionIdOf(project) === session.id)

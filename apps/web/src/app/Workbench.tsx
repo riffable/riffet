@@ -79,7 +79,7 @@ import { renderWorkbenchSession, type WorkbenchSessionShared } from './workbench
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
 import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
-import { DEFAULT_AGENT_MEMBER_ID, isStandingMemberBackend, memberChoice, withAssistantDefaults } from './work-items/assistant';
+import { isStandingMemberBackend, memberChoice, sortTeamMembers, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { ImportMemberDialog } from './team/ImportMemberDialog';
 import { MemberConfigDialog, type MemberConfigTab } from './team/MemberConfigDialog';
@@ -230,11 +230,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   );
   // Model chats are first-class conversations listed alongside regular projects in the sidebar.
   const sidebarProjects = projects;
-  const assistantProject = useMemo(
-    () => projects.find((item) => isAssistantProject(item) && !item.archivedAt && (!item.agentMemberId || item.agentMemberId === DEFAULT_AGENT_MEMBER_ID))
-      ?? projects.find((item) => isAssistantProject(item) && !item.archivedAt),
-    [projects],
-  );
   // Dedicated member directories have extensions of their own, reached from their page.
   const extensionProjects = useMemo(() => {
     const memberProjects: typeof regular = [];
@@ -247,17 +242,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         memberProjects.push({ ...owned, name: member.name });
       }
     }
-    if (!memberProjects.length && assistantProject) memberProjects.push({ ...assistantProject, name: t`个人助理` });
     return [...memberProjects, ...regular];
-  }, [regular, teamMembers, projects, assistantProject, t]);
+  }, [regular, teamMembers, projects]);
   const project = projects.find((item) => item.id === selectedProjectId);
   const quickChat = isQuickChatProject(project);
-  // The 助理 is one long conversation: once it exists, its page is that conversation (docs/ASSISTANT.md).
-  const assistantMain = useMemo(() => {
-    const id = mainSessionIdOf(assistantProject);
-    const found = id ? sessions.find((item) => item.id === id && item.projectId === assistantProject?.id) : undefined;
-    return found && !found.archivedAt ? found : undefined;
-  }, [assistantProject, sessions]);
   const homeTab: HomeTab = quickChat ? 'chat' : 'task';
   const session = sessions.find((item) => item.id === selectedSessionId && item.projectId === selectedProjectId);
   // Active team member: explicit nav selection, or inferred from the open session/assistant project.
@@ -273,8 +261,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       if (owned) return owned;
     }
     if (isAssistantProject(project)) {
-      return active.find((item) => item.projectId === project?.id)
-        ?? active.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID);
+      return active.find((item) => item.projectId === project?.id);
     }
     return undefined;
   }, [teamMembers, selectedMemberId, session?.agentMemberId, project]);
@@ -530,7 +517,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   }, [nav, ui]);
 
   const deleteMember = useCallback((member: AgentMember) => {
-    if (member.id === DEFAULT_AGENT_MEMBER_ID) return;
     void (async () => {
       if (!await confirmDialog({
         title: t`删除成员「${member.name}」？`,
@@ -542,35 +528,23 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         await api.deleteTeamMember(member.id);
         lists.removeTeamMember(member.id);
         nav.forgetMemberSession(member.id);
-        if (nav.get().memberId === member.id) newSession();
+        if (nav.get().memberId === member.id || activeMember?.id === member.id) newSession();
         toast.success(t`已删除「${member.name}」`);
       } catch (error) {
         toast.error(errorMessage(error, t`无法删除成员`));
       }
     })();
-  }, [lists, nav, newSession, t]);
+  }, [activeMember?.id, lists, nav, newSession, t]);
 
-  /** Its page: sidebar row, then the main conversation or, before there is one, the empty state (docs/ASSISTANT.md). */
+  /** Opens the first active team member for the plugin bridge (`navigation.openAssistant`). */
   const openAssistant = () => {
-    const defaultMember = teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID && !item.archivedAt);
-    if (defaultMember) { openMember(defaultMember); return true; }
-    if (!assistantProject) return false;
-    void nav.navigate(() => {
-      nav.set({ projectId: assistantProject.id, memberId: '', sessionId: assistantMain?.id ?? '', ...NO_PAGE });
-      ui.set({ previewTarget: undefined });
-      ui.setMobileSidebar(false);
-    });
+    const first = sortTeamMembers(teamMembers, settings.teamMemberOrder)[0];
+    if (!first) return false;
+    openMember(first);
     return true;
   };
-  // Legacy entry onto the single 助理 project with no member/session selected lands on its main conversation.
-  // Explicit member navigation (`selectedMemberId` set) stays on the empty composer when opening a new topic.
-  useEffect(() => {
-    if (loaded && assistantMain && selectedProjectId === assistantMain.projectId && !selectedSessionId && !selectedMemberId) {
-      nav.set({ sessionId: assistantMain.id });
-    }
-  }, [loaded, assistantMain, selectedProjectId, selectedSessionId, selectedMemberId, nav]);
-  const onAssistantMain = Boolean(assistantMain && session?.id === assistantMain.id);
-  useEffect(() => { if (onAssistantMain) settingsStore.syncAssistantTimeZone(); }, [onAssistantMain, settings.assistant?.timeZone]);
+  const hasActiveMember = Boolean(activeMember);
+  useEffect(() => { if (hasActiveMember) settingsStore.syncAssistantTimeZone(); }, [hasActiveMember, settings.assistant?.timeZone]);
   const { inboxAlerts, inboxUnreadCount, openNoticeFromAlert, markNoticeReadFromAlert, dismissInboxAlert, onUserMenuOpenChange } = useInboxAlerts({
     sessions, teamMembers, inboxOpen, anyPageOpen, settingsOpen, selectedSessionId, activeMember, notifications: settings.notifications, openSessionById, openPage,
   });
@@ -666,7 +640,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
    * same write; `chooseBackend` deliberately clears the model instead, having no replacement.
    */
   const rememberMemberTarget = (target: { backendId: NativeBackendId; profileId?: string | null; model?: string | null }) => {
-    void api.updateTeamMember(activeMember?.id ?? DEFAULT_AGENT_MEMBER_ID, { target }).then((member) => lists.upsertTeamMember(member), () => undefined);
+    if (!activeMember) return;
+    void api.updateTeamMember(activeMember.id, { target }).then((member) => lists.upsertTeamMember(member), () => undefined);
   };
   const chooseHomeProfile = (profileId: string, model: string) => {
     if (remoteHomeServerId) { catalog.setRemoteHomeProfile(remoteHomeServerId, profileId); return; }
@@ -736,10 +711,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   /** Built when the palette opens, so the labels describe the workbench as it is then. */
   const paletteActions = useWorkbenchPalette({
-    desktop, sidebarCollapsed, project, session, quickChat, assistantProject, assistantPage, pageOpen, anyPageOpen, attemptsGroupId,
+    desktop, sidebarCollapsed, project, session, quickChat, pageOpen, anyPageOpen, attemptsGroupId,
     workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews,
     pluginActions: () => pluginCommands.actions(),
-    newSession, openAssistant, openPage, openMainView, openSettingsAt, sessionAction, onError: pushError,
+    newSession, openPage, openMainView, openSettingsAt, sessionAction, onError: pushError,
   });
 
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
@@ -798,7 +773,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onUserMenuOpenChange={onUserMenuOpenChange}
       inboxCount={inboxUnreadCount}
       onOpenStats={() => openPage('stats')}
-      {...(assistantProject && listsState !== 'syncing' && !teamMembers.length ? { onOpenAssistant: openAssistant, assistantActive: assistantPage, ...(assistantMain ? { assistantSession: assistantMain } : {}) } : {})}
       teamMembers={teamMembers}
       activeMemberId={anyPageOpen ? '' : activeMember?.id ?? ''}
       onSelectMember={openMember}
@@ -1464,7 +1438,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         onDeleted={(id) => {
           lists.removeTeamMember(id);
           nav.forgetMemberSession(id);
-          if (nav.get().memberId === id) newSession();
+          if (nav.get().memberId === id || activeMember?.id === id) newSession();
         }}
       />
       {settingsModalMounted && !settingsAsPage && (

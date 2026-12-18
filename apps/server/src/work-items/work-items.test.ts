@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
-import { assistantProject } from './index.js';
 import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -224,7 +223,8 @@ describe('work items', () => {
 
   it('lets the assistant plan and start tasks, each start opening one conversation', async () => {
     const { store, call, project, items, riffetMcp, assistant } = await boot();
-    const home = store.listProjects().find(entry => entry.system === 'assistant')!;
+    const member = (await call('POST', '/api/team/members', { name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' })).json() as AgentMember;
+    const home = store.getProject(member.projectId);
     // The assistant's own conversation is not a task, and only it is given the board tools.
     const mainReply = await call('POST', '/api/sessions', { kind: 'native', projectId: home.id, backendId: 'claude', clientSessionId: 'a1', initialMessage: { commandId: 'c-a1', text: 'Fix the login and add a test' } });
     expect(mainReply.statusCode, mainReply.body).toBe(202);
@@ -270,20 +270,23 @@ describe('work items', () => {
 
   it('lets a member plan for another member, which works its task as itself and plans only sub-tasks for Agents under it', async () => {
     const { store, call, project, items, assistant } = await boot();
+    const chiefRes = await call('POST', '/api/team/members', { name: '协调员', scope: { kind: 'global' } });
+    expect(chiefRes.statusCode, chiefRes.body).toBe(201);
+    const chief = chiefRes.json() as AgentMember;
     const created = await call('POST', '/api/team/members', { name: 'QA', scope: { kind: 'project', projectIds: [project.id] } });
     expect(created.statusCode, created.body).toBe(201);
     const qa = created.json() as AgentMember;
     // The member that plans a task follows it up (docs/TASK-BOARD.md §5.2).
-    const planned = await assistant.call('task_create', { title: 'Check the release', project: 'Tasks', member: 'QA', start: false }, { sessionId: 'a1', memberId: 'default' }) as { created: { task: number } };
+    const planned = await assistant.call('task_create', { title: 'Check the release', project: 'Tasks', member: 'QA', start: false }, { sessionId: 'a1', memberId: chief.id }) as { created: { task: number } };
     const item = (await items()).items.find(entry => entry.number === planned.created.task)!;
-    expect(item).toMatchObject({ assignee: { kind: 'member', memberId: qa.id }, supervisorMemberId: 'default', projectId: project.id });
+    expect(item).toMatchObject({ assignee: { kind: 'member', memberId: qa.id }, supervisorMemberId: chief.id, projectId: project.id });
     const started = await call('POST', `/api/work-items/${item.id}/start`);
     expect(started.statusCode, started.body).toBe(200);
     const lead = store.listSessions().find(session => session.workItemId === item.id)!;
     expect(lead).toMatchObject({ agentMemberId: qa.id, projectId: project.id });
 
     // Leading it, QA plans for Agents only, under its task, in its project, and follows them up itself.
-    await expect(assistant.call('task_create', { title: 'Ask someone', member: '个人助理', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(assistant.call('task_create', { title: 'Ask someone', member: '协调员', start: false }, { sessionId: lead.id, memberId: qa.id })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     const sub = await assistant.call('task_create', { title: 'Run the suite', agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id }) as { created: { task: number } };
     expect((await items()).items.find(entry => entry.number === sub.created.task)).toMatchObject({ parentId: item.id, projectId: project.id, supervisorMemberId: qa.id, assignee: { kind: 'agent', backendId: 'cursor' } });
     for (let index = 1; index < TEAM_BUDGET.leaderOpenTasks; index++) await assistant.call('task_create', { title: `Sub ${index}`, agent: 'cursor', start: false }, { sessionId: lead.id, memberId: qa.id });
@@ -300,22 +303,23 @@ describe('work items', () => {
     }
   });
 
-  it("keeps the owner's edit of the assistant's instructions across restarts, and restores Riffet's own on request", async () => {
-    const { store, call, stateDir } = await boot();
-    const read = async () => (await call('GET', '/api/assistant/instructions')).json() as { text: string; custom: boolean };
-    const builtIn = await read();
-    expect(builtIn.custom).toBe(false);
-    expect(readFileSync(join(stateDir, 'assistant', 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n@USER.md\n'); // privacy: allow Claude Code file imports
-    expect((await call('PUT', '/api/assistant/instructions', { text: 'Answer in one line.' })).json()).toEqual({ text: 'Answer in one line.\n', custom: true });
-    assistantProject(store, stateDir);
-    expect(readFileSync(join(stateDir, 'assistant', 'AGENTS.md'), 'utf8')).toBe('Answer in one line.\n');
-    expect((await call('PUT', '/api/assistant/instructions', { text: null })).json()).toEqual(builtIn);
+  it("keeps the owner's edit of a team member's instructions and resets to template on null", async () => {
+    const { call, stateDir } = await boot();
+    expect((await call('GET', '/api/assistant/instructions')).statusCode).toBe(404);
+    const member = (await call('POST', '/api/team/members', { name: '笔记助手', scope: { kind: 'personal' } })).json() as AgentMember;
+    const read = async () => (await call('GET', `/api/team/members/${member.id}/instructions`)).json() as { text: string; custom: boolean };
+    const initial = await read();
+    expect(readFileSync(join(stateDir, 'team', member.id, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n@USER.md\n'); // privacy: allow Claude Code file imports
+    expect((await call('PUT', `/api/team/members/${member.id}/instructions`, { text: 'Answer in one line.' })).json()).toEqual({ text: 'Answer in one line.\n', custom: true });
+    expect(readFileSync(join(stateDir, 'team', member.id, 'AGENTS.md'), 'utf8')).toBe('Answer in one line.\n');
+    expect((await call('PUT', `/api/team/members/${member.id}/instructions`, { text: null })).json()).toEqual(initial);
   });
 
-  it("shows the owner the assistant's memory and nothing a link in it points at", async () => {
+  it("shows the owner a team member's memory and nothing a link in it points at", async () => {
     const { call, stateDir, projectDir } = await boot();
-    const read = async () => (await call('GET', '/api/assistant/memory')).json() as { profile: string; index: string; entries: Array<{ name: string; text: string }> };
-    const home = join(stateDir, 'assistant');
+    const member = (await call('POST', '/api/team/members', { name: '记忆助手', scope: { kind: 'personal' } })).json() as AgentMember;
+    const read = async () => (await call('GET', `/api/team/members/${member.id}/memory`)).json() as { profile: string; index: string; entries: Array<{ name: string; text: string }> };
+    const home = join(stateDir, 'team', member.id);
     await read();
     writeFileSync(join(projectDir, 'secret.md'), 'outside');
     writeFileSync(join(home, 'memory', 'tea.md'), 'Longjing');
@@ -362,19 +366,29 @@ describe('work items', () => {
     const bootRes = (await call('GET', '/api/bootstrap')).json() as { workItemSummaries: Array<{ id: string; status: string; watchUntil?: string }> };
     expect(bootRes.workItemSummaries.find(entry => entry.id === id)).toMatchObject({ status: 'watching', watchUntil: until });
 
-    // Attaching a delegation from the board puts/keeps it in watching and links the delegation.
+    // Without any delegation-capable team member, watch-delegation fails with 409 NO_DELEGATION_MEMBER.
+    const noMember = await call('POST', `/api/work-items/${id}/watch-delegation`, {
+      attention: 'Alert on new release',
+      trigger: { kind: 'github-release', repo: 'riffet/riffet' },
+    });
+    expect(noMember.statusCode).toBe(409);
+    expect(noMember.json()).toMatchObject({ error: { code: 'NO_DELEGATION_MEMBER' } });
+
+    // Create a delegation-capable member and attach a delegation from the board.
+    const watcher = (await call('POST', '/api/team/members', { name: '发布盯盘', scope: { kind: 'personal' }, capabilities: { delegations: true } })).json() as AgentMember;
     const linked = (await call('POST', `/api/work-items/${id}/watch-delegation`, {
       attention: 'Alert on new release',
       trigger: { kind: 'github-release', repo: 'riffet/riffet' },
-    })).json() as { item: WorkItem; delegation: { id: string; state: string } };
+    })).json() as { item: WorkItem; delegation: { id: string; state: string; memberId?: string } };
     expect(linked.delegation.state).toBe('active');
+    expect(linked.delegation.memberId).toBe(watcher.id);
     expect(linked.item.watch?.delegationId).toBe(linked.delegation.id);
 
     // Leaving watching clears watch metadata and ends the linked delegation.
     const closed = (await call('PATCH', `/api/work-items/${id}`, { status: 'cancelled' })).json() as WorkItem;
     expect(closed.status).toBe('cancelled');
     expect(closed.watch).toBeUndefined();
-    const delegations = (await call('GET', '/api/assistant/delegations')).json() as { delegations: Array<{ id: string; state: string }> };
+    const delegations = (await call('GET', '/api/team/delegations')).json() as { delegations: Array<{ id: string; state: string }> };
     expect(delegations.delegations.find(entry => entry.id === linked.delegation.id)?.state).toBe('ended');
     // Closed tasks cannot be started.
     expect((await call('POST', `/api/work-items/${id}/start`)).statusCode).toBe(409);

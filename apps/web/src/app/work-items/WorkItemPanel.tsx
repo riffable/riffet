@@ -309,7 +309,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
     const id = item.watch?.delegationId;
     if (!id) { setDelegation(undefined); return; }
     let cancelled = false;
-    api.assistantDelegations().then(({ delegations }) => {
+    api.teamDelegations().then(({ delegations }) => {
       if (!cancelled) setDelegation(delegations.find((entry) => entry.id === id));
     }, () => {});
     return () => { cancelled = true; };
@@ -353,7 +353,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
       onAccepted(res.item);
       setDelegation(res.delegation);
       setAddingTrack(false);
-    } catch (error) { toast.error(errorMessage(error, t`无法开启个人助理追踪`)); }
+    } catch (error) { toast.error(errorMessage(error, t`无法开启自动追踪`)); }
     finally { setSavingTrack(false); }
   };
 
@@ -361,7 +361,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
     if (!delegation || endingTrack) return;
     setEndingTrack(true);
     try {
-      await api.endAssistantDelegation(delegation.id);
+      await api.endTeamDelegation(delegation.id);
       setDelegation(undefined);
       const next: WorkItemWatch = {
         ...(item.watch?.until ? { until: item.watch.until } : {}),
@@ -461,7 +461,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 text-xs text-fg-3 transition-colors hover:bg-hover hover:text-fg"
         >
           <IconPlus className="size-3.5" />
-          <Trans>让个人助理自动追踪</Trans>
+          <Trans>开启自动追踪</Trans>
         </button>
       )}
     </section>

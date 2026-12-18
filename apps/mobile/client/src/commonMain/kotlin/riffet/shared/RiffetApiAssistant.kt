@@ -1,72 +1,18 @@
 package riffet.shared
 
 import kotlinx.serialization.json.JsonPrimitive
-import riffet.contracts.AgentMember
+import riffet.contracts.AgentIds
 import riffet.contracts.AppSettings
-import riffet.contracts.DEFAULT_AGENT_MEMBER_ID
-import riffet.contracts.AssistantDelegation
-import riffet.contracts.AssistantDelegations
-import riffet.contracts.AssistantInstructions
-import riffet.contracts.AssistantInstructionsUpdate
-import riffet.contracts.AssistantMemory
-import riffet.contracts.AssistantPack
-import riffet.contracts.AssistantPacks
-import riffet.contracts.AssistantRunUsage
 import riffet.contracts.AssistantSettingsPatch
 import riffet.contracts.AssistantSettingsUpdate
-import riffet.contracts.AgentIds
 import riffet.contracts.NativeBackendId
 import riffet.contracts.WorkItemSettingsPatch
 import riffet.contracts.WorkItemSettingsUpdate
 
-/** `GET /api/assistant/instructions`: the 助理's `AGENTS.md`. */
-@Throws(Exception::class)
-suspend fun RiffetApi.assistantInstructions(): AssistantInstructions = get("/api/assistant/instructions").decode()
-
-/** `PUT /api/assistant/instructions`; a null [text] restores Riffet's own. */
-@Throws(Exception::class)
-suspend fun RiffetApi.saveAssistantInstructions(text: String?): AssistantInstructions =
-    put("/api/assistant/instructions", wireBody(AssistantInstructionsUpdate(AssistantSettingsUpdate.clearable(text)))).decode()
-
-/** `GET /api/assistant/memory`: what the 助理 remembers, read-only. */
-@Throws(Exception::class)
-suspend fun RiffetApi.assistantMemory(): AssistantMemory = get("/api/assistant/memory").decode()
-
-/** `GET /api/assistant/delegations`: what the 助理 follows over time. */
-@Throws(Exception::class)
-suspend fun RiffetApi.assistantDelegations(): List<AssistantDelegation> =
-    get("/api/assistant/delegations").decode<AssistantDelegations>().delegations
-
-/** `POST /api/assistant/delegations/:id/end`. */
-@Throws(Exception::class)
-suspend fun RiffetApi.endAssistantDelegation(id: String): AssistantDelegation =
-    post("/api/assistant/delegations/$id/end").decode()
-
-/** The agent and model the 助理's composer started a conversation with: the `default` member's target, so every device opens on them. */
-@Throws(Exception::class)
-suspend fun RiffetApi.rememberAssistant(agentId: String, profileId: String?, model: String?): AgentMember =
-    rememberMemberTarget(DEFAULT_AGENT_MEMBER_ID, agentId, profileId, model)
-
-/** Tells the server the owner's time zone, which the 助理 is told the time in. */
+/** Tells the server the owner's time zone, which standing members are told the time in. */
 @Throws(Exception::class)
 suspend fun RiffetApi.reportAssistantTimeZone(zone: String): AppSettings =
     patchAssistant(AssistantSettingsUpdate(timeZone = zone))
-
-/** `GET /api/assistant/runs/usage`: what the background runs cost lately. */
-@Throws(Exception::class)
-suspend fun RiffetApi.assistantRunUsage(): AssistantRunUsage = get("/api/assistant/runs/usage").decode()
-
-/** `GET /api/assistant/packs`: Riffet's capability packs and the owner's own, installed or not. */
-@Throws(Exception::class)
-suspend fun RiffetApi.assistantPacks(): List<AssistantPack> = get("/api/assistant/packs").decode<AssistantPacks>().packs
-
-/** Adds one of Riffet's packs; the main conversation's CLI loads it once it rests. Returns the list after. */
-@Throws(Exception::class)
-suspend fun RiffetApi.addAssistantPack(id: String): List<AssistantPack> = put("/api/assistant/packs/$id").decode<AssistantPacks>().packs
-
-/** Removes a pack's folder; its memory stays. Returns the list after. */
-@Throws(Exception::class)
-suspend fun RiffetApi.removeAssistantPack(id: String): List<AssistantPack> = delete("/api/assistant/packs/$id").decode<AssistantPacks>().packs
 
 private suspend fun RiffetApi.patchAssistant(update: AssistantSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(AssistantSettingsPatch(update))).decode()

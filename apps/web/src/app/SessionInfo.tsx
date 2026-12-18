@@ -214,7 +214,17 @@ export interface SessionInfoProps {
 export function SessionInfo({ session, quickChat, project, projectName, model, modelDetail, modelFallback, branch, changes, changesVisible, state, usage, approval, panelTab, terminalOpen, onTogglePanel, onToggleTerminal, onNavigate, assistant, head = true, children, barEnd }: SessionInfoProps) {
   const { t } = useLingui();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const title = mainSessionIdOf(project) === session.id ? t`个人助理` : session.title;
+  const teamMembers = useLists((state) => state.teamMembers);
+  const ownerMember = session.agentMemberId
+    ? teamMembers.find((item) => item.id === session.agentMemberId)
+    : project?.agentMemberId
+      ? teamMembers.find((item) => item.id === project.agentMemberId)
+      : teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id);
+  const isMainSession = Boolean(
+    mainSessionIdOf(project) === session.id
+    || (ownerMember && ownerMember.sessionMode === 'continuous' && ownerMember.mainSessionId === session.id),
+  );
+  const title = isMainSession && ownerMember ? ownerMember.name : session.title;
   const go = (action: () => void) => () => { onNavigate(); action(); };
   const backend = sessionBackend(session);
   const tags = session.tags.filter(Boolean);

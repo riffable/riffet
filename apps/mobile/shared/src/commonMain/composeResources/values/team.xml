@@ -38,6 +38,7 @@
     <string name="team_topics">话题</string>
     <string name="team_new_topic">新话题</string>
     <string name="team_no_sessions">还没有会话</string>
+    <string name="team_empty">还没有成员</string>
     <string name="team_approve">批准</string>
     <string name="team_reject">拒绝</string>
 </resources>

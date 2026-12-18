@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { Store } from '../store.js';
 import { AssistantDelegations } from './delegations.js';
-import { assistantProject } from '../work-items/index.js';
 
 /*
  * The 助理's background runs (docs/ASSISTANT.md §7): one run per piece of work, and what a run found reaches the
@@ -65,7 +64,7 @@ describe('assistant background runs', () => {
         (id: string) => delegations.end(id, 'assistant'),
         (id: string) => delegations.update(id, { trigger: { kind: 'task-status', task: 1, status: 'review' } }),
       ]) {
-        const watch = delegations.create({ goal: 'Watch page', attention: 'Notice changes', trigger: { kind: 'page', url: 'https://example.invalid' } });
+        const watch = delegations.create({ goal: 'Watch page', attention: 'Notice changes', trigger: { kind: 'page', url: 'https://example.invalid' } }, 'member-1');
         const check = delegations.tick();
         const updated = change(watch.id);
         failFetch!(new Error('Old source unavailable'));
@@ -81,13 +80,14 @@ describe('assistant background runs', () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-assistant-runs-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
     const first = await boot(stateDir);
+    const member = await first.team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' });
     const runs = first.assistantRuns!;
     const brief = { goal: 'Watch releases', attention: 'Anything', trigger: '{}', until: '2027-01-01', cursor: 'v1', reason: 'v2 is out.', payload: 'notes' };
     // A run starts only while what it is for is still there.
-    const d1 = first.assistantDelegations.create({ goal: 'Watch releases', attention: 'Anything', trigger: { kind: 'schedule', cron: '0 9 * * 5' } }).id;
-    const run = runs.enqueue('delegation', `delegation:${d1}:v2`, brief, d1);
+    const d1 = first.assistantDelegations.create({ goal: 'Watch releases', attention: 'Anything', trigger: { kind: 'schedule', cron: '0 9 * * 5' } }, member.id).id;
+    const run = runs.enqueue('delegation', `delegation:${d1}:v2`, brief, d1, member.id);
     // The same change again starts nothing new.
-    expect(runs.enqueue('delegation', `delegation:${d1}:v2`, brief, d1).id).toBe(run.id);
+    expect(runs.enqueue('delegation', `delegation:${d1}:v2`, brief, d1, member.id).id).toBe(run.id);
     const made = () => { const id = runs.get(run.id)?.sessionId; try { return Boolean(id && first.store.getSession(id)); } catch { return false; } };
     await settled(() => made() || runs.get(run.id)?.state !== 'running');
     expect(runs.get(run.id)?.error).toBeUndefined();
@@ -95,7 +95,7 @@ describe('assistant background runs', () => {
     const sessionId = runs.get(run.id)!.sessionId!;
     const session = first.store.getSession(sessionId);
     expect(session.origin).toMatchObject({ kind: 'assistant', job: 'delegation', assistantRunId: run.id });
-    expect(session.projectId).toBe(assistantProject(first.store, stateDir).id);
+    expect(session.projectId).toBe(member.projectId);
     expect(session.approval).toBe('dontAsk');
 
     // A launch prompt can arrive before the first dispatch. It must keep the task reachable
@@ -118,7 +118,7 @@ describe('assistant background runs', () => {
     expect(elsewhere.json()).toMatchObject({ error: { code: 'ASSISTANT_BACKEND_UNSUPPORTED' } });
     const opened = await first.app.inject({ method: 'POST', url: '/api/sessions', headers, payload: { kind: 'native', projectId: session.projectId, backendId: 'claude', clientSessionId: 'main', initialMessage: { commandId: 'm1', text: 'hello' } } });
     expect(opened.statusCode, opened.body).toBe(202);
-    expect(assistantProject(first.store, stateDir).mainSessionId).toBe('main');
+    expect(first.store.getProject(member.projectId).mainSessionId).toBe('main');
     // The push is held back, as if the server stopped before it went out.
     let releasePush!: (value: boolean) => void;
     vi.mocked(first.push.notice).mockImplementationOnce(() => new Promise(resolve => { releasePush = resolve; }));
@@ -127,8 +127,8 @@ describe('assistant background runs', () => {
     // A second report of the same run changes nothing.
     await first.assistant!.call('run_report', { outcome: 'silent' }, { sessionId });
     expect(runs.get(run.id)).toMatchObject({ outcome: 'ask', text: 'v2 changes the parser API.', pushed: false });
-    expect(runs.offerPending().map(note => note.text)).toEqual(['v2 changes the parser API.']);
-    runs.settlePending(false);
+    expect(runs.offerPending(member.id).map(note => note.text)).toEqual(['v2 changes the parser API.']);
+    runs.settlePending(false, member.id);
     await first.app.close();
     releasePush(false);
 
@@ -139,9 +139,9 @@ describe('assistant background runs', () => {
     await second.assistantRuns!.sweep();
     expect(second.pushes).toHaveLength(1);
     // The note was never carried by a turn that ended well, so it is still there.
-    expect(second.assistantRuns!.offerPending()).toHaveLength(1);
-    second.assistantRuns!.settlePending(true);
-    expect(second.assistantRuns!.offerPending()).toHaveLength(0);
+    expect(second.assistantRuns!.offerPending(member.id)).toHaveLength(1);
+    second.assistantRuns!.settlePending(true, member.id);
+    expect(second.assistantRuns!.offerPending(member.id)).toHaveLength(0);
     await second.app.close();
   // Two servers boot here, and each first catalog read probes the agents' CLIs.
   }, 60_000);
@@ -159,7 +159,8 @@ describe('assistant background runs', () => {
     const task = first.workItems.create({ title: 'Review deployment' });
     const other = first.workItems.create({ title: 'Unrelated task' });
     first.workItems.patch(task.id, { status: 'review' });
-    const assistant = assistantProject(first.store, stateDir);
+    const coordinator = await first.team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' });
+    const assistant = first.store.getProject(coordinator.projectId);
     const status = await first.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
     const headers = { host: '127.0.0.1:4317', cookie: String(status.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': (status.json() as { csrfToken: string }).csrfToken };
     const opened = await first.app.inject({ method: 'POST', url: '/api/sessions', headers, payload: {
@@ -234,11 +235,11 @@ describe('assistant background runs', () => {
     const orphanMcp = await mcpOf(second, orphan.id);
     expect((await orphanMcp('tools/list')).tools).not.toContainEqual(expect.objectContaining({ name: 'task_continue' }));
 
-    second.settings.setSettings({ workItems: { supervisor: 'default' } });
+    second.settings.setSettings({ workItems: { supervisor: coordinator.id } });
     const supervised = second.assistantRuns!.enqueue('supervise', `supervise:${task.id}:${taskSession.updatedAt}`, {
       number: task.number, title: task.title, status: 'review', criteria: 'Check the deployment', submission: '',
       sessionId: taskSession.id, agent: 'Claude', state: taskSession.state, stopNote: '', messages: '',
-    }, task.id);
+    }, task.id, coordinator.id);
     await settled(() => {
       const sessionId = restored.assistantRuns!.get(supervised.id)?.sessionId;
       if (!sessionId) return false;
@@ -267,9 +268,14 @@ describe('assistant background runs', () => {
     });
     server.team.claimMainSession(advisor.id, advisorMain.id);
 
-    const defaultDelegation = server.assistantDelegations.create({
-      goal: 'Default member watch', attention: 'Default only', trigger: { kind: 'schedule', cron: '0 9 * * 1' },
+    const chief = await server.team.create({
+      name: '协调员',
+      scope: { kind: 'global' },
+      sessionMode: 'continuous',
     });
+    const otherDelegation = server.assistantDelegations.create({
+      goal: 'Chief member watch', attention: 'Chief only', trigger: { kind: 'schedule', cron: '0 9 * * 1' },
+    }, chief.id);
 
     const advisorMcp = await mcpOf(server, advisorMain.id);
     const advisorTools = (await advisorMcp('tools/list')).tools.map((tool: { name: string }) => tool.name);
@@ -318,7 +324,7 @@ describe('assistant background runs', () => {
     });
 
     // Cross-member delegation mutation is denied.
-    expect(await advisorMcp('tools/call', { name: 'delegation_end', arguments: { delegation: defaultDelegation.id } })).toMatchObject({
+    expect(await advisorMcp('tools/call', { name: 'delegation_end', arguments: { delegation: otherDelegation.id } })).toMatchObject({
       isError: true,
       content: [{ text: expect.stringMatching(/^DELEGATION_NOT_FOUND:/) }],
     });
@@ -362,7 +368,7 @@ describe('assistant background runs', () => {
     expect(await runMcp('tools/call', { name: 'run_report', arguments: { outcome: 'ask', text: '00700.HK 跌破逻辑失效位' } })).toMatchObject({ structuredContent: { reported: 'ask' } });
     expect(server.notices.list(advisorMain.id).map(n => n.body)).toEqual(['00700.HK 跌破逻辑失效位']);
     expect(server.assistantRuns!.offerPending(advisor.id).map(n => n.text)).toEqual(['00700.HK 跌破逻辑失效位']);
-    expect(server.assistantRuns!.offerPending()).toEqual([]);
+    expect(server.assistantRuns!.offerPending(chief.id)).toEqual([]);
 
     // Deleting the member ends its active delegations, clears pending notes, and stops future plugin-event fanout.
     server.team.delete(advisor.id);

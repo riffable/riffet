@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { DEFAULT_AGENT_MEMBER_ID, type AgentMember, type NativeBackendCatalogEntry, type NativeInteraction, type NativeSessionInput, type Project, type Run } from '../../../../packages/contracts/src/index.js';
+import type { AgentMember, NativeBackendCatalogEntry, NativeInteraction, NativeSessionInput, Project, Run } from '../../../../packages/contracts/src/index.js';
 import type {
   ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
@@ -231,8 +231,8 @@ export class ChannelService {
     const patch: ChannelRulesPatch = { ...(input.rules ?? {}) };
     if (input.projectId !== undefined && patch.projectId === undefined) {
       const project = typeof input.projectId === 'string' && input.projectId ? this.projectOf(input.projectId) : undefined;
-      if (project?.system === 'assistant' && chat.chatType === 'p2p' && patch.handler === undefined) {
-        patch.handler = { kind: 'member', memberId: project.agentMemberId ?? DEFAULT_AGENT_MEMBER_ID };
+      if (project?.system === 'assistant' && project.agentMemberId && chat.chatType === 'p2p' && patch.handler === undefined) {
+        patch.handler = { kind: 'member', memberId: project.agentMemberId };
         patch.projectId = null;
       } else patch.projectId = input.projectId || null;
     }

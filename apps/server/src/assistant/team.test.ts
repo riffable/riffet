@@ -1,13 +1,13 @@
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, type AgentMember } from '@contracts';
+import { TEAM_BUDGET, type AgentMember } from '@contracts';
 import { createApp } from '../app.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { OwnerService } from '../owner/index.js';
 import { classifyLinkRoute, linkPolicy } from '../links/policy.js';
-import { assistantProject } from '../work-items/index.js';
 import { AgentTeamService } from './team.js';
 import { AssistantStanding } from './standing.js';
 import { claudeWarmKey } from '../backends/claude/warm.js';
@@ -68,7 +68,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(created.statusCode, created.body).toBe(201);
     const member = created.json() as AgentMember;
     const project = server.store.getProject(member.projectId);
-    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    const standing = new AssistantStanding({ store: server.store, team: () => server.team });
     const origin = { kind: 'channel' as const, channel: { kind: 'feishu', account: 'a', chatId: 'c', audience: 'public' as const } };
 
     const privateLaunch = standing.launch(project, { agentMemberId: member.id })!;
@@ -92,12 +92,14 @@ describe('team members (docs/TEAM.md)', () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-reveal-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     const server = await boot(stateDir);
-    await server.call('GET', '/api/bootstrap');
-    const filesDir = join(stateDir, 'assistant', 'files');
+    const created = await server.call('POST', '/api/team/members', { name: '输出助手', scope: { kind: 'personal' } });
+    expect(created.statusCode, created.body).toBe(201);
+    const member = created.json() as AgentMember;
+    const filesDir = join(server.team.memberDir(member.id), 'files');
     await mkdir(filesDir, { recursive: true });
     await writeFile(join(filesDir, 'banner.png'), 'png');
     const reveal = vi.spyOn(WorkspaceService.prototype, 'revealFile').mockResolvedValue({ opened: true });
-    const url = `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}/files/reveal`;
+    const url = `/api/team/members/${member.id}/files/reveal`;
     const remote = await server.app.inject({ method: 'POST', url, remoteAddress: '192.0.2.10', headers: { host: '127.0.0.1:4317' }, payload: { path: 'banner.png' } });
     expect(remote.statusCode).toBe(403);
     expect(remote.json().error.code).toBe('LOCAL_ACCESS_ONLY');
@@ -111,9 +113,58 @@ describe('team members (docs/TEAM.md)', () => {
     expect(classifyLinkRoute('POST', '/api/team/members/:id/files/reveal')).toBe('deny');
   });
 
-  it('migrates the legacy singleton personal assistant losslessly and preserves custom rules across restart', async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-migrate-'));
+  it('starts empty on fresh installs, removes /api/assistant/*, and serves /api/team packs, delegations, and run usage', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-fresh-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+
+    expect((await server.call('GET', '/api/team/members')).json()).toEqual({ members: [] });
+    expect(existsSync(join(stateDir, 'assistant'))).toBe(false);
+    expect(server.store.listProjects().some(p => p.system === 'assistant')).toBe(false);
+    expect((await server.call('GET', '/api/team/runs/usage')).json()).toMatchObject({ limit: 0, started: 0, waiting: 0 });
+    for (const legacyPath of ['/api/assistant/instructions', '/api/assistant/memory', '/api/assistant/packs', '/api/assistant/delegations', '/api/assistant/runs/usage']) {
+      expect((await server.call('GET', legacyPath)).statusCode).toBe(404);
+    }
+
+    // Shared team packs live under <stateDir>/team/packs and load into member homes.
+    const packsBefore = (await server.call('GET', '/api/team/packs')).json() as { packs: Array<{ id: string; installed: boolean }> };
+    expect(packsBefore.packs.find(p => p.id === 'travel')?.installed).toBe(false);
+    const packsAdded = (await server.call('PUT', '/api/team/packs/travel')).json() as { packs: Array<{ id: string; installed: boolean }> };
+    expect(packsAdded.packs.find(p => p.id === 'travel')?.installed).toBe(true);
+    const member = (await server.call('POST', '/api/team/members', { name: '旅行规划', scope: { kind: 'personal' }, budget: { dailyRuns: 15 } })).json() as AgentMember;
+    expect(server.team.memberHome(member).packDirs().some(dir => dir.endsWith(join('team', 'packs', 'travel')))).toBe(true);
+    expect((await server.call('GET', '/api/team/runs/usage')).json()).toMatchObject({ limit: 15 });
+    expect((await server.call('GET', `/api/team/members/${member.id}/runs/usage`)).json()).toMatchObject({ limit: 15 });
+    const packsRemoved = (await server.call('DELETE', '/api/team/packs/travel')).json() as { packs: Array<{ id: string; installed: boolean }> };
+    expect(packsRemoved.packs.find(p => p.id === 'travel')?.installed).toBe(false);
+
+    // A project member cannot subscribe to a task outside its scope, even from a task it owns.
+    const repo = server.store.createProject(stateDir, 'repo');
+    const scoped = await server.team.create({ name: 'Repo', scope: { kind: 'project', projectIds: [repo.id] }, capabilities: { delegations: true } });
+    const item = server.workItems.create({ title: 'Follow release', projectId: repo.id });
+    const other = server.workItems.create({ title: 'Private task' });
+    const denied = await server.call('POST', `/api/work-items/${item.id}/watch-delegation`, {
+      memberId: scoped.id, trigger: { kind: 'task-status', task: other.number, status: 'done' },
+    });
+    expect(denied.statusCode).toBe(409);
+
+    // /api/team/delegations lists and ends delegations (clearing linked work-item watch).
+    const watched = (await server.call('POST', `/api/work-items/${item.id}/watch-delegation`, {
+      memberId: member.id,
+      trigger: { kind: 'schedule', cron: '0 9 * * 1' },
+    })).json() as { delegation: { id: string } };
+    expect(((await server.call('GET', '/api/team/delegations')).json() as { delegations: Array<{ id: string }> }).delegations.map(d => d.id)).toContain(watched.delegation.id);
+    const ended = await server.call('POST', `/api/team/delegations/${watched.delegation.id}/end`);
+    expect(ended.statusCode).toBe(200);
+    expect(ended.json()).toMatchObject({ id: watched.delegation.id, state: 'ended', endedReason: 'owner' });
+    expect(server.workItems.get(item.id).watch?.delegationId).toBeUndefined();
+  });
+
+  it('migrates a legacy personal assistant once, allows editing/deleting it, and never resurrects it after restart', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-migrate-'));
+    const repoDir = await mkdtemp(join(tmpdir(), 'riffet-team-migrate-repo-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    cleanups.push(() => rm(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
     // Seed legacy assistant USER.md before first boot.
     const legacyDir = join(stateDir, 'assistant');
@@ -127,34 +178,62 @@ describe('team members (docs/TEAM.md)', () => {
     expect(bootstrap.teamMembers?.length).toBe(1);
 
     const def = bootstrap.teamMembers![0]!;
-    expect(def.id).toBe(DEFAULT_AGENT_MEMBER_ID);
+    expect(def.id).toBe('default');
     expect(def.scope.kind).toBe('global');
     expect(def.sessionMode).toBe('continuous');
-    expect(def.projectId).toBe(assistantProject(server.store, stateDir).id);
+    expect(server.store.getProject(def.projectId)).toMatchObject({ system: 'assistant', agentMemberId: 'default' });
 
     // Legacy USER.md was migrated to shared global profile.
     const profileRes = await server.call('GET', '/api/team/user-profile');
     expect(profileRes.statusCode).toBe(200);
     expect((profileRes.json() as { text: string }).text).toContain('偏好简洁中文回复');
 
-    // Editing default instructions through legacy or team route persists cleanly.
-    const saveInst = await server.call('PUT', `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}/instructions`, {
+    // Editing migrated default instructions, scope, sessionMode, and archived all succeed uniformly.
+    const saveInst = await server.call('PUT', '/api/team/members/default/instructions', {
       text: '# Custom Legacy Assistant\n\nAlways reply concisely.\n',
     });
     expect(saveInst.statusCode).toBe(200);
+    expect(((await server.call('GET', '/api/team/members/default/instructions')).json() as { text: string }).text).toContain('Always reply concisely.');
 
-    const instRes = await server.call('GET', `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}/instructions`);
-    expect(instRes.statusCode).toBe(200);
-    expect((instRes.json() as { text: string }).text).toContain('Always reply concisely.');
+    const main = server.store.createSession({ projectId: def.projectId, agentMemberId: def.id, kind: 'native', backendId: 'claude' });
+    server.team.claimMainSession(def.id, main.id);
+    const item = server.workItems.create({ title: 'Release' });
+    const watch = { memberId: def.id, trigger: { kind: 'schedule', cron: '0 9 * * 1' } };
+    const url = `/api/work-items/${item.id}/watch-delegation`;
+    expect((await server.call('POST', url, { ...watch, note: 'x'.repeat(501) })).statusCode).toBe(400);
+    expect((await server.call('GET', '/api/team/delegations')).json()).toEqual({ delegations: [] });
+    expect((await server.call('POST', url, watch)).statusCode).toBe(200);
+    const repo = server.store.createProject(repoDir, 'repo');
+    const updated = await server.call('PATCH', '/api/team/members/default', {
+      scope: { kind: 'project', projectIds: [repo.id] },
+      sessionMode: 'fresh',
+      archived: true,
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(updated.json()).toMatchObject({ id: 'default', scope: { kind: 'project', projectIds: [repo.id] }, sessionMode: 'fresh', archivedAt: expect.any(String) });
+
+    expect(server.store.getProject(def.projectId).mainSessionId).toBeUndefined();
+    expect(server.team.get(def.id).mainSessionId).toBeUndefined();
+
+    // Deleting migrated default returns 204, clears workItems.supervisor, and never resurrects on restart.
+    server.settings.setSettings({ workItems: { supervisor: 'default' } });
+    expect((await server.call('DELETE', '/api/team/members/default')).statusCode).toBe(204);
+    expect(server.settings.getSettings().workItems?.supervisor).toBeUndefined();
+    expect(server.workItems.get(item.id).watch).toEqual({ note: 'Release' });
+    expect((await server.call('GET', '/api/team/members/default/instructions')).statusCode).toBe(404);
+    await server.app.close();
+
+    const rebooted = await boot(stateDir);
+    expect((await rebooted.call('GET', '/api/team/members')).json()).toEqual({ members: [] });
   });
 
   it('moves the retired 个人助理 settings into the default member once and keeps only the time zone', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-legacy-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true }));
-    await writeFile(join(stateDir, 'settings.json'), JSON.stringify({ assistant: { backendId: 'claude', model: 'opus', timeZone: 'Asia/Shanghai', supervision: true, consolidation: false, dailyRuns: 10, dispatch: 'all' } }));
+    await writeFile(join(stateDir, 'settings.json'), JSON.stringify({ assistant: { backendId: 'claude', model: 'opus', timeZone: 'Asia/Shanghai', supervision: true, consolidation: false, dailyRuns: 10, dispatch: 'all' }, sidebarPinned: ['assistant', 'team'] }));
     const server = await boot(stateDir);
-    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID)).toMatchObject({ target: { backendId: 'claude', model: 'opus' }, memory: { consolidation: false }, budget: { dailyRuns: 10 }, dispatch: 'all' });
-    expect(server.settings.getSettings()).toMatchObject({ assistant: { timeZone: 'Asia/Shanghai' }, workItems: { supervisor: DEFAULT_AGENT_MEMBER_ID } });
+    expect(server.team.get('default')).toMatchObject({ target: { backendId: 'claude', model: 'opus' }, memory: { consolidation: false }, budget: { dailyRuns: 10 }, dispatch: 'all' });
+    expect(server.settings.getSettings()).toMatchObject({ assistant: { timeZone: 'Asia/Shanghai' }, workItems: { supervisor: 'default' }, sidebarPinned: ['team'] });
     expect(JSON.parse(await readFile(join(stateDir, 'settings.json'), 'utf8')).assistant).toEqual({ timeZone: 'Asia/Shanghai' });
     // A client still sending a retired field is refused rather than silently ignored.
     expect((await server.call('PATCH', '/api/settings', { assistant: { supervision: true } })).statusCode).toBe(400);
@@ -162,9 +241,9 @@ describe('team members (docs/TEAM.md)', () => {
     const saved = server.store.getSetting<AgentMember[]>('team:members', []);
     const retired = (on: boolean) => ({ ...saved[0]!, capabilities: { workspace: false, taskBoard: on, memberCalls: false, delegations: true, workbenchAdmin: true } as unknown as AgentMember['capabilities'] });
     server.store.setSetting('team:members', [retired(false)]);
-    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(false);
+    expect(server.team.get('default').capabilities.orchestrate).toBe(false);
     server.store.setSetting('team:members', [retired(true)]);
-    expect(server.team.get(DEFAULT_AGENT_MEMBER_ID).capabilities.orchestrate).toBe(true);
+    expect(server.team.get('default').capabilities.orchestrate).toBe(true);
   });
 
   it('isolates personal and project-scoped members, enforces shared USER.md budget, and filters MCP tools by capability', async () => {
@@ -235,8 +314,6 @@ describe('team members (docs/TEAM.md)', () => {
     const styledTeam = new AgentTeamService({
       store: server.store,
       stateDir: generatedState,
-      defaultProject: () => assistantProject(server.store, generatedState),
-      defaultInstructions: () => ({ text: '', custom: false }),
       isModelChat: id => id === 'chat',
       renderAvatar: (request, name) => ownerWithStyle.renderGeneratedAvatar(request, name),
     });
@@ -376,12 +453,10 @@ describe('team members (docs/TEAM.md)', () => {
     expect(calledQaTools).not.toContain('agent_call');
     expect(calledQaTools).not.toContain('agent_read');
 
-    // Default member cannot be deleted, while custom members can.
-    const delDefault = await server.call('DELETE', `/api/team/members/${DEFAULT_AGENT_MEMBER_ID}`);
-    expect(delDefault.statusCode).toBe(409);
+    // Deleting a member removes it and rejects future launches of its standing project.
     const delPersonal = await server.call('DELETE', `/api/team/members/${personal.id}`);
     expect(delPersonal.statusCode).toBe(204);
-    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    const standing = new AssistantStanding({ store: server.store, team: () => server.team });
     expect(() => standing.launch(server.store.getProject(personal.projectId), personalSession))
       .toThrowError(expect.objectContaining({ code: 'TEAM_MEMBER_NOT_FOUND' }));
   });
@@ -527,11 +602,11 @@ describe('team members (docs/TEAM.md)', () => {
     const instRes = await server.call('GET', `/api/team/members/${created.id}/instructions`);
     expect((instRes.json() as { text: string }).text).toContain('构建前必须先跑 typecheck');
 
-    // System project (default assistant) rejects scope='project' without projectIds, and accepts scope='personal'.
-    const defaultMember = (listRes.json() as { members: AgentMember[] }).members.find(m => m.id === DEFAULT_AGENT_MEMBER_ID)!;
+    // Standing member system project rejects scope='project' without projectIds, and accepts scope='personal'.
+    const standingMember = (await server.call('POST', '/api/team/members', { name: '个人助理', scope: { kind: 'global' } })).json() as AgentMember;
     const assistantSession = server.store.createSession({
-      projectId: defaultMember.projectId,
-      agentMemberId: defaultMember.id,
+      projectId: standingMember.projectId,
+      agentMemberId: standingMember.id,
       kind: 'native',
       backendId: 'claude',
       title: '个人助理对话',
@@ -574,13 +649,6 @@ describe('team members (docs/TEAM.md)', () => {
       arguments: { action: 'list', includeArchived: true },
     })).json() as { result: { structuredContent: { members: Array<{ id: string }> } } };
     expect(withArchived.result.structuredContent.members.some(m => m.id === archivedGlobalId)).toBe(true);
-
-    // Default member's scope and sessionMode cannot be changed.
-    const badDefaultScope = await rpc(assistantSession.id, 'tools/call', {
-      name: 'agent_member',
-      arguments: { action: 'update', memberId: DEFAULT_AGENT_MEMBER_ID, scope: 'personal' },
-    });
-    expect((badDefaultScope.json() as { result: { isError?: boolean } }).result.isError).toBe(true);
 
     // Linked-server sessions cannot list/invoke agent_member, mount remote servers, or attach local team members.
     const linkedSession = server.store.createSession({
@@ -633,7 +701,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect((calledTry.json() as { result: { content: Array<{ text: string }> } }).result.content[0]!.text).toContain('TOOL_NOT_AVAILABLE');
 
     const bgSession = server.store.createSession({
-      projectId: defaultMember.projectId,
+      projectId: standingMember.projectId,
       origin: { kind: 'assistant', job: 'consolidate' },
       kind: 'native',
       backendId: 'claude',
@@ -642,9 +710,11 @@ describe('team members (docs/TEAM.md)', () => {
     expect(await mcpToolsOf(server, bgSession.id)).not.toContain('agent_member');
   });
 
-  it('routes cross-member agent_call from legacy default assistant session and persists target agentMemberId', async () => {
+  it('routes cross-member agent_call from migrated default assistant session and persists target agentMemberId', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-call-e2e-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    await mkdir(join(stateDir, 'assistant'), { recursive: true });
+    await writeFile(join(stateDir, 'assistant', 'USER.md'), '# 用户\n', 'utf8');
     const server = await boot(stateDir);
     const repoDir = join(stateDir, 'release-repo');
     await mkdir(repoDir, { recursive: true });
@@ -675,7 +745,7 @@ describe('team members (docs/TEAM.md)', () => {
 
     // Legacy personal assistant main session has NO `agentMemberId` stamped on the session row, only `project.system === 'assistant'`.
     const listMembers = (await server.call('GET', '/api/team/members')).json() as { members: AgentMember[] };
-    const defaultMember = listMembers.members.find(m => m.id === DEFAULT_AGENT_MEMBER_ID)!;
+    const defaultMember = listMembers.members.find(m => m.id === 'default')!;
     const legacyAssistantSession = server.store.createSession({
       projectId: defaultMember.projectId,
       kind: 'native',
@@ -821,7 +891,7 @@ describe('team members (docs/TEAM.md)', () => {
     // `/new` starts a new topic across all interactive member conversations (continuous main,
     // extra topic, and fresh member sessions), while excluding background runs, call seats,
     // and ordinary non-member project conversations.
-    const standing = new AssistantStanding({ store: server.store, home: () => { throw new Error('unused'); }, team: () => server.team });
+    const standing = new AssistantStanding({ store: server.store, team: () => server.team });
     expect(standing.newTopic('advisor-main', '/new')).toBe(true);
     expect(standing.newTopic('advisor-topic', '/new')).toBe(true);
     expect(standing.newTopic('advisor-topic', ' /new ')).toBe(true);
@@ -884,6 +954,7 @@ describe('team members (docs/TEAM.md)', () => {
   it('classifies and denies /api/team routes over server links', () => {
     expect(classifyLinkRoute('GET', '/api/team/members')).toBe('deny');
     expect(linkPolicy('GET', '/api/team/members')).toBe('deny');
+    expect(linkPolicy('POST', '/api/work-items/:id/watch-delegation')).toBe('deny');
     expect(linkPolicy('PUT', '/api/team/user-profile')).toBe('deny');
     expect(linkPolicy('GET', '/api/team/members/:id/memory')).toBe('deny');
   });

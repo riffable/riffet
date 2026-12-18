@@ -2,7 +2,7 @@ import { Fragment, useContext, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
 import { IconArchive, IconArchiveRestore, IconArrowLeft, IconCheck, IconEllipsis, IconEyeOff, IconGitBranch, IconInfoOutline, IconList, IconMenu, IconPanelRight, IconPencilLine, IconPin, IconPinOff, IconServer, IconSettings2, IconTag, IconTrash2 } from '@/components/icons';
-import { DEFAULT_AGENT_MEMBER_ID, type NativeModelFallback, type Session } from '@contracts';
+import type { NativeModelFallback, Session } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { AgentLogo } from '@/components/AgentLogo';
 import { ActionBarButton } from '@/components/ui/action-bar';
@@ -139,8 +139,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
       : project?.agentMemberId
         ? teamMembers.find((item) => item.id === project.agentMemberId)
         : isAssistantProject(project)
-          ? (teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
-            ?? teamMembers.find((item) => item.id === DEFAULT_AGENT_MEMBER_ID))
+          ? teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
           : undefined;
   // A continuous member's main conversation (or legacy 助理's) carries its setup in 会话信息.
   const isAssistantMain = Boolean(

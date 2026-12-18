@@ -22,6 +22,7 @@
   "WORK_ITEM_UNSUPPORTED": { "zh": "模型对话和个人助理会话不能关联到任务", "en": "Model Chat and personal assistant conversations can't belong to a task" },
   "LEADER_TASK_LIMIT": { "zh": "单个父任务下最多有 8 个未完成子任务，请等部分完成后再新增", "en": "A parent task can have at most 8 open sub-tasks; wait for some to finish before adding more" },
   "LOG_TOO_LARGE": { "zh": "日志超过 6 MB", "en": "The log exceeds 6 MB" },
+  "NO_DELEGATION_MEMBER": { "zh": "没有可为此任务执行后台委托的成员", "en": "No team member can track this task" },
   "NOT_IN_TASK": { "zh": "这个会话不属于任何任务", "en": "This conversation does not belong to a task" },
   "OWNER_STARTS_TASKS": { "zh": "任务只能由负责人手动开始，请保留为卡片", "en": "Only the owner starts these tasks; leave them as cards" },
   "SUPERVISION_LIMIT": { "zh": "两次跟进后仍无进展，请改为向负责人反馈", "en": "Two follow-ups got no progress; report it to the owner instead" },

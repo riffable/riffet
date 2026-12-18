@@ -66,6 +66,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/projects', prefix: true, policy: 'serve' },
   { path: '/api/attachments', prefix: true, policy: 'serve' },
   { path: '/api/attempts', prefix: true, policy: 'serve' },
+  { path: '/api/work-items/:id/watch-delegation', methods: ['POST'], policy: 'deny' },
   { path: '/api/work-items', prefix: true, policy: 'serve' },
   { path: '/api/automations', prefix: true, policy: 'serve' },
   { path: '/api/marks', prefix: true, policy: 'serve' },
@@ -116,7 +117,6 @@ const RULES: readonly Rule[] = [
   { path: '/api/themes', prefix: true, policy: 'deny' },
   { path: '/api/appearance', prefix: true, policy: 'deny' },
   { path: '/api/workbench', prefix: true, policy: 'deny' },
-  { path: '/api/assistant', prefix: true, policy: 'deny' },
   { path: '/api/team', prefix: true, policy: 'deny' },
   { path: '/api/channels', prefix: true, policy: 'deny' },
   // An approval is the peer's work object: listed and decided through the link, and the plugin there checks the decision again.

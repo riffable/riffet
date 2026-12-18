@@ -52,7 +52,6 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
 import riffet.shared.ThemeId
 import riffet.shared.ThemeMode
-import riffet.shared.assistantProject
 import riffet.shared.createAppPreferences
 import riffet.shared.isAssistant
 import riffet.shared.rememberNotificationAccess
@@ -551,7 +550,7 @@ fun RiffetApp(
                                     RiffetPage.Stats -> if (api != null) StatsScreen(api = api, onBack = back)
                                     RiffetPage.Abilities -> if (api != null) ExtensionsPage(
                                         api = api,
-                                        projectId = navigation.abilitiesProject ?: assistantProject(store.list.collectAsState().value.projects)?.id,
+                                        projectId = navigation.abilitiesProject ?: store.list.collectAsState().value.projects.firstOrNull { it.isAssistant && it.archivedAt == null }?.id,
                                         title = stringResource(Res.string.assistant_abilities),
                                         onBack = back,
                                         agent = "claude",

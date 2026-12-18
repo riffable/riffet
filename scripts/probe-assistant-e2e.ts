@@ -156,13 +156,18 @@ try {
   }, 'claude', profileName);
   if (!upstream) throw new Error(`profile ${profileName} has no endpoint of its own to forward to`);
   const model = modelOverride || claude.model;
-  const assistant = services.store.listProjects().find(project => project.system === 'assistant');
-  if (!assistant) throw new Error('the server made no 助理 project');
+  const member = await call<{ id: string; projectId: string }>('POST', '/api/team/members', {
+    name: '个人助理',
+    scope: { kind: 'global' },
+    sessionMode: 'continuous',
+    target: { backendId: 'claude', profileId: claude.backendProfileId, model },
+  });
+  const assistant = services.store.getProject(member.projectId);
   const sessionId = 'probe-assistant';
 
   // a. launch
   const created = await call<{ session: Session }>('POST', '/api/sessions', {
-    kind: 'native', projectId: assistant.id, clientSessionId: sessionId, backendId: 'claude', backendProfileId: claude.backendProfileId, model,
+    kind: 'native', projectId: assistant.id, agentMemberId: member.id, clientSessionId: sessionId, backendId: 'claude', backendProfileId: claude.backendProfileId, model,
     approval: 'bypassPermissions', initialMessage: { commandId: 'probe-1', text: 'Who are you, in one short sentence?' },
   });
   check('a', 'the first conversation is the main one', services.store.getProject(assistant.id).mainSessionId === created.session.id, { mainSessionId: services.store.getProject(assistant.id).mainSessionId });
@@ -218,14 +223,13 @@ try {
   }
   if (only.has('r')) {
   // r. a background run: started on the 助理's own choice, ends with run_report, and its note reaches the next message
-  services.settings.setSettings({ assistant: { backendId: 'claude', profileId: claude.backendProfileId, model } });
   const runs$ = services.assistantRuns!;
   const run = runs$.enqueue('delegation', 'probe:r:v2', {
     goal: 'Tell me when the acme-parser project ships a release that changes its public parse() API.',
     attention: 'Only releases that change or remove parse(); stay quiet about anything else.',
     trigger: '{"kind":"github-release","repo":"acme/acme-parser"}', until: '2027-02-16T00:00:00Z', cursor: 'v1.9.0',
     reason: 'acme/acme-parser 发布了 v2.0.0。', payload: '发布说明：\nBREAKING: parse(text) is now parse(text, options); the one-argument form is removed.',
-  }, 'probe-delegation');
+  }, 'probe-delegation', member.id);
   const ended = await until('the background run', turnSeconds, () => { const current = runs$.get(run.id); return current && (current.state === 'done' || current.state === 'failed') ? current : undefined; });
   const runSession = ended?.sessionId ? services.store.getSession(ended.sessionId) : undefined;
   check('r', 'the run ran on the 助理\'s choice without asking', runSession?.approval === 'dontAsk' && runSession.backendProfileId === claude.backendProfileId && runSession.origin?.kind === 'assistant', { approval: runSession?.approval, origin: runSession?.origin });
@@ -240,7 +244,7 @@ try {
   if (only.has('p')) {
   // p. a capability pack: added in Settings, loaded once the CLI rests, started by its entry; then /new starts a new topic
   const terminalBefore = services.store.getSession(sessionId).terminalId;
-  await call('PUT', '/api/assistant/packs/travel');
+  await call('PUT', '/api/team/packs/travel');
   const restarted = await until('the CLI to stop for the pack', 60, () => {
     const id = services.store.getSession(sessionId).terminalId;
     try { return !id || id !== terminalBefore || services.store.getTerminal(id).state === 'exited' ? true : undefined; } catch { return true; }

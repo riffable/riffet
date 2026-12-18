@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 import { isPublicSession } from '../session-audience.js';
 
 /*
@@ -13,8 +14,8 @@ import { isPublicSession } from '../session-audience.js';
 /** The hour of the night it runs, in the owner's time zone. */
 const NIGHT_HOUR = 4;
 const TICK_MS = 5 * 60_000;
-/** Up to where the last consolidation read the default member's main conversation (an ISO time). */
-const CURSOR_KEY = 'assistant-consolidated-through';
+/** Legacy cursor key read as a one-time fallback for migrated `'default'` members. */
+const LEGACY_CURSOR_KEY = 'assistant-consolidated-through';
 /** A summary right after a consolidation adds nothing to it. */
 const COMPACT_GAP_MS = 30 * 60_000;
 const MESSAGE_CHARS = 2_000;
@@ -31,13 +32,8 @@ export interface ConsolidationTarget {
 export interface ConsolidationDeps {
   store: Store;
   /** All active continuous members eligible for keep-alive and/or consolidation. */
-  targets?(): ConsolidationTarget[];
-  /** Legacy single-assistant fallback when `targets` is omitted. */
-  cwd?(): string;
-  mainSessionId?(): string | undefined;
+  targets(): ConsolidationTarget[];
   timeZone(): string;
-  /** Legacy setting fallback; on unless switched off. */
-  enabled?(): boolean;
   /** Queues the run for [memberId]; false when [key] was used already, and nothing new starts. */
   enqueue(key: string, brief: Record<string, string | number>, memberId: string): boolean;
   /** Whether a run under [key] exists. */
@@ -62,35 +58,23 @@ export class Consolidation {
     return () => { if (this.timer) clearInterval(this.timer); };
   }
 
-  private resolveTargets(): ConsolidationTarget[] {
-    if (this.deps.targets) return this.deps.targets();
-    const main = this.deps.mainSessionId?.();
-    if (!main || !this.deps.cwd) return [];
-    return [{
-      memberId: DEFAULT_AGENT_MEMBER_ID,
-      cwd: this.deps.cwd(),
-      mainSessionId: main,
-      enabled: this.deps.enabled ? this.deps.enabled() : true,
-    }];
-  }
-
   private cursorKey(memberId: string): string {
-    return memberId === DEFAULT_AGENT_MEMBER_ID ? CURSOR_KEY : `member-consolidated-through:${memberId}`;
+    return `member-consolidated-through:${memberId}`;
   }
 
   private nightlyKey(memberId: string, date: string): string {
-    return memberId === DEFAULT_AGENT_MEMBER_ID ? `consolidate:${date}` : `consolidate:${memberId}:${date}`;
+    return `consolidate:${memberId}:${date}`;
   }
 
   private compactKey(memberId: string, stamp: string): string {
-    return memberId === DEFAULT_AGENT_MEMBER_ID ? `consolidate:compact:${stamp}` : `consolidate:${memberId}:compact:${stamp}`;
+    return `consolidate:${memberId}:compact:${stamp}`;
   }
 
   /** Once a night, after the hour, for every active continuous member whose main conversation said anything since the last one. */
   nightly(now = new Date()): void {
     const { date, hour } = localParts(now, this.deps.timeZone());
     if (hour < NIGHT_HOUR) return;
-    const targets = this.resolveTargets();
+    const targets = this.deps.targets();
     const activeIds = new Set(targets.map(target => target.memberId));
     for (const id of this.keptOn.keys()) { if (!activeIds.has(id)) this.keptOn.delete(id); }
     for (const id of this.lastCompactAt.keys()) { if (!activeIds.has(id)) this.lastCompactAt.delete(id); }
@@ -107,7 +91,7 @@ export class Consolidation {
 
   /** A member's main conversation is about to be summarized: what it holds is read once more before the details go. */
   compacting(sessionId: string): void {
-    const target = this.resolveTargets().find(item => item.mainSessionId === sessionId);
+    const target = this.deps.targets().find(item => item.mainSessionId === sessionId);
     if (!target) return;
     const prev = this.lastCompactAt.get(target.memberId) ?? 0;
     if (Date.now() - prev < COMPACT_GAP_MS) return;
@@ -120,7 +104,10 @@ export class Consolidation {
     // What was said in a shared chat is never put into the member's memory (docs/design/channels.md).
     try { if (isPublicSession(this.deps.store.getSession(target.mainSessionId))) return; } catch { /* gone: nothing is read below either */ }
     const cursorKey = this.cursorKey(target.memberId);
-    const since = this.deps.store.getSetting<string | undefined>(cursorKey, undefined);
+    let since = this.deps.store.getSetting<string | undefined>(cursorKey, undefined);
+    if (since === undefined && target.memberId === LEGACY_DEFAULT_MEMBER_ID) {
+      since = this.deps.store.getSetting<string | undefined>(LEGACY_CURSOR_KEY, undefined);
+    }
     const messages = this.deps.store.indexedMessages(target.mainSessionId).filter(message => message.kind !== 'tool' && (!since || message.at > since));
     if (!messages.length) return;
     // The newest are kept when it is too much: older ones were there for an earlier night.

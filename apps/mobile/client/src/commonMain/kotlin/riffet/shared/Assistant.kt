@@ -9,20 +9,6 @@ import riffet.contracts.AgentMemberTarget
 import riffet.contracts.NativeBackendCatalogEntry
 import riffet.contracts.NativeBackendDefaults
 import riffet.contracts.NativeBackendId
-import riffet.contracts.Project
-import riffet.contracts.Session
-
-/** The assistant's project, once the server has made it. */
-fun assistantProject(projects: List<Project>): Project? = projects.firstOrNull { it.isAssistant && it.archivedAt == null }
-
-/**
- * The one long conversation (docs/ASSISTANT.md §3): the project's `mainSessionId`, unless it names a
- * session that is gone or archived, which counts as none.
- */
-fun assistantMain(project: Project?, sessions: List<Session>): Session? {
-    val id = project?.mainSessionId ?: return null
-    return sessions.firstOrNull { it.id == id && it.projectId == project.id && it.archivedAt == null }
-}
 
 /**
  * The agents the assistant runs on, first the one it starts on: those that launch it isolated from the
@@ -57,7 +43,7 @@ fun isStandingMemberBackend(entry: NativeBackendCatalogEntry): Boolean =
     entry.capabilities.supportsStandingMember ?: (entry.backendId != NativeBackendId.TRAEX && isAssistantBackend(entry.backendId))
 
 /**
- * The agent the assistant's composer starts with, for any Agent id, built-in or a plugin's: the `default` member's saved
+ * The agent a member's composer starts with, for any Agent id, built-in or a plugin's: the member's saved
  * [saved] target while its agent still supports standing members, else the first of [assistantAgentIds] that can run
  * (`packages/contracts/src/assistant-choice.ts`).
  */
@@ -75,7 +61,7 @@ fun assistantAgentChoice(saved: AgentMemberTarget?, backends: List<NativeBackend
 }
 
 /**
- * [settings] with the assistant's choice (the `default` [member]'s target) standing in for the agent's own, as the
+ * [settings] with the member's target standing in for the agent's own, as the
  * composer reads them; null while unread.
  */
 fun assistantSettings(settings: AppSettings?, backends: List<NativeBackendCatalogEntry>, member: AgentMember?): AppSettings? {

@@ -18,7 +18,6 @@ import { launchExtensionsOff } from '../../../../packages/contracts/src/index.js
 import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
 import type { PreparedSessionReference } from '../context-references/service.js';
 import { registerDiscussionRoutes } from '../chat/discussions.js';
-import { assertNoOtherConversation, claimMainConversation } from '../assistant/standing.js';
 import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
@@ -121,10 +120,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const project=store.getProject(input.projectId);
         const teamService=deps.team?.();
         const member=input.agentMemberId?teamService?.find(input.agentMemberId):teamService?.resolveFor(project);
+        if(project.system==='assistant'&&!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
         // Quick chats and standing member conversations are not work on the board.
         const workItemId=project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
         if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId,{allowTopic:Boolean(body.agentMemberId)});
-        else assertNoOtherConversation(store,project,clientSessionId);
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
         let main;
         if(member&&teamService){
@@ -134,8 +133,6 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
             store.appendEvent(clientSessionId,'session',{session:renamed});
             main=renamed;
           }
-        }else{
-          main=claimMainConversation(store,project,clientSessionId);
         }
         if(workItemId)workItems.attachSession(clientSessionId,workItemId);if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
         // With the project, so the client knows this is the main conversation before it selects it.

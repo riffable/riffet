@@ -34,6 +34,7 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 
 ## 外部行为
 
+- 团队话题按成员 ID 隔离。
 - 扫码重试时地址和码未变就复用完整 `PairingPayload`。
 
 - Android 客户端更新由 `src/androidMain/kotlin/riffet/shared/AppUpdates.android.kt` 按进程持有，独立于配对和服务器。APK 只交给 `src/androidMain/kotlin/riffet/shared/ApkInstaller.android.kt` 校验，授权往返沿用 `InstallDownloadActivity`。

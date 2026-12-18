@@ -299,7 +299,7 @@ P4 已加：
 - `Project.system` 增加 `assistant`，`WorkItem.source` 增加 `assistant`；助理项目里的会话不自动建任务，也不能挂到任务上。
 - `POST /api/work-items/:id/start`；Riffet MCP 的助理工具在 `riffet-mcp/service.ts`，具体操作在 `work-items/assistant.ts`。
 - Web：侧栏导航的「个人助理」入口与助理页（[ASSISTANT.md](ASSISTANT.md) §3；2026-11-16 前是新会话页的页签）、计划卡片 `work-items/PlanDock.tsx`。
-- 助理配置：`AppSettings.assistant`（Agent、Provider、模型）；`GET/PUT /api/assistant/instructions`；首页卡片 `work-items/AssistantSetup.tsx`。
+- 团队配置：`AppSettings.assistant` 仅保留 `timeZone`；成员指令走 `GET/PUT /api/team/members/:id/instructions`；首页卡片 `work-items/AssistantSetup.tsx`。
 - 任务开的会话以任务标题命名；之前取了「任务 #N：…」的会话，服务端启动时去掉前缀（`WorkItemService.retitleBriefConversations`）。
 
 插件审批已加：

@@ -9,9 +9,6 @@ import type { NativeBackendCatalogEntry } from './backends.js';
 import type { ToolGroupId } from './devices.js';
 import type { OwnerAvatarGenerateRequest, OwnerAvatarType } from './owner.js';
 
-/** The default member migrated from the legacy singleton personal assistant. */
-export const DEFAULT_AGENT_MEMBER_ID = 'default';
-
 export type AgentMemberAvatar =
   | { kind: 'emoji'; value: string }
   | { kind: 'image'; url: string };

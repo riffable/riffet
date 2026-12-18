@@ -16,13 +16,6 @@ import androidx.compose.ui.unit.Dp
 import riffet.ui.page.TabTopBar
 import riffet.ui.sessionlist.isRunningSession
 import riffet_mobile.shared.generated.resources.onboarding_brand
-import riffet.ui.assistant.AssistantEntries
-import riffet.ui.assistant.AssistantSheet
-import riffet.shared.assistantSettings
-import riffet_mobile.shared.generated.resources.assistant_title
-import riffet_mobile.shared.generated.resources.assistant_memory
-import riffet_mobile.shared.generated.resources.assistant_rules
-import riffet_mobile.shared.generated.resources.assistant_abilities
 import riffet.ui.page.RiffetPageScaffold
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.WindowInsets
@@ -579,37 +572,6 @@ internal fun HomeActionButton(
 /** The mark's size when the page has room for it, and the room below which it gives way. */
 private val HomeMarkSize = 104.dp
 private val HomeMarkMinRoom = 56.dp
-
-/**
- * One of the terminal tools under the composer: an icon and a name in an outline, no fill. The
- * composer is the page's one filled card; the tools are secondary and read so (Material's filled
- * versus outlined emphasis).
- */
-@Composable
-private fun HomeToolCard(icon: ImageVector, title: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val style = LocalInterfaceStyle.current
-    val metrics = style.metrics
-    val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    val shape = RoundedCornerShape(metrics.controlRadius)
-    // Where tone separates surfaces, the card is the quiet fill a filter chip rests on, not one more outline.
-    val frame = if (style.components.surfaces.softLines) Modifier.background(LocalRiffetSurfaces.current.press)
-        else Modifier.border(metrics.hairlineWidth, colors.line, shape)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .then(frame)
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = metrics.rowHeight)
-            .padding(horizontal = metrics.rowPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
-    ) {
-        Icon(icon, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-        Text(title, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f))
-    }
-}
 
 /**
  * The page's three bands: the living mark, the form (the line and the composer) and what hangs under
@@ -1193,57 +1155,6 @@ internal class AssistantHomeParts(
     /** The member's own conversations above the composer, which docks below them instead of scrolling with the hero. */
     val docked: (@Composable (PaddingValues) -> Unit)? = null,
 )
-
-/**
- * The assistant before it has a conversation (`apps/web/src/app/ProjectHome.tsx`): the home composer
- * in the assistant's project with 记忆 / 规则 / 能力 under it. The agent and model start from the
- * assistant's own choice; the first message makes the conversation, which the workbench then shows.
- */
-@Composable
-internal fun AssistantHome(
-    store: SessionStore,
-    api: RiffetApi?,
-    project: Project,
-    configs: HomeConfigs,
-    entries: AssistantEntries,
-    onOpenMenu: () -> Unit,
-    onOpenSession: (Session) -> Unit,
-    onStarted: (String, String?, String) -> Unit,
-) {
-    val listState = store.list.collectAsStateWhileShown()
-    val list by listState
-    val config = configs.assistant
-    val defaultMember = remember(list.teamMembers) { list.teamMembers?.firstOrNull { it.isDefault } }
-    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
-    val pageActive = LocalPageActive.current
-    LaunchedEffect(pageActive, configs, project.id, settings, list.backendRevision) {
-        if (!pageActive) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before assistant config sync
-        config.sync(project.id, settings, list.backendRevision)
-    }
-    Box(Modifier.fillMaxSize().appearancePageBackground(LocalRiffetSurfaces.current.page).blurOnTap()) {
-        RiffetPageScaffold(
-            modifier = Modifier.fillMaxSize(),
-            topBar = { TabTopBar(title = stringResource(Res.string.assistant_title), onOpenMenu = onOpenMenu) },
-        ) { contentInsets ->
-            HomeContent(
-                store = store, listState = listState, api = api, target = project, config = config, slot = {},
-                onOpenSession = onOpenSession, onImport = null,
-                contentPadding = contentInsets,
-                assistant = AssistantHomeParts(
-                    cards = {
-                        HomeToolCard(RiffetIcons.Brain, stringResource(Res.string.assistant_memory), { entries.onSheet(AssistantSheet.MEMORY) }, Modifier.weight(1f))
-                        HomeToolCard(RiffetIcons.FileText, stringResource(Res.string.assistant_rules), { entries.onSheet(AssistantSheet.RULES) }, Modifier.weight(1f))
-                        HomeToolCard(RiffetIcons.Puzzle, stringResource(Res.string.assistant_abilities), entries.onAbilities, Modifier.weight(1f))
-                    },
-                    onStarted = onStarted,
-                    packs = entries.setup.packs.orEmpty(),
-                    member = defaultMember,
-                ),
-            )
-        }
-    }
-}
 
 /** A member's composer: isomorphic with the new-session composer, started in the member's project. */
 @Composable

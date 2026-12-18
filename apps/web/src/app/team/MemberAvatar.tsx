@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
-  DEFAULT_AGENT_MEMBER_ID,
   OWNER_AVATAR_TYPES,
   ownerMonogram,
   type AgentMember,
@@ -40,17 +39,15 @@ export function avatarInputFromDraft(draft: MemberAvatarDraft): AgentMemberAvata
  * Displays a team member's avatar: uploaded/generated picture, saved emoji, name monogram, or bot mark.
  * `size` is in pixels (matching `OwnerAvatar`).
  */
-export function MemberAvatar({ member, draft, name, isDefault, size = 20, className }: {
+export function MemberAvatar({ member, draft, name, size = 20, className }: {
   member?: Pick<AgentMember, 'id' | 'name' | 'avatar'>;
   draft?: MemberAvatarDraft;
   name?: string;
-  isDefault?: boolean;
   size?: number;
   className?: string;
 }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const resolvedName = name ?? member?.name;
-  const defaultMember = isDefault ?? member?.id === DEFAULT_AGENT_MEMBER_ID;
 
   let imageUrl: string | undefined;
   let emoji: string | undefined;
@@ -85,7 +82,7 @@ export function MemberAvatar({ member, draft, name, isDefault, size = 20, classN
       </span>
     );
   }
-  const monogram = defaultMember ? undefined : ownerMonogram(resolvedName);
+  const monogram = ownerMonogram(resolvedName);
   if (monogram) {
     return (
       <span
@@ -110,10 +107,9 @@ export function MemberAvatar({ member, draft, name, isDefault, size = 20, classN
  * Reuses the exact Settings -> Profile avatar controls: circular preview, image upload,
  * plugin-powered random avatar (`AvatarStylePicker`), and remove.
  */
-export function MemberAvatarControls({ value, name, isDefault, disabled, onChange }: {
+export function MemberAvatarControls({ value, name, disabled, onChange }: {
   value: MemberAvatarDraft;
   name?: string;
-  isDefault?: boolean;
   disabled?: boolean;
   onChange: (next: MemberAvatarDraft) => void;
 }) {
@@ -134,7 +130,7 @@ export function MemberAvatarControls({ value, name, isDefault, disabled, onChang
 
   return (
     <div className="flex items-center gap-4">
-      <MemberAvatar draft={value} name={trimmedName} isDefault={isDefault} size={56} className="ring-1 ring-line" />
+      <MemberAvatar draft={value} name={trimmedName} size={56} className="ring-1 ring-line" />
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={fileRef}

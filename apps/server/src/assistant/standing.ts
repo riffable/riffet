@@ -5,8 +5,8 @@ import type { AgentMember, Project, Session } from '../../../../packages/contrac
 import type { NativeStandingHost, StandingLaunch } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
-import { commitAssistantHome, type AssistantHome } from './home.js';
-import { isPublicSession, publicScopeOf } from '../session-audience.js';
+import { commitAssistantHome } from './home.js';
+import { publicScopeOf } from '../session-audience.js';
 import type { AgentTeamService } from './team.js';
 
 /*
@@ -15,14 +15,11 @@ import type { AgentTeamService } from './team.js';
  */
 
 const COMMIT_DELAY_MS = 5_000;
-/** Clients show this name in their own language (`project-family.ts` on the web). */
-export const MAIN_CONVERSATION_TITLE = '个人助理';
 /** The command that starts a new topic in the main conversation. */
 export const NEW_TOPIC = '/new';
 
 export interface AssistantStandingDeps {
   store: Store;
-  home(): AssistantHome;
   /** Team service (docs/TEAM.md): resolves per-member isolated directories when present. */
   team?: () => AgentTeamService | undefined;
   /** The main conversation is about to be summarized (§7.4). */
@@ -44,38 +41,32 @@ export class AssistantStanding implements NativeStandingHost {
 
   constructor(private readonly deps: AssistantStandingDeps) {}
 
-  private resolve(sessionId: string): { project: Project; session: Session; member?: AgentMember } | undefined {
+  private resolve(sessionId: string): { project: Project; session: Session; member: AgentMember } | undefined {
     try {
       const session = this.deps.store.getSession(sessionId);
       const project = this.deps.store.getProject(session.projectId);
       const member = this.deps.team?.()?.resolveFor(project, session);
-      if (member) return { project, session, member };
-      return project.system === 'assistant' ? { project, session } : undefined;
+      return member ? { project, session, member } : undefined;
     } catch { return undefined; }
   }
 
   launch(project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): StandingLaunch | undefined {
     const team = this.deps.team?.();
     const member = team?.resolveFor(project, session);
-    if (team && !member && (session?.agentMemberId || project.agentMemberId)) {
-      throw new AppError('TEAM_MEMBER_NOT_FOUND', 'The team member for this conversation no longer exists.', 404);
+    if (!member) {
+      if (project.system === 'assistant' || (team && (session?.agentMemberId || project.agentMemberId))) {
+        throw new AppError('TEAM_MEMBER_NOT_FOUND', 'Team member does not exist', 404);
+      }
+      return undefined;
     }
-    if (member && team) {
-      const scope = publicScopeOf(session);
-      const home = team.memberHome(member, scope ? 'public' : undefined);
-      return {
-        systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
-        instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
-        ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
-        ...(home.publicStateRoot ? { publicStateRoot: home.publicStateRoot } : {}),
-        ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
-      };
-    }
-    if (project.system !== 'assistant') return undefined;
-    const home = this.deps.home();
+    if (!team) return undefined;
+    const scope = publicScopeOf(session);
+    const home = team.memberHome(member, scope ? 'public' : undefined);
     return {
-      systemPromptFile: home.systemPromptFile, memoryDir: home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
+      systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
       instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
+      ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
+      ...(home.publicStateRoot ? { publicStateRoot: home.publicStateRoot } : {}),
       ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
     };
   }
@@ -86,7 +77,7 @@ export class AssistantStanding implements NativeStandingHost {
   }
 
   /**
-   * `/new` in any interactive conversation of a team member (or the personal assistant) starts a
+   * `/new` in any interactive conversation of a team member starts a
    * new topic (docs/ASSISTANT.md §5.5): the model's context starts over, the conversation goes on,
    * and the memory files carry over. Server background runs and agent-call seats stay excluded.
    */
@@ -113,7 +104,7 @@ export class AssistantStanding implements NativeStandingHost {
       const resolved = this.resolve(session.id);
       if (!resolved) return;
       const { project, member } = resolved;
-      const dir = member && this.deps.team?.() ? this.deps.team()!.memberDir(member.id) : project.cwd;
+      const dir = this.deps.team?.()?.memberDir(member.id) ?? project.cwd;
       const prev = this.commitTimers.get(dir);
       if (prev) clearTimeout(prev);
       const timer = setTimeout(() => {
@@ -129,38 +120,6 @@ export class AssistantStanding implements NativeStandingHost {
       this.commitTimers.clear();
     };
   }
-}
-
-/**
- * A client opens no second conversation in the 助理's directory while its main one can still be opened: each
- * would be a conversation nobody is shown, with its own CLI history (docs/ASSISTANT.md §3). Its background runs are
- * the server's, and do not come this way.
- */
-export function assertNoOtherConversation(store: Store, project: Project, sessionId: string): void {
-  if (project.system !== 'assistant' || !project.mainSessionId || project.mainSessionId === sessionId) return;
-  try { if (store.getSession(project.mainSessionId).archivedAt) return; } catch { return; }
-  throw new AppError('ASSISTANT_CONVERSATION_EXISTS', 'The personal assistant already has its conversation; continue that one', 409);
-}
-
-/**
- * Makes `sessionId` the 助理's main conversation when it has none that can still be opened. Called for a
- * conversation a client opens in the 助理's project; conversations the server starts there never become it.
- * Returns the conversation as renamed when it became the main one.
- */
-export function claimMainConversation(store: Store, project: Project, sessionId: string): Session | undefined {
-  if (project.system !== 'assistant') return undefined;
-  try { if (isPublicSession(store.getSession(sessionId))) return undefined; } catch { /* unknown id: claimed as before */ }
-  const current = project.mainSessionId;
-  if (current && current !== sessionId) {
-    try { if (!store.getSession(current).archivedAt) return undefined; } catch { /* deleted: the place is free */ }
-  }
-  if (current === sessionId) return undefined;
-  store.updateProject(project.id, { mainSessionId: sessionId });
-  // A conversation that lasts for months is not about its first message. Named as the owner would name it, so no
-  // generated title replaces it; the owner can still rename it.
-  const session = store.updateSession(sessionId, { title: MAIN_CONVERSATION_TITLE, titleSource: 'user' });
-  store.appendEvent(sessionId, 'session', { session });
-  return session;
 }
 
 export function zoneOf(timeZone: string | undefined): string {

@@ -212,10 +212,9 @@ internal fun MemberPinRow(entries: MemberPaneEntries, act: (() -> Unit) -> Unit)
     )
 }
 
-/** The member's removal, last in a ⋯ sheet, behind a confirmation; the default member cannot be removed. */
+/** The member's removal, last in a ⋯ sheet, behind a confirmation. */
 @Composable
 internal fun MemberDeleteRow(entries: MemberPaneEntries, act: (() -> Unit) -> Unit, onAsk: () -> Unit) {
-    if (entries.member.isDefault) return
     PaneSheetGap()
     SheetActionRow(stringResource(Res.string.team_delete), RiffetIcons.Trash, danger = true, onClick = { act(onAsk) })
 }
@@ -308,8 +307,7 @@ internal fun MemberPaneStandalone(entries: MemberPaneEntries, store: SessionStor
         mark = { MemberAvatar(member, SidePaneSheetMark.dp) },
         onDismiss = { moreOpen = false },
     ) { act ->
-        // The default member cannot be archived (the server refuses it).
-        if (!member.isDefault) SheetActionRow(stringResource(Res.string.team_archive), RiffetIcons.Archive, onClick = { act(entries.onArchive) })
+        SheetActionRow(stringResource(Res.string.team_archive), RiffetIcons.Archive, onClick = { act(entries.onArchive) })
         MemberPinRow(entries, act)
         MemberDeleteRow(entries, act) { deleting = true }
     }

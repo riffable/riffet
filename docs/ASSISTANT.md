@@ -29,7 +29,7 @@
 
 | 路径 | 内容 | 谁写 |
 | --- | --- | --- |
-| `AGENTS.md` | 用户给助理的规则。默认内容是 `apps/server/src/prompts/assistant.md`，用户没改过时随服务端更新（`GET/PUT /api/assistant/instructions`） | 用户 |
+| `AGENTS.md` | 用户给成员的规则（`GET/PUT /api/team/members/:id/instructions`） | 用户 |
 | `CLAUDE.md` | `@AGENTS.md` 和 `@USER.md` 两行引入 | 服务端 |
 | `USER.md` | 用户档案：稳定的事实和偏好。每次启动常驻加载，系统提示要求不超过 1500 字符 | 助理 |
 | `memory/` 下的 `MEMORY.md` | 记忆索引，一行一条，系统提示要求不超过 150 行 | 助理 |
@@ -93,11 +93,11 @@
 
 | 入口 | 右侧的数 | 打开什么 |
 |---|---|---|
-| 文件 | 最近一个文件的时间；只在有文件后出现，且只在会话信息里 | 文件弹窗：助理目录 `files/` 下的文件（最多一层子文件夹），每行可以下载（`GET /api/assistant/files`、`/api/assistant/file`）。符号链接不列也不读 |
-| 委托 | 进行中的条数；只在有过委托后出现，且只在会话信息里 | 委托弹窗：每条一行（目标、触发、期限），进行中的可以结束；新增和修改由助理做（§7.3） |
+| 文件 | 最近一个文件的时间；只在有文件后出现，且只在会话信息里 | 文件弹窗：成员目录 `files/` 下的文件（最多一层子文件夹），每行可以下载（`GET /api/team/members/:id/files`、`/api/team/members/:id/file`）。符号链接不列也不读 |
+| 委托 | 进行中的条数；只在有过委托后出现，且只在会话信息里 | 委托弹窗：每条一行（目标、触发、期限），进行中的可以结束（`POST /api/team/delegations/:id/end`）；新增和修改由成员做（§7.3） |
 
-- 记忆在界面里可以删掉单个主题文件（确认后删除并立即提交，提交历史能找回，`DELETE /api/assistant/memory/:name`）；增加和更正直接告诉助理，它按系统提示里的记忆规则改文件，改动随回合结束提交（§2）。`USER.md` 和索引不在界面里改。
-- 记忆由 `GET /api/assistant/memory` 读取（`assistant/home.ts` 的 `readAssistantMemory`）：只读 `USER.md`、索引和 `memory/` 下的 Markdown 文件。文件是符号链接的不读，`memory/` 本身是符号链接时整个目录不读。每个文件只读到 20000 字符的上限；主题文件先按修改时间取最新的 200 个再读内容，目录里最多看 2000 个文件名。读取失败时弹窗显示「无法读取记忆」。主题文件的标题取 front matter 的 `name`，没有则取第一个一级标题，再没有用文件名。
+- 记忆在界面里可以删掉单个主题文件（确认后删除并立即提交，提交历史能找回，`DELETE /api/team/members/:id/memory/:name`）；增加和更正直接告诉成员，它按系统提示里的记忆规则改文件，改动随回合结束提交（§2）。`USER.md` 和索引不在界面里改。
+- 记忆由 `GET /api/team/members/:id/memory` 读取（`assistant/home.ts` 的 `readAssistantMemory`）：只读 `USER.md`、索引和 `memory/` 下的 Markdown 文件。文件是符号链接的不读，`memory/` 本身是符号链接时整个目录不读。每个文件只读到 20000 字符的上限；主题文件先按修改时间取最新的 200 个再读内容，目录里最多看 2000 个文件名。读取失败时弹窗显示「无法读取记忆」。主题文件的标题取 front matter 的 `name`，没有则取第一个一级标题，再没有用文件名。
 - 模型和提供商不在这三项里：它们是输入框上的选择，在助理页选了就存为助理的设置（§9）。
 
 ### 3.3 现状
@@ -335,7 +335,7 @@ Claude 后端连续两次在启动后 30 秒内退出时，放弃 `--resume`，�
 | 开始任务前 | 改代码的先问我 | 成员的 `dispatch`（[TEAM.md](TEAM.md) §4.1） |
 
 - 跟进默认没人做：它的次数随任务数增长，没有上界。记忆整理每晚至多一次加压缩前一次，默认开。
-- 近 7 天的次数和 token 来自 `GET /api/assistant/runs/usage`。token 是这些运行的会话上报的用量（统计表 `usage_steps`，含子 Agent），记录被清掉的旧运行不计。
+- 近 7 天的次数和 token 来自 `GET /api/team/runs/usage`（或单成员 `/api/team/members/:id/runs/usage`）。token 是这些运行的会话上报的用量（统计表 `usage_steps`，含子 Agent），记录被清掉的旧运行不计。
 - 设置里的「团队」页（Web `settings/AssistantSettingsSection.tsx`、Mac `Features/Settings/AssistantSettings.swift`、Android `ui/settings/AssistantSettingsSection.kt`、iPhone `ModelSettings.swift` 的 `AssistantSettingsView`）只放所有成员共用的「关于我（USER.md）」和能力包。
 
 ## 8. Skill

@@ -58,6 +58,7 @@ private struct SessionInfoView: View {
     private var quickChat: Bool { session.agentID == AgentDirectory.quickChat }
     private var project: Project? { quickChat ? nil : workbench.project(session.projectId) }
     private var assistant: Bool { workbench.isAssistantSession(session) }
+    private var member: AgentMember? { workbench.member(of: session) }
 
     var body: some View {
         ScrollView {
@@ -67,9 +68,9 @@ private struct SessionInfoView: View {
                     PanelRule()
                     places(project)
                 }
-                if workbench.isAssistantMain(session) {
+                if let member {
                     PanelRule()
-                    assistantRows
+                    memberRows(member)
                 }
                 SessionMarksSection(workbench: workbench, session: session, close: close)
                 SessionWorkActions(workbench: workbench, onOpen: close)
@@ -78,21 +79,23 @@ private struct SessionInfoView: View {
         .frame(width: 320)
         .frame(maxHeight: min(560, max(200, available.height)))
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: session.id) { if workbench.isAssistantMain(session) { await setup.load(workbench) } }
+        .task(id: "\(session.id)|\(member?.id ?? "")") {
+            if let member { await setup.load(workbench, memberId: member.id) }
+        }
     }
 
-    /// What the assistant is made of, in place of a project's panel views and terminal.
-    private var assistantRows: some View {
+    /// What the member is made of: its memory, rules, abilities and team settings.
+    private func memberRows(_ member: AgentMember) -> some View {
         VStack(spacing: 0) {
             PlaceRow(symbol: "brain", title: String(localized: "记忆"), active: false) {
                 Text(setup.memoryNote).font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
-            } action: { close(); setup.showsMemory = true }
+            } action: { close(); setup.openMemory(memberId: member.id) }
             PlaceRow(symbol: "checkmark.shield", title: String(localized: "规则"), active: false) {
                 Text(setup.instructionsNote).font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
-            } action: { close(); Task { await setup.openRules(workbench) } }
+            } action: { close(); Task { await setup.openRules(workbench, memberId: member.id) } }
             PlaceRow(symbol: "sparkles", title: String(localized: "能力"), active: false) {
                 EmptyView()
-            } action: { close(); setup.openAbilities(workbench) }
+            } action: { close(); setup.openAbilities(workbench, projectId: member.projectId) }
             PlaceRow(symbol: "gearshape", title: String(localized: "设置"), active: false) {
                 EmptyView()
             } action: { close(); SidebarFooterSupport.openSettings(openSettings, on: .assistant) }

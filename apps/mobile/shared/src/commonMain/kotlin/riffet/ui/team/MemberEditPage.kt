@@ -38,7 +38,6 @@ import riffet.contracts.AgentMemberScope
 import riffet.contracts.AgentMemberTarget
 import riffet.contracts.Project
 import riffet.shared.RiffetApi
-import riffet.shared.assistantProject
 import riffet.shared.assistantSettings
 import riffet.shared.isAssistant
 import riffet.shared.createTeamMember
@@ -120,10 +119,9 @@ internal fun MemberEditPage(
 
     // The catalog is read against the project the member would start in.
     val config = rememberMemberConfig(api, "new-member")
-    val defaultMember = list.teamMembers?.firstOrNull { it.isDefault }
     val catalogProject = if (scopeKind == "project") project?.id
-        else assistantProject(list.projects)?.id ?: defaultMember?.projectId ?: projects.firstOrNull()?.id
-    val settings = remember(list.settings, config.backends, defaultMember?.target) { assistantSettings(list.settings, config.backends, defaultMember) }
+        else list.projects.firstOrNull { it.isAssistant && it.archivedAt == null }?.id ?: projects.firstOrNull()?.id ?: list.projects.firstOrNull()?.id
+    val settings = remember(list.settings, config.backends) { assistantSettings(list.settings, config.backends, null) }
     LaunchedEffect(config, catalogProject, settings, list.backendRevision) {
         catalogProject?.let { config.sync(it, settings, list.backendRevision) }
     }

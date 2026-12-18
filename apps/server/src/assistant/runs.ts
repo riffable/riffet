@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { ASSISTANT_BUDGET, DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, assistantChoice, type AppSettings, type AssistantChoice, type AssistantJob, type AssistantRunSummary, type AssistantRunUsage, type NativeBackendCatalogEntry, type Project, type Session, type SessionOrigin } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET, TEAM_BUDGET, type AppSettings, type AssistantChoice, type AssistantJob, type AssistantRunSummary, type AssistantRunUsage, type NativeBackendCatalogEntry, type Project, type Session, type SessionOrigin } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { assistantRunBrief } from '../prompts/index.js';
 import type { Store } from '../store.js';
+import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
@@ -56,13 +57,14 @@ export interface AssistantRunsDeps {
   store: Store;
   settings(): AppSettings;
   backends(): Promise<NativeBackendCatalogEntry[]>;
-  project(): Project;
   /** Resolves per-member execution context (project, backend/model, main session, daily budget). */
-  resolveMember?(memberId: string, backends: readonly NativeBackendCatalogEntry[]): AssistantRunMemberTarget | undefined;
+  resolveMember(memberId: string, backends: readonly NativeBackendCatalogEntry[]): AssistantRunMemberTarget | undefined;
   /** Resolves the current standing conversation of [memberId] for notices, pushes and pending notes. */
   mainSessionOf?(memberId: string): string | undefined;
   /** Daily background run budget for [memberId]. */
   dailyLimit?(memberId: string): number;
+  /** Sum of daily background run budgets across active members (0 when team is empty). */
+  totalDailyLimit?(): number;
   /** Opens the run's conversation; the same ids return the one an earlier try made. */
   start(body: { projectId: string; agentMemberId?: string; backendId: string; backendProfileId?: string; model?: string; approval: string; title: string }, text: string, origin: SessionOrigin, ids: { sessionId: string; commandId: string }): Promise<Session>;
   archive(sessionId: string): Promise<void> | void;
@@ -138,7 +140,7 @@ export class AssistantRuns {
         id INTEGER PRIMARY KEY, run_id TEXT, member_id TEXT NOT NULL DEFAULT 'default', text TEXT NOT NULL, created_at INTEGER NOT NULL, offered_at INTEGER);`);
     const columns = this.db.prepare('PRAGMA table_info(assistant_pending)').all() as Array<{ name: string }>;
     if (!columns.some(column => column.name === 'member_id')) {
-      this.db.exec(`ALTER TABLE assistant_pending ADD COLUMN member_id TEXT NOT NULL DEFAULT '${DEFAULT_AGENT_MEMBER_ID}'`);
+      this.db.exec(`ALTER TABLE assistant_pending ADD COLUMN member_id TEXT NOT NULL DEFAULT '${LEGACY_DEFAULT_MEMBER_ID}'`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS assistant_pending_member ON assistant_pending(member_id, id);');
   }
@@ -152,10 +154,10 @@ export class AssistantRuns {
   private parse(row: unknown): AssistantRun | undefined {
     if (!row) return undefined;
     const parsed = JSON.parse((row as { json: string }).json) as AssistantRun;
-    return { memberId: DEFAULT_AGENT_MEMBER_ID, ...parsed };
+    return { memberId: LEGACY_DEFAULT_MEMBER_ID, ...parsed };
   }
   private ownerOf(run: Pick<AssistantRun, 'memberId'>): string {
-    return run.memberId || DEFAULT_AGENT_MEMBER_ID;
+    return run.memberId || LEGACY_DEFAULT_MEMBER_ID;
   }
   get(id: string): AssistantRun | undefined { return this.parse(this.db.prepare('SELECT json FROM assistant_runs WHERE id=?').get(id)); }
   private byKey(key: string): AssistantRun | undefined { return this.parse(this.db.prepare('SELECT json FROM assistant_runs WHERE key=?').get(key)); }
@@ -177,7 +179,7 @@ export class AssistantRuns {
     if (!memberId) {
       return this.db.prepare('SELECT json FROM assistant_runs ORDER BY created_at DESC LIMIT ?').all(limit).map(row => this.parse(row)!);
     }
-    return this.db.prepare("SELECT json FROM assistant_runs WHERE COALESCE(json_extract(json,'$.memberId'), ?) = ? ORDER BY created_at DESC LIMIT ?").all(DEFAULT_AGENT_MEMBER_ID, memberId, limit).map(row => this.parse(row)!);
+    return this.db.prepare("SELECT json FROM assistant_runs WHERE COALESCE(json_extract(json,'$.memberId'), ?) = ? ORDER BY created_at DESC LIMIT ?").all(LEGACY_DEFAULT_MEMBER_ID, memberId, limit).map(row => this.parse(row)!);
   }
 
   private hasSession(sessionId: string | undefined): boolean {
@@ -198,11 +200,11 @@ export class AssistantRuns {
    * Queues a run unless one already has [key]. A failed one is tried again after an hour; anything else under
    * the key means this piece of work is done or under way. Returns the run, new or not.
    */
-  enqueue(job: AssistantJob, key: string, brief: Record<string, string | number>, subject?: string, memberId = DEFAULT_AGENT_MEMBER_ID): AssistantRun {
+  enqueue(job: AssistantJob, key: string, brief: Record<string, string | number>, subject: string | undefined, memberId: string): AssistantRun {
+    if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
     const existing = this.byKey(key);
     if (existing && !(existing.state === 'failed' && Date.now() - Date.parse(existing.endedAt ?? existing.createdAt) > RETRY_AFTER_MS)) return existing;
-    const owner = memberId || DEFAULT_AGENT_MEMBER_ID;
-    const run: AssistantRun = { id: existing?.id ?? randomUUID(), memberId: owner, job, key, state: 'queued', brief, ...(subject ? { subject } : {}), createdAt: new Date().toISOString() };
+    const run: AssistantRun = { id: existing?.id ?? randomUUID(), memberId, job, key, state: 'queued', brief, ...(subject ? { subject } : {}), createdAt: new Date().toISOString() };
     // A retry keeps the id but not the old conversation: it starts a new one.
     this.write(run);
     this.deps.store.afterTransaction(committed => { if (committed) void this.pump(); });
@@ -258,7 +260,7 @@ export class AssistantRuns {
     } finally { this.pumping = false; }
   }
 
-  private limit(memberId = DEFAULT_AGENT_MEMBER_ID): number {
+  private limit(memberId: string): number {
     return this.deps.dailyLimit?.(memberId) ?? ASSISTANT_BUDGET.dailyRuns;
   }
 
@@ -267,26 +269,25 @@ export class AssistantRuns {
     if (!memberId) {
       return (this.db.prepare("SELECT COUNT(*) AS n FROM assistant_runs WHERE json_extract(json,'$.startedAt') >= ?").get(iso) as { n: number }).n;
     }
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM assistant_runs WHERE json_extract(json,'$.startedAt') >= ? AND COALESCE(json_extract(json,'$.memberId'), ?) = ?").get(iso, DEFAULT_AGENT_MEMBER_ID, memberId) as { n: number }).n;
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM assistant_runs WHERE json_extract(json,'$.startedAt') >= ? AND COALESCE(json_extract(json,'$.memberId'), ?) = ?").get(iso, LEGACY_DEFAULT_MEMBER_ID, memberId) as { n: number }).n;
   }
 
   /** What the background runs cost lately, for the settings or member page. Tokens are what their conversations reported. */
   usage(memberId?: string): AssistantRunUsage {
     const since = new Date(Date.now() - USAGE_DAYS * DAY_MS).toISOString();
     const filter = memberId ? " AND COALESCE(json_extract(r.json,'$.memberId'), ?) = ?" : '';
-    const params = memberId ? [since, DEFAULT_AGENT_MEMBER_ID, memberId] : [since];
+    const params = memberId ? [since, LEGACY_DEFAULT_MEMBER_ID, memberId] : [since];
     const rows = this.db.prepare(`SELECT job, COUNT(*) AS runs, COALESCE(SUM(tokens),0) AS tokens FROM (
         SELECT json_extract(r.json,'$.job') AS job, (SELECT SUM(COALESCE(u.input_tokens,0)+COALESCE(u.cache_read_tokens,0)+COALESCE(u.cache_write_tokens,0)+COALESCE(u.output_tokens,0))
           FROM usage_steps u WHERE u.session_id = r.session_id AND u.suppressed_by IS NULL) AS tokens
         FROM assistant_runs r WHERE json_extract(r.json,'$.startedAt') >= ?${filter}) GROUP BY job`).all(...params) as Array<{ job: AssistantJob; runs: number; tokens: number }>;
     const waiting = memberId ? this.inState('queued').filter(run => this.ownerOf(run) === memberId).length : this.inState('queued').length;
-    return { days: USAGE_DAYS, jobs: rows, started: this.startedSince(Date.now() - DAY_MS, memberId), limit: this.limit(memberId), waiting };
+    const limit = memberId ? this.limit(memberId) : (this.deps.totalDailyLimit?.() ?? 0);
+    return { days: USAGE_DAYS, jobs: rows, started: this.startedSince(Date.now() - DAY_MS, memberId), limit, waiting };
   }
 
   private resolveMainSession(memberId: string, override?: string): string | undefined {
-    if (override) return override;
-    if (this.deps.mainSessionOf) return this.deps.mainSessionOf(memberId);
-    return memberId === DEFAULT_AGENT_MEMBER_ID ? this.mainSession() : undefined;
+    return override ?? this.deps.mainSessionOf?.(memberId);
   }
 
   private async launch(run: AssistantRun): Promise<void> {
@@ -296,11 +297,11 @@ export class AssistantRuns {
     try {
       const owner = this.ownerOf(run);
       const backends = await this.deps.backends();
-      const target = this.deps.resolveMember?.(owner, backends);
-      if (this.deps.resolveMember && !target) throw new AppError('TEAM_MEMBER_NOT_FOUND', `Team member ${owner} is unavailable`);
-      const choice = target ? target.choice : assistantChoice(undefined, backends);
+      const target = this.deps.resolveMember(owner, backends);
+      if (!target) throw new AppError('TEAM_MEMBER_NOT_FOUND', `Team member ${owner} is unavailable`);
+      const choice = target.choice;
       if (!choice) throw new AppError('ASSISTANT_UNAVAILABLE', 'No agent can run this member');
-      const project = target ? target.project : this.deps.project();
+      const project = target.project;
       await this.deps.start(
         { projectId: project.id, agentMemberId: owner, backendId: choice.backendId, ...(choice.profileId ? { backendProfileId: choice.profileId } : {}), ...(choice.model ? { model: choice.model } : {}), approval: RUN_APPROVAL, title: TITLES[run.job] },
         assistantRunBrief(run.job, run.brief),
@@ -473,9 +474,6 @@ export class AssistantRuns {
     void this.pump();
   }
 
-  /** Set by `app.ts`: legacy fallback for the default member's main conversation. */
-  mainSession: () => string | undefined = () => undefined;
-
   /** Keeps the newest finished records; the rest go with their conversations. */
   private async prune(): Promise<void> {
     const old = this.db.prepare("SELECT json FROM assistant_runs WHERE state IN ('done','failed') ORDER BY created_at DESC LIMIT -1 OFFSET ?").all(ASSISTANT_BUDGET.keptRuns).map(row => this.parse(row)!);
@@ -488,25 +486,25 @@ export class AssistantRuns {
   // ---- Pending notes per member's main conversation (§7.1) -------------------------------------
 
   /** A note the member's main conversation is told at the owner's next message. Past the budget the oldest goes. */
-  addPending(runId: string | undefined, text: string, memberId = DEFAULT_AGENT_MEMBER_ID): void {
-    const owner = memberId || DEFAULT_AGENT_MEMBER_ID;
-    this.db.prepare('INSERT INTO assistant_pending(run_id,member_id,text,created_at) VALUES(?,?,?,?)').run(runId ?? null, owner, text, Date.now());
-    this.db.prepare('DELETE FROM assistant_pending WHERE member_id=? AND id NOT IN (SELECT id FROM assistant_pending WHERE member_id=? ORDER BY id DESC LIMIT ?)').run(owner, owner, ASSISTANT_BUDGET.pendingNotices);
+  addPending(runId: string | undefined, text: string, memberId: string): void {
+    if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
+    this.db.prepare('INSERT INTO assistant_pending(run_id,member_id,text,created_at) VALUES(?,?,?,?)').run(runId ?? null, memberId, text, Date.now());
+    this.db.prepare('DELETE FROM assistant_pending WHERE member_id=? AND id NOT IN (SELECT id FROM assistant_pending WHERE member_id=? ORDER BY id DESC LIMIT ?)').run(memberId, memberId, ASSISTANT_BUDGET.pendingNotices);
   }
 
   /** The notes not yet carried by a turn that ended well for [memberId], oldest first; they are marked as offered. */
-  offerPending(memberId = DEFAULT_AGENT_MEMBER_ID): Array<{ text: string; at: number }> {
-    const owner = memberId || DEFAULT_AGENT_MEMBER_ID;
-    const rows = this.db.prepare('SELECT id, text, created_at AS at FROM assistant_pending WHERE member_id=? ORDER BY id').all(owner) as Array<{ id: number; text: string; at: number }>;
-    if (rows.length) this.db.prepare('UPDATE assistant_pending SET offered_at=? WHERE member_id=? AND offered_at IS NULL').run(Date.now(), owner);
+  offerPending(memberId: string): Array<{ text: string; at: number }> {
+    if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
+    const rows = this.db.prepare('SELECT id, text, created_at AS at FROM assistant_pending WHERE member_id=? ORDER BY id').all(memberId) as Array<{ id: number; text: string; at: number }>;
+    if (rows.length) this.db.prepare('UPDATE assistant_pending SET offered_at=? WHERE member_id=? AND offered_at IS NULL').run(Date.now(), memberId);
     return rows.map(({ text, at }) => ({ text, at }));
   }
 
   /** The turn that carried the offered notes ended: well, and they are gone; otherwise the next message carries them again. */
-  settlePending(delivered: boolean, memberId = DEFAULT_AGENT_MEMBER_ID): void {
-    const owner = memberId || DEFAULT_AGENT_MEMBER_ID;
-    if (delivered) this.db.prepare('DELETE FROM assistant_pending WHERE member_id=? AND offered_at IS NOT NULL').run(owner);
-    else this.db.prepare('UPDATE assistant_pending SET offered_at=NULL WHERE member_id=?').run(owner);
+  settlePending(delivered: boolean, memberId: string): void {
+    if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
+    if (delivered) this.db.prepare('DELETE FROM assistant_pending WHERE member_id=? AND offered_at IS NOT NULL').run(memberId);
+    else this.db.prepare('UPDATE assistant_pending SET offered_at=NULL WHERE member_id=?').run(memberId);
   }
 
   /** Drops any queued pending notes for a deleted member. */

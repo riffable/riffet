@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { DEFAULT_AGENT_MEMBER_ID, type AssistantRunSummary } from '@contracts';
+import type { AssistantRunSummary } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -133,7 +133,7 @@ export function useMemberBackgroundRuns(memberId: string | undefined, enabled: b
   const load = useCallback(() => {
     if (!enabled || !memberId) return;
     const seq = ++requestId.current;
-    const req = memberId === DEFAULT_AGENT_MEMBER_ID ? api.assistantRuns(20) : api.teamMemberRuns(memberId, 20);
+    const req = api.teamMemberRuns(memberId, 20);
     req.then(
       ({ runs: next }) => {
         if (requestId.current === seq) setRuns(next);

@@ -51,9 +51,9 @@ extension Workbench {
         do { store.applyTeamMember(member: try await api.archiveTeamMember(id: member.id)); return true }
         catch is CancellationError { return false } catch { RiffetToastCenter.shared.error(error.riffetMessage); return false }
     }
-    /// True when it is gone; the default member cannot be deleted.
+    /// True when it is gone.
     func delete(_ member: AgentMember) async -> Bool {
-        guard let api, !member.isDefault else { return false }
+        guard let api else { return false }
         do { try await api.deleteTeamMember(id: member.id); store.removeTeamMember(id: member.id); return true }
         catch is CancellationError { return false } catch { RiffetToastCenter.shared.error(error.riffetMessage); return false }
     }

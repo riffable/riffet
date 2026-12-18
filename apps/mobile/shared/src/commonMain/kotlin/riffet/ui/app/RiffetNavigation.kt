@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import riffet.contracts.AgentMember
 import riffet.contracts.Session
-import riffet.shared.assistantMain
-import riffet.shared.assistantProject
 import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.ui.state.SessionListPresentation
@@ -139,9 +137,7 @@ class RiffetNavigation {
         val request = requested as? SessionRequest ?: return
         if (tabRestored || restored || session != null || pages.canPop || store.unauthenticated.value) return
         val prepared = store.listPresentation.value
-        val list = prepared.list
-        val assistant = if (list.teamMembers == null) assistantMain(assistantProject(list.projects), list.sessions) else null
-        openRequestedSession(request, prepared, assistant, switchMember = null) { target ->
+        openRequestedSession(request, prepared, switchMember = null) { target ->
             tabRestored = true
             open(target)
             store.select(target)
@@ -149,20 +145,18 @@ class RiffetNavigation {
     }
 
     /** Cold entry and foreground links share the same target, back destination and focus.
-     * Only a mounted workbench can select a member or its dedicated assistant tab. */
+     * Only a mounted workbench can select a member on the Team tab. */
     internal fun openRequestedSession(
         request: SessionRequest,
         prepared: SessionListPresentation,
-        assistant: Session?,
         switchMember: ((AgentMember) -> Unit)?,
         openSession: (Session) -> Unit,
     ) {
         if (request !== requested) return
         val target = prepared.sessionById(request.sessionId) ?: return
         val list = prepared.list
-        val inAssistant = list.teamMembers == null && target.id == assistant?.id
         val member = list.teamMembers?.let { memberOf(target, list.projects, it) }
-        if (switchMember == null && (inAssistant || member != null)) return
+        if (switchMember == null && member != null) return
         requested = null
         restored = true
         statsOpen = false
@@ -170,12 +164,10 @@ class RiffetNavigation {
         pluginsOpen = false
         inboxOpen = false
         pairingRequested = false
-        if (inAssistant || member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
+        if (member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
             close()
-            if (member != null) {
-                teamPage = null
-                switchMember?.invoke(member)
-            }
+            teamPage = null
+            switchMember?.invoke(member)
             tab = HomeTab.ASSISTANT
         } else {
             tab = if (member == null) HomeTab.TASKS else HomeTab.ASSISTANT

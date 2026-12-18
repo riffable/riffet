@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createReadStream, constants, openSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   ASSISTANT_BUDGET,
   OWNER_AVATAR_MAX_BYTES,
@@ -11,10 +11,13 @@ import {
   type AgentMemberList,
   type AgentMemberUpdate,
   type AgentMemberUserProfile,
+  type AssistantDelegation,
   type AssistantFile,
   type AssistantInstructions,
   type AssistantMemory,
+  type AssistantPack,
   type AssistantRunSummary,
+  type AssistantRunUsage,
   type MemberExportRequest,
   type MemberImportPreview,
   type MemberImportRequest,
@@ -25,6 +28,7 @@ import { proxiedRequest } from '../auth.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
 import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
+import { addAssistantPack, listAssistantPacks, removeAssistantPack } from '../assistant/packs.js';
 import type { RouteDeps } from './deps.js';
 
 /** Enough JSON body room for a 1 MiB base64 avatar upload alongside member metadata and rules. */
@@ -141,21 +145,60 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     };
   });
 
+  const delegations = () => {
+    const service = deps.assistantDelegations?.();
+    if (!service) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
+    return service;
+  };
+  const runs = () => {
+    const service = deps.assistantRuns?.();
+    if (!service) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
+    return service;
+  };
+  const teamPacksCwd = join(deps.stateDir, 'team');
+
+  app.get('/api/team/delegations', async (): Promise<{ delegations: AssistantDelegation[] }> => ({
+    delegations: delegations().list(),
+  }));
+
+  app.post<{ Params: { id: string } }>('/api/team/delegations/:id/end', async (request): Promise<AssistantDelegation> => {
+    return delegations().end(request.params.id, 'owner');
+  });
+
+  app.get('/api/team/packs', async (): Promise<{ packs: AssistantPack[] }> => ({
+    packs: listAssistantPacks(teamPacksCwd),
+  }));
+
+  app.put<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
+    const packs = await addAssistantPack(teamPacksCwd, request.params.id);
+    deps.restartContinuousMembers?.();
+    return { packs };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
+    const packs = await removeAssistantPack(teamPacksCwd, request.params.id);
+    deps.restartContinuousMembers?.();
+    return { packs };
+  });
+
+  app.get('/api/team/runs/usage', async (): Promise<AssistantRunUsage> => runs().usage());
+
   app.get<{ Params: { id: string } }>('/api/team/members/:id/delegations', async (request) => {
     const member = team().get(request.params.id);
     if (!member.capabilities.delegations) return { delegations: [] };
-    const delegations = deps.assistantDelegations?.();
-    if (!delegations) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
-    return { delegations: delegations.list(member.id) };
+    return { delegations: delegations().list(member.id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/team/members/:id/runs/usage', async (request): Promise<AssistantRunUsage> => {
+    const member = team().get(request.params.id);
+    return runs().usage(member.id);
   });
 
   app.get<{ Params: { id: string }; Querystring: { limit?: string } }>('/api/team/members/:id/runs', async (request): Promise<{ runs: AssistantRunSummary[] }> => {
     const member = team().get(request.params.id);
-    const runs = deps.assistantRuns?.();
-    if (!runs) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
     const rawLimit = request.query.limit ? Number(request.query.limit) : 20;
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 20;
-    return { runs: runs.recentSummaries(limit, member.id) };
+    return { runs: runs().recentSummaries(limit, member.id) };
   });
 
   const packageContext = (): MemberPackageContext => ({

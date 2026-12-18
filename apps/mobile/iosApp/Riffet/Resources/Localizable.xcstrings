@@ -13113,6 +13113,16 @@
           }
         }
       }
+    },
+    "还没有成员" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No members yet"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

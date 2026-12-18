@@ -35,21 +35,18 @@ export function useAssistantSetup({ projectId, memberId, onOpenConfig, enabled =
   const [files, setFiles] = useState<AssistantFile[]>();
   const [filesOpen, setFilesOpen] = useState(false);
 
-  const readDelegations = () => memberId ? api.teamMemberDelegations(memberId) : api.assistantDelegations();
-  const readFiles = () => memberId ? api.teamMemberFiles(memberId) : api.assistantFiles();
-
   // What it follows over time (docs/ASSISTANT.md §7.3); read again each time the list is opened.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !memberId) { setDelegations(undefined); return; }
     let live = true;
-    readDelegations().then((value) => { if (live) setDelegations(value.delegations); }, () => undefined);
+    api.teamMemberDelegations(memberId).then((value) => { if (live) setDelegations(value.delegations); }, () => undefined);
     return () => { live = false; };
   }, [enabled, memberId, delegationsOpen]);
   // What it made for the owner; read again each time the list is opened.
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !memberId) { setFiles(undefined); return; }
     let live = true;
-    readFiles().then((value) => { if (live) setFiles(value.files); }, () => undefined);
+    api.teamMemberFiles(memberId).then((value) => { if (live) setFiles(value.files); }, () => undefined);
     return () => { live = false; };
   }, [enabled, memberId, filesOpen]);
   const openDelegations = delegations?.filter((item) => item.state === 'active').length ?? 0;
@@ -116,7 +113,7 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
   const end = async (item: AssistantDelegation) => {
     if (!await confirmDialog({ title: t`结束这项委托？`, detail: item.goal, confirmLabel: t`结束`, destructive: true })) return;
     setBusy(item.id);
-    try { onEnded(await api.endAssistantDelegation(item.id)); }
+    try { onEnded(await api.endTeamDelegation(item.id)); }
     catch (error) { toast.error(errorMessage(error, t`无法结束`)); }
     finally { setBusy(undefined); }
   };
@@ -125,7 +122,7 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
       <DialogContent size="content" mobileFullscreen>
         <DialogHeader>
           <DialogTitle><Trans>委托</Trans></DialogTitle>
-          <DialogDescription><Trans>要新增或修改，直接告诉个人助理</Trans></DialogDescription>
+          <DialogDescription><Trans>要新增或修改，直接在对话里告诉成员</Trans></DialogDescription>
         </DialogHeader>
         <DialogBody className="min-h-48 pt-2">
           {!delegations ? <div className="grid min-h-48 place-items-center"><Spinner /></div>
@@ -152,8 +149,7 @@ export function DelegationsDialog({ open, delegations, onClose, onEnded }: { ope
 /** What the 助理 made for the owner, newest first; each row downloads its file (docs/ASSISTANT.md §3.2). */
 function FilesDialog({ open, projectId, memberId, files, onClose }: { open: boolean; projectId: string; memberId?: string; files: AssistantFile[] | undefined; onClose: () => void }) {
   const { t } = useLingui();
-  // Without a member id the files sit in the 助理's own project, under `files/`.
-  const reveal = useRevealInFinder(projectId, toast.error, (path) => memberId ? api.revealTeamMemberFile(memberId, path) : api.revealInFinder(projectId, `files/${path}`));
+  const reveal = useRevealInFinder(projectId, toast.error, memberId ? (path) => api.revealTeamMemberFile(memberId, path) : undefined);
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent size="content" mobileFullscreen>
@@ -168,7 +164,7 @@ function FilesDialog({ open, projectId, memberId, files, onClose }: { open: bool
                 <ListRow key={file.path} leading={<IconFileText />} meta={timeAgo(file.modifiedAt)}
                   actions={<>
                     {reveal && <Tip label={t`在 Finder 中显示`}><Button variant="ghost" size="icon-sm" aria-label={t`在 Finder 中显示 ${file.path}`} onClick={() => reveal(file.path)}><IconFolder /></Button></Tip>}
-                    <Button asChild variant="ghost" size="icon-sm"><a href={memberId ? api.teamMemberFileUrl(memberId, file.path) : api.assistantFileUrl(file.path)} download aria-label={t`下载 ${file.path}`}><IconDownload /></a></Button>
+                    {memberId && <Button asChild variant="ghost" size="icon-sm"><a href={api.teamMemberFileUrl(memberId, file.path)} download aria-label={t`下载 ${file.path}`}><IconDownload /></a></Button>}
                   </>}>
                   <span className="select-text break-all">{file.path}</span>
                 </ListRow>

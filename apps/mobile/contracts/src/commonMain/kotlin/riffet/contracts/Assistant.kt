@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /* Ported from packages/contracts/src/settings.ts: the 助理's settings, instructions, memory and delegations. */
 
-/** `AppSettings.assistant`: only the owner's time zone; the 助理's agent and model are the `default` member's. */
+/** `AppSettings.assistant`: only the owner's time zone; each member's agent and model live on `AgentMember`. */
 @Serializable
 data class AssistantSettings(
     /** The owner's IANA time zone, as the last client reports it. */
@@ -39,7 +39,7 @@ data class AssistantPack(
     val providedBy: String? = null,
 )
 
-/** `GET`, `PUT` and `DELETE /api/assistant/packs[/:id]`. */
+/** `GET`, `PUT` and `DELETE /api/team/packs[/:id]`. */
 @Serializable
 data class AssistantPacks(val packs: List<AssistantPack> = emptyList())
 
@@ -48,7 +48,7 @@ data class AssistantPacks(val packs: List<AssistantPack> = emptyList())
 data class AssistantJobUsage(val job: String, val runs: Int = 0, val tokens: Long = 0)
 
 /**
- * `GET /api/assistant/runs/usage`: the background runs of the last [days] days by job; [started] counts the last
+ * `GET /api/team/runs/usage`: the background runs of the last [days] days by job; [started] counts the last
  * 24 hours against [limit], and [waiting] the runs held back by it.
  */
 @Serializable
@@ -60,7 +60,7 @@ data class AssistantRunUsage(
     val waiting: Int = 0,
 )
 
-/** `GET`/`PUT /api/assistant/instructions`; [custom] is false while the file holds Riffet's own text. */
+/** `GET`/`PUT /api/team/members/:id/instructions`. */
 @Serializable
 data class AssistantInstructions(val text: String, val custom: Boolean)
 
@@ -71,14 +71,14 @@ data class AssistantInstructions(val text: String, val custom: Boolean)
 @Serializable
 data class AssistantSettingsPatch(val assistant: AssistantSettingsUpdate)
 
-/** `PUT /api/assistant/instructions`: [text] is a string, or the JSON `null` that restores the default. */
+/** `PUT /api/team/members/:id/instructions`: [text] is a string, or the JSON `null` that restores the starter template. */
 @Serializable
 data class AssistantInstructionsUpdate(val text: JsonElement)
 
 @Serializable
 data class AssistantMemoryEntry(val name: String, val text: String, val modifiedAt: String)
 
-/** `GET /api/assistant/memory`: what the 助理 remembers, newest topic first. */
+/** `GET /api/team/members/:id/memory`: what a team member remembers, newest topic first. */
 @Serializable
 data class AssistantMemory(
     val profile: String = "",

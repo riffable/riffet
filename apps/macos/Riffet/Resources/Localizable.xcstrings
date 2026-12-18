@@ -301,12 +301,12 @@
         }
       }
     },
-    "它的文件夹会删除，可以从个人助理目录的提交历史找回": {
+    "它的文件夹会删除，可以从团队目录的提交历史找回": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Its folder is deleted; the assistant directory's commit history keeps it."
+            "value": "Its folder is deleted; the team directory's commit history keeps it."
           }
         }
       }
@@ -331,12 +331,12 @@
         }
       }
     },
-    "个人助理空闲时生效；去掉后记忆保留": {
+    "团队成员空闲时生效；去掉后记忆保留": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Takes effect when the assistant is idle; its memory stays after removal"
+            "value": "Takes effect when team members are idle; memory stays after removal"
           }
         }
       }
@@ -12122,12 +12122,12 @@
         }
       }
     },
-    "个人助理": {
+    "新建成员": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personal Assistant"
+            "value": "New member"
           }
         }
       }
@@ -14884,6 +14884,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "No sessions"
+          }
+        }
+      }
+    },
+    "暂无成员": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No members"
           }
         }
       }

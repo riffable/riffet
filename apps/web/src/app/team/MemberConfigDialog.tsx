@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
-  DEFAULT_AGENT_MEMBER_ID,
   SESSION_MESSAGE_TOOL_GROUP,
   TEAM_BUDGET,
   isStandingMemberBackend,
@@ -176,7 +175,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
   const effectiveProjectId = scopeKind === 'project' && projectId ? projectId : (member?.projectId ?? '');
 
   const parsedRuns = Number(dailyRuns);
-  const isDefault = member?.id === DEFAULT_AGENT_MEMBER_ID;
   const [exporting, setExporting] = useState<AgentMember>();
   const avatarDirty = JSON.stringify(avatar) !== JSON.stringify(avatarBaseline);
   const targetDirty = JSON.stringify(target ?? null) !== JSON.stringify(targetBaseline ?? null);
@@ -258,7 +256,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
               ...(member.target?.permissionMode ? { permissionMode: member.target.permissionMode } : {}),
             },
           } : {}),
-          ...(!isDefault ? { scope } : {}),
+          scope,
           sessionMode,
           capabilities,
           dispatch,
@@ -334,7 +332,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
           {/* Desktop left rail: follows patterns.md §1.4 aside spec (w-56, bg-sidebar, edge-r). */}
           <aside className="hidden w-56 shrink-0 flex-col bg-sidebar edge-r md:flex">
             <div className="flex items-center gap-3 px-4 pb-4 pt-5">
-              <MemberAvatar draft={avatar} name={displayName} isDefault={isDefault} size={36} className="ring-1 ring-line" />
+              <MemberAvatar draft={avatar} name={displayName} size={36} className="ring-1 ring-line" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-fg">{displayName}</p>
                 <p className="truncate text-2xs text-fg-3">{scopeSummary}</p>
@@ -358,7 +356,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
           {/* Mobile header with properly sized UnderlineTabs bar. */}
           <div className="shrink-0 md:hidden">
             <div className="flex items-center gap-3 px-5 pb-3 pt-5 pr-12">
-              <MemberAvatar draft={avatar} name={displayName} isDefault={isDefault} size={28} className="ring-1 ring-line" />
+              <MemberAvatar draft={avatar} name={displayName} size={28} className="ring-1 ring-line" />
               <span className="min-w-0 truncate text-lg font-semibold text-fg">{displayName}</span>
             </div>
             <div className="flex h-11 items-stretch edge-b px-5">
@@ -382,7 +380,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                 <div className="flex flex-col gap-6">
                   <SettingsGroup>
                     <div className="py-4">
-                      <MemberAvatarControls value={avatar} name={name} isDefault={isDefault} disabled={busy} onChange={setAvatar} />
+                      <MemberAvatarControls value={avatar} name={name} disabled={busy} onChange={setAvatar} />
                     </div>
                     <SettingsRow title={t`名称`}>
                       <Input
@@ -406,21 +404,19 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                       />
                     </SettingsRow>
 
-                    {!isDefault && (
-                      <SettingsRow title={t`作用范围`}>
-                        <Segmented
-                          value={scopeKind}
-                          options={scopeOptions}
-                          ariaLabel={t`作用范围`}
-                          onChange={(next) => {
-                            setScopeKind(next);
-                            if (next === 'project' && !projectId && codeProjects[0]) setProjectId(codeProjects[0].id);
-                          }}
-                        />
-                      </SettingsRow>
-                    )}
+                    <SettingsRow title={t`作用范围`}>
+                      <Segmented
+                        value={scopeKind}
+                        options={scopeOptions}
+                        ariaLabel={t`作用范围`}
+                        onChange={(next) => {
+                          setScopeKind(next);
+                          if (next === 'project' && !projectId && codeProjects[0]) setProjectId(codeProjects[0].id);
+                        }}
+                      />
+                    </SettingsRow>
 
-                    {!isDefault && scopeKind === 'project' && (
+                    {scopeKind === 'project' && (
                       <SettingsRow title={t`绑定项目`}>
                         <Select
                           label={t`绑定项目`}
@@ -432,7 +428,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                       </SettingsRow>
                     )}
 
-                    {!isDefault && scopeKind === 'project' && (
+                    {scopeKind === 'project' && (
                       <SettingsRow title={t`读写代码目录`}>
                         <Switch checked={capabilities.workspace} onCheckedChange={(on) => setCapability('workspace', on)} aria-label={t`读写代码目录`} />
                       </SettingsRow>
@@ -493,19 +489,17 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                     </SettingsRow>
                   </SettingsGroup>
 
-                  {!isDefault && (
-                    <SettingsGroup>
-                      <SettingsRow
-                        title={<span className="text-danger"><Trans>删除成员</Trans></span>}
-                        description={t`移除团队入口，保留磁盘目录`}
-                      >
-                        <Button variant="danger" size="sm" disabled={busy} onClick={() => void remove()}>
-                          <IconTrash2 />
-                          <Trans>删除</Trans>
-                        </Button>
-                      </SettingsRow>
-                    </SettingsGroup>
-                  )}
+                  <SettingsGroup>
+                    <SettingsRow
+                      title={<span className="text-danger"><Trans>删除成员</Trans></span>}
+                      description={t`移除团队入口，保留磁盘目录`}
+                    >
+                      <Button variant="danger" size="sm" disabled={busy} onClick={() => void remove()}>
+                        <IconTrash2 />
+                        <Trans>删除</Trans>
+                      </Button>
+                    </SettingsRow>
+                  </SettingsGroup>
                 </div>
               )}
 

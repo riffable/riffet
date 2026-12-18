@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isPublicSession } from '../session-audience.js';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  DEFAULT_AGENT_MEMBER_ID,
   OWNER_AVATAR_MAX_BYTES,
   OWNER_AVATAR_TYPES,
   TEAM_BUDGET,
@@ -34,6 +33,7 @@ import {
   type ToolGroupId,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { assistantInstructions } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import type { LegacyAssistantSettings } from '../settings/index.js';
 import {
@@ -49,9 +49,12 @@ import {
   type AssistantHome,
 } from './home.js';
 
+export const LEGACY_DEFAULT_MEMBER_ID = 'default';
+const LEGACY_MIGRATED_SETTING_KEY = 'team:legacy-default-migrated';
 const MEMBERS_SETTING_KEY = 'team:members';
 const INSTRUCTIONS_FILE = 'AGENTS.md';
 const CLAUDE_FILE = 'CLAUDE.md';
+const CLAUDE_IMPORT_BEFORE = `@${INSTRUCTIONS_FILE}\n`;
 const CLAUDE_IMPORT = '@AGENTS.md\n@USER.md\n'; // privacy: allow Claude Code file imports, not an address
 const INSTRUCTIONS_LIMIT = 64_000;
 const INITIAL_MEMORY_LIMIT = 32_000;
@@ -73,13 +76,9 @@ const AVATAR_TYPE_BY_EXT: Record<string, OwnerAvatarType> = {
 export interface AgentTeamDeps {
   store: Store;
   stateDir: string;
-  /** Returns or creates the legacy personal assistant system project (`system: 'assistant'`). */
-  defaultProject: () => Project;
-  /** Reads or writes the default member's AGENTS.md (keeps legacy `assistantInstructionsFile` behavior). */
-  defaultInstructions: (text?: string | null) => AssistantInstructions;
   /**
-   * What the retired 个人助理 settings (`AppSettings.assistant`) still hold, so the `default` member gets it once
-   * (docs/TEAM.md §7): `read` before the member is saved, `clear` after.
+   * What the retired 个人助理 settings (`AppSettings.assistant`) still hold, so a legacy install's migrated
+   * member gets it once (docs/TEAM.md §7): `read` before the member is saved, `clear` after.
    */
   legacyAssistant?: { read(): LegacyAssistantSettings | undefined; clear(): void };
   /** Called right after a team member is deleted so runtime state (delegations, pending notes) can be cleaned up. */
@@ -215,43 +214,88 @@ export class AgentTeamService {
     this.emitChanged();
   }
 
-  /** Ensures the legacy personal assistant is migrated into `default` and `<stateDir>/team/USER.md` exists. */
-  ensureDefaultMember(): AgentMember {
-    const existing = this.readRaw();
-    const defaultProj = this.deps.defaultProject();
-    ensureGlobalUserProfile(this.deps.stateDir, defaultProj.cwd);
-    if (defaultProj.agentMemberId !== DEFAULT_AGENT_MEMBER_ID) {
-      this.deps.store.updateProject(defaultProj.id, { agentMemberId: DEFAULT_AGENT_MEMBER_ID });
+  private hasLegacyAssistantRows(): boolean {
+    for (const table of ['assistant_runs', 'assistant_delegations']) {
+      try {
+        const exists = this.deps.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+        if (exists && this.deps.store.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) return true;
+      } catch { /* ignore */ }
     }
-    const legacy = this.deps.legacyAssistant?.read();
-    const found = existing.find(member => member.id === DEFAULT_AGENT_MEMBER_ID);
-    if (found) {
+    return false;
+  }
+
+  /**
+   * Migrates a pre-Team legacy personal assistant into an ordinary `'default'` member once.
+   * Fresh installs with no legacy data create nothing on disk or in SQLite and record the marker so
+   * `'default'` is never fabricated or resurrected after deletion.
+   */
+  migrateLegacyAssistantOnce(): void {
+    if (this.deps.store.getSetting<boolean>(LEGACY_MIGRATED_SETTING_KEY, false)) {
       this.migrated = true;
-      let updated = legacy ? this.withLegacy(found, legacy) : found;
-      // Keep mainSessionId synchronized with the legacy assistant project.
-      if (defaultProj.mainSessionId && updated.mainSessionId !== defaultProj.mainSessionId) updated = { ...updated, mainSessionId: defaultProj.mainSessionId };
-      if (updated !== found) this.deps.store.setSetting(MEMBERS_SETTING_KEY, existing.map(item => item.id === found.id ? updated : item));
-      if (legacy) this.deps.legacyAssistant?.clear();
-      return updated;
+      return;
     }
+    const existing = this.readRaw();
+    const legacy = this.deps.legacyAssistant?.read();
+    if (existing.length > 0) {
+      if (legacy) {
+        const found = existing.find(member => member.id === LEGACY_DEFAULT_MEMBER_ID);
+        if (found) {
+          const updated = this.withLegacy(found, legacy);
+          if (updated !== found) {
+            this.deps.store.setSetting(MEMBERS_SETTING_KEY, existing.map(item => item.id === found.id ? updated : item));
+          }
+        }
+        this.deps.legacyAssistant?.clear();
+      }
+      this.deps.store.setSetting(LEGACY_MIGRATED_SETTING_KEY, true);
+      this.migrated = true;
+      return;
+    }
+
+    const legacyProject = this.deps.store.listProjects().find(p => p.system === 'assistant' && !p.agentMemberId);
+    const legacyDir = join(this.deps.stateDir, 'assistant');
+    let hasLegacyDir = false;
+    try { hasLegacyDir = existsSync(legacyDir) && readdirSync(legacyDir).length > 0; } catch { hasLegacyDir = false; }
+    const hasLegacyData = Boolean(legacyProject || hasLegacyDir || legacy !== undefined || this.hasLegacyAssistantRows());
+    if (!hasLegacyData) {
+      this.deps.store.setSetting(LEGACY_MIGRATED_SETTING_KEY, true);
+      this.migrated = true;
+      return;
+    }
+
+    mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
+    const instructionsPath = join(legacyDir, INSTRUCTIONS_FILE);
+    const currentInstructions = readText(instructionsPath);
+    if (currentInstructions === undefined) {
+      writeFileSync(instructionsPath, `${assistantInstructions()}\n`, { mode: 0o600 });
+    }
+    const claudePath = join(legacyDir, CLAUDE_FILE);
+    const currentClaude = readText(claudePath);
+    if (currentClaude === undefined || currentClaude === currentInstructions || currentClaude === CLAUDE_IMPORT_BEFORE) {
+      writeFileSync(claudePath, CLAUDE_IMPORT, { mode: 0o600 });
+    }
+    ensureGlobalUserProfile(this.deps.stateDir, legacyDir);
+
+    const project = legacyProject ?? this.deps.store.createProject(legacyDir, DEFAULT_MEMBER_NAME);
+    const stamped = this.deps.store.updateProject(project.id, { system: 'assistant', agentMemberId: LEGACY_DEFAULT_MEMBER_ID });
     const stamp = nowIso();
     const member: AgentMember = this.withLegacy({
-      id: DEFAULT_AGENT_MEMBER_ID,
+      id: LEGACY_DEFAULT_MEMBER_ID,
       name: DEFAULT_MEMBER_NAME,
       scope: { kind: 'global' },
       sessionMode: 'continuous',
       capabilities: defaultMemberCapabilities('global'),
       memory: { consolidation: true },
       budget: { dailyRuns: TEAM_BUDGET.defaultDailyRuns },
-      projectId: defaultProj.id,
-      ...(defaultProj.mainSessionId ? { mainSessionId: defaultProj.mainSessionId } : {}),
-      createdAt: defaultProj.createdAt || stamp,
+      projectId: stamped.id,
+      ...(stamped.mainSessionId ? { mainSessionId: stamped.mainSessionId } : {}),
+      createdAt: stamped.createdAt || stamp,
       updatedAt: stamp,
     }, legacy ?? {});
-    this.deps.store.setSetting(MEMBERS_SETTING_KEY, [member, ...existing]);
+    this.deps.store.setSetting(MEMBERS_SETTING_KEY, [member]);
     if (legacy) this.deps.legacyAssistant?.clear();
+    this.deps.store.setSetting(LEGACY_MIGRATED_SETTING_KEY, true);
     this.migrated = true;
-    return member;
   }
 
   /** The `default` member with what the retired 个人助理 settings held: a target it has none of, a switched-off consolidation, the daily cap, 开始任务前. */
@@ -273,31 +317,21 @@ export class AgentTeamService {
   }
 
   private ensureReady(): AgentMember[] {
-    if (!this.migrated) this.ensureDefaultMember();
-    const members = this.readRaw();
-    // Synchronize default member mainSessionId with legacy assistant project if updated externally.
-    const defaultProj = this.deps.store.listProjects().find(p => p.system === 'assistant' && (!p.agentMemberId || p.agentMemberId === DEFAULT_AGENT_MEMBER_ID));
-    if (defaultProj) {
-      return members.map(member => {
-        if (member.id === DEFAULT_AGENT_MEMBER_ID) {
-          return { ...member, projectId: defaultProj.id, ...(defaultProj.mainSessionId ? { mainSessionId: defaultProj.mainSessionId } : {}) };
-        }
-        return member;
-      });
-    }
-    return members;
+    if (!this.migrated) this.migrateLegacyAssistantOnce();
+    return this.readRaw();
   }
 
   /** Directory storing this member's `AGENTS.md`, `memory/`, `.claude/skills/`, `files/`, `.mcp.json`. */
   memberDir(memberId: string): string {
-    if (memberId === DEFAULT_AGENT_MEMBER_ID) return this.deps.defaultProject().cwd;
-    return join(this.deps.stateDir, 'team', memberId);
+    return memberId === LEGACY_DEFAULT_MEMBER_ID
+      ? join(this.deps.stateDir, 'assistant')
+      : join(this.deps.stateDir, 'team', memberId);
   }
 
   /** Returns the initialized `AssistantHome` launch configuration for a member. */
   memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
     const dir = this.memberDir(member.id);
-    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
+    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
     const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.orchestrate}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
     if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
@@ -320,8 +354,6 @@ export class AgentTeamService {
     const visible = options.includeArchived ? all : all.filter(member => !member.archivedAt);
     return visible.sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-      if (a.id === DEFAULT_AGENT_MEMBER_ID) return -1;
-      if (b.id === DEFAULT_AGENT_MEMBER_ID) return 1;
       return a.createdAt.localeCompare(b.createdAt);
     });
   }
@@ -346,7 +378,7 @@ export class AgentTeamService {
       return members.find(member => member.id === project.agentMemberId);
     }
     if (project.system === 'assistant') {
-      return members.find(member => member.projectId === project.id) ?? members.find(member => member.id === DEFAULT_AGENT_MEMBER_ID);
+      return members.find(member => member.projectId === project.id);
     }
     return undefined;
   }
@@ -396,7 +428,7 @@ export class AgentTeamService {
       writeFileSync(join(dir, INSTRUCTIONS_FILE), instructions, { mode: 0o600 });
       writeFileSync(join(dir, CLAUDE_FILE), CLAUDE_IMPORT, { mode: 0o600 });
 
-      const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
+      const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
       const home = ensureMemberHome(this.deps.stateDir, dir, {
         globalUserFile,
         projectScoped: scope.kind === 'project',
@@ -482,18 +514,12 @@ export class AgentTeamService {
     }
     let validatedScope: AgentMemberScope | undefined;
     if (patch.scope !== undefined) {
-      if (id === DEFAULT_AGENT_MEMBER_ID && patch.scope.kind !== current.scope.kind) {
-        throw new AppError('INVALID_ARGUMENT', 'The default member scope cannot be changed', 409);
-      }
       validatedScope = normalizeScope(this.deps.store, patch.scope);
       next.scope = validatedScope;
     }
     if (patch.sessionMode !== undefined) {
       if (patch.sessionMode !== 'continuous' && patch.sessionMode !== 'fresh') {
         throw new AppError('INVALID_ARGUMENT', 'sessionMode must be continuous or fresh');
-      }
-      if (id === DEFAULT_AGENT_MEMBER_ID && patch.sessionMode !== current.sessionMode) {
-        throw new AppError('INVALID_ARGUMENT', 'The default member sessionMode cannot be changed', 409);
       }
       next.sessionMode = patch.sessionMode;
     }
@@ -546,9 +572,6 @@ export class AgentTeamService {
     }
     if (patch.archived !== undefined) {
       if (patch.archived) {
-        if (id === DEFAULT_AGENT_MEMBER_ID) {
-          throw new AppError('INVALID_ARGUMENT', 'The default member cannot be archived', 409);
-        }
         next.archivedAt = nowIso();
       } else {
         delete next.archivedAt;
@@ -567,6 +590,9 @@ export class AgentTeamService {
       } else {
         const existingStanding = this.deps.store.listProjects().find(p => p.system === 'assistant' && p.agentMemberId === id);
         if (existingStanding) {
+          if (existingStanding.archivedAt) {
+            this.deps.store.updateProject(existingStanding.id, { archivedAt: undefined });
+          }
           next.projectId = existingStanding.id;
         } else {
           const dir = this.memberDir(id);
@@ -574,6 +600,13 @@ export class AgentTeamService {
           const created = this.deps.store.createProject(dir, next.name);
           next.projectId = this.deps.store.updateProject(created.id, { system: 'assistant', agentMemberId: id }).id;
         }
+      }
+    }
+    if ((current.sessionMode === 'continuous' && next.sessionMode === 'fresh') || current.projectId !== next.projectId) {
+      delete next.mainSessionId;
+      if (current.scope.kind !== 'project') {
+        const project = this.deps.store.listProjects().find(p => p.id === current.projectId && p.system === 'assistant');
+        if (project?.mainSessionId) this.deps.store.updateProject(project.id, { mainSessionId: undefined });
       }
     }
     if (renamed && next.scope.kind !== 'project') {
@@ -616,19 +649,14 @@ export class AgentTeamService {
   }
 
   delete(id: string): void {
-    if (id === DEFAULT_AGENT_MEMBER_ID) {
-      throw new AppError('INVALID_ARGUMENT', 'The default member cannot be deleted', 409);
-    }
     const members = this.ensureReady();
     const member = members.find(item => item.id === id);
     if (!member) throw new AppError('TEAM_MEMBER_NOT_FOUND', 'Team member does not exist', 404);
-    if (member.scope.kind !== 'project') {
-      try {
-        const project = this.deps.store.getProject(member.projectId);
-        if (project.system === 'assistant' && !project.archivedAt) {
-          this.deps.store.updateProject(project.id, { archivedAt: nowIso() });
-        }
-      } catch { /* already gone */ }
+    const stamp = nowIso();
+    for (const project of this.deps.store.listProjects()) {
+      if (project.system === 'assistant' && !project.archivedAt && (project.agentMemberId === id || (member.scope.kind !== 'project' && project.id === member.projectId))) {
+        this.deps.store.updateProject(project.id, { archivedAt: stamp });
+      }
     }
     this.clearAvatarFiles(id);
     this.homes.clear();
@@ -691,7 +719,6 @@ export class AgentTeamService {
   }
 
   instructions(memberId: string, text?: string | null): AssistantInstructions {
-    if (memberId === DEFAULT_AGENT_MEMBER_ID) return this.deps.defaultInstructions(text);
     const member = this.get(memberId);
     const dir = this.memberDir(member.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -711,7 +738,7 @@ export class AgentTeamService {
 
   memory(memberId: string): AssistantMemory {
     const member = this.get(memberId);
-    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
+    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
     return readAssistantMemory(this.memberDir(member.id), globalUserFile);
   }
 
@@ -796,7 +823,7 @@ export class AgentTeamService {
   }
 
   userProfile(): AgentMemberUserProfile {
-    ensureGlobalUserProfile(this.deps.stateDir, this.deps.defaultProject().cwd);
+    ensureGlobalUserProfile(this.deps.stateDir);
     const { text, updatedAt } = readGlobalUserProfile(this.deps.stateDir);
     return { text, maxChars: TEAM_BUDGET.globalUserProfileChars, ...(updatedAt ? { updatedAt } : {}) };
   }

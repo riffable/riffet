@@ -37,11 +37,11 @@ function SidebarDemo() {
   const { t } = useLingui();
   const { nav } = useStores();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const [saved, save] = useState<readonly string[]>(['assistant', 'tasks', 'plugins']);
+  const [saved, save] = useState<readonly string[]>(['tasks', 'council', 'plugins']);
   const [active, setActive] = useState<string>();
   return <div className="w-56 rounded-xl bg-sidebar p-2">
     <SidebarDestinationRows mobile={mobile} saved={saved} save={save}
-      offered={['assistant', 'tasks', 'automations', 'marks', 'plugins']}
+      offered={['tasks', 'automations', 'council', 'marks', 'plugins']}
       destinationOf={id => {
         const { icon, label } = SIDEBAR_DESTINATION_META[id as WebSidebarDestination];
         return { icon, label: t(label), active: id === active, open: () => setActive(id) };

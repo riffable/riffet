@@ -77,8 +77,6 @@ struct RiffetRootView: View {
             tabRaw = value.rawValue
         })
     }
-    /// The server has team members: the 助理 tab is 团队.
-    private var teamTab: Bool { workbench?.hasTeamMembers == true }
     /// What the pages of the 团队 stack open, bound to this stack's path on each pass.
     private var refreshedTeamNavigator: TeamNavigator {
         teamNavigator.open = { assistantPath.append(.session($0, false)) }
@@ -172,7 +170,6 @@ struct RiffetRootView: View {
                     var transaction = Transaction()
                     transaction.disablesAnimations = true
                     withTransaction(transaction) {
-                        // As the width change above does: a tablet shows 设置 as a sheet over 新会话, never as a tab.
                         if layout.isTablet && storedTab == RootTab.settings.rawValue {
                             tabRaw = RootTab.newTask.rawValue
                             pad.settingsOpen = true
@@ -296,13 +293,10 @@ struct RiffetRootView: View {
                 Group {
                     if mountedTabs.contains(.assistant) || currentTab == .assistant {
                         if let workbench {
-                            if teamTab {
-                                TeamTab(workbench: workbench, request: refreshedTeamRoot)
-                                    .id(HeldIdentity(workbench))
-                            }
-                            else { AssistantRootView(workbench: workbench, onOpenSession: { assistantPath.append(.session($0, false)) }) }
+                            TeamTab(workbench: workbench, request: refreshedTeamRoot)
+                                .id(HeldIdentity(workbench))
                         }
-                        else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: teamTab)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
+                        else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: true)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
                     } else {
                         palette.bg.ignoresSafeArea()
                     }
@@ -311,7 +305,7 @@ struct RiffetRootView: View {
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: teamTab ? "person.2" : "sparkles").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.assistant.title(team: teamTab)) }
+            .tabItem { Image(systemName: "person.2").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.assistant.title(team: true)) }
             .tag(RootTab.assistant)
             .badge(teamBadge)
             NavigationStack(path: $taskPath) {
@@ -441,13 +435,13 @@ struct RiffetRootView: View {
         if model.pendingHome { tabRaw = RootTab.tasks.rawValue; taskPath = []; model.pendingHome = false }
         if let open = model.pendingApproval { tabRaw = RootTab.tasks.rawValue; taskPath = [.approval(open.serverID, open.key)]; model.pendingApproval = nil }
         if let id = model.pendingSessionID {
-            // The assistant's conversation is its tab, not a page of 任务.
+            // A member's conversation belongs to 团队, not a page of 任务.
             if workbench.teamMembers != nil, let session = workbench.listedSession(id), workbench.member(of: session) != nil {
                 tabRaw = RootTab.assistant.rawValue
                 // A member's root conversation is the tab itself: it rests there rather than pushing it a second time.
-                if teamTab, let target = TeamTab.root(of: session, in: workbench) { assistantPath = []; teamRoot.target = target }
+                if let target = TeamTab.root(of: session, in: workbench) { assistantPath = []; teamRoot.target = target }
                 else { assistantPath = [.session(id, true)] }
-            } else if id == workbench.assistantMain?.id { tabRaw = RootTab.assistant.rawValue; assistantPath = [] }
+            }
             else { tabRaw = RootTab.tasks.rawValue; taskPath = [.session(id, true)] }
             model.pendingSessionID = nil
         }

@@ -2,9 +2,9 @@ package riffet.shared
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMemberScope
-import riffet.contracts.DEFAULT_AGENT_MEMBER_ID
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionKind
@@ -16,7 +16,7 @@ class TeamTest {
     private val time = "2026-12-01T00:00:00.000Z"
     private val assistantProject = Project("assistant", "Assistant", "/assistant", createdAt = time, updatedAt = time, system = "assistant")
     private val member = AgentMember(
-        id = DEFAULT_AGENT_MEMBER_ID, name = "Assistant", scope = AgentMemberScope("personal"),
+        id = "member-a", name = "Assistant", scope = AgentMemberScope("personal"),
         sessionMode = "continuous", projectId = assistantProject.id, createdAt = time, updatedAt = time,
     )
 
@@ -38,14 +38,14 @@ class TeamTest {
 
     @Test
     fun `an open waiting call from an archived member conversation counts under Team`() {
-        val legacyProject = assistantProject.copy(id = "legacy-assistant")
-        val caller = session("caller").copy(projectId = legacyProject.id, archivedAt = time)
+        val ownedProject = assistantProject.copy(id = "owned-assistant", agentMemberId = member.id)
+        val caller = session("caller").copy(projectId = ownedProject.id, archivedAt = time)
         val running = session("running", SessionState.RUNNING).copy(agentMemberId = member.id)
         val waiting = call("waiting", caller).copy(state = SessionState.WAITING)
         val archivedCall = waiting.copy(id = "archived", archivedAt = time)
         val ordinary = session("ordinary", SessionState.WAITING)
         val discussion = session("discussion", SessionState.WAITING).copy(origin = SessionOrigin("discussion"))
-        val projects = listOf(assistantProject, legacyProject)
+        val projects = listOf(assistantProject, ownedProject)
         val sessions = listOf(caller, running, waiting, archivedCall, ordinary, discussion)
 
         assertEquals(MemberRowState(waiting, MemberRowMark.WAITING), memberRowState(member, projects, sessions))
@@ -70,6 +70,22 @@ class TeamTest {
         assertEquals(MemberRowState(null, MemberRowMark.NONE), memberRowState(member, projects, sessions, members))
         assertEquals(MemberRowState(waiting, MemberRowMark.WAITING), memberRowState(otherMember, projects, sessions, members))
         assertEquals(MemberRowState(null, MemberRowMark.NONE), memberRowState(otherMember, projects, sessions, members, mapOf(caller.id to "peer")))
+    }
+
+    @Test
+    fun `sortTeamMembers orders neutrally by pinned then createdAt and memberOf does not fall back to default`() {
+        val earliest = member.copy(id = "early", createdAt = "2026-11-01T00:00:00.000Z")
+        val defaultNamed = member.copy(id = "default", createdAt = "2026-12-02T00:00:00.000Z")
+        val pinnedLate = member.copy(id = "pinned", pinned = true, createdAt = "2026-12-05T00:00:00.000Z")
+        val archived = member.copy(id = "archived", archivedAt = time, createdAt = "2026-10-01T00:00:00.000Z")
+
+        assertEquals(listOf("pinned", "early", "default"), sortTeamMembers(listOf(defaultNamed, earliest, pinnedLate, archived)).map { it.id })
+
+        val orphanProject = assistantProject.copy(id = "orphan-assistant")
+        val orphanSession = session("orphan").copy(projectId = orphanProject.id)
+        assertNull(memberOf(orphanSession, listOf(assistantProject, orphanProject), listOf(defaultNamed, earliest)))
+        val explicitSession = orphanSession.copy(agentMemberId = earliest.id)
+        assertEquals(earliest, memberOf(explicitSession, listOf(assistantProject, orphanProject), listOf(defaultNamed, earliest)))
     }
 
     private fun call(id: String, caller: Session) = session(id).copy(origin = SessionOrigin("call", sessionId = caller.id))

@@ -1,80 +1,21 @@
 import { isPublicSession } from '../session-audience.js';
 import { boardTools } from './assistant-tools.js';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { createHash } from 'node:crypto';
-import { ASSISTANT_QUERY_BUDGET, DEFAULT_AGENT_MEMBER_ID, TEAM_BUDGET, type AgentMember, type AssistantChoice, type AssistantDelegation, type Automation, type AssistantInstructions, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_QUERY_BUDGET, TEAM_BUDGET, type AgentMember, type AssistantChoice, type AssistantDelegation, type Automation, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { isRunningSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import { AppError } from '../errors.js';
 import { servingKey } from '../journal/ingest.js';
 import { SERVER_VERSION } from '../version.js';
-import { assistantInstructions } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import type { WorkItemService } from './service.js';
 
 /*
- * The 助理's side of the board (docs/TASK-BOARD.md §5): the project its conversations live in, and
- * what its Riffet tools do. It plans and starts tasks and reads the board; it never does their work.
+ * The team members' side of the board (docs/TASK-BOARD.md §5): what their Riffet tools do.
+ * They plan and start tasks and read the board; they never do their work.
  */
 
-/**
- * The 助理's instructions live in its project's `AGENTS.md`, which every CLI but Claude Code reads;
- * `CLAUDE.md` imports it, so the owner edits one file. It imports the owner's profile beside it
- * (`USER.md`, docs/ASSISTANT.md §2), which the 助理 keeps itself.
- */
-const INSTRUCTIONS = 'AGENTS.md';
-const CLAUDE_FILE = 'CLAUDE.md';
-/** What an earlier server wrote here; a file still holding it follows to the current import. */
-const CLAUDE_IMPORT_BEFORE = `@${INSTRUCTIONS}\n`;
-const CLAUDE_IMPORT = `@${INSTRUCTIONS}\n@USER.md\n`; // privacy: allow Claude Code file imports, not an address
-/** The hash of the text Riffet last wrote: a file still holding it was never edited, so it follows Riffet's updates. */
-const WRITTEN_KEY = 'assistant-instructions-written';
 /** Done tasks older than this are left out of `task_list`. */
 const RECENT_DONE_MS = 3 * 86_400_000;
 const LISTED = 50;
-const INSTRUCTIONS_LIMIT = 64_000;
-
-const builtIn = () => `${assistantInstructions()}\n`;
-const digest = (text: string) => createHash('sha256').update(text).digest('hex');
-const readText = (path: string): string | undefined => { try { return readFileSync(path, 'utf8'); } catch { return undefined; } };
-
-/**
- * The project that holds the 助理's conversations, made on first use. Its directory holds the
- * instructions: Riffet's own text until the owner edits it, kept up to date with the server's version.
- */
-export function assistantProject(store: Store, stateDir: string): Project {
-  const cwd = join(stateDir, 'assistant');
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
-  const path = join(cwd, INSTRUCTIONS);
-  const current = readText(path);
-  // With no record yet the file is one an older server rewrote on every start, never the owner's.
-  const written = store.getSetting<string | undefined>(WRITTEN_KEY, undefined);
-  if (current === undefined || (current !== builtIn() && (written === undefined || digest(current) === written))) writeInstructions(store, cwd, builtIn());
-  // An older server wrote the whole text here; anything else is the owner's.
-  const claude = readText(join(cwd, CLAUDE_FILE));
-  if (claude === undefined || claude === current || claude === CLAUDE_IMPORT_BEFORE) writeFileSync(join(cwd, CLAUDE_FILE), CLAUDE_IMPORT, { mode: 0o600 });
-  const existing = store.listProjects().find(project => project.system === 'assistant');
-  if (existing) return existing;
-  const project = store.createProject(cwd, '个人助理');
-  return project.system === 'assistant' ? project : store.updateProject(project.id, { system: 'assistant' });
-}
-
-function writeInstructions(store: Store, cwd: string, text: string): void {
-  writeFileSync(join(cwd, INSTRUCTIONS), text, { mode: 0o600 });
-  if (text === builtIn()) store.setSetting(WRITTEN_KEY, digest(text));
-}
-
-/** What the 助理 starts each conversation with; `null` restores Riffet's own text. */
-export function assistantInstructionsFile(store: Store, stateDir: string, text?: string | null): AssistantInstructions {
-  const cwd = assistantProject(store, stateDir).cwd;
-  if (text !== undefined) {
-    if (text !== null && (typeof text !== 'string' || text.length > INSTRUCTIONS_LIMIT || text.includes('\0'))) throw new AppError('INVALID_ARGUMENT', `Instructions are text of at most ${INSTRUCTIONS_LIMIT} characters`);
-    const next = text === null || !text.trim() ? builtIn() : `${text.trimEnd()}\n`;
-    writeInstructions(store, cwd, next);
-  }
-  const current = readText(join(cwd, INSTRUCTIONS)) ?? '';
-  return { text: current, custom: current !== builtIn() };
-}
 
 type Args = Record<string, unknown>;
 const invalid = (message: string) => new AppError('INVALID_ARGUMENT', message);
@@ -159,7 +100,7 @@ export interface AssistantWork {
   supervised(sessionId: string): { workItemId: string; runId: string } | undefined;
   delegations: {
     list(memberId?: string): AssistantDelegation[];
-    create(input: Args, memberId?: string): AssistantDelegation;
+    create(input: Args, memberId: string): AssistantDelegation;
     update(id: string, input: Args, memberId?: string): AssistantDelegation;
     end(id: string, by: 'assistant', memberId?: string): AssistantDelegation;
   };
@@ -409,7 +350,7 @@ export class AssistantBoard {
     if (session.origin?.kind === 'assistant') return false;
     if (session.agentMemberId) return session.agentMemberId === memberId;
     if (project?.agentMemberId) return project.agentMemberId === memberId;
-    return memberId === DEFAULT_AGENT_MEMBER_ID && project?.system === 'assistant';
+    return false;
   }
 
   private historySessionAllowed(session: Pick<Session, 'id' | 'projectId' | 'agentMemberId' | 'origin'>, project: Pick<Project, 'id' | 'system' | 'agentMemberId'> | undefined, scope: HistoryScope): boolean {
@@ -672,22 +613,28 @@ export class AssistantBoard {
         const item = this.deps.workItems.superviseRework(workItemId, args.text, commandId);
         return { reworked: item.number };
       }
-      case 'delegation_list': return { delegations: this.work().delegations.list(context?.memberId ?? DEFAULT_AGENT_MEMBER_ID).map(delegationView) };
+      case 'delegation_list': {
+        if (!context?.memberId) throw new AppError('TOOL_NOT_AVAILABLE', 'This tool requires a team member conversation');
+        return { delegations: this.work().delegations.list(context.memberId).map(delegationView) };
+      }
       case 'delegation_create': {
+        if (!context?.memberId) throw new AppError('TOOL_NOT_AVAILABLE', 'This tool requires a team member conversation');
         this.assertDelegationTriggerAllowed(args.trigger, context);
-        return { created: delegationView(this.work().delegations.create(args, context?.memberId ?? DEFAULT_AGENT_MEMBER_ID)) };
+        return { created: delegationView(this.work().delegations.create(args, context.memberId)) };
       }
       case 'delegation_update': {
+        if (!context?.memberId) throw new AppError('TOOL_NOT_AVAILABLE', 'This tool requires a team member conversation');
         const id = optionalText(args, 'delegation');
         if (!id) throw invalid('delegation is required; call delegation_list');
         const { delegation: _id, ...changes } = args;
         if (changes.trigger !== undefined) this.assertDelegationTriggerAllowed(changes.trigger, context);
-        return { updated: delegationView(this.work().delegations.update(id, changes, context?.memberId ?? DEFAULT_AGENT_MEMBER_ID)) };
+        return { updated: delegationView(this.work().delegations.update(id, changes, context.memberId)) };
       }
       case 'delegation_end': {
+        if (!context?.memberId) throw new AppError('TOOL_NOT_AVAILABLE', 'This tool requires a team member conversation');
         const id = optionalText(args, 'delegation');
         if (!id) throw invalid('delegation is required; call delegation_list');
-        return { ended: delegationView(this.work().delegations.end(id, 'assistant', context?.memberId ?? DEFAULT_AGENT_MEMBER_ID)) };
+        return { ended: delegationView(this.work().delegations.end(id, 'assistant', context.memberId)) };
       }
       default:
         throw new AppError('TOOL_NOT_FOUND', `Unknown tool ${name}`, 404);

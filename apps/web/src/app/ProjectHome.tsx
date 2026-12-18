@@ -47,7 +47,6 @@ import { QuickChatHistory } from './QuickChatHistory';
 import type { SessionAction } from './Sidebar';
 import { QuickAction } from './QuickAction';
 import { AssistantSetup } from './work-items/AssistantSetup';
-import { isDefaultMember } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionsList } from './team/MemberSessionsList';
 import type { MemberConfigTab } from './team/MemberConfigDialog';
@@ -923,7 +922,7 @@ export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpe
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto flex w-full max-w-[720px] flex-col px-4 pb-6 pt-6 md:px-8 md:pb-16 md:pt-[clamp(48px,12vh,160px)]">
           <div className="mb-4 flex flex-col items-center gap-2 text-center md:mb-6" inert={behind} aria-hidden={behind}>
-            {composer.member && (!isDefaultMember(composer.member) || composer.member.avatar)
+            {composer.member
               ? <MemberAvatar member={composer.member} size={mobile ? 56 : 64} className="mb-1 ring-1 ring-line md:mb-2" />
               : <LiveBrandMark className="mb-1 size-12 text-fg md:mb-2 md:size-16" />}
             {/* Reserve the heading's own line height so switching 新建任务 / 快速对话 never shifts the composer. */}

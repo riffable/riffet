@@ -5,9 +5,6 @@ import kotlinx.serialization.json.JsonElement
 
 /* Ported from packages/contracts/src/team.ts: standing team members (docs/TEAM.md). */
 
-/** The member migrated from the single 个人助理; it cannot be deleted. */
-const val DEFAULT_AGENT_MEMBER_ID = "default"
-
 /** The protocol feature a server with team members declares. */
 const val TEAM_MEMBERS_FEATURE = "team-members"
 
@@ -69,7 +66,6 @@ data class AgentMember(
     val createdAt: String,
     val updatedAt: String,
 ) {
-    val isDefault: Boolean get() = id == DEFAULT_AGENT_MEMBER_ID
     val continuous: Boolean get() = sessionMode == "continuous"
 }
 

@@ -1,7 +1,7 @@
 import { useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, type Session } from '@contracts';
 import { BrandMark } from '@/components/BrandMark';
-import { IconArchive, IconSquareKanban, IconBookmark, IconBot, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
+import { IconArchive, IconSquareKanban, IconBookmark, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
 import { runnerFits } from '@/components/runner/RunnerDock';
 import { openRunner } from '@/components/runner/store';
 import { api, type ProjectRecord } from '@/lib/api';
@@ -27,8 +27,6 @@ export interface WorkbenchPaletteContext {
   project: ProjectRecord | undefined;
   session: Session | undefined;
   quickChat: boolean;
-  assistantProject: ProjectRecord | undefined;
-  assistantPage: boolean;
   pageOpen: boolean;
   anyPageOpen: boolean;
   attemptsGroupId: string;
@@ -39,7 +37,6 @@ export interface WorkbenchPaletteContext {
   sidebarViews: ViewEntry[];
   pluginActions: () => PaletteAction[];
   newSession: () => Promise<boolean>;
-  openAssistant: () => void;
   openPage: (page: NavPage) => void;
   openMainView: (viewId: string) => void;
   openSettingsAt: (section?: SettingsSection) => void;
@@ -52,12 +49,12 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
   const { t } = useLingui();
   const { ui, nav, workspace, handlers } = useStores();
   return () => {
-    const { desktop, sidebarCollapsed, project, session, quickChat, assistantProject, assistantPage, pageOpen, anyPageOpen, attemptsGroupId, workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews, newSession, openAssistant, openPage, openMainView, openSettingsAt, sessionAction } = ctx;
+    const { desktop, sidebarCollapsed, project, session, quickChat, pageOpen, anyPageOpen, attemptsGroupId, workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews, newSession, openPage, openMainView, openSettingsAt, sessionAction } = ctx;
     const panelShows = (tab: string) => ui.get().panelOpen && ui.get().panelTab === tab;
     const composerShown = !attemptsGroupId && !pageOpen && Boolean(project) && !session?.archivedAt;
+    const memberSession = isAssistantProject(project) || Boolean(session?.agentMemberId);
     return [
       { id: 'new-session', label: t`新建会话`, keywords: 'new conversation', icon: <IconMessageCirclePlus className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => focusNewSessionComposer(newSession()) },
-      ...(assistantProject ? [{ id: 'open-assistant', label: t`打开个人助理`, keywords: 'assistant', icon: <IconBot className="size-4 shrink-0 text-fg-3" />, run: openAssistant }] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-stats', label: t`打开统计`, keywords: 'stats statistics 统计 用量', icon: <IconChartColumn className="size-4 shrink-0 text-fg-3" />, run: () => openPage('stats') },
       // i18n-ignore: search keywords in both languages, not interface text
@@ -90,7 +87,7 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       ...(!pageOpen && !attemptsGroupId && !session?.archivedAt && runnerFits() ? [{ id: 'open-runner', label: t`黑马跑酷`, keywords: 'game runner horse dino 游戏 小游戏 跑酷 黑马', icon: <BrandMark forceDefault className="size-4 shrink-0 text-fg-3" />, takesFocus: true, run: () => openRunner() }] : []),
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'toggle-color-mode', label: t`切换浅色 / 深色`, keywords: 'theme dark light appearance 主题 明暗 深色 浅色', icon: <IconMoon className="size-4 shrink-0 text-fg-3" />, run: () => setThemeMode(document.documentElement.classList.contains('dark') ? 'light' : 'dark') },
-      ...(desktop && !anyPageOpen && !assistantPage && Boolean(session) ? [
+      ...(desktop && !anyPageOpen && !memberSession && Boolean(session) ? [
         // i18n-ignore: search keywords in both languages, not interface text
         { id: 'pane-split', label: t`分屏打开当前标签`, keywords: 'split pane right bottom 分屏 拆分 窗格 上下 左右', icon: <IconColumns2 className="size-4 shrink-0 text-fg-3" />, run: () => workspace.splitCurrent() },
         ...(workspaceMultiPane ? (() => {

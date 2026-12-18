@@ -13,6 +13,9 @@ import riffet.contracts.AssistantDelegations
 import riffet.contracts.AssistantInstructions
 import riffet.contracts.AssistantInstructionsUpdate
 import riffet.contracts.AssistantMemory
+import riffet.contracts.AssistantPack
+import riffet.contracts.AssistantPacks
+import riffet.contracts.AssistantRunUsage
 import riffet.contracts.AssistantSettingsUpdate
 import riffet.contracts.Project
 import riffet.contracts.Session
@@ -52,7 +55,7 @@ suspend fun RiffetApi.rememberMemberTarget(id: String, backendId: String, profil
         put("model", model?.takeIf { it.isNotBlank() }?.let(::JsonPrimitive) ?: JsonNull)
     }))).decode()
 
-/** The default member cannot be deleted; the server answers 4xx for it. */
+/** `DELETE /api/team/members/:id`. */
 @Throws(Exception::class)
 suspend fun RiffetApi.deleteTeamMember(id: String) {
     delete("/api/team/members/${id.enc()}")
@@ -86,14 +89,44 @@ fun RiffetApi.memberAvatarUrl(member: AgentMember): String? =
 suspend fun RiffetApi.memberDelegations(id: String): List<AssistantDelegation> =
     get("/api/team/members/${id.enc()}/delegations").decode<AssistantDelegations>().delegations
 
+/** `GET /api/team/delegations`: what the team's members follow over time. */
+@Throws(Exception::class)
+suspend fun RiffetApi.teamDelegations(): List<AssistantDelegation> =
+    get("/api/team/delegations").decode<AssistantDelegations>().delegations
+
+/** `POST /api/team/delegations/:id/end`. */
+@Throws(Exception::class)
+suspend fun RiffetApi.endTeamDelegation(id: String): AssistantDelegation =
+    post("/api/team/delegations/${id.enc()}/end").decode()
+
+/** `GET /api/team/packs`: Riffet's capability packs and the owner's own, installed or not. */
+@Throws(Exception::class)
+suspend fun RiffetApi.teamPacks(): List<AssistantPack> =
+    get("/api/team/packs").decode<AssistantPacks>().packs
+
+/** `PUT /api/team/packs/:id`: adds one of Riffet's packs and returns the list after. */
+@Throws(Exception::class)
+suspend fun RiffetApi.addTeamPack(id: String): List<AssistantPack> =
+    put("/api/team/packs/${id.enc()}").decode<AssistantPacks>().packs
+
+/** `DELETE /api/team/packs/:id`: removes a pack's folder (memory stays) and returns the list after. */
+@Throws(Exception::class)
+suspend fun RiffetApi.removeTeamPack(id: String): List<AssistantPack> =
+    delete("/api/team/packs/${id.enc()}").decode<AssistantPacks>().packs
+
+/** `GET /api/team/runs/usage`: what the background runs cost lately. */
+@Throws(Exception::class)
+suspend fun RiffetApi.teamRunUsage(): AssistantRunUsage =
+    get("/api/team/runs/usage").decode()
+
 /* ---------------------------------------------------------------------------------------------- */
 /* Derived from the lists                                                                         */
 /* ---------------------------------------------------------------------------------------------- */
 
-/** The web sidebar's order: pinned, then the default member, then by creation; it does not follow activity. */
+/** The web sidebar's order: pinned, then by creation; it does not follow activity. */
 fun sortTeamMembers(members: List<AgentMember>): List<AgentMember> = members
     .filter { it.archivedAt == null }
-    .sortedWith(compareBy<AgentMember>({ it.pinned != true }, { !it.isDefault }, { it.createdAt }))
+    .sortedWith(compareBy<AgentMember>({ it.pinned != true }, { it.createdAt }))
 
 /**
  * [sortTeamMembers] after the order saved on Web (`AppSettings.teamMemberOrder`): listed members first in that
@@ -208,7 +241,6 @@ fun memberOf(session: Session, projects: List<Project>, members: List<AgentMembe
     if (!project.isAssistant) return null
     project.agentMemberId?.let { id -> return members.firstOrNull { it.id == id } }
     return members.firstOrNull { it.scope.kind != "project" && it.projectId == project.id }
-        ?: members.firstOrNull { it.isDefault }
 }
 
 /** The member that called this conversation into being (`origin.kind == "call"`), when the caller is one. */

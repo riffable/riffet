@@ -18,8 +18,8 @@ it('starts each subscribed delegation once per signed delivery, and refuses forg
   });
   endpoints = new WebhookEndpoints({ db: store.db, stateDir: mkdtempSync(join(tmpdir(), 'riffet-webhooks-')), deliver: (id, delivery) => delegations.webhookEvent(id, delivery) });
   const { endpoint, secret } = endpoints.create({ name: 'GitHub', events: ['pull_request'] });
-  expect(() => delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'webhook', endpointId: 'nope' } })).toThrow();
-  const watch = delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'webhook', endpointId: endpoint.id } });
+  expect(() => delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'webhook', endpointId: 'nope' } }, 'member-1')).toThrow();
+  const watch = delegations.create({ goal: 'g', attention: 'a', trigger: { kind: 'webhook', endpointId: endpoint.id } }, 'member-1');
   expect(watch.until).toBeUndefined();
 
   const body = Buffer.from(JSON.stringify({ action: 'opened', number: 7 }));

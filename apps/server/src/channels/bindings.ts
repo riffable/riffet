@@ -1,5 +1,5 @@
 import type { ChannelCardOptions, ChannelChat, ChannelGrant, ChannelHandler, ChannelKind, ChannelRules } from '../../../../packages/contracts/src/channels.js';
-import { DEFAULT_AGENT_MEMBER_ID, type Project } from '../../../../packages/contracts/src/index.js';
+import type { Project } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { ChannelAddress, SurfaceState } from './types.js';
 
@@ -220,7 +220,7 @@ export class ChannelBindings {
     if (rules.projectId === undefined && raw.projectId) {
       let project: Project | undefined;
       try { project = this.store.getProject(raw.projectId); } catch { project = undefined; }
-      if (project?.system === 'assistant') { rules.handler ??= { kind: 'member', memberId: project.agentMemberId ?? DEFAULT_AGENT_MEMBER_ID }; }
+      if (project?.system === 'assistant') { if (project.agentMemberId) rules.handler ??= { kind: 'member', memberId: project.agentMemberId }; }
       else rules.projectId = raw.projectId;
     }
     if (raw.flat && rules.sessions === undefined) rules.sessions = 'chat';
