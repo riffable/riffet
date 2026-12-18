@@ -789,6 +789,10 @@ function setLang(next) {
   lang = next; root.lang = lang;
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
   document.querySelectorAll('[data-h]').forEach((el) => { el.innerHTML = t(el.dataset.h); });
+  const guideLink = document.querySelector('footer a[data-t="guide"]');
+  if (guideLink) guideLink.href = lang === 'zh'
+    ? 'https://github.com/riffable/riffet/blob/main/docs/PLUGINS.zh-CN.md'
+    : 'https://github.com/riffable/riffet/blob/main/docs/PLUGINS.md';
   input.placeholder = t('search'); input.setAttribute('aria-label', t('search'));
   document.getElementById('nav-mode').setAttribute('aria-label', t('mode'));
   langButton.textContent = lang === 'zh' ? 'EN' : '中文';

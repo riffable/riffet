@@ -44,7 +44,7 @@ Agent integrations trade off along different boundaries: cross-vendor protocols 
 
 ## Quick start
 
-**Windows** · Connect to an existing server in your browser, or [set up Ubuntu on WSL 2](docs/guide/wsl.md#english) to run locally with an optional Start menu shortcut.
+**Windows** · Connect to an existing server in your browser, or [set up Ubuntu on WSL 2](docs/guide/wsl.md) to run locally with an optional Start menu shortcut.
 
 Requires macOS or Linux, Node.js 22.21+, and **Claude Code** or **Codex** installed and signed in on the host (terminals run on the bundled `riffet-mux` host built on `libghostty-vt`; the npm package ships binaries for every platform, and source builds compile or download it automatically. If `riffet-mux` is unavailable, terminals cannot start and `riffet doctor` gives the fix: reinstall the npm package, run `pnpm build:mux`, or set `RIFFET_MUX`).
 
@@ -375,7 +375,7 @@ The checks to run before opening a pull request, and the npm packaging steps, ar
 
 ## Documentation
 
-Design and operations documents under `docs/` are written mainly in Chinese:
+External user, operations, security, and plugin guides are provided in English with `.zh-CN.md` Chinese counterparts; internal architecture and design specifications under `docs/` are written in Chinese:
 
 - **Guides**: [Conversations, Models & Sessions](docs/guide/conversation.md) · [Cursor CLI & Custom Gateways](docs/guide/cursor.md) · [Workspace, Previews & Git](docs/guide/workspace.md) · [Remote Access](docs/guide/remote-access.md) · [Operations & Deployment](docs/guide/operations.md) · [Architecture](docs/guide/architecture.md) · [CLI Compat](docs/guide/cli-compat.md) · [Release & Distribution](docs/RELEASE.md)
 - **Workflows**: [Team & Members](docs/TEAM.md) · [Member Packages](docs/MEMBER-PACKAGES.md) · [Webhooks](docs/WEBHOOKS.md) · [Task Board](docs/TASK-BOARD.md) · [Review & Orchestration](docs/ORCHESTRATION.md) · [Agent Calls](docs/AGENT-CALLS.md) · [Mid-Turn Steering](docs/STEER.md) · [Terminal Import & Handback](docs/TERMINAL-SESSIONS.md) · [Side Chats](docs/DISCUSSIONS.md) · [Model Chat](docs/QUICK-CHAT.md) · [Bookmarks & Highlights](docs/MARKS.md) · [Session Sharing & PDF](docs/SHARES.md) · [Usage & Throughput Stats](docs/STATS.md)

@@ -1,65 +1,67 @@
-# 威胁模型
+# Threat model
 
-本文说明 Riffet 的信任边界、现有防护和已知缺口。它描述的是**当前实现**，不是目标态；未实现的能力在「已知缺口」里明确写出。
+> 中文版：[SECURITY.zh-CN.md](./SECURITY.zh-CN.md)
 
-## 部署形态
+This document explains Riffet's trust boundaries, current protections, and known gaps. It describes the **current implementation**, not a target state; unimplemented capabilities are listed explicitly under Known gaps.
 
-- **本机模式（默认）**：服务只监听 `127.0.0.1`，浏览器与 macOS App 在同一台机器上访问。本机用户本来就能读项目文件、运行命令，服务不扩大其权限。
-- **网络模式**：显式 `--host 0.0.0.0` 并启用鉴权。服务器可以是任意一台 Mac 或 Linux 机器；网页、Mac App 和手机在同一局域网、VPN 或 Tailscale 内通过配对获得设备令牌后访问。
-- **反向代理 / Tailscale**：浏览器要加密，由用户自己提供 TLS 与网络隔离。原生 App（iPhone、Android）经同一端口上的 TLS 连接，服务器证书是自签名的 P-256 证书，客户端按配对时记下的指纹固定。
+## Deployment modes
 
-## 资产与权限
+- **Local mode (default)**: The server listens only on `127.0.0.1`, accessed by a browser and the macOS app on the same machine. Since the local user can already read project files and run commands, the server does not expand their privileges.
+- **Network mode**: Explicit `--host 0.0.0.0` with authentication enabled. The server can be any Mac or Linux host; browsers, the Mac app, and phones obtain a device token via pairing over the same LAN, VPN, or Tailscale.
+- **Reverse proxy / Tailscale**: Browser encryption relies on TLS and network isolation provided by the user. Native apps (iPhone, Android) connect over TLS on the same port using a self-signed P-256 server certificate pinned by the fingerprint recorded during pairing.
 
-| 资产 | 位置 | 拿到后的能力 |
+## Assets and privileges
+
+| Asset | Location | Capability if obtained |
 | --- | --- | --- |
-| 访问令牌（access token） | 数据目录 `access-token`，0600 | 本机浏览器的登录凭据；等同本机用户对 API 的权限 |
-| 设备令牌 | 配对后签发，客户端存 Keychain / 平台安全存储 | 与访问令牌**当前完全相同**：读写会话、开终端、注册目录、改设置 |
-| 模型源密钥 | 服务端设置文件，0600 | 以该账号调用模型网关 |
-| 会话转写、文件、终端 | 数据目录与项目目录 | 读取项目内容、执行命令 |
-| CLI 登录态 | 各 CLI 自己的配置 | 以本机用户身份调用对应 Agent |
+| Access token | `<stateDir>/access-token`, mode `0600` | Login credential for local browsers; equivalent to the local user's API permissions |
+| Device token | Issued on pairing; stored in Keychain / platform secure storage on clients | **Currently identical** to the access token: read/write sessions, open terminals, register folders, change settings |
+| Model source keys | Server settings file, mode `0600` | Call model gateways under that account |
+| Session transcripts, files, terminals | Data directory and project directories | Read project contents and execute commands |
+| CLI sign-in state | Each CLI's own config | Invoke the corresponding agent as the local user |
 
-**关键结论：配对一个新的设备，等于把本机用户的 Agent 权限交给那台设备。** 目前没有只读或“仅对话”的配对级别。
+**Key takeaway: pairing a new device grants that device the local user's agent permissions.** There is currently no read-only or chat-only pairing level.
 
-## 信任边界
+## Trust boundaries
 
-1. **本机回环**：视为可信。免令牌模式只允许绑定回环地址。
-2. **局域网**：不可信网络。请求必须带访问令牌或设备令牌；配对码一次性、短时有效；登录与配对接口有请求体上限与限流。iPhone 与 Android 的流量走 TLS，按指纹验证服务器；浏览器、Mac App 和预览网页的 WebView 仍可能经明文 HTTP 连接。
-3. **已配对设备**：受信任的设备，但**不是**受限的设备。任何持有设备令牌的客户端可以调用全部 API，包括终端 WebSocket。
-4. **浏览器页面**：同源脚本可信；跨站请求靠 CSRF 令牌、`Origin` 校验与 SameSite Cookie 阻止。
-5. **可视化预览**：在 `sandbox allow-scripts` 的 opaque origin iframe 中运行，无 Riffet API、无凭据、`connect-src 'none'`。预览运行时自身只使用内联脚本；artifact 内容引用远程脚本/样式/字体时仍受 CSP 白名单（unpkg、jsDelivr 等）限制。
-6. **CLI 子进程**：以本机用户身份运行，继承终端环境；Riffet 不额外提权，也不隔离它们的文件访问。
-7. **项目外文件和目录读取**。回环监听默认允许，局域网监听或经代理转发的请求默认关闭。开启后按真实路径只读访问，目录按层列出。工作台数据目录只放行指定的 Agent 产物，以及绑定到当前项目的成员记忆和文件。成员例外不经服务器链接开放。常见凭证目录、CLI 认证文件与私钥仍受保护。
-8. **互联的服务器**（见 [SERVER-LINKS.md](SERVER-LINKS.md) §8）：链接经配对建立，隧道内是双方按指纹验证证书的 TLS 1.3，入站方向由每台自己授权。允许对端操作本机，等于把本机用户的权限交给对端以及配对过它的所有客户端；对端碰不到链接管理、配对、令牌和设备撤销，没有声明链接处理方式的路由默认拒绝，任意一方都能单方面断开。
-9. **Webhook 发送方**（见 [WEBHOOKS.md](WEBHOOKS.md)）：不登录，凭每个地址自己的 HMAC 签名或 Bearer 令牌进入 `POST /api/hooks/:id`，只能让接收该地址的委托开始后台运行，内容作为数据进入运行的简报。签名在原始请求体上校验，有限流和请求体上限，经链接拒绝。投递内容可能带提示注入，见「已知缺口」6。
+1. **Local loopback**: Treated as trusted. Tokenless mode is permitted only when bound to loopback addresses.
+2. **LAN**: Untrusted network. Requests require an access token or device token; pairing codes are single-use and short-lived; login and pairing endpoints enforce request body limits and rate limits. iPhone and Android traffic uses TLS with fingerprint verification of the server; browsers, the Mac app, and preview WebViews may still connect over plaintext HTTP.
+3. **Paired devices**: Trusted devices, **not** restricted devices. Any client holding a device token can invoke all APIs, including terminal WebSockets.
+4. **Browser pages**: Same-origin scripts are trusted; cross-site requests are blocked with CSRF tokens, `Origin` validation, and `SameSite` cookies.
+5. **Visual previews**: Run inside an opaque-origin `iframe` with `sandbox allow-scripts`, no Riffet API, no credentials, and `connect-src 'none'`. The preview runtime uses only inline scripts; artifact content referencing remote scripts, stylesheets, or fonts remains restricted by a CSP allowlist (`unpkg`, `jsDelivr`, and similar).
+6. **CLI child processes**: Run as the local user and inherit the terminal environment; Riffet neither escalates privileges nor sandboxes their file access.
+7. **Reading files and folders outside projects**: Allowed by default when listening on loopback; disabled by default when listening on LAN or behind a proxy. When enabled, access is read-only by realpath and directories are listed one level at a time. Within the workbench data directory, only designated agent artifacts and member memories and files bound to the current project are permitted. Member exceptions are not exposed over server links. Common credential directories, CLI auth files, and private keys remain protected.
+8. **Linked servers** (see [SERVER-LINKS.md](SERVER-LINKS.md) §8): Links are established by pairing, carrying mutual-fingerprint-verified TLS 1.3 inside the tunnel, with inbound access authorized independently by each server. Allowing a peer to operate this server grants your local user permissions to that peer and all clients paired with it; peers cannot touch link management, pairing, tokens, or device revocation, routes without a declared link policy are denied by default, and either side can disconnect unilaterally.
+9. **Webhook senders** (see [WEBHOOKS.md](WEBHOOKS.md)): Unauthenticated by user login; enter `POST /api/hooks/:id` via a per-endpoint HMAC signature or Bearer token, can only start a background run for the delegation receiving that endpoint, and pass the payload as data into the run brief. Signatures are verified on the raw request body with rate limits and body size caps, and the endpoint is denied over server links. Delivered payloads may contain prompt injection; see Known gap 6.
 
-## 现有防护
+## Existing protections
 
-- 所有非公开 API 统一鉴权；鉴权按**路由匹配结果**判断，百分号编码路径与绝对形式请求目标不能绕过。
-- 设备令牌可撤销；撤销后该设备的流连接关闭。
-- 同一端口按连接首字节分流 TLS 与明文 HTTP（`access/tls.ts` 的 `acceptTlsOnSamePort`），TLS 上请求客户端证书但不强制。iPhone 与 Android 按二维码里的指纹固定服务器证书，并出示设备本机生成的 P-256 证书（Android 在 Keystore，有 StrongBox 时放在 StrongBox；iPhone 在 Secure Enclave，模拟器退回钥匙串）。经 TLS 配对的设备，令牌只在出示配对时那张证书的 TLS 连接上有效（`auth.ts` 的 `DEVICE_CERTIFICATE_REQUIRED`）；更早配对的设备经 `PUT /api/devices/me/certificate` 绑定一次，之后不能更换。
-- 安全审计流：配对、撤销、证书绑定、登录失败、互联变更、设置变更、被拒绝的访问、开终端、远程执行、读取已存密钥、Webhook 变更等事件追加写入数据目录的 `security-audit.jsonl`（0600，条数有上限，`access/audit.ts`），经 `GET /api/security/events` 读取，在「设置 › 设备」的「安全记录」展示。记录不含会话内容。
-- 每条 API 路由按所需能力（`read`、`chat`、`exec`、`admin`）登记在 `access/capabilities.ts`；浏览器经未加密的非回环连接访问时只有 `read`，`chat` 需机主在「设置 › 设备」开启。是否加密只信 TLS、回环对端（含声明 HTTPS 的本机前门）、Tailscale 地址与 `--trust-network` 网段，不信其他来源自报的转发头。
-- 配对码一次性、短时有效；配对请求体上限 4 KB；限流表满时淘汰最早条目。
-- 项目外文件读取跟随监听地址：回环默认开启，局域网/代理默认关闭；凭证与私钥路径始终拒绝。
-- 设置文件、访问令牌、Cookie 密钥以 0600 写入；集成密钥只返回“是否已设置”。
-- 可视化预览使用不透明源沙箱与严格 CSP，不注入 Riffet API。
-- 分享产物在服务端生成，发布端只拿到产物与状态，不拿到本机文件路径。
-- 外发脱敏：分享页的消息正文，以及 IM 卡片里的思考、旁白、工具标题与输出、回答和错误，离开服务器前经 `settings/outbound-redaction.ts` 的同一个函数替换凭据，替换处写成 `[REDACTED:<类型>]`。只认有固定前缀的格式（GitHub、OpenAI/Anthropic、AWS、Slack、Google 的密钥、JWT、PEM 私钥块、Bearer、URL 里的账号密码和 token 参数）和名字带 secret、token、password、api_key 等的赋值，不做熵值猜测，所以每一处都能说明理由，也会漏掉没有特征的凭据。每次外发有命中时，服务端日志记一行 `[outbound-redaction] channel=… session=… count=… kinds=…`，不记原值；IM 只在回合结束时记一次。
+- All non-public APIs enforce unified authentication; auth checks run against the **matched route**, so percent-encoded paths and absolute-form request targets cannot bypass them.
+- Device tokens can be revoked; revocation closes that device's active stream connections.
+- A single port demultiplexes TLS and plaintext HTTP by inspecting the first byte of each connection (`acceptTlsOnSamePort` in `access/tls.ts`), requesting—but not requiring—a client certificate on TLS. iPhone and Android pin the server certificate using the QR fingerprint and present a device-generated P-256 certificate (Android Keystore, backed by StrongBox when available; iPhone Secure Enclave, falling back to Keychain on simulators). For devices paired over TLS, the token is valid only on TLS connections presenting the certificate used during pairing (`DEVICE_CERTIFICATE_REQUIRED` in `auth.ts`); earlier paired devices bind once via `PUT /api/devices/me/certificate` and cannot swap certificates afterward.
+- Security audit log: Events including pairing, revocation, certificate binding, failed logins, link changes, setting changes, denied access, opening terminals, remote execution, revealing stored secrets, and webhook changes are appended to `<stateDir>/security-audit.jsonl` (mode `0600`, bounded entry count, `access/audit.ts`), read via `GET /api/security/events`, and shown under **Security log** in **Settings › Devices**. Records contain no session content.
+- Every API route is registered with its required capability (`read`, `chat`, `exec`, `admin`) in `access/capabilities.ts`. Browsers on unencrypted non-loopback connections receive only `read`; `chat` requires the owner to enable it in **Settings › Devices**. Encryption checks trust only TLS, loopback peers (including a local HTTPS front door), Tailscale addresses, and `--trust-network` CIDRs—never self-reported forwarding headers from other sources.
+- Pairing codes are single-use and short-lived; pairing request bodies are capped at 4 KB; rate-limit tables evict the oldest entries when full.
+- Out-of-project file reads follow the listener address: enabled by default on loopback, disabled on LAN or proxied access; credential and private key paths are always denied.
+- Settings files, access tokens, and cookie keys are written with mode `0600`; integration secret endpoints return only whether a secret is set.
+- Visual previews use opaque-origin sandboxing and strict CSP without injecting Riffet APIs.
+- Share artifacts are generated server-side; publishers receive only the rendered artifact and status, never local file paths.
+- Outbound redaction: Message bodies on share pages, as well as thoughts, commentary, tool titles and outputs, replies, and errors in IM cards, pass through a single redaction function (`settings/outbound-redaction.ts`) before leaving the server, replacing matched credentials with `[REDACTED:<type>]`. It matches known prefix formats (GitHub, OpenAI/Anthropic, AWS, Slack, Google keys, JWTs, PEM private key blocks, Bearer tokens, and URL userinfo or token query params) and assignments whose names contain `secret`, `token`, `password`, `api_key`, and similar identifiers, without entropy guessing—so every redaction has a clear reason, while featureless credentials can be missed. Whenever redaction hits on an outbound send, the server logs one line `[outbound-redaction] channel=… session=… count=… kinds=…` without logging original values; for IM, this logs once at turn end.
 
-## 已知缺口
+## Known gaps
 
-1. **部分连接仍是明文**：Mac App 访问服务器、两端预览网页的 WebView（地址里只带有效期 12 小时、限一个目录的令牌）、没有 HTTPS 的浏览器和旧版 App，经明文 HTTP 连接，同一网络上的攻击者可以嗅探其中的令牌与会话内容。浏览器经非回环的明文连接时，会话默认只有 `read`，`chat` 要机主在「设置 › 设备」开启，`exec` 与 `admin` 拒绝；经 TLS 配对的 iPhone 与 Android 设备令牌绑定设备证书，截获令牌后不能单独使用。仍用明文连接的设备，令牌被嗅探后可以冒充该设备。部署建议：Mac App 与浏览器只在回环、Tailscale、SSH 隧道或自带 TLS 的反向代理下使用；不要在不可信 Wi-Fi 上直接监听 `0.0.0.0`。服务器互联后，入口服务器的令牌被嗅探，会波及所有对它开了入站的服务器；在入口服务器本机的浏览器里打开对端的网页时走互联的加密隧道（TRANSPORT-SECURITY.md §3），从别的机器直连对端仍是明文。尚未完成的部分与分期见 [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §12。
-2. **没有设备权限分级**：所有设备令牌权限相同（`access/grants.ts` 的 `grantsFor` 对已配对设备返回全部能力）。能力表只用于限制明文浏览器和互联的服务器。计划中的按设备分级见 [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §6，尚未实现。
-3. **模型源密钥不在系统钥匙串**：目前只有 0600 文件；同用户下的其他进程、备份或误拷贝可以读取。计划中的 Keychain / libsecret 引用模型尚未实现，doctor 也不会提示。
-4. **审计记录不覆盖会话内容与命令内容**：安全审计流记录开终端、经 `/api/remote/exec` 远程执行（含命令）等事件；Agent 在会话里执行的命令不进入安全审计流，终端里输入的内容也不记。审计流不做防篡改，能写数据目录的进程可以改它；`server.log` 只用于诊断。
-5. **本机即最高权限**：能读数据目录或项目文件的进程不需要绕过 Riffet；服务不防御已在本机取得用户权限的攻击者。
-6. **Agent 提示注入**：会话内容、仓库文件与工具输出都会进入 Agent 上下文。Riffet 不承诺阻止模型被内容诱导执行命令；审批模式（`allowlist`、审批卡片）是主要控制点。
-7. **第三方 CLI 自身的安全边界**：Cursor、Codex、Claude Code、DSH、Droid、TRAE 的登录态、网络访问与命令执行由各自实现负责。
+1. **Some connections remain plaintext**: Mac app connections to the server, preview WebViews on desktop and mobile (carrying only a 12-hour token scoped to one directory), browsers without HTTPS, and legacy app versions connect over plaintext HTTP, allowing attackers on the same network to sniff tokens and session contents. Browsers over non-loopback plaintext HTTP default to `read` only (`chat` requires enabling in **Settings › Devices**; `exec` and `admin` are denied). TLS-paired iPhone and Android device tokens are bound to their device certificates and cannot be used standalone if intercepted, whereas tokens on plaintext connections can be replayed to impersonate that device. Deployment guidance: use the Mac app and browsers only over loopback, Tailscale, an SSH tunnel, or an HTTPS reverse proxy; do not bind `0.0.0.0` on untrusted Wi-Fi. With linked servers, sniffing an entry server's token affects every peer that allows inbound access from it; opening a peer's Web UI from a browser on the entry host tunnels over the encrypted link (`TRANSPORT-SECURITY.md` §3), while connecting directly to a peer from another machine remains plaintext. Remaining work and phases are tracked in [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §12.
+2. **No per-device permission tiers**: All device tokens carry full permissions (`grantsFor` in `access/grants.ts` returns all capabilities for paired devices). The capability table restricts only plaintext browsers and linked servers. Planned per-device scoping is described in [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §6 and is not yet implemented.
+3. **Model source keys are not in the system keychain**: Keys currently reside in mode-`0600` files and can be read by other processes under the same user, backups, or accidental copies. The planned Keychain / libsecret reference model is not yet implemented, and `riffet doctor` does not flag this.
+4. **Audit log does not cover session content or shell commands**: The security audit log records opening terminals and remote execution via `/api/remote/exec` (including the command), but commands run by agents inside sessions and keystrokes typed into terminals are not recorded. The audit log is not tamper-evident—any process able to write to the data directory can modify it—and `server.log` is for diagnostics only.
+5. **Local user is root-equivalent for Riffet**: Processes able to read the data directory or project files do not need to bypass Riffet; the server does not defend against an attacker who already holds local user privileges.
+6. **Agent prompt injection**: Session contents, repository files, and tool outputs enter the agent's context. Riffet does not guarantee preventing a model from being induced by content to run commands; permission modes (`allowlist`, approval cards) remain the primary control point.
+7. **Third-party CLI security boundaries**: Sign-in state, network access, and command execution within Cursor, Codex, Claude Code, DSH, Droid, and TRAE are governed by their own implementations.
 
-## 部署建议
+## Deployment recommendations
 
-- 默认只用回环监听；需要手机访问时优先 Tailscale 等加密覆盖网络。
-- 只配对自己控制的设备；不再使用时在设置里撤销设备令牌。
-- 不要把数据目录放进云盘同步；模型密钥与访问令牌都在里面。
-- 在共享机器上使用独立系统账号运行 Riffet。
-- 发现安全问题请按 [SECURITY.md](../SECURITY.md) 私下报告，不要在公开 issue 中贴令牌或会话内容。
+- Keep the default loopback listener when possible; prefer encrypted overlay networks such as Tailscale for phone access.
+- Pair only devices you control, and revoke device tokens in Settings when a device is retired.
+- Do not sync the data directory to cloud drives; it holds model keys and access tokens.
+- Run Riffet under a dedicated OS user account on shared machines.
+- Report security issues privately per [SECURITY.md](../SECURITY.md); never post tokens or session content in public issues.

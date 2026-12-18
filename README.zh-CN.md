@@ -44,7 +44,7 @@ Riffet 的目标是在完整保留原生终端能力的前提下，将结构化�
 
 ## 快速开始
 
-**Windows** · 已有服务器时直接用浏览器连接。本机运行请用 [WSL 2 安装指南](docs/guide/wsl.md)，在 Ubuntu 里安装，可添加 Windows 开始菜单快捷方式。
+**Windows** · 已有服务器时直接用浏览器连接。本机运行请用 [WSL 2 安装指南](docs/guide/wsl.zh-CN.md)，在 Ubuntu 里安装，可添加 Windows 开始菜单快捷方式。
 
 需要 macOS 或 Linux、Node.js 22.21+，并在主机上安装和登录 **Claude Code** 或 **Codex**（终端由随包内置的 `riffet-mux` 托管，基于 `libghostty-vt`；npm 包内置各平台二进制，源码构建会自动编译或拉取。`riffet-mux` 不可用时终端无法启动，`riffet doctor` 会给出修复命令：重装 npm 包、运行 `pnpm build:mux` 或设置 `RIFFET_MUX`）。
 
@@ -109,7 +109,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 - **@ 成员与统一收件箱**：在任意会话中通过 `@成员名` 提问或委派任务，成员在独立会话中处理，结果自动回传至当前对话；成员和会话需要你确认的操作、需要你选择的问题以及重要汇报汇总至收件箱并推送提醒。
 - **分享成员**：成员可导出为文件，在另一台服务器上或由其他人导入；密钥不进入文件，记忆逐条选择是否带上，导入前列出其中会执行的内容。
 
-成员可基于 Claude Code、Codex 等原生后端运行。每次执行均对应一条真实的 CLI 会话，可随时查看过程、中途介入或切换至终端接管。详见[团队与成员](docs/TEAM.md)。
+成员可基于 Claude Code、Codex 等原生后端运行。每次执行均对应一条真实的 CLI 会话，可随时查看过程、中途介入或切换至终端接管。详见[团队与成员](docs/TEAM.zh-CN.md)。
 
 <p align="center">
   <picture>
@@ -155,7 +155,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 - **外观与交互自定义**：支持多种界面风格与 6 套明暗独立的内置主题，并提供自定义主题编辑器（53 个语义颜色槽与 16 个终端 ANSI 色槽，保存后自动同步至所有设备）；字体、壁纸、图标包、Logo、头像、侧栏常驻项、会话界面组件显示、快捷键以及运行中回车行为（排队或引导）均可自定义。
 - **自定义 Provider、辅助模型与规则**：支持为 Agent 配置多套自定义 LLM Provider / 网关与动态模型源（如 LiteLLM）；可将**会话标题生成**、**跨 Agent 交接摘要**、翻译等旁路任务单独指定给低成本或低延迟的**辅助模型**（复用已有网关凭据）；支持自定义标题规则、跨 Agent 按条件注入并在上下文压缩后重注的**对话规则**、终端 Profile 以及空闲进程内存预算。
-- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中；插件在 Web、macOS、iPhone 和 Android 上按各端能显示的内容呈现。开发指南见[插件开发指南](docs/PLUGINS.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
+- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中；插件在 Web、macOS、iPhone 和 Android 上按各端能显示的内容呈现。开发指南见[插件开发指南](docs/PLUGINS.zh-CN.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -198,7 +198,7 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 
 **@ 调用说明**：「咨询」为只读会话，「修改」在独立 Git worktree 中运行并可编辑文件；凡具备 Riffet MCP 的 Agent 均可发起调用。
 
-除上述两个主力后端外，Riffet 还通过内置或官方插件支持 Cursor、Antigravity、TRAE CLI、DeepSeek Harness、Factory Droid、pi 与 Grok，完整范围与路径配置见[进阶用法](#进阶用法)；自定义后端可通过 [`@riffet/plugin-api`](docs/PLUGINS.md) 接入。
+除上述两个主力后端外，Riffet 还通过内置或官方插件支持 Cursor、Antigravity、TRAE CLI、DeepSeek Harness、Factory Droid、pi 与 Grok，完整范围与路径配置见[进阶用法](#进阶用法)；自定义后端可通过 [`@riffet/plugin-api`](docs/PLUGINS.zh-CN.md) 接入。
 
 ---
 
@@ -210,7 +210,7 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 | 至多一次投递 | 每条会话输入串行排队并设置写入栅栏，以转录或 Hook 回执确认送达；崩溃或超时进入 `uncertain` 态，不自动重发未确认消息 | `apps/server/src/native/dispatch.property.test.ts` |
 | 事务级断点续传 | 事件内容与同步进度在同一事务中落盘，客户端断线后从中断位置继续同步，不漏不重 | [同步协议 v3](docs/SYNC-V3.md) |
 | 上游版本回归验证 | 支持录制真实 CLI 会话回放（`pnpm record <cli> all --check`），并内置覆盖 5 种线协议的可控模拟 LLM 兼容测试套件（`pnpm cli:compat`） | `scripts/record.ts`、[CLI 兼容测试](docs/guide/cli-compat.md) |
-| 数据校验与恢复 | 事件日志只追加写入；启动时校验 SQLite 完整性，`riffet doctor` 排查缺失与孤儿记录，带校验备份可通过 `riffet restore` 还原 | [运行与维护](docs/guide/operations.md) |
+| 数据校验与恢复 | 事件日志只追加写入；启动时校验 SQLite 完整性，`riffet doctor` 排查缺失与孤儿记录，带校验备份可通过 `riffet restore` 还原 | [运行与维护](docs/guide/operations.zh-CN.md) |
 | 统一资源预算 | 缓存、存储与 CLI 进程上限集中定义并跨端共享；空闲 CLI 按最近使用时间与内存预算自动回收 | [性能规范](docs/guide/performance.md) |
 
 适用边界与已知取舍：
@@ -267,7 +267,7 @@ riffet restart --host 0.0.0.0 --auth
 riffet pair                    # 打印可达地址、5 分钟有效的一次性配对码与二维码
 ```
 
-手机端扫码完成配对，浏览器与 Mac 应用输入配对码。其他设备经明文 HTTP 打开的网页默认只读，Tailscale 直连与 HTTPS 不受此限。隧道与反向代理配置见[远程访问](docs/guide/remote-access.md)。
+手机端扫码完成配对，浏览器与 Mac 应用输入配对码。其他设备经明文 HTTP 打开的网页默认只读，Tailscale 直连与 HTTPS 不受此限。隧道与反向代理配置见[远程访问](docs/guide/remote-access.zh-CN.md)。
 
 ### 服务器互联
 
@@ -277,7 +277,7 @@ riffet link join <链接串>       # 在另一台上加入，也可粘贴至「�
 riffet link ssh devbox         # 端口不可达时经 SSH 互联
 ```
 
-每台服务器可独立控制是否允许对端操作本机，默认关闭；任一方解除链接即双向解除。详见[服务器链接](docs/SERVER-LINKS.md)。
+每台服务器可独立控制是否允许对端操作本机，默认关闭；任一方解除链接即双向解除。详见[服务器链接](docs/SERVER-LINKS.zh-CN.md)。
 
 <details>
 <summary><strong>其他已支持后端的能力范围与环境变量</strong></summary>
@@ -375,10 +375,10 @@ cd apps/macos
 
 ## 文档索引
 
-- **使用指南**：[对话、模型与会话](docs/guide/conversation.md) · [Cursor 原生会话与自定义网关](docs/guide/cursor.md) · [工作区、多格式预览与 Git](docs/guide/workspace.md) · [远程访问](docs/guide/remote-access.md) · [运行、部署与维护](docs/guide/operations.md) · [代码结构与前端约定](docs/guide/architecture.md) · [CLI 兼容测试](docs/guide/cli-compat.md) · [版本、发布与分发](docs/RELEASE.md)
-- **核心工作流**：[团队与成员](docs/TEAM.md) · [成员包](docs/MEMBER-PACKAGES.md) · [Webhook](docs/WEBHOOKS.md) · [任务看板](docs/TASK-BOARD.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [终端会话导入与交还](docs/TERMINAL-SESSIONS.md) · [侧边聊天](docs/DISCUSSIONS.md) · [模型对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
-- **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [工作室](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.md) · [主题系统](docs/THEMES.md)
-- **扩展与运维**：[扩展管理](docs/EXTENSIONS.md) · [插件开发指南](docs/PLUGINS.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux 终端宿主](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi 终端](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
+- **使用指南**：[对话、模型与会话](docs/guide/conversation.md) · [Cursor 原生会话与自定义网关](docs/guide/cursor.md) · [工作区、多格式预览与 Git](docs/guide/workspace.md) · [远程访问](docs/guide/remote-access.zh-CN.md) · [运行、部署与维护](docs/guide/operations.zh-CN.md) · [代码结构与前端约定](docs/guide/architecture.md) · [CLI 兼容测试](docs/guide/cli-compat.md) · [版本、发布与分发](docs/RELEASE.md)
+- **核心工作流**：[团队与成员](docs/TEAM.zh-CN.md) · [成员包](docs/MEMBER-PACKAGES.md) · [Webhook](docs/WEBHOOKS.md) · [任务看板](docs/TASK-BOARD.zh-CN.md) · [审阅发布与会话编排](docs/ORCHESTRATION.md) · [调用其他 Agent](docs/AGENT-CALLS.md) · [运行中会话引导](docs/STEER.md) · [终端会话导入与交还](docs/TERMINAL-SESSIONS.md) · [侧边聊天](docs/DISCUSSIONS.md) · [模型对话](docs/QUICK-CHAT.md) · [高亮与收藏](docs/MARKS.md) · [会话分享与 PDF 导出](docs/SHARES.md) · [用量与吞吐统计](docs/STATS.md)
+- **多端与通道**：[设计体系](docs/design/system/README.md) · [Web 设计契约](docs/WEB.md) · [macOS 客户端](docs/MACOS.md) · [Android 与移动端](docs/MOBILE.md) · [iPhone 客户端](docs/IOS.md) · [移动端终端](docs/MOBILE-TERMINAL.md) · [IM 通道](docs/design/channels.md) · [Riffet 浏览器](docs/BROWSER.md) · [工作室](docs/CODE-STUDIO.md) · [会话追踪](docs/TRACE.md) · [语音输入](docs/VOICE.md) · [设备操控与 Riffet MCP](docs/DEVICES.md) · [服务器链接](docs/SERVER-LINKS.zh-CN.md) · [主题系统](docs/THEMES.zh-CN.md)
+- **扩展与运维**：[扩展管理](docs/EXTENSIONS.zh-CN.md) · [插件开发指南](docs/PLUGINS.zh-CN.md) · [插件架构](docs/PLUGIN_ARCHITECTURE.md) · [riffet-mux 终端宿主](docs/RIFFET-MUX.md) · [Antigravity CLI](docs/ANTIGRAVITY.md) · [TRAE CLI](docs/TRAEX.md) · [Pi 终端](docs/PI.md) · [更新机制](docs/UPDATE.md) · [消息投递](docs/DELIVERY.md) · [同步](docs/SYNC-V3.md) · [安全模型](docs/SECURITY.zh-CN.md) · [传输与身份安全](docs/TRANSPORT-SECURITY.md)
 
 ## 致谢与许可证
 

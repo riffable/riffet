@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Every plugin extension point and static declaration has a public reference implementation
-// (docs/PLUGINS.md「参考实现」). Checks that table against the source: each key of `Contributions`
+// (docs/PLUGINS.md「Reference implementations」/ docs/PLUGINS.zh-CN.md「参考实现」). Checks both tables against the source: each key of `Contributions`
 // (packages/plugin-api/src/index.ts) and `PluginDeclarations` (packages/contracts/src/plugins.ts), and each
 // value of `COMMAND_MENUS`, has a row; a row names directories that exist and use what the row says, or says
-// why there is none yet ("暂无（…）"). Run by `pnpm check:plugins`.
+// why there is none yet ("None yet (...)" / "暂无（…）"). Run by `pnpm check:plugins`.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -36,13 +36,6 @@ const required = new Set([
   ...menus.map(menu => `commands.menus: ${menu}`),
 ]);
 
-const guide = read('docs/PLUGINS.md');
-const lines = guide.slice(guide.indexOf('### 参考实现')).split('\n');
-const end = lines.findIndex((line, index) => index > 0 && /^#/.test(line));
-const rows = (end < 0 ? lines : lines.slice(0, end)).filter(line => line.startsWith('| `'));
-const problems = [];
-if (!rows.length) problems.push('docs/PLUGINS.md has no「参考实现」table');
-
 const files = directory => {
   const out = [];
   const walk = path => {
@@ -58,34 +51,49 @@ const files = directory => {
 };
 const uses = (texts, key) => texts.some(text => new RegExp(`(?:^|[^\\w.])["']?${key}["']?\\s*\\??\\s*:`, 'm').test(text));
 
-const covered = new Set();
-for (const row of rows) {
-  const [names, references] = row.split('|').slice(1, 3).map(cell => cell.trim());
-  const keys = [...names.matchAll(/`([^`]+)`/g)].map(match => match[1]);
-  for (const key of keys) covered.add(key);
-  if (references.startsWith('暂无')) {
-    if (!/^暂无（.+）$/.test(references)) problems.push(`${keys.join(', ')}: say why there is no reference, as 暂无（…）`);
-    continue;
+function checkGuide(guidePath, heading, nonePrefix, nonePattern, noneLabel) {
+  const guide = read(guidePath);
+  const start = guide.indexOf(heading);
+  const lines = start < 0 ? [] : guide.slice(start).split('\n');
+  const end = lines.findIndex((line, index) => index > 0 && /^#/.test(line));
+  const rows = (end < 0 ? lines : lines.slice(0, end)).filter(line => line.startsWith('| `'));
+  if (!rows.length) {
+    problems.push(`${guidePath} has no ${heading} table`);
+    return;
   }
-  const directories = [...references.matchAll(/`([^`]+)`/g)].map(match => match[1]);
-  if (!directories.length) { problems.push(`${keys.join(', ')}: names no reference directory`); continue; }
-  const texts = [];
-  for (const directory of directories) {
-    if (!/^(?:plugins\/riffet|examples\/plugins)\/[^/]+$/.test(directory)) problems.push(`${directory}: a reference lives in plugins/riffet/ or examples/plugins/`);
-    else if (!existsSync(join(root, directory))) problems.push(`${directory}: does not exist`);
-    else texts.push(...files(directory).map(file => readFileSync(file, 'utf8')));
+  const covered = new Set();
+  for (const row of rows) {
+    const [names, references] = row.split('|').slice(1, 3).map(cell => cell.trim());
+    const keys = [...names.matchAll(/`([^`]+)`/g)].map(match => match[1]);
+    for (const key of keys) covered.add(key);
+    if (references.startsWith(nonePrefix)) {
+      if (!nonePattern.test(references)) problems.push(`${guidePath}: ${keys.join(', ')}: say why there is no reference, as ${noneLabel}`);
+      continue;
+    }
+    const directories = [...references.matchAll(/`([^`]+)`/g)].map(match => match[1]);
+    if (!directories.length) { problems.push(`${guidePath}: ${keys.join(', ')}: names no reference directory`); continue; }
+    const texts = [];
+    for (const directory of directories) {
+      if (!/^(?:plugins\/riffet|examples\/plugins)\/[^/]+$/.test(directory)) problems.push(`${guidePath}: ${directory}: a reference lives in plugins/riffet/ or examples/plugins/`);
+      else if (!existsSync(join(root, directory))) problems.push(`${guidePath}: ${directory}: does not exist`);
+      else texts.push(...files(directory).map(file => readFileSync(file, 'utf8')));
+    }
+    for (const key of keys) {
+      const menu = /^commands\.menus: (.+)$/.exec(key);
+      const ok = menu ? uses(texts, 'menus') && texts.some(text => text.includes(`'${menu[1]}'`) || text.includes(`"${menu[1]}"`)) : uses(texts, key);
+      if (!ok) problems.push(`${guidePath}: ${key}: none of ${directories.join(', ')} uses it`);
+    }
   }
-  for (const key of keys) {
-    const menu = /^commands\.menus: (.+)$/.exec(key);
-    const ok = menu ? uses(texts, 'menus') && texts.some(text => text.includes(`'${menu[1]}'`) || text.includes(`"${menu[1]}"`)) : uses(texts, key);
-    if (!ok) problems.push(`${key}: none of ${directories.join(', ')} uses it`);
-  }
+  for (const key of required) if (!covered.has(key)) problems.push(`${guidePath}: ${key}: no row in ${heading}`);
+  for (const key of covered) if (!required.has(key)) problems.push(`${guidePath}: ${key}: not an extension point or static declaration any more`);
 }
-for (const key of required) if (!covered.has(key)) problems.push(`${key}: no row in docs/PLUGINS.md「参考实现」`);
-for (const key of covered) if (!required.has(key)) problems.push(`${key}: not an extension point or static declaration any more`);
+
+const problems = [];
+checkGuide('docs/PLUGINS.md', '### Reference implementations', 'None yet', /^None yet \(.+\)$/, 'None yet (...)');
+checkGuide('docs/PLUGINS.zh-CN.md', '### 参考实现', '暂无', /^暂无（.+）$/, '暂无（…）');
 
 if (problems.length) {
   console.error(`plugin references: ${problems.length} problem(s)\n${problems.map(line => `  ${line}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`plugin references: every extension point has a reference (${required.size} keys, ${relative(root, join(root, 'docs/PLUGINS.md'))}).`);
+console.log(`plugin references: every extension point has a reference (${required.size} keys, ${relative(root, join(root, 'docs/PLUGINS.md'))} + ${relative(root, join(root, 'docs/PLUGINS.zh-CN.md'))}).`);

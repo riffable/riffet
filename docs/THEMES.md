@@ -1,238 +1,237 @@
-# Riffet 主题契约
+# Riffet theme contract
 
-本文是主题能力的实现契约，与 `docs/WEB.md`（web 体验）、`docs/MOBILE.md`（移动客户端）并列。
-内置 6 套主题：**Riffet（默认）/ Kiln / Sepia / Moss / Slate / Pencil**；
-在此之上，用户可以通过 Web 或 macOS 编辑器新增、复制和修改**自定义主题**。
+> 中文版：[THEMES.zh-CN.md](./THEMES.zh-CN.md)
 
-本文件是主题能力的唯一权威说明：结构、不变量、加主题的步骤、以及所有已知取舍。
+This document is the implementation contract for theming, alongside `docs/WEB.md` (Web experience) and `docs/MOBILE.md` (mobile clients).
+Six built-in themes ship with Riffet: **Riffet (default) / Kiln / Sepia / Moss / Slate / Pencil**;
+on top of them, users can create, duplicate, and edit **custom themes** through the Web or macOS editor.
 
-## 1. 一句话结构
+This file is the single source of truth for theming: architecture, invariants, steps to add a theme, and all known trade-offs.
 
-**`.dark` 决定「明暗」，`data-theme` 决定「哪套配色」，两者互不写入。**
+## 1. One-sentence architecture
 
-全仓库的 `dark:` 工具类都读取 `.dark`。「跟随系统」只切换明暗，所以选了 Kiln 的设备在入夜后会使用 Kiln 的深色配色。
+**`.dark` selects light vs. dark mode; `data-theme` selects which palette; neither writes to the other.**
+
+All `dark:` utility classes across the repository read `.dark`. "Follow system" toggles only light/dark mode, so a device using Kiln switches to Kiln's dark palette at night.
 
 ```css
-:root, [data-theme="riffet"]:not(.dark) { /* 默认主题，浅色 */ }
-.dark, [data-theme="riffet"].dark       { /* 默认主题，深色 */ }
+:root, [data-theme="riffet"]:not(.dark) { /* Default theme, light */ }
+.dark, [data-theme="riffet"].dark       { /* Default theme, dark */ }
 
 [data-theme="kiln"]:not(.dark) { /* … */ }
 [data-theme="kiln"].dark       { /* … */ }
 ```
 
-两个属性选择器同为 (0,2,0)，都高于 `.dark` / `:root` 的 (0,1,0)，且互斥 —— 所以带主题的页面在深色模式下解析到该主题的深色半套，而不是回退到默认主题。
+Both attribute selectors have specificity `(0,2,0)`, outranking `(0,1,0)` for `.dark` and `:root`, and are mutually exclusive—so themed pages in dark mode resolve to that theme's dark half rather than falling back to the default theme.
 
-自定义主题沿用同一协议：运行时把 `[data-theme="custom-…"]:not(.dark)` / `[data-theme="custom-…"].dark` 规则块注入 `<style id="riffet-custom-themes">`。因此 `ThemeSwatch`、终端和页面不需要知道主题来自 CSS 还是用户编辑。
+Custom themes follow the exact same protocol: at runtime, `[data-theme="custom-…"]:not(.dark)` and `[data-theme="custom-…"].dark` rule blocks are injected into `<style id="riffet-custom-themes">`. As a result, `ThemeSwatch`, the terminal, and pages do not need to know whether a theme came from CSS or user edits.
 
-## 2. 不变量
+## 2. Invariants
 
-### 2.1 由生成器或契约强制
+### 2.1 Enforced by generator or contract
 
-| 不变量 | 由谁保证 |
+| Invariant | Enforced by |
 |---|---|
-| **每套内置主题必须定义全部 53 个颜色角色**，明暗两半的角色集必须相同 | `scripts/gen-mobile-theme.ts` 的 `assertRoleContract()` / `assertRoles()`，不一致直接失败 |
-| 内置主题的颜色值只能是 `#hex` 或 `rgb(r g b / a)` | 同一个生成器：无法表达的形式（如 `oklch()`）会抛出 |
-| 每套内置主题的终端 ANSI 恰好 16 个槽位，且为 `#rrggbb` | 同一个生成器；来源是 `scripts/theme-ansi.ts`，三端生成物不允许手改 |
-| **自定义主题的结构**：id 为 `custom-[a-z0-9-]{8,64}`；53 个角色齐全且颜色为 `#rrggbb[aa]`；ANSI 恰好 16 个 `#rrggbb`；名称 1–60 字符；说明 ≤200 字符；名称/说明无控制字符；主题数 ≤50；序列化 ≤256KB | `packages/contracts/src/theme.ts` 的 `validateCustomThemes()` / `validateThemeLibrary()`；服务端用同一套规则拒绝，三端读取时重新校验 |
-| 自定义主题的 revision 是内容哈希，不是计数器；并发写以 409 拒绝 | `apps/server/src/themes/index.ts` |
-| 三端内置调色板与 ANSI 表逐值一致 | 同一个生成器输出的 Kotlin / Swift / Web 表，`pnpm gen:theme:check` 防止漂移 |
+| **Every built-in theme must define all 53 color roles**, with identical role sets in light and dark halves | `assertRoleContract()` / `assertRoles()` in `scripts/gen-mobile-theme.ts`; mismatches fail immediately |
+| Built-in theme color values may only be `#hex` or `rgb(r g b / a)` | Same generator; unrepresentable forms such as `oklch()` throw |
+| Every built-in theme has exactly 16 terminal ANSI slots formatted as `#rrggbb` | Same generator, sourced from `scripts/theme-ansi.ts`; generated files across all three clients must not be hand-edited |
+| **Custom theme structure**: ID matches `custom-[a-z0-9-]{8,64}`; all 53 roles present as `#rrggbb[aa]`; exactly 16 `#rrggbb` ANSI colors; name 1–60 chars; description ≤ 200 chars; no control characters in name/description; ≤ 50 themes; ≤ 256 KB serialized | `validateCustomThemes()` / `validateThemeLibrary()` in `packages/contracts/src/theme.ts`; the server rejects invalid payloads with the same rules, and all clients re-validate on read |
+| Custom theme `revision` is a content hash rather than a counter; concurrent writes fail with 409 | `apps/server/src/themes/index.ts` |
+| Built-in palettes and ANSI tables match value-for-value across all clients | Kotlin / Swift / Web tables emitted by the same generator; `pnpm gen:theme:check` prevents drift |
 
-### 2.2 设计约定
+### 2.2 Design conventions
 
-前两条对比度规则由 `scripts/check-theme-contrast.ts` 守护：`pnpm gen:theme` 与 `pnpm gen:theme:check`（CI）对每套内置主题的明暗两半逐条断言，违反即失败，没有豁免名单。校验的是 `--fg` 阶梯严格递减、`--fg`/`--fg-2`/`--fg-3` 对 `--bg` 的 4.5:1、状态色与 agent 色对 `--bg` 的 3:1、三组填充色前景；`--fg-4`（占位与禁用）只要求阶梯递减。界面风格不带颜色，不参与。`apps/web/src` 的裸色值与字号/圆角/层级字面量由 `pnpm check:design`（`scripts/check-design-rules.mjs`）拦截。其余几条没有自动校验，改动时需要自觉维持：
+The first two contrast rules are guarded by `scripts/check-theme-contrast.ts`: `pnpm gen:theme` and `pnpm gen:theme:check` (CI) assert every rule against both light and dark halves of every built-in theme, failing with no allowlist exemptions. It checks strictly decreasing `--fg` steps, ≥ 4.5:1 contrast for `--fg`/`--fg-2`/`--fg-3` on `--bg`, ≥ 3:1 for status and Agent colors on `--bg`, and the three filled-button foreground pairs; `--fg-4` (placeholders and disabled text) only requires descending step order. Interface styles carry no colors and are excluded. Raw colors and literal font-size/radius/z-index utilities in `apps/web/src` are blocked by `pnpm check:design` (`scripts/check-design-rules.mjs`). The remaining rules lack automated checks and must be maintained manually:
 
-- 文本阶梯严格递减（`--fg` > `--fg-2` > `--fg-3` > `--fg-4`），内置主题的正文与次要文本达到 WCAG AA（≥ 4.5:1），状态色与 agent 色 ≥ 3:1。
-- 填充色上的前景成对达标：`--accent-fg` / `--accent`、`--danger-fg` / `--danger`、`--primary-fg` / `--primary` ≥ 4.5:1。**自定义主题不受此约束**：编辑器只提示，不阻止保存。
-- `--line*` **不受**对比度门禁约束。这个仓库用近乎不可见的 hairline 分隔区域（见 `edge-*` 工具类），3:1 的边框会毁掉该设计。
-- 同一主题同一模式下，四个 `--agent-*` 必须互相可分辨。它们是后端身份而非装饰。
-- 组件里不得出现裸色值；`apps/web/src` 里也不得出现 `text-[Npx]`、`rounded-[Npx]`、`z-[N]`（字号走 `--text-*`，层级走 `--z-*`）。
-- `prefers-color-scheme` 只允许出现在 `lib/theme.ts` 与 `public/theme-init.js`。
+- Text steps decrease strictly (`--fg` > `--fg-2` > `--fg-3` > `--fg-4`); body and secondary text in built-in themes meet WCAG AA (≥ 4.5:1), and status/Agent colors meet ≥ 3:1.
+- Foregrounds on filled surfaces meet paired contrast: `--accent-fg` / `--accent`, `--danger-fg` / `--danger`, and `--primary-fg` / `--primary` ≥ 4.5:1. **Custom themes are exempt from this enforcement**: the editor warns without blocking save.
+- `--line*` is **exempt** from contrast gates. This repository separates regions with near-invisible hairlines (see `edge-*` utilities); 3:1 borders would break that design.
+- Within one theme and mode, the four `--agent-*` colors must be mutually distinguishable—they represent backend identities rather than decoration.
+- Components must not hardcode raw color values; `apps/web/src` must also avoid `text-[Npx]`, `rounded-[Npx]`, and `z-[N]` (use `--text-*` and `--z-*`).
+- `prefers-color-scheme` may appear only in `lib/theme.ts` and `public/theme-init.js`.
 
-## 3. 加一套内置主题
+## 3. Adding a built-in theme
 
-1. **CSS**：在 `apps/web/src/styles/index.css` 里加一对块，`[data-theme="<id>"]:not(.dark)` 与 `[data-theme="<id>"].dark`，各写满 53 个角色。
-   - 建议只从上游抄「页面底色 / 文本阶梯 / 强调色 / 三个状态色」，其余（`--bg-hover`、`--line*`、`*-soft`、`--diff-*`、`--toast`）按默认主题的同一套规则派生：分隔线是前景色加固定 alpha，`-soft` 是状态色加 alpha，diff 行是状态色按比例混进页面。
-   - 派生不是硬性要求，但偏离时要想清楚为什么。
-2. **目录**：在 `packages/contracts/src/theme.ts` 的 `WEB_BUILTIN_THEMES` 登记 ID 与名称，供 Web 选择器和助理主题目录共用。ID 须与 CSS 的 `data-theme` 一致，同时加入 `apps/web/public/theme-init.js` 的首屏内置主题表。在 `apps/web/src/lib/themes.ts` 的 `details` 补说明，借用配色时用 `credit` 注明来源与许可。
-3. **终端**：在 `scripts/theme-ansi.ts` 的 `BUILTIN_ANSI` 里加 16 个槽位。
-   - 上游若发布了 ANSI 表，沿用上游的定义。
-   - 上游没有的话，把它发布的 accent 铺到 6 个色相槽上 —— 16 个槽是**终端与外部程序的契约**（`git diff`、`ls` 读的就是它），必须互相可区分，这一点和应用配色不同。
-4. **移动端**：在 `AppPreferences.kt` 的 `ThemeId` 枚举里加一项。该枚举只提供选择器的 id / 名称 / 摘要与顺序；颜色来自生成物。
-5. **生成与验证**：
+1. **CSS**: add a `[data-theme="<id>"]:not(.dark)` and `[data-theme="<id>"].dark` pair in `apps/web/src/styles/index.css`, defining all 53 roles in each.
+   - Copy only page background, text steps, accent, and the three status colors from upstream, and derive the rest (`--bg-hover`, `--line*`, `*-soft`, `--diff-*`, `--toast`) using the default theme's rules: dividers are foreground with fixed alpha, `-soft` is status color with alpha, and diff rows mix status colors into the page at fixed ratios.
+   - Derivation is not a hard requirement, but any deviation needs an explicit reason.
+2. **Catalog**: register the ID and name in `WEB_BUILTIN_THEMES` inside `packages/contracts/src/theme.ts` for sharing between the Web picker and Assistant theme catalog. The ID must match CSS `data-theme`. Add it to the first-paint built-in theme list in `apps/web/public/theme-init.js`, and add description and optional `credit` (source and license when borrowing colors) to `details` in `apps/web/src/lib/themes.ts`.
+3. **Terminal**: add 16 slots in `BUILTIN_ANSI` inside `scripts/theme-ansi.ts`.
+   - Use upstream's ANSI table if it publishes one.
+   - Otherwise distribute its published accent across the 6 hue slots—the 16 slots form a **contract for terminals and external tools** (`git diff`, `ls`) and must stay mutually distinguishable, unlike app UI palettes.
+4. **Mobile**: add an entry to `ThemeId` in `AppPreferences.kt`. This enum only supplies picker IDs, names, summaries, and ordering; colors come from generated code.
+5. **Generate and verify**:
 
 ```bash
-pnpm gen:theme          # 重新生成 Kotlin / Swift / Web 调色板与 ANSI 表
-pnpm gen:theme:check    # CI 会跑；忘了生成就在这一步失败
+pnpm gen:theme          # Regenerate Kotlin / Swift / Web palettes and ANSI tables
+pnpm gen:theme:check    # Run in CI; fails if generation was skipped
 pnpm typecheck && pnpm test && pnpm build
 ```
 
-**不要手工编辑**这些生成文件：Kotlin `apps/mobile/shared/src/commonMain/kotlin/riffet/theme/RiffetTheme.kt`、macOS 和 iOS 的 `Riffet/Theme/RiffetTheme.swift`、Shared `packages/contracts/src/theme-builtins.generated.ts` 与 Web `apps/web/src/lib/theme-ansi.generated.ts`。它们都由 `scripts/gen-mobile-theme.ts` 从 CSS 与 `scripts/theme-ansi.ts` 生成。
+**Do not hand-edit** the generated files: Kotlin `apps/mobile/shared/src/commonMain/kotlin/riffet/theme/RiffetTheme.kt`, macOS and iOS `Riffet/Theme/RiffetTheme.swift`, Shared `packages/contracts/src/theme-builtins.generated.ts`, and Web `apps/web/src/lib/theme-ansi.generated.ts`. All of them are generated by `scripts/gen-mobile-theme.ts` from CSS and `scripts/theme-ansi.ts`.
 
-## 4. 自定义主题（服务端共享）
+## 4. Custom themes (server-shared)
 
-### 4.1 分工
+### 4.1 Responsibility split
 
-主题库是**服务端状态**，选择是**设备本地偏好**：
+The theme library is **server state**, while theme selection is a **device-local preference**:
 
-- 哪些主题存在、各自长什么样：`<stateDir>/themes.json`，通过 `GET /api/themes` / `PUT /api/themes` 共享给所有设备；`themes.json` 也纳入备份的 `included` 列表。
-- 这台设备显示哪一套：Web `localStorage`、macOS `UserDefaults`、移动端平台 preferences。和字号一样，不同步。
+- Which themes exist and how each looks: stored in `<stateDir>/themes.json`, shared across all devices via `GET /api/themes` and `PUT /api/themes`; `themes.json` is also included in the backup `included` list.
+- Which theme this device displays: Web `localStorage`, macOS `UserDefaults`, mobile platform preferences. Like font size, selection does not sync.
 
-一套自定义主题是自包含的：53 个颜色角色 × 明暗 + 16 个 ANSI 槽 × 明暗，全部显式存储。任何客户端都不需要回退表，也不需要从主题色派生 ANSI。
+A custom theme is self-contained: 53 color roles × light/dark + 16 ANSI slots × light/dark, all stored explicitly. No client needs fallback tables or ANSI derivation from UI colors.
 
-### 4.2 Wire 格式
+### 4.2 Wire format
 
-定义在 `packages/contracts/src/theme.ts`，Kotlin 端的 `riffet.contracts.Theme*` 是同一份契约：
+Defined in `packages/contracts/src/theme.ts`, matched by `riffet.contracts.Theme*` in Kotlin:
 
 ```ts
 interface CustomTheme {
   id: string;            // custom-<uuid>
-  name: string;          // 1–60 字符
-  description?: string;  // ≤200 字符
+  name: string;          // 1–60 chars
+  description?: string;  // ≤ 200 chars
   palette: { light: Record<ThemeRole, string>; dark: Record<ThemeRole, string> };
-  ansi: { light: string[]; dark: string[] };   // 各 16 个 #rrggbb
-  seed?: { points: { hue: number; radius: number }[]; softness: number; blend?: number };  // 画板状态，1–3 个点
-  gradient?: { light: { colors: string[]; angle: number }; dark: { colors: string[]; angle: number }; blend?: number }; // 可选窗口/侧栏渐变（2–3 个 #rrggbb + 0–360°）与主卡片透底（0–1，缺省 0.25）
+  ansi: { light: string[]; dark: string[] };   // 16 #rrggbb strings each
+  seed?: { points: { hue: number; radius: number }[]; softness: number; blend?: number };  // Canvas state, 1–3 points
+  gradient?: { light: { colors: string[]; angle: number }; dark: { colors: string[]; angle: number }; blend?: number }; // Optional window/sidebar gradient (2–3 #rrggbb + 0–360°) and main card translucency (0–1, default 0.25)
 }
 interface ThemeLibrary { version: 1; revision: string; themes: CustomTheme[]; }
 interface ThemeLibraryUpdate { expectedRevision: string; themes: CustomTheme[]; }
 ```
 
-角色键是不带 `--` 的名字（`bg`、`bg-sidebar`、`chart-1`）。生成 CSS 时统一拼 `--`，因此变量名无法注入；颜色只允许 hex，注入路径就此封闭。
+Role keys omit the `--` prefix (`bg`, `bg-sidebar`, `chart-1`). CSS generation prepends `--` uniformly so variable names cannot be injected; colors accept hex only, closing CSS injection paths.
 
-### 4.3 并发与故障
+### 4.3 Concurrency and failure handling
 
-- `PUT` 发送整库与 `expectedRevision`。revision 不匹配时返回 `409 THEME_CONFLICT`，`details.revision` 是服务端当前值；内容完全相同的重试是幂等的。
-- 编辑器遇到 409 提供「重新加载最新版」或「以本地版本覆盖」。
-- 写入串行化，落盘用临时文件 + rename；损坏的 `themes.json` 抛 `THEME_STORAGE_CORRUPT`，**绝不覆盖原文件**。
-- 所有客户端都是**本地缓存优先**：首帧同步读缓存，网络同步在后台。拉取失败保留缓存与当前选择。
-- 只有一次**成功的**拉取才能证明某个自定义 id 已不存在；此时才把它回退到 Riffet。缓存读到的 id 不能被猜测性地丢弃。
+- `PUT` sends the entire library with `expectedRevision`. Mismatches return `409 THEME_CONFLICT` with the server's current `details.revision`; identical retries are idempotent.
+- On 409, the editor offers "Reload latest" or "Overwrite with local version".
+- Writes are serialized and persisted via temporary file + rename; a corrupted `themes.json` throws `THEME_STORAGE_CORRUPT` and **never overwrites the file**.
+- All clients are **local-cache first**: first frame reads cache synchronously while network sync runs in the background. Failed fetches retain cached data and the current selection.
+- Only a **successful** fetch may conclude that a custom ID no longer exists and fall back to Riffet. Cached IDs are never discarded speculatively.
 
-缓存位置：
+Cache locations:
 
-| 客户端 | 缓存 | 选择 |
+| Client | Cache | Selection |
 |---|---|---|
 | Web | `localStorage["riffet.theme.library.v1"]` | `localStorage["riffet.theme.id"]` |
-| macOS | `~/Library/Application Support/Riffet/themes/<hash>.json`（按 serverKey 分文件） | `UserDefaults["riffet.theme-id"]` |
-| 移动端 | `LocalFiles` 下的 `themes/<hash>.json`（按 `api.baseUrl` 分文件） | `PreferenceKeys.THEME_ID` |
+| macOS | `~/Library/Application Support/Riffet/themes/<hash>.json` (keyed by serverKey) | `UserDefaults["riffet.theme-id"]` |
+| Mobile | `themes/<hash>.json` under `LocalFiles` (keyed by `api.baseUrl`) | `PreferenceKeys.THEME_ID` |
 
-### 4.4 编辑器与预览
+### 4.4 Editor and preview
 
-- 编辑只在 Web 与 macOS，移动端只展示和选择。
-- 入口在配色列表里：末尾的「新建主题」以当前正在显示的配色（内置、插件或自定义）为底稿，保存后本机直接选中它；自定义主题卡片上的编辑按钮打开编辑，删除（需确认）在编辑框底部。明暗两个页签；53 个角色分组展示；ANSI 收在「终端颜色」折叠区。macOS 的「主题」页是同一流程（新建卡片、卡片上的编辑按钮）。
-- 两端编辑器都以 Arc 式画板为主入口（Web `apps/web/src/lib/theme-seed.ts`，macOS `apps/macos/Riffet/Theme/ThemeSeed.swift` 逐行移植，同一 seed 得到同一组 hex 与渐变，跨端「手改过的角色」判断才一致）：角度是 OKLCH 色相，离中心的距离是用色量；1 个点绘制纯色窗口外框与侧栏，2–3 个点自动生成柔和的窗口/侧栏画布渐变（2 点按连线方向线性渐变，3 点为线性双角叠垂直椭圆漫射），主内容区与停靠侧板默认以 `blend = 0.25` 柔和透出背后的同一张整窗渐变（`0` 为纯色纸面，`1` 为整窗通铺），拖第一个点时其余点跟着转，⟳ 在邻近、三分、互补/分裂互补之间切换；两条滑块分别是「柔和度」（浅色离纯白、深色离纯黑的距离）与多点渐变时出现的「透底」（主卡片透明程度）。预览是一个缩小的 Riffet 窗口（侧栏、对话、diff、输入框）。画板只重绘表面、文本、分隔线、主要操作、强调色、提示条与 `chart-1`，状态、diff、agent、其余图表和 ANSI 保持草稿原值；文本按对比度阈值自动调整明度。53 个角色收进「逐项调整」，手改过的角色（与上一个 `seed` 的派生值不同）在画板重绘时保留；手改 `bg-sidebar` 会清除画布渐变。
-- `seed` 只供编辑器重新打开画板，`palette` 与可选 `gradient` 是唯一的绘制来源，各端不从 `seed` 派生；Kotlin 契约与 macOS 缓存原样带着它们，保存不会丢。
-- 预览是**局部**的：Web 在对话框内注入 `preview-<id>` 的规则块，macOS 用草稿 `Palette` 作用在一个预览卡片的环境里。两者都不改全局 `<html>` / 正在运行的主题。
-- 保存前跑结构校验；失败时列出具体字段。对比度按固定配对显示比值与阈值，**只警告**，低对比度主题仍可保存；服务端不检查对比度。
+- Editing is available only on Web and macOS; mobile displays and selects themes only.
+- Entry point is in the palette list: "New theme" at the end starts from the currently displayed palette (built-in, plugin, or custom) and selects the new theme locally on save; custom theme cards expose an edit button, with delete (confirming first) at the bottom of the edit modal. Light and dark tabs organize all 53 roles in groups, with ANSI collapsed under "Terminal colors". The macOS Themes page follows the same flow (new card and per-card edit button).
+- Both editors open on an Arc-style color pad (Web `apps/web/src/lib/theme-seed.ts`, ported line-for-line in macOS `apps/macos/Riffet/Theme/ThemeSeed.swift` so identical seeds yield identical hex values and gradients, keeping cross-client "manually edited role" detection consistent): angle is OKLCH hue, distance from center is chroma; 1 point paints a solid window frame and sidebar, while 2–3 points generate a smooth window/sidebar canvas gradient (linear gradient along the connecting axis for 2 points, dual-corner linear plus perpendicular ellipse diffusion for 3 points), and the main content card and docked panels gently blend the same full-window gradient behind them at `blend = 0.25` by default (`0` for solid paper, `1` for full-window wash). Dragging the first point rotates the others, and `⟳` cycles between analogous, triadic, and complementary/split-complementary harmonies. Two sliders control "Softness" (distance from pure white in light mode and pure black in dark mode) and "Blend" (main card translucency, shown for multi-point gradients). Preview renders a scaled Riffet window (sidebar, conversation, diff, composer). The color pad updates surfaces, text, hairlines, primary actions, accent, callouts, and `chart-1`, leaving status, diff, Agent, remaining charts, and ANSI unchanged from the draft; text lightness adjusts automatically to meet contrast thresholds. All 53 roles sit under "Adjust individually": roles manually edited away from the previous `seed` derivation are preserved across color-pad drags, while manually editing `bg-sidebar` clears the canvas gradient.
+- `seed` is used only when reopening the color pad in the editor; `palette` and optional `gradient` are the sole rendering sources and clients do not derive colors from `seed`. Kotlin contracts and macOS caches carry them verbatim so saves never drop them.
+- Previews are **scoped**: Web injects a `preview-<id>` rule block inside the dialog, and macOS applies a draft `Palette` to a single preview card environment. Neither mutates global `<html>` or the active theme.
+- Structural validation runs before saving, listing specific failing fields. Contrast checks display ratios and thresholds for fixed pairs as **warnings only**—low-contrast themes can still be saved, and the server does not check contrast.
 
-### 4.5 revision 与重绘
+### 4.5 Revision and redraw
 
-自定义主题的 revision 进入所有以主题为键的缓存与重绘键：Web 终端 effect 依赖、macOS `PaletteCache.Key` / 终端外观 key / transcript 风格签名、移动端 `remember(entry, dark)`。没有它，用同一个 id 修改主题后界面不会刷新。
+Custom theme `revision` feeds every theme-keyed cache and redraw key: Web terminal effect dependencies, macOS `PaletteCache.Key` / terminal appearance key / transcript style signature, and mobile `remember(entry, dark)`. Without it, editing a theme under the same ID would not refresh UI components.
 
-## 5. 首屏防闪
+## 5. First-paint flash prevention
 
-`apps/web/public/theme-init.js` 是阻塞脚本，在首次绘制前写好 `data-theme`、`.dark`，并把本地缓存中的自定义主题规则注入 `<head>`。
+`apps/web/public/theme-init.js` is a blocking script that sets `data-theme`, `.dark`, and cached custom theme CSS rules into `<head>` before first paint.
 
-四端读取已下架的内置主题 ID 时会静默选中 Riffet，保留设备的明暗模式。Web 的首屏脚本和应用加载后的设置使用同一个默认主题。Web、macOS 和 Android 支持按现有机制解析已保存的自定义主题。
+All four clients silently select Riffet while keeping the device's light/dark mode when encountering a removed built-in theme ID. Web's first-paint script and hydrated settings share the same default theme. Web, macOS, and Android resolve saved custom themes via their existing mechanisms.
 
-一个已踩过的坑：构建产物里 `<link rel="stylesheet">` **排在**这个脚本之后，所以脚本第一次同步执行时读不到 `--bg`。浏览器工具栏颜色因此改为监听样式表的 `load` 事件后再取 —— 会阻塞渲染的样式表在首次绘制前就会触发 `load`，所以没有引入闪烁。改这个文件时别把它退回成「同步读一次」。
+Known pitfall: in the built output, `<link rel="stylesheet">` appears **after** this script, so `--bg` is not yet readable during synchronous script execution. Browser toolbar chrome color therefore updates in the stylesheet's `load` event listener—render-blocking stylesheets fire `load` before first paint, introducing no flash. Do not revert this file to a single synchronous read.
 
-### 多服务器
+### Multi-server
 
-主题选择属于 C 类偏好，内置目录随客户端发布，旧 ID 在本地读取时回退。自定义主题库仍从入口服务器读取。
+Theme selection is a Type C preference: the built-in catalog ships with the client and legacy IDs fall back locally, while the custom theme library is read from the entry server.
 
-Mac：L，本机原生设置从四端共用的配色源生成内置目录。
+On Mac (Type L), native settings generate the built-in catalog from the same palette source shared by all four clients.
 
-## 6. 已知取舍
+## 6. Known trade-offs
 
-- **自定义主题仍要交满 53 个角色，没有种子色派生。** 编辑器从一套内置主题复制开始，而不是让用户选几个颜色再自动铺开；因此也不存在 primitive/semantic 两层拆分。将来若做「只交几个种子色」，那一层才开始有价值。
-- **主题选择是设备本地的**，web 存 `localStorage`、macOS 存 `UserDefaults`、移动端存平台 preferences，都不同步到服务端。这与 `display-settings.ts` 的既有决策一致：一台设备的字号/配色不是另一台设备的事。
-- **v1 不做**：移动端编辑入口、主题导入/导出、服务端主动推送（SSE）、从 53 个角色自动派生 ANSI、主题继承/覆盖层、按项目绑定主题、高对比模式。
-- **`oklch()` 暂不支持**。Tailwind v4 与 shadcn 生态已转向 oklch；内置主题仍以 `#hex` / `rgb()` 书写，自定义主题的 wire 格式只接受 hex。将来若要导入社区主题，需要先给生成器加转换（色域外还需一个 clamp 策略）。
-- **没有高对比模式。** 调研结论是它应当做成 `data-contrast` 正交轴而不是第 7 套主题（对比度是维度，不是风格），但那需要重推背景/文本/线三组阶梯，本轮未做。
-- **Kiln 主题的 `--fg-4` 不在 Anthropic 的令牌里**：它的阶梯止于 `text-500`，第 4 级是按同一规则向页面混合派生的。
-- **`--fg-4` 不承载信息**：它在默认主题上只有约 2:1，只用于装饰性占位。约定是「它必须比 `--fg-3` 更淡」，不是「它可读」。
-- **Kiln 的浅色强调色按对比度调整。** 黏土橙 `#d97757` 在象牙底上是 2.96:1，用二分搜索求出达到 4.5:1 所需的最小压暗量，得到 `#ab5e45`（4.51:1）。
-- **填充色上的前景（`--accent-fg` / `--danger-fg`）按对比度选择。** 白色达到 4.5:1 就用白色，否则用该主题深色半套的 `--bg`，仍不足时压暗到达标。所有深色半套的强调色按钮和 Riffet 浅色半套的危险按钮都用深色字。门槛适用于静止态。
-- **提示条跟随主题的浮层底色，`--toast` 只剩 web 工具提示在用。** 提示条与弹层同用 `--bg-elevated`（Mac 为 `bgPopover`）和主题自己的 `--success` / `--danger`。`--toast-success` / `--toast-danger` 不再被任何界面使用，编辑器也不再展示，只为兼容已保存的主题和旧客户端而保留在契约里。
-- **`--agent-*` 的基准值按明暗取自 Riffet 的后端标识色。** 各套浅色主题可微调到 3:1，深色主题沿用基准值。
-- **没有 GitHub 主题，这是有意的。** Riffet 自己的配色当初就是照着 Primer 调的（浅色侧栏 `#f7f8fa` 与 Primer 的 `#f6f8fa` 每通道只差 1），而且终端 ANSI 本来就是 Primer 的。实测：两者浅色的「页面底色 + 卡片 + 弹层」**逐字节相同**，终端 16 色也完全相同——切过去只有强调色在变。把 GitHub 改得不一样就得偏离它自己发布的配色，那它也就不叫 GitHub 了，所以选择去掉而不是硬凑差异。若要重新加回，必须给出与 Primer 的可见差异，而不是原样收录。
-- **`--line*` / `--bg-hover` / `--bg-active` 在深色下也按各主题前景色派生。** 实现时这几个角色一度被写成固定的 `rgb(255 255 255 / …)`，导致所有深色主题在这 5 个角色上逐字节相同 —— 等于没被主题化。默认主题（Riffet）例外：它保持改造前的原值，以兑现「改造后默认主题逐像素不变」。
-- **Kiln 的色值来自 Anthropic 自己的产品**，不是第三方移植：界面面与文本阶梯取自 `docs.claude.com` 内联的 Anthropic 设计令牌（`--bg-000..500`、`--text-000..500`、`--accent-*`、`--danger-*`），强调色与状态色取自本机 Claude Code 二进制里的主题对象。色值本身通常不受版权保护；主题最初借用「Claude」作名，2026-10-26 已按性格改名为 **Kiln（窑）**，色值不变，旧存档 id `claude` 会迁移到 `kiln`。
-- **Sepia / Moss / Slate / Pencil 是 Riffet 按 Kiln 的配方推导的阅读配色**。纸底色度 ≤ 6（Sepia 例外，有意更暖），正文是接近无彩的墨（约 12–14:1），`--fg-2` 保持约 9–10:1，`--fg-3` 刚过 4.5:1；一个中饱和的强调色，状态色深而沉；卡片与弹层用纯白（Sepia 用 `#fffdf8`）。这几套之间只差纸的冷暖和强调色。其余角色全部按本文的派生规则推出，对比度门槛逐项达标。
-  正文墨不取纯墨：六套内置主题的 `--fg` 都从纯墨向纸收 10%（深色 12%），整屏的黑白对比不再发硬，阶梯与
-  4.5:1 门槛不变。Kiln 的 `--fg` 因此不再是 Anthropic 令牌的原值。
-- **Pencil 的强调色是无彩的。** `--accent` 在浅色下是 `#2a2a2a`，与正文几乎同色；正文链接（`.md a` 只靠颜色、不加下划线）、运行中转圈、选中和收藏态因此只能靠形状和位置区分。需要彩色强调时用 Slate。
-- **Kiln 主题的 `--accent` 与 `--agent-claude` 不相等，这是有意的，不是漏改。** 两者同源（Anthropic 品牌黏土橙 `#d97757`），但**职责不同、门槛不同**：`--accent` 承载正文大小的链接文字，必须 4.5:1，所以在象牙底上被压到 `#ab5e45`；`--agent-claude` 只是一个标记点，只需 3:1，所以留在 `#d77656`（几乎是原色）。同一个源色在两个门槛下解析成两个值，这个差异是有理由的。深色下 `--accent` 原值 `#d97757` 就有 5.90:1，无需调整。
-- **默认主题的终端配色与应用强调色不一致。** 它的终端 ANSI 沿用改造前的 Primer 配色，蓝色是 `#0969da`；而应用强调色是靛蓝 `#3867f0`。这个不一致在主题能力之前就存在（当时只有一套终端配色），本轮**刻意保留**以免改动既有用户看惯的 `git diff` 配色。若要统一，把 `scripts/theme-ansi.ts` 里的默认表换成从 `--accent` 派生即可。
+- **Custom themes still store all 53 roles with no seed-only theme format.** The editor clones a built-in theme rather than storing only a few seed colors to expand at runtime, so there is no primitive/semantic split yet. That split becomes worthwhile if seed-only themes are added later.
+- **Theme selection is device-local**: `localStorage` on Web, `UserDefaults` on macOS, platform preferences on mobile—never synced to the server, matching `display-settings.ts` (one device's font size or palette is independent of another's).
+- **Deferred from v1**: mobile theme editor, theme import/export, server push (SSE) for theme updates, automatic ANSI derivation from the 53 roles, theme inheritance/overlays, per-project theme binding, and high-contrast mode.
+- **`oklch()` is not supported yet.** Tailwind v4 and shadcn have moved toward oklch, while built-in themes use `#hex` / `rgb()` and custom themes accept hex only. Supporting community theme imports later will require generator conversion plus an out-of-gamut clamping policy.
+- **No high-contrast mode.** Research concluded it should be an orthogonal `data-contrast` axis rather than a 7th theme (contrast is a dimension, not a style), requiring re-deriving background, text, and hairline steps; omitted in this pass.
+- **Kiln's `--fg-4` is not in Anthropic's tokens**: that ladder ends at `text-500`, so step 4 is derived toward the page background by the same rule.
+- **`--fg-4` carries no semantic information**: it sits around 2:1 on the default theme for decorative placeholders. The invariant is "fainter than `--fg-3`", not readability.
+- **Kiln's light accent is contrast-adjusted.** Clay orange `#d97757` measures 2.96:1 on ivory; binary search for the minimal darkening reaching 4.5:1 yields `#ab5e45` (4.51:1).
+- **Filled-surface foregrounds (`--accent-fg` / `--danger-fg`) are chosen by contrast.** White is used if it reaches 4.5:1; otherwise the theme's dark `--bg` is used, darkened further if needed. All dark-mode accent buttons and Riffet's light danger button use dark text. Thresholds apply to the resting state.
+- **Toasts follow the theme's elevated surface; `--toast` remains only for Web tooltips.** Toasts and popovers share `--bg-elevated` (`bgPopover` on Mac) with the theme's `--success` / `--danger`. `--toast-success` and `--toast-danger` are no longer used in UI or shown in the editor, kept in the contract solely for older saved themes and older clients.
+- **`--agent-*` base values derive from Riffet's light/dark backend identity colors.** Light themes may tweak slightly to reach 3:1; dark themes use the base values directly.
+- **No GitHub theme, intentionally.** Riffet's own default palette was originally tuned against Primer (light sidebar `#f7f8fa` vs Primer's `#f6f8fa` differs by 1 per channel), and its terminal ANSI is already Primer's. Measured side-by-side, light page, card, and popover surfaces were **byte-identical** and all 16 terminal colors were identical—switching changed only the accent. Altering GitHub to force a difference would stop making it GitHub, so it was removed instead of inventing artificial differences. Re-adding it requires visible distinction from Primer rather than copying it verbatim.
+- **`--line*` / `--bg-hover` / `--bg-active` in dark mode also derive from each theme's foreground.** These roles were briefly hardcoded to `rgb(255 255 255 / …)`, making all dark themes byte-identical on those 5 roles. The default Riffet theme is the exception, keeping its pre-refactor values to preserve pixel-for-pixel compatibility.
+- **Kiln's colors come from Anthropic's own products**, not a third-party port: surfaces and text steps come from Anthropic design tokens inlined on `docs.claude.com` (`--bg-000..500`, `--text-000..500`, `--accent-*`, `--danger-*`), and accent/status colors come from the theme object in the local Claude Code binary. Color values themselves are generally not copyrightable. Originally named "Claude", the theme was renamed **Kiln** on 2026-10-26 without changing color values; legacy saved ID `claude` migrates to `kiln`.
+- **Sepia / Moss / Slate / Pencil are reading palettes derived by Riffet from Kiln's recipe.** Paper chroma ≤ 6 (except Sepia, intentionally warmer), body ink nearly neutral (~12–14:1), `--fg-2` ~9–10:1, `--fg-3` just above 4.5:1, a medium-chroma accent, deep muted status colors, and pure white cards/popovers (`#fffdf8` for Sepia). These four differ only in paper warmth and accent; all remaining roles follow this document's derivation rules and pass every contrast gate. Body ink avoids pure black: across all six built-in themes, `--fg` is pulled 10% toward the paper (12% in dark mode) to soften full-screen contrast while keeping step order and the 4.5:1 threshold intact. Kiln's `--fg` therefore differs from the raw Anthropic token.
+- **Pencil's accent is achromatic.** `--accent` in light mode is `#2a2a2a`, nearly identical to body text, so prose links (`.md a` without underlines), active spinners, selection, and favorites rely on shape and position. Use Slate when a chromatic accent is preferred.
+- **Kiln's `--accent` and `--agent-claude` intentionally differ.** Both share the same origin (Anthropic clay orange `#d97757`), but **serve different roles with different contrast gates**: `--accent` carries body-sized links requiring 4.5:1 and darkens to `#ab5e45` on ivory, whereas `--agent-claude` is a marker dot requiring only 3:1 and stays at `#d77656` (nearly unmodified). In dark mode, raw `#d97757` already achieves 5.90:1 and needs no adjustment.
+- **The default theme's terminal palette differs from the app accent.** Its terminal ANSI uses the pre-refactor Primer palette (`#0969da` blue), whereas the app accent is indigo `#3867f0`. That mismatch predated theming (when only one terminal palette existed) and is **deliberately kept** to avoid altering familiar `git diff` colors for existing users. Unifying them only requires deriving the default table in `scripts/theme-ansi.ts` from `--accent`.
 
-## 7. 插件外观
+## 7. Plugin appearance
 
-插件（见 [PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md)）可以提供配色、字体、背景，以及把它们组合起来的预设。它独立于 §4 的主题库：不写入 `themes.json`，`GET/PUT /api/themes` 的语义不变，内置主题仍由 `gen:theme` 生成，没有服务端时默认外观照常显示。插件配色不占用 `custom-…` id，也不会被用户编辑覆盖；卸载插件不会删除用户创建的主题。
+Plugins (see [PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md)) can provide palettes, fonts, backgrounds, and presets combining them. This sits separately from the §4 theme library: it never writes to `themes.json`, `GET/PUT /api/themes` semantics stay unchanged, built-in themes remain generated by `gen:theme`, and default appearance works without a server. Plugin palettes never use `custom-…` IDs and cannot be overwritten by user edits; uninstalling a plugin never deletes user-created themes.
 
-### 7.1 声明与目录
+### 7.1 Declarations and catalog
 
-manifest 的 `contributes.appearance`（类型在 `packages/contracts/src/appearance.ts`），声明 ID 为 `<插件 id>/<名称>`，所有路径都在包内的 `assets/` 下：
+Manifest `contributes.appearance` (types in `packages/contracts/src/appearance.ts`) uses declaration IDs formatted as `<plugin-id>/<name>`, with all asset paths under `assets/` inside the package:
 
-| 种类 | 内容 |
+| Kind | Contents |
 |---|---|
-| `palettes` | `asset` 是一份 JSON，结构与一套 `CustomTheme` 完全相同（53 个角色 × 明暗 + 各 16 个 ANSI）；服务端用 `validateCustomThemes` 校验，其中的 `id` 与 `name` 被忽略，配色以声明 ID 标识 |
-| `fonts` | `role` 为 `ui` 或 `mono`；`family` 是字体文件自带的族名；`files[]` 为 woff2（可带 `weight`、`style`、`unicodeRange`）；`fallback` 是回退族名；`license` 见下 |
-| `backgrounds` | 图片资产（及可选深色模式 `darkAsset`）、`areas`（目前只有 `workbench`）、`opacity`、`fit`（`cover`、`tile` 或 `contain`）、`placement`（`overlay` 默认纸纹覆层，或 `underlay` 垫在界面底层）、`position`（对齐位置，如 `center`、`bottom-right`）、`surfaceOpacity`（`underlay` 时主卡片不透明度，0–1，缺省 0.86）、`license` |
-| `logos` | 品牌标志图片资产（PNG/JPEG/WebP/SVG，≤512 KB）与可选深色模式 `darkAsset`、`license`；目前由 Web 消费（替换 `BrandMark`、`LiveBrandMark` 与标签页 favicon，SVG 资产以沙箱响应头返回并仅通过 `<img>` 绘制） |
-| `presets` | 引用配色、字体、背景、标志的声明 ID，可以来自别的插件 |
-| `iconPacks` | `id`、`title`、`asset`；资产为单色矢量 JSON，Android 在设置 → 外观 → 界面图标中选择，见 §7.5 |
+| `palettes` | `asset` is a JSON file matching `CustomTheme` structure (53 roles × light/dark + 16 ANSI colors each); validated on the server by `validateCustomThemes`, ignoring `id` and `name` inside the JSON and identifying the palette by its declaration ID |
+| `fonts` | `role` (`ui` or `mono`), `family` (font family name inside the font file), `files[]` in `woff2` (with optional `weight`, `style`, `unicodeRange`), `fallback` family name, and `license` (see below) |
+| `backgrounds` | Image asset (plus optional `darkAsset`), `areas` (currently `workbench` only), `opacity`, `fit` (`cover`, `tile`, or `contain`), `placement` (`overlay` default paper grain overlay, or `underlay` behind the UI), `position` (alignment such as `center`, `bottom-right`), `surfaceOpacity` (main card opacity for `underlay`, 0–1, default 0.86), and `license` |
+| `logos` | Brand mark image asset (PNG/JPEG/WebP/SVG, ≤ 512 KB) with optional `darkAsset` and `license`; currently consumed by Web (replaces `BrandMark`, `LiveBrandMark`, and tab favicon; SVGs are served with sandbox headers and rendered strictly via `<img>`) |
+| `presets` | References declaration IDs for palette, fonts, background, and logo, including IDs from other plugins |
+| `iconPacks` | `id`, `title`, `asset`; monochrome vector JSON selected on Android under Settings → Appearance → Icons; see §7.5 |
 
-`GET /api/appearance` 只列已启用插件提供的资源，每个资产解析为 `{ url, sha256, size, type }`；`revision` 是目录内容的哈希。资产在 `GET /api/appearance/assets/:pluginId/:sha256`，地址里带内容哈希，所以响应是 `private, max-age=31536000, immutable`：鉴权与其他 `/api` 一致，共享代理不缓存。
+`GET /api/appearance` lists only resources from enabled plugins, resolving each asset to `{ url, sha256, size, type }`, with `revision` hashing catalog contents. Assets are served from `GET /api/appearance/assets/:pluginId/:sha256` with content hashes in the URL, allowing `private, max-age=31536000, immutable` caching (authenticated like other `/api` routes, never cached by shared proxies).
 
-服务端逐个校验资产，不合格的资源从目录里省去：realpath 必须留在包目录内；类型在白名单内（woff2、png、jpeg、webp、json，以及标志允许 svg）且文件头与类型相符；字体 ≤ 2 MB、图片 ≤ 4 MB、标志 ≤ 512 KB、配色 ≤ 256 KB；配色必须是合法主题。包停用后目录不再列出它，资产路径也随之 404。
+The server validates every asset and omits invalid ones from the catalog: `realpath` must remain inside the package directory; media type must be allowlisted (`woff2`, `png`, `jpeg`, `webp`, `json`, plus `svg` for logos) and match magic bytes; size limits are fonts ≤ 2 MB, backgrounds ≤ 4 MB, logos ≤ 512 KB, palettes ≤ 256 KB; palettes must pass theme validation. Disabling a package removes it from the catalog and returns 404 for its asset paths.
 
-字体和背景可声明 `license: { redistributable: boolean }`，表示冻结的分享能否带上这份文件；形状不对按其他声明错误处理，包被拒绝。不声明等于不可再分发。官方「纸墨」包的 Inter（SIL OFL）声明为可再分发，纸纹不声明。
+Fonts and backgrounds may declare `license: { redistributable: boolean }` indicating whether frozen share packages may bundle that file; malformed shapes reject the package like any other declaration error, and omitting it means non-redistributable. In the official Paper & Ink pack, Inter (SIL OFL) is declared redistributable, while the paper grain is not.
 
-内置包的资产随构建发布：源码运行读 `plugins/<vendor>/<name>/assets/`，`pnpm build` 把每个包的 `assets/` 复制到 `dist/plugins/<vendor>/<name>/assets/`（被排除的厂商不复制），macOS 的内置服务整包带 `dist/`，三种运行方式用同一个解析（`apps/server/src/plugins/package-root.ts`）。
+Built-in package assets ship with builds: source runs read `plugins/<vendor>/<name>/assets/`, `pnpm build` copies each package's `assets/` into `dist/plugins/<vendor>/<name>/assets/` (skipping excluded vendors), and the macOS bundled server packages `dist/`—all three modes share `apps/server/src/plugins/package-root.ts`.
 
-### 7.2 选择与优先级
+### 7.2 Selection and precedence
 
-选择是设备本地的，与主题选择一样不同步：
+Selection is device-local and unsynced, just like theme selection:
 
-| 客户端 | 选择 | 缓存 |
+| Client | Selection | Cache |
 |---|---|---|
-| Web | `localStorage["riffet.appearance.selection"]` | 目录与配色 `riffet.appearance.cache.v1`；首帧配色 `riffet.appearance.palette.v1`；资产由 Service Worker 存入 `riffet-appearance-v1`；每次拿到目录后页面把仍列出的资产地址发给 Service Worker，其余的缓存项被删除（没有 Service Worker 或发送失败则不影响） |
-| macOS | `UserDefaults["riffet.appearance-selection\|<服务端>"]` | `~/Library/Application Support/Riffet/appearance/<服务端哈希>/`，资产按 sha256 命名，使用前复核；缓存的配色与字体在启动后片刻应用，不在首帧 |
+| Web | `localStorage["riffet.appearance.selection"]` | Catalog and palettes in `riffet.appearance.cache.v1`; first-paint palette in `riffet.appearance.palette.v1`; assets cached by the Service Worker in `riffet-appearance-v1` (on every catalog fetch, the page sends active asset URLs to the Service Worker so stale entries are pruned; missing Service Worker or send failure is non-fatal) |
+| macOS | `UserDefaults["riffet.appearance-selection\|<server>"]` | `~/Library/Application Support/Riffet/appearance/<server-hash>/`, assets named by sha256 and verified before use; cached palettes and fonts apply shortly after launch rather than on frame 1 |
 
-存储的是 `{ preset?, palette?, uiFont?, monoFont?, background?, logo? }`。每一项的优先级是：宿主默认值，选中的预设，单项选择；与插件加载顺序无关。单项值 `default` 表示宿主默认，即使预设指定了别的。引用的资源缺失或插件被停用时，该项显示为宿主默认，但选择仍保留，重新启用后恢复；只有用户自己的操作才改写它。选中预设时会清掉之前的单项选择，让预设生效。
+Stored selection is `{ preset?, palette?, uiFont?, monoFont?, background?, logo? }`. Precedence for each slot is: host default → selected preset → individual override, independent of plugin load order. An individual value of `default` forces the host default even if a preset specifies otherwise. When a referenced asset is missing or its plugin is disabled, that slot displays the host default while keeping the stored selection so re-enabling the plugin restores it; only user actions overwrite selections. Selecting a preset clears prior individual overrides so the preset takes effect.
 
-插件配色与 §4 的选择并存：它以 `[data-theme="plugin-<哈希>"]` 注入，走自定义主题的同一条 CSS 变量路径，不写入 `riffet.theme.id` / `riffet.theme-id`。生效时它盖在所选主题之上；用户在配色里选内置或自定义主题，就把单项配色设为 `default`，所选主题重新显示。
+Plugin palettes coexist with §4 selections: they inject as `[data-theme="plugin-<hash>"]` along the same CSS-variable path as custom themes without overwriting `riffet.theme.id` / `riffet.theme-id`. When active, they sit above the chosen theme; picking a built-in or custom theme sets the individual palette slot to `default` so the chosen theme reappears.
 
-### 7.3 各端应用
+### 7.3 Cross-client application
 
-- Web：字体以 `FontFace` 从资产地址加载，写到 `--font-sans` / `--font-mono`，宿主字体栈（含 CJK）跟在后面；终端自带字体栈，不随之变化。背景按 `placement` 决定位置：`overlay` 是工作台上一层不接收指针的满铺图层，按 `opacity` 叠在界面之上；`underlay` 垫在界面底层并按 `surfaceOpacity` 让主卡片半透明透出，支持深色切图 `darkAsset`、`contain` 缩放与角落定位 `position`。标志替换 `BrandMark`、`LiveBrandMark` 与浏览器标签页 favicon，深浅色自动切换 `darkAsset`。
-- macOS：字体用 CoreText 在进程范围注册，作用于转录文字、代码、输入框、终端和 `RiffetFont`；SwiftUI 中直接写 `.font(.system(...))` 的界面仍用系统字体。背景是工作台上不接收点击的覆盖层。
-- 字体加载失败时回到宿主字体栈，不保留上一个插件字体；同一目录修订内不重试，修订变了才再试。
-- Web「排版 → 等宽字体」始终提供默认字体、常用等宽字体和自定义本机字体名。启用的插件字体也在同一列表。选择只保存在当前浏览器，字体缺字或不可用时按当前布局的默认等宽字体栈回退。语法配色在「主题 → 代码高亮」选择。Mac：L，使用原生排版偏好。
+- Web: fonts load from asset URLs via `FontFace` into `--font-sans` / `--font-mono`, followed by the host font stack (including CJK); the terminal keeps its own font stack unchanged. Background placement follows `placement`: `overlay` places a pointer-events-none full-bleed layer above the Workbench at `opacity`, while `underlay` sits behind the UI with main cards translucent at `surfaceOpacity`, supporting `darkAsset`, `contain` scaling, and `position` alignment. Logos replace `BrandMark`, `LiveBrandMark`, and the browser favicon, switching automatically to `darkAsset` in dark mode.
+- macOS: fonts register process-wide via CoreText for transcripts, code, inputs, terminal, and `RiffetFont`; SwiftUI views using `.font(.system(...))` keep the system font. Backgrounds render as a click-through overlay on the Workbench.
+- Failed font loads fall back to the host font stack without keeping the previous plugin font, and are not retried until catalog `revision` changes.
+- Web Typography → Monospace always offers the default font, common monospace fonts, and custom local font names alongside enabled plugin fonts. Selection is local to the browser, falling back to the layout's default monospace stack for missing glyphs or unavailable fonts. Syntax highlighting palettes are chosen under Theme → Code highlight. Mac (Type L) uses native typography preferences.
+- Editing a plugin palette: "New from" in the theme editor accepts plugin palettes and saves an independent copy under a new `custom-…` ID.
+- Sharing: when a plugin palette is active, the share request passes `themeId` as `plugin-<first-16-hex-chars>`; the server reads the palette from the still-enabled plugin and freezes it as a self-contained `custom-plugin-<hash>` theme so later plugin uninstalls do not break frozen shares. If the plugin was disabled, sharing returns `SHARE_THEME_CHANGED`.
+- Shared fonts and backgrounds: share requests may pass `uiFont`, `monoFont`, and `background` (active declaration IDs on the device) under `appearance`. Only for items whose plugin is still enabled, `license.redistributable === true`, and asset validation passes does the server copy files into `appearance/<sha256>.<ext>` inside the share bundle and reference them in the frozen appearance (`fonts` / `background`); all other items (including unlicensed ones) are omitted so the share page uses its own defaults. Copied files count toward the 50 MB bundle cap and content hash; draft responses omit these three fields. Share pages load fonts via the same `FontFace` path and render backgrounds as the same full-bleed layer. Mac does not send these three fields yet, so shares from Mac use default fonts and backgrounds.
+- Android consumes icons, palettes, UI/monospace fonts, backgrounds, and presets. Presets and individual overrides are stored locally per server and auth identity; palettes reuse `plugin-<16-hex>` IDs and verify assets by content hash. Implementation and boundaries are in §15.
 
-- 想改插件配色：主题编辑器的「新建自」可选插件配色，保存时是带新 `custom-…` id 的独立副本。
-- 分享：当前绘制的是插件配色时，分享请求的 `themeId` 为 `plugin-<哈希前 16 位>`，服务端从仍启用的插件读出这份配色，冻结为 `custom-plugin-<哈希>` 的自包含主题；之后卸载插件不影响已冻结的分享。插件已停用则返回 `SHARE_THEME_CHANGED`。
-- 分享的字体与背景：请求的 `appearance` 可带 `uiFont`、`monoFont`、`background`（设备当前生效的声明 ID）。服务端只对仍启用、声明了 `license.redistributable: true` 且文件通过校验的项，把文件复制到分享包的 `appearance/<sha256>.<ext>`，并在冻结的外观里以 `fonts` / `background` 引用；其余项（含未声明许可的）不进包，分享页用自己的字体与背景。复制的文件计入分享包 50 MB 上限与内容哈希；草稿返回的 `appearance` 不含这三个字段。分享页用与工作台相同的 `FontFace` 路径加载字体，背景是同一种满铺图层。Mac 端暂不发送这三个字段，分享仍用默认字体与背景。
-- Android 消费图标、配色、界面／等宽字体、背景及预设。预设与单项选择保存在本机，按服务端与鉴权身份隔离；配色沿用 `plugin-<hash前16>` 标识，资源按内容哈希复核。实现和平台边界见 §15。
+### 7.4 Official pack
 
-### 7.4 官方包
+External plugin `riffet.appearance-paper` (enabled by default once installed): palette "Paper & Ink" pairs near-achromatic ink with low-chroma warm paper in light and dark modes, with ANSI derived from the same hues; fonts use an `opsz` variable subset of Inter (`latin`, `latin-ext`, SIL OFL, license text in `assets/Inter-OFL.txt`); background is a tileable paper-grain PNG deterministically generated by scripts/generate-grain.mjs in the plugin repository; preset "Paper & Ink" combines all three.
 
-外部插件 `riffet.appearance-paper`（安装后默认启用）：配色「纸墨」是近乎无彩的墨配低色度暖纸，明暗各一套，ANSI 取自同一组色相；字体是 Inter 的 opsz 可变子集（latin、latin-ext，SIL OFL，许可文本在 `assets/Inter-OFL.txt`）；背景是可平铺的纸纹 PNG，由插件仓库里的 scripts/generate-grain.mjs 确定性生成；预设「纸墨」组合三者。
+### 7.5 Android UI icon packs
 
-### 7.5 Android 界面图标包
+Android ships Lucide built in. Once an icon-pack plugin is enabled, users can switch packs under Settings → Appearance → Icons. When Lucide is active and no plugin icon packs exist in the catalog, the Icons section stays hidden. Legacy selections for Phosphor, Tabler, Material Symbols, Fluent, Octicons, Material Design Icons, and Remix Icon fall back to Lucide. Selected states have dedicated `SettingsFilled`, `MessageSquarePlusFilled`, and `StarFilled` icons; color and size are controlled by the UI. Brand logos and Agent marks keep their own shapes.
 
-Android 内置 Lucide。启用图标包插件后，可在「设置 → 外观 → 图标」里切换。当前使用 Lucide 且目录没有插件图标包时，界面图标分组隐藏。旧版的 Phosphor、Tabler、Material Symbols、Fluent、Octicons、Material Design Icons 和 Remix Icon 选择回退到 Lucide。选中态有独立的 `SettingsFilled`、`MessageSquarePlusFilled`、`StarFilled`，图标颜色和尺寸由界面决定。品牌 Logo 和 Agent 标志保持自己的形状。
+macOS defaults to SF Symbols and lets users choose Riffet's Lucide icons in Appearance settings. Legacy `lucide` selections continue using Riffet icons, while the seven removed packs revert to default. Selection is a local preference (Type L).
 
-macOS 默认用 SF Symbols，可在外观设置中选 Riffet 的 Lucide 图标。旧 `lucide` 选择沿用 Riffet，七个下架图标包的选择回到默认。该选择是本机偏好（L 类）。
-
-纯资源插件在 `contributes.appearance.iconPacks` 声明 `{ id, title, asset }`，无需脚本或能力授权。参考 [mono-icons 示例](../examples/plugins/mono-icons/riffet-plugin.json)：该示例只覆盖加号与菜单，其余使用默认图标。打包方式：
+Asset-only plugins declare `{ id, title, asset }` under `contributes.appearance.iconPacks` with no scripts or capability grants required. See the [mono-icons example](../examples/plugins/mono-icons/riffet-plugin.json), which overrides only Plus and Menu while keeping default icons for everything else. Pack with:
 
 ```sh
 pnpm exec tsx scripts/pack-plugin.ts examples/plugins/mono-icons --out /tmp/mono-icons.tgz
 riffet plugin install /tmp/mono-icons.tgz
 ```
 
-启用插件后重新打开外观设置，目录会刷新。图标包最多 1 MiB，结构如下：
+Reopening Appearance settings after enabling the plugin refreshes the catalog. Icon packs are limited to 1 MiB with this structure:
 
 ```json
 {
@@ -247,213 +246,154 @@ riffet plugin install /tmp/mono-icons.tgz
 }
 ```
 
-`width`、`height` 是从 `(0,0)` 起的矢量坐标范围，各为 1–1024；整个图标缩放到界面要求的大小。每个包 1–256 个图标，每个图标 1–32 条 SVG path，每条 `d` 最多 16384 字符，坐标绝对值不超过 10000。只支持路径几何，不支持 SVG 标签、外链、变换、文字、渐变或脚本。需要先把 SVG 图元转为 path，并展开变换。
+`width` and `height` define the vector viewport from `(0,0)`, each 1–1024; the icon scales uniformly to the UI's target size. Each pack allows 1–256 icons, 1–32 SVG paths per icon, up to 16,384 characters per `d`, and coordinates within ±10,000. Only path geometry is supported—no SVG tags, external references, transforms, text, gradients, or scripts. Convert SVG primitives to paths and flatten transforms ahead of time.
 
-路径 `fill` 默认 `true`；`strokeWidth` 默认 0，范围 0–64；`lineCap` 默认 `round`（也支持 `butt`、`square`）；`lineJoin` 默认 `round`（也支持 `miter`、`bevel`）；`fillRule` 默认 `nonzero`（也支持 `evenodd`）。路径用黑色绘制，再由宿主按当前主题着色。
+Path defaults: `fill` is `true`, `strokeWidth` is `0` (range 0–64), `lineCap` is `round` (also `butt`, `square`), `lineJoin` is `round` (also `miter`, `bevel`), and `fillRule` is `nonzero` (also `evenodd`). Paths draw in black and are tinted by the host to match the active theme.
 
-功能名称来自 [RiffetIcons.kt](../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/icons/RiffetIcons.kt)，例如 `Settings`、`Search`、`Folder`、`Send`。缺少或无法解析的图标逐项回退到 Lucide；未知名称允许存在，供后续客户端使用。品牌标志不参与替换。
+Function names come from [RiffetIcons.kt](../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/icons/RiffetIcons.kt), such as `Settings`, `Search`, `Folder`, and `Send`. Missing or unparseable icons fall back individually to Lucide; unknown names are allowed for forward compatibility. Brand marks are never replaced.
 
-选择按服务端地址存入本机偏好 `icon-pack:<baseUrl>`；目录和矢量缓存在私有存储 `icon-packs/<服务端哈希>/`。只有所选插件包会下载；下载原始字节通过长度、SHA-256 和几何校验后才写入缓存。目录汇总所有插件，64 项限制只适用于单插件声明。网络失败保留上次目录；成功刷新后，已禁用或移除的包回退为默认图标，但保留选择，重新启用即可恢复。切换仅改变图标渲染，不销毁会话、导航栈或输入草稿。Web、macOS 原生界面暂不消费该项；服务端需更新到支持 `iconPacks` 的版本。
+Selection is stored per server origin as `icon-pack:<baseUrl>`, with catalog and vectors cached in private `icon-packs/<server-hash>/`. Only the selected pack is downloaded, verified by byte length, SHA-256, and geometry before caching. The catalog aggregates all plugins, with the 64-item cap applying per plugin declaration. Network failures retain the prior catalog; on successful refresh, disabled or removed packs fall back to default icons while preserving the selection until re-enabled. Switching packs updates icon rendering only without destroying sessions, navigation stacks, or input drafts. Web and macOS native UIs do not consume icon packs yet; servers must be updated to a version supporting `iconPacks`.
 
-## 8. 移动端界面风格
+## 8. Mobile interface styles
 
-以下为组件接入约定；具体默认值与主题覆盖规则见第 9 节。Android 的页面结构、浮层、组件对照与无障碍以 [设计体系 · Android](design/system/android.md) 为准，本节与第 9 节保留各风格的画法、主题格式和验证记录。
+This section records component integration conventions; specific defaults and theme override rules are in §9. Android page layouts, overlays, component mappings, and accessibility are governed by [android.md](design/system/android.md), while §8 and §9 preserve style rendering details, theme schema, and verification notes.
 
-Android 的「设置 → 外观 → 界面风格」提供 riffet（默认）和 material3 两个内置风格（[决定](design/DECISIONS.md) 2026-11-26）。
-两种风格共用现有主题配色和图标包。
+Android's Settings → Appearance → Interface style offers two built-in styles: `riffet` (default) and `material3` ([DECISIONS.md](design/DECISIONS.md), 2026-11-26). Both share the existing color themes and icon packs.
 
-### 8.1 三个独立维度
+### 8.1 Three independent dimensions
 
-- **界面风格**：组件、字体层级、形状、表面、导航布局与页面转场。
-- **配色主题**：现有主题库以及浅色／深色模式。
-- **图标包**：内置和插件提供的图标资源。
+- **Interface style**: components, typography hierarchy, shapes, surfaces, navigation layout, and page transitions.
+- **Color theme**: existing theme library plus light/dark mode.
+- **Icon pack**: built-in and plugin-provided icon resources.
 
-DisplaySettings 通过设备级 AppPreferences 保存 display.interface-style，启动时同步读取，
-通过 Compose snapshot state 立即更新。它不属于服务端设置或配对凭据；切换服务器不会改变风格。
-未知 ID 在渲染时回退到 Material 3，保留原始存储值，直到用户明确选择另一风格。
+`DisplaySettings` persists `display.interface-style` in device-level `AppPreferences`, reads it synchronously at startup, and updates immediately via Compose snapshot state. It is not a server setting or pairing credential; switching servers does not alter the style. Unknown stored IDs render as Material 3 while preserving the stored value until the user selects another style.
 
-### 8.2 实现边界
+### 8.2 Implementation boundaries
 
-1. shared/DisplaySettings.kt 负责稳定 ID、持久化和可观察状态，不包含界面文案或 Compose 布局。
-2. ui/design/InterfaceStyle.kt 集中解析形状、尺寸、转场等参数。RiffetTheme 在应用根部安装
-   LocalInterfaceStyle、字体、Material 兼容主题、表面及点击反馈。配色和图标仍由原来的独立通道提供。
-3. ui/design 的导航栏、底部导航、分组列表、开关、分段选择、筛选、按钮、输入框、滑块和确认弹窗负责不同风格的绘制。
-   菜单、输入区和底部面板读取同一组参数；设置组件只是适配器，不再创建独立的局部主题。
-4. PageHost 保留既有的导航栈、返回拦截、交互式返回与系统预测返回，风格仅影响转场时长和底层页面效果。
-   不以风格作为页面或业务控制器的 key，公共分组始终保留同一内容容器；切换不会主动重建业务状态或清空草稿。
+1. `shared/DisplaySettings.kt` owns stable IDs, persistence, and observable state, with no UI strings or Compose layout code.
+2. `ui/design/InterfaceStyle.kt` resolves shapes, dimensions, and transitions centrally. `RiffetTheme` installs `LocalInterfaceStyle`, typography, Material compatibility theme, surfaces, and touch feedback at the app root; palettes and icons continue through their independent channels.
+3. Top bars, bottom navigation, grouped lists, switches, segmented controls, filters, buttons, inputs, sliders, and confirmation dialogs in `ui/design` handle per-style rendering. Menus, input areas, and bottom sheets read the same token set; settings components act purely as adapters without creating separate local themes.
+4. `PageHost` preserves navigation stacks, back interception, interactive back, and system predictive back; styles affect only transition duration and underlying page effects. Style is never used as a page or controller key, and shared groups keep the same content container so switching never rebuilds business state or clears drafts.
 
-底部导航均保持仅图标，以符合产品当前约定。业务专用内容（消息、代码、终端、任务内容）
-共用同一实现；风格不修改业务行为、触摸操作的授权或服务端能力。系统权限等原生系统弹窗仍由操作系统控制。
+Bottom navigation stays icon-only per current product convention. Domain-specific content (messages, code, terminal, task items) shares one implementation; styles never alter business logic, touch permissions, or server capabilities. System permission dialogs and other native OS sheets remain OS-controlled.
 
-### 8.3 后续扩展规则
+### 8.3 Future extension rules
 
-新增完整风格需增加稳定 ID、参数和公共组件绘制实现，并补齐选择器文案。业务页面不得散落
-风格判断或复制数据加载/保存逻辑。新增通用控件先进入公共组件层，再供页面使用。
+Adding a new complete style requires a stable ID, tokens, shared component rendering implementations, and picker labels. Business pages must never scatter style branches or duplicate data loading/saving logic. New generic controls enter the shared component layer before pages use them.
 
-未来的资源预设可声明一个**已内置的组件风格**及经过验证的参数覆盖，例如圆角、间距与动效；
-新交互组件仍需随 App 发布。当前版本没有提供插件风格预设下载协议，也不将主题 JSON 中的未知
-字段作为可执行界面代码。该边界与已有图标包的纯资源扩展保持一致。
+Future asset presets may declare a **built-in component style** plus validated token overrides such as corner radii, spacing, and motion; new interactive widgets still ship with the app. No protocol exists for downloading executable plugin style code, and unknown fields in theme JSON are never evaluated as UI code—consistent with the pure-assets boundary of icon packs.
 
+### 8.4 Component and state design
 
-### 8.4 组件和状态设计
+Both styles share color semantics without sharing every widget geometry. Regular pages and grouped pages share theme `bg` so expanding, collapsing, and scrolling app bars keep a uniform background without white bands on warm themes such as Sepia.
 
-两套风格共用配色语义，但不共用所有组件外形。常规页面和分组页面都以主题 bg 为底色；
-标题栏展开、收起、滚动后仍用同一底色，避免 Sepia 等暖色主题在滚动时出现白色条带。
-
-| 组件 | Material 3 | iOS 风格 |
+| Component | Material 3 | iOS style |
 |---|---|---|
-| 标题栏 | 左对齐，64dp；列表可使用大标题，设置使用紧凑标题 | 居中，56dp；设置使用紧凑标题，大标题仅用于可展开／收起页面 |
-| 分组 | 默认 20dp 圆角，主题派生的 tonal 表面 | 默认 12dp 圆角，较浅或较高一层表面，行间细分隔线 |
-| 按钮 | Material filled / tonal / text，危险操作使用 error 角色 | 仅显式主操作填充 accent；普通和危险操作为透明 tint 文字，禁用时不添加灰色背景，按压降低 opacity |
-| 输入 | OutlinedTextField，聚焦描边 | Foundation 输入框、固定标签、48dp 编辑区域，无 floating label 或 Material 底部横线；深色填充与卡片分层 |
-| 开关与选择 | Material Switch / Checkbox / RadioButton | 50×30dp 开关轨道与圆形滑钮；复选勾选框；选中行尾勾选标记 |
-| 滑块 | 官方 Material Slider | 4dp 轨道与28dp圆形滑块；保留官方离散值、键盘及无障碍行为 |
-| 分段与筛选 | Material segmented buttons / FilterChip | 共享轨道、抬高的选中项；筛选项使用轻量背景 |
-| 底栏与宽屏侧栏 | Material navigation indicator | 浮动底栏使用完整胶囊外壳、留边的选中胶囊和无文字图标；侧栏使用行级高亮 |
-| 首页模式切换 | Material primary tabs | 默认紧凑分段选择；主题可切换为下划线标签 |
-| 菜单与底部面板 | tonal 浮层、Material 标题布局 | 平面菜单、行分隔和勾选；简单 action sheet 独立取消区，多级面板使用导航标题栏 |
-| 确认弹窗 | Material AlertDialog | 270dp 紧凑确认框、17sp 标题、13sp 正文、并排透明操作和细分隔；长表单使用顶部取消／保存导航，超大文字时确认操作竖排 |
-| 短暂反馈 | Material Snackbar | 主题浮层色与圆角，共享风格操作按钮；队列和超时仍由 SnackbarHost 管理 |
+| Top bar | Left-aligned, 64dp; large title allowed on lists, compact title in Settings | Centered, 56dp; compact in Settings, large title only on collapsible pages |
+| Groups | Default 20dp radius, theme-derived tonal surface | Default 12dp radius, lighter or elevated surface, thin row dividers |
+| Buttons | Material filled / tonal / text, `error` role for destructive actions | Only explicit primary action fills with `accent`; regular and destructive actions use borderless tinted text, no gray fill when disabled, reduced opacity on press |
+| Inputs | `OutlinedTextField` with focus outline | Foundation input, fixed label, 48dp edit area, no floating label or Material bottom line; dark fill layered against cards |
+| Switches & selection | Material `Switch` / `Checkbox` / `RadioButton` | `50×30dp` switch track and circular thumb; checkmarks; trailing checkmark on selected rows |
+| Sliders | Official Material `Slider` | 4dp track and 28dp circular thumb; retains discrete steps, keyboard, and accessibility behavior |
+| Segmented & filters | Material segmented buttons / `FilterChip` | Shared track with elevated active pill; light surface behind filters |
+| Bottom bar & wide rail | Material navigation indicator | Floating bottom bar uses full pill shell, inset active pill, and icon-only items; wide rail uses row-level highlight |
+| Home mode switcher | Material primary tabs | Compact segmented control by default; themes may switch to underline tabs |
+| Menus & bottom sheets | Tonal overlay, Material header layout | Flat menu, hairline dividers, checkmarks; simple action sheets separate Cancel card; multi-level sheets use navigation top bar |
+| Confirmation dialogs | Material `AlertDialog` | 270dp compact alert, 17sp title, 13sp body, side-by-side borderless actions with thin dividers; long forms use top Cancel/Save bar; stacked vertical actions at huge font sizes |
+| Transient feedback | Material `Snackbar` | Theme overlay surface and radius, shared-style action button; `SnackbarHost` still manages queue and timeouts |
 
-最小点击目标与视觉尺寸分开：小图标、开关和细轨道不必被画大，但常规独立按钮、筛选和
-终端快捷键至少保留48dp点击区域。设置整行 toggle、选择项只保留一个激活入口，内部开关
-和勾选标记不再重复接收点击。终端快捷键超出宽度时横向滚动；短按在有效抬手时发送，
-滑动取消不发送，长按方向键在400ms后开始、每80ms重复，释放和取消终止重复。
+Minimum tap targets are separate from visual sizes: small icons, switches, and thin tracks stay visually compact while standalone buttons, filter chips, and terminal shortcut keys maintain at least a 48dp hit target. Full-row toggles and pickers expose a single clickable entry so inner switches or checkmarks do not double-handle taps. Overflowing terminal shortcut rows scroll horizontally; taps send on valid release, drags cancel without sending, and long-pressing arrow keys starts repeating after 400ms every 80ms until release or cancel.
 
-| 状态 | 统一规则 |
+| State | Unified rule |
 |---|---|
-| 普通 | 正文 fg、次级 fg2、辅助 fg3；页面、卡片和浮层读取各自 surface |
-| 选中／定位 | selected 是由当前卡片与 accent 混合的实色，selectedContent 保持正文对比；勾选、焦点和强调图标使用 accent |
-| 按下 | MD3 使用 ripple；iOS 普通按钮与图标按下降低 opacity，列表行使用表面高亮；取消操作释放反馈 |
-| 聚焦／悬停 | 输入和独立控件显示聚焦边框；一般可点击行使用焦点色覆盖，悬停弱于按下；焦点移出清除 |
-| 禁用 | disabledContent 与弱化容器，禁用点击；不可用原因仍保持可读 |
-| 错误／警告 | 使用 danger / warning 语义，与普通选中分离；保留原因、重试与确认逻辑 |
-| 文字选择 | TextSelectionColors 使用当前主题 accent 和 selected；不再继承其他默认主题的颜色 |
+| Resting | Body `fg`, secondary `fg2`, muted `fg3`; pages, cards, and overlays read their own `surface` |
+| Selected / anchored | `selected` blends the current card surface with `accent` as a solid fill, with `selectedContent` preserving body contrast; checkmarks, focus, and highlight icons use `accent` |
+| Pressed | MD3 uses ripple; iOS regular buttons and icons reduce opacity, list rows highlight surface; cancels release feedback |
+| Focused / hovered | Inputs and standalone controls show focus outline; clickable rows apply a focus overlay with hover weaker than press; cleared on focus loss |
+| Disabled | `disabledContent` and muted container; non-interactive while keeping unavailable reasons legible |
+| Error / warning | Uses `danger` / `warning` semantics distinct from selection, keeping reason, retry, and confirmation logic |
+| Text selection | `TextSelectionColors` uses the active theme's `accent` and `selected` instead of inheriting default-theme colors |
 
-新控件优先复用这些语义和已有适配器。自绘消息、图表、代码和终端不能把所有状态都替换成
-同一种“选中背景”：diff 增删、ANSI、热力和错误等仍保留自己的内容语义。
+New controls reuse these semantics and adapters first. Custom-drawn messages, charts, code, and terminals keep content-specific colors (diff add/delete, ANSI, heatmaps, errors) rather than flattening states to one selection background.
 
-### 8.5 页面接入范围与验证边界
+### 8.5 Page coverage and verification boundaries
 
-| 范围 | 已接入的部分 |
+| Scope | Integrated areas |
 |---|---|
-| 设置根页及分类、二级页 | 通用、外观、主题、排版、合并图标页、输入、通知、文件、模型／后端、扩展、服务器、服务状态；共享分组、字段、选择、保存和确认操作 |
-| 首页与任务列表 | 输入胶囊、模式标签、目录选择、搜索、重试、会话卡片、底部与宽屏导航 |
-| 会话、子代理、详情 | 标题及操作、输入区、消息定位、工作状态、交互提问、选择和确认、消息操作菜单 |
-| 模型和发送配置 | 模型搜索、分组、不可用原因、重试、参数子页、权限与模式切换 |
-| 文件、Git、收藏、下载 | 面包屑、定位高亮、列表和卡片、重命名、恢复／删除确认、操作与禁用状态 |
-| 统计与终端 | 筛选、分段导航、统计卡片、终端输入与快捷键、返回实时操作 |
-| 独立 Android 宿主 | QuickChatActivity、DeviceConfirmSheet 跟随本机界面风格和文字缩放；确认按钮复用共享实现 |
+| Settings root, categories, subpages | General, Appearance, Theme, Typography, unified Icons, Input, Notifications, Files, Models/Backends, Extensions, Server, Service status; shared groups, fields, pickers, saves, and confirmations |
+| Home and task list | Input pill, mode tabs, folder picker, search, retry, session cards, bottom and wide navigation |
+| Session, subagents, details | Header and actions, composer, message anchoring, work status, interactive questions, pickers/confirmations, message action menus |
+| Model and send config | Model search, groups, unavailable reasons, retry, parameter subpages, permission and work mode switches |
+| Files, Git, favorites, downloads | Breadcrumbs, jump highlights, lists and cards, rename, restore/delete confirmation, actions and disabled states |
+| Stats and terminal | Filters, segmented navigation, stat cards, terminal input and shortcuts, back-navigation live actions |
+| Standalone Android hosts | `QuickChatActivity` and `DeviceConfirmSheet` follow device interface style and font scaling; confirmation buttons reuse shared components |
 
-这些是源码接入范围，不代表每个页面、每个数据状态都完成了真机视觉验收。本次用项目已有的
-Compose 离屏渲染能力生成两种风格 × Sepia 浅／深色的设置、滚动设置、排版、控件和模型面板
-共20张代表性预览，检查了标题底色、滑块形态、分组层次、选择与禁用状态。预览直接使用生产
-共享组件，但页面内容由临时样例组合，不是完整 Android 导航流程截图。没有添加仓库 UI 测试。
+This list reflects source integration rather than real-device visual sign-off for every page and data state. Compose off-screen rendering produced 20 representative previews across both styles × Sepia light/dark (Settings, scrolled Settings, Typography, controls, and model sheets) checking header backgrounds, slider shapes, group layering, selection, and disabled states. Previews used production shared components with synthetic sample payloads rather than full Android navigation flows, and no repository UI tests were added.
 
-仍需真机验证的组合包括系统键盘与多行输入、手势返回、快速切换风格时的导航恢复、超大系统字体、
-窄屏长标题、终端短按／长按／横向滑动，以及消息定位浮层与真实长转录的遮挡关系。
-系统权限弹窗、系统文件选择器、相机、HTML 内容、全屏图片画布、图表及 ANSI 终端画布保留
-各自系统或数据表现；不确定加载状态使用风格适配器：MD3 弧形进度，iOS 12辐条 activity indicator；确定进度保留数据比例。
+Combinations still requiring real-device checks include system keyboards and multi-line input, gesture back, navigation restoration during rapid style switches, extra-large system fonts, long titles on narrow screens, terminal tap/long-press/horizontal scroll, and message jump-overlay occlusion on long transcripts. System permission dialogs, file pickers, camera, HTML content, full-screen image viewers, charts, and ANSI terminal canvases keep their native/data rendering; indeterminate loading uses style adapters (MD3 arc progress vs. iOS 12-spoke activity indicator), while determinate progress keeps data ratios.
 
+### 8.6 Cupertino reference and expanded-state review
 
-### 8.6 Cupertino 参考与展开态复查
+Referenced [alexzhirkevich/compose-cupertino](https://github.com/alexzhirkevich/compose-cupertino) ([buttons](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoButton.kt), [text fields](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoTextField.kt), [alerts & action sheets](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoDialogs.kt), [menus](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoDropdownMenu.kt), and activity indicator sources) along with the CMP 1.7+ [slanos fork](https://github.com/slanos/compose-cupertino) for structural and visual rules without adding library dependencies, SF Symbols, or copying third-party implementations wholesale.
 
-参考了 [alexzhirkevich/compose-cupertino](https://github.com/alexzhirkevich/compose-cupertino) 的
-[按钮](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoButton.kt)、
-[输入框](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoTextField.kt)、
-[确认框与 Action Sheet](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoDialogs.kt)、
-[菜单](https://github.com/alexzhirkevich/compose-cupertino/blob/f66875aa6f3848b30c38e42a89fc99c9ac24a585/cupertino/src/commonMain/kotlin/io/github/alexzhirkevich/cupertino/CupertinoDropdownMenu.kt)
-及 activity indicator 源码；同时查阅了更新至 CMP 1.7+ 的
-[slanos 分支](https://github.com/slanos/compose-cupertino)。采用其组件结构和视觉规则作为参考，
-没有新增组件库依赖，没有引入 SF Symbols，也没有整段移植第三方实现。
+A second review rendered the actual `SettingsScreen` plus opened production `AlertDialog`, edit forms, `RiffetDropdownMenu`, and `PickerOverlay` across both styles × light/dark (32 base previews including pre/post-scroll Settings) to inspect opened dialogs and menus for action alignment, hit areas, title/body hierarchy, disabled states, and overlay edges.
 
-第二轮复查直接渲染实际 SettingsScreen，以及打开状态的生产 AlertDialog、编辑表单、
-RiffetDropdownMenu 和 PickerOverlay；控件和排版仍由共享生产组件组合。两种风格 × 浅／深色，
-包含设置滚动前后，共32张基础预览。与第一轮的关闭态示例相比，这轮明确展开弹窗和菜单，
-检查操作排列、点击区域、标题与正文层级、禁用状态和浮层边缘。
+Issues found and fixed during review: trailing setting summaries wrapping English titles, dark input backgrounds blending into dialog surfaces, and menu shadows clipped by parents. Setting summaries now choose trailing vs. subtitle layout from actual text width, with page categories and routes unaffected by style switches. iOS settings navigation uses solid icon badges and trailing values, while Material keeps its list and supporting labels. Download lists, quick-chat sheets, secondary composer actions, and interactive questions were adapted while sharing authorization, send, and cancel APIs.
 
-预览中发现并修复了右侧设置摘要挤断英文标题、深色输入背景与弹窗混为一层、菜单阴影被父层裁切。
-设置摘要依据实际文本宽度选择右侧值或副标题布局，页面分类及路由不参与风格切换。
-设置导航在 iOS 使用实色图标底板和 trailing value，Material 保留原列表及 supporting label。
-下载列表、快捷会话弹层、composer 次要动作和交互提问也分别适配；授权、发送和取消的业务接口共用。
+Previews ran in an off-screen JVM Compose host, leaving OS keyboards, Android windows, and touch gestures to APK device testing. Additional checks at 320dp width and 1.6× font scale in English confirmed summaries falling back to subtitles, vertical alert actions, and menus not squeezing action icons. These previews do not replace exhaustive verification across all data, locales, screen sizes, and OS states.
 
-预览运行于 JVM 离屏 Compose 宿主，系统级键盘、Android 窗口及触摸手势仍以 APK 真机验收为准。
-另补查了320dp宽、1.6倍字体下的英文设置与弹窗／菜单，确认摘要转副标题、确认操作竖排，菜单不挤压操作图标。
-不将这些预览等同于所有业务数据、语言、屏幕尺寸和系统状态的穷尽验收。
+### 8.7 Long menus and dual sidebars
 
-### 8.7 长菜单与双侧栏
+In iOS style, rounded corners, background, and shadow belong on the fixed `DropdownMenu` surface while the scrolling column lays out rows only—placing the rounded shell inside the scrollable column exposes square corners when long folders or message history menus scroll. Menu rows keep hairline dividers, with action groups such as "Choose another folder" separated by 6dp whitespace rather than thick solid bars. MD3 keeps its native menu surface.
 
-iOS 菜单的圆角、背景和阴影由固定的 DropdownMenu Surface 承载，滚动内容只负责行布局。
-不能把圆角外壳放进滚动列，否则长目录和消息历史菜单滚动后会露出直角。菜单行保留细分隔，
-“选择其他目录”等动作分组使用6dp留白，不绘制厚实色条。MD3 继续使用其原生菜单表面。
+iOS left and right sidebars use mirrored corner radii, themed grouped backgrounds, inner hairlines, and safe areas; headers and close actions stay pinned while bodies scroll independently. Left-side server switching, favorites, downloads, and stats reuse shared grouped rows; right-side changes/files/terminal use vertical navigation groups, and details/subagents/background tasks/session actions follow the same grouping rules. The shell blocks clicks from reaching the scrim without consuming child or ancestor drag events. MD3 retains `ModalDrawerSheet` and horizontal navigation.
 
-iOS 左右侧栏使用镜像圆角、主题分组底色、内侧细边和安全区；标题及关闭操作固定，正文独立滚动。
-左侧服务器切换、收藏、下载和统计复用共享分组行；右侧变更／文件／终端使用纵向导航组，
-详情、子代理、后台任务与会话操作沿用同一分组规则。外壳阻挡落到背后遮罩的点击，同时不消费
-子控件和祖先拖动事件。MD3 保留 ModalDrawerSheet 与横向导航入口。
+Send settings root and context detail pages reuse picker card surfaces and 0.5dp inset dividers for consistency between root and subpages. Checks rendered real `TurnNavigator`, `SideDrawers`, `WorkbenchDrawer`, `SessionDetailsPane`, and long-directory production menu samples across both styles and Sepia light/dark, plus off-screen pointer dispatch verifying header clicks do not dismiss, scrim clicks dismiss, iOS close callbacks fire, 13 mock paired servers scroll in the left drawer, and a 28-message history menu preserves positioning and bottom rounding. Temporary JVM hosts are not committed as UI tests and do not replace Android safe-area, gesture-back, or live server testing.
 
-发送设置根页及上下文明细也复用 picker 的卡片表面和0.5dp内缩分隔，避免根页和子页的规则不同。
-这轮检查使用实际 TurnNavigator、SideDrawers、WorkbenchDrawer、SessionDetailsPane，
-以及生产菜单组件组成的长目录样例，覆盖两种风格与 Sepia 浅／深色，检查菜单滚动和侧栏固定标题。
-另在离屏宿主分发指针事件，验证两侧标题点击不触发关闭、遮罩触发关闭及 iOS 关闭按钮的回调；
-使用13个模拟配对服务检查左栏展开及滚动，使用28条消息检查实际历史菜单的定位和末尾圆角。
-临时 JVM 离屏宿主不写入仓库 UI 测试；不替代 Android 系统安全区、手势返回和真实服务数据验收。
+## 9. Overridable mobile design system
 
-## 9. 可覆盖的移动设计系统
+Mobile UI is driven by a single semantic spec with Riffet and MD3 as two rendering styles; rules labeled "iOS style" below describe the removed style historically and no longer apply to Android. Beyond the 53 color roles and ANSI tables, custom themes may add an optional `design` object describing typography, component metrics, surfaces, states, and motion. Existing themes require no migration: omitting `design` uses the active style's defaults, keeping canonical JSON and `revision` unchanged for unextended themes.
 
-移动界面由同一套语义规范驱动，Riffet 与 MD3 是两套渲染风格；下文标为 iOS 风格的规则是已删除风格的历史描述，不再适用于 Android。自定义主题在原有
-53个颜色角色及 ANSI 表之外，可以通过可选的 design 描述排版、组件尺寸、表面、状态和动效。
-旧主题不需要迁移：缺少 design 时使用当前风格的默认值；未扩展的旧主题 canonical JSON 和 revision 不变。
+### 9.1 Layers and override precedence
 
-### 9.1 分层与覆盖顺序
+1. The user's chosen interface style determines component structure and defaults (`riffet` or `material3`).
+2. Theme `palette` supplies colors; `design.tokens` supplies shared design overrides.
+3. `design.styles.riffet` or `design.styles.material3` overrides individual fields for the active style.
+4. System and device accessibility settings apply last: font scale, reduced motion, available screen bounds, and safe areas.
 
-1. 用户选择的界面风格决定组件结构和默认值：Riffet 或 MD3。
-2. 主题的 palette 提供颜色，design.tokens 提供公共设计覆盖。
-3. design.styles.riffet 或 design.styles.material3 对当前风格逐字段覆盖。
-4. 系统及本机辅助设置最后生效：字体倍率、减少动态效果、屏幕可用空间与安全区。
+Overrides merge at leaf fields—for instance, setting `size` on shared `body` and `weight` on Riffet `body` preserves `size`. Minimum line-height floors for oversized text, derived spacing, and visual-vs-hit-target rules run after merging. Touch targets stay at least 48dp even when icons shrink. Themes never alter business actions, permission prompts, menu callbacks, message ordering, server state, touch thresholds, or retry intervals.
 
-覆盖按叶子合并。例如公共 body 指定 size，Riffet body 仅指定 weight，字号不会因后者缺少 size 而丢失。
-排版过大的行高下限、组件的派生间距与视觉尺寸关系在合并后处理。点击目标至少48dp，
-视觉图形可以更小；减小图形不缩小点击区域。主题不替换业务动作、权限确认、菜单回调、
-消息顺序、服务器状态、触摸识别阈值或数据重试间隔。
+Resolved tokens are immutable values scoped to Composition rather than global mutable singletons, recomposing when theme, light/dark mode, or style changes. Gestures and async callbacks capture that instance so another window's style cannot affect an active animation.
 
-解析结果是跟随 Composition 的不可变值，不写入全局可变单例；主题、明暗模式或风格改变后，
-当前组件重新解析。手势和异步回调捕获该实例，避免另一窗口的风格影响当前动画。
+### 9.2 Spec coverage
 
-### 9.2 规范覆盖范围
-
-| 层 | 语义规范 | 消费入口 |
+| Layer | Semantic spec | Consumers |
 |---|---|---|
-| 页面 | 普通／分组背景、内容最大宽度、页面边距、标题间距、侧栏宽度、安全区 | 页面容器、首页、设置、列表、会话、文件、统计和终端 |
-| 文字 | 页面标题、导航标题、正文、辅助文字、标签、按钮、输入、分段选择、菜单、弹窗、代码 | LocalRiffetTypography；Material Typography 同步映射，消息 Markdown 也读取当前主题 |
-| 组件 | 行高、图标槽、可见图标、触控区域、圆角、输入／开关／滑块／弹窗／菜单／导航尺寸 | LocalInterfaceStyle.metrics；已有共享组件统一读取 |
-| 表面与状态 | 页面、卡片、浮层、输入、导航、遮罩、主次操作、按下、选中、禁用、焦点、细线、阴影 | LocalRiffetSurfaces；已有 palette 继续控制正文、危险、警告、diff 等内容色 |
-| 操作反馈 | 主／次／危险操作，按压、焦点、选择、禁用、展开、返回和关闭 | 共享控件与原业务回调；不能由主题执行任意代码 |
-| 动效 | 淡入淡出、展开、空间移动、页面进退、拖动释放、按压透明度、背景位移与遮罩 | LocalRiffetMotion；系统动画缩放优先，不重复乘倍率 |
-| 外观变体 | 设置图标 plain／tonal、导航 flat／floating、首页 underline／segmented、次要按钮 plain／tinted | 风格提供默认值，主题可有选择地覆盖 |
+| Page | Plain/grouped background, max content width, page insets, header spacing, sidebar width, safe areas | Page containers, Home, Settings, lists, sessions, files, stats, terminal |
+| Typography | Page title, bar title, body, secondary text, labels, buttons, inputs, segmented controls, menus, dialogs, code | `LocalRiffetTypography`; Material Typography mirrors it, and message Markdown reads the active theme |
+| Components | Row height, icon slot, visual icon size, tap target, radii, input/switch/slider/dialog/menu/navigation metrics | `LocalInterfaceStyle.metrics`; read uniformly by shared controls |
+| Surfaces & states | Page, card, overlay, input, navigation, scrim, primary/secondary actions, pressed, selected, disabled, focus, hairlines, shadows | `LocalRiffetSurfaces`; `palette` continues controlling body, danger, warning, diff, and content colors |
+| Action feedback | Primary/secondary/destructive actions, press, focus, selection, disabled, expand, back, dismiss | Shared controls and existing business callbacks; themes never run arbitrary code |
+| Motion | Fade, expand, spatial movement, page enter/exit, drag release, press opacity, backdrop shift, scrim | `LocalRiffetMotion`; respects OS animation scale without multiplying twice |
+| Appearance variants | Settings icons `plain`/`tonal`, navigation `flat`/`floating`, home tabs `underline`/`segmented`, secondary buttons `plain`/`tinted` | Style supplies defaults; themes may override selectively |
 
-确定进度、ANSI、代码语法及 diff 增删仍表达数据语义；其颜色取已有专用角色，不以装饰高亮替代。
-操作系统权限窗口、系统文件选择器、键盘等由 Android 管理，不由 App 的主题渲染。
+Determinate progress, ANSI, syntax highlighting, and diff add/remove continue carrying data semantics via dedicated roles rather than decorative highlights. System permission dialogs, system file pickers, and keyboards remain Android-managed.
 
-### 9.3 默认设计决策
+### 9.3 Default design decisions
 
-- iOS 使用16sp正文、13sp辅助文字与紧凑导航标题，辅助按钮和分段选择使用15sp角色；大标题仅用于有展开／收起语义的页面。
-- iOS 首页两种会话目标使用紧凑分段选择，快速会话模式和模型入口降低视觉分量。输入胶囊保持独立编辑表面。
-- 两种风格的设置默认单色裸图标；tonal 变体保留彩色底板。图标包决定图形，风格和主题决定显示尺寸、颜色与背景。
-- iOS 导航默认浮动外观：底部导航和独立导航操作使用轻半透明表面、细边与柔和阴影。标题不包进整条浮动卡片。
-- 发送可见圆默认36dp，点击区至少48dp。主题色集中在主要操作和选择状态，次要操作保持轻量。
-- MD3 保留 Material 控件结构、ripple、Material 选择和弹窗排列，通过同一语义层接收主题覆盖。
-- 当前浮动材质使用 Compose 半透明表面和阴影，不将它称为 Apple 原生 Liquid Glass 折射实现。
+- iOS used 16sp body, 13sp secondary text, compact bar titles, and 15sp roles for secondary buttons and segmented controls, reserving large titles for collapsible pages.
+- iOS Home used a compact segmented control for the two session targets, keeping quick-session modes and model entry visually light while preserving an independent surface for the input pill.
+- Both styles default to monochrome bare icons in Settings, with `tonal` adding colored backing plates; icon packs control glyph geometry while style and theme control size, color, and plate.
+- iOS navigation defaulted to a floating appearance with translucent surfaces, thin borders, and soft shadows on bottom navigation and standalone actions, without wrapping headers into full-width floating cards.
+- Send button visible circle defaults to 36dp with at least a 48dp hit target. Theme accent focuses on primary actions and active selections while keeping secondary actions lightweight.
+- MD3 keeps Material widget structure, ripples, Material selection, and dialog layout while receiving theme overrides through the same semantic layer.
+- Current floating materials use Compose translucent surfaces and shadows rather than claiming Apple-native Liquid Glass refraction.
 
-设计依据包括 Apple 当前的 [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)、
-[Materials](https://developer.apple.com/design/human-interface-guidelines/materials)、
-[Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) 及
-[WWDC26 品牌与平台规范](https://developer.apple.com/videos/play/wwdc2026/251/)。这些规范用于指导组件角色，
-Android 上的具体 dp/sp 数值属于本项目设计，不能当作 Apple 系统尺寸的直接承诺。
+Design references include Apple's [Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Materials](https://developer.apple.com/design/human-interface-guidelines/materials), [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls), and [WWDC26 branding and platform guidance](https://developer.apple.com/videos/play/wwdc2026/251/). Those inform component roles; exact dp/sp measurements on Android are Riffet's own design choices rather than promises of Apple system metrics.
 
-### 9.4 主题格式与扩展
+### 9.4 Theme format and extensions
 
-在现有完整 CustomTheme JSON 中增加以下字段即可；palette、ansi、id、name 仍遵循原合同：
+Add the optional `design` field to a full `CustomTheme` JSON while keeping `palette`, `ansi`, `id`, and `name` under the original contract:
 
 ~~~json
 {
@@ -485,523 +425,313 @@ Android 上的具体 dp/sp 数值属于本项目设计，不能当作 Apple 系�
 }
 ~~~
 
-version 1 包含19个文字角色、51个尺寸键、19个表面颜色键、18个动效键、4个外观变体。
-完整白名单、单位和范围以 packages/contracts/src/theme-design.ts 为准，Kotlin 协议在
-apps/mobile/contracts/src/commonMain/kotlin/riffet/contracts/ThemeDesign.kt 对齐。
-字体 family 是 system／sans／serif／mono 的可移植别名；此字段不下载字体文件。
-缺少的字段继承默认；未知键、错误枚举、数字字符串、非有限值、越界值和显式 null 会被拒绝。
+Version 1 defines 19 typography roles, 51 dimension keys, 19 surface color keys, 18 motion keys, and 4 appearance variants. The authoritative allowlist, units, and bounds live in `packages/contracts/src/theme-design.ts`, matched by `apps/mobile/contracts/src/commonMain/kotlin/riffet/contracts/ThemeDesign.kt`. Font `family` accepts portable aliases (`system`, `sans`, `serif`, `mono`) and does not download font files. Omitted fields inherit defaults; unknown keys, invalid enums, numeric strings, non-finite numbers, out-of-range values, and explicit `null` are rejected.
 
-主题保存、导入、导出、复制、插件 palette 和缓存沿用原来的 CustomTheme 通路。
-Web 的配色编辑器保留 design，不会因为修改一个颜色而清掉移动设计配置；当前通过主题 JSON
-编写这些高级字段，未新增一个包含所有参数的表单编辑器。Web 会保留字段，但移动组件尺寸不会
-自动当作 CSS 写到网页：每个客户端负责解释自己支持的渲染规范。
+Theme saving, import/export, duplication, plugin palettes, and caching follow the existing `CustomTheme` pipeline. Web's palette editor preserves `design` across color edits; advanced `design` fields are authored in theme JSON rather than adding a full-parameter form editor. Web preserves the fields without turning mobile component dimensions into Web CSS—each client interprets the rendering specs it supports.
 
-### 9.5 后续组件约束
+### 9.5 Constraints for future components
 
-新增页面先选用现有页面容器和共享组件，再选语义角色。普通文字不得另起一套局部字号；
-按钮不得直接依赖正文大小；普通表面不写固定明暗色；动效从当前 LocalRiffetMotion 取得。
-需要新增视觉能力时，先补协议键、两种风格默认值、运行时映射和真实消费者，再修改页面。
-没有消费者的主题字段不作为已实现能力发布。数据可视化坐标、内容比例和业务计时不套用装饰尺寸。
+New pages pick existing page containers and shared components before selecting semantic roles. Regular text must not invent ad-hoc font sizes, buttons must not depend directly on body text size, regular surfaces must not hardcode light/dark colors, and animations read `LocalRiffetMotion`. Adding a new visual capability requires adding the contract key, defaults for both styles, runtime mapping, and real consumers before updating pages; unconsumed theme fields are never shipped as implemented features. Chart coordinates, data proportions, and business timers never reuse decorative dimensions.
 
+### 9.6 Verification boundaries for this pass
 
-### 9.6 本轮验证边界
+Contract checks reused core tests: TypeScript typecheck and 35 theme/appearance/share tests passed, and 16 Kotlin `contracts` JVM tests passed, covering legacy theme invariance, `design` round-trips, invalid field rejection, and save/import paths. No repository UI tests were added for UI-only changes.
 
-协议验证复用既有核心测试：TypeScript 类型检查及主题／外观／分享的35项测试通过，
-Kotlin contracts JVM 的16项测试通过。覆盖旧主题不变、新 design 往返、无效字段拒绝和保存导入链路。
-纯界面变更未新增仓库 UI 测试。
+Temporary off-screen JVM Compose previews rendered MD3/iOS, light/dark, and default/custom themes across Home, Settings, shared controls, pickers, dialogs, menus, and dual sidebars, plus narrow 320dp / 1.6× font checks before and after scrolling. Custom samples exercised typography, colors, dimensions, and style variants, plus `groupInset=0` pickers, enforcing derived padding floors, narrow sidebar widths, avatar inner spacing, and zero-duration loop animations. Large titles inside containers with page insets avoid duplicating horizontal padding and allow two lines.
 
-使用临时 JVM 离屏 Compose 宿主渲染 MD3／iOS、浅／深色、默认／自定义主题；
-普通预览覆盖首页、设置、共享控件、picker、弹窗、菜单和双侧栏，
-窄屏预览覆盖320dp宽、1.6倍字体下的首页、设置、弹窗及菜单，并检查滚动前后。
-自定义样例实际覆盖排版、颜色、尺寸和风格变体；额外检查合法 groupInset=0 的 picker，
-补齐派生 padding 下限、窄窗口侧栏宽度、头像内部间距及零时长循环动效的约束。
-大标题在已提供页面边距的容器内不重复添加水平留白，允许两行显示。
+Home previews were not wired to a live server catalog and do not replace full model/mode combination acceptance, nor do off-screen previews replace Android real-device keyboard, gesture, safe-area, and performance verification.
 
-首页预览未连接真实服务目录，不能替代所有模型与模式组合的业务验收；
-离屏预览也不等同于 Android 真机上的系统键盘、手势、安全区和设备性能验证。
+### 9.7 Material default hierarchy and component semantics
 
+The shared semantic layer preserves Material shape roles; §9.8 defines unified defaults when Android UI consumes those roles directly, while explicit theme radii still override matching roles. Material Typography keeps the full `display`, `headline`, `title`, and `label` hierarchy, leaving unconfigured roles at defaults. Text fields use transparent backgrounds with outline borders while regular containers stay neutral; `selected` represents selection state only and must not map to `surfaceContainerHighest` (which gave off switches a selected-looking fill).
 
-### 9.7 Material 默认层级与组件语义
+MD3 buttons separate a 40dp visible surface from at least a 48dp hit target, both scaling up if a theme increases `controlHeight`. Regular icons are 24dp with a 64dp icon-only bottom bar; iOS kept 22dp icons and a 56dp bottom bar rather than mechanically adopting the 80dp labeled-tab height. Both Material drawers share neutral grouped surfaces with `groupRadius` outer corners, and menus use `menuRadius`, both overridable by theme. The iOS floating bottom bar kept outer page padding with three icon-only destinations dividing pill width evenly, inset active backgrounds inside the shell, and no screen-wide divider across the top of the floating shell.
 
-共享语义层保留 Material 的形状角色；第 9.8 节规定 Android 界面直接消费这些角色时的统一默认值。
-主题显式指定圆角仍覆盖对应角色。
-Material Typography 保留 display、headline、title 与 label 的完整层级，未配置的角色沿用默认。
-文本框使用透明底和 outline 边框，普通容器保持中性色；selected 只表达选择状态，不能映射为
-surfaceContainerHighest 并让关闭的开关呈现选中底色。
+Re-verification re-rendered both styles, light/dark, and custom themes across all three bottom-bar active positions, scrolled controls, and real Settings subpages, plus 320dp / 1.6× font Home, Settings, dialogs, menus, and bottom bars against Compose Material3 1.9.0 without mistakenly applying labeled-bar heights to icon-only navigation.
 
-MD3 按钮区分40dp可见表面与至少48dp点击区域；主题增大 controlHeight 时两者一起增加。
-普通图标24dp，当前无文字底栏64dp；iOS 仍为22dp图标与56dp底栏，不机械套用带标签的80dp导航。
-两侧 Material 抽屉共用中性的分组页面表面与 `groupRadius` 外侧圆角；菜单使用 `menuRadius`，均可被对应主题角色覆盖。
-iOS 浮动底栏保留外层页面留白，三个无文字目的地均分胶囊内部宽度；选中背景与外壳之间保留小间距，不在浮动外壳顶部画贯穿屏宽的分隔线。
+Settings home uses a compact top bar with log actions placed below descriptions so large buttons do not squeeze labels. iOS send settings used left labels with up to two-line trailing summaries; pickers must mount at window scope so scrims cover top and bottom bars rather than staying inside page viewports. MD icon-only bottom bars widen and heighten the active container while keeping normal icon size.
 
+MD model triggers use borderless filled chips across resting, loading, error, and disabled states without restoring default borders. Flat bottom bar surfaces extend into the system gesture area, while floating bottom bars keep page background around the outside; sidebars never reuse the bottom bar's accent surface.
 
-本轮复查使用相同离屏宿主重新渲染两种风格、浅深色与自定义主题，增加底栏三个选中位置、
-控件滚动状态和实际设置二级页预览；另检查320dp宽、1.6倍字体下的首页、设置、弹窗、菜单及底栏。
-Material 源码核对使用项目实际依赖的 Compose Material3 1.9.0；不把无文字导航错误改为带标签导航高度。
+### 9.8 Android component shape and size roles
 
+Material full-row selection backgrounds (menus, pickers, sidebar items, and bottom navigation) read `rowRadius` (default 12dp); search fields and regular buttons read `controlRadius` (default 12dp); sheets and dialogs read `groupRadius` (default 20dp). The 8dp `selectionRadius` applies only to small active surfaces such as segmented thumbs, never full-row selections. `MaterialTheme.shapes` is always built from resolved size roles rather than falling back to library defaults when uncustomized, and Material bottom navigation selection backgrounds are drawn by shared components so fixed library pill shapes cannot bypass roles. Explicit theme overrides still apply per role.
 
-设置首页使用紧凑标题栏，日志操作排在说明下方，避免大按钮挤窄文字。
-iOS 发送设置采用左标签、右侧最多两行摘要；picker 必须挂在窗口层，遮罩覆盖应用标题栏与底栏，
-不能留在页面内容视口。MD 无文字底栏的选中容器加宽加高，图形本身仍使用正常图标尺寸。
+Shared Android UI selects corner radii by component tier within style defaults: Material 3 uses 20dp for large containers, 12dp for medium controls, and 8dp for small selections; iOS style used 12dp for groups/sidebars, 14dp for composer cards, 10dp for controls/menus, 8dp for list rows, and 6dp for small selections. Large containers cover dialogs, bottom sheets, sidebars, settings groups, composer cards, and floating bottom bars; medium controls cover search fields, filter chips, tool rows, regular list rows, and buttons; small selections cover segmented thumbs (menu and picker full-row selections follow regular list rows). Circular avatars, send buttons, switch thumbs, and thin progress bars stay circular. The corresponding theme roles are `groupRadius` / `composerRadius`, `controlRadius` / `rowRadius` / `menuRadius`, and `selectionRadius`, honoring explicit theme overrides.
 
-MD 模型入口使用无描边的填色 Chip，正常、加载、错误和禁用状态均不恢复默认描边。
-平铺底栏的表面色延伸到系统手势区；浮动底栏的外围继续使用页面背景。侧栏不复用底栏的强调色表面。
+Horizontal page margins use `pageInset`, card interiors use `groupInset`, and control interiors use `controlInset` and `inputInset`. Minimum hit height for list and settings items follows `controlHeight` (≥ 48dp); consecutive tool rows in timelines separately use a 36dp visible row height without shrinking regular buttons or settings rows. Adjacent rows inside a tool group have zero spacing, while readable items keep `rowPadding` and session spacing settings. Composer cards always reserve space for the model and send row first, scrolling long drafts internally up to `composerMaxHeight` minus the bottom action row.
 
-### 9.8 Android 组件形状与尺寸角色
+### 9.9 Android hairlines, type scale, and spacing
 
-Material 的整行选中背景（菜单、picker、侧栏入口和底部导航）统一读取 `rowRadius`，默认 12dp；搜索框与普通按钮读取 `controlRadius`，默认同为 12dp。面板和弹窗读取 `groupRadius`，默认 20dp。`selectionRadius` 的 8dp 仅用于分段滑块等小型选中面，不用于整行选中背景。MaterialTheme.shapes 始终由已解析的尺寸角色生成，不再在无主题覆盖时回退到库默认值；Material 底部导航的选中背景由共享组件绘制，避免库内固定的胶囊形状绕过角色。主题显式覆盖仍按对应角色生效。
+Dividers in regular lists, settings groups, drawer edges, and reading content use `hairline` color and `hairlineWidth` (default 1dp); static container borders use the same width, while focus uses `focus` color and `focusWidth` (default 2dp). Button presses use background feedback with no extra borders outside focus and clear content boundaries. Chart lines, progress indicators, and terminal glyphs set stroke width for data legibility rather than container dividers.
 
-Android 共享界面按可见组件的层级取圆角，并由界面风格约束默认值。Material 3 使用大容器 20dp、中型控件 12dp、小型选中项 8dp；iOS 风格使用分组与侧栏 12dp、输入卡片 14dp、控件与菜单 10dp、列表行 8dp、选中项 6dp。大容器包括弹窗、底部面板、侧栏、设置分组、输入卡片和浮动底栏；中型控件包括搜索框、筛选项、工具行、普通列表行和按钮；小型选中项包括分段控件的滑块；菜单与 picker 的整行选中背景属于普通列表行。圆形头像、发送按钮、开关圆点和细进度条保留圆形。对应的主题角色分别是 `groupRadius`／`composerRadius`、`controlRadius`／`rowRadius`／`menuRadius`、`selectionRadius`。组件读取角色，主题显式覆盖时仍按覆盖值绘制。
+The three root pages and drill-down top bars share `barTitle` from the active style's top-bar scale (`material3` uses 22sp Medium; see [android.md](design/system/android.md) §2.1), without extra bolding on the tasks page title. Session titles use `headline`, body and setting rows use `body`, group headers use `footnote` in secondary text color, and timestamps/metadata use `caption`. Only search matches, status, and active selections emphasize via color or local weight rather than bolding every heading level.
 
-页面横向留白使用 `pageInset`，卡片内部使用 `groupInset`，控件内部使用 `controlInset` 和 `inputInset`。列表与设置项的最小触控高度沿用 `controlHeight`（至少 48dp）；时间线的连续工具行单独使用 36dp 的可见行高，避免把普通按钮和设置项一起压小。工具组内的相邻行间距为 0，阅读内容之间仍由 `rowPadding` 和会话间距设置控制。输入卡片始终先为模型与发送行保留位置，长正文在卡片内滚动，输入视口的上限是 `composerMaxHeight` 扣除底部操作行。
+Task page outer margins follow `pageInset`, group and row padding follow `rowPadding`, and small controls with adjacent icons derive from `controlInset` instead of creating a second fixed-pixel rhythm. Themes may override these roles, with tap targets still protected by `controlHeight`.
 
-### 9.9 Android 线条、字级与留白
+## 10. Extended Android styles and icons (2026-11-08)
 
-普通列表、设置分组、抽屉边缘和阅读内容的分隔线使用 `hairline` 颜色及 `hairlineWidth`，默认 1dp；静态容器边框也使用此宽度，焦点状态使用 `focus` 颜色及 `focusWidth`，默认 2dp。按钮按压靠背景反馈，除焦点和明确的内容边界外不额外加框。图表数据线、进度和终端字形按数据可读性决定粗细，不套用容器分隔线宽度。
+> Historical record. Current built-in icons and plugin rules are in §7.5. Since 2026-11-26, Android retains only `riffet` and `material3`; `expressive`, `miuix`, `fluent`, `ios`, and the `miuix-ui` dependency described in this section have been removed ([DECISIONS.md](design/DECISIONS.md), 2026-11-26).
 
-三个根页面与下钻页面的标题栏共用 `barTitle`，取当前风格字阶的导航栏标题（material3 为 22sp、Medium，各风格见 [Android](design/system/android.md) §2.1）；任务页标题不再额外加粗。会话标题使用 `headline`，正文与设置行使用 `body`，组名使用 `footnote` 和次级文字色，时间与辅助信息使用 `caption`。仅搜索命中、状态和选中项以颜色或局部字重强调，避免每一层标题都加重。
+Interface styles added `expressive`, `miuix`, and `fluent` alongside `material3` and `ios` for five total choices. Style selection and the AMOLED switch remained device preferences (`display.interface-style` and `display.amoled`); switching preserved navigation stacks without modifying palette IDs, icon picks, or typography preferences. The Miuix theme wrapper stayed mounted in a fixed composition slot, activating its touch and scroll feedback only under that style so conditional wrapping would not destroy internal `remember` state on switch.
 
-任务页的外侧留白跟随 `pageInset`，分组和行内留白跟随 `rowPadding`，小控件与相邻图标使用 `controlInset` 的派生值；不用独立的固定像素间距制造第二套节奏。主题可以覆盖这些角色，触控区域仍受 `controlHeight` 的最小值保护。
-
-
-## 10. Android 扩展风格与图标（2026-11-08）
-
-> 本节为历史记录。当前内置图标和插件规则见 §7.5。2026-11-26 起 Android 只保留 riffet 与 material3，本节的 expressive、miuix、fluent、ios 风格与 `miuix-ui` 依赖已删除（[决定](design/DECISIONS.md) 2026-11-26）。
-
-界面风格增加 `expressive`、`miuix`、`fluent`，与 `material3`、`ios` 一起提供五个选择。
-风格选择与 AMOLED 开关仍是设备偏好，分别保存为 `display.interface-style`、`display.amoled`；
-切换不重建导航栈，不修改配色 ID、图标选择或正文排版偏好。
-Miuix 主题容器始终保留在同一 composition 位置，仅在该风格启用其点击和滚动反馈，
-避免条件包装导致内部 remember 状态在切换时被销毁。
-
-| 风格 | 组件与默认外观 |
+| Style | Components and default appearance |
 |---|---|
-| Material 3 Expressive | 复用 Material 控件，增加浮动导航、更大的选中面和圆角；共享运动 token 使用更有弹性的空间弹簧，正文密度不变 |
-| Miuix | 固定官方 Compose Multiplatform `miuix-ui` 0.9.4；按钮、开关、复选、单选、输入和滑块使用官方组件；分组、导航、面板与紧凑选择器使用共享语义组件，颜色映射到 Miuix 色表 |
-| Fluent | 按官方 Fluent Android 设计参考调整现有共享组件：中性浮层、小圆角、描边次要按钮、细轨道开关、下划线输入和顶部导航选中标记；不额外引入 Android 专用组件库 |
+| Material 3 Expressive | Reused Material controls with floating navigation, larger active surfaces and radii, bouncier spatial springs in shared motion tokens, and unchanged body density |
+| Miuix | Pinned official Compose Multiplatform `miuix-ui` 0.9.4 for buttons, switches, checkboxes, radios, inputs, and sliders; shared semantic components for groups, navigation, sheets, and compact pickers mapped to Miuix colors |
+| Fluent | Tuned shared components against Fluent Android guidelines: neutral overlays, small radii, outlined secondary buttons, thin-track switches, underlined inputs, and top-bar selection indicators without adding an Android-only widget library |
 
-当前 Compose Material3 1.9.0 的 `MotionScheme` 与 Expressive 主题重载为内部 API，
-因此 Expressive 是 Riffet 的形状与运动预设，不调用内部接口，也不升级整个 Compose 依赖。
-Miuix 0.9.4 元数据要求 Kotlin 2.4.20、Compose Foundation 1.12.0，已与项目版本核对。
-其 Android 与桌面包均为 Java 21 字节码（major 65），因此移动端 JVM CI 使用 JDK 21，
-本地移动端构建与 JVM UI 运行也需要 JDK 21+；应用的 JVM 17 输出目标与 Android minSdk 26 不变。
-Android D8 构建和桌面离屏渲染分别验证平台兼容性。
-只引入 UI 模块；玻璃、模糊、窗口和额外导航模块不属于本次扩展。
+Because `MotionScheme` and Expressive theme overloads in Compose Material3 1.9.0 were internal APIs, Expressive was implemented as a Riffet shape and motion preset without calling internal APIs or upgrading Compose. Miuix 0.9.4 required Kotlin 2.4.20 and Compose Foundation 1.12.0 (matching the project), and shipped Java 21 bytecode (major 65) for Android/desktop, moving mobile JVM CI and local mobile builds/JVM UI runs to JDK 21+ while keeping the app's JVM 17 target and Android `minSdk` 26 unchanged. Android D8 builds and desktop off-screen rendering verified compatibility across UI modules only, excluding glass, blur, window, and extra navigation modules.
 
-AMOLED 只在深色模式生效，保留当前主题的强调色、正文与 ANSI 色表。
-页面、分组页面、侧栏和终端背景为纯黑，卡片与浮层保留深灰层级；
-显式纯黑选择覆盖自定义主题的背景类 design 颜色，其他 design 角色仍按原有覆盖顺序解析。
+AMOLED applied only in dark mode while preserving the active theme's accent, body text, and ANSI table: pages, grouped pages, sidebars, and terminal backgrounds turned pure black, cards and overlays kept dark gray tiers, and pure black overrode custom theme background `design` colors while leaving other `design` roles in normal precedence.
 
-当时增加的四套图标各有 79 个功能映射，品牌与 Agent 标记沿用自身图形。
+Four icon packs added 79 functional mappings each while keeping brand and Agent marks unchanged:
 
-| 图标包 | 固定资源版本 | 来源与许可 |
+| Icon pack | Pinned resource version | Source and license |
 |---|---|---|
-| Fluent | `@fluentui/svg-icons` 1.1.345 | [Microsoft](https://github.com/microsoft/fluentui-system-icons)，MIT；Regular，选中项使用 Filled |
-| Octicons | `@primer/octicons` 19.42.0 | [GitHub](https://github.com/primer/octicons)，MIT；优先 24px，缺少时保留官方 16px 的 viewport |
-| Material Design Icons | `@mdi/svg` 7.4.47 | [Pictogrammers](https://github.com/Templarian/MaterialDesign)，图标采用 Apache-2.0 或各自上游许可；有 Outline 时优先使用 |
-| Remix Icon | `remixicon` 4.6.0 | [Remix Design](https://github.com/Remix-Design/RemixIcon)，固定历史 Apache-2.0 版本；不自动更新到 2026 自定义许可版本 |
+| Fluent | `@fluentui/svg-icons` 1.1.345 | [Microsoft](https://github.com/microsoft/fluentui-system-icons), MIT; Regular, Filled for selected items |
+| Octicons | `@primer/octicons` 19.42.0 | [GitHub](https://github.com/primer/octicons), MIT; 24px preferred, keeping 16px viewports where 24px was absent |
+| Material Design Icons | `@mdi/svg` 7.4.47 | [Pictogrammers](https://github.com/Templarian/MaterialDesign), Apache-2.0 or upstream icon licenses; Outline preferred when available |
+| Remix Icon | `remixicon` 4.6.0 | [Remix Design](https://github.com/Remix-Design/RemixIcon), pinned historical Apache-2.0 release rather than updating to the 2026 custom license |
 
-当时使用同库相近的官方图标补缺，例如 Octicons 的 Puzzle 使用 Plug。原路径沿用上游，生成器转换 SVG 图元和 viewport，许可证作为 Compose 资源打包进 APK。
+Gaps were filled with close official icons from the same library (e.g., Octicons `Plug` for `Puzzle`), preserving original paths, converting SVG primitives and viewports in the generator, and bundling licenses as Compose resources inside the APK.
 
-主题设计契约允许这五个 style ID，旧主题的结构和 revision 不变；
-服务端继续规范化排序并持久化 style 覆盖，Kotlin 读取相同协议。未知 ID 仍被校验拒绝。
+The theme design contract allowed all five style IDs while keeping legacy theme structure and `revision` unchanged; the server normalized, sorted, and persisted style overrides under the same contract read by Kotlin, still rejecting unknown IDs.
 
-新增可见字符串仅为三个风格名、四个图标包名、AMOLED 开关名及“仅在深色模式生效”；
-风格说明不再随列表重复，设备存储提示缩短为“仅保存在这台设备”。
+Only three style names, four icon pack names, the AMOLED switch label, and "Applies in dark mode only" were added as user-visible strings; style descriptions were omitted from lists and the storage note was shortened to "Saved on this device only".
 
-## 11. Android 共享组件布局复核（2026-11-08）
+## 11. Android shared component layout review (2026-11-08)
 
-本轮修复针对新会话页、模型选择面板及其共享组件。原有问题来自四处：文字操作继承次要按钮填色；
-触控区域同时被用作绘制背景；标题与长副标题叠放；非 Material 分支把 Miuix 也送入 iOS 布局。
-修复落在共享按钮、选择器、菜单、面板标题、顶栏、底栏与弹窗中，业务页面复用这些组件。
+This pass fixed New session, the model picker sheet, and their shared components across four issues: text actions inheriting secondary button fills, tap targets doubling as visual backgrounds, titles overlapping long subtitles, and non-Material branches routing Miuix into iOS layout. Fixes landed in shared buttons, pickers, menus, sheet headers, top bars, bottom bars, and dialogs reused by feature pages.
 
-触控高度继续由 controlHeight 保护，默认至少 48dp。普通按钮可见面默认 40dp，
-模型、目录与 picker 内联选择器默认 32dp；两者由既有 controlHeight 派生，不增加主题协议字段。
-可见面随文字和主题覆盖增高，不能以固定高度裁掉大字号内容。返回、关闭、附件与顶栏图标保持普通图标操作，
-不叠加常驻填色圆盘。底栏整格负责选择，选中背景只围绕图标绘制。
+Tap height remained protected by `controlHeight` (default ≥ 48dp), with visible surfaces defaulting to 40dp for regular buttons and 32dp for inline model/folder/picker selectors—both derived from `controlHeight` without adding theme contract fields. Visible surfaces grow with text and theme overrides rather than clipping large fonts at fixed heights. Back, close, attachment, and top-bar icons stayed plain icon actions without permanent filled circles. Bottom bar cells handled full-tile selection while drawing the active background only around the icon.
 
-| 风格 | 内联选择器 | 列表与导航 |
+| Style | Inline selector | Lists and navigation |
 |---|---|---|
-| Material 3 | 紧凑色调填充 | 圆角选中行、紧凑底栏选中面 |
-| Expressive | 圆角色调填充 | 分离的分段按钮、浮动底栏与圆角选中面 |
-| Miuix | 中性填充 | 选中行填色与勾选、平铺底栏与选中点 |
-| Fluent | 中性描边 | 细分隔线、选中行左侧标记、底栏顶部标记 |
-| iOS | 透明强调色操作 | 分组分隔线、勾选、浮动底栏 |
+| Material 3 | Compact tonal fill | Rounded selected row, compact bottom-bar active pill |
+| Expressive | Rounded tonal fill | Separated segmented buttons, floating bottom bar with rounded active pill |
+| Miuix | Neutral fill | Filled selected row with checkmark, flat bottom bar with active dot |
+| Fluent | Neutral outline | Thin dividers, left indicator on selected rows, top indicator on bottom bar |
+| iOS | Borderless accent action | Grouped dividers, checkmarks, floating bottom bar |
 
-面板标题、返回与关闭按钮使用同一行的顺序布局；长副标题独立放在下方，最多两行。
-下钻页面顶栏遵循相同规则。浮动底栏偏好不再让顶栏也生成浮动面板。
-弹窗 action 插槽允许发射多个按钮：Miuix 与 Fluent 使用可换行布局，
-iOS 短提示按纵向顺序放置操作，避免未保存设置的三个操作在 Box 中重叠。
-Miuix 每个 action 单独绘制背景，背景不跨过相邻操作的触控留白。
+Sheet titles, back buttons, and close buttons used sequential layout on one row, with up to two lines of long subtitles placed below; drill-down top bars followed the same rule. The floating bottom bar preference stopped turning top bars into floating panels. Dialog action slots supported multiple buttons: Miuix and Fluent wrapped actions when needed, and iOS stacked short alerts vertically so three unsaved-changes actions never overlapped inside a `Box`, with each Miuix action painting its own background without bridging gaps between tap targets.
 
-验证使用临时 JVM 离屏渲染入口，复用实际 ProjectHome、ModelPickerPages、ComposerCard、
-ProjectSwitcher 和共享弹窗内容；未向仓库增加 UI 测试。
-五套风格分别渲染 393×853dp 浅色、320×853dp／1.6 倍字号浅色、393×853dp 深色，
-包含新会话、模型、组合控件、两操作弹窗与三操作未保存弹窗，共 75 张图。
-弹窗额外限制为屏幕宽度减 56dp，检查窄内容约束；这仍不代表 Android 原生窗口或键盘交互验证。
-对比图位于 output/android-theme-review。Android APK 构建、共享 JVM 编译和 diff 格式检查另行执行。
-本轮无新增产品文案；已有按钮名只用于临时预览。
+Verification used temporary off-screen JVM renders of real `ProjectHome`, `ModelPickerPages`, `ComposerCard`, `ProjectSwitcher`, and shared dialog contents without adding UI tests to the repo. Five styles × 393×853dp light, 320×853dp / 1.6× font light, and 393×853dp dark across New session, models, combined controls, two-action dialogs, and three-action unsaved dialogs produced 75 images; dialogs were additionally bounded to screen width minus 56dp (still not a substitute for Android native window or keyboard testing). Comparison images were saved to output/android-theme-review alongside separate Android APK builds, shared JVM compilation, and diff checks. No product copy was added.
 
-## 12. Android 主题解析与组件策略（2026-11-08）
+## 12. Android theme resolution and component recipes (2026-11-08)
 
-风格标识只用于设备偏好、协议覆盖索引和 ThemePresets 的预设分派。渲染组件不再读取
-material、ios、miuix、fluent、expressive 身份开关，InterfaceStyle 枚举也不再携带 materialControls。
-主题职责分为预设、解析和渲染三个边界：
+Style IDs apply only to device preferences, contract override keys, and preset dispatch in `ThemePresets`. Rendering components no longer read `material`, `ios`, `miuix`, `fluent`, or `expressive` identity switches, and the `InterfaceStyle` enum dropped `materialControls`. Theme responsibilities split across four boundaries:
 
-| 边界 | 实现 | 职责 |
+| Boundary | Implementation | Responsibility |
 |---|---|---|
-| 预设 | ThemePresets.kt | 集中声明尺寸、字级、表面色、运动默认值及各组件策略 |
-| 解析 | DesignTokens.kt | 合并通用默认值、预设、通用 token 和指定风格 token，执行尺寸保护与值转换 |
-| 组件 | ComponentRecipes.kt 与共享组件 | 按具体组件的 backend、presentation 和外观规则渲染，持有交互状态与语义 |
-| 安装 | RiffetTheme.kt | 安装解析后的字级、颜色、形状和反馈，不按风格名称分支 |
+| Presets | `ThemePresets.kt` | Centralizes metrics, typography, surfaces, motion defaults, and per-component recipes |
+| Resolution | `DesignTokens.kt` | Merges universal defaults, preset, shared tokens, and style-specific tokens, applying size guards and conversions |
+| Components | `ComponentRecipes.kt` and shared components | Renders by component backend, presentation, and visual rules while holding interaction state and semantics |
+| Installation | `RiffetTheme.kt` | Installs resolved typography, colors, shapes, and feedback without branching on style names |
 
-按钮、开关、选项、输入框、滑块、进度和导航分别选择组件 backend；
-分段、内联选择器和导航标记使用各自的 presentation。列表分组、选中面、分隔线与选项位置分别声明，
-不能从某个按钮或输入组件的 backend 推导。表面着色与点击反馈也分别声明。
-Material 与 Miuix 的调用留在组件适配边界，业务页面复用共享控件；
-发送与交互选项的激活、长按、单选和多选语义使用统一的 interaction source 与主题反馈。
-现有导航、草稿、provider 选择与参数状态继续由调用方持有，预设中不存储业务状态。
+Buttons, switches, options, inputs, sliders, progress, and navigation choose component backends individually; segmented controls, inline selectors, and navigation indicators choose presentations individually. List grouping, selection surfaces, dividers, and option placement are declared explicitly rather than inferred from a button or input backend, and surface tinting and touch feedback are declared separately. Material and Miuix calls stay behind component adapters while feature pages reuse shared controls; send and question options share unified interaction sources and theme feedback, leaving navigation, drafts, provider choices, and parameters owned by callers rather than presets.
 
-导航布局、首页标签、设置图标和次要按钮的协议字符串在解析边界转换为内部枚举；
-协议键和值保持不变，未知值保留上一层结果。颜色、字级、尺寸和运动覆盖顺序沿用现有契约。
-运动参数的回退与预设读取同一份默认表。Miuix 包装仍位于固定 composition 位置，
-避免切换预设重建导航或草稿。AMOLED 继续在解析颜色后施加本地纯黑覆盖。
+Contract strings for navigation layout, home tabs, settings icons, and secondary buttons convert into internal enums at the resolution boundary without changing wire keys/values, keeping the previous layer's value on unknown strings. Color, typography, dimension, and motion precedence followed the existing contract, motion fallbacks read the same default table as presets, the Miuix wrapper stayed in a fixed composition slot, and AMOLED applied local pure-black overrides after color resolution.
 
-新增风格应先组合已有组件策略和 token，再注册预设及现有选择入口；
-只有新增的交互或结构不能由既有组件表达时，才扩展对应组件适配器。
-不在业务页面增加风格 ID 判断，也不复制整套页面为新风格服务。
+Adding a new style starts by combining existing component recipes and tokens before registering a preset and picker entry, extending component adapters only when existing widgets cannot express new interaction or structure—never adding style ID branches to feature pages or duplicating whole pages.
 
-共享 picker 的可见高度上限改为 min(扣除 IME 后可用高度 × 70%, 640dp)，短内容仍可包裹。
-遮罩覆盖完整窗口。模型页参数区最多占提示后剩余内容高度的 40%，内部可滚动；
-模型列表获得其余空间，避免小窗口下被参数区挤没。该比例属于本地面板策略，不增加服务器协议字段。
+Shared pickers capped visible height at `min(availableHeightAfterIme * 70%, 640dp)` while wrapping shorter content and covering the entire window with their scrim. The model sheet parameter section capped at 40% of remaining content height after hints with internal scrolling so the model list kept the rest on small screens—a local sheet policy without new server contract fields.
 
-本轮临时预览增加 393×430dp、320×430dp／1.6 倍字号和 800×1200dp 三组约束，
-与此前浅色、深色、大字号条件合计渲染 150 张实际页面与共享控件图。
-430dp 场景模拟键盘后的可用内容高度，不代表真机 IME 验证。现有偏好持久化和契约测试另行执行，
-没有增加 UI 测试或新依赖。新增产品可见字符串为零。
+Additional temporary off-screen previews at 393×430dp, 320×430dp / 1.6× font, and 800×1200dp alongside prior light/dark/large-font conditions produced 150 renders of real pages and shared controls (simulating post-keyboard height at 430dp without replacing real-device IME testing). Existing preference persistence and contract tests ran separately without adding UI tests, new dependencies, or user-visible strings.
 
-项目选择使用 DropdownMenu，读取独立 MenuRecipe 的 70%／640dp 高度上限；
-共享菜单在把约束交给 Material 内置滚动布局前限制最大高度，短菜单仍包裹内容。
-“选择其他目录”位于项目菜单标题后、项目列表前。
-临时预览点击实际 ProjectSwitcher 展开 DropdownMenu，覆盖五套风格、手机、大字号和平板、
-26 条长列表与 2 条短列表，共 30 张图；实际 Popup 的高度、包裹与操作顺序已检查代表场景。
+The project picker moved to `DropdownMenu` using `MenuRecipe`'s 70% / 640dp height cap while wrapping short lists, placing "Choose another folder" after the project menu header and before the project list. Clicking the real `ProjectSwitcher` in off-screen previews across five styles, phone, large font, tablet, 26-item long lists, and 2-item short lists produced 30 renders verifying popup height, wrapping, and item order.
 
-## 13. Android 表面材质方案与实现（2026-11-08）
+## 13. Android surface materials and implementation (2026-11-08)
 
-表面材质与五套界面风格、配色、图标和 AMOLED 分开。设备偏好新增纯色、磨砂、通透玻璃、
-液态玻璃四档及 0～1 的强度，默认磨砂／0.5；保存为 display.surface-material 和
-display.material-strength。2026-12-10 起界面上叫「通透度」，滑块显示 1 − 强度（存储值和含义不变，已有设置观感不变），只移动染色（±0.16），模糊、折射和光照固定为各材质原来强度 0.5 时的取值。未知存储值保留到用户选择，非有限强度不写入。没有扩展服务器主题协议。
+Surface materials are independent of interface style, palette, icons, and AMOLED. Device preferences added four tiers—Solid, Frosted, Clear glass, and Liquid glass—with strength 0–1 (default Frosted / 0.5), stored as `display.surface-material` and `display.material-strength`. Since 2026-12-10, the UI labels the slider "Translucency" showing `1 - strength` (stored values, meaning, and existing appearance unchanged), shifting only tint (`±0.16`) while keeping blur, refraction, and lighting fixed at their original 0.5-strength values. Unknown stored values are preserved until changed, non-finite values are never written, and the server theme protocol was not extended.
 
-统一使用 Haze core／blur／glass 2.0.1，依赖元数据与 Kotlin 2.4.20、Compose 1.12.1 对齐。
-SurfaceMaterial.kt 封装该版本的公共 API 和 experimental opt-in，不使用反射、内部 Haze area 集合、
-实验 native window backdrop 或实验 source-sharing；Miuix 继续负责已有控件。
-磨砂使用一个 Blur pass；通透与液态的独立表面使用一个 Glass pass，连续顶栏统一使用无边缘 Blur pass。前景文字和图标在材质背景之后独立绘制，
-交互形变只作用于材质，遵循系统减少动态配置，不增加周期性 shader 动画。
+All tiers use Haze core/blur/glass 2.0.1 aligned with Kotlin 2.4.20 and Compose 1.12.1. `SurfaceMaterial.kt` wraps public APIs and experimental opt-ins without reflection, internal Haze area collections, experimental native window backdrops, or experimental source-sharing; Miuix keeps handling existing controls. Frosted uses one Blur pass; Clear and Liquid standalone surfaces use one Glass pass, while continuous top bars share an edge-free Blur pass. Foreground text and icons draw separately above material backgrounds, interactive distortion affects materials only, reduced-motion settings are respected, and no periodic shader animations run.
 
-| 材质 | 策略 |
+| Material | Strategy |
 |---|---|
-| 纯色 | 保留原背景和布局，不注册采样源 |
-| 磨砂 | 背景模糊、主题染色和细颗粒 |
-| 通透玻璃 | 背景扩散与轻染色，保留背景层次，不改变背景几何 |
-| 液态玻璃 | 边缘折射、高光及轻微按压反馈；阅读面强化模糊并关闭色散 |
+| Solid | Keeps original background and layout without registering sampling sources |
+| Frosted | Background blur, theme tint, and fine noise grain |
+| Clear glass | Background diffusion with light tint, preserving background depth without distorting background geometry |
+| Liquid glass | Edge refraction, specular highlight, and subtle press feedback; reading surfaces increase blur and disable chromatic dispersion |
 
-材质的字级和控件尺寸沿用解析后的组件角色；手机导航使用独立的悬浮胶囊，顶部工具栏、搜索和分类共用连续材质。
-MaterialSpec 集中按用途解析参数：菜单、面板、输入卡片、弹窗和侧栏优先保护文字；
-导航与独立小控件允许较轻的材质和边缘光学。大面板使用 Performance profile；固定的顶栏和底栏用 Quality（全分辨率采样，缩小采样会让滚过的细笔画逐帧落在不同像素上而闪烁），磨砂时模糊 24dp、饱和度 1.7、染色在通透度 50% 时 0.52：模糊只到文字认不出为止，彩色的标志透出成色晕，黑白的字只剩淡灰（更大的半径加更重的染色在 3 倍屏上把栏压成页面色，看不出材质）；其他表面使用 Balanced。Haze 的模糊在效果边界上重复最外一行，顶栏的上边界就是屏幕顶边，页面主体最上面一行的颜色会被拉满整个顶部，彩色笔画滚过屏幕顶边时顶栏闪一帧；`RiffetPageScaffold` 在采样源里把这一行画成页面色（在状态栏和顶栏下面，看不到）。曾试过让材质越过上下边界多取样，静止时会把栏下面紧挨的深色内容采成两块黑影、屏幕外那段按透明黑参与模糊，已撤回。
-Glass 的 depth 设为 1，避免清晰原图混合削弱模糊与折射。普通内层背景保留轻微色调，避免遮住材质外壳；
-选中、禁用、危险操作和焦点反馈继续使用既有语义颜色。
+Typography and control sizes follow resolved component roles; phone navigation uses an independent floating pill while top toolbars, search, and categories share a continuous material. `MaterialSpec` resolves parameters centrally by role: menus, sheets, composer cards, dialogs, and sidebars prioritize legibility, while navigation and standalone small controls permit lighter materials and edge optics. Large sheets use Performance profile; fixed top and bottom bars use Quality (full-resolution sampling, because downsampling makes scrolling thin strokes jump between pixels and flicker), with Frosted using 24dp blur, 1.7 saturation, and 0.52 tint at 50% translucency—just enough blur to obscure text into colored halos for logos and soft gray for monochrome glyphs without washing the bar out to flat page color on 3× displays—and other surfaces use Balanced. Because Haze clamps effect edges by repeating the outermost row, the top bar's upper edge sits on the screen's top edge and would stretch the topmost body line across the header as colored glyphs scroll past; `RiffetPageScaffold` paints that hidden strip in page background color inside the sampling source below the status and top bars (an earlier attempt to oversample beyond top/bottom bounds picked up dark shadows from content adjacent below the bar and transparent black off-screen, and was reverted). Glass `depth` is set to 1 so unblurred background bleed does not dilute blur or refraction. Regular inner containers keep a subtle tint rather than hiding the material shell, while selected, disabled, danger, and focus feedback keep their semantic colors.
 
-### 13.1 采样与窗口边界
+### 13.1 Sampling and window boundaries
 
-源与消费者按层级分离。根窗口提供不含控件的背景源，任务列表和时间线提供独立的正文源。
-被覆盖页面不注册正文源；源键随其列表／会话生命周期管理。Haze 按消费需求录制，并在节点分离时释放图层。
+Sources and consumers are separated by layer. Root windows provide a control-free backdrop source, while task lists and timelines provide independent body sources; covered pages do not register body sources, and source keys follow their list/session lifecycle. Haze records on demand and releases layers when nodes detach.
 
-| 入口 | 约束 |
+| Entry | Constraint |
 |---|---|
-| RiffetMaterialScope | 固定包装位置，持有根 source scope，不保存导航或业务状态 |
-| riffetMaterialSource | 注册到当前 scope；内部记录不透明底色，避免透明采样伪影 |
-| RiffetMaterialSourceContent | 保持当前 scope，抑制源中的材质消费，避免源采样自身 |
-| riffetMaterial | 从最近有已附着源的 scope 读取，缺少源时沿父 scope 回退 |
-| RiffetMaterialContent | 为外壳内容建立 child scope，抑制内层重复材质；子源不进入父外壳的 state |
-| RiffetMaterialWindow | Popup／Dialog 入口清除旧边界，保留 source scope 和父链 |
+| `RiffetMaterialScope` | Fixed wrapper holding the root source scope without storing navigation or business state |
+| `riffetMaterialSource` | Registers with the active scope, recording an opaque base fill to avoid transparent sampling artifacts |
+| `RiffetMaterialSourceContent` | Preserves current scope while suppressing material consumption inside the source so it never samples itself |
+| `riffetMaterial` | Reads from the nearest scope with an attached source, walking parent scopes when none is present |
+| `RiffetMaterialContent` | Creates a child scope for shell content, suppressing duplicate nested materials without leaking child sources into parent shells |
+| `RiffetMaterialWindow` | Popup/Dialog entry clearing stale bounds while retaining source scope and parent chain |
 
-Haze 的 Behind selection 不能自动排除消费者的所有子源，因此每个 source scope 使用独立 HazeState。
-轻量 Modifier.Node 跟踪源的 attach／detach，仅用于选择可用源，不读取库内部集合。
-窗口边界须包住材质 modifier 的组合计算；只包窗口的内容槽会让 modifier 仍读取旧边界。
-先绘制外壳，再进入 Content；透明间隔不能提前进入 Content，例如分离的 iOS action sheet 的列表与取消面板。
+Because Haze's `Behind` selection cannot automatically exclude all child sources of a consumer, each source scope maintains its own `HazeState`. Lightweight `Modifier.Node` tracking watches source attach/detach solely to select an active source without inspecting library internals. Window bounds must wrap the modifier composition of the material itself; wrapping only a window's content slot leaves the modifier reading old bounds. Draw the outer shell before entering `Content`, and never push transparent gaps into `Content` (such as the gap between an iOS action sheet's list and its Cancel card).
 
-跨 Popup／Dialog 的坐标由 Haze Sources 的 Screen 策略处理。保留策略为 ClearWhenUnavailable，
-不可用的源像素清除；原背景提供基底，Haze 可叠加 tint／rim 简化材质。不同平台的降级不承诺像素一致。
+Coordinates across popups and dialogs are handled by Haze Sources' `Screen` strategy with `ClearWhenUnavailable`: unavailable source pixels clear cleanly, base backgrounds provide fallback, and Haze can apply simplified tint/rim passes without promising pixel-identical degradation across platforms.
 
-### 13.2 覆盖与布局
+### 13.2 Coverage and layout
 
-| 角色 | 绑定范围 |
+| Role | Bound surfaces |
 |---|---|
-| NAVIGATION | 底栏外壳、宽屏导航栏。底部标签栏保留容器材质与阴影，不描边 |
-| TOP_BAR | 共享顶栏、大标题栏。模糊在顶栏下沿截止，不画分隔线 |
-| COMPOSER | 新会话与会话输入卡片 |
-| MENU | 所有共享 DropdownMenu，包括项目、模型入口与会话动作 |
-| SHEET | 共享 picker、分离 action sheet、快速对话原生面板 |
-| DIALOG | 共享确认与表单弹窗；纯色保留原生 Material 路径 |
-| SIDEBAR | 左右抽屉外壳；内层分组保持色调和边界 |
-| CONTROL | 独立内联选择器与分段选中面；已处于材质外壳内则继承外壳 |
+| `NAVIGATION` | Bottom bar shell and wide navigation rail; bottom tab bar keeps container material and shadow without an outline |
+| `TOP_BAR` | Shared top bars and large-title bars; blur stops cleanly at the bar's bottom edge with no divider line |
+| `COMPOSER` | New session and session composer cards |
+| `MENU` | All shared `DropdownMenu` surfaces (projects, model entry, session actions) |
+| `SHEET` | Shared pickers, split action sheets, native Quick Chat sheets |
+| `DIALOG` | Shared confirmation and form dialogs; Solid keeps native Material paths |
+| `SIDEBAR` | Left and right drawer shells; inner groups keep tint and boundaries |
+| `CONTROL` | Standalone inline selectors and segmented active surfaces; controls already inside a material shell inherit it |
 
-启用材质时，首页正文延伸到导航栏后方；任务列表和设置滚动区保留底部内容留白，末项可滚动到导航栏上方。
-纯色恢复原来的空间分配。会话输入、导航回调、草稿和 provider 选择仍由原组件管理。
-picker、项目菜单以及快速对话中的模型／阅读区域继续遵守 70%／640dp 上限，参数区保留自己的滚动约束。
-独立 QuickChatActivity 与设备确认窗口读取同一设备材质、强度和 AMOLED 偏好；没有可用背景源时使用降级表面。
+When materials are enabled, Home content extends behind the navigation bar, and task lists/Settings scroll containers add bottom padding so the final item scrolls cleanly above the navigation bar; Solid restores prior spacing. Session input, navigation callbacks, drafts, and provider selection remain managed by their original components. Pickers, project menus, and Quick Chat model/reading areas continue obeying the 70% / 640dp cap with internal parameter scroll limits. Standalone `QuickChatActivity` and device confirmation sheets read the same device material, strength, and AMOLED preferences, falling back cleanly when no backdrop source exists.
 
-### 13.3 验证与边界
+### 13.3 Verification and boundaries
 
-验证复用已有 DisplaySettingsTest 的持久化行为，未增加 UI 展示测试。
-临时 ImageComposeScene 预览使用可见的代码／渐变兄弟源，覆盖四材质 × 五风格 × 明暗，
-另加 320dp／1.6 倍字号与真实嵌套 ProjectSwitcher Popup，共 48 个场景。
-父源与子源使用不同颜色，以检查作用域隔离和跨窗口坐标；预览仅是验证背景，不写入产品。
-共享 JVM 编译与 Android debug APK 构建通过；既有偏好持久化测试、图标生成一致性、
-1199 项中英文资源检查及 diff 空白检查通过。48 个预览场景完成渲染，代表图已检查明暗、
-大字号和嵌套菜单，产物见 output/android-material-review。真机 GPU 性能及 iOS 实机效果未验证。
+Verification reused `DisplaySettingsTest` persistence checks without adding UI display tests. Temporary `ImageComposeScene` previews used visible code/gradient sibling sources across 4 materials × 5 styles × light/dark plus 320dp / 1.6× font and nested `ProjectSwitcher` popups (48 scenes), with distinct colors on parent and child sources to verify scope isolation and cross-window coordinates (saved to output/android-material-review). Shared JVM compilation, Android debug APK build, existing persistence tests, icon generation consistency, 1,199 EN/ZH resource checks, and whitespace diff checks passed. Physical GPU performance and real iOS devices were not tested.
 
-新增产品字符串仅为“表面材质”“纯色”“磨砂”“通透玻璃”“液态玻璃”“强度”；
-这些字符串标识分组、可选材质和控制含义，无控件说明副标题，设备存储提示复用现有文案。
+New product strings were limited to "Surface material", "Solid", "Frosted", "Clear glass", "Liquid glass", and "Strength" (no control descriptions; device-local hints reused existing copy).
 
-### 13.4 玻璃布局与光学修正（2026-11-09）
+### 13.4 Glass layout and optical fixes (2026-11-09)
 
-任务页的顶部改为覆盖层：先测量工具栏、搜索、分类和离线提示，再将该高度作为列表的顶部留白。
-列表与材质均延伸至已消费的状态栏区域；正文从整块顶部材质后方滚过，采样源不包含前景控件。
-纯色仍保留搜索与分类随列表滚动的布局。内层工具栏背景透明，不绘制内部的样式分隔线。
+The tasks page header became an overlay: toolbar, search, categories, and offline banners are measured first and applied as top padding on the list. Both list and material extend into consumed status-bar insets, scrolling body content behind the unified header material while excluding foreground controls from the sampling source. Solid keeps scrolling search and categories, and inner toolbar backgrounds stay transparent without style dividers.
 
-启用材质时，手机底部导航使用居中的胶囊，外侧与手势区域显示正文，选中面只叠加轻色调。
-导航尺寸不再由某个风格的矩形面板决定；宽屏仍使用导航栏。
+With materials enabled, phone bottom navigation uses a centered pill showing body content outside and under the gesture bar, with active items adding a light tint; navigation size is no longer dictated by one style's rectangular panel, while wide screens keep the navigation rail.
 
-连续顶部按材质解析模糊与颜色响应，保护前景文字；无矩形折射边框、高光边框或边缘阴影。
-顶部材质在栏的下沿截止。正文在栏后仍参与采样。
-独立表面的默认强度为 0.5：通透玻璃使用 12dp 模糊、不改变背景几何；液态玻璃使用 2.75dp 模糊、
-0.775 边缘折射强度、40dp 位移与 0.76 清晰折射细节。Haze 按实际尺寸限制位移，阅读表面保留更强模糊和染色。
+Continuous headers resolve blur and color response per material to protect foreground text without rectangular refraction borders, specular rims, or edge shadows; header material stops at the bar's bottom edge while body content continues sampling behind it. Standalone surfaces at default 0.5 strength use 12dp blur without geometric distortion for Clear glass, and 2.75dp blur, 0.775 edge refraction intensity, 40dp displacement, and 0.76 crisp refraction detail for Liquid glass (Haze clamps displacement to actual bounds, and reading surfaces keep stronger blur and tint).
 
-Android 35 模拟器使用隔离的本地服务和空测试会话，检查列表滚动、搜索输入、放大字号与 Pad 双栏；未提交模型消息。
-JVM 和 Android 编译通过，复用四个临时材质／嵌套窗口预览，未增加维护中的 UI 测试。
-实际截图保存在 output/android-glass-review；OEM GPU 与低版本 Android 的高级折射未验证。
-新增用户可见字符串为零，底部标签复用既有目的地名称。
+Android 35 emulator checks against an isolated local server and empty test session covered list scroll, search input, enlarged fonts, and tablet two-pane layout without sending model messages. JVM/Android builds passed alongside four temporary material/nested-window previews (output/android-glass-review), without adding maintained UI tests or verifying OEM GPUs / older Android refraction. No new user-visible strings were added.
 
-### 13.5 固定顶底区域统一接入（2026-11-09）
+### 13.5 Unified fixed top and bottom bars (2026-11-09)
 
-RiffetPageScaffold 统一测量固定顶部、底部与正文，正文留白放在现有滚动容器内部。
-固定栏与采样正文是兄弟层。状态栏、手势区域和底部连续栏的遮罩由共同布局处理。
-材质作用域始终挂载，切换纯色与玻璃只改变 modifier 和参数，不重建时间线、滚动状态或输入草稿。
-非活动页保持相同测量几何，但不注册正文源。
+`RiffetPageScaffold` centrally measures fixed headers, footers, and body content, applying body padding inside existing scroll containers. Fixed bars and sampled body layers sit as siblings, with shared layout handling status-bar, gesture-area, and continuous bottom-bar scrims. Material scopes remain mounted so toggling between Solid and glass changes only modifiers and parameters without recreating timelines, scroll positions, or drafts; inactive pages keep identical measurement geometry without registering body sources.
 
-正文源的 zIndex 为 1，根背景为 0。正文消费者显式筛选 zIndex < 1；Haze Behind 同时避免读取祖先源自身：
-正文的 Composer／选择器读取根背景，固定兄弟栏读取正文与背景；弹窗读取最近可用的正文。
-RiffetMaterialRecordedContent 保留正文控件的材质渲染，抑制重复注册正文源；没有把整页当作 SOURCE 来关闭内层材质。
+Body sources sit at `zIndex = 1` over root backdrop `0`. Body consumers filter explicitly on `zIndex < 1` while Haze `Behind` avoids sampling ancestor sources themselves: body Composers/selectors sample the root backdrop, fixed sibling bars sample body and backdrop, and dialogs sample the nearest active body. `RiffetMaterialRecordedContent` keeps materials on body controls while suppressing duplicate body source registration rather than disabling inner materials across an entire page.
 
-| 默认强度 0.5 的连续固定栏 | 模糊 | 浅色染色 | 饱和度 | 细颗粒 |
+| Continuous fixed bar at default 0.5 strength | Blur | Light tint | Saturation | Fine grain |
 |---|---|---|---|---|
-| 磨砂 | 30dp | 0.59 | 1.0 | 有 |
-| 通透玻璃 | 17dp | 0.38 | 1.03 | 无 |
-| 液态玻璃 | 12dp | 0.34 | 1.22 | 无 |
+| Frosted | 30dp | 0.59 | 1.0 | Yes |
+| Clear glass | 17dp | 0.38 | 1.03 | No |
+| Liquid glass | 12dp | 0.34 | 1.22 | No |
 
-连续栏保留颜色与扩散差异，独立胶囊、菜单和弹窗使用真正的边缘折射。底部连续栏在上缘 16dp 渐隐。
-手机导航只显示图标，保留目的地无障碍描述；等宽槽位的选中面四边统一内缩 4dp，使用同心胶囊，光照水平居中。
+Continuous bars preserve color and diffusion differences, while standalone pills, menus, and dialogs use full edge refraction. Continuous bottom bars fade across their top 16dp edge. Phone navigation shows icons only with accessibility descriptions intact; equal-width slots inset active surfaces by 4dp on all sides as concentric pills with horizontally centered lighting.
 
-| 接入入口 | 固定区域 |
+| Integration entry | Fixed regions |
 |---|---|
-| ScrollablePage | 设置首页、全部设置路由及共用滚动页面的标题栏 |
-| ProjectHome | 新会话标题与模式分类 |
-| SessionList | 任务标题、搜索、筛选与离线提示 |
-| SessionScreen／SubagentScreen | 会话标题与固定状态；会话完整输入 dock |
-| StatsScreen | 统计标题、筛选及统计分类 |
-| DownloadsScreen | 下载标题、提示及摘要 |
-| FilePageChrome | 文件标题、路径／收藏／搜索表单／预览选项；代码行数底栏 |
-| TerminalScreen／TerminalBenchScreen | 终端标题、连接信息及诊断参数；终端输入和快捷键底栏 |
-| QuickChatSheet 会话分支 | sheet 内标题与输入区；不重复扩展 Activity 的系统 inset |
+| `ScrollablePage` | Top bars on Settings home, all Settings routes, and shared scrollable pages |
+| `ProjectHome` | New session header and mode tabs |
+| `SessionList` | Tasks header, search, filters, and offline banner |
+| `SessionScreen` / `SubagentScreen` | Session header and pinned status; full session input dock |
+| `StatsScreen` | Stats header, filters, and stat categories |
+| `DownloadsScreen` | Downloads header, banner, and summary |
+| `FilePageChrome` | File header, path/favorite/search form/preview options; bottom code line-count bar |
+| `TerminalScreen` / `TerminalBenchScreen` | Terminal header, connection info, and diagnostics; bottom terminal input and shortcuts bar |
+| `QuickChatSheet` session branch | Sheet header and composer without re-expanding Activity system insets |
 
-终端先绘制完整背景配色，再在安全区域测量网格；不为玻璃透视扩展协议中的行列数。
-图片与原生 HTML 阅读器保留安全阅读区；没有承诺采样原生 WebView 的页面像素或跨原生窗口的其他应用内容。
+Terminals paint full background colors first and measure grids inside safe areas without stretching protocol rows/columns behind glass. Image and native HTML readers keep safe reading insets without promising sampling of native WebView pixels or other apps' windows.
 
-验证：共享 JVM／Android 编译，现有临时设置搜索预览 6 场景与原生快速对话高度预览 4 场景通过。
-Android 35 模拟器检查任务和设置滚动、左右端选中形状、新会话控件、会话输入及键盘；测试服务未发送模型消息。
-截图保存于 output/android-fixed-chrome-review。未新增维护中的 UI 测试或用户可见字符串；物理 GPU、原生 WebView 与所有终端／折叠姿态组合未逐一实机验证。
+Verification passed shared JVM/Android builds, 6 Settings search previews, and 4 Quick Chat height previews. Android 35 emulator checks covered tasks/Settings scroll, left/right tab selection shapes, New session controls, session composer, and keyboard without sending model messages (output/android-fixed-chrome-review), adding no maintained UI tests or strings; physical GPUs, native WebViews, and all terminal/foldable postures were not exhaustively tested.
 
-### 13.6 编辑区、材质入口与切页采样（2026-11-09）
+### 13.6 Composer area, material entry, and page-transition sampling (2026-11-09)
 
-会话详情采用玻璃底托与实色编辑面：底托继续采样正文，圆角编辑面使用主题 floating 色，
-遮住经过编辑区的正文。普通 group 的 12% 内层填色不适用于编辑器；高对比正文验证中，
-78% 填色仍会在底托渐隐上缘留下正文轮廓，因此编辑面保留完整填色。
-空草稿未聚焦时保留原有紧凑高度、细边框与填色，聚焦后展开模型／操作行并加强边框。
-有草稿、附件或引用时保留展开状态，继续使用原有行为。
-编辑器使用自己的紧凑装饰布局，避免叠加 Material 输入控件的最小高度和上下留白。
+Session details pair a glass bottom tray with a solid editing surface: the tray samples body content while the rounded editor uses theme `floating` color to mask scrolling text underneath—regular 12% inner group fills left text silhouettes visible along the tray's top fade even at 78% opacity, so the editor keeps a full opaque fill. Empty unfocused drafts keep the original compact height, thin border, and fill, expanding model/action rows and strengthening the border on focus; existing drafts, attachments, or quotes stay expanded. The editor uses its own compact chrome rather than stacking Material input min-heights and padding.
 
-材质选择与强度统一放在「界面风格」，主题页保留配色与背景设置。
-设置与会话列表使用同一个 RiffetSearchField，统一使用实色搜索编辑面，不受父层材质边界影响。
-周围页面间距由调用方提供；材质搜索目标
-appearance.material 保留原 ID，跳转至界面风格。
+Material selection and strength live together under Interface style, leaving the Theme page for palettes and backgrounds. Settings and SessionList share `RiffetSearchField` with a solid search surface unaffected by parent material boundaries, receiving horizontal spacing from callers; `appearance.material` keeps its search ID and jumps to Interface style.
 
-正文内材质控件显式使用 HazeSourceSelection.Behind.where { zIndex < 1f }，只消费 wallpaper0。
-退出页在淡出期间移除 body1 source 时，采样范围不再扩张到进入页；固定栏仍消费活动 body1。
-继续使用 ClearWhenUnavailable，不保留其他页面的像素，也不增加延迟挂载。
+In-body material controls explicitly use `HazeSourceSelection.Behind.where { zIndex < 1f }` to sample `wallpaper0` only. When a departing page removes its `body1` source during fade-out, sampling never widens to the entering page, while fixed bars continue sampling active `body1`. `ClearWhenUnavailable` remains active without retaining stale pixels or delaying mount.
 
-验证：JVM／Android 编译、设置检索和跳转 6 场景；三种材质的空输入未聚焦／聚焦、多行与
-1.6 倍字体共 12 张临时渲染预览；Android 35 模拟器检查失焦／键盘、两处搜索框和多次 tab 切换录像。
-实际截图、录像与代表性渲染预览保存于 output/android-composer-review。
-渲染预览包含红蓝高对比正文；模拟器使用隔离服务和空会话，未发送模型请求。
-未验证物理设备 GPU 与 OEM 渲染差异。未新增产品字符串或维护型 UI 测试。
+Verification covered JVM/Android builds, 6 Settings search/jump scenarios, 12 composer previews (3 materials × unfocused/focused/multi-line/1.6× font with high-contrast red/blue body text), and Android 35 emulator recordings of blur/keyboard, both search fields, and repeated tab switches against an isolated server with no model requests (output/android-composer-review). Physical GPUs, OEM rendering, new product strings, and maintained UI tests were out of scope.
 
-### 13.7 输入区孤岛布局（2026-11-09）
+### 13.7 Floating composer island layout (2026-11-09)
 
-会话输入区改为与底 tab 一致的浮动布局：水平外边距至少 24dp，安全区域底部留白至少
-12dp，保持空输入未聚焦时的 48dp 紧凑高度。输入框复用 floatingShadow，不再绘制常驻或
-聚焦边框；聚焦通过光标、操作行展开及轻微加深的阴影表达。
+The session composer switched to a floating layout matching the bottom tab bar: at least 24dp horizontal margin and 12dp safe-area bottom inset, keeping a 48dp compact height when empty and unfocused. The input reuses `floatingShadow` with no persistent or focus border, expressing focus through cursor, expanded action row, and slightly deeper shadow.
 
-RiffetPageScaffold 的 floatingBottomBar 只取消连续底栏材质，保留同一套底部测量与
-系统栏 inset 算术；正文从岛的四周经过。岛内编辑面继续使用完整主题填色，遮住正文。
-会话详情与快速对话的 transcript 分支使用浮动底部，后者移除重复的 Composer 外层间距。
-共享 ComposerCard 保留各风格既有圆角、内部字号与输入尺寸，不增加新的样式 ID 判断。
+`RiffetPageScaffold`'s `floatingBottomBar` disables only the continuous bar material while keeping bottom measurement and system-bar inset math intact so body content passes around the island, whose inner editor retains full theme fill. Session details and Quick Chat's transcript branch both use the floating footer (removing duplicate outer Composer spacing in Quick Chat), while shared `ComposerCard` keeps per-style corner radii, font sizes, and input dimensions with no new style ID branches.
 
-验证：共享 JVM／Android 编译、三种材质共 12 张紧凑／聚焦／多行／大字体临时预览，
-既有快速对话手机／Pad 弹窗高度预览。孤岛预览保存在 output/android-composer-island-review。
-本轮没有重复实机 IME 验证；系统 inset 与键盘布局逻辑沿用原有实现。未新增产品字符串。
+Verification covered shared JVM/Android builds, 12 compact/focused/multi-line/large-font previews across 3 materials (output/android-composer-island-review), and existing Quick Chat phone/tablet height previews without repeating device IME tests or adding strings.
 
-### 13.8 输入岛与底 tab 统一材质（2026-11-09）
+### 13.8 Unified material for composer island and bottom tabs (2026-11-09)
 
-浮动 bottom slot 使用 RiffetMaterialWindow，让输入岛自行消费活动正文源；连续底栏仍
-使用 RiffetMaterialContent。上一版浮动容器继承 SURFACE 并保留完整填色，导致输入岛
-没有执行 Haze 材质 pass；本次移除该遮挡路径。
+The floating bottom slot switched to `RiffetMaterialWindow` so the composer island consumes the active body source directly, while continuous bottom bars remain on `RiffetMaterialContent`. Previously the floating container inherited `SURFACE` with an opaque fill, bypassing Haze passes; removing that obstruction enabled real material rendering.
 
-COMPOSER 在材质引擎中复用 NAVIGATION 光学角色，使用相同的底色、模糊、染色、折射、
-高光与顶部居中光照；不再维护输入区独立的 reading recipe。纯色模式仍沿用原有填色。
-孤岛外边距、无边框以及未激活紧凑高度继续沿用 §13.7。
+`COMPOSER` reuses the `NAVIGATION` optical role in the material engine—sharing base color, blur, tint, refraction, specular highlight, and top-centered lighting instead of maintaining a separate reading recipe—while Solid mode retains its original fill and §13.7 margins, borderless style, and compact unfocused height.
 
-| 强度 0.5、浅色模式的基础参数（对比度下限应用前） | 模糊半径 | 基础染色透明度 |
+| Base parameters at 0.5 strength, light mode (before contrast floor) | Blur radius | Base tint alpha |
 |---|---|---|
-| 磨砂 | 21dp | 0.58 |
-| 玻璃 | 12dp | 0.24 |
-| 液态玻璃 | 2.75dp | 0.13 |
+| Frosted | 21dp | 0.58 |
+| Glass | 12dp | 0.24 |
+| Liquid glass | 2.75dp | 0.13 |
 
-三种材质各增加真实 ComposerCard 与 RiffetTabBar 同背景对照，连同紧凑、聚焦、多行和
-大字体共 15 张临时渲染预览。对照采用相同横向颜色分布，以检查染色与扩散一致性；液态
-玻璃保留底 tab 的清透与折射表现。输出保存于 output/android-composer-material-review。
-验证为 JVM 渲染与 Android 编译；本轮未重新进行物理 GPU 或实机 IME 检查。
+15 temporary previews compared real `ComposerCard` and `RiffetTabBar` over matching horizontal color bands across compact, focused, multi-line, and large-font states (output/android-composer-material-review), verified by JVM rendering and Android build without physical GPU or live IME checks.
 
-### 13.9 提交前整体复核（2026-11-09）
+### 13.9 Pre-commit holistic review (2026-11-09)
 
-复核修正两处问题：输入岛／底 tab 在浅色主题与深色背景组合中前景对比度不足；任务页
-把搜索／筛选移入固定区后，保存的列表索引因条目数变化而指向另一条会话。
+Review fixed two issues: insufficient foreground contrast on the composer island and bottom tabs under light themes over dark backgrounds, and saved list indices shifting to a different session after moving Search/Filter into the fixed tasks header.
 
-材质引擎对两个岛使用共同染色下限，检查黑白背景端点形成的完整亮度区间；普通前景
-目标 4.5:1，强调色选中图标经原有选中层后的目标 3:1。输入占位文字和未选中图标使用
-较强的主题前景。模糊、折射与光照仍共用原来的配方，没有叠加实色遮挡层；柔和的主题
-前景可能需要更高染色比例。自身颜色已经低对比度的自定义主题仍需修正配色。
+The material engine now enforces shared minimum tint floors across both islands across the full luminance range between black and white backdrop endpoints, targeting 4.5:1 for regular foregrounds and 3:1 for accented active icons over their selection layer, while input placeholders and inactive icons use stronger theme foregrounds. Blur, refraction, and lighting remain unchanged without adding solid blockers; soft theme foregrounds may require higher tint ratios, and inherently low-contrast custom themes still need palette adjustments.
 
-任务页保留搜索与筛选的 LazyColumn 键和索引；固定顶部模式下，这两个条目不绘制子内容，
-避免跨材质恢复保存状态时条目序号偏移。
+The tasks page preserves `LazyColumn` keys and indices for search and filter slots, rendering zero-height placeholders in fixed-header mode so switching materials does not shift restored scroll positions.
 
-资源缓存范围、资源下载与字体预检、设置持久化、协议、生命周期与折叠窗口经过复核。
-本轮使用现有核心测试、类型／生成检查和临时渲染验证；不增加维护型 UI 测试。
-设置持久化／主题协议 9 个 JVM 用例、主题服务 7 个用例通过；TypeScript、图标／主题
-生成和中英文资源检查通过。更新后的材质对照 9 场景、搜索跳转 6 场景、手机／Pad
-快速对话高度 4 场景及 Android APK 构建通过。
-Android 35 隔离模拟器实际检查玻璃→纯色→玻璃切换，三次均保留同一会话滚动锚点；
-紧凑输入框、软件键盘上方留白与新会话组件完成检查，未发送模型请求。
-本轮截图与材质对照保存于 output/android-theme-final-review；源码提交不包含这些预览产物。
-物理 GPU、OEM 折叠扩展和全部终端／原生 WebView 组合仍未逐项实机验证。
+Asset cache scoping, asset downloads, font preflight, settings persistence, contracts, lifecycles, and foldable windows were reviewed. Core tests, type/generation checks, and temporary previews passed without adding maintained UI tests: 9 JVM settings persistence/theme contract cases, 7 theme service cases, TypeScript, icon/theme generation, EN/ZH resource checks, 9 updated material comparisons, 6 search-jump scenes, 4 Quick Chat phone/tablet height scenes, and Android APK builds passed. Android 35 isolated emulator checks verified glass → solid → glass toggling three times with preserved scroll anchors, compact composer spacing above the software keyboard, and New session controls without sending model requests (output/android-theme-final-review, uncommitted). Physical GPUs, OEM foldables, and all terminal/native WebView combinations were not exhaustively tested on hardware.
 
-## 14. BiliPai 的进一步借鉴点（2026-11-08）
+## 14. Additional inspirations from BiliPai (2026-11-08)
 
-调研固定在 jay3-yy/BiliPai 的 01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724 提交；
-以下记录调研时的建议；设置搜索、Android 外观资源、视觉生命周期及折叠／Pad 布局已在 §15 落地，备份与预测返回仍为后续工作。未复制其应用代码。
+Research was pinned to `jay3-yy/BiliPai` commit `01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724`. Settings search, Android appearance assets, visual lifecycle gating, and tablet/foldable layouts landed in §15; backup/migration and interruptible predictive back remain future work. No app code was copied.
 
-| 优先级 | 借鉴点 | Riffet 应补的部分与源码证据 |
+| Priority | Inspiration | Missing Riffet piece and source reference |
 |---|---|---|
-| P1 | 设置搜索与定位 | 当前只有分类导航。可按标题、别名、拼音检索，并跳转／滚动到目标控件：[SettingsSearchPolicy](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/feature/settings/SettingsSearchPolicy.kt) |
-| P1 | Android 完整消费外观资源 | 已有字体、背景和预设协议，Android 尚未完整消费。应复用现有格式补选择、预览与缓存，而不是重建皮肤包：[UiSkinModels](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/plugin/skin/UiSkinModels.kt)、[UiSkinPackageReader](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/plugin/skin/UiSkinPackageReader.kt) |
-| P2 | 本机偏好备份与迁移 | 服务端备份已有；设备上的界面风格、图标、字号和材质不在其中。适合版本化 JSON 和选择性恢复，WebDAV 可后续接：[WebDavBackupService](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt) |
-| P2 | 视觉工作的统一可见性闸门 | 已有 LocalPageActive 与减少动态；可进一步统一页面可见、宿主 resumed、窗口焦点，供后续装饰动画共用：[DecorativeAnimationGate](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/ui/DecorativeAnimationGate.kt) |
-| P2 | 折叠屏与多窗口上下文 | 已有宽度驱动的导航栏与双栏。可补铰链、折叠姿态与多窗口上下文，避免内容跨铰链：[FoldableDisplayPolicy](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/util/FoldableDisplayPolicy.kt) |
-| P3 | 可中断的预测返回 | 已有 PredictiveBackHandler；可改善进入／settle 中拒绝新手势的行为，借鉴先停止动画再抓取锚点的接续模型：[NavPredictiveBackDriver](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/miuix-navigation/src/main/java/top/yukonga/miuix/kmp/nav/gesture/NavPredictiveBackDriver.kt) |
+| P1 | Settings search and jump-to-control | Previously had category navigation only; search by title, alias, and pinyin and scroll/highlight target controls: [SettingsSearchPolicy](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/feature/settings/SettingsSearchPolicy.kt) |
+| P1 | Full Android appearance asset consumption | Font, background, and preset protocols already existed without full Android consumption; reuse existing format for selection, preview, and caching rather than inventing a new skin package: [UiSkinModels](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/plugin/skin/UiSkinModels.kt), [UiSkinPackageReader](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/plugin/skin/UiSkinPackageReader.kt) |
+| P2 | Device-local preference backup & migration | Server backups exist, excluding local interface style, icons, font size, and materials; suited for versioned JSON and selective restore with optional WebDAV later: [WebDavBackupService](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/feature/settings/webdav/WebDavBackupService.kt) |
+| P2 | Unified visual-work visibility gate | `LocalPageActive` and reduced-motion existed; unify page visibility, host resumed state, and window focus for decorative animations: [DecorativeAnimationGate](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/ui/DecorativeAnimationGate.kt) |
+| P2 | Foldables and multi-window context | Width-driven nav rails and two-pane layouts existed; add hinge bounds, fold posture, and multi-window context to avoid spanning hinges: [FoldableDisplayPolicy](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/app/src/main/java/com/android/purebilibili/core/util/FoldableDisplayPolicy.kt) |
+| P3 | Interruptible predictive back | `PredictiveBackHandler` existed; improve gesture rejection during enter/settle transitions by stopping animation and capturing anchors: [NavPredictiveBackDriver](https://github.com/jay3-yy/BiliPai/blob/01712e7d7ff7cc5e9ff2b1b39eccf9fb8450d724/miuix-navigation/src/main/java/top/yukonga/miuix/kmp/nav/gesture/NavPredictiveBackDriver.kt) |
 
-## 15. 设置搜索、外观资源与自适应窗口（2026-11-09）
+## 15. Settings search, appearance assets, and adaptive windows (2026-11-09)
 
-### 15.1 设置搜索与定位
+### 15.1 Settings search and jump-to-control
 
-SettingsSearch.kt 维护一份目录，当前包含 17 个分类和 46 个控件／分组目标。条目使用稳定 ID、
-分类、资源标题及中英文／拼音／首字母别名；检索本地目录，不为搜索挂载远程配置页。
-结果进入现有 SettingsPageRoute，共享 SettingsGroup／SettingsRow 及显式字号锚点在完成布局后
-BringIntoView 并高亮 2.2 秒。选择不改设置、不调用控件动作；返回保留查询。不可用平台入口与
-尚不存在的外观资源 provider 从目录中排除。动态模型、扩展实例、设备名称不属于此索引。
+`SettingsSearch.kt` maintains a local catalog currently containing 17 categories and 46 control/group targets using stable IDs, categories, resource titles, and Chinese/English/pinyin/initial aliases without mounting remote configuration pages. Results navigate into `SettingsPageRoute`, bringing shared `SettingsGroup`/`SettingsRow` and explicit font-size anchors into view and highlighting them for 2.2 seconds after layout. Selecting a result never mutates settings or triggers control actions, and navigating back retains the query. Unavailable platform entries and absent appearance providers are omitted, and dynamic models, extension instances, and device names are excluded.
 
-### 15.2 Android 外观资源
+### 15.2 Android appearance assets
 
-沿用 AppearanceCatalog、AppearanceAsset 与既有预设格式，不新增皮肤包或服务器协议。
-本机保存 preset／palette／uiFont／monoFont／background，顺序为宿主默认、预设、单项选择；
-单项 default 显式恢复默认。选择预设清除先前单项覆盖；插件停用或资源缺失只影响当前有效值，
-不删除选择。选择内置主题时只将插件配色设为 default，字体和背景继续生效。
+Reuses `AppearanceCatalog`, `AppearanceAsset`, and the existing preset format with no new skin package or server protocol. Locally stores `preset` / `palette` / `uiFont` / `monoFont` / `background` in precedence order (host default → preset → individual override), where `default` restores the host default. Picking a preset clears prior individual overrides; disabling a plugin or missing assets affects only the resolved value without deleting selections. Choosing a built-in theme sets only the plugin palette slot to `default`, keeping fonts and backgrounds active.
 
-主界面、快捷聊天及设备确认入口读取同一鉴权范围的偏好。范围由服务端 origin 与当前鉴权身份的
-SHA-256 确定，不存储明文凭证；无鉴权开发服务使用独立 anonymous 范围。目录缓存复用 LocalFiles／
-IconPackCache，资产使用 Android 私有 no-backup 目录。使用前验证资产路径、声明大小、内容哈希与
-解码边界，原子替换缓存，磁盘资产限制 128MiB。资源损坏或加载失败显示原因类别并使用默认值；
-目录刷新失败仍保留本机目录和已加载资源。
+Main UI, Quick Chat, and device confirmation share preferences scoped by SHA-256 of server origin and auth identity without storing plaintext credentials (unauthenticated dev servers use an `anonymous` scope). Catalog caching reuses `LocalFiles` / `IconPackCache`, while assets use Android's private `no-backup` directory. Path, declared size, content hash, and decode bounds are checked before use, replacing caches atomically up to a 128 MiB disk cap. Corrupted or failed assets display a failure category and fall back to defaults; catalog refresh errors retain cached catalogs and loaded assets.
 
-目录、配色、两种字体和背景独立加载；仅有效 payload 或显式刷新改变时重载。改配色不会清掉字体。
-每个加载槽记录请求 owner，旧请求的结果及取消清理不能覆盖新请求状态。字体应用于共享排版角色、
-原生 Material 字级、Markdown／代码及终端；未选等宽字体时，终端仍使用原来的 JetBrains Mono。
-背景位于正文之前，遵守 cover／tile／opacity，并进入材质采样背景，不增加触控或无障碍入口。
+Catalog, palette, both fonts, and background load independently and reload only when effective payloads change or on explicit refresh (changing palettes never clears fonts). Each slot tracks its request owner so stale or canceled responses cannot overwrite newer state. Fonts apply across shared typography roles, native Material scales, Markdown/code, and terminals (falling back to JetBrains Mono when no monospace plugin font is selected). Backgrounds sit behind body content respecting `cover`/`tile`/`opacity` and enter material backdrop sampling without adding touch or accessibility targets.
 
-现有字体资源为 WOFF2。Android 使用 io.github.khoben.woff2-android:decoder:0.0.3 解码为 TTF，
-仅调用文件接口。预检限制输入 16MiB、单字体族展开与变换流 32MiB、Brotli window ≤22；解码后的
-文件单独校验。发布 AAR 覆盖四个 Android ABI，64 位 ELF 为 16KiB 对齐；wrapper、Google WOFF2、
-Brotli 的许可证已随应用打包。Android 29+ 使用原生 CustomFallbackBuilder 合并字重和 cmap 子集，
-保留系统 CJK 回退；26～28 使用 Compose 文件字体族，同字重多子集受旧平台解析器限制。
-正式 iOS 界面是 SwiftUI，本节的资源消费能力仅指 Android。
+Current font assets are WOFF2. Android decodes them to TTF via `io.github.khoben.woff2-android:decoder:0.0.3` using file APIs only, preflighting 16 MiB input, 32 MiB unpacked/transformed family stream, and Brotli window ≤ 22 before validating decoded TTF files. Published AARs cover all four Android ABIs with 16 KiB-aligned 64-bit ELFs, bundling wrapper, Google WOFF2, and Brotli licenses. Android 29+ merges weights and cmap subsets via native `CustomFallbackBuilder` while keeping system CJK fallback; Android 26–28 uses Compose file font families (subject to old platform parser limits on multi-subset same-weight fonts). Official iOS UI is SwiftUI, so asset consumption in this section applies to Android only.
 
-### 15.3 视觉生命周期
+### 15.3 Visual work lifecycle
 
-RiffetVisualWorkScope 安装宿主生命周期，visualWorkActive 统一组合 RESUMED、当前窗口焦点、
-LocalPageActive 与可见区域；装饰循环还检查系统减少动态设置。VisualWorkVisibility 通过布局的
-clipped window bounds 更新，离开 Lazy 列表视口后不再维持头像转圈、工作脉冲、加载动画和计时循环。
-计时器在恢复可见时读取当前时钟；减少动态保留可读的静态状态与计时。此层只管理界面工作，
-不改变连接、后台任务、消息发送或导航的生命周期。
+`RiffetVisualWorkScope` installs host lifecycle tracking, and `visualWorkActive` combines `RESUMED`, window focus, `LocalPageActive`, and visible bounds; decorative loops also check OS reduced-motion settings. `VisualWorkVisibility` updates from clipped window layout bounds, pausing avatar spinners, work pulses, loading animations, and timer loops once scrolled out of `Lazy` viewports, reading the live clock when returning to view while keeping static states and timers legible under reduced motion. This layer controls UI work only and never alters connections, background tasks, message sending, or navigation lifecycles.
 
-### 15.4 Pad、分屏与物理铰链
+### 15.4 Tablet, split screen, and physical hinges
 
-平板和小窗根据当前窗口排版，尺寸取 `MOBILE_ADAPTIVE`。窗口宽度决定侧栏常驻或以浮层显示，
-设置用模态 sheet，平板选择面板锚定触发控件。布局、尺寸和现状见 [移动端页面](design/system/mobile.md#910-平板折叠屏与小窗) §9.10、§7.5。
+Tablets and small windows lay out by current window size using `MOBILE_ADAPTIVE` thresholds: window width determines persistent vs. overlay sidebars, Settings uses modal sheets, and tablets anchor pickers to triggering controls. Layout, dimensions, and current status are documented in [mobile.md](design/system/mobile.md#910-平板折叠屏与小窗) §9.10 and §7.5.
 
-AndroidX WindowManager 在 Activity 的 STARTED 生命周期内采集 `FoldingFeature`。完全展开按窗口宽度排版。
-书本姿态左半屏显示导航栏，右半屏显示会话。详情浮层与遮罩限于右半屏。桌面姿态上半屏显示转录，
-下半屏显示输入框、停靠卡片和键盘。下半屏空间不足时，停靠卡片缩为标题和操作按钮。其他页面显示在
-上半屏。菜单、选择面板和确认框按来源屏段定位。
+AndroidX WindowManager collects `FoldingFeature` during Activity `STARTED` state. Unfolded devices lay out by window width; book posture places the navigation bar on the left half and the session on the right half (confining detail sheets and scrims to the right half); tabletop posture places the transcript on the top half and the composer, docked cards, and keyboard on the bottom half (collapsing docked cards to title and action buttons when bottom height is tight), while other pages render in the top half and menus, pickers, and confirmations position within their source pane.
 
-布局变化保留会话和编辑状态。阅读位置取第一条可见消息。常驻栏放不下时收起，左栏浮层随窗口缩小
-关闭。锚定选择面板缩小时改用底部面板，保留当前页面。小窗根页显示待处理和运行中的会话。
+Layout changes preserve session and edit state, anchoring scroll position to the first visible message. Persistent rails collapse when space shrinks, left overlay drawers close on shrink, anchored pickers fall back to bottom sheets on smaller windows while staying on the current page, and small-window root views show pending and running sessions.
 
-### 15.5 本次验收
+### 15.5 Verification for that pass
 
-以下为 2026-11-09 旧布局的验收记录。当前规范见 §15.4。
+The following records the 2026-11-09 legacy layout verification; current specs are in §15.4.
 
-共享 JVM 编译、Android APK 构建及既有 DisplaySettingsTest 的 5 项核心检查通过。中英文资源共有
-1210 个 key，图标／许可证生成一致性及 diff 空白检查通过。临时实际 SettingsScreen 交互覆盖中文、
-英文、拼音、首字母、320dp／1.6 倍字号：定位到目标并返回后保留查询。Pad、book、tabletop 的实际
-组件预览共 13 个自适应场景，检查浮层屏段、焦点／页面 gate、受控浮层卸载后不重复关闭与
-840／900dp 阈值。4 个实际原生快捷聊天场景检查关闭态与模型页，含手柄的模型页总高在手机
-为 597dp、Pad 为 630dp，均遵守窗口 70%／640dp 上限。
-没有增加维护 UI 展示测试。
+Shared JVM compile, Android APK build, and 5 core `DisplaySettingsTest` checks passed; 1,210 EN/ZH string keys, icon/license generation consistency, and whitespace diff checks passed. Temporary interactive `SettingsScreen` checks covered Chinese, English, pinyin, initials, and 320dp / 1.6× font jumps while preserving queries on return. Thirteen adaptive component previews across tablet, book, and tabletop checked pane bounds, focus/page gates, non-duplicate dismiss on unmount, and 840/900dp thresholds, plus 4 Quick Chat closed/model-sheet checks (597dp phone, 630dp tablet with handle, within 70% / 640dp). No maintained UI display tests were added.
 
-Android 35 arm64 临时模拟器完成实际配对、选择官方纸墨预设；两份 Inter WOFF2 实际解码为
-168916／286744 字节 TTF，UI 应用 Inter、纸纹和配色。Pad 尺寸显示列表／详情双栏，断开测试服务后
-重启仍恢复字体、背景与列表缓存。预览及模拟器截图位于 output/android-capabilities-review。
-OEM 折叠屏 extensions、真实设备 GPU 性能、系统键盘／手势全组合及 Android 26～28 字体子集仍未
-进行实机穷尽验证。
+An Android 35 arm64 emulator paired live and selected the official Paper & Ink preset, decoding two Inter WOFF2 files into 168,916-byte and 286,744-byte TTFs and applying Inter, paper grain, and palette across list/detail tablet panes, retaining fonts, background, and list cache across disconnect and restart (output/android-capabilities-review). OEM foldable extensions, real-device GPU performance, full keyboard/gesture combinations, and Android 26–28 font subsets were not exhaustively tested on hardware.
 
-新增产品文案为搜索入口／空结果，以及外观资源、预设、配色、界面字体、等宽字体、背景、刷新和
-两种加载失败提示。标签说明可选项，失败提示说明当前默认或缓存行为；无操作说明副标题。
+Added product strings covered search entry/empty state, appearance assets, presets, palettes, UI font, monospace font, background, refresh, and two load-failure notices explaining current default/cache fallback without operation-instruction subtitles.
 
-## 16. 代码高亮风格（2026-11-16）
+## 16. Code highlighting styles (2026-11-16)
 
-代码高亮风格作为独立于界面配色与明暗模式的设备本地偏好，在四端「主题」设置里提供「跟随界面主题（`auto`）」与 9 套内置风格（`intellij`、`github`、`vitesse`、`one`、`catppuccin`、`solarized`、`rose-pine`、`everforest`、`monochrome`），各含明暗两半，具体角色与纸底融合规则见 [基础](design/system/foundations.md) §1.1。
+Code highlighting style is a device-local preference independent of UI palette and light/dark mode. Across all four clients, Theme settings offer "Follow interface theme (`auto`)" plus 9 built-in styles (`intellij`, `github`, `vitesse`, `one`, `catppuccin`, `solarized`, `rose-pine`, `everforest`, `monochrome`), each with light and dark halves; specific token roles and paper-background blending rules are in [foundations.md](design/system/foundations.md) §1.1.
 
-- **单一来源**：契约在 `packages/contracts/src/code-theme.ts`（14 个语法色角色与 `auto` 映射规则），调色板在 `scripts/code-themes.ts`，由 `pnpm gen:theme` 统一生成到 Web CSS（`apps/web/src/styles/index.css` 的 `code-themes` 标记区）、`apps/web/src/lib/code-themes.generated.ts`、Android `RiffetTheme.kt` 以及 Mac / iOS 的 `RiffetTheme.swift`。
-- **`auto` 映射**：自定义主题或插件配色自带 `syntax` 时优先使用自带配色。`pencil` 匹配 `monochrome`，其余内置界面主题及未附带 `syntax` 的自定义主题使用 `intellij`。
-- **用户自定义与导入**：`CustomTheme` 支持可选字段 `syntax: { light, dark }`（各含 14 个角色色值与 `commentItalic`，由 `packages/contracts/src/theme.ts` 校验与规范化，缺省时兼容既有主题的 `revision`）。Web（`ThemeEditor.tsx`）与 macOS（`ThemeEditorView.swift`）编辑器支持套用内置预设、逐项编辑 14 色与注释斜体，并支持导入社区 VS Code / TextMate JSON(C) 主题自动映射到 14 角色。Android 与 iOS 在选择列表中消费随主题库同步下来的自定义代码风格。
-- **各端存储**：Web 存在 `riffet.display`（`codeTheme`），macOS 存在 `UserDefaults["riffet.code-theme"]`，Android 存在 `DisplaySettings`（`display.code-theme`），iOS 存在 `UserDefaults["riffet.ios.code-theme"]`。
-
+- **Single source**: contracts live in `packages/contracts/src/code-theme.ts` (14 syntax color roles and `auto` mapping rules) and palettes in `scripts/code-themes.ts`, generated by `pnpm gen:theme` into Web CSS (`code-themes` markers in `apps/web/src/styles/index.css`), `apps/web/src/lib/code-themes.generated.ts`, Android `RiffetTheme.kt`, and Mac/iOS `RiffetTheme.swift`.
+- **`auto` mapping**: custom themes or plugin palettes carrying their own `syntax` use it first; `pencil` maps to `monochrome`, while all other built-in UI themes and custom themes without `syntax` map to `intellij`.
+- **User customization and import**: `CustomTheme` supports optional `syntax: { light, dark }` (each containing 14 role colors plus `commentItalic`, validated and normalized in `packages/contracts/src/theme.ts`, preserving existing `revision` when omitted). Web (`ThemeEditor.tsx`) and macOS (`ThemeEditorView.swift`) editors support applying built-in presets, editing all 14 colors and italic comments individually, and importing community VS Code / TextMate JSON(C) themes automatically mapped to the 14 roles. Android and iOS pickers consume custom code styles synced with the theme library.
+- **Per-client storage**: Web uses `riffet.display` (`codeTheme`), macOS uses `UserDefaults["riffet.code-theme"]`, Android uses `DisplaySettings` (`display.code-theme`), and iOS uses `UserDefaults["riffet.ios.code-theme"]`.

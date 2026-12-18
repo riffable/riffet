@@ -1,82 +1,84 @@
-# 远程访问
+# Remote access
 
-返回 [中文 README](../../README.zh-CN.md)。本文说明如何在另一台机器（Mac 或 Linux，例如开发机）上运行 Riffet 服务器，并从网页、Mac App、Android 和 iPhone 连接。启动参数的完整说明见 [运行、部署与维护](operations.md)，威胁模型见 [SECURITY.md](../SECURITY.md)。
+> 中文版：[remote-access.zh-CN.md](./remote-access.zh-CN.md)
 
-所有客户端用同一种方式连接任意服务器：完整地址加一次性配对码，或扫描配对二维码。配对码由 `riffet pair` 在服务器上生成，有效期 5 分钟，只能使用一次。已连接的客户端也能为它当前所连的服务器生成配对码和二维码（「配对新设备」），让另一台设备加入。
+Back to [README](../../README.md). This document explains how to run a Riffet server on another machine (Mac or Linux, such as a devbox) and connect to it from a browser, Mac app, Android, or iPhone. For full startup flags, see [Operations, deployment, and maintenance](operations.md); for the threat model, see [SECURITY.md](../SECURITY.md).
 
-## 选择方式
+All clients connect to any server the same way: full URL plus a one-time pairing code, or by scanning a pairing QR code. Pairing codes are generated on the server with `riffet pair`, expire after 5 minutes, and can be used once. An already connected client can also generate a pairing code and QR code for its current server (**Pair a new device**) to add another device.
 
-| 场景 | 监听 | 建议 |
+## Choosing a method
+
+| Scenario | Listen address | Recommendation |
 | --- | --- | --- |
-| 同一台机器 | `127.0.0.1`（默认） | 免令牌，不需要配对 |
-| 同一局域网 | `0.0.0.0` | 手机优先扫码，浏览器用 HTTPS 或受信网络 |
-| 跨网络 | 见下 | 公司 VPN、Tailscale 或 WireGuard，服务器不暴露到公网 |
+| Same machine | `127.0.0.1` (default) | No token or pairing required |
+| Same LAN | `0.0.0.0` | Scan QR on phone; use HTTPS or a trusted network in browsers |
+| Across networks | See below | Corporate VPN, Tailscale, or WireGuard; do not expose the server to the public internet |
 
-## 本机
+## Localhost
 
 ```bash
 riffet
 ```
 
-默认监听 `127.0.0.1:4337`，本机访问免令牌。本机 Mac App 自动连接，不需要配对。
+By default, Riffet listens on `127.0.0.1:4337` with tokenless local access. The local Mac app connects automatically without pairing.
 
-## 局域网
+## LAN
 
-在服务器上：
-
-```bash
-riffet restart --host 0.0.0.0 --auth
-riffet pair
-```
-
-Mac App 管理的本机服务器也可以在「设置 → 连接」打开「允许同一网络的设备连接」，或在配对页点同名按钮：服务器改为监听局域网并启用令牌，空闲时重启；这台电脑上的浏览器之后也需要登录。首次启动可用 `riffet start --host 0.0.0.0`；显式指定非回环地址时默认启用认证。`riffet pair` 打印服务器的局域网地址、配对码和二维码。服务器没有图形界面时不要直接运行 `riffet`，它会在启动后尝试打开浏览器；用 `riffet start`。
-
-服务器默认通过 mDNS 在局域网广播（`--no-mdns` 或 `RIFFET_MDNS=0` 关闭），手机 App 可以在同一网络里发现它。绑定到具体 IP 时不广播，需要手动输入地址。有些公司网络不转发组播，此时发现不到，用地址或二维码连接。
-
-通过互联打开另一台服务器的网页后，引导和「配对新设备」使用目标服务器自己的地址和端口，与在目标机上运行 `riffet pair` 一致。转发网页的 `*.localhost` 端口仅供这台电脑使用。手机需能直连目标服务器。
-
-Android 和 iPhone 扫描带指纹的直连码时，会在同一端口用 TLS 核对服务器证书，再兑换配对码。浏览器经明文 HTTP 打开局域网地址时只能查看，不能发消息、开终端或改设置；App 用配对得到的设备令牌，不受这条限制。要在浏览器里操作，用 HTTPS 地址（见下文）或服务器本机的网页。「设置 › 设备」可以允许这类浏览器对话，代价是同一网络上的人可以冒充它，并借 Agent 执行命令。流量本来就在加密网络里（WireGuard、公司 VPN 的网段）时，用 `--trust-network 10.8.0.0/24` 把这个网段标为已加密；Tailscale 的地址默认已视为加密。<!-- privacy: allow example subnet -->
-
-## 跨网络
-
-### Tailscale、WireGuard 或公司 VPN
-
-推荐。服务器只在私有网络内可达，不需要额外的 TLS。
+On the server:
 
 ```bash
 riffet restart --host 0.0.0.0 --auth
 riffet pair
 ```
 
-- 用虚拟网络的 IP 连接（例如 Tailscale 的 `100.x.y.z`）时，它属于服务器的网卡地址，Host 校验自动通过，`riffet pair` 会把它列在地址里。
-- 用主机名连接（MagicDNS、内网 DNS）时，要把名字加入允许列表，否则请求被拒绝为 `INVALID_HOST`：
+For a local server managed by the Mac app, you can also enable **Allow devices on the same network** in **Settings › Connections** or click the matching button on the pairing page: the server switches to LAN listening with authentication and restarts when idle, after which browsers on the same machine must sign in as well. For first-time startup, use `riffet start --host 0.0.0.0`; specifying any non-loopback address enables authentication by default. `riffet pair` prints the server's LAN addresses, pairing code, and QR code. On headless servers, do not run bare `riffet`, which tries to open a browser after startup; use `riffet start`.
+
+By default, the server advertises itself on the LAN via mDNS (disable with `--no-mdns` or `RIFFET_MDNS=0`) so mobile apps on the same network can discover it. Binding to a specific IP disables mDNS advertisement, requiring manual address entry. Some corporate networks drop multicast traffic; if discovery fails, connect using the URL or QR code.
+
+When opening another server's Web workbench through a server link, onboarding and **Pair a new device** use that target server's own address and port, matching `riffet pair` run on the target machine. Forwarded `*.localhost` ports work only on the local machine; phones must be able to reach the target server directly.
+
+When Android and iPhone scan a direct-connection QR code containing a fingerprint, they verify the server certificate over TLS on the same port before redeeming the pairing code. Opening a LAN address over plaintext HTTP in a browser grants read-only access—you cannot send messages, open terminals, or change settings; native apps use device tokens obtained via pairing and are not restricted by this rule. To operate from a browser, use an HTTPS URL (see below) or the browser on the server machine itself. **Settings › Devices** lets you allow such plaintext browser sessions, at the cost that anyone on the same network can impersonate them and run commands through the agent. When traffic already travels inside an encrypted network (such as WireGuard or a corporate VPN subnet), mark that CIDR block as encrypted with `--trust-network 10.8.0.0/24`; Tailscale addresses are treated as encrypted by default. <!-- privacy: allow example subnet -->
+
+## Across networks
+
+### Tailscale, WireGuard, or corporate VPN
+
+Recommended. The server is reachable only inside your private network and needs no extra TLS setup.
+
+```bash
+riffet restart --host 0.0.0.0 --auth
+riffet pair
+```
+
+- When connecting via a virtual network IP (such as Tailscale's `100.x.y.z`), it belongs to a server network interface, so Host validation passes automatically and `riffet pair` lists it among the URLs.
+- When connecting by hostname (MagicDNS or internal DNS), add the hostname to the allowlist or requests will be rejected with `INVALID_HOST`:
 
   ```bash
   riffet restart --host 0.0.0.0 --auth --allow-host dev-box.tailnet.ts.net
   ```
 
-  `--allow-host` 可重复，设置后随启动配置保存。`riffet pair` 默认只列网卡 IP 和 `*.local`；要让二维码带这个名字，运行 `riffet pair --url dev-box.corp.example:4337`。
-- 客户端手动输入的地址没有端口时按 4337 处理：`dev-box.tailnet.ts.net` 等于 `http://dev-box.tailnet.ts.net:4337`；`https://` 开头且没有端口时按 443。
+  `--allow-host` can be repeated and is saved with the startup config. By default, `riffet pair` lists only interface IPs and `*.local`; to include a custom hostname in the QR code, run `riffet pair --url dev-box.corp.example:4337`.
+- Addresses entered without a port default to `4337` (`dev-box.tailnet.ts.net` resolves to `http://dev-box.tailnet.ts.net:4337`), unless prefixed with `https://`, which defaults to `443`.
 
-### SSH 隧道
+### SSH tunnel
 
-只用一台电脑访问时可以不开放服务器端口。服务器保持监听 `127.0.0.1`，但要启用认证（`riffet restart --auth`）：
+When accessing from a single computer, you do not need to open a server port. Keep the server listening on `127.0.0.1` with authentication enabled (`riffet restart --auth`):
 
 ```bash
 ssh -L 4337:127.0.0.1:4337 dev-box
 ```
 
-然后在本地打开 `http://127.0.0.1:4337`，用服务器上 `riffet token` 打印的访问令牌登录，或在服务器上运行 `riffet pair --url http://127.0.0.1:4337`，在本地输入配对码。隧道只连通这台电脑，手机需要可直连的地址。
+Then open `http://127.0.0.1:4337` locally and sign in with the access token printed by `riffet token` on the server, or run `riffet pair --url http://127.0.0.1:4337` on the server and enter the pairing code locally. The tunnel reaches only that single computer; phones still need a directly reachable address.
 
-### HTTPS 反向代理
+### HTTPS reverse proxy
 
-适用于已经有可信私有网络和内部域名的情况。由代理提供浏览器信任的 HTTPS 证书。服务器监听回环并启用认证，名字加入允许列表：
+Use this when you already have a trusted private network and internal domain names, with the proxy providing browser-trusted HTTPS certificates. Listen on loopback with authentication enabled and add the hostname to the allowlist:
 
 ```bash
 riffet restart --host 127.0.0.1 --auth --allow-host riffet.internal.example
 ```
 
-Caddy 示例：
+Caddy example:
 
 ```caddyfile
 riffet.internal.example {
@@ -84,33 +86,33 @@ riffet.internal.example {
 }
 ```
 
-要求：
+Requirements:
 
-- 代理保留原始 `Host`（Caddy 默认保留；nginx 需要 `proxy_set_header Host $host`），并转发 WebSocket Upgrade，终端和实时事件依赖它。
-- 必须启用 `--auth`。免令牌模式会拒绝带转发头或非回环 `Host` 的请求，经代理访问会得到 `LOCAL_ACCESS_ONLY`。
-- 代理要设置 `X-Forwarded-Proto: https`（Caddy、`tailscale serve` 默认会设置），生成配对码时才会使用 `https`。
-- 在服务器上运行 `riffet pair --url https://riffet.example.com`，或通过这个域名登录网页后用「配对新设备」，二维码都会使用该域名、`https` 和端口 443。
-- 不要把它放到公网。持有设备令牌等同于拿到服务器上用户的 Agent 和终端权限。
+- The proxy must preserve the original `Host` header (Caddy does this by default; nginx requires `proxy_set_header Host $host`) and forward WebSocket upgrades, which terminals and live events depend on.
+- `--auth` must be enabled. Tokenless mode rejects requests carrying forwarding headers or a non-loopback `Host`, returning `LOCAL_ACCESS_ONLY` through a proxy.
+- The proxy should set `X-Forwarded-Proto: https` (Caddy and `tailscale serve` do this by default) so generated pairing payloads use `https`.
+- Run `riffet pair --url https://riffet.example.com` on the server, or sign in through that domain in Web and use **Pair a new device**; the QR code will use that domain, `https`, and port `443`.
+- Do not expose this to the public internet. Anyone holding a device token effectively has your user's agent and terminal permissions on the server.
 
-限制：
+Limitations:
 
-- 监听回环时 `riffet pair` 需要 `--url` 指明客户端用的地址，否则拒绝输出配对码。
-- 二维码里的域名只取自通过校验的 `Host`，不读 `X-Forwarded-Host`；代理改写了 `Host` 时，二维码和 Host 校验都会不符合预期。
+- When listening on loopback, `riffet pair` requires `--url` to specify the client-facing address, or it refuses to output a pairing code.
+- Hostnames in QR codes are taken only from the validated `Host` header, never `X-Forwarded-Host`; if a proxy rewrites `Host`, both QR codes and Host validation will behave unexpectedly.
 
-## 安全
+## Security
 
-- 密钥和权限模型见 [SECURITY.md](../SECURITY.md)。配对一台设备等于把服务器上用户的 Agent 权限交给它，目前没有只读级别。
-- 回环和受信的私有网络之外不要使用明文 HTTP。手输 HTTP 地址或使用未带指纹的旧 HTTP 码时，首次兑换可能以明文传输。
-- 每台设备有独立的设备令牌，可以在「设置 → 连接」的设备列表里单独撤销，撤销后它的实时连接立即断开。
-- 配对码 5 分钟内有效且只能使用一次，登录与配对接口有限流。访问令牌（`riffet token`）不进入二维码。
+- See [SECURITY.md](../SECURITY.md) for the credential and permission model. Pairing a device grants it your user's agent permissions on the server; there is currently no read-only pairing tier.
+- Never use plaintext HTTP outside loopback and trusted private networks. Manual HTTP URLs or legacy HTTP pairing payloads without a fingerprint may transmit the initial code exchange in plaintext.
+- Each device receives an independent device token that can be revoked individually from the device list in **Settings › Connections**; revocation immediately disconnects its live connections.
+- Pairing codes are single-use and valid for 5 minutes, and login and pairing endpoints are rate-limited. The access token (`riffet token`) never enters QR codes.
 
-## 连接各个客户端
+## Connecting clients
 
-先在服务器上运行 `riffet pair`，或在任意已连接的客户端上打开「配对新设备」。
+First run `riffet pair` on the server, or open **Pair a new device** from any already connected client.
 
-- 网页：浏览器打开服务器地址，在登录页输入配对码。已登录的网页可以在「设置 → 连接」里「连接其他服务器」：输入地址和配对码，或把配对载荷粘贴到地址框；触屏设备上还可以直接扫码。网页每次只连接一台服务器，换服务器会跳转到对方的地址。
-- Mac App：「设置 → 连接」列出本机和已配对的服务器，可以切换或忘记；「连接服务器…」输入地址和配对码（载荷粘贴到地址框会同时填好两项）。本机服务不需要配对。
-- Android、iPhone：扫描二维码，或输入地址和配对码；也可以从局域网发现的服务里选择。多台服务器可以保存并在设置里切换，忘记服务只删除这台设备上的凭据。
-- 另一台设备要加入当前服务器：在已连接的客户端打开「配对新设备」，显示二维码和配对码，5 分钟内由新设备扫描或输入。
+- Web: Open the server URL in a browser and enter the pairing code on the login page. A signed-in Web session can also use **Connect to another server** under **Settings › Connections**: enter the URL and pairing code, or paste the pairing payload into the URL field; touch devices can scan the QR code directly. Web connects to one server at a time and navigates to the new server's URL when switching.
+- Mac app: **Settings › Connections** lists the local and paired servers for switching or forgetting; **Connect to server…** takes a URL and pairing code (pasting the payload into the URL field fills both). The local server requires no pairing.
+- Android and iPhone: Scan the QR code, enter the URL and pairing code, or select a server discovered on the LAN. Multiple servers can be saved and switched in settings; forgetting a server deletes only the credentials on that device.
+- Adding another device to the current server: Open **Pair a new device** on a connected client to show a QR code and pairing code, then scan or enter them on the new device within 5 minutes.
 
-「配对新设备」生成的地址由当前连接决定：通过局域网 IP 连接时是该 IP，通过允许的域名连接时是该域名。服务器只监听本机时会提示其他设备无法连接。
+The address generated by **Pair a new device** reflects your current connection: the LAN IP if connected over LAN, or the allowed hostname if connected over an allowed domain. If the server listens on localhost only, the UI warns that other devices cannot connect.

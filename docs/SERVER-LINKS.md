@@ -1,382 +1,384 @@
-# 服务器链接
+# Server links
 
-日期：2026-11-19。状态：L1（链接与转发，含本机回环对端网页转发 `link-web-v1`）、L2（Web 合并列表）以及 L4 移动端（Android、iOS 已声明 `server-links-v1`；macOS 尚未声明）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
+> 中文版：[SERVER-LINKS.zh-CN.md](./SERVER-LINKS.zh-CN.md)
 
-两台 Riffet 服务器（例如一台 Mac、一台 devbox）链接以后，打开其中任意一台的 Web，不切换服务器，就能看到两台的会话，并在任意一台上新建会话。Mac App、iPhone 和 Android 连接任意一台，也能看到全部。
+Date: 2026-11-19. Status: L1 (linking and forwarding, including local loopback peer web forwarding `link-web-v1`), L2 (Web merged lists), and L4 mobile (Android and iOS declare `server-links-v1`; macOS does not yet) are implemented; L3 (browser and Mac app authorization, proxied push notifications) is not yet implemented.
 
-本文给出全部可选的做法和取舍，并标明第一版做哪些。做哪些由项目自己选：有真实场景才做，不违背单节点原则（[architecture.md](guide/architecture.md) P6），并且算上长期维护的成本。
+Once two Riffet servers (for example, a Mac and a devbox) are linked, opening either server's Web workbench shows sessions from both without switching servers, and lets you start new sessions on either machine. The Mac app, iPhone, and Android see all of them when connected to either server.
 
-## 1. 目标与边界
+This document lays out the design options and trade-offs and marks what belongs in the first release. Each phase is built only when a real use case exists, without violating the single-node principle ([architecture.md](guide/architecture.md) P6), and accounting for long-term maintenance cost.
 
-**目标**
+## 1. Goals and boundaries
 
-- 一个工作台：侧栏合并所有已链接服务器的会话；新建会话时先选在哪台服务器上运行。
-- 对等：任意一台都能当入口，链接以后两个方向都可用（每个方向单独授权，见 §8）。
-- 会话留在它所在的服务器上运行；入口服务器挂了，不影响另一台本机的使用。
-- 对端的配置到对端自己的网页里改，本机不另做一套远程设置（§10「管理对端」）。
-- 新功能按 [多服务器适配规范](guide/multi-server.md) 归类并适配。
+**Goals**
 
-**不做**
+- One workbench: the sidebar merges sessions from all linked servers; when starting a new session, you choose which server runs it.
+- Symmetric: either server can act as the entry server, and once linked both directions are available (each direction authorized independently; see §8).
+- Sessions stay running on their host server; if the entry server goes down, local use of the peer is unaffected.
+- Peer settings are changed in the peer's own Web UI rather than building a second remote settings UI locally (§10 "Managing peers").
+- New features are classified and adapted according to the [Multi-server guide](guide/multi-server.md).
 
-- 集群、共享数据库、选主、一致性协议。每台服务器仍是一个独立的单节点，链接只是两台之间的一条连接。
-- 网络自动组网和 NAT 穿透（§9 推荐用现成方案）。
-- 第一版不做把会话迁移到另一台服务器（§13 后续能力）。
+**Non-goals**
 
-## 2. 术语
+- Clustering, shared databases, leader election, or consensus protocols. Each server remains an independent single node; a link is just a connection between two servers.
+- Automatic mesh networking or NAT traversal (§9 recommends existing solutions).
+- Session migration across servers in v1 (§13 future capabilities).
 
-| 术语 | 含义 |
+## 2. Terminology
+
+| Term | Meaning |
 | --- | --- |
-| 链接 | 两台服务器之间经配对建立的长期信任关系，加上承载它的隧道。界面上叫「互联」，链接上的另一台叫「互联的服务器」（[GLOSSARY.md](GLOSSARY.md)）。不叫「连接」：Mac 的「设置 › 连接」指 App 保存了哪些服务器，是客户端的事 |
-| 入口服务器 | 客户端当前连着的那台。它合并列表、转发请求 |
-| 所在服务器 | 会话、项目、终端实际所在的那台 |
-| 对端 | 一条链接的另一端 |
-| 发起方 / 接受方 | 隧道由哪一方建立。只取决于网络可达性，与授权无关 |
+| Link | A long-lived trust relationship established between two servers via pairing, plus the tunnel carrying it. Shown in the UI as **Server links**, and the other server on a link as a **Linked server** ([GLOSSARY.md](GLOSSARY.md)). Do not call this "connect": Mac's **Settings › Connections** refers to which servers the app has saved, which is client-side |
+| Entry server | The server the client is currently connected to. It merges lists and forwards requests |
+| Host server | The server where a session, project, or terminal actually resides |
+| Peer | The server at the other end of a link |
+| Initiator / Acceptor | Which side dials the tunnel. Determined solely by network reachability, independent of authorization |
 
-## 3. 模型
+## 3. Model
 
-### 连接方向与授权方向分开
+### Separating connection direction from authorization direction
 
-Mac 能连到 devbox，devbox 连不到 Mac，那么由 Mac 发起隧道。隧道建立后，两个方向的请求都走它：devbox 的 Web 可以在 Mac 上开会话，Mac 的 Web 也可以在 devbox 上开会话。每一台只决定「对端能不能操作我」，见 §8。
+If a Mac can reach a devbox, and the devbox cannot reach the Mac, the Mac initiates the tunnel. Once established, requests travel both ways over it: the devbox's Web UI can open sessions on the Mac, and the Mac's Web UI can open sessions on the devbox. Each server independently controls whether the peer may operate it; see §8.
 
-### 什么在哪里
+### What lives where
 
-| 留在所在服务器 | 由入口服务器负责 |
+| Stays on the host server | Handled by the entry server |
 | --- | --- |
-| 会话 journal、CLI、tmux、终端、附件 | 合并后的会话、终端、项目列表 |
-| 项目、文件、Git、worktree | 合并搜索、⌘K |
-| Agent 档案、模型源、模型目录、CLI 登录、扩展与插件 | 等待确认、完成等提醒和推送（§11） |
-| 会话内的同步（[SYNC-V3.md](SYNC-V3.md)）、终端连接，经隧道直通 | 客户端的登录、Cookie、设备令牌 |
+| Session journal, CLI, tmux, terminals, attachments | Merged session, terminal, and project lists |
+| Projects, files, Git, worktrees | Merged search and ⌘K |
+| Agent profiles, model sources, model catalogs, CLI logins, extensions and plugins | Notifications and pushes for pending approvals or completions (§11) |
+| In-session sync ([SYNC-V3.md](SYNC-V3.md)) and terminal connections, tunneled directly | Client login, cookies, and device tokens |
 
-journal 必须和 CLI 在同一台机器上（P4）：转录文件、hook、MCP shim 都依赖本地文件系统。所以入口服务器不能把对端当作远程执行器，只能转发请求。
+The journal must reside on the same machine as the CLI (P4): transcripts, hooks, and the MCP shim all depend on the local filesystem. Therefore the entry server cannot treat a peer as a remote executor and can only forward requests.
 
-### 不成环
+### No chaining
 
-经链接到达的请求只返回所在服务器本机的数据：对端的列表不包含它从别处合并来的会话，经链接转来的请求也不能再转到下一台（§9 的中转除外，它只转发密文）。合并只在入口服务器做。
+Requests arriving over a link return only data local to the host server: a peer's lists exclude sessions it merged from elsewhere, and requests forwarded over a link cannot be forwarded onward to a third server (except for the relay in §9, which forwards ciphertext only). Merging happens only at the entry server.
 
-### 功能归属
+### Feature ownership
 
-每项功能先看它属于谁，分四类。写法细则和新功能的检查清单在 [多服务器适配规范](guide/multi-server.md)。
+Classify every feature first by who owns it, across four categories. Detailed rules and the new-feature checklist live in the [Multi-server guide](guide/multi-server.md).
 
-| 类 | 是什么 | 处理 |
+| Category | What it is | Handling |
 | --- | --- | --- |
-| A 工作对象 | 存在某台服务器上、用户工作时要找到的东西 | 合并显示并标出服务器，操作发到所在服务器。看得见的就要能搜到、能打开、能操作 |
-| B 环境和配置 | 一台机器的能力和设置 | 不合并。只在用到时按目标服务器出现；要改就打开那台的网页（§10「管理对端」） |
-| C 人的偏好与随手工具 | 属于用户本人、与机器无关 | 只用入口服务器本机的 |
-| D 入口提供的服务 | 入口服务器对客户端提供的通道 | 用入口服务器本机的，可以作用在合并后的对象上 |
+| A · Work objects | Things stored on a server that the user looks for while working | Merge in lists with a server badge and route actions to the host server. Anything visible must be searchable, openable, and actionable |
+| B · Environment and config | A machine's capabilities and settings | Do not merge. Surface per target server only when used; change settings in that server's own Web UI (§10 "Managing peers") |
+| C · Personal preferences and local tools | Belongs to the user personally, independent of any machine | Use only the entry server's local copy |
+| D · Entry-provided services | Channels the entry server exposes to clients | Use the entry server's local service, which may act on merged objects |
 
-| 功能 | 类 | 结论 |
+| Feature | Category | Decision |
 | --- | --- | --- |
-| 会话、终端、项目 | A | 合并（§5） |
-| 任务看板 | A | 合并；任务记 `dispatchedBy`，只有派活的助理跟进（见下「个人助理」） |
-| 自动化 | A | 合并；创建时选服务器，在那台运行，入口离线也照常执行 |
-| 高亮与收藏 | A | 存在会话所在的服务器，从哪台进来都看到同一份；目录收藏存的是路径，各台各管 |
-| 分享 | A | 由所在服务器生成，用它的发布插件；它没有发布插件时不显示分享入口 |
-| 侧边聊天 | A | 跟着所属会话 |
-| @会话引用 | A | 第一版只能引用同一台上的会话；跨服务器要从对端取快照，后续再做 |
-| 搜索、⌘K、助理的 `history_search` | A | 入口把查询并发发给各台，各台按自己的索引和可见范围检索，结果带 `serverId` 返回后合并。没按时返回或离线的，结果里写明不含它。入口不保留对端内容的副本 |
-| 等待处理的计数与提醒 | A、D | 计数合并。第一版各台只给直接配对的设备推自己的会话，入口不代推；代推与去重在 L3（§11） |
-| Web 浏览器标签未读数 | A | 标题只统计侧栏所选范围内、能在「只看未读」找到的已结束未读会话。默认包含本机会话与经本机发起的对端会话。见 [会话标签页](SESSION_TABS.md#浏览器标签标题) |
-| 插件、扩展、模型源、Agent 与 CLI 登录 | B | 设置里只有本机的；新会话选了对端时，Agent、模型、技能与工具的选项从对端读取 |
-| 更新、诊断、`riffet doctor` | B | 「设置 › 多机互联」显示对端的版本、在线状态和是否需要更新；操作在对端的网页里做 |
-| 个人助理 | C | 只显示本机的（见下） |
-| 快速对话 | C | 只用本机的；对端的快速对话不进合并列表 |
-| 外观、主题、主人资料 | C | 用本机的；打开对端的会话也按本机的主题显示 |
-| 语音输入 | D | 用入口的转写，文字发往会话所在的服务器 |
-| 飞书等 IM 通道 | D | 第一版只能把消息派到本机项目 |
-| 设备（手机） | D | 第一版只供本机会话调用；对端会话调用入口的设备，后续再做 |
-| 统计 | 待定 | §13 |
+| Sessions, terminals, projects | A | Merged (§5) |
+| Task board | A | Merged; tasks record `dispatchedBy`, and only the dispatching assistant follows up (see "Assistant" below) |
+| Automations | A | Merged; select the server at creation time, runs on that server even when the entry server is offline |
+| Marks and favorites | A | Stored on the session's host server so every entry point sees the same state; folder favorites store paths and stay per-server |
+| Share | A | Generated by the host server using its publishing plugins; if it has none, hide the share entry |
+| Side chats | A | Follow their parent session |
+| `@session` references | A | v1 references sessions on the same server only; cross-server requires fetching snapshots from peers later |
+| Search, ⌘K, assistant `history_search` | A | Entry sends the query concurrently to each server; each searches its own index and visibility scope and returns results tagged with `serverId` for merging. Servers that time out or are offline are noted in the results. Entry caches no copy of peer content |
+| Pending counts and alerts | A, D | Counts are merged. In v1 each server pushes only its own sessions to directly paired devices; entry proxying and deduplication land in L3 (§11) |
+| Web browser tab unread count | A | Title counts only finished unread sessions visible in **Unread only** within the sidebar's selected scope, defaulting to local sessions plus peer sessions started from this server. See [Session tabs](SESSION_TABS.md#浏览器标签标题) |
+| Plugins, extensions, model sources, agents, CLI logins | B | Settings show local only; when a new session selects a peer, agents, models, skills, and tools load from that peer |
+| Updates, diagnostics, `riffet doctor` | B | **Settings › Server links** displays the peer's version, online state, and whether an update is available; actions run in the peer's Web UI |
+| Assistant | C | Shows the entry server's own assistant only (see below) |
+| Quick chat | C | Local only; a peer's quick chats do not enter merged lists |
+| Appearance, themes, owner profile | C | Uses the entry server's settings; opening a peer session renders under the entry server's theme |
+| Voice input | D | Transcribes on the entry server and sends text to the session's host server |
+| IM channels (such as Feishu) | D | v1 dispatches messages to local projects only |
+| Devices (phones) | D | v1 is available to local sessions only; letting peer sessions call entry-paired devices comes later |
+| Stats | TBD | §13 |
 
-**插件分两层**。插件管理属于 B 类，不显示对端的插件。但插件依附在对象上做出来的东西，跟着对象所在的服务器走：
+**Plugins split into two layers**. Plugin management is category B and does not show peer plugins. However, plugin extensions attached to work objects follow the object's host server:
 
-| 插件扩展的位置 | 例子 | 由谁提供 |
+| Where a plugin extends | Examples | Provided by |
 | --- | --- | --- |
-| 对象 | 插件提供的 Agent（Cursor 就是一个插件）、`session-view`、`taskProviders`、`runtimeControl`、视图里执行的命令 | 对象所在的服务器。打开 devbox 上的 Cursor 会话，由 devbox 的 Cursor 插件解析和渲染，视图包经链接取来 |
-| 全局 | `sidebar` 视图、插件页、设置页里的操作、`avatarStyles`、`imChannels` | 只用本机的。本机插件里与项目相关的视图也不出现在对端的项目上，因为本机插件读不到那台的项目 |
+| Object | Plugin-provided agents (Cursor is a plugin), `session-view`, `taskProviders`, `runtimeControl`, commands run inside views | The object's host server. Opening a Cursor session on a devbox parses and renders using the devbox's Cursor plugin, fetching the view bundle over the link |
+| Global | `sidebar` views, plugin pages, settings actions, `avatarStyles`, `imChannels` | Local only. Project-related views from local plugins do not appear on peer projects because local plugins cannot read that machine's projects |
 
-所以 Mac 上没装 Cursor 插件，也能打开 devbox 上的 Cursor 会话；但新会话页选 Mac 时，没有 Cursor 可选。
+As a result, even if Cursor is not installed on your Mac, you can still open a Cursor session running on your devbox; when selecting the Mac on the new session page, Cursor simply will not appear as an option.
 
-### 个人助理
+### Assistant
 
-每台服务器有自己的助理（[ASSISTANT.md](ASSISTANT.md)），打开哪台的 Web，看到的就是哪台的助理。不合并，不经链接打开对端的助理。
+Each server runs its own assistant ([ASSISTANT.md](ASSISTANT.md)). Whichever server's Web UI you open, you talk to that server's assistant; assistants are not merged and are not opened across links.
 
-- **互不可见**：合并列表排除对端助理项目里的会话；`session_list`、`history_search` 也查不到对端助理的对话。
-- **知道自己连着谁**：新增只读能力 `workbench.servers`，列出互联的服务器、在线状态和两个方向的开关；每轮告诉模型的内容（ASSISTANT.md §5.1）带上一份精简的服务器列表。
-- **能去哪里**：只能去本机有权操作的对端（`outbound`），不超过链接允许的范围。查询类工具（`list_projects`、`session_list`、`task_list`、`history_search`、`server_status`）的结果带服务器，可以按服务器筛选；工具在数据所在的服务器执行，可见范围和截断规则由那台判断。
-- **派活**：`task_create` 可以指定对端的项目。任务存在对端的看板里，开始后由对端用自己的 Agent、模型和登录状态开会话；执行会话的 `task_submit`、`task_ask` 由对端本机注入。计划卡片标出服务器。同一个仓库在两台上都有时，先看记忆里的偏好，没有就问。
-- **跟进归派活的助理**：任务记 `dispatchedBy: {serverId}`。只有派活的助理跟进，对端的助理在看板上看得到这个任务，但不去跟进，它的计划卡片也只列自己派的任务。触发跟进的会话状态和任务事件经链接推给派活方；`task_continue`、`task_rework` 经链接发给对端的会话；委托可以订阅对端的任务。
-- **离线**：目标服务器离线时派活直接失败，助理如实告知，不替用户在别处排队。派活方离线（例如 Mac 睡眠）时，对端的任务照常运行，跟进在派活方恢复后按 ASSISTANT.md §7.2 的补看规则补上。想让夜里有人一直盯着，就在一直在线的那台上交代。
-- **权限**：沿用 ASSISTANT.md §6 的三级。启动改代码的任务先出计划卡片，`dispatch = 'all'` 同样约束跨服务器的任务。设置类工具（`setting_set`、`agent_defaults_set`）只作用于本机。对端的操作记录标明「<服务器名> 的个人助理」。
-- **记忆分开**：两个助理各学各的。以后如果有需要，可以经链接同步 `USER.md`，记忆本身仍各管各的。
+- **Mutually invisible**: Merged lists exclude sessions inside a peer's assistant system project; `session_list` and `history_search` cannot see a peer assistant's conversations either.
+- **Knows who it is linked to**: Adds the read-only capability `workbench.servers` listing linked servers, online status, and both direction switches; each turn's model context (ASSISTANT.md §5.1) includes a compact server list.
+- **Where it can reach**: Only peers this server is authorized to operate (`outbound`), within link limits. Query tools (`list_projects`, `session_list`, `task_list`, `history_search`, `server_status`) tag results with their server and accept server filters; each tool executes on the server holding the data, which enforces visibility and truncation rules.
+- **Dispatching**: `task_create` can target a project on a peer. The task lives in the peer's task board and, when started, opens a session using the peer's agent, model, and sign-in state; `task_submit` and `task_ask` are injected locally by the peer. Plan cards display the server badge. If the same repository exists on both servers, check memory preferences first and ask if unset.
+- **Follow-up stays with the dispatcher**: Tasks record `dispatchedBy: {serverId}`. Only the dispatching assistant follows up; the peer's assistant sees the task on the board without supervising it, and its plan cards list only tasks it dispatched itself. Session states and task events that trigger follow-up are pushed over the link to the dispatcher; `task_continue` and `task_rework` travel back over the link to the peer session; delegations can subscribe to tasks on peers.
+- **Offline handling**: Dispatching to an offline target server fails immediately and the assistant reports it honestly rather than queuing elsewhere. If the dispatcher goes offline (for example, the Mac sleeps), tasks on the peer keep running and follow-up catches up upon recovery per ASSISTANT.md §7.2. To keep overnight supervision active, assign tasks from an always-online host.
+- **Permissions**: Follows the three tiers in ASSISTANT.md §6. Code-modifying tasks emit a plan card first, and `dispatch = 'all'` also constrains cross-server tasks. Settings tools (`setting_set`, `agent_defaults_set`) apply locally only. Audit entries on the peer record `<server name>'s assistant`.
+- **Separate memories**: Each assistant maintains its own memory. If needed later, `USER.md` can be synced over the link while memories remain independent.
 
-## 4. 寻址与转发
+## 4. Addressing and forwarding
 
-### 标识
+### Identifiers
 
-- 服务器：`serverId`（`apps/server/src/server-id.ts`，持久保存的 UUID，重启不变）。
-- 会话、项目、终端的 id 都是 UUID，跨服务器不冲突，合并时不需要改写 id，只给列表数据加上 `serverId`。
-- 客户端按 `(serverId, id)` 存放；会话的路由和深链带上 `serverId`。路由表里只有 id 时，按合并列表查出所在服务器。
+- Server: `serverId` (`apps/server/src/server-id.ts`, a persisted UUID preserved across restarts).
+- Session, project, and terminal IDs are UUIDs and do not collide across servers, so merging adds `serverId` to list entries without rewriting IDs.
+- Clients key data by `(serverId, id)`; session routes and deep links include `serverId`. When a route has only an ID, look up its host server in the merged list.
 
-### 服务器列表
+### Server list
 
-`GET /api/servers` → `{servers: ServerInfo[]}`，第一项是本机：
+`GET /api/servers` → `{servers: ServerInfo[]}`, with the local server first:
 
 ```ts
 interface ServerInfo {
   id: string;                 // serverId
-  name: string;               // 对端自报，本机可改显示名
-  alias?: string;             // 短别名（对端本地唯一，本机可选派生）
-  note?: string;              // 本地单行备注
-  platform?: ServerPlatform;  // { os, arch }，握手时上报
+  name: string;               // Self-reported by peer; display name editable locally
+  alias?: string;             // Short alias (unique locally on peer; optionally derived locally)
+  note?: string;              // Local single-line note
+  platform?: ServerPlatform;  // { os, arch }, reported during handshake
   self?: true;
   online: boolean;
   version?: string; protocol?: ProtocolInfo;
-  compatible: boolean;        // 协议版本落在本机接受的范围内
-  inbound: boolean;           // 对端可以操作本机（本机决定）
-  outbound: boolean;          // 本机可以操作对端（对端决定，握手时告知）
+  compatible: boolean;        // Protocol version falls within locally accepted range
+  inbound: boolean;           // Peer may operate this server (decided locally)
+  outbound: boolean;          // This server may operate the peer (decided by peer, reported at handshake)
   lastConnectedAt?: string;
 }
 ```
 
-`bootstrap` 带上同一份列表，供首屏直接渲染。
+`bootstrap` includes the same list for initial render.
 
-### 转发
+### Forwarding
 
-- `/api/servers/<serverId>/<path>` 由入口服务器经隧道原样转给那台的 `/api/<path>`，包括 HTTP、SSE、WebSocket 和上传。`<serverId>` 是本机时，等价于 `/api/<path>`，所以客户端可以统一使用带服务器的路径。
-- 对端用现有的路由处理，不另写一套远程接口。
-- 入口服务器在转发的请求上加 `x-riffet-link-origin: <设备 id>`，标明是从入口服务器的哪台客户端发起的，供对端审计（§8）。客户端自己带来的同名头先删掉。
-- 转发的请求不经浏览器，所以对端不做 CSRF、`Origin` 和 `Host` 校验，身份靠隧道的 TLS（§6）。
-- 入口转发时带上发起请求的客户端的 `x-riffet-features`。对端按它隐藏客户端解不了的会话和项目（`registerProjectVisibilityHook`、`registerSessionVisibilityHook`），和客户端直连时一样。
-- 入口自己的这两项检查跳过转发路由：查询和请求体里的 `projectId`、`sessionId` 是对端的，入口的存储里没有，检查了只会把请求拒成 404。
-- 入口服务器**不**在自己的源下提供对端的 Web。对端的页面代码一旦运行在入口的源下，就能带着入口的 Cookie 和 CSRF 令牌调用入口的接口，绕过每个方向的授权。打开对端网页的做法见 §10「管理对端」。
+- `/api/servers/<serverId>/<path>` is forwarded verbatim over the tunnel by the entry server to `<path>` under `/api/` on that server—covering HTTP, SSE, WebSockets, and uploads. When `<serverId>` is the local server, it is equivalent to `/api/<path>`, allowing clients to use server-scoped paths uniformly.
+- Peers handle forwarded requests with their existing routes instead of maintaining a separate remote API.
+- The entry server attaches `x-riffet-link-origin: <deviceId>` to forwarded requests to identify which client on the entry server initiated them for peer auditing (§8). Any client-supplied header with that name is stripped first.
+- Forwarded requests do not come from a browser, so peers skip CSRF, `Origin`, and `Host` checks and authenticate via tunnel TLS (§6).
+- The entry server forwards the originating client's `x-riffet-features`. The peer uses it to hide sessions and projects the client cannot render (`registerProjectVisibilityHook`, `registerSessionVisibilityHook`), matching direct connections.
+- The entry server skips its own `projectId` and `sessionId` existence checks on forwarded routes: those IDs belong to the peer and do not exist in the entry server's store, so checking them locally would reject requests with 404.
+- The entry server **does not** serve a peer's Web UI under the entry server's origin. If peer page code ran on the entry server's origin, it could use the entry server's cookies and CSRF tokens to call entry APIs and bypass per-direction authorization. See §10 "Managing peers" for how peer Web UIs are opened.
 
-### 对端身份
+### Peer identity
 
-经链接到达的请求，在对端的身份是 `link:<serverId>`。本机没有允许对端入站（`inbound: false`）时，这条链接上来的请求一律拒绝，包括只读的列表，对端看不到本机的任何东西。允许入站时，权限等同本机用户，但不能削弱本机对自己的控制权，以下接口一律拒绝（403 `LINK_FORBIDDEN`）：
+Requests arriving over a link carry identity `link:<serverId>` on the peer. When inbound access is disabled locally (`inbound: false`), all requests over that link are rejected—including read-only lists—so the peer sees nothing on this server. When inbound is enabled, permissions match the local user except for endpoints that would weaken local control, which are always denied (`403 LINK_FORBIDDEN`):
 
-- 链接管理：增、删、改方向，生成邀请；
-- 配对、访问令牌、设备令牌与设备撤销；
-- `/api/servers/*`（不再转发，见 §3）。
+- Link management: adding, removing, or changing directions, or generating invites;
+- Pairing, access tokens, device tokens, and device revocation;
+- `/api/servers/*` (no further forwarding; see §3).
 
-密钥原文经链接不返回：APNs 密钥没有读取接口，模型源和插件密钥的读取接口（`/api/settings/secrets/reveal`）经链接拒绝，读接口里的脱敏尾号 `secretHint` 也从回答里去掉。更新与服务管理接口（`/api/update`、`/api/service`）经链接同样明确拒绝（`apps/server/src/links/policy.ts` 中为 `deny`）：对端的配置、更新与重启都到对端自己的网页里操作（§10），版本不兼容时也走这条路更新。
+Raw secret values are never returned over a link: APNs keys have no read endpoint, the secret reveal endpoint for model sources and plugins (`/api/settings/secrets/reveal`) is denied over links, and masked tails (`secretHint`) are stripped from read responses. Update and service management endpoints (`/api/update`, `/api/service`) are likewise explicitly denied over links (`deny` in `apps/server/src/links/policy.ts`): peer configuration, updates, and restarts happen in the peer's own Web UI (§10), including updates when versions are incompatible.
 
-每条路由都要声明经链接来的请求怎么处理（照常处理、只回答本机部分、拒绝），登记在一张按路由模式的策略表里；没有登记的默认拒绝，见 [多服务器适配规范](guide/multi-server.md) §3.1。
+Every route must declare its link policy (serve normally, serve local-only slice, or deny) in a route-pattern policy table; undeclared routes are denied by default, as detailed in the [Multi-server guide](guide/multi-server.md) §3.1.
 
-经链接新建的会话记下来源（`Session.origin` 增加 `{kind: 'link', serverId}`），会话列表据此标出从对端开的会话。这一条随 L2 的合并列表一起做。
+Sessions created over a link record their origin (`Session.origin` adds `{kind: 'link', serverId}`), which the session list uses to badge peer sessions initiated from this server. This ships alongside the L2 merged list.
 
-经链接来的请求一律算远程请求（入口给它加 `x-riffet-link`，`auth.ts` 的 `proxiedRequest` 据此判定），所以项目外文件读取默认关闭，与 [SECURITY.md](SECURITY.md) 信任边界第 7 条一致。L1 实测：在对端浏览目录、登记新项目（`/api/browse`、`/api/projects`）不受这条影响，照常可用（`links/links.test.ts`）。
+Requests arriving over a link are always treated as proxied remote requests (the entry adds `x-riffet-link`, checked by `proxiedRequest` in `auth.ts`), so out-of-project file reads are off by default, matching [SECURITY.md](SECURITY.md) trust boundary 7. Verified in L1 (`links/links.test.ts`): browsing folders and registering new projects on a peer (`/api/browse`, `/api/projects`) remain unaffected and work normally.
 
-### 版本
+### Versioning
 
-握手时交换 `ProtocolInfo`，新增协议特性 `server-links-v1`。对端版本不在本机接受的范围内时，`compatible: false`：列表里照常显示，但不能打开它的会话和新建会话，提示打开那一台的网页更新。
+Handshake exchanges `ProtocolInfo` and adds the `server-links-v1` feature. When a peer's version falls outside the accepted range, `compatible: false`: it still appears in lists, but its sessions cannot be opened and new sessions cannot be started there, prompting the user to open that server's Web UI to update.
 
-## 5. 列表合并
+## 5. List merging
 
-- **合并在客户端做**。客户端经入口给每台对端各读一份列表：`/api/servers/<id>/bootstrap`、`/api/servers/<id>/sessions?since=`，并经 `/api/servers/<id>/lists/stream` 跟随它的列表流，按 [LIST-SYNC.md](LIST-SYNC.md) 增量读取，每台的修订号各记各的。入口只在自己的 bootstrap 里加 `serverId` 和 `servers`，在自己的列表流里发 `servers` 事件（互联增减、上下线、方向变化），客户端据此增减要读的对端。只读能操作（`outbound`）且协议兼容的对端。
-- **为什么不在入口合并**（最初的设计）：入口合并要在入口内存里再存一份每台对端的列表，把修订号改成每台一个，给 `changed` 和 `SessionListDelta` 加 `serverId`，列表流协议和各端客户端都要跟着改。客户端合并只复用现有的单服务器列表协议，没声明 `server-links-v1` 的客户端完全不受影响；入口不缓存对端数据，也就没有对端列表的释放问题。代价是每台对端多一条经隧道的列表流。
-- 契约只做可加改动：`ServerInfo`、bootstrap 的 `serverId` 和 `servers`、列表流的 `servers` 事件。线上的对象不带 `serverId`：对象在哪台服务器，客户端按从哪台读到它来记（§11）。
-- 对端自己的系统项目（个人助理、快速对话、任务工作区）和其中的会话、终端不合并，它们只出现在对端自己的工作台里（§3「个人助理」）。
-- 只来自入口的：个人信息、收藏、任务看板（还没合并，L2 之后跟进）、插件、设备、通道、插件审批。新会话页选中某台服务器后，Agent 列表、提供商、只读默认设置、`/` 命令和模型目录都从那台服务器读取（模型菜单顶部标明 `来自 <服务器名>`），且对端上的选择不改写本机保存的默认配置。
-- 会话内的同步流和终端不合并，客户端经 `/api/servers/<id>/…` 直连所在服务器。
-- 置顶顺序每台各记各的：拖动置顶的标签页后，新顺序按服务器拆开，各自发给所在的服务器；「全部标为已读」也发给每台。
-- **对端离线**：客户端在本地按服务器各存一份最后读到的列表（`riffet.lists.<serverId>`），照常显示并标为离线；入口不保留对端的列表。互联删除后，本地这份一并清掉。
-- **搜索**：标题搜索在合并列表里做。内容搜索由客户端分别问入口和每台没离线的对端，各台的结果到了就显示，按时间合并；对端在 `LINK_BUDGET.searchWaitMs` 内没回答就不再等它。
+- **Merging happens on the client**. Through the entry server, the client reads each peer's list separately—`/api/servers/<id>/bootstrap`, `/api/servers/<id>/sessions?since=`, and `/api/servers/<id>/lists/stream` following [LIST-SYNC.md](LIST-SYNC.md) incrementally, tracking each server's revision independently. The entry server only adds `serverId` and `servers` to its own `bootstrap` and emits `servers` events (link added/removed, online/offline, direction changes) on its own lists stream so clients know which peers to subscribe to. Clients subscribe only to peers that are compatible and allow `outbound`.
+- **Why not merge on the entry server** (the original design): Entry-side merging would require caching every peer's list in entry memory, tracking per-server revisions, adding `serverId` to `changed` and `SessionListDelta`, and changing both the lists stream protocol and every client. Client-side merging reuses the existing single-server list protocol untouched, leaves clients without `server-links-v1` unaffected, and avoids peer-list eviction issues because the entry server caches no peer data. The trade-off is one additional tunneled lists stream per peer.
+- **Additive-only contract changes**: `ServerInfo`, `serverId` and `servers` on `bootstrap`, and the `servers` event on the lists stream. Wire objects themselves do not carry `serverId`; the client records which server each object was read from (§11).
+- A peer's system projects (Assistant, Quick chat, task workspaces) and their sessions and terminals are not merged and appear only in that peer's own workbench (§3 "Assistant").
+- Entry-only state: owner profile, favorites, task board (not yet merged; follows after L2), plugins, devices, channels, and plugin approvals. When a server is selected on the new session page, its agent list, providers, read-only defaults, `/` commands, and model catalog load from that server (the model menu header notes `From <server name>`), and choices made for a peer do not overwrite local default settings.
+- In-session sync streams and terminals are not merged; clients connect directly to the host server via `/api/servers/<id>/…`.
+- Pinned tab order is tracked per server: reordering pinned tabs splits the new order by server and sends each slice to its host server; **Mark all as seen** also fans out to each server.
+- **Offline peers**: Clients cache the last fetched list per server locally (`riffet.lists.<serverId>`) and keep displaying it marked offline; the entry server stores no peer lists. Deleting a link clears its local cache.
+- **Search**: Title search runs against the merged list. Content search queries the entry server and each online peer in parallel, rendering results as they arrive and merging by timestamp; peers that do not respond within `LINK_BUDGET.searchWaitMs` are skipped.
 
-## 6. 隧道
+## 6. Tunnel
 
-### 分层
+### Layering
 
 ```
-连接方式（direct：WebSocket；ssh：标准输入输出；插件提供的其他方式）
-  └─ TLS 1.3：双方用自签名的 Ed25519 证书，按配对时记下的指纹核对
-       └─ HTTP/2：多路复用、流控
-            └─ 每个转发的连接一条 CONNECT 字节流，里面是原样的 HTTP/1.1（包括 SSE、WebSocket 升级、上传）
+Transport (direct: WebSocket; ssh: stdio; or plugin-provided transports)
+  └─ TLS 1.3: mutual self-signed Ed25519 certificates verified by pinned fingerprints
+       └─ HTTP/2: multiplexing and flow control
+            └─ One CONNECT byte stream per forwarded connection, carrying raw HTTP/1.1 (including SSE, WebSocket upgrades, and uploads)
 ```
 
-- **TLS 是链接自己的，不依赖传输层**：底下走明文 HTTP、HTTPS 还是反向代理都一样安全。用 Node 自带的 `tls`：发起方 `tls.connect({socket})`，接受方 `new tls.TLSSocket(duplex, {isServer: true})`，双方都提交证书，用指纹而不是 CA 校验。不引入新的加密库。
-- **两个方向各用一个 HTTP/2 会话**：HTTP/2 只能由客户端发请求，所以发起方建立两条隧道，一条自己当 HTTP/2 客户端，另一条自己当 HTTP/2 服务端，对端当客户端。HTTP/2 的角色与谁先发起连接无关。
-- **请求进入对端后**：对端把这条 CONNECT 流当作一个连接交给自己现有的 HTTP 服务器（`server.emit('connection', stream)`），并在这个连接上标记它来自哪条链接。路由、中间件、WebSocket 升级都与普通请求相同，只是身份换成 `link:<serverId>`。标记在连接对象上，不在请求头里，所以经隧道发来的内容伪造不了它。不用 RFC 8441 extended CONNECT：普通 CONNECT 已经能承载 WebSocket 升级，对端也不需要为 WebSocket 单独处理。
-- **证书**：Node 能解析证书但不能生成，`links/identity.ts` 自己按 DER 编码一张最简的自签名证书，签名用 Node 的 Ed25519，不引入依赖。
+- **TLS belongs to the link itself, independent of the underlying transport**: It is equally secure over plaintext HTTP, HTTPS, or a reverse proxy. Built on Node's `tls`: `tls.connect({socket})` on the initiator and `new tls.TLSSocket(duplex, {isServer: true})` on the acceptor, with both sides presenting certificates verified by fingerprint rather than CA. No extra crypto dependencies are introduced.
+- **One HTTP/2 session per direction**: Because HTTP/2 requests can be initiated only by the client, the initiator opens two tunnels—acting as HTTP/2 client on one and HTTP/2 server (with the peer as client) on the other. HTTP/2 roles are independent of who opened the underlying transport.
+- **Handling incoming requests on the peer**: The peer hands each CONNECT stream to its existing HTTP server as a connection (`server.emit('connection', stream)`) and tags the connection object with the originating link. Routing, middleware, and WebSocket upgrades behave identically to direct requests, except the identity becomes `link:<serverId>`. Because the tag lives on the connection object rather than in request headers, tunneled payloads cannot spoof it. Standard CONNECT already carries WebSocket upgrades without needing RFC 8441 extended CONNECT or special WebSocket handling on the peer.
+- **Certificates**: Since Node can parse certificates but cannot generate them, `links/identity.ts` DER-encodes a minimal self-signed certificate signed with Node Ed25519 without adding dependencies.
 
-### 实测（L0，2026-11-21）
+### Measurements (L0, 2026-11-21)
 
-`node --import tsx scripts/probe-link-tunnel.ts`，Node 24.19，Apple Silicon，进程内回环。11 项检查全部通过：指纹不符被拒绝；TLS 1.3；JSON、SSE、WebSocket 升级、20 MB 上传、32 MB 下载、20 个并发请求经隧道到达对端的普通 Fastify 路由，并带着链接标记；反方向（接受方向发起方发请求）；隧道断开后新请求立即失败。
+`node --import tsx scripts/probe-link-tunnel.ts` on Node 24.19, Apple Silicon, in-process loopback. All 11 checks passed: mismatched fingerprint rejected; TLS 1.3; JSON, SSE, WebSocket upgrade, 20 MB upload, 32 MB download, and 20 concurrent requests delivered to standard Fastify routes with the link tag; reverse direction (acceptor calling initiator); immediate failure of new requests after tunnel close.
 
-| 指标 | 隧道 | 直连回环 |
+| Metric | Tunnel | Direct loopback |
 | --- | --- | --- |
-| WebSocket 往返 p50 / p95 | 0.27 / 0.56 ms | 0.06 / 0.10 ms |
-| 32 MB 下载 | 184 ms | 29 ms |
-| 小请求 p50（每次新开 CONNECT 流和 HTTP/1.1 请求） | 4.2 ms | — |
+| WebSocket round-trip p50 / p95 | 0.27 / 0.56 ms | 0.06 / 0.10 ms |
+| 32 MB download | 184 ms | 29 ms |
+| Small request p50 (new CONNECT stream + HTTP/1.1 request each) | 4.2 ms | — |
 
-实现时要照做的三点：
+Three implementation rules required for stability:
 
-- **层与层之间隔一层内存管道**：Node 的 HTTP/2 直接放在「底层是 JS 流的 TLSSocket」上时，会接管 TLS 句柄、读到 TLS 下面的原始字节；HTTP 服务器拿到 Http2Stream 时也会接管它的原生句柄、写出错乱的数据。两处都交给 `stream.duplexPair()` 的一端，真实的流接到另一端，代价是多一次拷贝。
-- **底层流关闭时显式销毁 TLSSocket**：底层是 JS 流时，TLSSocket 收不到关闭，握手会一直挂着；握手另设时限。
-- **调大 HTTP/2 的会话内存**：默认 10 MB 的 `maxSessionMemory` 会在大文件上传中途重置流。取值进 `LINK_BUDGET`。
+- **Insert a memory pipe between layers**: Running Node HTTP/2 directly over a `TLSSocket` backed by a JS stream takes over the TLS handle and reads raw ciphertext underneath TLS; likewise, handing an `Http2Stream` directly to an HTTP server takes over its native handle and corrupts writes. In both places, pass one side of `stream.duplexPair()` and pipe the real stream to the other, at the cost of one extra copy.
+- **Destroy `TLSSocket` explicitly when the underlying stream closes**: When backed by a JS stream, `TLSSocket` misses close notifications and handshakes can hang; enforce a separate handshake timeout.
+- **Increase HTTP/2 session memory**: The default 10 MB `maxSessionMemory` resets streams mid-way through large uploads. Configure the value in `LINK_BUDGET`.
 
-### 连接方式是扩展点
+### Transport extension point
 
 ```ts
 interface LinkTransport {
-  id: string;                                       // 'direct' | 'ssh' | 插件声明的 id
+  id: string;                                       // 'direct' | 'ssh' | plugin-declared id
   dial(target: LinkTarget, signal: AbortSignal): Promise<Duplex>;
 }
 ```
 
-- `direct`：发起方连接对端的 `GET /api/links/tunnel`（WebSocket 升级），取得流。
-- `ssh`：发起方运行 `ssh <host> riffet link stdio`；远端的这个命令经本机回环连接自己的服务器并转发标准输入输出。对端可以只监听 `127.0.0.1`，不开 `--auth`，也不暴露端口。
-- 插件可以提供其他方式（例如公司内网的专用通道），接受方仍是同一个入口。核心只负责身份、加密、授权和路由。
+- `direct`: Initiator connects to `GET /api/links/tunnel` (WebSocket upgrade) on the peer to obtain a stream.
+- `ssh`: Initiator runs `ssh <host> riffet link stdio`; on the remote host, that command connects to its local server over loopback and bridges stdin/stdout. The peer can listen on `127.0.0.1` only, without `--auth` or exposed ports.
+- Plugins can supply custom transports (such as corporate intranet channels) feeding into the same acceptor entry point. Core handles identity, encryption, authorization, and routing.
 
-### 生命周期
+### Lifecycle
 
-- 发起方断线后按指数退避重连（上限进 `budgets.ts`）；Mac 睡眠唤醒、换网络时立即重试一次。
-- 隧道里每 15 秒心跳一次，连续 3 次没有回应就断开重连。
-- 断开时进行中的请求全部中止；客户端的同步、列表、终端按各自现有的方式重连续传。
-- 每条链接的同时打开的流数、单个请求体、请求速率都设上限，进 `budgets.ts`，超出时拒绝，不影响本机自己的使用。
+- Initiator reconnects with exponential backoff on disconnect (cap defined in `budgets.ts`), retrying immediately on Mac wake or network changes.
+- Heartbeats run every 15 seconds inside the tunnel; 3 consecutive missed replies trigger disconnect and reconnect.
+- On disconnect, all in-flight requests abort; client sync, list streams, and terminals resume through their normal reconnect paths.
+- Each link enforces caps on concurrent open streams, per-request body size, and request rate via `budgets.ts`; excess traffic is rejected without impacting local use.
 
-### 存储
+### Storage
 
-- `<stateDir>/link-key.pem`、`link-cert.pem`：本机的长期密钥与自签名证书，0600。Mac App 托管服务时可以放进 Keychain。
-- `<stateDir>/links.json`，0600：`{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort? }[]`（定义见 `apps/server/src/links/store.ts`）。同目录另有 `<stateDir>/link-self.json`（0600，本机自定义名称）与 `<stateDir>/link-audit.json`（0600，按对端保存的操作记录）。
-- 换密钥：用旧链接发一条由旧密钥签名的轮换消息，对端更新指纹，不用重新配对。
+- `<stateDir>/link-key.pem`, `link-cert.pem`: Long-lived local private key and self-signed certificate, mode `0600`. When managed by the Mac app, these can live in Keychain.
+- `<stateDir>/links.json`, mode `0600`: `{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort? }[]` (defined in `apps/server/src/links/store.ts`). Alongside it sit `<stateDir>/link-self.json` (mode `0600`, local custom name) and `<stateDir>/link-audit.json` (mode `0600`, per-peer action log).
+- Key rotation: Send a rotation message signed by the old key over the existing link so the peer updates the pinned fingerprint without re-pairing.
 
-## 7. 配对
+## 7. Pairing
 
-原则：不新建信任，借用用户已经在用的通道。走哪条路，链接配对时的安全性就和那条通道一样。
+Principle: introduce no new trust anchor—borrow a channel the user already uses. Pairing security matches the channel used to exchange the invite.
 
-### 链接串
+### Link strings
 
 ```
 riffet-link:v1:<base64url({url, serverId, name, fingerprint, inviteId, key, expiresAt})>
 ```
 
-- 由一方生成，5 分钟内有效，只能用一次。
-- `fingerprint` 让加入方第一次连接就能核对对端，不需要「首次信任」。
-- `key` 只在本地用来计算 HMAC，从来不在网络上发送：加入方连上以后提交 `HMAC(key, inviteId ‖ 双方指纹)` 和自己的证书指纹，生成方核对后记下它的指纹，邀请作废。
-- 只在加密连接上生成和接受（本机、HTTPS、命令行、SSH）：明文连接上的链接串可能被抢先使用，服务器返回 `LINK_INSECURE_TRANSPORT`。
-- 配对后两边各显示一个比对码（`sha256("riffet-link-sas\n" ‖ 排序后的双方指纹)` 的前 4 字节模 10⁶，`LinkInfo.verificationCode`）。有人截获链接串抢先加入时，他的证书和真正的对端不同，两边的码就不一致。
-- 不用现有的 6 位配对码，是因为它太短：中间人拿到一次 HMAC，离线几毫秒就能把码试出来。
+- Generated by one side, valid for 5 minutes, single-use.
+- `fingerprint` lets the joining side verify the peer on first connect without trust-on-first-use.
+- `key` is used only locally to compute an HMAC and is never sent over the network: upon connecting, the joining server submits `HMAC(key, inviteId ‖ both fingerprints)` and its own certificate fingerprint; the generator verifies it, records the peer fingerprint, and invalidates the invite.
+- Generated and accepted only over encrypted connections (localhost, HTTPS, CLI, SSH): plaintext link strings could be intercepted and redeemed first, so the server returns `LINK_INSECURE_TRANSPORT`.
+- After pairing, both sides display a verification code (the first 4 bytes of `sha256("riffet-link-sas\n" ‖ sorted fingerprints)` modulo 10⁶, `LinkInfo.verificationCode`). If an attacker intercepts and redeems a link string first, their certificate differs from the real peer's and the two codes will not match.
+- The existing 6-digit pairing code is not used here because it is too short: an intermediary seeing one HMAC could brute-force it offline in milliseconds.
 
-### 四个入口
+### Four entry flows
 
-| 入口 | 做法 | 安全性等于 | 期 |
+| Flow | How it works | Security equivalent to | Phase |
 | --- | --- | --- | --- |
-| SSH | Mac 上 `riffet link ssh devbox`：经 SSH 在 devbox 上运行 `riffet link invite --json` 取邀请，然后加入，之后的隧道也走 SSH | SSH 密钥 | L1 |
-| 链接串 | 一方运行 `riffet link invite`，或在「设置 › 多机互联」生成；另一方运行 `riffet link join <串>`，或粘贴到 Web | 复制粘贴本身 | L1 |
-| 浏览器授权 | 在 Mac 本机的 Web 里点「连接服务器」，填 devbox 的地址 → 跳到 devbox 的 Web（已登录），确认请求方和方向 → 跳回 Mac，完成 | 浏览器到 devbox 的那条连接 | L3 |
-| Mac App | devbox 已在 Mac App「设置 › 连接」的服务器列表里时，那一行打开「与本机互联」。App 用已有的 devbox 设备令牌取邀请，交给本机服务器加入 | App 到 devbox 的那条连接 | L3 |
+| SSH | On Mac, run `riffet link ssh devbox`: runs `riffet link invite --json` over SSH on devbox, joins locally, and uses SSH for the tunnel afterward | SSH keys | L1 |
+| Link string | One side runs `riffet link invite` or generates one in **Settings › Server links**; the other runs `riffet link join <string>` or pastes it in Web | Copy-paste channel | L1 |
+| Browser authorization | In the Mac's local Web UI, click **Connect server** and enter the devbox URL → redirects to the devbox Web UI (already signed in) to confirm requester and direction → redirects back to Mac to finish | Browser connection to devbox | L3 |
+| Mac app | When devbox is already saved in the Mac app's **Settings › Connections**, open **Link with this Mac** on that row; the app fetches an invite with its existing devbox device token and hands it to the local server | App connection to devbox | L3 |
 
-浏览器授权的细节：
+Browser authorization details:
 
-- Mac 服务器生成 `state` 和自己的指纹，浏览器跳到 `<devbox>/link/authorize?name=…&fingerprint=…&state=…&return=…`。
-- `return` 只允许回环地址，防止被人构造链接把邀请骗到别处；Mac 的 Web 不在回环上时，改用链接串。
-- 授权页和 Mac 的页面都显示一个由双方指纹算出的 6 位比对码，用户确认两边一致后才允许，防止有人诱导你批准他的机器。
-- 从 devbox 的 Web 发起时，devbox 连不到 Mac，就生成一个指向 `http://127.0.0.1:4337/link#invite=<串>` 的链接。浏览器就在 Mac 上，点开就进了 Mac 本机的 Web。邀请放在 URL 的 `#` 后面，不进请求日志和 Referer。
+- The Mac server generates `state` and its own fingerprint, redirecting the browser to `<devbox>/link/authorize?name=…&fingerprint=…&state=…&return=…`.
+- `return` allows loopback URLs only, preventing crafted links from exfiltrating invites elsewhere; when the Mac's Web UI is not on loopback, fall back to a link string.
+- Both the authorization page and the Mac page show a 6-digit verification code derived from both fingerprints so the user confirms they match before approving, blocking social-engineered link approvals.
+- When initiated from the devbox Web UI, which cannot reach the Mac directly, it produces a link to `http://127.0.0.1:4337/link#invite=<string>`. Since the browser runs on the Mac, opening it lands in the Mac's local Web UI, with the invite in the URL fragment (`#`) so it stays out of request logs and `Referer` headers.
 
-SSH 的注意点：
+SSH notes:
 
-- 远端非交互 shell 的 PATH 里可能没有 `riffet`，允许用 `--remote-command` 指定路径。
-- 断线重连要求 SSH 能免交互登录，并且 LaunchAgent 能用到 ssh-agent。证书每天过期的环境里，过期后链接会离线，界面提示重新认证。
+- Non-interactive remote shells may omit `riffet` from `PATH`; pass `--remote-command` to specify the binary path.
+- Automatic reconnect requires non-interactive SSH login and an `ssh-agent` accessible to `LaunchAgent`. In environments with daily expiring certificates, expired credentials mark the link offline and prompt re-authentication in the UI.
 
-### 方向在配对时确认
+### Directions confirmed at pairing time
 
-每一台只决定自己的入站方向（「允许对端在本机开会话」），在配对流程里逐项勾选，勾选项旁边写明代价（§8）。之后在两边的「设置 › 多机互联」里都可以单独修改或断开。
+Each server controls only its own inbound permission ("Allow this peer to open sessions here"), toggled explicitly during pairing with the security cost stated beside it (§8). Directions can be changed or disconnected anytime in **Settings › Server links** on either side.
 
-## 8. 安全
+## 8. Security
 
-| 威胁 | 措施 |
+| Threat | Mitigation |
 | --- | --- |
-| 网络窃听和冒充 | 隧道内 TLS 1.3，双方按配对时记下的指纹验证证书；隧道里不传 bearer 令牌 |
-| 配对被劫持 | 链接串的密钥不上网，指纹在链接串里固定；浏览器授权限制 `return` 只能是回环地址，并要求比对码一致 |
-| 中转节点偷看或篡改 | 中转只转发密文；接受方只认直接配对过的机器，中转方不能替别人担保 |
-| 对端试图削弱本机的控制权 | 链接管理、配对、令牌与设备撤销对 `link:*` 一律拒绝；没有声明链接处理方式的路由默认拒绝（§4） |
-| 想撤销时撤不掉 | 任意一方都能单方面断开：隧道立即关闭，指纹作废，进行中的请求中止，入口缓存的对端列表清除。Mac 菜单栏有「断开所有互联」 |
-| 不知道对端做了什么 | 对端发起的新建会话、打开终端、答复审批、写文件，记在本机「设置 › 多机互联 › 那台服务器」下（附发起它的客户端，条数有上限）；会话列表标出从对端开的会话 |
-| 资源耗尽 | 每条链接的流数、请求大小、请求速率设上限（§6） |
-| Agent 被提示注入后借链接操作对端 | 普通会话默认不注入链接工具。需要由本机 Agent 操作某台互联机器时，用户须在输入框「技能与工具」为对话显式勾选该机器（`server:<serverId>`；同一项目的新对话沿用该项目上次勾选的机器，换项目不带，见 [DECISIONS](design/DECISIONS.md) 2026-12-05），服务端按会话白名单硬拦截，取消勾选或对端关闭入站开关后立即失效；命令行同样提供 `riffet ssh <alias>` 复用同一条受控隧道。个人助理沿用 §3 的三级权限，派改代码的任务先出计划卡片 |
+| Network eavesdropping and impersonation | TLS 1.3 inside the tunnel with mutual fingerprint verification; no bearer tokens sent inside the tunnel |
+| Hijacked pairing | Link-string key never crosses the network and peer fingerprint is pinned inside the string; browser authorization restricts `return` to loopback and verifies matching SAS codes |
+| Relay snooping or tampering | Relays forward ciphertext only; acceptors trust only directly paired peers, never a relay's vouching |
+| Peer trying to weaken local control | Link management, pairing, token, and device revocation routes deny `link:*` unconditionally; undeclared routes default to deny (§4) |
+| Unable to revoke access | Either side can disconnect unilaterally: tunnel closes immediately, fingerprint is invalidated, in-flight requests abort, and cached peer lists are cleared. Mac menu bar offers **Disconnect all links** |
+| Lack of visibility into peer actions | Peer-initiated session creations, terminals, approval responses, and file writes are logged locally under **Settings › Server links › \<server\>** (with the originating client, bounded count); session lists badge peer-initiated sessions |
+| Resource exhaustion | Per-link caps on streams, request size, and request rate (§6) |
+| Prompt-injected agent pivoting over links | Regular sessions receive no link tools by default. To let a local agent operate a linked server, the user must explicitly enable that machine under **Skills & tools** (`server:<serverId>`; new conversations in the same project inherit its last selection, while switching projects does not carry it over—see [DECISIONS](design/DECISIONS.md) 2026-12-05). The server enforces the per-session allowlist hard, taking effect immediately when unchecked or when the peer disables inbound access; the CLI provides `riffet ssh <alias>` over the same controlled tunnel. The assistant retains §3's three permission tiers and shows a plan card before code-modifying tasks |
 
-**保证不了的**
+**What cannot be guaranteed**
 
-允许 devbox 操作 Mac，那么 devbox 被拿到 root，就等于 Mac 也被拿到了你的用户权限。devbox 必须持有链接私钥才能用这条链接，Agent 本身又能执行命令，限制目录起不到隔离作用。同理，配对过 devbox 的所有客户端，也都间接拿到了 Mac 上的权限。
+Allowing a devbox to operate your Mac means root on the devbox compromises your user privileges on the Mac. The devbox holds the link private key needed to use the link, and agents can execute commands, so directory restrictions cannot isolate it. Likewise, every client paired with the devbox indirectly inherits access to the Mac.
 
-所以每个方向要单独判断值不值得信任：
+Evaluate trust independently for each direction:
 
-| 想要的 | 要开的方向 | 代价 |
+| Goal | Direction to enable | Trade-off |
 | --- | --- | --- |
-| 在 devbox 的 Web 上开 Mac 会话 | Mac 允许 devbox | devbox 被攻破，Mac 也会被攻破 |
-| 只在 Mac 的 Web 上统一使用两台 | devbox 允许 Mac | Mac 被攻破，devbox 也会被攻破；devbox 碰不到 Mac |
+| Start Mac sessions from devbox Web UI | Mac allows devbox | Compromising devbox compromises Mac |
+| Manage both machines from Mac Web UI only | Devbox allows Mac | Compromising Mac compromises devbox; devbox cannot reach Mac |
 
-devbox 是多人共用的机器时，建议只开「devbox 允许 Mac」。
+On shared multi-user devboxes, enable only "Devbox allows Mac".
 
-浏览器到入口服务器这一段没有 TLS，这是现有缺口（[SECURITY.md](SECURITY.md) 已知缺口第 1 条），链接管不到。目前这一段继续用 Tailscale、SSH 隧道或 HTTPS 反向代理；客户端加密与互联入站分级的方案见 [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md)。
+The leg between the browser and the entry server still lacks TLS ([SECURITY.md](SECURITY.md) Known gap 1), which links do not cover. Continue using Tailscale, an SSH tunnel, or an HTTPS reverse proxy for that leg; planned client encryption and inbound scoping are documented in [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md).
 
-「设置 › 多机互联」里的「打开对端的网页」：浏览器在入口服务器本机时，打开的是入口服务器回环地址上的转发端口（`http://<别名>.localhost:<端口>`），经隧道到对端，对端照常要求登录；浏览器不在本机、对端版本旧或对端没允许本机操作它时，仍是对端的直连地址，那一段是明文（[TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §3）。
+**Open web UI** in **Settings › Server links**: when the browser is on the entry server host, it opens a forwarded loopback port on the entry server (`http://<alias>.localhost:<port>`) over the encrypted tunnel, where the peer still requires sign-in; when the browser is remote, the peer is on an older version, or the peer disallows outbound operation, it falls back to the peer's direct URL, which is plaintext ([TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §3).
 
-## 9. 连不通时
+## 9. When servers cannot reach each other
 
-| 情况 | 做法 | 状态 |
+| Situation | Approach | Status |
 | --- | --- | --- |
-| 一方能直接访问另一方的端口 | `direct` | L1 |
-| 端口不通，但能 SSH | `ssh` | L1 |
-| 只有反方向能连 | 由能连的一方发起，其余相同 | L1 |
-| 都进不来，但都能往外连 | Tailscale 这类覆盖网络：加入同一个 tailnet 后就回到直接可连，Riffet 不用改 | 文档推荐 |
-| 同上 | 第三台 Riffet 服务器中转（比如一台公网 VPS）：两边都连它，它只转发端到端的密文 | 有第三台机器的需求时再做 |
-| 同上 | 轻量中转服务（`riffet relay`），只转发密文、不存数据 | 有人不想跑完整的 Riffet 时再做，可以做成插件 |
-| 同上 | 自己做 NAT 穿透 | 不做：现成方案已经做得很好，自己做成本高 |
-| 同上 | 由 Riffet 项目运营公共中转 | 不做：违背 P6，还要长期承担运维和信任成本 |
-| 两边之间完全没有网络路径 | — | 连不上 |
+| One side can reach the other's port directly | `direct` | L1 |
+| Ports blocked, SSH works | `ssh` | L1 |
+| Only the reverse direction can connect | Reachable side dials; everything else identical | L1 |
+| Neither accepts inbound, both can dial out | Overlay network like Tailscale: once in the same tailnet, direct reachability works with no Riffet changes | Recommended in docs |
+| Same as above | Third Riffet server acting as relay (e.g., a public VPS): both connect to it, relay forwards end-to-end ciphertext only | Build if a third-host use case arises |
+| Same as above | Lightweight relay service (`riffet relay`) forwarding ciphertext with no storage | Build as a plugin if needed without full Riffet |
+| Same as above | Custom NAT traversal | Won't build: existing overlays work well and custom NAT traversal is high-cost |
+| Same as above | Public relay operated by the Riffet project | Won't build: violates P6 and creates ongoing ops and trust burden |
+| No network path between the two sides | — | Cannot link |
 
-devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，可能违反公司的网络规定。这种情况优先用公司 VPN。
+When a devbox sits on a corporate intranet, dialing out to a personal VPS or relay may violate network policy; prefer corporate VPN in those environments.
 
-## 10. 界面
+## 10. UI
 
-按设计规范做，文案只写用户推断不出的信息。界面细节在实现前对照 [设计体系](design/system/README.md) 再定稿。
+Follow the design spec and surface only information the user cannot infer. Final UI details align with the [Design system](design/system/README.md) before implementation.
 
-- **侧栏**：默认只展示本机会话与从本机经互联发起到远端的会话（依据 `session.origin = {kind: 'link', serverId}`）；远端会话行尾在仅有 1 台对端时常驻一枚弱化互联图标（悬停提示服务器名），存在 2 台及以上对端时 Web 显示极短的服务器别名（`alias`），Mac 窄侧栏统一保留弱化互联图标并将完整服务器名与离线状态留在悬停卡片中；当已筛选到单台对端或处于项目分组下（项目行已标明服务器）时，会话行尾不再重复显示服务器标记。存在互联服务器时，「显示选项」菜单提供服务器范围筛选（本机与本机发起 / 全部服务器 / 仅本机 / 单台对端），切到非默认范围时侧栏顶部显示可一键清除的筛选胶囊。项目分组上仍标出服务器名（只有一台或已筛选到该台且在线时不重复显示），不另加一层「服务器」分组。
-- **会话顶栏、会话信息与标签页**：打开远端会话时，顶栏项目名前、「会话信息」与标签页（含悬停预览卡片与全部标签列表）均标明所在服务器与离线状态，多台机器存在同名项目时不易误发。
-- **新会话页与搜索**：存在互联服务器时，在目录胶囊左侧增加一枚服务器胶囊，按「本机 → 在线可用 → 离线/不兼容/未授权」排序，副行展示备注或短别名与平台，不可用项置灰并标原因；目录菜单只列当前所选服务器的项目，不再混排。切换服务器自动落到那台最近使用的项目，并把 Agent 列表、提供商、只读默认设置、模型目录和 `/` 命令切到目标服务器（模型菜单顶部标明 `来自 <服务器名>`，对端上的选择按服务器本地记住、不覆盖本机默认配置）；尚无项目时引导直接打开该服务器的目录浏览器。搜索弹窗（⌘K）在存在互联服务器时提供服务器筛选。
-- **离线**：离线服务器的会话照常列出，标为离线，不能新建会话也不能发送。
-- **设置 › 多机互联**：先是本机名称（握手时向对端自报，留空恢复主机名），再是每台互联的服务器一张卡片，最后是「添加服务器」。卡片的组标题是服务器名，右侧放「打开网页」和更多菜单（编辑名称、别名与备注，操作记录，断开）。卡片里三行：状态（在线状态、短别名 `alias`、平台、版本、备注、地址，右侧比对码）；「本机操作 <名字>」只读，由对端决定，未允许时给出前往对端开启的入口；「<名字> 操作本机」是本机的入站开关。添加服务器分三行：经 SSH 互联（生成命令）、生成链接串（本机可被直连时）、粘贴链接串，地址为回环时给出提醒。
-- **管理对端**：设置只管本机，设置页现有的分组不动，也不加服务器选择。要改对端的插件、模型源、Agent，或者更新、重启对端，就打开对端自己的网页，在那里改，本机不再做一套远程设置。本机回环转发（`LinkWebPorts`，见 `apps/server/src/links/web-ports.ts`，协议特性 `link-web-v1`）已实现：浏览器在入口服务器本机、对端支持 `link-web-v1` 且允许本机操作（`outbound`）时，「打开 <名字> 的网页」在新标签页打开入口服务器独立的回环转发端口（`http://<alias>.localhost:<port>`，不同源、经加密隧道透传），对端照常做登录、`Host`/`Origin` 与 CSRF 校验；浏览器不在本机、对端版本旧或未允许本机操作时，退回打开对端自己的直连地址（访问不到时只显示地址）。经链接取一次性码免登录的做法暂不做：那等于把对端整个网页会话交给链接身份（§12 现状）。对端的链接管理、配对和令牌经链接不能调用，要改只能直接登录那一台。
+- **Sidebar**: By default, shows only local sessions and peer sessions initiated from this server (`session.origin = {kind: 'link', serverId}`); peer session rows show a subtle link icon at the trailing edge when 1 peer exists (tooltip shows server name). When 2 or more peers exist, Web shows a compact server `alias`, while the narrow Mac sidebar keeps the subtle link icon and puts the full server name and offline status in the hover card; when filtered to a single peer or under a project group (whose project row already names the server), the trailing server marker on session rows is omitted. When linked servers exist, **Display options** includes a server scope filter (**Local & initiated here** / **All servers** / **Local only** / individual peer), and switching away from the default shows a one-click clearable filter pill at the top of the sidebar. Project groups still show the server name (omitted when only one server exists or when filtered to that server while online) rather than adding an extra Server grouping layer.
+- **Session header, session info, and tabs**: When viewing a peer session, the header (before the project name), Session info, and tabs (including hover preview cards and the full tab list) indicate the host server and offline status so identically named projects across machines are hard to confuse.
+- **New session page and search**: When linked servers exist, a server pill sits to the left of the folder pill, sorted `Local → Online & usable → Offline / incompatible / unauthorized`, with secondary text showing note or short alias and platform, and unavailable entries disabled with their reason. The folder menu lists projects only for the selected server. Switching servers lands on that server's most recent project and switches the agent list, providers, read-only defaults, model catalog, and `/` commands to the target server (model menu header shows `From <server name>`, and peer choices are remembered locally per server without overwriting local defaults); if no project exists there yet, it prompts to open that server's folder browser. Search (`⌘K`) adds a server filter when linked servers exist.
+- **Offline**: Sessions on offline servers remain listed, marked offline, and cannot accept new messages or start new sessions.
+- **Settings › Server links**: Starts with this server's name (sent during handshake; clear to fall back to hostname), followed by one card per linked server, and **Add server** at the bottom. Each card header shows the server name on the left and **Open web UI** plus an overflow menu (edit name/alias/note, activity log, disconnect) on the right. Inside the card are three rows: status (online state, short `alias`, platform, version, note, address, with the verification code on the right); **This server operates \<name\>** (read-only, controlled by the peer, with a link to enable it on the peer when off); and **\<name\> operates this server** (the local inbound toggle). **Add server** has three rows: **Link over SSH** (generates command), **Create link string** (when reachable directly), and **Paste link string**, warning when an address resolves to loopback.
+- **Managing peers**: Settings manage only the local server; existing settings sections remain unchanged with no server switcher added. To change a peer's plugins, model sources, or agents, or to update or restart it, open the peer's own Web UI rather than duplicating remote settings locally. Local loopback forwarding (`LinkWebPorts`, `apps/server/src/links/web-ports.ts`, protocol feature `link-web-v1`) is implemented: when the browser runs on the entry host and the peer supports `link-web-v1` with `outbound` allowed, **Open \<name\>'s web UI** opens a dedicated forwarded loopback port on the entry server in a new tab (`http://<alias>.localhost:<port>`, separate origin, tunneled over TLS), where the peer still enforces login, `Host`/`Origin`, and CSRF checks; otherwise it falls back to the peer's direct URL (or displays the address if unreachable). One-time passwordless login tokens over links are deferred because they would hand an entire peer web session to the link identity (§12 status). Peer link management, pairing, and tokens cannot be invoked over a link and require signing in directly on that server.
 
-## 11. 各端
+## 11. Clients
 
-- **Web**：请求按对象 id 选服务器，不逐个改调用。`lib/server-routing.ts` 记着每个会话、项目、终端在哪台对端（由各台的列表填入，只增不减）；请求层（`lib/api.ts` 的 `request`、`withClientFeatures`、`terminalSocketUrl`）把路径里或 `sessionId`、`projectId` 参数里带对象 id 的请求改写成 `/api/servers/<id>/…`。不带对象的请求（新建会话或项目、某台的列表、目录浏览）用 `apiFor(serverId)` 指定服务器。按 id 存放的各 store 不用改：id 是 UUID，在合并后仍唯一。列表由 `app/state/serverLists.ts` 合并（§5）。插件视图本来就在不透明源的 iframe 里运行，对端的视图包可以直接渲染；宿主桥接调用要路由到对象所在的服务器。
-- **Mac App、iPhone、Android**：`RiffetApi` 一个实例绑定一个 `baseUrl`，请求都经几个集中的方法发出，所以每台对端建一个带 `/api/servers/<id>` 前缀的实例即可，不改各处路径。要改的是 `SessionStore`、`ListsFeed` 和各缓存按 `serverId` 存放。按 [Mac 客户端范围规范](guide/mac-scope.md)：合并侧栏和新会话选服务器属于 W，随功能跟进；互联的管理是服务器上的配置，属于 M，Mac 只给一个打开 Web 的入口；菜单栏「断开所有互联」和 §7 的一键互联要用菜单栏和 Keychain 里的设备令牌，属于 S。
-- **推送**：第一版各台照旧只给直接配对的设备推自己的会话，入口不代推，也不会重复提醒。L3 再由入口代推对端会话的提醒：喂入合并列表、载荷带所在服务器以便转发通知上的操作、按 `(所在 serverId, sessionId, kind)` 去重。
+- **Web**: Routes requests by object ID rather than rewriting every call site. `lib/server-routing.ts` tracks which peer owns each session, project, and terminal (populated monotonically from each server's lists), and the request layer (`request`, `withClientFeatures`, and `terminalSocketUrl` in `lib/api.ts`) rewrites requests carrying an object ID in their path or `sessionId`/`projectId` query params to `/api/servers/<id>/…`. Object-free requests (creating sessions or projects, server lists, folder browsing) target a server explicitly with `apiFor(serverId)`. ID-keyed stores stay unchanged because UUIDs remain unique after merging. Lists are merged in `app/state/serverLists.ts` (§5). Plugin views already execute inside opaque-origin iframes, so peer view bundles render directly with host-bridge calls routed to the object's host server.
+- **Mac app, iPhone, Android**: Each `RiffetApi` instance binds a `baseUrl` and routes requests through a few centralized helpers, so creating one instance per peer prefixed with `/api/servers/<id>` avoids per-endpoint rewrites. `SessionStore`, `ListsFeed`, and caches store entries keyed by `serverId`. Per [Mac client scope](guide/mac-scope.md): merged sidebar and server selection on new sessions are W-class and follow Web features; link management is server config (M-class), exposed via a link to Web; menu bar **Disconnect all links** and one-click linking in §7 use the menu bar and Keychain device token (S-class).
+- **Push notifications**: In v1 each server continues pushing only its own sessions to directly paired devices, so the entry server neither proxies nor duplicates alerts. In L3 the entry server proxies peer session notifications by feeding merged lists, tagging payloads with host server ID so notification actions forward properly, and deduplicating by `(host serverId, sessionId, kind)`.
 
-## 12. 分期
+## 12. Phases
 
-| 期 | 内容 |
+| Phase | Scope |
 | --- | --- |
-| L0 探针 | Node 24 上：TLS 跑在 WebSocket 之上、HTTP/2 跑在这层 TLS 之上、经 extended CONNECT 承载 WebSocket；终端和同步流经隧道的延迟与吞吐；`ssh` 标准输入输出传输；LaunchAgent 能否用到 ssh-agent |
-| L1 链接 | 密钥与 `links.json`；邀请与加入接口；`direct` 和 `ssh` 两种连接方式；双向隧道；`/api/servers` 与转发；`link:*` 身份、入站开关和禁止的接口；路由策略表及其覆盖检查；操作记录；`riffet link` 命令；「设置 › 多机互联」 |
-| L2 合并 | 契约加 `serverId` 和 A 类对象清单；`Session.origin` 的 `link` 来源；按服务器分开的修订与合并列表流；bootstrap 带服务器列表；Web 请求层与各 store，`check:servers` 上线；新会话页选服务器；侧栏服务器名；离线；合并搜索与 ⌘K（A 类看得见就要能搜到，所以和合并同期）；核心登记各扩展点的作用范围，对象类扩展跟着对象走 |
-| L3 统一入口 | 浏览器授权与 Mac App 一键互联；是否经链接取对端网页的一次性码；入口代推对端会话的提醒与去重 |
-| L4 其他客户端 | Mac App、iPhone、Android 接入合并列表（Android、iOS 已声明 `server-links-v1` 并接入；macOS 尚未声明） |
-| A1 助理：查询与派活 | `workbench.servers` 与每轮的服务器列表；查询类工具跨服务器；在对端建任务、开任务；`dispatchedBy`；计划卡片标服务器；排除对端助理的会话。前置 L2 |
-| A2 助理：跟进 | 对端经链接推送任务事件；派活方跨服务器跟进，`task_continue`、`task_rework`；委托订阅对端的任务。前置 A1 |
-| A3 按需 | 在对端建项目（先问用户）；同步 `USER.md`；设备跨服务器使用 |
+| L0 probes | On Node 24: TLS over WebSocket, HTTP/2 over TLS, WebSocket over extended CONNECT; latency and throughput of terminals and sync streams over the tunnel; `ssh` stdio transport; `LaunchAgent` access to `ssh-agent` |
+| L1 links | Keys and `links.json`; invite/join endpoints; `direct` and `ssh` transports; bidirectional tunnel; `/api/servers` and forwarding; `link:*` identity, inbound toggle, and denied routes; route policy table with coverage check; activity log; `riffet link` CLI; **Settings › Server links** |
+| L2 merging | Contract `serverId` and category A object inventory; `Session.origin` `link` source; per-server revisions and merged lists stream; server list in `bootstrap`; Web request layer, stores, and `check:servers`; server selector on new session page; sidebar server labels; offline handling; merged search and ⌘K (visibility implies searchability); extension-point scoping registry and object-scoped extensions following objects |
+| L3 unified entry | Browser authorization and Mac app one-click linking; deciding on one-time web login codes over links; entry-proxied push notifications and deduplication |
+| L4 other clients | Mac app, iPhone, and Android adopting merged lists (Android and iOS declare `server-links-v1`; macOS pending) |
+| A1 assistant: query and dispatch | `workbench.servers` and per-turn server list; cross-server query tools; creating/starting tasks on peers; `dispatchedBy`; server badges on plan cards; excluding peer assistant sessions. Requires L2 |
+| A2 assistant: follow-up | Peer pushing task events over links; cross-server follow-up, `task_continue`, and `task_rework`; delegations subscribing to peer tasks. Requires A1 |
+| A3 on demand | Creating projects on peers (ask user first); syncing `USER.md`; cross-server device access |
 
-**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）与 iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）已声明 `server-links-v1` 并接入多服务器列表与选择；macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）尚未声明。L3（浏览器授权、Mac App 一键互联、入口代推提醒与去重）尚未实现。
+**Current status**: L2 is implemented with the following differences from the table above: lists merge on the client (§5) rather than on the entry server; wire objects omit `serverId`, so there is no contract category-A object inventory and clients track ownership by which server returned each object ([Multi-server guide](guide/multi-server.md) §3.3). Extension-point scopes are registered, while routing object-scoped extensions to peer bundles is not yet wired—plugin views on peer sessions still load from the entry server. Under L4, Android (`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`, `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`) and iOS (`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`) declare `server-links-v1` and support multi-server lists and selection; macOS (`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`) does not yet. L3 (browser authorization, Mac app one-click linking, proxied push alerts, deduplication) is not yet implemented.
 
-L0、L1 已实现，并已补齐本机回环对端网页转发（`LinkWebPorts`，`apps/server/src/links/web-ports.ts`，`link-web-v1`，`http://<alias>.localhost:<port>`）：浏览器在入口服务器本机且对端支持并允许出站时经加密隧道访问对端网页，仍需在对端登录；不在本机或对端不支持时退回直连地址。一次性码免登录仍未做：它等于把对端的整个网页会话交给链接身份，其中包括它的互联与设备管理，和 §8「经链接不能削弱对端对自己的控制权」冲突，留到 L3 和浏览器授权一起定。核心测试在 `apps/server/src/links/links.test.ts`。
+L0 and L1 are implemented, along with local loopback peer web forwarding (`LinkWebPorts`, `apps/server/src/links/web-ports.ts`, `link-web-v1`, `http://<alias>.localhost:<port>`): browsers on the entry host open the peer Web UI over the encrypted tunnel when supported and outbound is allowed (still requiring sign-in on the peer), falling back to the direct URL otherwise. Passwordless one-time login codes over links remain unimplemented because granting a full peer web session—including link and device management—to a link identity conflicts with §8 ("links cannot weaken a peer's control over itself"); this is deferred to L3 alongside browser authorization. Core tests live in `apps/server/src/links/links.test.ts`.
 
-一条已知限制：拨号的一方在对端离线时断开，对端收不到通知，那边的链接一直显示离线，要在那边手动断开；对端是拨号方时，它下次拨进来会得知链接已断开。
+One known limitation: if the dialer disconnects while the peer is offline, the peer receives no notice and keeps showing the link as offline until disconnected manually there; when the peer is the dialer, it learns of the removal on its next dial attempt.
 
-每期都按 [AI 友好工程机制](guide/aif.md) 补模块文档和验证，并按 [多服务器适配规范](guide/multi-server.md) 落地它在这一期要求的检查。隧道、链接身份、路由声明与禁止接口属于「鉴权与数据隔离」，需要核心测试。
+Each phase adds module documentation and verification per [AI-friendly engineering](guide/aif.md) and implements the checks required for that phase under the [Multi-server guide](guide/multi-server.md). Tunnels, link identity, route policy declarations, and denied endpoints fall under Auth and data isolation and require core tests.
 
-## 13. 待定与后续
+## 13. Open questions and future work
 
-**待定**
+**Open questions**
 
-- L3 推送去重：手机同时配对了所在服务器和入口服务器时，由谁发提醒。倾向由入口服务器跳过那些也直接配对了所在服务器的设备，需要设备在两台上能被识别为同一台。
-- 版本不兼容时，是只禁止新建会话，还是连已有会话也不能打开。更新本身在对端的网页里做（[UPDATE.md](UPDATE.md)）。
-- 统计：倾向合并显示、可以按服务器筛选；也可以只看本机。优先级低。
+- L3 push deduplication: when a phone is paired with both the host server and the entry server, which one sends alerts. Leaning toward the entry server skipping devices also paired directly with the host server, which requires identifying the same physical device across both servers.
+- Version incompatibility behavior: whether to block only starting new sessions or also opening existing ones. Updates themselves run in the peer's Web UI ([UPDATE.md](UPDATE.md)).
+- Stats: leaning toward merged stats with a server filter, or local-only. Low priority.
 
-**后续能力**（目标达成之后，各自按需立项）
+**Future capabilities** (scoped separately once core goals land)
 
-- 把会话交给另一台服务器接着跑（复用 `orchestration/handoff-summary.ts` 的交接摘要）。
-- 设备跨服务器使用：手机只配对 devbox，Mac 上的会话也能调用它。
-- @会话引用跨服务器。
-- 飞书等 IM 通道把消息派到对端的项目。
-- 第三台服务器中转与轻量中转服务（§9）。
+- Handing off a running session to continue on another server (reusing handoff summaries from `orchestration/handoff-summary.ts`).
+- Cross-server device usage: calling a phone paired only with a devbox from a session on the Mac.
+- Cross-server `@session` references.
+- IM channels (such as Feishu) dispatching messages to projects on peers.
+- Third-server relay and lightweight relay service (§9).
