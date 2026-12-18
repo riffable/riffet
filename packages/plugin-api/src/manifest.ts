@@ -553,6 +553,7 @@ export const manifestShape = z.object({
   $schema: z.string().optional(),
   id: z.string().regex(PLUGIN_ID).max(64), vendor: z.string().min(1), name: z.string().min(1), apiVersion: z.number().int(), defaultEnabled: z.union([z.boolean(), z.literal('auto')]), requiresTrustedHost: z.boolean().optional(),
   version: z.string().regex(SEMVER).optional(), title: titleSchema.optional(), description: localizedSchema(400).optional(),
+  icon: z.object({ svg: pathSchema.regex(/\.svg$/i) }).optional(),
   settings: z.array(z.object({ key: z.string().regex(SETTING_KEY), label: z.string(), kind: z.enum(['text', 'secret']) })).optional(),
   requires: z.array(z.object({ id: z.string().regex(PLUGIN_ID), optional: z.boolean().optional() })).optional(),
   hostApi: z.object({ server: z.string().optional(), web: z.string().optional(), agent: z.string().optional() }).passthrough().optional(),

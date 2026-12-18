@@ -10,6 +10,7 @@ const ID = 'riffet.avatars';
 export const avatars: Plugin = {
   manifest: {
     id: ID, vendor: 'riffet', name: 'avatars', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    icon: { svg: 'assets/icon.svg' },
     title: { 'zh-Hans': '头像风格', en: 'Avatar styles' },
     description: { 'zh-Hans': '个人资料里的内置印章头像风格。', en: 'Built-in Seal avatar style for personal profiles.' },
     contributes: {

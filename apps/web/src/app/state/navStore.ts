@@ -64,6 +64,7 @@ export interface VisitState {
   settingsProviderBackend?: NativeBackendId;
   pluginsQuery?: string;
   pluginsScope?: string;
+  pluginsGroup?: import('@contracts').PluginGroup;
   pluginProviderQuery?: string;
   pluginModelQuery?: string;
   sessionView?: { sessionId: string; view: SessionView };

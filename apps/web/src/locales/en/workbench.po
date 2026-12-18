@@ -112,7 +112,7 @@ msgstr "\"{0}\" {body}"
 msgid "1–{0} 次"
 msgstr "1–{0} runs"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "Agent"
 msgstr "Agents"
@@ -363,7 +363,7 @@ msgstr "Task board"
 msgid "会话"
 msgstr "Sessions"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "会话"
 msgstr "Conversations"
@@ -443,7 +443,7 @@ msgstr "Sidebar"
 msgid "侧边聊天"
 msgstr "Side chat"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "侧边面板"
 msgstr "Side panels"
@@ -515,6 +515,7 @@ msgid "先在 {0} 选择一个目录"
 msgstr "Choose a directory on {0} first"
 
 #: src/app/ImportSessionDialog.tsx
+#: src/app/plugins/PluginGrid.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/Sidebar.tsx
 msgid "全部"
@@ -671,7 +672,7 @@ msgctxt "plugin-feature"
 msgid "分享"
 msgstr "Sharing"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "分享"
 msgstr "Sharing"
@@ -947,7 +948,7 @@ msgstr "Each in its own Worktree"
 msgid "名称"
 msgstr "Name"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "后台"
 msgstr "Background"
@@ -1128,7 +1129,7 @@ msgstr "Copy model ID"
 msgid "外观"
 msgstr "Appearance"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "外观"
 msgstr "Appearance"
@@ -1754,6 +1755,10 @@ msgstr "Plugin unavailable"
 msgid "插件中心"
 msgstr "Plugins"
 
+#: src/app/plugins/PluginGrid.tsx
+msgid "插件分类"
+msgstr "Plugin categories"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
 msgstr "This plugin is unavailable; the current content will be kept until you close it"
@@ -1762,7 +1767,9 @@ msgstr "This plugin is unavailable; the current content will be kept until you c
 msgid "插件已停用"
 msgstr "Plugin disabled"
 
+#: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginsNav.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "插件源"
 msgstr "Plugin sources"
 
@@ -2537,6 +2544,10 @@ msgstr "Not signed in"
 msgid "未读"
 msgstr "Unread"
 
+#: src/app/plugins/PluginsPage.tsx
+msgid "本地安装"
+msgstr "Local install"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "本机"
 msgstr "This machine"
@@ -2554,7 +2565,7 @@ msgctxt "plugin-channels-section"
 msgid "机器人"
 msgstr "Bots"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "机器人"
 msgstr "Bots"
@@ -2635,7 +2646,7 @@ msgstr "Collaboration"
 msgid "模型对话"
 msgstr "Model Chat"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgid "模型提供商"
 msgstr "Model providers"
 
@@ -3744,7 +3755,7 @@ msgstr "Needs your confirmation"
 msgid "面板"
 msgstr "Panel"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "页面"
 msgstr "Pages"

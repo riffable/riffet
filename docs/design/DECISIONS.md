@@ -2172,3 +2172,11 @@
 - **替代**：2026-12-09「手机会话转录：一套纵向节奏，工具调用两层……」中工具行、过程折叠头与详情盒子的 iOS 独立写法（正文、行内代码与长输出不嵌套滚动保留）。
 - **范围**：iOS（iPhone / iPad，主会话页与子 Agent 页）。
 - **规则**：[移动端页面](system/mobile.md) §9.1「转录」；`apps/mobile/iosApp/Riffet/Features/Conversation/ConversationDisclosure.swift`、`TranscriptNativeCells.swift`、`ConversationRenderPlan.swift`、`ConversationTool.swift`、`ConversationToolBlocks.swift`、`ConversationTimeline.swift`、`ConversationActivity.swift`、`ConversationView.swift`、`ConversationTranscriptList.swift`。
+
+## 2026-12-18 · Web 插件中心按位置切换页签，卡片显示来源和版本
+
+左侧目录继续选择已安装、待处理的插件或插件源。正文用「全部」和有内容的位置页签，搜索时回到全部分类。有更新和异常直接列出待处理的插件。停用后保留原分类和位置，开关常显。
+
+两栏分组高低错落，找插件时要来回扫。改用等宽的紧凑卡片，名称下方并排写来源和版本，卡片下方最多两行说明。更新和启停放在右上角，已启用的开关仍按需出现。插件可以声明自己的标志，便于区分同类插件。
+
+替代 2026-12-01 的分组行、停用排序和仅在详情展示版本的决定。沿用九种位置和每个插件只出现一次的规则，详见[插件列表](system/plugins.md#13-插件列表)。

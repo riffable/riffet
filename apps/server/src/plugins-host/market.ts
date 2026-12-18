@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { PLUGIN_MARKET_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { hasSvgHeader } from '../../../../packages/plugin-api/src/package-files.js';
+import { PLUGIN_MARKET_BUDGET, PLUGIN_PACKAGE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { PluginMarketEntry, PluginMarketOffer, PluginSource } from '../../../../packages/contracts/src/index.js';
 import { PLUGIN_SOURCE_BUILTIN } from '../../../../packages/contracts/src/plugin-packages.js';
 import { PLUGIN_ID, pluginGroupOf } from '../../../../packages/contracts/src/plugins.js';
@@ -49,7 +50,7 @@ export interface MarketOptions {
 /** One release as the index lists it, newest first. Built-in entries list versions without an archive. */
 interface IndexRelease { version: string; date?: string; archive?: string; integrity?: string; size?: number; capabilities?: string[]; hostApi?: { server?: string; agent?: string; web?: string }; trusted?: boolean }
 interface IndexManifest { vendor?: string; name?: string; title?: Record<string, string>; description?: Record<string, string>; contributes?: Record<string, unknown>; executables?: unknown }
-interface IndexEntry { id: string; origin?: string; source?: string; license?: string; readme?: string; manifest?: IndexManifest; versions?: IndexRelease[] }
+interface IndexEntry { id: string; origin?: string; source?: string; license?: string; readme?: string; iconSvg?: string; manifest?: IndexManifest; versions?: IndexRelease[] }
 
 /** A release chosen from the index, ready to download. */
 export interface MarketPackage extends PluginMarketOffer { integrity: string; archive: URL }
@@ -282,6 +283,7 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
   const manifest = entry.manifest ?? {};
   // A manifest without a title is shown by its name, as installed plugins are.
   const title = texts(manifest.title) ?? (typeof manifest.name === 'string' && manifest.name ? { en: manifest.name } : undefined), description = texts(manifest.description);
+  const icon = typeof entry.iconSvg === 'string' && Buffer.byteLength(entry.iconSvg) <= PLUGIN_PACKAGE_BUDGET.iconBytes ? Buffer.from(entry.iconSvg) : undefined;
   const was = installed?.get(entry.id);
   const sameSource = was ? parseMarketRecord(was.source)?.sourceId === source.id : false;
   const update = sameSource && was !== undefined && runs(release) && satisfies(release.version, `>${was.version}`);
@@ -295,6 +297,7 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
     ...(typeof release.size === 'number' ? { size: release.size } : {}),
     ...(typeof entry.license === 'string' && entry.license ? { license: entry.license } : {}),
     ...(typeof entry.source === 'string' && entry.source.startsWith('https://') ? { source: entry.source } : {}),
+    ...(icon && hasSvgHeader(icon) ? { iconSvg: icon.toString('utf8') } : {}),
     ...(typeof entry.readme === 'string' && entry.readme ? { readme: entry.readme } : {}),
     ...(document.page ? { page: `${document.page.href.split('#')[0]}#/${encodeURIComponent(entry.id)}` } : {}),
     contributes: isObject(manifest.contributes) ? Object.keys(manifest.contributes).sort() : [],

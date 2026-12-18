@@ -226,6 +226,8 @@ export interface AgentBackendDeclaration {
   icon?: ViewDeclaration['icon'];
 }
 
+/** The package's own mark, available even when the plugin is off. */
+export const PLUGIN_ICON_ROUTE = (pluginId: string): string => `/api/plugin-icons/${encodeURIComponent(pluginId)}`;
 /** Where a client reads the declared `icon.svg` of an Agent, whether or not its plugin is on. */
 export const AGENT_ICON_ROUTE = (agentId: string): string => `/api/agent-icons/${encodeURIComponent(agentId)}`;
 /** Where the web client reads the outline a view declares as `icon.svg`. */

@@ -89,6 +89,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/cursor/models', methods: READ, policy: 'serve' },
   { path: '/api/agent-icons', prefix: true, methods: READ, policy: 'serve' },
   { path: '/api/view-icons', prefix: true, methods: READ, policy: 'serve' },
+  { path: '/api/plugin-icons', prefix: true, methods: READ, policy: 'serve' },
   { path: '/api/settings', methods: READ, policy: 'serve' },
   { path: '/api/ocr/capabilities', methods: READ, policy: 'serve' },
   { path: '/api/task-workspaces/location', methods: READ, policy: 'serve' },

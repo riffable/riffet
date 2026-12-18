@@ -2429,10 +2429,6 @@ msgstr "分组卡片"
 msgid "分组卡片里的字段用 GroupField，卡片即容器"
 msgstr "分组卡片里的字段用 GroupField，卡片即容器"
 
-#: src/app/design/components/NavigationChapter.tsx
-msgid "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
-msgstr "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
-
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "分组标题"

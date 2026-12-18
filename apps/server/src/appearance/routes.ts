@@ -36,6 +36,7 @@ export function registerAppearanceRoutes(app: FastifyInstance, deps: { appearanc
       return found;
     };
   };
+  app.get<{ Params: { id: string } }>('/api/plugin-icons/:id', icon(id => deps.appearance.pluginIcon(id)));
   app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/agent-icons/:id', withPaths(id => deps.appearance.agentIcon(id), id => deps.appearance.agentIconPaths(id)));
   app.get<{ Params: { id: string }; Querystring: { format?: string } }>('/api/view-icons/:id', withPaths(id => deps.appearance.viewIcon(id), id => deps.appearance.viewIconPaths(id)));
 }

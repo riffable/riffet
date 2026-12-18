@@ -908,6 +908,8 @@ export const PLUGIN_ENTRY_BUDGET = {
 
 /** Plugin package archives (`packages/plugin-api/src/package-files.ts`): the tar.gz input and its total unpacked size. */
 export const PLUGIN_PACKAGE_BUDGET = {
+  /** A package, Agent or view icon, whether served from disk or included in a plugin index. */
+  iconBytes: 64 * 1024,
   archiveBytes: 32 * MIB,
   unpackedBytes: 96 * MIB,
 } as const;

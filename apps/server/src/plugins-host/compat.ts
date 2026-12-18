@@ -36,7 +36,7 @@ export function serverIncompatibility(manifest: PluginManifest): string | undefi
 export function referencedFiles(manifest: PluginManifest): string[] {
   const { views, agentBackends, appearance } = manifest.contributes ?? {};
   return [
-    ...[...(views ?? []), ...(agentBackends ?? [])].flatMap(item => item.icon?.svg ? [item.icon.svg] : []),
+    ...[manifest, ...(views ?? []), ...(agentBackends ?? [])].flatMap(item => item.icon?.svg ? [item.icon.svg] : []),
     ...(appearance?.palettes ?? []).map(item => item.asset),
     ...(appearance?.backgrounds ?? []).map(item => item.asset),
     ...(appearance?.fonts ?? []).flatMap(item => item.files.map(file => file.path)),

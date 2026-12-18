@@ -182,6 +182,7 @@ export async function describeEntry(ctx: RegistryContext, entry: Entry): Promise
     ...(entry.web ? { webEntry: entry.web } : {}),
     ...(manifest.version ? { version: manifest.version } : {}),
     ...(manifest.title ? { title: manifest.title } : {}),
+    ...(manifest.icon ? { icon: { svg: manifest.icon.svg } } : {}),
     ...(manifest.description ? { description: manifest.description } : {}),
     ...(manifest.requires?.length ? { requires: manifest.requires.map(({ id, optional }) => ({ id, ...(optional ? { optional } : {}) })) } : {}),
     ...(declared ? { declared } : {}),

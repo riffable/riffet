@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildPlugin, packPlugin } from '../../../../packages/plugin-api/src/tooling.js';
 import { satisfies } from '../../../../packages/contracts/src/semver.js';
@@ -19,7 +19,7 @@ import { parseMarketReference } from './market.js';
 
 export type Manifest = Record<string, any>;
 export interface IndexRelease { version: string; date: string; archive?: string; size?: number; integrity?: string; capabilities?: string[]; hostApi?: Manifest; trusted?: boolean }
-export interface IndexEntry { id: string; origin: 'registry' | 'builtin'; source?: string; license: string; manifest: Manifest; readme?: string; readmeHtml?: string; assets: Record<string, unknown>; versions: IndexRelease[] }
+export interface IndexEntry { id: string; origin: 'registry' | 'builtin'; source?: string; license: string; manifest: Manifest; readme?: string; iconSvg?: string; readmeHtml?: string; assets: Record<string, unknown>; versions: IndexRelease[] }
 
 export interface PathRecord { path: string; license?: string; source?: string; date?: string }
 export interface ExternalRecord { id: string; source: string; readme?: string; license?: string; versions: Array<{ version: string; date: string; archive: string; integrity: string }> }
@@ -107,7 +107,8 @@ export async function inspect(archive: Buffer) {
   // The page shows the manifest as the package has it (the checked one leaves out its entries).
   const manifest: Manifest = JSON.parse(byPath.get('riffet-plugin.json')!.toString('utf8'));
   delete manifest.$schema;
-  return { integrity: integrityOf(files), manifest, capabilities: checked.capabilities, trusted, file: (path: string) => byPath.get(path) };
+  const iconSvg = checked.manifest.icon && byPath.get(posix.normalize(checked.manifest.icon.svg))?.toString('utf8');
+  return { integrity: integrityOf(files), manifest, iconSvg, capabilities: checked.capabilities, trusted, file: (path: string) => byPath.get(path) };
 }
 type Inspected = Awaited<ReturnType<typeof inspect>>;
 
@@ -176,6 +177,7 @@ async function local(options: BuildOptions, name: string, record: PathRecord): P
   return {
     id: manifest.id, origin: 'registry', ...(source ? { source } : {}), license: record.license ?? 'Apache-2.0', manifest,
     ...(readme ? { readme, ...(options.html ? { readmeHtml: options.html(readme) } : {}) } : {}),
+    ...(inspected.iconSvg ? { iconSvg: inspected.iconSvg } : {}),
     assets: await assetsOf(options.out, manifest, inspected.file),
     versions: [release(manifest, inspected, place.date ?? record.date ?? today(), `packages/${file}`, packed.archive.length)],
   };
@@ -208,6 +210,7 @@ async function external(options: BuildOptions, name: string, record: ExternalRec
   return {
     id: record.id, origin: 'registry', source: record.source, license: record.license ?? '', manifest: latest!.manifest,
     ...(readme ? { readme, ...(options.html ? { readmeHtml: options.html(readme) } : {}) } : {}),
+    ...(latest!.inspected.iconSvg ? { iconSvg: latest!.inspected.iconSvg } : {}),
     assets: await assetsOf(options.out, latest!.manifest, latest!.inspected.file), versions,
   };
 }

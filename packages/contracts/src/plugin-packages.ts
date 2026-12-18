@@ -119,6 +119,8 @@ export interface PluginMarketEntry {
   source?: string;
   /** Its page on the browse page the index declares (`page`, relative to the index), as `<page>#/<id>`; absent when the index declares none. */
   page?: string;
+  /** SVG text embedded by the index. Render only as an image, never as markup. */
+  iconSvg?: string;
   /** The package's README as Markdown, links made absolute. */
   readme?: string;
   /** The manifest's `contributes` keys, such as `appearance` or `modelSources`. */

@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import {
-  APPEARANCE_MAX_ICON_PACK_BYTES, PLUGIN_VIEW_ICON_BUDGET, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_LOGO_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes,
+  APPEARANCE_MAX_ICON_PACK_BYTES, PLUGIN_PACKAGE_BUDGET, PLUGIN_VIEW_ICON_BUDGET, iconPackProblem, APPEARANCE_MAX_FONT_BYTES, APPEARANCE_MAX_IMAGE_BYTES, APPEARANCE_MAX_LOGO_BYTES, APPEARANCE_MAX_PALETTE_BYTES, validateCustomThemes,
   type AppearanceAsset, type AppearanceCatalog, type AppearanceDeclarations, type CustomTheme, type PluginIconPaths, type ShareAppearance, type ShareFont,
 } from '../../../../packages/contracts/src/index.js';
 import { SVG_ICON_CONVERTER_VERSION, svgIconPaths } from '../../../../packages/contracts/src/svg-paths.js';
+import { hasSvgHeader } from '../../../../packages/plugin-api/src/package-files.js';
 import { AppError } from '../errors.js';
 import { confined } from '../plugins-host/package-inspect.js';
 
@@ -19,7 +20,6 @@ export const IMAGE_MAGIC: Record<'image/png' | 'image/jpeg' | 'image/webp', (hea
   'image/jpeg': head => head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff,
   'image/webp': head => head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP',
 };
-const SVG_MAGIC = (head: Buffer): boolean => /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head.subarray(0, 512).toString('utf8'));
 interface AssetRule { kind: Kind; type: string; limit: number; magic?: (head: Buffer) => boolean }
 /** The allow-list: what a package may ship as an appearance asset, and the largest each may be. */
 const TYPES: Record<string, AssetRule> = {
@@ -35,10 +35,8 @@ const LOGO_TYPES: Record<string, AssetRule> = {
   '.jpg': { kind: 'logo', type: 'image/jpeg', limit: APPEARANCE_MAX_LOGO_BYTES, magic: IMAGE_MAGIC['image/jpeg'] },
   '.jpeg': { kind: 'logo', type: 'image/jpeg', limit: APPEARANCE_MAX_LOGO_BYTES, magic: IMAGE_MAGIC['image/jpeg'] },
   '.webp': { kind: 'logo', type: 'image/webp', limit: APPEARANCE_MAX_LOGO_BYTES, magic: IMAGE_MAGIC['image/webp'] },
-  '.svg': { kind: 'logo', type: 'image/svg+xml', limit: APPEARANCE_MAX_LOGO_BYTES, magic: SVG_MAGIC },
+  '.svg': { kind: 'logo', type: 'image/svg+xml', limit: APPEARANCE_MAX_LOGO_BYTES, magic: hasSvgHeader },
 };
-/** An Agent icon is a mark, not artwork: a larger file is refused. */
-const PACKAGE_ICON_MAX_BYTES = 64 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SHARE_EXTENSIONS: Record<string, string> = { 'font/woff2': '.woff2', 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
 /** What clients paint a plugin palette under: `plugin-` and the first 16 hex digits of its content hash (`paletteKey` in the web's `lib/appearance-select.ts`). */
@@ -65,6 +63,7 @@ export class AppearanceService {
     appearanceSources(): Source[];
     /** Other versions of an installed plugin that are still on disk, whose asset addresses stay valid. */
     retainedAppearanceSources?(pluginId: string): Promise<Source[]>;
+    pluginIconSource?(id: string): { svg: string; root: string } | undefined;
     agentIconSources?(): Array<{ agentId: string; svg: string; root: string }>;
     viewIconSources?(): Array<{ viewId: string; svg: string; root: string }>;
   }) {}
@@ -239,6 +238,12 @@ export class AppearanceService {
     throw new AppError('APPEARANCE_ASSET_NOT_FOUND', 'The asset does not exist', 404);
   }
 
+  async pluginIcon(id: string): Promise<Resolved> {
+    const found = await this.packageSvg(this.registry.pluginIconSource?.(id));
+    if (!found) throw new AppError('APPEARANCE_ASSET_NOT_FOUND', 'The asset does not exist', 404);
+    return found;
+  }
+
   /**
    * The SVG a package declares as the icon of one of its Agents (`AgentBackendDeclaration.icon.svg`), served
    * at `AGENT_ICON_ROUTE` whether or not the plugin is on, so a conversation of a disabled Agent keeps its mark.
@@ -289,13 +294,13 @@ export class AppearanceService {
     const file = root && declared ? await confined(root, declared.svg).catch(() => undefined) : undefined;
     if (!file || extname(file).toLowerCase() !== '.svg') return undefined;
     const info = await stat(file).catch(() => undefined);
-    if (!info || info.size > PACKAGE_ICON_MAX_BYTES) return undefined;
+    if (!info || info.size > PLUGIN_PACKAGE_BUDGET.iconBytes) return undefined;
     const stamp = `${info.ino}:${info.size}:${info.mtimeMs}`;
     const cached = this.resolved.get(file);
     if (cached?.stamp === stamp && cached.kind === 'packageIcon') return typeof cached.result === 'string' ? undefined : cached.result;
     const bytes = await readFile(file).catch(() => undefined);
     if (!bytes) return undefined;
-    if (bytes.length <= PACKAGE_ICON_MAX_BYTES && SVG_MAGIC(bytes)) {
+    if (bytes.length <= PLUGIN_PACKAGE_BUDGET.iconBytes && hasSvgHeader(bytes)) {
       const result: Resolved = { file, size: bytes.length, type: 'image/svg+xml', sha256: createHash('sha256').update(bytes).digest('hex') };
       this.resolved.set(file, { stamp, kind: 'packageIcon', result });
       return result;

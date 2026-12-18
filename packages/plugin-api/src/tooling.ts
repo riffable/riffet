@@ -6,7 +6,7 @@ import { APPEARANCE_MAX_ICON_PACK_BYTES, iconPackProblem, APPEARANCE_MAX_FONT_BY
 import { manifestSchema, manifestWarnings } from './manifest.js';
 import type { PluginManifest } from './index.js';
 import { satisfies } from './semver.js';
-import { MAX_ARCHIVE_BYTES, readDiagramScript, readDirectory, integrityOf, type PackageFile } from './package-files.js';
+import { MAX_ARCHIVE_BYTES, checkPackageIcon, readDiagramScript, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 export { MAX_ARCHIVE_BYTES, readDirectory, integrityOf, type PackageFile } from './package-files.js';
 
 const BLOCK = 512;
@@ -107,6 +107,7 @@ export async function validatePackage(directory: string): Promise<CheckedPackage
     if (kind === 'server' && !/\.(?:[cm]?js|[cm]?ts)$/.test(path)) throw new Error('entries.server must be a JavaScript or TypeScript module');
   }
   for (const declaration of [...(manifest.contributes?.views ?? []), ...(manifest.contributes?.agentBackends ?? [])]) if (declaration.icon?.svg) await confined(root, declaration.icon.svg);
+  if (manifest.icon) await checkPackageIcon(root, manifest.icon.svg);
   for (const { script } of manifest.contributes?.diagrams ?? []) {
     if (SKIPPED.test(posix.normalize(script))) throw new Error(`${script} is excluded from the package`);
     await readDiagramScript(root, script);

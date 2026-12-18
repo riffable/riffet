@@ -560,6 +560,14 @@ export class PluginRegistry {
     if (problem === undefined) this.packProblems.delete(pluginId); else this.packProblems.set(pluginId, problem);
   }
 
+  /** Only the selected package owns its id, including when it is disabled. */
+  pluginIconSource(id: string): { svg: string; root: string } | undefined {
+    const entry = this.entries.get(id);
+    const svg = entry?.plugin.manifest.icon?.svg;
+    const root = entry?.root ?? (entry?.source === 'builtin' ? builtinPackageRoot(id) : undefined);
+    return svg && root ? { svg, root } : undefined;
+  }
+
   /** The `icon.svg` of every Agent a loaded plugin declares, enabled or not, with the directory its path is relative to. */
   agentIconSources(): Array<{ agentId: string; svg: string; root: string }> {
     return [...this.entries.values()].flatMap(entry => {

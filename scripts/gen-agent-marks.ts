@@ -366,6 +366,18 @@ struct AgentMarkView: View {
 // MARK: - Write / check
 
 const outputs: [string, string][] = [
+  // The account plugin ships a standalone image of the same glyph as the agent picker.
+  ['plugins/riffet/codex-account/assets/icon.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <defs>
+    <linearGradient id="codex" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="${CODEX_GRADIENT[0]}"/>
+      <stop offset="0.55" stop-color="${CODEX_GRADIENT[1]}"/>
+      <stop offset="1" stop-color="${CODEX_GRADIENT[2]}"/>
+    </linearGradient>
+  </defs>
+  <path d="${toD(byId('codex').paths[0]!)}" fill="url(#codex)" fill-rule="evenodd"/>
+</svg>
+`],
   ['apps/web/src/components/agent-marks.tsx', emitWeb()],
   ['apps/mobile/shared/src/commonMain/kotlin/riffet/ui/icons/AgentMarks.kt', emitKotlin()],
   ['apps/macos/Riffet/Theme/AgentMarks.swift', emitSwift()],

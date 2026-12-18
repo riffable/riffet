@@ -112,7 +112,7 @@ msgstr "「{0}」{body}"
 msgid "1–{0} 次"
 msgstr "1–{0} 次"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "Agent"
 msgstr "Agent"
@@ -363,7 +363,7 @@ msgstr "任务看板"
 msgid "会话"
 msgstr "会话"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "会话"
 msgstr "会话"
@@ -443,7 +443,7 @@ msgstr "侧栏"
 msgid "侧边聊天"
 msgstr "侧边聊天"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "侧边面板"
 msgstr "侧边面板"
@@ -515,6 +515,7 @@ msgid "先在 {0} 选择一个目录"
 msgstr "先在 {0} 选择一个目录"
 
 #: src/app/ImportSessionDialog.tsx
+#: src/app/plugins/PluginGrid.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/Sidebar.tsx
 msgid "全部"
@@ -671,7 +672,7 @@ msgctxt "plugin-feature"
 msgid "分享"
 msgstr "分享"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "分享"
 msgstr "分享"
@@ -947,7 +948,7 @@ msgstr "各自在独立 Worktree"
 msgid "名称"
 msgstr "名称"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "后台"
 msgstr "后台"
@@ -1128,7 +1129,7 @@ msgstr "复制模型 ID"
 msgid "外观"
 msgstr "外观"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "外观"
 msgstr "外观"
@@ -1754,6 +1755,10 @@ msgstr "插件不可用"
 msgid "插件中心"
 msgstr "插件中心"
 
+#: src/app/plugins/PluginGrid.tsx
+msgid "插件分类"
+msgstr "插件分类"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "插件已不可用，当前内容会保留到关闭"
 msgstr "插件已不可用，当前内容会保留到关闭"
@@ -1762,7 +1767,9 @@ msgstr "插件已不可用，当前内容会保留到关闭"
 msgid "插件已停用"
 msgstr "插件已停用"
 
+#: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginsNav.tsx
+#: src/app/plugins/PluginsPage.tsx
 msgid "插件源"
 msgstr "插件源"
 
@@ -2537,6 +2544,10 @@ msgstr "未登录"
 msgid "未读"
 msgstr "未读"
 
+#: src/app/plugins/PluginsPage.tsx
+msgid "本地安装"
+msgstr "本地安装"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "本机"
 msgstr "本机"
@@ -2554,7 +2565,7 @@ msgctxt "plugin-channels-section"
 msgid "机器人"
 msgstr "机器人"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "机器人"
 msgstr "机器人"
@@ -2635,7 +2646,7 @@ msgstr "模型协作"
 msgid "模型对话"
 msgstr "模型对话"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgid "模型提供商"
 msgstr "模型提供商"
 
@@ -3744,7 +3755,7 @@ msgstr "需要你确认"
 msgid "面板"
 msgstr "面板"
 
-#: src/app/plugins/PluginMark.tsx
+#: src/app/plugins/PluginGrid.tsx
 msgctxt "plugin-group"
 msgid "页面"
 msgstr "页面"

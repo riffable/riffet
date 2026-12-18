@@ -17,6 +17,7 @@ export const codexAccount: Plugin = {
   manifest: {
     id: 'riffet.codex-account', vendor: 'riffet', name: 'codex-account',
     apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    icon: { svg: 'assets/icon.svg' },
     title: { 'zh-Hans': 'Codex 账号', en: 'Codex Account' },
     description: { 'zh-Hans': '查看 Codex 套餐、额度、Credits 和重置卡。', en: 'View the Codex plan, quotas, Credits and reset cards.' },
     contributes: { page: { title: { 'zh-Hans': '额度', en: 'Usage' } } },

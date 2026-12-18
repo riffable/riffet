@@ -2429,10 +2429,6 @@ msgstr "Group card"
 msgid "分组卡片里的字段用 GroupField，卡片即容器"
 msgstr "Fields inside a group card use GroupField; the card is the container"
 
-#: src/app/design/components/NavigationChapter.tsx
-msgid "分组卡片里的整宽分隔行，高约 56；标志 32，一行说明。常态的开关悬停才出现（第二行画的是悬停），停用和可更新常驻。"
-msgstr "A full-width divided row in a group card, about 56 tall; a 32 mark and one line of description. A switch in its usual state shows on hover (the second row is drawn hovered); one that is off, and Update, stay in sight."
-
 #: src/app/design/mac/StylesChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
 msgid "分组标题"

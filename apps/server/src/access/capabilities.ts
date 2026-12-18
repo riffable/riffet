@@ -220,6 +220,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/task-workspaces', prefix: true, methods: READ, access: 'read' },
   { path: '/api/agent-icons', prefix: true, methods: READ, access: 'read' },
   { path: '/api/view-icons', prefix: true, methods: READ, access: 'read' },
+  { path: '/api/plugin-icons', prefix: true, methods: READ, access: 'read' },
 ];
 
 /** The access a matched route pattern requires, or undefined when the table does not classify it. */

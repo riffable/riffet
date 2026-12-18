@@ -65,6 +65,27 @@
         "maxLength": 400
       }
     },
+    "icon": {
+      "type": "object",
+      "properties": {
+        "svg": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "allOf": [
+            {
+              "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[^\\\\\\u0000]+$"
+            },
+            {
+              "pattern": "\\.svg$"
+            }
+          ]
+        }
+      },
+      "required": [
+        "svg"
+      ]
+    },
     "settings": {
       "type": "array",
       "items": {

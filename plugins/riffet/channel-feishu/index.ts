@@ -10,6 +10,7 @@ export const FEISHU_CHANNEL = 'riffet.channel-feishu/feishu';
 export const channelFeishu: Plugin = {
   manifest: {
     id: 'riffet.channel-feishu', vendor: 'riffet', name: 'channel-feishu', apiVersion: PLUGIN_API_VERSION, defaultEnabled: true, version: '1.0.0',
+    icon: { svg: 'assets/icon.svg' },
     title: { 'zh-Hans': '飞书机器人', en: 'Feishu Bot' },
     description: { 'zh-Hans': '在飞书或 Lark 里和 Riffet 的会话对话。', en: 'Talk to Riffet conversations from Feishu or Lark.' },
     activation: ['startup'],

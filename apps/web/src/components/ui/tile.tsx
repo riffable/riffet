@@ -1,28 +1,28 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-/** `card`: a bordered card with two lines about the thing and a footer. `row`: a divided row inside a group card, for things the reader mostly knows by name and mark. */
-export type TileLayout = 'card' | 'row';
+/** Compact cards keep actions beside the title. The default layout has room for a footer with facts. */
+export type TileLayout = 'card' | 'compact';
 
 /**
- * One thing in a grid to pick from (components/navigation.md「Tile」), under an `h3` group heading: a mark, a title that opens
+ * One thing in a grid to pick from (components/navigation.md「Tile」), a mark, a title that opens
  * the thing, a line or two about it, and its own controls. The title's button is stretched over the tile, so the whole tile
  * opens it; the controls sit above that layer.
  */
 export function Tile({ layout = 'card', media, title, badge, meta, description, facts, actions, onOpen, disabled, inactive, className }: {
   layout?: TileLayout;
-  /** 40 square before the title on a card, 32 on a row. */
+  /** 40 square before the title. */
   media?: ReactNode;
   title: ReactNode;
   /** A short label after the title. */
   badge?: ReactNode;
-  /** One line under the title: who made it, the version, where it is from. Cards only. */
+  /** One line under the title: who made it, the version, where it is from. */
   meta?: ReactNode;
-  /** Clamped to two lines on a card, one on a row. */
+  /** Clamped to two lines. */
   description?: ReactNode;
-  /** Small icons or words at the start of the footer; give each its own tooltip. Cards only. */
+  /** Small icons or words at the start of the footer; give each its own tooltip. */
   facts?: ReactNode;
-  /** The tile's controls: at the end of a card's footer, at the end of a row. A row is `group/row`, so a control that only matters on demand can sit in a `rowReveal` wrapper. */
+  /** Header actions on compact cards can use rowReveal. Other actions sit in the footer. */
   actions?: ReactNode;
   onOpen(): void;
   disabled?: boolean;
@@ -31,44 +31,29 @@ export function Tile({ layout = 'card', media, title, badge, meta, description, 
   className?: string;
 }) {
   const focusRing = 'has-[[data-tile-open]:focus-visible]:ring-2 has-[[data-tile-open]:focus-visible]:ring-focus';
-  const open = (rounded: string) => <button type="button" data-tile-open disabled={disabled} aria-haspopup="dialog" onClick={onOpen} className={cn('min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 disabled:cursor-default', rounded, inactive ? 'text-fg-3' : 'text-fg')}>{title}</button>;
-  if (layout === 'row') {
-    // A full-width divided row of a group card (`SettingsGroup`), reaching to the card's edges like `SettingsLinkRow`; `card-row` draws its inset hover and focus plate.
-    return (
-      <article className={cn('card-row group/row -mx-4 flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:-mx-3 max-md:px-3', className)}>
-        <div className={cn('shrink-0', inactive && 'opacity-50')}>{media}</div>
-        <div className="min-w-0 flex-1">
-          <h4 className="flex min-w-0 items-center gap-2">{open('')}{badge}</h4>
-          {description && <div className="truncate text-xs text-fg-3">{description}</div>}
-        </div>
-        {actions && <div className="relative flex shrink-0 items-center gap-1">{actions}</div>}
-      </article>
-    );
-  }
+  const compact = layout === 'compact';
+  const controls = actions && <div className="relative flex shrink-0 items-center gap-1">{actions}</div>;
   return (
-    <article className={cn('relative flex min-w-0 flex-col gap-3 rounded-card border border-line bg-elevated p-4 transition-colors hover:border-line-strong', focusRing, className)}>
+    <article className={cn('relative flex min-w-0 flex-col gap-3 rounded-card border border-line bg-elevated p-4 transition-colors hover:border-line-strong', focusRing,
+      compact && 'group/row duration-[var(--duration-fast)] ease-[var(--ease-standard)] motion-safe:transition-[border-color,translate] motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0', className)}>
       <div className="flex min-w-0 items-start gap-3">
         <div className={cn('shrink-0', inactive && 'opacity-50')}>{media}</div>
         <div className="min-w-0 flex-1">
-          <h4 className="flex min-w-0 items-center gap-2">{open('after:rounded-card')}{badge}</h4>
+          <h4 className="flex min-w-0 items-center gap-2"><button type="button" data-tile-open disabled={disabled} aria-haspopup="dialog" onClick={onOpen} className={cn('min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 after:rounded-card disabled:cursor-default', inactive ? 'text-fg-3' : 'text-fg')}>{title}</button>{badge}</h4>
           {meta && <p className="mt-0.5 truncate text-xs text-fg-3">{meta}</p>}
         </div>
+        {compact && controls}
       </div>
-      {description && <p className="line-clamp-2 break-words text-xs text-fg-2">{description}</p>}
-      {(facts || actions) && <div className="mt-auto flex min-h-7 items-center gap-2">
+      {(description || compact) && <p className={cn('line-clamp-2 break-words text-xs text-fg-2', compact && 'min-h-9')}>{description}</p>}
+      {(facts || (!compact && actions)) && <div className="mt-auto flex min-h-7 items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-fg-4 *:relative [&_svg]:size-3.5">{facts}</div>
-        {actions && <div className="relative flex shrink-0 items-center gap-1">{actions}</div>}
+        {!compact && controls}
       </div>}
     </article>
   );
 }
 
-/** The grid cards sit in, sized by its own width: one column, two from 512, three from 768. */
-export function TileGrid({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('@container', className)}><div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">{children}</div></div>;
-}
-
-/** Group cards of rows, one column, two from 768, each column packed by height so short groups do not leave holes. */
-export function TileColumns({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('@container', className)}><div className="gap-6 @3xl:columns-2 [&>*]:mb-6 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">{children}</div></div>;
+/** Cards with header controls need a wider column. Measure the content area, not the viewport. */
+export function TileGrid({ children, className, layout = 'card' }: { children: ReactNode; className?: string; layout?: TileLayout }) {
+  return <div className={cn('@container', className)}><div className={cn('grid grid-cols-1 gap-3', layout === 'compact' ? '@xl:grid-cols-2 @4xl:grid-cols-3' : '@lg:grid-cols-2 @3xl:grid-cols-3')}>{children}</div></div>;
 }

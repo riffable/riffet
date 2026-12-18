@@ -9,9 +9,9 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { localizedText } from '@/lib/plugins';
 import { Markdown } from '../session/Markdown';
 import { ExecutableNote, ModelSourceNote, capabilityLabel } from './PluginGrantDialog';
-import { NameMark, PLUGIN_GROUPS, useGroupTitles } from './PluginMark';
-import { Tile, TileColumns } from '@/components/ui/tile';
-import { SettingsGroup } from '../settings/SettingsLayout';
+import { PluginMark } from './PluginMark';
+import { PluginGrid, PluginMeta } from './PluginGrid';
+import { Tile } from '@/components/ui/tile';
 
 /** The index's own name, else its address's host; the public index is Riffet. */
 export function sourceName(source: PluginSource): string {
@@ -36,16 +36,13 @@ export function PluginMarket({ market, error, query, busy, onInstall, onRetry, s
 }) {
   const { t, i18n } = useLingui();
   const [open, setOpen] = useState<PluginMarketEntry>();
-  const titles = useGroupTitles();
   useEffect(() => { if (busy) setOpen(undefined); }, [busy]);
   const label = (entry: PluginMarketEntry) => localizedText(entry.title, [i18n.locale]) ?? entry.id;
   const about = (entry: PluginMarketEntry) => localizedText(entry.description, [i18n.locale]);
   const needle = query.toLocaleLowerCase();
   const enabled = (market?.sources ?? []).filter(source => source.enabled);
-  // Each entry names its source only while the listing mixes several.
-  const several = sourceId === 'all' && enabled.length > 1;
   const names = new Map((market?.sources ?? []).map(source => [source.id, sourceName(source)]));
-  const visible = (market?.plugins ?? []).filter(entry => (sourceId === 'all' || entry.sourceId === sourceId) && (!needle || [label(entry), entry.id, entry.vendor, about(entry) ?? ''].join(' ').toLocaleLowerCase().includes(needle)));
+  const visible = (market?.plugins ?? []).filter(entry => (sourceId === 'all' || entry.sourceId === sourceId) && (!needle || [label(entry), entry.id, entry.vendor, names.get(entry.sourceId), about(entry) ?? ''].join(' ').toLocaleLowerCase().includes(needle)));
   const failed = enabled.filter(source => source.error && (sourceId === 'all' || source.id === sourceId));
   const action = (entry: PluginMarketEntry, primary = false) => entry.installed?.sameSource && entry.update
     ? <Button size={primary ? undefined : 'sm'} variant={primary ? 'primary' : 'secondary'} disabled={busy} onClick={() => onInstall(entry)}><Trans>更新</Trans></Button>
@@ -61,23 +58,20 @@ export function PluginMarket({ market, error, query, busy, onInstall, onRetry, s
     {failed.map(source => <ReadFailure key={source.id} title={sourceName(source)} detail={source.error} onRetry={onRetry} />)}
     {visible.length === 0
       ? failed.length === 0 && <EmptyState title={query ? t({ message: '没有匹配的插件' }) : t({ message: '没有插件' })} />
-      : <TileColumns>{PLUGIN_GROUPS.map(group => {
-        const items = visible.filter(entry => groupOf(entry) === group);
-        return items.length > 0 && <SettingsGroup key={group} title={titles[group]}>{items.map(entry => <Tile
+      : <PluginGrid items={visible} groupOf={groupOf}>{entry => <Tile
           key={entry.sourceId + '/' + entry.id}
-          layout="row"
-          media={<NameMark name={label(entry)} />}
+          layout="compact"
+          media={<PluginMark card plugin={entry} name={label(entry)} />}
           title={label(entry)}
-          badge={several && <Badge className="font-normal">{names.get(entry.sourceId)}</Badge>}
+          meta={<PluginMeta source={names.get(entry.sourceId) ?? t`插件源`} version={entry.version} />}
           description={about(entry)}
           actions={action(entry)}
           onOpen={() => setOpen(entry)}
-        />)}</SettingsGroup>;
-      })}</TileColumns>}
+        />}</PluginGrid>}
     <Dialog open={Boolean(open)} onOpenChange={value => { if (!value) setOpen(undefined); }}>
       <DialogContent mobileFullscreen size="workspace" className="h-[min(52rem,calc(var(--app-height,100dvh)-32px))]" aria-describedby={undefined}>
         {open && <>
-          <DialogHeader><div className="flex min-w-0 items-center gap-3"><NameMark name={label(open)} /><div className="min-w-0"><DialogTitle>{label(open)}</DialogTitle><p className="mt-1 text-xs text-fg-3">{[open.vendor, 'v' + open.version, open.date, open.license, enabled.length > 1 ? names.get(open.sourceId) : undefined].filter(Boolean).join(' · ')}</p></div></div></DialogHeader>
+          <DialogHeader><div className="flex min-w-0 items-center gap-3"><PluginMark plugin={open} name={label(open)} /><div className="min-w-0"><DialogTitle>{label(open)}</DialogTitle><p className="mt-1 text-xs text-fg-3">{[open.vendor, 'v' + open.version, open.date, open.license, enabled.length > 1 ? names.get(open.sourceId) : undefined].filter(Boolean).join(' · ')}</p></div></div></DialogHeader>
           <DialogBody className="flex flex-1 flex-col gap-5 py-5">
             {about(open) && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{about(open)}</p>}
             <section className="flex flex-col gap-2">

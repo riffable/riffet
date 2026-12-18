@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { SearchField } from '@/components/ui/search-field';
 import { Badge, EmptyState, Field, Input, Kbd, Select, Spinner, StatusDot, Switch, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { SecretInput } from '@/components/ui/secret-input';
-import { Tile, TileColumns } from '@/components/ui/tile';
+import { Tile } from '@/components/ui/tile';
 import { rowReveal } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -22,7 +22,7 @@ import { isApplePlatform } from '@/lib/platform';
 import { keybindingCaps } from '../pluginKeybindings';
 import { PluginView } from '@/plugins/PluginView';
 import { satisfiesHostApi } from '@riffet/plugin-web';
-import { PLUGIN_WEB_API_VERSION } from '@contracts';
+import { PLUGIN_SOURCE_BUILTIN, PLUGIN_WEB_API_VERSION } from '@contracts';
 import { useSettingsPages } from '@/plugins/registry';
 import type { ViewEntry } from '@/plugins/catalog';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
@@ -33,7 +33,8 @@ import { PluginVersionsDialog } from './PluginVersionsDialog';
 import { PluginFlowDialog } from './PluginFlowDialog';
 import { PluginMarket, sourceName } from './PluginMarket';
 import { AddPluginSourceDialog, EnablePluginSource, PluginSourceMenu } from './PluginSources';
-import { PLUGIN_GROUPS, PluginMark, installedGroup, useGroupTitles } from './PluginMark';
+import { PluginMark, installedGroup } from './PluginMark';
+import { PluginGrid, PluginMeta } from './PluginGrid';
 import { ALL_SOURCES, PluginsAside, PluginsScopeMenu, sourceScope, type PluginScope } from './PluginsNav';
 import { PluginPageView } from './PluginPageView';
 import { PluginClientPreview } from './PluginClientPreview';
@@ -91,9 +92,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const recovery = usePluginRecovery();
   const query = visit.state.pluginsQuery ?? '';
   const scope = (visit.state.pluginsScope ?? 'installed') as PluginScope;
-  const listState = { pluginsQuery: query, pluginsScope: scope };
-  const setQuery = (pluginsQuery: string) => nav.updateVisit({ pluginsQuery });
-  const setScope = (pluginsScope: PluginScope) => nav.updateVisit({ pluginsScope });
+  const listState = { pluginsQuery: query, pluginsScope: scope, pluginsGroup: visit.state.pluginsGroup };
+  const setQuery = (pluginsQuery: string) => nav.updateVisit({ pluginsQuery, pluginsGroup: undefined });
+  const setScope = (pluginsScope: PluginScope) => nav.updateVisit({ pluginsScope, pluginsGroup: undefined });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reachable, setReachable] = useState(navigator.onLine);
@@ -138,14 +139,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     onBeforeLeaveChange(guard, () => dirty || operation.current || customBusy);
     return () => onBeforeLeaveChange(undefined);
   }, [guard, onBeforeLeaveChange, dirty, customBusy]);
-  // Which plugins sit under 已停用, as of entering the page or 重新检测: one switched here stays where it is, under the pointer, until then.
-  const [placedOff, setPlacedOff] = useState<ReadonlySet<string>>();
-  useEffect(() => { if (list && !placedOff) setPlacedOff(new Set(list.filter(p => !p.enabled).map(keyOf))); }, [list, placedOff]);
-  const placedOffOf = (p: PluginDescriptor) => placedOff ? placedOff.has(keyOf(p)) : !p.enabled;
   useEffect(() => {
     alive.current = true;
-    // The first paint is the cached list; placement follows the server's answer.
-    void loadPlugins().then(() => { if (alive.current) { setReachable(true); setPlacedOff(undefined); } }).catch(e => { if (alive.current) { setReachable(false); setError(errorMessage(e, t({ message: '无法读取插件' }))); } });
+    void loadPlugins().then(() => { if (alive.current) setReachable(true); }).catch(e => { if (alive.current) { setReachable(false); setError(errorMessage(e, t({ message: '无法读取插件' }))); } });
     return () => { alive.current = false; };
   }, []);
   useEffect(() => {
@@ -182,7 +178,13 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const pageService = useMemo(() => ({ setDirty: setCustomDirty, setBusy: setCustomBusy }), []);
   const label = (p: PluginDescriptor) => localizedText(p.title, [i18n.locale]) ?? p.name;
   const status = (p: PluginDescriptor) => p.stopping ? t({ message: '等待任务结束' }) : p.status?.state === 'unavailable' || p.rejected ? t({ message: '不可用' }) : p.status?.state === 'attention' ? t({ message: '异常' }) : p.enabled ? t({ message: '已启用' }) : t({ message: '已停用' });
-  const source = (p: PluginDescriptor) => p.source === 'installed' ? t({ message: '已安装' }) : p.source === 'development' ? t({ message: '开发包' }) : t({ message: '内置' });
+  const source = (p: PluginDescriptor) => {
+    if (p.source !== 'installed') return p.source === 'development' ? t`开发包` : t`内置`;
+    const id = pluginMarketSource(p);
+    if (!id) return t`本地安装`;
+    const origin = market?.sources.find(item => item.id === id);
+    return origin ? sourceName(origin) : id === PLUGIN_SOURCE_BUILTIN ? 'Riffet' : t`插件源`;
+  };
   const attention = (p: PluginDescriptor) => Boolean(p.rejected || p.stopping || p.status && p.status.state !== 'ready');
   // An update is offered only by the source a package was installed from.
   const offers = new Map((marketError ? [] : market?.plugins ?? []).filter(entry => entry.installed?.sameSource && entry.update).map(entry => [entry.id, entry]));
@@ -191,7 +193,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     return entry && pluginMarketSource(p) === entry.sourceId && entry.installed?.version === p.installed?.selected ? entry : undefined;
   };
   const hasUpdate = (p: PluginDescriptor) => p.source === 'installed' && (updateIds.has(p.id) || Boolean(updateOf(p)));
-  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || (label(p) + ' ' + p.id + ' ' + p.vendor).toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? hasUpdate(p) : scope === 'attention' ? attention(p) : true));
+  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || [label(p), p.id, p.vendor, source(p), localizedText(p.description, [i18n.locale])].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? hasUpdate(p) : scope === 'attention' ? attention(p) : true));
   const changed = async () => { await reloadPlugins(); if (alive.current) setReachable(true); await syncAppearance(); };
   const failed = (e: unknown) => { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } };
   const run = async (action: () => Promise<unknown>) => {
@@ -207,7 +209,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     if (pluginModelSources(plugin).length || pluginModelSources(saved).length) invalidateModelUsage({ serverId: '' });
     return saved;
   };
-  // A row's switch is that plugin's own change: it waits on its row alone, not on the page (the server orders changes per plugin).
+  // Switches wait only on their own plugin (the server orders changes per plugin).
   const [switching, setSwitching] = useState<ReadonlyMap<string, boolean>>(new Map());
   const switchPlugin = async (plugin: PluginDescriptor, enabled: boolean) => {
     const key = keyOf(plugin);
@@ -247,7 +249,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       }
     });
     if (installed && !('market' in source && source.update) && intent === nav.getNavigationRevision()) {
-      await select(installed, 'overview', { pluginsQuery: '', pluginsScope: 'installed' });
+      await select(installed, 'overview', { pluginsQuery: '', pluginsScope: 'installed', pluginsGroup: undefined });
     }
   };
   const sources = market?.sources;
@@ -331,7 +333,6 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const readmeLoading = Boolean(readmeKey) && readme?.key !== readmeKey;
   const declarations = selected?.declared;
   const pluginActions = [...new Map([...(declarations?.actions ?? []), ...(selected?.actions ?? [])].map(action => [action.id, action])).values()];
-  const groupTitles = useGroupTitles();
   const errorNotice = error && <div role="alert" className="flex items-center gap-3 rounded-lg bg-danger/5 p-3 text-sm text-danger"><span className="min-w-0 flex-1 break-words">{error}</span><Button size="xs" variant="secondary" disabled={working} onClick={() => void guard().then(ok => { if (ok) void run(reloadPlugins); })}><Trans>重新读取</Trans></Button></div>;
   const featureGroups = [
     { title: 'Agent', names: declarations?.agentBackends?.map(value => localizedText(value.title, [i18n.locale]) ?? value.id) ?? [] },
@@ -567,8 +568,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     const on = pending ?? plugin.enabled;
     return <Tile
       key={keyOf(plugin)}
-      layout="row"
-      media={<PluginMark plugin={plugin} name={label(plugin)} />}
+      layout="compact"
+      media={<PluginMark card plugin={plugin} name={label(plugin)} />}
+      meta={<PluginMeta source={source(plugin)} version={plugin.installed?.selected ?? plugin.version} />}
       title={label(plugin)}
       description={trouble ? <span className={plugin.stopping ? undefined : plugin.rejected || plugin.status?.state === 'unavailable' ? 'text-danger' : 'text-warning'}>{(!plugin.stopping && plugin.status?.message) || status(plugin)}</span> : plugin.description && localizedText(plugin.description, [i18n.locale])}
       actions={<>
@@ -596,14 +598,14 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={working || dirty || !reachable} aria-label={t({ message: '更多操作' })}><IconEllipsis /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void run(refreshPlugins).then(() => setPlacedOff(undefined))}><Trans>重新检测</Trans></DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void run(refreshPlugins)}><Trans>重新检测</Trans></DropdownMenuItem>
             {!recovery && <DropdownMenuItem onSelect={() => void confirmDialog({ title: t({ message: '暂停所有外部插件？' }), description: t({ message: '保留原启用策略，可随时恢复' }), confirmLabel: t({ message: '暂停' }) }).then(ok => { if (ok) void run(() => api.setPluginRecovery(true)); })}><Trans>暂停所有外部插件</Trans></DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
         <Button size="sm" disabled={customBusy || !reachable} onClick={() => void chooseInstall()} busy={busy}><IconUpload /><Trans>安装</Trans></Button>
       </>}
       column="board"
-      columnClassName="flex flex-col gap-6"
+      columnClassName="flex flex-col gap-4"
       aside={<PluginsAside {...navProps} />}
       sidebarCollapsed={sidebarCollapsed}
       onClose={selectedId ? closeDetail : onClose}
@@ -628,10 +630,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       {!browsing && <>
         {!list && !error && <div className="flex justify-center p-6"><Spinner /></div>}
         {list && visible.length === 0 && <EmptyState title={query || shownScope !== 'installed' ? t({ message: '没有匹配的插件' }) : t({ message: '没有插件' })} />}
-        <TileColumns>{[...PLUGIN_GROUPS.map(group => ({ key: group, title: groupTitles[group], items: visible.filter(plugin => !placedOffOf(plugin) && installedGroup(plugin) === group) })),
-          // Every plugin in the groups above is on; the ones that are off follow in group order, so on and off read from where a row is.
-          { key: 'off', title: t({ message: '已停用' }), items: PLUGIN_GROUPS.flatMap(group => visible.filter(plugin => placedOffOf(plugin) && installedGroup(plugin) === group)) }]
-          .map(({ key, title, items }) => items.length > 0 && <SettingsGroup key={key} title={title}>{items.map(installedTile)}</SettingsGroup>)}</TileColumns>
+        {visible.length > 0 && <PluginGrid items={visible} groupOf={installedGroup} categories={shownScope === 'installed'}>{installedTile}</PluginGrid>}
       </>}
       <p className="text-xs text-fg-3"><Trans>安装和启停影响连接这台服务器的所有客户端</Trans></p>
       <Dialog open={Boolean(selected)} routeManaged onOpenChange={open => { if (!open) closeDetail(); }}>

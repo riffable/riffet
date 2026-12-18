@@ -83,6 +83,8 @@ export interface PluginDescriptor {
   /** Clients pick a language with a fallback chain and fall back to `name`. */
   title?: LocalizedText;
   description?: LocalizedText;
+  /** Package path in the manifest. Fetch the image via PLUGIN_ICON_ROUTE(id). */
+  icon?: { svg: string };
   source?: 'builtin' | 'development' | 'installed';
   /** A persisted local development link can be removed independently of its source files. */
   developmentLinked?: boolean;

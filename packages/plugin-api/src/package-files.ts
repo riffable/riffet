@@ -12,9 +12,22 @@ const MAX_PATH = 256;
 export interface PackageFile { path: string; data: Buffer; executable: boolean }
 const invalid = (message: string) => Object.assign(new Error(message), { code: 'PLUGIN_PACKAGE_INVALID', statusCode: 422 });
 
-/** Read a diagram IIFE without following an asset outside its package or reading past its size limit. */
+/** An image signature check only. SVG files must still be served as sandboxed images. */
+export const hasSvgHeader = (head: Buffer): boolean => /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<svg[\s>]/i.test(head.subarray(0, 512).toString('utf8'));
+
+export async function checkPackageIcon(directory: string, path: string): Promise<void> {
+  if (!isPackagePath(path) || !/\.svg$/i.test(path)) throw invalid('icon.svg must be a package-relative .svg file');
+  const text = await readPackageText(directory, path, PLUGIN_PACKAGE_BUDGET.iconBytes, 'icon');
+  if (!hasSvgHeader(Buffer.from(text.slice(0, 512)))) throw invalid(`${path} is not an SVG image`);
+}
+
 export async function readDiagramScript(directory: string, path: string): Promise<string> {
   if (!isPackagePath(path) || !path.endsWith('.js')) throw invalid('Diagram script must be a package-relative .js file');
+  return readPackageText(directory, path, DIAGRAM_MAX_SCRIPT_BYTES, 'diagram script');
+}
+
+/** Read text without following an asset outside its package or reading past its size limit. */
+async function readPackageText(directory: string, path: string, limit: number, kind: string): Promise<string> {
   const root = await realpath(directory);
   const file = await realpath(resolve(root, path)).catch(() => undefined);
   if (!file || !file.startsWith(root + sep)) throw invalid(`${path} is not a file inside the package`);
@@ -23,7 +36,7 @@ export async function readDiagramScript(directory: string, path: string): Promis
     const info = await handle.stat();
     if (!info.isFile()) throw invalid(`${path} is not a regular file`);
     const { size } = info;
-    if (size > DIAGRAM_MAX_SCRIPT_BYTES) throw invalid(`${path} exceeds the diagram script size limit`);
+    if (size > limit) throw invalid(`${path} exceeds the ${kind} size limit`);
     const bytes = Buffer.alloc(size + 1);
     let length = 0;
     while (length < bytes.length) {
@@ -32,11 +45,11 @@ export async function readDiagramScript(directory: string, path: string): Promis
       length += bytesRead;
     }
     if (length !== size || (await handle.stat()).size !== size) throw invalid(`${path} changed while being read`);
-    let script: string;
-    try { script = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)); }
+    let text: string;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)); }
     catch { throw invalid(`${path} is not valid UTF-8`); }
-    if (!script.trim()) throw invalid(`${path} is empty`);
-    return script;
+    if (!text.trim()) throw invalid(`${path} is empty`);
+    return text;
   } finally { await handle.close(); }
 }
 

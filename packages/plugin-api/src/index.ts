@@ -9,7 +9,7 @@
 // refuses a manifest whose `apiVersion` is outside [`PLUGIN_API_MIN_VERSION`, `PLUGIN_API_VERSION`].
 
 import type {
-  AccountUsageSummary, UsageWindow, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
+  AccountUsageSummary, UsageWindow, ActionStep, PluginDescriptor, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo,
   CommandMessage, CommandSelection, DeviceInfo, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams,
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
@@ -49,6 +49,8 @@ export interface PluginManifest {
   /** Shown instead of `name` in the client's language; `name` is the fallback. */
   title?: LocalizedText;
   description?: LocalizedText;
+  /** The package's mark in the plugin center, a relative path to a small SVG. */
+  icon?: PluginDescriptor['icon'];
   /** Static declarations, read without running the plugin, so they are listed while it is off. The registry validates them and rejects the plugin if they are invalid. */
   contributes?: PluginDeclarations;
   /** Plugins that must be on first. A missing or off required one keeps this plugin off (`requires <id>`); cycles are rejected. */
