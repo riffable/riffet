@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isSystemCommand, WorkItemService } from './service.js';
 import { Store } from '../store.js';
 import { createApp } from '../app.js';
-import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
+import { CLIENT_LOCALE_HEADER, TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -546,6 +546,61 @@ describe('work items', () => {
     // The owner drops the prerequisite: it starts.
     expect((await call('PATCH', `/api/work-items/${impl.id}`, { blockedBy: null })).statusCode).toBe(200);
     await vi.waitFor(() => expect(store.listSessions().filter(session => session.workItemId === impl.id)).toHaveLength(1));
+  });
+
+  it('resolves taskPart language via locale.ts across create, brief, start, answer, and rework', async () => {
+    const { store, call, create, project, workItems } = await boot();
+
+    // 1. Code-only task created under zh-Hans UI resolves brief to Chinese even on later unattended reads.
+    const zhCodeItem = (await call(
+      'POST',
+      '/api/work-items',
+      { title: '`pnpm test`', projectId: project.id, assignee: { kind: 'agent', backendId: 'cursor' } },
+      { [CLIENT_LOCALE_HEADER]: 'zh-Hans' },
+    )).json() as WorkItem;
+    expect((await call('GET', `/api/work-items/${zhCodeItem.id}/brief`)).json().text).toContain(`# 任务 #${zhCodeItem.number}：`);
+
+    // 2. Predominantly English prose quoting a short Chinese error on an English UI stays English on start, answer, and rework.
+    const enMixedItem = (await call(
+      'POST',
+      '/api/work-items',
+      { title: 'Explain why 连接超时 happens when connecting to the server', projectId: project.id, assignee: { kind: 'agent', backendId: 'cursor' } },
+      { [CLIENT_LOCALE_HEADER]: 'en' },
+    )).json() as WorkItem;
+    const started = (await call('POST', `/api/work-items/${enMixedItem.id}/start`, undefined, { [CLIENT_LOCALE_HEADER]: 'en' })).json() as { item: WorkItem; sessionId: string };
+    expect(store.listRuns(started.sessionId)[0]!.prompt).toContain(`# Task #${enMixedItem.number}:`);
+
+    const q = workItems.ask(started.sessionId, { question: 'Need retry?' });
+    await call(
+      'POST',
+      `/api/work-items/${enMixedItem.id}/questions/${q.id}/answer`,
+      { text: 'Explain why 连接超时 happens again on retry', commandId: 'ans-en-mixed' },
+      { [CLIENT_LOCALE_HEADER]: 'en' },
+    );
+    expect(store.listRuns(started.sessionId).at(-1)!.prompt).toContain('About your question "Need retry?", the answer:');
+
+    await call(
+      'POST',
+      `/api/work-items/${enMixedItem.id}/rework`,
+      { text: 'Explain why 连接超时 still happens under load', commandId: 'rew-en-mixed' },
+      { [CLIENT_LOCALE_HEADER]: 'en' },
+    );
+    expect(store.listRuns(started.sessionId).at(-1)!.prompt).toContain('The work was not accepted. Change it as below, then deliver it again:');
+
+    // 3. Explicit Chinese rework text overrides English UI header.
+    await call(
+      'POST',
+      `/api/work-items/${enMixedItem.id}/rework`,
+      { text: '请补充连接超时的重试日志与边界测试', commandId: 'rew-zh' },
+      { [CLIENT_LOCALE_HEADER]: 'en' },
+    );
+    expect(store.listRuns(started.sessionId).at(-1)!.prompt).toContain('验收没有通过，请按下面的意见修改，改完再交付：');
+
+    // 4. Unattended brief without headers respects text -> ownerLocale -> 'en'.
+    await create('s-plain');
+    const ownerItem = workItems.create({ title: '`npm run lint`', projectId: project.id });
+    expect(workItems.brief(ownerItem.id, { ownerLocale: 'zh-Hans' })).toContain(`# 任务 #${ownerItem.number}：`);
+    expect(workItems.brief(ownerItem.id)).toContain(`# Task #${ownerItem.number}:`);
   });
 });
 

@@ -8,6 +8,7 @@ import type {
   NativeRunInput,
   NativeSessionInput,
   Project,
+  PromptLanguage,
   ReviewComment,
   RiffetWakeup,
   Run,
@@ -163,13 +164,16 @@ export function launchTarget(value: unknown, isModelChat: ModelChatPredicate): L
 }
 
 /** The message a set of review remarks becomes; each names its file and lines so the agent can find them without the diff. */
-export function reviewMessage(comments: ReviewComment[], note?: string): string {
+export function reviewMessage(comments: ReviewComment[], note?: string, lang: PromptLanguage = 'en'): string {
   const items = comments.map((comment, index) => {
     const where = comment.line === undefined ? comment.path : `${comment.path}:${comment.line}${comment.endLine && comment.endLine !== comment.line ? `-${comment.endLine}` : ''}`;
     const quote = comment.quote?.trim() ? `\n${comment.quote.trim().split('\n').slice(0, 12).map(line => `> ${line}`).join('\n')}` : '';
     return `${index + 1}. \`${where}\`${quote}\n${comment.body.trim()}`;
   });
-  return [note?.trim() || '请根据以下代码审阅意见修改：', ...items].join('\n\n');
+  const lead = lang === 'zh'
+    ? '请根据以下代码审阅意见修改：'
+    : 'Please update the code based on the following review comments:';
+  return [note?.trim() || lead, ...items].join('\n\n');
 }
 
 export function reviewComments(value: unknown): ReviewComment[] {
@@ -188,7 +192,7 @@ export function reviewComments(value: unknown): ReviewComment[] {
 
 /** The turn a wake-up starts: the agent's own note, framed so it reads as the scheduled continuation. */
 export function wakeupMessage(wakeup: Pick<RiffetWakeup, 'id' | 'createdAt' | 'dueAt' | 'note'>): string {
-  return `[Riffet 唤醒] 这是你在 ${wakeup.createdAt} 用 schedule_wakeup 安排、定于 ${wakeup.dueAt} 的唤醒（${wakeup.id}）。说明：\n\n${wakeup.note}`;
+  return `[Riffet Wakeup] This is the wakeup (${wakeup.id}) you scheduled with schedule_wakeup at ${wakeup.createdAt} for ${wakeup.dueAt}. Continue in the user's or conversation's language. Note:\n\n${wakeup.note}`;
 }
 
 /** The switched-off extensions a continuation keeps: names belong to one backend profile, so a different target starts clean. */

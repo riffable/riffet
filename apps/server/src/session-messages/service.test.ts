@@ -1,8 +1,36 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+
+const stubbedDom = vi.hoisted(() => {
+  if (typeof globalThis.window === 'undefined') {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location: { pathname: '/', search: '', hash: '' },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+  }
+  if (typeof globalThis.document === 'undefined') {
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} } },
+      head: { appendChild() {} },
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    });
+  }
+  if (typeof globalThis.getComputedStyle === 'undefined') {
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  }
+  return true;
+});
+
 import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type NativeRunInput, type Session } from '../../../../packages/contracts/src/index.js';
+import { parsePeerMessage } from '../../../web/src/app/session/TranscriptRowView.js';
 import { Store } from '../store.js';
 import { SessionMessageService, type SessionMessageDeps } from './service.js';
 import { seedNativeRun, seedRun } from '../store/testing.js';
+
+afterAll(() => { if (stubbedDom) vi.unstubAllGlobals(); });
 
 const input = (text: string, references?: string[]): NativeRunInput => ({
   text, attachmentIds: [], context: [], ...(references ? { references: references.map(sessionId => ({ kind: 'session' as const, sessionId })) } : {}),
@@ -55,7 +83,28 @@ describe('session messages', () => {
     // What B received names its sender, so its reply is addressed and the web client can show who wrote.
     const received = h.store.listRuns(b.id).filter(run => run.commandId.startsWith('peer-'));
     expect(received.map(run => run.commandId.endsWith(a.id) || run.commandId.endsWith(c.id))).toEqual([true, true]);
-    expect(received[0]!.native!.input.text).toMatch(new RegExp(`^\\[Riffet 会话消息\\] 来自 claude 会话「A」（id ${a.id}）。`));
+    expect(received[0]!.native!.input.text).toMatch(new RegExp(`^\\[Riffet Session Message\\] From claude session "A" \\(id ${a.id}\\)\\.`));
+    expect(parsePeerMessage(received[0]!.native!.input.text)).toEqual({
+      backendId: 'claude',
+      title: 'A',
+      sessionId: a.id,
+      body: 'hold off main',
+    });
+  });
+
+  it('sanitizes sender titles containing quotes or newlines so web parsePeerMessage round-trips cleanly', async () => {
+    const h = harness();
+    const sender = h.conversation('Fix "auth"\nflow', { toolGroups: [SESSION_MESSAGE_TOOL_GROUP] });
+    const receiver = h.conversation('Receiver');
+    await h.send(sender, receiver, 'check line 42');
+    const delivered = h.store.listRuns(receiver.id).find(run => run.commandId.startsWith('peer-'))!.native!.input.text;
+    expect(delivered).toContain('Reply using session_send with this session id.');
+    expect(parsePeerMessage(delivered)).toEqual({
+      backendId: 'claude',
+      title: "Fix 'auth' flow",
+      sessionId: sender.id,
+      body: 'check line 42',
+    });
   });
 
   it('stops two Agents answering each other until the owner writes again', async () => {

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AppError, requireString } from '../errors.js';
-import { launchTarget, reviewComments } from '../orchestration/service.js';
+import { requestPromptLanguage } from '../locale.js';
+import { launchTarget, reviewComments, reviewMessage } from '../orchestration/service.js';
 import { backendVisibleToClient, defaultBackendForClient, projectVisibleToClient, requireProjectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleLaunchTargetForClient } from '../native/client-features.js';
 import type { Automation, Session } from '../../../../packages/contracts/src/index.js';
 import { checkLocal } from './workflows.js';
@@ -26,7 +27,9 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   const parseTarget = (value: unknown) => launchTarget(value, id => nativeBackends.isModelChat(id));
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/review',async(request,reply)=>{
     const body=request.body??{};
-    reply.code(202);return orchestration.review(request.params.id,requireString(body.commandId,'commandId',100),reviewComments(body.comments),optionalText(body.note,'note',5_000));
+    const lang=requestPromptLanguage(request.headers,settings?.getSettings().assistant?.locale);
+    const text=reviewMessage(reviewComments(body.comments),optionalText(body.note,'note',5_000),lang);
+    reply.code(202);return orchestration.message(request.params.id,text,requireString(body.commandId,'commandId',100));
   });
   /** The checkpoints taken before each of this conversation's turns, newest first; restore one through the project checkpoint routes. */
   app.get<{Params:{id:string}}>('/api/sessions/:id/checkpoints',async(request)=>{

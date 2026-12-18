@@ -151,21 +151,21 @@ export class AgentDirectory {
         if (!member || member.archivedAt || member.id === selfMemberId) continue;
         const meta = [
           member.description,
-          member.scope.kind === 'project' && !member.capabilities.workspace ? '仅 consult' : '',
-        ].filter(Boolean).join('；');
-        lines.push(`- ${member.name}: agent=${JSON.stringify(memberValue(member.id))}${meta ? `（${meta}）` : ''}`);
+          member.scope.kind === 'project' && !member.capabilities.workspace ? 'consult only' : '',
+        ].filter(Boolean).join('; ');
+        lines.push(`- ${member.name}: agent=${JSON.stringify(memberValue(member.id))}${meta ? ` (${meta})` : ''}`);
         continue;
       }
       const entry = catalog.find(item => item.backendId === mention.backendId);
       if (!entry) continue;
       const profile = entry.profiles.find(item => item.id === mention.backendProfileId) ?? entry.profiles.find(item => item.isDefault) ?? entry.profiles[0];
       const meta = mention.backendProfileId && profile
-        ? `提供商 ${profile.name}${mention.model ? `，模型 ${mention.model}` : '，模型自选'}`
-        : `提供商与模型自选${entry.profiles.length > 1 ? `，共 ${entry.profiles.length} 个提供商` : ''}`;
-      lines.push(`- ${entry.label}: agent=${JSON.stringify(agentValue(entry.backendId, mention.backendProfileId))}（${meta}）`);
+        ? `provider ${profile.name}${mention.model ? `, model ${mention.model}` : ', any model'}`
+        : `any provider and model${entry.profiles.length > 1 ? `, ${entry.profiles.length} providers` : ''}`;
+      lines.push(`- ${entry.label}: agent=${JSON.stringify(agentValue(entry.backendId, mention.backendProfileId))} (${meta})`);
     }
     if (!lines.length) return undefined;
-    return `<riffet_agents>\n本消息提及的 agent_call 目标：\n${lines.join('\n')}\n</riffet_agents>`;
+    return `<riffet_agents>\nagent_call targets mentioned in this message:\n${lines.join('\n')}\n</riffet_agents>`;
   }
 
   /** The team member the caller's conversation runs as, if any. */
@@ -226,7 +226,7 @@ export class AgentDirectory {
     if (!entry.available) throw new AppError('AGENT_UNAVAILABLE', `${entry.label} is not available now${entry.reason ? `: ${entry.reason}` : ''}`, 409);
     const any = this.grantsAny(caller);
     const mention = this.mentions(caller).backends.get(entry.backendId);
-    if (!mention && !any) throw new AppError('AGENT_NOT_ALLOWED', `The user has not let this conversation call ${entry.label}: they @-mention an Agent, or turn on 「调用其他 Agent」`, 403);
+    if (!mention && !any) throw new AppError('AGENT_NOT_ALLOWED', `The user has not let this conversation call ${entry.label}: they @-mention an Agent, or enable calling other Agents`, 403);
     const profileId = named ?? mention?.backendProfileId;
     const profile = profileId ? entry.profiles.find(item => item.id === profileId) : entry.profiles.find(item => item.isDefault) ?? entry.profiles[0];
     if (!profile) throw new AppError('AGENT_NOT_FOUND', `${entry.label} has no provider ${profileId}`, 404);

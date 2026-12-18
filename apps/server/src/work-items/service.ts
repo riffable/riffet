@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
 import {
   CHANGES_BUDGET, WORK_ITEM_LIMITS, WORK_ITEM_STATUSES,
   type NativeBackendId, type Session, type WorkItem, type WorkItemAssignee, type WorkItemCreate, type WorkItemEvent, type WorkItemPatch, type WorkItemQuestion,
@@ -6,6 +7,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { ChangesPort } from '../changes/client.js';
+import { normalizeAppLocale, requestLocale, resolvePromptLanguage } from '../locale.js';
 import { taskPart, type BriefLanguage } from '../prompts/index.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
@@ -128,8 +130,12 @@ export interface WorkItemMessenger {
 const COMPOSER_DROPPED_KEY = 'work-items:composer-dropped';
 /** When composer conversations stopped opening tasks by themselves. */
 const COMPOSER_CUTOFF = '2026-11-16';
+const ITEM_LOCALE_PREFIX = 'work-items:locale:';
 
-const languageOf = (texts: readonly string[]): BriefLanguage => texts.some(value => /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(value)) ? 'zh' : 'en';
+export interface WorkItemLanguageOptions {
+  headers?: IncomingHttpHeaders;
+  ownerLocale?: string;
+}
 
 export interface SessionTaskSource {
   id: string;
@@ -161,6 +167,7 @@ export class WorkItemService {
     private readonly messenger?: () => WorkItemMessenger,
     isModelChat?: (backendId: NativeBackendId | undefined) => boolean,
     private readonly changes?: Pick<ChangesPort, 'freeze' | 'lookupRequest' | 'retain' | 'release'> & Partial<Pick<ChangesPort, 'diff'>>,
+    private readonly ownerLocale?: () => string | undefined,
   ) {
     this.items = new WorkItemStore(store.db);
     this.attention = new AttentionLog(store, isModelChat);
@@ -306,7 +313,28 @@ export class WorkItemService {
     return (item.blockedBy ?? []).flatMap(id => { const other = this.items.get(id); return other && other.status !== 'done' ? [other] : []; });
   }
 
-  create(input: WorkItemCreate, extra: { source?: WorkItem['source']; titleSessionId?: string; originSessionId?: string; sourceSessionId?: string } = {}): WorkItem {
+  private resolveLanguage(texts: readonly string[], itemId?: string, options?: WorkItemLanguageOptions): BriefLanguage {
+    const ownerLocale = options?.ownerLocale
+      ?? (itemId ? this.store.getSetting<string | undefined>(`${ITEM_LOCALE_PREFIX}${itemId}`, undefined) : undefined)
+      ?? this.ownerLocale?.();
+    return resolvePromptLanguage({
+      ...(options?.headers ? { headers: options.headers } : {}),
+      text: texts.filter(Boolean).join('\n'),
+      ...(ownerLocale ? { ownerLocale } : {}),
+    });
+  }
+
+  create(
+    input: WorkItemCreate,
+    extra: {
+      source?: WorkItem['source'];
+      titleSessionId?: string;
+      originSessionId?: string;
+      sourceSessionId?: string;
+      headers?: IncomingHttpHeaders;
+      ownerLocale?: string;
+    } = {},
+  ): WorkItem {
     if (!input || typeof input !== 'object') throw invalid('A task is required');
     const id = clientId(input.id) ?? randomUUID();
     const initial = input.status === undefined ? 'todo' : status(input.status, ['todo', 'doing', 'watching']);
@@ -337,6 +365,8 @@ export class WorkItemService {
         statusAt: stamp, createdAt: stamp, updatedAt: stamp,
       };
       this.items.insert(item, extra.originSessionId);
+      const createdLocale = requestLocale(extra.headers) ?? normalizeAppLocale(extra.ownerLocale);
+      if (createdLocale) this.store.setSetting(`${ITEM_LOCALE_PREFIX}${id}`, createdLocale);
       this.record(id, { kind: 'created', source: item.source });
       return item;
     });
@@ -413,6 +443,7 @@ export class WorkItemService {
         this.store.afterTransaction(committed => { if (committed) this.forgetEvidenceSources(event); });
       }
       this.items.remove(id);
+      this.store.deleteSetting(`${ITEM_LOCALE_PREFIX}${id}`);
       this.notifyStatusChange(id);
     });
   }
@@ -438,7 +469,7 @@ export class WorkItemService {
    * agent with the owner's defaults, opened with the brief. An item that already has a conversation
    * is refused; another one is the owner's call (再开一个会话).
    */
-  async start(id: string): Promise<{ item: WorkItem; sessionId?: string }> {
+  async start(id: string, options?: WorkItemLanguageOptions): Promise<{ item: WorkItem; sessionId?: string }> {
     const item = this.get(id);
     if (item.assignee.kind === 'owner') throw new AppError('WORK_ITEM_NO_AGENT', 'This task is assigned to the owner', 409);
     // A member without a project works in its own (a personal or global member's directory).
@@ -449,7 +480,7 @@ export class WorkItemService {
     if (!this.messenger) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
     // Waits for its prerequisites (§4.4): 进行中 with no conversation, opened when the last one is done.
     if (this.openPrerequisites(item).length) return { item: this.queue(id) };
-    return this.open(item);
+    return this.open(item, options);
   }
 
   /** 开始 on an item whose prerequisites are still open: it moves to `doing` and waits, marked as asked to start. */
@@ -467,7 +498,7 @@ export class WorkItemService {
     return this.get(id);
   }
 
-  private async open(item: WorkItem): Promise<{ item: WorkItem; sessionId: string }> {
+  private async open(item: WorkItem, options?: WorkItemLanguageOptions): Promise<{ item: WorkItem; sessionId: string }> {
     const id = item.id;
     const { assignee } = item;
     if (assignee.kind === 'owner' || (assignee.kind === 'agent' && !item.projectId) || !this.messenger) throw new AppError('WORK_ITEM_STARTED', 'This task cannot start', 409);
@@ -476,7 +507,7 @@ export class WorkItemService {
       const target = assignee.kind === 'member'
         ? { ...(item.projectId ? { projectId: item.projectId } : {}), agentMemberId: assignee.memberId }
         : { projectId: item.projectId!, backendId: assignee.backendId, ...(assignee.profileId ? { backendProfileId: assignee.profileId } : {}), ...(assignee.model ? { model: assignee.model } : {}) };
-      const sessionId = await this.messenger().open({ ...target, title: item.title }, this.brief(id), session => { this.attachSession(session, id); });
+      const sessionId = await this.messenger().open({ ...target, title: item.title }, this.brief(id, options), session => { this.attachSession(session, id); });
       return { item: this.get(id), sessionId };
     } finally { this.starting.delete(id); }
   }
@@ -789,7 +820,7 @@ export class WorkItemService {
    * The owner's answer, or the supervisor's (`by`, docs/TASK-BOARD.md §5.2): sent to the conversation that asked, then
    * the question leaves the item.
    */
-  answer(id: string, questionId: string, answer: unknown, commandId: unknown, by?: 'assistant'): WorkItem {
+  answer(id: string, questionId: string, answer: unknown, commandId: unknown, by?: 'assistant', options?: WorkItemLanguageOptions): WorkItem {
     const reply = text(answer, 'text', WORK_ITEM_LIMITS.comment);
     const command = clientId(commandId, 'commandId') ?? (() => { throw invalid('commandId is required'); })();
     const item = this.get(id);
@@ -799,7 +830,7 @@ export class WorkItemService {
       if (this.items.events(id).some(event => event.kind === 'answer' && event.questionId === questionId)) return item;
       throw new AppError('QUESTION_NOT_FOUND', 'This question does not exist', 404);
     }
-    this.sendTo(question.sessionId, taskPart(languageOf([question.text, reply]), 'answer', { question: question.text, answer: reply }), command);
+    this.sendTo(question.sessionId, taskPart(this.resolveLanguage([question.text, reply], id, options), 'answer', { question: question.text, answer: reply }), command);
     return this.write(() => {
       const current = this.get(id);
       const questions = (current.questions ?? []).filter(entry => entry.id !== questionId);
@@ -831,13 +862,13 @@ export class WorkItemService {
    * Not accepted: the reasons go to the conversation that submitted (else the latest), and the item is back in
    * progress. The owner's, or the 助理's supervision (`by`), which the owner's clears from the inbox.
    */
-  rework(id: string, reason: unknown, commandId: unknown, by?: 'assistant'): WorkItem {
+  rework(id: string, reason: unknown, commandId: unknown, by?: 'assistant', options?: WorkItemLanguageOptions): WorkItem {
     const why = text(reason, 'text', WORK_ITEM_LIMITS.comment);
     const command = clientId(commandId, 'commandId') ?? (() => { throw invalid('commandId is required'); })();
     const item = this.get(id);
     const sessionId = item.submission?.sessionId ?? this.sessionsOf(id).at(-1);
     if (!sessionId) throw new AppError('NO_SESSION', 'This task has no conversation to send it to', 409);
-    this.sendTo(sessionId, taskPart(languageOf([item.title, why]), 'rework', { text: why }), command);
+    this.sendTo(sessionId, taskPart(this.resolveLanguage([item.title, why], id, options), 'rework', { text: why }), command);
     return this.write(() => {
       const current = this.get(id);
       if (this.items.event(command)) return current;
@@ -1035,10 +1066,10 @@ export class WorkItemService {
    * The first message of a conversation that starts this item: what it is, what done means, what
    * earlier conversations delivered and were told, and how to report.
    */
-  brief(id: string): string {
+  brief(id: string, options?: WorkItemLanguageOptions): string {
     const item = this.get(id);
     const events = this.items.events(id);
-    const language = languageOf([item.title, item.description ?? '', ...item.criteria ?? []]);
+    const language = this.resolveLanguage([item.title, item.description ?? '', ...item.criteria ?? []], id, options);
     const parts = [taskPart(language, 'head', { number: item.number, title: item.title })];
     if (item.description?.trim()) parts.push(taskPart(language, 'description', { text: item.description.trim() }));
     if (item.criteria?.length) parts.push(taskPart(language, 'criteria', { list: item.criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') }));
@@ -1068,13 +1099,13 @@ export class WorkItemService {
   }
 
   /** A task made from a conversation that exists already, following that conversation's title. */
-  createFromSession(session: SessionTaskSource, projectId: string | undefined): WorkItem {
+  createFromSession(session: SessionTaskSource, projectId: string | undefined, options?: WorkItemLanguageOptions): WorkItem {
     return this.write(() => {
       const item = this.create({
         title: session.title.trim().slice(0, WORK_ITEM_LIMITS.title) || 'New task', status: 'doing',
         ...(session.backendId ? { assignee: { kind: 'agent', backendId: session.backendId as NativeBackendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), ...(session.model ? { model: session.model } : {}) } } : {}),
         ...(projectId ? { projectId } : {}),
-      }, { source: 'session', titleSessionId: session.id, originSessionId: session.id });
+      }, { source: 'session', titleSessionId: session.id, originSessionId: session.id, ...options });
       this.attachSession(session.id, item.id);
       return this.get(item.id);
     });

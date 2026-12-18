@@ -110,7 +110,7 @@ export function remoteJobBatchCommandId(jobIds: readonly string[]): string {
 function formatPreview(rawPreview: string, maxPreviewChars: number, jobId: string): string {
   if (!rawPreview) return '';
   if (rawPreview.length <= maxPreviewChars) return rawPreview;
-  return `…\n${rawPreview.slice(-maxPreviewChars)}\n（日志已截断，完整内容可用 remote_read 读取，jobId: ${jobId}）`;
+  return `…\n${rawPreview.slice(-maxPreviewChars)}\n(Log truncated; read full output with remote_read, jobId: ${jobId})`;
 }
 
 function formatJobTitle(entry: RemoteJobDeliveryTrack): string {
@@ -122,7 +122,7 @@ function formatJobTitle(entry: RemoteJobDeliveryTrack): string {
 
 function formatEntryLines(entry: RemoteJobDeliveryTrack, data: Record<string, unknown>, maxPreviewChars: number): { head: string; meta: string; preview: string; title: string } {
   const status = typeof data.status === 'string' ? data.status : 'exited';
-  const statusLabel = status === 'exited' ? '已完成' : status === 'timed_out' ? '超时' : status === 'stopped' ? '已停止' : status;
+  const statusLabel = status === 'exited' ? 'completed' : status === 'timed_out' ? 'timed out' : status === 'stopped' ? 'stopped' : status;
   const exitCode = typeof data.exitCode === 'number' ? data.exitCode : null;
   const signal = typeof data.signal === 'string' ? data.signal : undefined;
   const durationMs = typeof data.durationMs === 'number' ? data.durationMs : undefined;
@@ -130,15 +130,15 @@ function formatEntryLines(entry: RemoteJobDeliveryTrack, data: Record<string, un
   const title = formatJobTitle(entry);
   const outcome = exitCode !== null
     ? `exit ${exitCode}`
-    : signal ? `signal ${signal}` : '未知结局';
-  const head = `[远程作业完成] ${entry.serverLabel}：${title}`;
-  const meta = [`状态 ${statusLabel}（${outcome}）`, ...(duration ? [`用时 ${duration}`] : []), `job ${entry.jobId.slice(0, 8)}`].join(' · ');
+    : signal ? `signal ${signal}` : 'unknown outcome';
+  const head = `[Remote Job Finished] ${entry.serverLabel}: ${title}`;
+  const meta = [`status ${statusLabel} (${outcome})`, ...(duration ? [`duration ${duration}`] : []), `job ${entry.jobId.slice(0, 8)}`].join(' · ');
   const rawPreview = typeof data.preview === 'string' && data.preview.trim() ? data.preview.trimEnd() : '';
   const preview = formatPreview(rawPreview, maxPreviewChars, entry.jobId);
   return { head, meta, preview, title };
 }
 
-/** Compact Chinese completion notice injected into the owning session (mid-turn steer or idle wakeup). */
+/** Compact completion notice injected into the owning session (mid-turn steer or idle wakeup). */
 export function formatRemoteJobSummary(
   entry: RemoteJobDeliveryTrack,
   data: Record<string, unknown>,
@@ -161,10 +161,10 @@ export function formatRemoteJobBatchSummary(
   const perItemPreview = Math.max(MIN_BATCH_ITEM_PREVIEW_CHARS, Math.floor(totalBudget / Math.max(1, items.length)));
   const sections = items.map(({ entry, data }, index) => {
     const { meta, preview, title } = formatEntryLines(entry, data, perItemPreview);
-    const itemHead = `${index + 1}. ${entry.serverLabel}：${title}\n${meta}`;
+    const itemHead = `${index + 1}. ${entry.serverLabel}: ${title}\n${meta}`;
     return preview ? `${itemHead}\n${preview}` : itemHead;
   });
-  return `[远程作业完成] ${items.length} 个后台作业已结束\n\n${sections.join('\n\n')}`;
+  return `[Remote Job Finished] ${items.length} background jobs finished\n\n${sections.join('\n\n')}`;
 }
 
 /** Parses one SSE byte stream into `event`/`data` dispatches without unbounded buffering across chunks. */

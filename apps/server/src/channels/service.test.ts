@@ -494,7 +494,7 @@ describe('channel core', () => {
     const video = { kind: 'file' as const, name: 'clip.mp4', download: async () => ({ data: Buffer.from('mp4'), mimeType: 'video/mp4', name: 'clip.mp4' }) };
     chat.messages.set('v1', { ...chat.messages.get('h2')!, id: 'v1', markdown: '[视频 clip.mp4]', attachments: [video] });
     const withVideo = await channels.chatReading.call(session, 'im_message', { message: 'v1' });
-    const path = /（附件：(\S+clip\.mp4)）/.exec((withVideo.content[0] as { text: string }).text)?.[1];
+    const path = /\(Attachments: (\S+clip\.mp4)\)/.exec((withVideo.content[0] as { text: string }).text)?.[1];
     expect(path && (await readFile(path, 'utf8'))).toBe('mp4');
     expect(chat.reads.every(entry => entry.startsWith('oc_1/'))).toBe(true);
   });

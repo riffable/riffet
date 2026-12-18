@@ -8,6 +8,10 @@ import type { RouteDeps } from './deps.js';
 /** Tasks (docs/TASK-BOARD.md). The list is served under the work items revision; `/api/lists/stream` carries it as `workItems`. */
 export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,workItems}=deps;
+  const langOptions=(request:{headers:import('node:http').IncomingHttpHeaders})=>({
+    headers:request.headers,
+    ...(deps.settings?.getSettings().assistant?.locale?{ownerLocale:deps.settings.getSettings().assistant!.locale}:{}),
+  });
   const endLinkedDelegation = (delegationId: string | undefined) => {
     if (!delegationId) return;
     try { deps.assistantDelegations?.()?.end(delegationId, 'owner'); } catch { /* absent, already ended, or starting */ }
@@ -21,7 +25,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     if(!headers['x-riffet-link'])return;
     if(body?.assignee?.kind==='member'||body?.supervisorMemberId!==undefined||startsAs?.kind==='member')throw new AppError('LINK_FORBIDDEN','Team members are local to their server',403);
   };
-  app.post<{Body:WorkItemCreate}>('/api/work-items',async(request)=>{memberLocal(request.headers,request.body);return workItems.create(request.body);});
+  app.post<{Body:WorkItemCreate}>('/api/work-items',async(request)=>{memberLocal(request.headers,request.body);return workItems.create(request.body,langOptions(request));});
   app.patch<{Params:{id:string};Body:WorkItemPatch}>('/api/work-items/:id',async(request)=>{
     memberLocal(request.headers,request.body as Partial<WorkItemCreate>);
     const before=workItems.get(request.params.id);
@@ -43,11 +47,11 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     if(from>=to)throw new AppError('INVALID_RANGE','from must be before to');
     return workItems.northStar(from,to,typeof request.query.tz==='string'&&request.query.tz.length<=64?request.query.tz:'UTC');
   });
-  app.get<{Params:{id:string}}>('/api/work-items/:id/brief',async(request):Promise<WorkItemBrief>=>({text:workItems.brief(request.params.id)}));
-  app.post<{Params:{id:string;questionId:string};Body:Partial<WorkItemAnswer>}>('/api/work-items/:id/questions/:questionId/answer',async(request)=>workItems.answer(request.params.id,request.params.questionId,request.body?.text,request.body?.commandId));
+  app.get<{Params:{id:string}}>('/api/work-items/:id/brief',async(request):Promise<WorkItemBrief>=>({text:workItems.brief(request.params.id,langOptions(request))}));
+  app.post<{Params:{id:string;questionId:string};Body:Partial<WorkItemAnswer>}>('/api/work-items/:id/questions/:questionId/answer',async(request)=>workItems.answer(request.params.id,request.params.questionId,request.body?.text,request.body?.commandId,undefined,langOptions(request)));
   app.delete<{Params:{id:string;questionId:string}}>('/api/work-items/:id/questions/:questionId',async(request)=>workItems.dismissQuestion(request.params.id,request.params.questionId));
   /** 开始 done by the server, as the 助理 does it; the board starts a task from the client (docs/TASK-BOARD.md §5). */
-  app.post<{Params:{id:string}}>('/api/work-items/:id/start',async(request)=>{memberLocal(request.headers,undefined,workItems.get(request.params.id).assignee);return workItems.start(request.params.id);});
+  app.post<{Params:{id:string}}>('/api/work-items/:id/start',async(request)=>{memberLocal(request.headers,undefined,workItems.get(request.params.id).assignee);return workItems.start(request.params.id,langOptions(request));});
   const delegations=()=>deps.assistantDelegations?.()??(()=>{throw new AppError('SERVICE_STARTING','The workbench is starting',503);})();
   app.post<{Params:{id:string};Body:{goal?:unknown;attention?:unknown;trigger?:unknown;until?:unknown;note?:unknown;memberId?:unknown}}>('/api/work-items/:id/watch-delegation',async(request)=>{
     const item=workItems.get(request.params.id);
@@ -95,7 +99,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
       return {item:updated,delegation};
     });
   });
-  app.post<{Params:{id:string};Body:Partial<WorkItemRework>}>('/api/work-items/:id/rework',async(request)=>workItems.rework(request.params.id,request.body?.text,request.body?.commandId));
+  app.post<{Params:{id:string};Body:Partial<WorkItemRework>}>('/api/work-items/:id/rework',async(request)=>workItems.rework(request.params.id,request.body?.text,request.body?.commandId,undefined,langOptions(request)));
   app.post<{Params:{id:string};Body:SessionWorkItemRequest}>('/api/sessions/:id/work-item',async(request)=>{
     const session=store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers,session,id=>store.getProject(id));
@@ -105,7 +109,7 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     const target=request.body?.workItemId;
     if(target!==null&&(typeof target!=='string'||!target||target.length>100))throw new AppError('INVALID_WORK_ITEM','workItemId must be a task id, "new" or null');
     return store.transaction(()=>{
-      const workItem=target==='new'?workItems.createFromSession(session,project&&!project.system?project.id:undefined):workItems.attachSession(session.id,target??undefined);
+      const workItem=target==='new'?workItems.createFromSession(session,project&&!project.system?project.id:undefined,langOptions(request)):workItems.attachSession(session.id,target??undefined);
       return {session:store.getSession(session.id),...(workItem?{workItem}:{})};
     });
   });

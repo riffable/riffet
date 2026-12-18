@@ -1,11 +1,39 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+
+const stubbedDom = vi.hoisted(() => {
+  if (typeof globalThis.window === 'undefined') {
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location: { pathname: '/', search: '', hash: '' },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+  }
+  if (typeof globalThis.document === 'undefined') {
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} } },
+      head: { appendChild() {} },
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement: () => ({ id: '', textContent: '', setAttribute() {} }),
+    });
+  }
+  if (typeof globalThis.getComputedStyle === 'undefined') {
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
+  }
+  return true;
+});
+
 import Fastify from 'fastify';
+import { parseCallDelivery, stripCallBrief } from '../../../web/src/app/session/TranscriptRowView.js';
 import { registerAgentCallRoutes } from '../routes/agent-calls.js';
 import { seedNativeRun, seedRun } from '../store/testing.js';
 import { harness } from '../../../../tests/helpers/agent-calls-harness.js';
+import { deliveryText } from './results.js';
 
 let open: ReturnType<typeof harness> | undefined;
 afterEach(() => { open?.service.close(); open = undefined; vi.useRealTimers(); });
+afterAll(() => { if (stubbedDom) vi.unstubAllGlobals(); });
 
 describe('AgentCallService', () => {
   it('revalidates the call list when progress or completion changes its representation', async () => {
@@ -125,7 +153,7 @@ describe('AgentCallService', () => {
     }
     await vi.waitFor(() => expect(h.messages).toEqual([{
       sessionId: caller.id, commandId: `call-${run.id}`,
-      text: expect.stringContaining(outcome === 'completion' ? 'Recovered answer.' : '没有完成'),
+      text: expect.stringContaining(outcome === 'completion' ? 'Recovered answer.' : 'did not finish'),
     }]));
     const expectedState = outcome === 'completion' ? 'completed' : 'failed';
     expect(h.service.list(caller.id)[0]?.state).toBe(expectedState);
@@ -160,5 +188,54 @@ describe('AgentCallService', () => {
     h.store.updateSession(caller.id, { state: 'idle' });
     await h.settle();
     expect(h.messages.filter(item => item.sessionId === caller.id)).toHaveLength(0);
+  });
+
+  it('round-trips server call briefs and deliveryText through web parseCallDelivery and stripCallBrief', async () => {
+    const h = open = harness([], { worktreePath: '/tmp/roundtrip worktree' });
+    const caller = h.caller([{ backendId: 'codex' }]);
+    const consult = await h.service.agentCall(caller, { agent: 'codex', prompt: 'Inspect auth', mode: 'consult', wait: 0 });
+    const consultBrief = h.store.listRuns(consult.call)[0]!.prompt;
+    expect(consultBrief).toMatch(/^\[Riffet Call\] /);
+    expect(stripCallBrief(consultBrief)).toBe('Inspect auth');
+
+    const work = await h.service.agentCall(caller, { agent: 'codex', prompt: 'Update README', mode: 'work', worktree: true, wait: 0 });
+    const workRun = h.store.listRuns(work.call)[0]!;
+    expect(stripCallBrief(workRun.prompt)).toBe('Update README');
+    h.finish(workRun, '[README](README.md)');
+    await h.settle();
+    const delivered = h.messages.find(item => item.commandId === `call-${workRun.id}`)!;
+    expect(parseCallDelivery(delivered.text)).toEqual({
+      agentName: 'Codex',
+      callId: work.call,
+      state: 'completed',
+      branch: 'riffet/call',
+      body: '[README](README.md)',
+    });
+
+    const cases = [
+      {
+        input: { call: 'c1', agent: 'Riffet QA', state: 'completed' as const, answer: '| a | b |' },
+        options: undefined,
+        expected: { agentName: 'Riffet QA', callId: 'c1', state: 'completed', body: '| a | b |' },
+      },
+      {
+        input: { call: 'c2', agent: 'Codex', state: 'completed' as const, answer: 'Continued.' },
+        options: { resumed: true },
+        expected: { agentName: 'Codex', callId: 'c2', state: 'completed', body: 'Continued.' },
+      },
+      {
+        input: { call: 'c3', agent: 'Codex', state: 'cancelled' as const },
+        options: undefined,
+        expected: { agentName: 'Codex', callId: 'c3', state: 'cancelled', body: 'stopped It did not provide an answer.' },
+      },
+      {
+        input: { call: 'c4', agent: 'Codex', state: 'failed' as const, branch: 'riffet/call-c4', error: 'timeout' },
+        options: undefined,
+        expected: { agentName: 'Codex', callId: 'c4', state: 'failed', branch: 'riffet/call-c4', body: 'did not finish Reason: timeout' },
+      },
+    ];
+    for (const item of cases) {
+      expect(parseCallDelivery(deliveryText(item.input, item.options))).toEqual(item.expected);
+    }
   });
 });

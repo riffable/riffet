@@ -5,6 +5,8 @@ import { AppError } from '../errors.js';
 import { callRemoteTool, type LinkedServersSource } from './remote.js';
 import {
   RemoteJobDelivery,
+  formatRemoteJobBatchSummary,
+  formatRemoteJobSummary,
   remoteJobCommandId,
   remoteJobSteerCommandId,
   type RemoteJobSessionDeliveryState,
@@ -95,9 +97,9 @@ describe('RemoteJobDelivery', () => {
     const [sid, text, cmdId] = deliverSteer.mock.calls[0]!;
     expect(sid).toBe('sess-1');
     expect(cmdId).toBe(remoteJobSteerCommandId('job-steer-1'));
-    expect(text).toContain('[远程作业完成] Macbook-Pro-16：python3 -c');
+    expect(text).toContain('[Remote Job Finished] Macbook-Pro-16: python3 -c');
     expect(text).not.toContain('second-line');
-    expect(text).toContain('remote_read');
+    expect(text).toContain('Log truncated; read full output with remote_read');
     expect(text.length).toBeLessThan(LINK_BUDGET.execSteerPreviewChars + 400);
     expect(deliver).not.toHaveBeenCalled();
 
@@ -157,12 +159,28 @@ describe('RemoteJobDelivery', () => {
     const [sid, text, cmdId] = deliver.mock.calls[0]!;
     expect(sid).toBe('sess-1');
     expect(cmdId).toMatch(/^remote-job-batch:[0-9a-f]{16}$/);
-    expect(text).toContain('2 个后台作业已结束');
+    expect(text).toContain('[Remote Job Finished] 2 background jobs finished');
     expect(text).toContain('Label job-a');
     expect(text).toContain('Label job-c');
     expect(text).not.toContain('Label job-b');
 
     delivery.close();
+  });
+
+  it('formats timed_out, stopped, and unknown outcomes in single-source English', () => {
+    const timedOut = formatRemoteJobSummary(
+      { sessionId: 's1', serverId: 'srv-1', serverLabel: 'BuildBox', jobId: 'job-12345678', command: 'cargo test' },
+      { status: 'timed_out', exitCode: null, durationMs: 500 },
+    );
+    expect(timedOut).toBe('[Remote Job Finished] BuildBox: cargo test\nstatus timed out (unknown outcome) · duration 500ms · job job-1234');
+
+    const stopped = formatRemoteJobBatchSummary([
+      {
+        entry: { sessionId: 's1', serverId: 'srv-1', serverLabel: 'BuildBox', jobId: 'job-87654321', command: 'make' },
+        data: { status: 'stopped', exitCode: null, signal: 'SIGTERM', durationMs: 2500 },
+      },
+    ]);
+    expect(stopped).toBe('[Remote Job Finished] BuildBox: make\nstatus stopped (signal SIGTERM) · duration 2.5s · job job-8765');
   });
 
   it('retracts undispatched steer_fallback queued Run when consumed during or after in-flight steer', async () => {

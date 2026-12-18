@@ -692,19 +692,19 @@ export class AgentCallService {
   private brief(caller: Session, mode: AgentCallMode, project: Project, prompt: string, targetMember?: AgentMember, usedWorktree = false): string {
     const facts: string[] = [];
     if (targetMember) {
-      const title = (caller.displayTitle ?? caller.title).replace(/[\r\n]/g, ' ');
+      const title = (caller.displayTitle ?? caller.title).replace(/[\r\n]/g, ' ').replace(/"/g, "'");
       const fromMember = this.directory.callerMember(caller);
-      const who = fromMember ? `团队成员「${fromMember.name}」` : `会话「${title}」`;
-      facts.push(`来自${who}的已授权调用。`);
+      const who = fromMember ? `team member "${fromMember.name.replace(/[\r\n]/g, ' ').replace(/"/g, "'")}"` : `session "${title}"`;
+      facts.push(`Authorized call from ${who}.`);
     }
     if (mode === 'consult') {
-      facts.push('只读咨询，不要修改文件。');
+      facts.push('Read-only consultation; do not modify files.');
     } else if (usedWorktree) {
-      const branch = project.worktree?.branch ? `（分支 ${project.worktree.branch}）` : '';
-      facts.push(`当前为独立 worktree${branch}，不含调用方未提交改动。`);
+      const branch = project.worktree?.branch ? ` (branch ${project.worktree.branch})` : '';
+      facts.push(`Running in an isolated worktree${branch}, without the caller's uncommitted changes.`);
     }
     if (!facts.length) return prompt;
-    return `[Riffet 调用] ${facts.join('')}\n\n${prompt}`;
+    return `[Riffet Call] ${facts.join(' ')}\n\n${prompt}`;
   }
 
   /**

@@ -528,7 +528,7 @@ export class ChannelService {
       const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
       // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
       const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
-      const input = { text: promptOf(m.text, material, m.attachments.length > 0) || '请查看附件', attachmentIds, context: [] };
+      const input = { text: promptOf(m.text, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [] };
       this.anchors.set(m.messageId, m.anchor);
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');

@@ -41,11 +41,11 @@ describe('AgentCallService', () => {
     expect(h.service.list(financeMentioned.id)[0]).toMatchObject({ memberId: 'release', memberName: 'ArchAgent 发版' });
     // Calling a team member with consult passes authorized caller provenance and read-only constraint, without boilerplate.
     const releaseFirstPrompt = h.store.listRuns(call.call)[0]!.prompt;
-    expect(releaseFirstPrompt).toBe('[Riffet 调用] 来自团队成员「投资理财」的已授权调用。只读咨询，不要修改文件。\n\n发版状态如何');
+    expect(releaseFirstPrompt).toBe('[Riffet Call] Authorized call from team member "投资理财". Read-only consultation; do not modify files.\n\n发版状态如何');
     // @member mention note stays concise (routing + description + consult-only capability).
     const mentionRun = h.store.listRuns(financeMentioned.id)[0]!;
     const renderedMention = await h.service.render(mentionRun, mentionRun.native!.input);
-    expect(renderedMention.text).toContain('- ArchAgent 发版: agent="member/release"（负责发版与打包；仅 consult）');
+    expect(renderedMention.text).toContain('- ArchAgent 发版: agent="member/release" (负责发版与打包; consult only)');
     // Project member without `workspace` capability rejects `work` mode.
     await expect(h.service.agentCall(financeMentioned, { agent: 'member/release', prompt: '改文件', mode: 'work', wait: 0 })).rejects.toMatchObject({ code: 'WORKSPACE_DISABLED' });
 
@@ -220,7 +220,7 @@ describe('AgentCallService', () => {
     seedNativeRun(h.store, firstRun.id, ['observed'], { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
     h.store.updateSession(call, { state: 'idle' });
     await vi.waitFor(() => expect(h.messages).toHaveLength(1));
-    expect(h.messages[0]).toMatchObject({ commandId: `call-${firstRun.id}`, text: expect.stringContaining('已停止') });
+    expect(h.messages[0]).toMatchObject({ commandId: `call-${firstRun.id}`, text: expect.stringContaining('stopped') });
     // Caller finishes handling the stop notice and goes idle again.
     seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
@@ -236,7 +236,7 @@ describe('AgentCallService', () => {
     expect(h.messages[1]).toMatchObject({
       sessionId: caller.id,
       commandId: `call-${firstRun.id}-r2`,
-      text: expect.stringContaining('此前中断后已在原会话继续并完成'),
+      text: expect.stringContaining('resumed in the original session and completed'),
     });
     expect(h.messages[1]!.text).toContain('Final continued answer.');
     expect(h.service.list(caller.id)[0]?.state).toBe('completed');
@@ -307,7 +307,7 @@ describe('AgentCallService', () => {
     seedNativeRun(h.store, run.id, ['observed'], { delivery: 'cancelled', stage: 'turn_outcome_unknown' }, { state: 'interrupted', error: 'Outcome unconfirmed' });
     h.store.updateSession(call, { state: 'idle' });
     await vi.waitFor(() => expect(h.messages).toHaveLength(1));
-    expect(h.messages[0]).toMatchObject({ commandId: `call-${run.id}`, text: expect.stringContaining('没有完成') });
+    expect(h.messages[0]).toMatchObject({ commandId: `call-${run.id}`, text: expect.stringContaining('did not finish') });
     seedRun(h.store, h.store.listRuns(caller.id).at(-1)!.id, { state: 'completed' });
     h.store.updateSession(caller.id, { state: 'idle' });
 
@@ -447,6 +447,7 @@ describe('AgentCallService', () => {
     // @mention note lists only routing info without repeating tool manuals or upfront length/splitting directives.
     const callerRun = h.store.listRuns(caller.id)[0]!;
     const renderedCaller = await h.service.render(callerRun, callerRun.native!.input);
+    expect(renderedCaller.text).toContain('<riffet_agents>\nagent_call targets mentioned in this message:\n');
     expect(renderedCaller.text).toContain('agent="codex"');
     expect(renderedCaller.text).not.toContain('24000');
     expect(renderedCaller.text).not.toContain('精炼');
@@ -458,12 +459,12 @@ describe('AgentCallService', () => {
     // Read-only consult call prepends only the minimal read-only fact.
     const consult = await h.service.agentCall(caller, { agent: 'codex', prompt: 'review the diff', mode: 'consult', wait: 0 });
     const consultPrompt = h.store.listRuns(consult.call)[0]!.prompt;
-    expect(consultPrompt).toBe('[Riffet 调用] 只读咨询，不要修改文件。\n\nreview the diff');
+    expect(consultPrompt).toBe('[Riffet Call] Read-only consultation; do not modify files.\n\nreview the diff');
 
     // Worktree call prepends only the isolated worktree fact (no answer-limit or reporting boilerplate).
     const { call } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'audit all gates', mode: 'work', worktree: true, wait: 0 });
     const firstRun = h.store.listRuns(call)[0]!;
-    expect(firstRun.prompt).toContain('[Riffet 调用] 当前为独立 worktree（分支 riffet/call），不含调用方未提交改动。\n\naudit all gates');
+    expect(firstRun.prompt).toContain('[Riffet Call] Running in an isolated worktree (branch riffet/call), without the caller\'s uncommitted changes.\n\naudit all gates');
     expect(firstRun.prompt).not.toContain('24000');
     expect(firstRun.prompt).not.toContain('分页工具');
 
