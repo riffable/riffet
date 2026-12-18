@@ -1,32 +1,18 @@
-import AppKit
-import CoreImage.CIFilterBuiltins
 import ServiceManagement
 import SwiftUI
 import RiffetKit
 
-/// Generates the pairing QR payload image. It lived with the retired channel sheets; the pairing
-/// flow and onboarding still need it, so it stays with the connection pane (mac-scope §3.4/§3.5).
-enum QRCode {
-    private static let context = CIContext()
-
-    static func image(_ text: String) -> NSImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return NSImage(cgImage: cgImage, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))
-    }
-}
-
 struct ConnectionSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
+    @State private var devices: [PublicDevice] = []
     @State private var showRemote = false
     @State private var forgetting: SavedServer?
+    @State private var revokeId: String?
+    @State private var confirmIdle = false
     @State private var error: String?
     @State private var loadedAt = Date.distantPast
+    @State private var devicesLoaded = false
     @State private var pairing: PairingCodeResponse?
     /// Drawn once per pairing code rather than on every redraw of the form.
     @State private var pairingQR: NSImage?
@@ -115,22 +101,26 @@ struct ConnectionSettings: View {
             }
 
             SettingsBlock("设备", scope: .server) {
-                if let workbench = model.workbench {
-                    pairingRow
-                    Button {
-                        WebHandoff.open(.settings(section: "devices"), in: workbench)
-                    } label: {
-                        SettingsRow(String(localized: "设备管理")) {
-                            Image(icon: "arrow.up.right.square")
-                                .font(RiffetFont.caption)
-                                .foregroundStyle(palette.fg4)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .tip("在 Web 中打开")
-                } else {
+                if model.workbench == nil {
                     SettingsHint("连接服务器后可查看。", symbol: "info.circle")
+                } else {
+                    pairingRow
+                    ForEach(devices.sorted(by: Self.byPresence), id: \.id) { device in
+                        SettingsRow(device.name, detail: status(device)) {
+                            SettingsActionButton("撤销", kind: .secondary) { revokeId = device.id }
+                                .controlSize(.small)
+                                .tip("撤销这台设备")
+                        }
+                    }
+                    if !idleDevices.isEmpty {
+                        SettingsRow("超过 7 天未使用 · \(idleDevices.count)") {
+                            SettingsActionButton("全部撤销", kind: .secondary) { confirmIdle = true }
+                                .controlSize(.small)
+                        }
+                    }
+                    if devices.isEmpty, devicesLoaded {
+                        SettingsHint("还没有配对的设备。")
+                    }
                 }
                 SettingsErrorText(message: error)
             }
@@ -175,6 +165,21 @@ struct ConnectionSettings: View {
             title: { _ in Text("忘记这台服务器？") },
             message: { _ in Text("本机保存的设备令牌会被删除。") },
             action: { server in SheetAction("忘记", kind: .danger) { model.forget(server) } }
+        )
+        .confirmSheet(
+            item: $revokeId,
+            title: { _ in Text("撤销这台设备？") },
+            message: { _ in Text("该设备需要重新配对。") },
+            action: { id in SheetAction("撤销", kind: .danger) { Task { await revoke(id) } } }
+        )
+        .confirmSheet(
+            Text("撤销 \(idleDevices.count) 台设备？"),
+            isPresented: $confirmIdle,
+            message: Text("设备需要重新配对。"),
+            action: SheetAction("撤销", kind: .danger) {
+                let ids = idleDevices.map(\.id)
+                Task { for id in ids { await revoke(id) } }
+            }
         )
     }
 
@@ -375,9 +380,44 @@ struct ConnectionSettings: View {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Online first, then the most recently seen.
+    private static func byPresence(_ a: PublicDevice, _ b: PublicDevice) -> Bool {
+        if a.online != b.online { return a.online }
+        return (a.lastSeenAt ?? "") > (b.lastSeenAt ?? "")
+    }
+
+    /// Unseen this long, a record is usually one left behind by re-pairing.
+    private var idleDevices: [PublicDevice] {
+        let limit = Date.now.addingTimeInterval(-7 * 24 * 3600)
+        return devices.filter { device in
+            !device.online && (ServerTime.date(device.lastSeenAt ?? device.createdAt) ?? .distantFuture) < limit
+        }
+    }
+
+    private func status(_ device: PublicDevice) -> String {
+        let phone = device.platform == "android" || device.platform == "ios" || device.platform == "mac"
+        let duplicated = devices.filter { $0.name == device.name }.count > 1
+        return [
+            device.online ? String(localized: "在线") : ServerTime.relative(device.lastSeenAt).map { String(localized: "最后在线 \($0)") },
+            duplicated ? formatDateTime(value: device.createdAt).map { String(localized: "配对于 \($0)") } : nil,
+            phone && device.allowControl ? String(localized: "允许 Agent 操作") : nil,
+            phone && device.capabilities.contains("screen.observe") ? String(localized: "无障碍已开启") : nil,
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private func load() async {
-        guard let api = model.workbench?.host.api else { return }
+        guard let api = model.workbench?.host.api else {
+            if !devices.isEmpty { devices = [] }
+            return
+        }
         loadedAt = .now
+        do {
+            let loaded = try await api.devices()
+            if loaded != devices { devices = loaded }
+            devicesLoaded = true
+        } catch {
+            self.error = error.riffetMessage
+        }
         await pushKey.load(api)
     }
 
@@ -405,6 +445,16 @@ struct ConnectionSettings: View {
             MacDeviceService.shared.permissionsChanged()
         } catch {
             if model.workbench === workbench { self.error = error.riffetMessage }
+        }
+    }
+
+    private func revoke(_ id: String) async {
+        guard let api = model.workbench?.host.api else { return }
+        do {
+            try await api.revokeDevice(id: id)
+            await load()
+        } catch {
+            self.error = error.riffetMessage
         }
     }
 }

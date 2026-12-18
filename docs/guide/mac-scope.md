@@ -151,9 +151,8 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 | 自动化 | 原生，`Tasks/` 1558 行 | 冻结 |
 | 收藏夹页 | 原生，`Marks/` 998 行 | 冻结 |
 | 活动、服务监控 | 原生 | 冻结；菜单栏里的服务状态与告警属于 S |
-| 设置：个人资料、个人助理、任务看板、快速对话、辅助模型、会话分享管理、存储、备份、诊断 | 原生，`Settings/` 中冻结页 | 冻结 |
-| 设置：Agent、模型提供商、CLI、项目配置、机器人、设备管理 | 原生页已删除（Pack M1）；侧栏与「连接与设备」分区只留外链行 | 一步到 Web：`/settings/backends`、`/providers`、`/projects`、`/channels`、`/devices`（§3.4） |
-| Cursor 的提供商与 CLI 设置 | 原生冻结页已删除（Pack M1，`Plugins/Cursor/`） | 提供商并入 Web `/settings/providers`；诊断导出不再含 Cursor 段 |
+| 设置：个人资料、个人助理、任务看板、快速对话、Agent、模型提供商、辅助模型、CLI、项目配置、会话分享管理、机器人、设备管理、存储、备份、诊断 | 原生，`Settings/` 中冻结页 | 冻结 |
+| Cursor 的提供商与 CLI 设置 | 原生冻结页已删除（`Plugins/Cursor/`） | 提供商并入 Web `/settings/providers`；诊断导出不再含 Cursor 段 |
 | 设置：标题规则、语音输入 | 无 | 入口已有 |
 
 ## 5. 系统能力的顺序
@@ -172,6 +171,7 @@ M 改归 W 要在 [设计决定](../design/DECISIONS.md) 追加一条，写明�
 
 - 任务看板的入口只在命令面板里，侧栏没有：Web 按服务器是否支持任务接口决定显示，Mac 没有这个状态。
 - 侧栏的模型协作入口不能在 Mac 的「自定义侧栏」里置顶或排序，只跟随服务端保存的置顶设置，并排在原生项之后。
+- 设备管理在 Mac 上是「连接」分区的一部分，没有通往 Web「设备管理」的入口。
 - 「转到 Web」只打开当前连接的服务器。经链接合并进来的对端，它的配置页还不能从 Mac 直达（§3.4 第三条）。
 - MACOS.md「与 Web 的功能对齐清单」包含 M 类条目（设置各分区、统计、扩展页、任务页）。这些是历史记录，不再更新。
 - 全局快捷提问会把主窗口带到前台（`Features/QuickPrompt/QuickPrompt.swift` 调 `WindowRouter.shared.showMain()`），不是浮窗。快捷键触发时先于激活抓取前台应用名与窗口标题（`QuickPromptDesktopCapture`，`NSWorkspace` + `CGWindowList`，无额外权限弹窗），作为可一键移除的芯片预挂在快速对话输入栏上方，提交时以清晰的上下文前缀附带；选中文字、当前文档或网址、框选截图等其余桌面上下文仍未附带。

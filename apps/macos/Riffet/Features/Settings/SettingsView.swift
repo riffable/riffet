@@ -170,25 +170,21 @@ struct SettingsView: View {
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
-                if let web = retiredWebSection ?? selection.webSection, let workbench = model.workbench {
+                if let web = selection.webSection, let workbench = model.workbench {
                     WebHandoffButton(page: .settings(section: web), workbench: workbench)
                 }
             }
             .padding(.horizontal, Space.xl)
             .frame(height: Self.titleRow)
             .background(WindowDragArea())
-            if let retired = retiredWebSection {
-                WebSectionRedirect(section: retired)
-            } else {
-                SettingsPanes(section: selection, style: "\(palette.values.id)|\(palette.revision)") { section in
-                    AnyView(
-                        detail(section)
-                            .environment(model)
-                            .environment(\.palette, palette)
-                            .environment(\.settingsPaneScope, section.scope)
-                            .environment(\.onGroupedSurface, true)
-                    )
-                }
+            SettingsPanes(section: selection, style: "\(palette.values.id)|\(palette.revision)") { section in
+                AnyView(
+                    detail(section)
+                        .environment(model)
+                        .environment(\.palette, palette)
+                        .environment(\.settingsPaneScope, section.scope)
+                        .environment(\.onGroupedSurface, true)
+                )
             }
         }
     }
@@ -222,21 +218,7 @@ struct SettingsView: View {
     private func webRows(in group: SettingsGroup) -> [WebSettingsRow] {
         guard let workbench = model.workbench, WebHandoff.isAvailable(workbench) else { return [] }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return WebSettingsRow.macCatalog.filter { $0.group == group && (needle.isEmpty || $0.title.lowercased().contains(needle)) }
-    }
-
-    /// Retired native panes whose persisted or deep-linked raw selection still has to land
-    /// somewhere: the Web section that took the pane over. `projectConfigs` keeps its own target
-    /// even though its pane collapses to `.agents`.
-    private var retiredWebSection: String? {
-        switch SettingsSection(rawValue: sectionID) {
-        case .agents: "backends"
-        case .modelProviders: "providers"
-        case .channels: "channels"
-        case .projectConfigs: "projects"
-        case .cli: "backends"
-        default: nil
-        }
+        return WebSettingsRow.all.filter { $0.group == group && (needle.isEmpty || $0.title.lowercased().contains(needle)) }
     }
 
     @ViewBuilder
@@ -256,12 +238,15 @@ struct SettingsView: View {
         case .shortcuts: ShortcutSettings()
         case .notifications: NotificationSettings()
         case .files: FilesSettings()
+        case .agents: AgentSettings()
+        case .modelProviders: AgentSettings(providersOnly: true)
         case .auxiliaryModels: AuxiliaryModelSettings()
         case .quickChat: QuickChatSettingsView()
         case .assistant: AssistantSettingsView()
         case .workItems: WorkItemsSettingsView()
         case .connection: ConnectionSettings()
         case .shares: SharesSettings()
+        case .channels: ChannelsSettings()
         case .server: ServerSettings()
         case .storage: StorageSettings()
         case .backup: BackupSettings()
@@ -298,7 +283,7 @@ final class SettingsPaneController: NSViewController {
 
     private var panes: [SettingsSection: NSHostingView<AnyView>] = [:]
     private static let keepsWork: Set<SettingsSection> = [
-        .backup, .diagnostics, .input, .general, .window, .shares, .server, .connection,
+        .backup, .diagnostics, .input, .general, .window, .shares, .agents, .modelProviders, .server, .connection,
     ]
     private var current: SettingsSection?
     private var style = ""
@@ -398,45 +383,5 @@ final class SettingsPaneController: NSViewController {
             pane.removeFromSuperview()
             panes[key] = nil
         }
-    }
-}
-
-/// The landing for a stored or deep-linked selection whose native pane was retired to Web
-/// (mac-scope §3.5). It hands the reader to the Web section once and keeps a manual action for
-/// when the first handoff did not open.
-struct WebSectionRedirect: View {
-    let section: String
-    @Environment(AppModel.self) private var model
-    @Environment(\.palette) private var palette
-    @State private var didOpen = false
-
-    var body: some View {
-        if model.workbench == nil {
-            NeedsServerView()
-        } else {
-            VStack(spacing: Space.lg) {
-                Image(icon: "arrow.up.right.square")
-                    .font(RiffetFont.body)
-                    .foregroundStyle(palette.fg2)
-                    .frame(width: 40, height: 40)
-                    .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
-                    .accessibilityHidden(true)
-                Button {
-                    open()
-                } label: {
-                    Text("在 Web 中打开")
-                }
-                .buttonStyle(SolidButtonStyle(kind: .primary))
-                .disabled(model.workbench.map { !WebHandoff.isAvailable($0) } ?? true)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task { open() }
-        }
-    }
-
-    private func open() {
-        guard !didOpen, let workbench = model.workbench, WebHandoff.isAvailable(workbench) else { return }
-        didOpen = true
-        WebHandoff.open(.settings(section: section), in: workbench)
     }
 }

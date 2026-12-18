@@ -66,7 +66,7 @@ struct PaletteCommand: Identifiable {
             result.append(PaletteCommand(id: "web:council", title: String(localized: "模型协作"), detail: "", symbol: WebSidebarPage.council.symbol, external: true) {
                 WebHandoff.open(.council, in: workbench)
             })
-            for row in WebSettingsRow.macCatalog {
+            for row in WebSettingsRow.all {
                 result.append(PaletteCommand(id: "web:settings:\(row.section)", title: String(localized: "设置：\(row.title)"), detail: "", symbol: row.symbol, external: true) {
                     WebHandoff.open(.settings(section: row.section), in: workbench)
                 })

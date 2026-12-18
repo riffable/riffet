@@ -26391,16 +26391,6 @@
         }
       }
     },
-    "设备管理" : {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Devices"
-          }
-        }
-      }
-    },
     "没有待处理事项" : {
       "localizations": {
         "en": {
