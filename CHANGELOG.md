@@ -12,6 +12,14 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The built-in Phone Screen plugin in the web side panel lets you view and control a paired Android phone on either its main screen or a hidden background virtual screen, with real-time H.264 streaming, live latency display, direct touch and drag, Chinese and Unicode text paste, a searchable app launcher, and quick hardware controls (back, home, recents, volume, rotation, screenshot, and power). Finance and payment apps remain blocked from background control.
 - Paired Android devices now support on-device plugins bridged to the workbench and Agents, including notification forwarding, automatic ad-skipping and screen-rule automation (with GKD subscription import, presets, and per-app rules), and numbered Set-of-Mark overlays on phone screenshots.
 
+### Mac
+
+- The menu bar popover now hosts the unified inbox with approvals, questions, waiting sessions, reviews, and notices—complete with in-place actions, Dock badge counts, and actionable system notifications.
+- Native voice dictation is now built into the composer and via a global shortcut, alongside global Quick Prompt capturing the frontmost app and window title as a removable context chip.
+- Mac as a device now supports non-activating Accessibility UI inspection, guarded click/type actions with Touch ID confirmation, and launching installed apps, while keeping window screenshots within inline attachment budgets.
+- Added the native Phone Screen side panel and plugin file view slot, and aligned core session workflows with the web client: worktree folding in the New Session directory menu, the three-column model picker with cross-provider search and fallback warnings, terminal process trees and port badges, compositor-driven floating panel dragging, `@Agent`/`@member` mentions with automatic call split panes, inline slash cards, a resizable subagent split pane, per-session conversation rules, Codex untrusted hook review cards, multi-participant room context disclosures, file-link line jumps, and embedded JS/TS template highlighting.
+- Removed the obsolete native Cursor settings pages in favor of the unified Web provider settings, while keeping the remaining native settings panes intact.
+
 ### Android
 
 - Pair wireless debugging right in the app so background screen control works without USB.
