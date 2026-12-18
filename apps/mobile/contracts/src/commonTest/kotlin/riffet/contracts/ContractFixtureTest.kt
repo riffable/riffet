@@ -167,6 +167,10 @@ class ContractFixtureTest {
         ".origin.channel",
         ".origin.job",
         ".origin.assistantRunId",
+        // Reusable agent workflows are Web-only for now (docs/PARITY.md); the phone does not read the
+        // workflow project link or the editing owner on a session origin.
+        ".origin.workflowProjectId",
+        ".origin.workflowEditorId",
         // Server-side dispatch and turn-chain bookkeeping on `NativeRunDetails`; the phone does not read it.
         ".native.replaceInput",
         ".native.checkpointAttempted",
