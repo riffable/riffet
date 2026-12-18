@@ -62,6 +62,7 @@ enum MacAccessibility {
     // MARK: Ephemeral AXUIElement Handle Store
 
     private static let storeLock = NSLock()
+    // perf-rules: allow 临时 AXUIElement 句柄表，窗口解析失败或设备动作结束时由 clearElements() 清空
     private static var elementsById: [String: AXUIElement] = [:]
 
     static func element(for id: String) -> AXUIElement? {

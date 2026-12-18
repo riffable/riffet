@@ -62,7 +62,8 @@ export async function previewImageBlock(path: string): Promise<AgentToolContent 
   try {
     const { default: sharp } = await import('sharp');
     const data = await readFile(path);
-    const encoded = await sharp(data, { limitInputPixels: 64 * 1024 * 1024 }).rotate()
+    const encoded = await sharp(data, { limitInputPixels: 64 * 1024 * 1024 }) // perf-rules: allow 插件边界不得引用 contracts/budgets；sharp 解码像素上限，与服务端截图预览同值
+      .rotate()
       .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 80 }).toBuffer();
     return { type: 'image', data: encoded.toString('base64'), mimeType: 'image/jpeg' };

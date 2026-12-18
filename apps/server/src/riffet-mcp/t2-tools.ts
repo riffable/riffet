@@ -7,6 +7,7 @@ import {
   type T2Point,
 } from './t2-bridge.js';
 import { errorResult, type McpToolResult } from './tool-catalog.js';
+import { VIRTUAL_SCREEN_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 /*
  * R4 / T2 MCP tools for the background virtual display. They are offered only to conversations
@@ -303,7 +304,7 @@ export function buildGridSvg(width: number, height: number): string {
 export async function overlayCoordinateGrid(jpeg: Buffer, width: number, height: number): Promise<Buffer> {
   const { default: sharp } = await import('sharp');
   const svg = Buffer.from(buildGridSvg(width, height), 'utf8');
-  return sharp(jpeg, { limitInputPixels: 64 * 1024 * 1024 })
+  return sharp(jpeg, { limitInputPixels: VIRTUAL_SCREEN_BUDGET.maxInputPixels })
     .composite([{ input: svg, top: 0, left: 0 }])
     .jpeg({ quality: 88, mozjpeg: true })
     .toBuffer();

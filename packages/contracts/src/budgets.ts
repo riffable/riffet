@@ -47,6 +47,16 @@ export const DEVICE_BUDGET = {
   photoMaxBytes: 12 * MIB,
 } as const;
 
+/** Android virtual-screen / T2 bridge: loopback frame framing and captured-image decode ceilings. */
+export const VIRTUAL_SCREEN_BUDGET = {
+  /** Largest declared VS2 frame the incremental framer accepts before it resyncs (64 MiB). */
+  maxFrameBytes: 64 * MIB,
+  /** Sharp `limitInputPixels` for a captured frame before grid/SOM overlay (64 Mi pixels). */
+  maxInputPixels: 64 * MIB,
+  /** WebSocket ceiling for H.264 IDR frames, shared by the server upgrade and the Mac/phone client (8 MiB). */
+  wsMaxMessageBytes: 8 * MIB,
+} as const;
+
 /** Web in-memory hot session runtime pool: keeps recent conversations warm across switches without starving HTTP/1.1 connection slots. */
 export const SESSION_RUNTIME_POOL = {
   maxEntries: 6,

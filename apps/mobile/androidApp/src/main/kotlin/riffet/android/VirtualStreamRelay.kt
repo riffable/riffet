@@ -1,8 +1,8 @@
 package riffet.android
 
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.client.request.header
+import io.ktor.client.HttpClient // compose-pitfalls: allow 宿主前台服务中继，桥接守护进程回环 socket 与服务器 WebSocket，非 Compose UI 传输
+import io.ktor.client.plugins.websocket.webSocket // compose-pitfalls: allow 同上，宿主中继
+import io.ktor.client.request.header // compose-pitfalls: allow 同上，宿主中继
 import io.ktor.http.HttpHeaders
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
@@ -163,6 +163,7 @@ internal object VirtualStreamRelay {
 
                 // Byte-accounted outbound queue equivalent to OkHttp's WebSocket.queueSize().
                 val queuedBytes = AtomicLong(0)
+                // perf-rules: allow 通道按字节记账（queuedBytes + DROP_QUEUE_BYTES）并丢弃 DELTA 帧，不是无界增长
                 val outbound = Channel<ByteArray>(Channel.UNLIMITED)
 
                 val sender = launch {

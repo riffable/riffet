@@ -7,6 +7,7 @@
 // agent sends back.
 
 import { readFile } from 'node:fs/promises';
+import { VIRTUAL_SCREEN_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 export const SOM_NORM_MAX = 999;
 /** Never draw more marks than this: dense screens would hide the picture under boxes. */
@@ -16,7 +17,7 @@ export const SOM_MAX_AREA_RATIO = 0.7;
 /** Long-edge cap for the raster the model receives. */
 export const SOM_MAX_EDGE = 1024;
 export const SOM_JPEG_QUALITY = 82;
-const MAX_INPUT_PIXELS = 64 * 1024 * 1024;
+const MAX_INPUT_PIXELS = VIRTUAL_SCREEN_BUDGET.maxInputPixels;
 
 export interface SomBounds {
   l: number;

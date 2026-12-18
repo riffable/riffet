@@ -50,6 +50,7 @@ interface CachedObservation {
   stats?: ReflexStatsSummary;
 }
 
+// perf-rules: allow 按 deviceId 缓存观测结果，TTL 5s，刷新时 clearStatusCache() 清空，设备数受配对数约束
 const cache = new Map<string, CachedObservation>();
 
 /** Record a successful rules.list result (called from the tool group). */

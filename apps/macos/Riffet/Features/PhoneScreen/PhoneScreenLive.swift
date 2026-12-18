@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import RiffetKit
 import UniformTypeIdentifiers
 
 // Live channel client for `riffet.mobile-virtual-screen/live` (Web counterpart:
@@ -58,7 +59,7 @@ final class PhoneScreenLive {
         while !Task.isCancelled {
             guard let request = Self.request(sessionId: sessionId) else { return }
             let socket = URLSession.shared.webSocketTask(with: request)
-            socket.maximumMessageSize = 8 * 1024 * 1024
+            socket.maximumMessageSize = Int(BudgetsKt.VIRTUAL_SCREEN_BUDGET_WS_MAX_MESSAGE_BYTES)
             task = socket
             socket.resume()
             sendInitialHandshake(on: socket)

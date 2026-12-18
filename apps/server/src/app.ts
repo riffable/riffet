@@ -60,7 +60,7 @@ import { setAppServerOwner } from './backends/shared/codex-app-server.js';
 import { CodexBackendAdapter } from './backends/codex/index.js';
 import { workspaceObserver } from './backends/shared/workspace-observer.js';
 import { sessionFileSnapshots } from './backends/shared/file-snapshots.js';
-import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../packages/contracts/src/budgets.js';
+import { OUTPUT_BUDGET, SERVER_BUDGET, VIRTUAL_SCREEN_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { traexFlavor } from './backends/codex/flavors.js';
 import { ClaudeBackendAdapter } from './backends/claude/index.js';
 import { DshBackendAdapter } from './backends/dsh/index.js';
@@ -618,7 +618,7 @@ export async function createApp(options: AppOptions = {}) {
   app.addHook('onRoute',route=>{for(const method of [route.method].flat()){registeredRoutes.push({method:String(method),url:route.url});routePatterns.add(String(method),route.url);}});
   listening=()=>app.server.address();
   // VS2 H.264 IDR frames can exceed the old 256 KiB cap, so the WebSocket ceiling is video-sized.
-  await app.register(websocket,{options:{maxPayload:8*1024*1024}});
+  await app.register(websocket,{options:{maxPayload:VIRTUAL_SCREEN_BUDGET.wsMaxMessageBytes}});
   const streams=new Set<import('node:http').ServerResponse>();
   // Exact matches on the matched route pattern, so a shaped or encoded path stays guarded.
   // WEBHOOK_ROUTE: the endpoint's signature or token is the credential (docs/WEBHOOKS.md).

@@ -15,6 +15,7 @@
 import type { Socket } from 'node:net';
 import type { VirtualDisplayTarget } from '@riffet/plugin-api';
 import { AppError } from '../errors.js';
+import { VIRTUAL_SCREEN_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import {
   parseVs2Header,
   VS2_FLAG_CONFIG,
@@ -618,7 +619,7 @@ export function streamStartResult(r: Record<string, unknown>, fallback?: { width
  */
 export class Vs2Framer {
   private buffer: Buffer = Buffer.alloc(0);
-  constructor(private readonly maxFrameBytes = 64 * 1024 * 1024) {}
+  constructor(private readonly maxFrameBytes = VIRTUAL_SCREEN_BUDGET.maxFrameBytes) {}
 
   push(chunk: Buffer): Buffer[] {
     this.buffer = this.buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.buffer, chunk]);

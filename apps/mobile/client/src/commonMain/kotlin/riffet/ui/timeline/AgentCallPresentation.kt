@@ -19,6 +19,8 @@ import riffet.core.toolView
 private val PREFIXED_AGENT_TOOL = Regex("""^(?:mcp__riffet__|riffet\s*[·.:/]\s*)(agent_(?:call|wait|stop|list))$""")
 private val BARE_AGENT_TOOL = Regex("""^(agent_(?:call|wait|stop|list))$""")
 private val TERMINAL_CALL_STATES = setOf("completed", "failed", "cancelled")
+private val PARTIAL_ANSWER_FIELD = Regex(""""answer"\s*:\s*"((?:\\.|[^"\\]){1,512})""")
+private val READABLE_LINE_STRIP = Regex("[`*_#>]")
 
 private fun str(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
@@ -89,7 +91,7 @@ private fun parseCallJsonPrefix(text: String): Map<String, String>? {
     parseJsonStringField(trimmed, "agent")?.let { result["agent"] = it }
     parseJsonStringField(trimmed, "model")?.let { result["model"] = it }
     val answer = parseJsonStringField(trimmed, "answer") ?: run {
-        val partial = Regex(""""answer"\s*:\s*"((?:\\.|[^"\\]){1,512})""").find(trimmed)?.groupValues?.get(1)
+        val partial = PARTIAL_ANSWER_FIELD.find(trimmed)?.groupValues?.get(1)
         partial?.removeSuffix("\\")?.let { raw ->
             runCatching {
                 RiffetJson.instance.decodeFromString(JsonPrimitive.serializer(), "\"$raw\"").content
@@ -130,7 +132,7 @@ private fun parsedCallOutput(data: JsonObject): Map<String, String>? =
 
 private fun firstReadableLine(text: String?): String? =
     text?.lineSequence()
-        ?.map { it.replace(Regex("[`*_#>]"), "").trim() }
+        ?.map { it.replace(READABLE_LINE_STRIP, "").trim() }
         ?.firstOrNull { it.isNotEmpty() }
 
 /** Whether a tool event should render as a dedicated call row outside `ToolRun`. */
