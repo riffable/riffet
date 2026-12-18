@@ -73,6 +73,7 @@ struct NewTaskView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(AppModel.self) private var appModel
     private var compact: Bool { verticalSize == .compact }
     /// The 新会话 tab's own page: the 雾面 scene and the composer docked at the bottom. The assistant's and a member's
     /// pages keep the mark-and-cards layout.
@@ -448,7 +449,7 @@ struct NewTaskView: View {
         case .terminalSessions: importAll = true; importing = true
         case .downloads: downloadsOpen = true
         case let .session(id, _): onOpenSession(id)
-        case let .approval(serverID, key): model.pendingApproval = PendingApproval(serverID: serverID, key: key)
+        case let .approval(serverID, key): appModel.pendingApproval = PendingApproval(serverID: serverID, key: key)
         }
     }
 

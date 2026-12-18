@@ -18,7 +18,7 @@ struct InboxView: View {
     @State private var activeNotice: ActiveNotice?
 
     private struct ActiveQuestion: Identifiable { let question: SessionQuestion; var id: String { question.id } }
-    private struct ActiveNotice: Identifiable { let notice: RiffetNotice; var id: String { notice.id } }
+    private struct ActiveNotice: Identifiable { let notice: RiffetKit.RiffetNotice; var id: String { notice.id } }
 
     private var snapshot: InboxSnapshot {
         InboxStoreKt.buildInboxSnapshot(
@@ -179,7 +179,7 @@ struct InboxView: View {
     }
 
     private func chipBar(snapshot: InboxSnapshot) -> some View {
-        let items: [RiffetChipItem<InboxFilter>] = [
+        let items: [RiffetChipBar<InboxFilter>.Item] = [
             .init(value: .pending, title: chipLabel(String(localized: "未处理", bundle: .riffet), count: Int(snapshot.pendingCount))),
             .init(value: .all, title: String(localized: "全部", bundle: .riffet)),
         ]
@@ -197,7 +197,7 @@ struct InboxView: View {
         }
         return VStack(spacing: RiffetMetrics.groupGap) {
             Image(systemName: "tray")
-                .riffetFont(.largeTitle)
+                .riffetFont(.barTitle)
                 .foregroundStyle(palette.fg3)
             Text(title)
                 .riffetFont(.headline)
@@ -247,7 +247,7 @@ struct InboxView: View {
             }
         } else if let approvalItem = item as? InboxEntry_Approval {
             let approval = approvalItem.entry.approval
-            let label = approval.pluginLabel(locale: AppLanguage.current.wire)
+            let label = approval.pluginLabel(locale: AppLocalization.shared.language)
             let header = [label.isEmpty ? nil : label, approvalItem.serverName].compactMap { $0 }.joined(separator: " · ")
             let bodySnippet = approval.body.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
             messageRow(
@@ -400,7 +400,7 @@ struct InboxView: View {
                 .accessibilityHidden(true)
         } else {
             Image(systemName: fallbackSymbol)
-                .riffetFont(.title3)
+                .riffetFont(.body)
                 .foregroundStyle(fallbackTint)
                 .frame(width: SessionMark.size + 4, height: SessionMark.size + 4)
                 .accessibilityHidden(true)
@@ -562,7 +562,7 @@ private struct InboxQuestionSheet: View {
 }
 
 private struct InboxNoticeSheet: View {
-    let notice: RiffetNotice
+    let notice: RiffetKit.RiffetNotice
     let onMarkRead: () -> Void
     let onDelete: () -> Void
 
