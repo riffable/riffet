@@ -138,12 +138,14 @@ describe('CouncilService', () => {
     expect(originals.prompt).toBe(seats.sent.find(turn => turn.runId === ledger.runId)?.text);
     expect(originals.record).toBe(seats.sent.find(turn => turn.runId === ledger.recordRunId)!.text);
     const brief = service.prompts(d.id, 'pro').prompt!;
-    expect(brief).toContain('辩题：Resolution');
+    expect(brief).toContain('Resolution: Resolution');
+    expect(brief).toContain('Respond in the language used by the topic.');
     expect(() => service.prompts(d.id, 'con', ledger.id)).toThrow('Speech not found');
 
     const toPro = seats.sent.filter(turn => turn.seatId === 'pro');
     // The first turn opens with the brief; the next carries only what was said since, once each.
     expect(toPro[0]!.text).toContain(brief);
+    expect(toPro[0]!.text).toContain('Chinese characters (around');
     expect(toPro[1]!.text).not.toContain(brief);
     expect(toPro[1]!.text.match(/con speaks\./g)).toHaveLength(2);
     expect(toPro[1]!.text).not.toContain('judge speaks.');
@@ -172,7 +174,7 @@ describe('CouncilService', () => {
     expect(summary?.text).toContain('a #1');
     expect(summary?.text).toContain('a #2');
     expect(summary?.text).not.toMatch(/\bs[12]\b/);
-    expect(record?.text).toContain('- s1：a #1\n- s2：a #2');
+    expect(record?.text).toContain('- s1: a #1\n- s2: a #2');
 
     const failing = new CouncilService({ db: new Store(':memory:').db, seats: fakeSeats(() => new Error('no login')).driver, profileName });
     const all = failing.create({
@@ -433,7 +435,7 @@ describe('CouncilService', () => {
       expect(d.status).toBe('paused');
       expect(d.seats[1]!.sessionId).toBe('session-con-2');
       const reopened = seats.sent.findLast(turn => turn.seatId === 'con')!.text;
-      expect(reopened).toContain('你此前的发言');
+      expect(reopened).toContain('your previous speech');
       expect(reopened).toContain('con speaks.');
       // Deleting the discussion takes both conversations.
       service.delete(id);

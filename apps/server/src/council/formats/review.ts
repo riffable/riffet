@@ -9,36 +9,36 @@ import { languageRule, lengthCap, SEAT_RULE, seatsOf, speak, spoken, type Format
 export const REVIEW_TASKS: readonly CouncilReviewTask[] = ['correct', 'augment', 'diagnose', 'restructure'];
 
 const FOCUS: Record<CouncilReviewTask, string> = {
-  correct: '你负责纠错。检查事实错误、推理矛盾、遗漏的边界情况，以及按原文无法执行的说法。',
-  augment: '你负责补充遗漏。找出未说明的前提、缺失的分支或状态，以及遗漏的失败处理和权限要求。',
-  diagnose: '你负责审阅风险。检查安全、性能和兼容性风险，指出隐含假设以及读者作判断时还缺少的信息。',
-  restructure: '你负责审阅结构。检查段落顺序，指出哪些背景需要提前交代、哪些段落混杂了不同主题。',
+  correct: 'You are responsible for correctness. Check for factual errors, logical contradictions, missed edge cases, and statements that cannot be executed as written.',
+  augment: 'You are responsible for completeness. Identify unstated assumptions, missing branches or states, and omitted error handling or permission requirements.',
+  diagnose: 'You are responsible for risk review. Check security, performance, and compatibility risks, and point out implicit assumptions and missing context readers need to decide.',
+  restructure: 'You are responsible for structure. Check paragraph ordering, and point out which background should move earlier and which paragraphs mix distinct topics.',
 };
 
 function numbered(d: CouncilDiscussion): string {
-  return `${d.document?.title ? `文档：${d.document.title}\n\n` : ''}${(d.document?.paragraphs ?? []).map(p => `[${p.id}] ${p.text}`).join('\n\n')}`;
+  return `${d.document?.title ? `Document: ${d.document.title}\n\n` : ''}${(d.document?.paragraphs ?? []).map(p => `[${p.id}] ${p.text}`).join('\n\n')}`;
 }
 
-const EDITS_SHAPE = '{"edits":[{"para":"P3","title":"修改要点","before":"从该段逐字摘录的原文","after":"替换后的完整文字"}]}';
+const EDITS_SHAPE = '{"edits":[{"para":"P3","title":"Summary of edit","before":"Verbatim excerpt from the paragraph","after":"Full replacement text"}]}';
 
 const REVIEW: SpeechPrompt = {
-  task: `从你的审阅角度，向读者说明最值得关注的问题。审阅意见${lengthCap(300)}。`,
-  record: `${EDITS_SHAPE}\n提出一至四条修改建议，最重要的排在前面。before 必须与段落原文逐字一致。如需在段末追加内容，before 填写原段最后一句，after 填写这句话及要追加的内容。`,
+  task: `From your review angle, explain the most important issues to the reader. Keep your review comments to ${lengthCap(300)}.`,
+  record: `${EDITS_SHAPE}\nPropose 1–4 edits, ordered by importance. "before" must match the paragraph text verbatim. To append at the end of a paragraph, put its final sentence in "before" and that sentence plus the appended text in "after".`,
 };
 
 function mergeTask(d: CouncilDiscussion): SpeechPrompt {
   const accepted = new Set(d.accepted ?? []);
   const edits = d.speeches.flatMap(s => s.directive?.kind === 'edits' ? s.directive.edits : []).filter(e => accepted.has(e.id));
   const changes = edits.map(edit => {
-    const change = edit.before ? `原文：${edit.before}\n  替换为：${edit.after}` : `在段末追加：${edit.after}`;
+    const change = edit.before ? `Original: ${edit.before}\n  Replace with: ${edit.after}` : `Append at end of paragraph: ${edit.after}`;
     return `- [${edit.para}] ${edit.title}\n  ${change}`;
   });
   return {
     task: [
-      '读者已采纳以下修改：',
+      'The reader accepted the following edits:',
       ...changes,
       '',
-      '将已采纳的修改应用到原文，其他内容照原样保留。用 Markdown 输出完整修订稿，去掉审阅用的段落标签，不附加说明。',
+      'Apply the accepted edits to the original document and leave everything else unchanged. Output the complete revised document in Markdown, removing the review paragraph tags and adding no extra commentary.',
     ].join('\n'),
   };
 }
@@ -46,9 +46,9 @@ function mergeTask(d: CouncilDiscussion): SpeechPrompt {
 export const review: FormatSpec = {
   brief(d, seat) {
     const lead = seat.role === 'editor'
-      ? '你负责修订文档。其他模型会先提出修改建议，读者选定后，由你把已采纳的建议合并成完整修订稿。'
-      : `${FOCUS[seat.task ?? 'correct']}只从这个角度审阅。文中的 [P1]、[P2] 等标记是段落编号。`;
-    return [lead, SEAT_RULE, languageRule('文档'), '', numbered(d)].join('\n');
+      ? 'You are responsible for revising the document. Other models will first propose edits; once the reader chooses which to accept, you merge the accepted edits into a complete revised document.'
+      : `${FOCUS[seat.task ?? 'correct']} Review strictly from this angle. Markers like [P1], [P2] are paragraph IDs.`;
+    return [lead, SEAT_RULE, languageRule('document'), '', numbered(d)].join('\n');
   },
   // Reviews are independent, and the editor works from the accepted edits alone.
   hears: () => false,

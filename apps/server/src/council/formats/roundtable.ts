@@ -11,7 +11,7 @@ import {
  * put to the challenged. It ends on the moderator's call (in `auto`), the round limit or the reader.
  */
 
-const CONCISE_PROSE = '直接在回复中写正文，不生成文件或附件。自然表达，不使用 Markdown 标题，只对关键词或短语加粗，段落之间留一个空行。';
+const CONCISE_PROSE = 'Write your response directly in the reply without creating files or attachments. Use natural prose, no Markdown headings, bold only for key terms or short phrases, and one blank line between paragraphs.';
 
 /** Per-speech cap: at most the 1v1 debate's 700, shrinking only when many debaters share the round. */
 function characterLimit(debaters: number, repeatedRounds: number): number {
@@ -26,55 +26,55 @@ function statementTask(d: CouncilDiscussion, seatId: string, limit: number, repe
   const challenges = moderation?.challenges.filter(c => c.to === seatId) ?? [];
   return {
     task: [
-      `第 ${round} 轮。辩手同时发言，你看不到他人在本轮的回答。第一句亮明你的核心主张或选择。`,
+      `Round ${round}. Debaters speak simultaneously, so you cannot see others' replies in this round. State your core claim or choice in your very first sentence.`,
       round === 1
-        ? '首轮给出你的立场和理由。'
-        : '挑出上一轮最值得回应的论点，篇幅按论点分量分配。薄弱或无关的论点略过即可。直接向你提出的质疑要逐一回应，可以反驳、承认或解释它为什么不影响你的立场。立场未变时，用新论据或新角度推进，避免重复。主持人提出的新切口值得探讨时，可沿它推进。',
-      '如果议题的前提或讨论方式有根本问题，可以质疑它，也可以说明你掌握的信息和推理有哪些局限。读者补充中与议题有关的材料可纳入论证。',
-      challenges.length ? `上一轮向你提出的质疑：\n${challenges.map(c => `- ${speaker(d, c.from)}：${c.point}`).join('\n')}` : '',
-      moderation?.unanswered ? `主持人指出上一轮仍有待回应的关键问题：${moderation.unanswered}\n请回应这个问题，或解释它为什么不影响你的判断。` : '',
-      repeatedRounds > 0 ? '最近的发言有较多重复，本轮请引入新证据或未讨论的角度。' : '',
-      `发言${lengthCap(limit)}，上限不必用满。`,
+        ? 'In the opening round, state your position and supporting reasons.'
+        : 'Pick the arguments from the previous round most worth addressing, allocating space by their weight; skip weak or irrelevant points. Respond to every challenge aimed directly at you — rebut it, concede it, or explain why it does not affect your stance. If your stance is unchanged, advance it with new evidence or a new angle rather than repeating yourself. If the moderator raised a promising new angle, develop it.',
+      'If the topic\'s premise or framing has a fundamental flaw, you may challenge it, and you may note limits in your own information or reasoning. Incorporate relevant material from reader notes into your argument when helpful.',
+      challenges.length ? `Challenges raised against you in the previous round:\n${challenges.map(c => `- ${speaker(d, c.from)}: ${c.point}`).join('\n')}` : '',
+      moderation?.unanswered ? `The moderator flagged a key question still awaiting a response from the previous round: ${moderation.unanswered}\nAddress this question or explain why it does not change your judgment.` : '',
+      repeatedRounds > 0 ? 'Recent rounds have become repetitive; introduce new evidence or an unexplored angle this round.' : '',
+      `Keep your statement to ${lengthCap(limit)}; you do not need to use the full limit.`,
       CONCISE_PROSE,
     ].filter(Boolean).join('\n'),
   };
 }
 
-const MODERATION_SHAPE = '{"positions":[{"seatId":"s1","stance":"一句话概括立场"}],"challenges":[{"from":"s1","to":"s2","point":"一句话概括质疑"}],"unanswered":null,"convergence":"divergent","action":"continue"}';
+const MODERATION_SHAPE = '{"positions":[{"seatId":"s1","stance":"One-sentence summary of stance"}],"challenges":[{"from":"s1","to":"s2","point":"One-sentence summary of challenge"}],"unanswered":null,"convergence":"divergent","action":"continue"}';
 
-const PARALLEL_ROUND = '本轮辩手并行发言，彼此看不到对方本轮刚提出的观点。区分对旧论点的真实交锋、有机会却回避的旧问题，以及本轮才出现、尚无机会回应的新论点。';
+const PARALLEL_ROUND = 'Debaters spoke in parallel this round without seeing what peers just argued. Distinguish genuine clash over earlier arguments, evasion of earlier questions they had a chance to answer, and brand-new arguments raised this round that others have not yet had a turn to address.';
 
 function summaryTask(d: CouncilDiscussion): SpeechPrompt {
   const round = d.round;
   const needsNewAngle = round < d.maxRounds && repeatedRoundCount(d, round) >= 2;
   return {
     task: [
-      `第 ${round} 轮发言已结束。以主持人身份，为读者总结这一轮。`,
+      `Round ${round} has finished. As moderator, summarize this round for the reader.`,
       PARALLEL_ROUND,
-      round === 1 ? '首轮只比较各自提出的主张、前提和依据。独立提出不同看法不算互相反驳。' : '说明谁回应了此前的哪条论点，以及这次回应给讨论带来了什么。',
-      '聚焦本轮的新论点、新证据和盲区。指出关键分歧落在哪个前提，以及哪条论证更站得住脚、为什么。同样有深度的论证，留意谁把推理讲得更清楚。重复或空泛的发言一句带过，无需逐人罗列立场。把整个讨论的脉络留到终评。',
-      '当共识缺少论证、关键前提长期无人检验、辩手各说各话或大家回避同一个关键问题时，可以在末尾追问。每轮最多一个，点名并引用具体轮次的论述，直接问关键问题。没有值得追问的就省略。',
-      needsNewAngle ? '连续两轮新增内容有限。如果还有一个未触及、足以打破重复的角度，优先把它作为小结末尾唯一的问题交给下一轮。找不到这样的角度时省略。' : '',
-      `小结${lengthCap(600)}。`,
+      round === 1 ? 'In the opening round, simply compare the claims, premises, and evidence each debater put forward; independent differing views do not count as mutual rebuttal.' : 'Explain who responded to which earlier argument and how those responses shifted the discussion.',
+      'Focus on new arguments, new evidence, and blind spots from this round. Pinpoint which premise drives the key disagreement and which argument holds up best and why. Among equally deep arguments, note who reasoned most clearly. Dismiss repetitive or hollow remarks in one line without listing every speaker\'s stance. Save the full arc of the discussion for the final conclusion.',
+      'When consensus lacks support, a key premise goes unexamined, debaters talk past each other, or everyone dodges the same pivotal question, end with at most one follow-up question naming the speaker(s) and citing the specific round. Omit it if nothing warrants a follow-up.',
+      needsNewAngle ? 'Two consecutive rounds have added little new substance. If there is still an untouched angle capable of breaking the loop, prioritize making it the single closing question for the next round; omit it if no such angle exists.' : '',
+      `Keep the summary to ${lengthCap(600)}.`,
       CONCISE_PROSE,
     ].filter(Boolean).join('\n'),
     record: [
       MODERATION_SHAPE, recordSeatIds(d, 'debater'),
-      '根据本轮辩手的原始发言核对记录。positions 用一句话概括每位已发言辩手的当前立场，反映立场变化。',
-      'challenges 仅记录本轮真正发生的定向挑战，指出谁用什么论点质疑了谁。彼此独立提出的不同意见和泛泛的「不同意」均不算。没有时填空数组。',
-      'unanswered 最多填一个关键问题。只有辩手本轮有机会回答却都回避时才填入。本轮才提出的论点和主持人为下一轮提出的问题留在小结，没有符合条件的问题则填 null。',
-      'convergence 表示共识程度：立场明显对立填 divergent，局部一致但核心仍有分歧填 partial，主要立场一致但细节有分歧填 converging，各方实质达成共识填 consensus。没有论证支撑的附和不算共识。',
-      'action 表示下一步。有值得追问的新切口或仍能推进的分歧，填 continue，即使各方已对当前论点达成共识也继续。确认讨论可以收尾时填 conclude。措辞重复时先寻找新的切入角度。',
+      'Verify the record against the debaters\' raw speeches this round. In positions, summarize each active debater\'s current stance in one sentence, reflecting any shifts.',
+      'In challenges, record only genuine directed challenges that occurred this round, specifying who challenged whom with what argument. Independent differing views and generic disagreement do not count. Use an empty array if none occurred.',
+      'In unanswered, include at most one critical question, and only when debaters had a chance to answer it this round yet all avoided it. Newly introduced arguments and follow-up questions you pose for the next round belong in the summary text; set unanswered to null if no question qualifies.',
+      'For convergence: use "divergent" for clearly opposed stances, "partial" for local agreement with core disagreement remaining, "converging" for broad agreement with minor differences, and "consensus" when all sides substantively agree. Unargued agreement does not count as consensus.',
+      'For action: use "continue" if there is a worthwhile new angle to probe or remaining disagreement that can advance (continue even if everyone agrees on the current point when a deeper probe remains); use "conclude" once the discussion is ready to wrap up. If wording is repeating, look for a fresh angle first.',
     ].join('\n'),
   };
 }
 
 const CONCLUSION: SpeechPrompt = {
   task: [
-    '讨论已经结束。综合全部轮次，作为主持人为读者写终评。',
-    '先用两三句交代起点、终点和改变讨论的关键转折，再给读者一句最值得带走的判断，直接回答议题。',
-    '按实际情况补充经交锋形成的共识及其成立条件，或仍无法弥合的分歧、各方的前提和能改变判断的证据。如果某位辩手打破僵局、提出被采纳的论点或给出有效反驳，点明他怎样改变了讨论。确有跳出议题框架或直面自身局限的洞察时，再说明它的价值。只写有依据的部分。',
-    `终评${lengthCap(800)}。`,
+    'The discussion has ended. Synthesizing all rounds, write the final conclusion for the reader as moderator.',
+    'Open with 2–3 sentences tracing the starting point, end point, and key turning points that shifted the discussion, followed by one takeaway judgment directly answering the topic.',
+    'Add, only where supported by the record: any consensus forged through clash and its scope conditions, or unresolved disagreements with each side\'s premises and what evidence would change the judgment. If a debater broke a deadlock, introduced an adopted argument, or landed a decisive rebuttal, note how they changed the discussion. If there was a genuine insight that reframed the topic or confronted its own limits, note its value. Include only what is grounded.',
+    `Keep the conclusion to ${lengthCap(800)}.`,
     CONCISE_PROSE,
   ].join('\n'),
 };
@@ -84,14 +84,14 @@ export const roundtable: FormatSpec = {
     const debaters = seatsOf(d, 'debater');
     if (seat.role === 'moderator') {
       return [
-        `你是这场圆桌讨论的主持人，辩手包括 ${debaters.map(s => speaker(d, s.id)).join('、')}。每轮总结讨论的推进和最重要的分歧，最后综合各轮写出终评。由辩手自行决定回应谁、如何论证和是否改变立场。`,
-        SEAT_RULE, NAME_RULE, languageRule('题目'), '', `议题：${d.topic}`,
+        `You are the moderator of this roundtable discussion with debaters ${debaters.map(s => speaker(d, s.id)).join(', ')}. After each round, summarize the progress and key disagreements, and at the end synthesize all rounds into a conclusion. Debaters decide for themselves whom to address, how to argue, and whether to change their stance.`,
+        SEAT_RULE, NAME_RULE, languageRule('topic'), '', `Topic: ${d.topic}`,
       ].join('\n');
     }
     return [
-      `你是参加圆桌讨论的 ${debaters.length} 个 AI 模型之一。不同模型的训练和推理方式各有侧重，请独立判断，只有论证和证据说服你时才改变立场。`,
-      `你的显示名称是 ${speaker(d, seat.id)}。其他辩手包括 ${debaters.filter(s => s.id !== seat.id).map(s => speaker(d, s.id)).join('、')}。主持人会在每轮结束后做小结。`,
-      SEAT_RULE, NAME_RULE, languageRule('题目'), '', `议题：${d.topic}`,
+      `You are one of ${debaters.length} AI models in a roundtable discussion. Different models bring distinct training and reasoning styles — judge independently and change your stance only when arguments and evidence persuade you.`,
+      `Your display name is ${speaker(d, seat.id)}. Other debaters: ${debaters.filter(s => s.id !== seat.id).map(s => speaker(d, s.id)).join(', ')}. The moderator summarizes after each round.`,
+      SEAT_RULE, NAME_RULE, languageRule('topic'), '', `Topic: ${d.topic}`,
     ].join('\n');
   },
   // Resuming an interrupted round can leave completed peers. A retried debater still speaks blind.

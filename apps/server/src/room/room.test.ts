@@ -47,6 +47,7 @@ describe('room prompt composition', () => {
     });
     expect(first.text).toContain('<room_brief>');
     expect(first.text).toContain('<room_history>');
+    expect(first.text).toContain('Reply in the language used by the user/discussion unless instructed otherwise.');
     expect(first.text).toContain('src/cache.ts');
     expect(first.text.endsWith('看看有没有坑')).toBe(true);
     expect(first.newlyHeardIds).toEqual(['main:r1']);
@@ -79,7 +80,7 @@ describe('room prompt composition', () => {
       heard: new Set(['main:r1']),
       prompt: '继续讨论',
     });
-    expect(reopened.text).toContain('Codex（你此前的发言）');
+    expect(reopened.text).toContain('Codex (your previous message)');
     expect(reopened.newlyHeardIds).toEqual(['main:r1', 'room:t1']);
   });
 
@@ -94,6 +95,7 @@ describe('room prompt composition', () => {
     });
     expect(first?.text).toContain('<room_brief>');
     expect(first?.text).toContain('<room_updates>');
+    expect(first?.text).toContain('in the language used by the user/discussion unless instructed otherwise');
     expect(first?.text).toContain('缺少 maxEntries 上限');
     expect(first?.text.endsWith('按 Codex 的建议加上上限')).toBe(true);
     expect(first?.newlyHeardIds).toEqual(['room:t1']);
@@ -377,7 +379,7 @@ describe('RoomService', () => {
       targets: [{ backendId: 'codex', label: 'Codex' }],
     });
     expect(sentPrompts[0]!.text).toContain('分析下仓库里插件清单的设计方案');
-    expect(sentPrompts[0]!.text).toContain('正在处理中');
+    expect(sentPrompts[0]!.text).toContain('still running');
 
     // Finish Codex turn 1 and also finish main's turn.
     recordCompletedTurn(store.getSession(res1.turns[0]!.seatSessionId), store.getRun(res1.turns[0]!.seatRunId), '你觉得呢', '我先看下清单结构。');
@@ -406,7 +408,7 @@ describe('RoomService', () => {
     // Main renderForMain symmetrically sees an in-progress guest turn without marking it heard.
     const mainRunDuringGuest = store.acceptNativeRun(mainSession.id, 'c-main-sym', { text: '主会话看看 Codex 在干嘛', attachmentIds: [], context: [] }, { mode: 'agent' });
     const symRender = await service.renderForMain(mainRunDuringGuest, mainRunDuringGuest.native!.input);
-    expect(symRender.text).toContain('正在处理中');
+    expect(symRender.text).toContain('still running');
     service.close();
   });
 
