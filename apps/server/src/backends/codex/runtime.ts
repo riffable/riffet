@@ -11,7 +11,7 @@ import { isLiveActivity, withActivity } from '../../journal/activity.js';
 import { childActivityId, CodexActivities } from './activities.js';
 import { CodexTurnMetering, CodexContextMeter, noteRequestWaitStart, noteRequestWaitEnd } from './metering.js';
 import { CodexTurns } from './turns.js';
-import { CodexConnection, type NativeRuntimeHooks } from './connection.js';
+import { CodexConnection, type CodexStartOptions, type NativeRuntimeHooks } from './connection.js';
 import { CodexTerminal } from './terminal.js';
 import { CodexThread } from './thread.js';
 import { CodexInteractions } from './pending.js';
@@ -30,7 +30,6 @@ import { threadStatusUpdate } from './thread-status.js';
 import { str, canonicalJson } from './util.js';
 import { matchesRuntimeFingerprint, supportsSteerVersion } from './config.js';
 import { standingProtects } from './standing.js';
-import { type CodexWarm } from './launch.js';
 import { safeProviderError } from './errors.js';
 import { commandIdOfItem } from './command-id.js';
 
@@ -560,7 +559,7 @@ export class CodexSessionRuntime implements CodexThreadReader {
    * `warm` hands over an app-server with a new thread started ahead of this conversation (`launch.ts`);
    * it is asked only by a conversation that has no thread and no process of its own yet.
    */
-  async start(options: { reconnectOnly?: boolean; warm?: () => Promise<CodexWarm | undefined> } = {}): Promise<void> {
+  async start(options: CodexStartOptions = {}): Promise<void> {
     try { await this.connection.start(options); }
     catch (error) {
       // An unconfirmed spawn that failed setup never reaches the adapter's runtime registry.
@@ -817,17 +816,9 @@ export class CodexSessionRuntime implements CodexThreadReader {
     const address = this.transport?.remoteAddress;
     const terminalId = this.terminalId;
     if (!threadId || !address) return;
-    // A remote TUI can outlive its server and keep recovery pointed at the dead socket.
-    // Retire only the session's TUI still bound to this exact endpoint.
-    const retire = async () => {
-      const session = this.host.getSession(this.session.id);
-      if (session.nativeSessionId === threadId && session.nativeRuntime?.address === address
-        && terminalId && session.terminalId === terminalId && await this.terminal.endpoint(terminalId, threadId) === address) {
-        await this.host.terminal.stop(terminalId);
-      }
-    };
     try {
-      await (this.host.withDetachedSessionLock ?? this.host.withSessionLock)(this.session.id, retire);
+      if (terminalId) await (this.host.withDetachedSessionLock ?? this.host.withSessionLock)(this.session.id,
+        () => this.terminal.retireExitedOwner(terminalId, threadId, address));
     } finally {
       if (turnId && this.host.getSession(this.session.id).nativeSessionId === threadId) {
         await this.host.transcript?.endTurn(this.session.id, turnId, 'interrupted', new Date().toISOString(),

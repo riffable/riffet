@@ -64,6 +64,8 @@ export interface CodexAppServerClient {
   readonly processId?: number;
   /** The process group verified at connect time, including a borrowed Unix listener. */
   readonly processGroup?: number;
+  /** Shares the disconnect observer's evidence, even after the old socket is detached. */
+  confirmProcessExit?(): Promise<boolean>;
   /** Identity reported by this connected server, which may predate the CLI now on disk. */
   readonly serverUserAgent?: string;
   /** Bearer token a TUI needs for a loopback listener; absent for Unix sockets. */
@@ -110,7 +112,7 @@ export class CodexAppServer implements CodexAppServerClient {
   private detachTask?: Promise<void>;
   private disposeTask?: Promise<void>;
   private exitError?: Error;
-  private checkingProcessExit = false;
+  private processExitCheck?: Promise<boolean>;
   get processId(): number | undefined { return this.launch?.child.pid ?? this.owner?.pid; }
   get processGroup(): number | undefined { return this.launch?.child.pid ?? this.owner?.pgid ?? this.options.observedProcessGroup; }
   private constructor(
@@ -406,15 +408,21 @@ export class CodexAppServer implements CodexAppServerClient {
   }
 
   private checkProcessExit(): void {
+    if (!this.options.onProcessExit || this.connectionCloseTask || this.processExitCheck) return;
+    void this.confirmProcessExit().then(gone => {
+      if (gone && !this.connectionCloseTask) this.options.onProcessExit?.(this.remoteAddress);
+    });
+  }
+
+  confirmProcessExit(): Promise<boolean> {
     // A launcher can exit while its native child still serves. Both a borrowed socket and
     // an owned ChildProcess need evidence that the whole verified group is gone.
     const pid = this.processGroup;
-    if (!pid || !this.options.onProcessExit || this.connectionCloseTask || this.checkingProcessExit || process.platform === 'win32') return;
-    this.checkingProcessExit = true;
-    void waitForProcessGroupExit(pid, 2_000).then(gone => {
-      if (!gone) this.checkingProcessExit = false;
-      else if (!this.connectionCloseTask) this.options.onProcessExit?.(this.remoteAddress);
-    }).catch(() => { this.checkingProcessExit = false; });
+    if (!pid || process.platform === 'win32') return Promise.resolve(false);
+    return this.processExitCheck ??= waitForProcessGroupExit(pid, 2_000).catch(() => false).then(gone => {
+      if (!gone) this.processExitCheck = undefined;
+      return gone;
+    });
   }
 
   private fail(error: Error): void {

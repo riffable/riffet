@@ -183,6 +183,8 @@ describe.skipIf(!processGroupsSupported)('Codex app-server process group cleanup
       fixture.clients.push(attached);
       process.kill(-pgid, 'SIGKILL');
       await vi.waitFor(() => expect(onProcessExit).toHaveBeenCalledExactlyOnceWith(owner.remoteAddress));
+      await attached.detach();
+      await expect(attached.confirmProcessExit()).resolves.toBe(true);
     } finally { await fixture.cleanup(); }
   });
 

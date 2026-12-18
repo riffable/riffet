@@ -644,6 +644,53 @@ describe('Codex native protocol controls', () => {
     await restarted.close(h.host);
   });
 
+  it('recovers the same thread and sends once when reconnect races the old terminal cleanup', async () => {
+    const h = makeHarness();
+    await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+    const owner = h.transport!;
+    h.setTerminalEndpoint(owner.remoteAddress);
+    const terminal = await h.host.terminal.get(h.session.terminalId!);
+    const stop = vi.spyOn(h.host.terminal, 'stop').mockImplementation(async () => {
+      vi.spyOn(h.host.terminal, 'get').mockResolvedValue({ ...terminal, state: 'exited' });
+    });
+    let confirm!: (gone: boolean) => void;
+    const confirmExit = vi.fn(() => new Promise<boolean>(resolve => { confirm = resolve; }));
+    Object.assign(owner, { confirmProcessExit: confirmExit });
+    owner.disconnect();
+    h.factoryErrors.push(Object.assign(new Error('socket gone'), { code: 'ENOENT' }));
+    const sending = expect(h.send('continue')).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(confirmExit).toHaveBeenCalledOnce());
+    expect(stop).not.toHaveBeenCalled();
+    expect(h.dispatchFences).toHaveLength(0);
+    confirm(true);
+    await sending;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(h.factoryCalls.map(call => call.remoteAddress)).toEqual([undefined, owner.remoteAddress, undefined]);
+    expect(h.transport!.lastParams('thread/resume')?.threadId).toBe('native-thread');
+    expect(h.transport!.requestParams.filter(call => call.method === 'turn/start')).toHaveLength(1);
+    expect(h.dispatchFences).toHaveLength(1);
+    await h.adapter.close(h.host);
+  });
+
+  it.each(['alive', 'unverified', 'changed'])('blocks replacement when the owner is %s', async state => {
+    const h = makeHarness();
+    await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);
+    const owner = h.transport!;
+    h.setTerminalEndpoint(owner.remoteAddress);
+    const stop = vi.spyOn(h.host.terminal, 'stop');
+    if (state !== 'unverified') Object.assign(owner, { confirmProcessExit: async () => {
+      if (state === 'changed') h.setTerminalEndpoint('unix:///another-owner.sock');
+      return state === 'changed';
+    } });
+    owner.disconnect();
+    h.factoryErrors.push(Object.assign(new Error('socket gone'), { code: 'ENOENT' }));
+    await expect(h.send('continue')).rejects.toMatchObject({ code: 'NATIVE_ENDPOINT_CONFLICT', message: 'socket gone' });
+    expect(stop).not.toHaveBeenCalled();
+    expect(h.factoryCalls).toHaveLength(2);
+    expect(h.dispatchFences).toHaveLength(0);
+    await h.adapter.close(h.host);
+  });
+
   it('keeps one cold history reader while the saved socket stays unreachable', async () => {
     const h = makeHarness();
     await h.adapter.openOrResume(h.host, h.session, h.project, h.profile);

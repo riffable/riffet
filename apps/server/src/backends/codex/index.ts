@@ -927,8 +927,12 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       const probe = await current?.probeEndpoint(session, project, profile, forceEndpointCheck);
       // A runtime that replaced this one while its terminal was being checked is the one judged.
       if (probe) current = this.runtimes.get(session.id);
+      let previousOwner: CodexAppServerClient | undefined;
       if (current) {
         if (current.reuseVerdict(session, project, profile, probe) === 'keep') return current;
+        if (current.connection.attached && current.nativeSessionId === session.nativeSessionId && !current.transport?.isOnline) {
+          previousOwner = current.transport;
+        }
         this.runtimes.delete(session.id);
         // A profile switch must never stop a live terminal or its app-server. Detach this client's
         // socket and let the verified terminal endpoint select the existing owner below.
@@ -936,7 +940,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       }
       const runtime = new CodexSessionRuntime(host, session, project, profile, this.startAppServer, this.flavor, this.runtimeHooks, this.observation, this.hookSkipFor(session.id));
       runtime.attachFeed(this.journalFeeds.feedOf(session.id));
-      await runtime.start({ reconnectOnly, warm: () => this.takeWarm(host, session, project, profile) });
+      await runtime.start({ reconnectOnly, previousOwner, warm: () => this.takeWarm(host, session, project, profile) });
       this.runtimes.set(session.id, runtime);
       await this.listeners.bind(session.id, runtime);
       return runtime;

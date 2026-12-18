@@ -265,6 +265,24 @@ export class CodexTerminal {
     return state;
   }
 
+  /** A remote TUI can outlive its server. Only retire the companion still pointing at that exact writer. */
+  async retireExitedOwner(terminalId: string, threadId: string, address: string): Promise<boolean> {
+    const { host } = this.ctx;
+    const matches = () => {
+      const session = host.getSession(this.ctx.session().id);
+      return session.nativeSessionId === threadId && session.nativeRuntime?.address === address
+        && session.terminalId === terminalId && !session.terminalHold;
+    };
+    if (!matches()) return false;
+    const terminal = await host.terminal.get(terminalId).catch(error => {
+      if (!isMissingTerminalError(error)) throw error;
+    });
+    if (!terminal || terminal.state === 'exited') return matches();
+    if (terminal.state !== 'running' || await this.endpoint(terminalId, threadId) !== address || !matches()) return false;
+    await host.terminal.stop(terminalId);
+    return matches();
+  }
+
   async endpoint(terminalId: string, threadId: string): Promise<string | undefined> {
     return await codexTerminalEndpoint(this.ctx.host, this.ctx.session().id, terminalId, threadId, this.ctx.project.cwd, this.connection.transport?.remoteAddress);
   }

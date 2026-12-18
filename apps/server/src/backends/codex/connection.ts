@@ -20,6 +20,13 @@ import type { JsonRpcServerRequest } from '../shared/codex-app-server.js';
 /** The plugins' runtime hooks, as `PluginRegistry` serves them. */
 export type NativeRuntimeHooks = Pick<PluginRegistry, 'runtimeHooks'>;
 
+export interface CodexStartOptions {
+  reconnectOnly?: boolean;
+  warm?: () => Promise<CodexWarm | undefined>;
+  /** The last confirmed writer of this thread, retained only during replacement. */
+  previousOwner?: CodexAppServerClient;
+}
+
 /** What `CodexConnection` needs from the runtime that owns it. */
 export interface CodexConnectionContext {
   readonly host: NativeBackendHost;
@@ -316,7 +323,7 @@ export class CodexConnection {
    * `warm` hands over an app-server with a new thread started ahead of this conversation (`launch.ts`);
    * it is asked only by a conversation that has no thread and no process of its own yet.
    */
-  async start(optionsOnly: { reconnectOnly?: boolean; warm?: () => Promise<CodexWarm | undefined> } = {}): Promise<void> {
+  async start(optionsOnly: CodexStartOptions = {}): Promise<void> {
     let live = false;
     const { ctx } = this;
     const binding = ctx.session().nativeRuntime;
@@ -337,8 +344,9 @@ export class CodexConnection {
     live = true;
     const threadId = ctx.threadId();
     const terminal = ctx.terminal();
-    const terminalAddress = threadId && terminal.id
-      ? await terminal.endpoint(terminal.id, threadId).catch(() => undefined)
+    const terminalId = terminal.id;
+    const terminalAddress = threadId && terminalId
+      ? await terminal.endpoint(terminalId, threadId).catch(() => undefined)
       : undefined;
     const candidates: Array<{ address: string; source: 'terminal' | 'binding' }> = [];
     if (terminalAddress) candidates.push({ address: terminalAddress, source: 'terminal' });
@@ -382,17 +390,23 @@ export class CodexConnection {
 
     if (!this.client) {
       if (optionsOnly.reconnectOnly) throw new AppError('STEER_TARGET_CHANGED', `The existing ${this.label} endpoint is unavailable; the instruction was not sent.`, 409);
+      // A send can detach the old socket before its exit callback retires the TUI. Only
+      // the same confirmed writer can supply that proof, never the failed connect itself.
       if (terminalAddress) {
-        const error = lastAttachError ?? new Error(`The verified ${this.label} terminal endpoint is unavailable`);
-        ctx.terminalEndpointUnreachable();
-        throw error;
+        const previous = optionsOnly.previousOwner;
+        const retired = threadId && terminalId && binding?.address === terminalAddress
+          && previous?.remoteAddress === terminalAddress && await previous.confirmProcessExit?.()
+          && await terminal.retireExitedOwner(terminalId, threadId, terminalAddress);
+        if (!retired) {
+          ctx.terminalEndpointUnreachable();
+          throw new AppError('NATIVE_ENDPOINT_CONFLICT', safeProviderError(lastAttachError, this.profileConfig), 409);
+        }
       }
       // Only a definitively gone endpoint permits a replacement. Its binding is retained until
       // the replacement confirms the original thread id.
       this.scopeMismatch = false;
       this.pending = false;
       this.fingerprint = runtimeFingerprintFor(ctx.project, ctx.profile, ctx.flavor);
-      if (binding?.address && lastAttachError && !isUnavailableSocket(lastAttachError)) throw lastAttachError;
       if (binding?.address && lastAttachError) {
         this.logRecovery('binding', binding.address, 'connect', 'unreachable', false);
         this.unreachable = binding.address;

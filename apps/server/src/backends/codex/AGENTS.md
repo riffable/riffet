@@ -47,6 +47,7 @@ Codex 与 TRAE CLI（共用 App Server 协议，`flavors.ts`）驱动：启动�
 
 ## 排障
 
+- 停止后立即续聊遇到旧终端地址失效时，`connection.ts#CodexConnection.start` 复用旧连接的进程组退出检查。确认退出且原线程、终端和地址仍匹配，才清理伴随终端并恢复原线程。失败时查 `codex-recovery` 日志。
 - 菜单找不到 CLI：`availability.ts#availabilityOf` 在 `ENOENT` 后复核文件；升级首次探测超时：`config.ts#probeAppServer` 回收进程组重试一次并共用在途探测。
 - 流式末行闪现片段：查 `journal_events` `kind='draft'` 的 `-draft:<n>`，说明有路径创建运行时缺 `host.transcript`。
 - 正文缺失/不结束：查 `riffet logs --scope codex-history,codex-journal`；归属冲突/恢复失败：查 `--scope codex-recovery`；协议复现用 `pnpm record codex <场景>`。
