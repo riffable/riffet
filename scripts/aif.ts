@@ -78,6 +78,7 @@ import {
   type ScaffoldingItem,
   type SiblingDuplicate,
 } from './aif-signals.js';
+import { PLATFORMS, touchedUiPlatforms } from './parity.js';
 
 export {
   BASELINE_GRACE,
@@ -183,6 +184,7 @@ const GLOBAL_CHECKS: { when: RegExp; run: string }[] = [
   { when: /^(packages\/plugin|plugins\/|apps\/server\/src\/plugins)/, run: 'pnpm check:plugins' },
   { when: /\.md$/, run: 'pnpm check:docs' },
   { when: /^(?:CHANGELOG(?:\.zh-CN)?\.md|scripts\/check-changelog\.mjs)$/, run: 'pnpm check:changelog' },
+  { when: /^(?:docs\/PARITY\.md|scripts\/parity\.ts)$/, run: 'pnpm parity check' },
   { when: /(^|\/)AGENTS\.md$|^scripts\/aif/, run: 'pnpm check:modules' },
   { when: /^(?:apps\/server\/src\/backends\/|plugins\/riffet\/(?:antigravity|cursor|droid)\/|scripts\/cli-compat\/)/, run: 'pnpm cli:compat check-manifest' },
 ];
@@ -537,6 +539,10 @@ function verify(args: string[]) {
   if (related.length) add(`npx vitest related --run --passWithNoTests ${related.map(shellQuote).join(' ')}`);
   const hits = coChangeHits(modules, files);
   for (const { module, rule, missing } of hits) console.log(`warning: 同改：改了 ${rule.when}（${module.id}），还没动 ${missing.join('、')}。${rule.reason}`);
+  const uiPlatforms = touchedUiPlatforms(files);
+  if (uiPlatforms.length >= 1 && uiPlatforms.length < PLATFORMS.length && !files.includes('docs/PARITY.md')) {
+    console.log(`提示：本次只改动了 ${uiPlatforms.join('、')} 界面；如涉及跨端功能，请在 docs/PARITY.md 登记待同步项。`);
+  }
   const baseline = readBaseline();
   for (const file of files) {
     if (!SOURCE.test(file) || TEST.test(file) || !existsSync(join(root, file))) continue;

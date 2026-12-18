@@ -15,6 +15,7 @@ verify:
 - `aif-signals.ts#evaluateFileSizes`、`aif-signals.ts#evaluateDocTokens`：有效代码行与模块文档 token 阶梯棘轮，以及复杂度/重复信号推导。
 - `aif-runtime.ts#readSessionEditedFiles`、`aif-runtime.ts#readWorkbenchToolMetrics`、`aif-runtime.ts#recordUsage`：从本机 `workbench.db` 读取会话级编辑范围与首次编辑前调用指标，维护 §5.3 锚点复核与 §5.7 本地触发/退役计数。
 - `check-layers.mjs#LAYERS`：服务端分层与 Web/公共包依赖禁边（`SEAMS`）的唯一声明，基线存放在 `layers-baseline.json`。
+- `parity.ts`：校验 `../docs/PARITY.md` 跨端待同步表、按端筛选待办并扫描近期单端 UI 提交查漏。
 - `record.ts` 与 `cli-compat/cli.ts`：后端录制回放与真实 CLI + 假 LLM 兼容测试套件（`cli-compat/tck.ts`）。
 
 ## 不变量

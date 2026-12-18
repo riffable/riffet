@@ -87,6 +87,11 @@ jobs:
         run: pnpm check:privacy
       - name: Markdown paths point at files that exist
         run: pnpm check:docs
+      - name: Cross-platform parity table is valid
+        run: |
+          if [ -f scripts/parity.ts ]; then
+            pnpm parity check
+          fi
       - name: Changelog sections and bilingual parity
         run: pnpm check:changelog
       - name: Case-insensitive file names do not collide

@@ -40,6 +40,7 @@ pnpm test               # vitest；单个目录：npx vitest run apps/web
 ```bash
 pnpm aif context [路径...]   # 范围内模块的规则、同改项、录制数据和验证命令
 pnpm verify [路径...]        # 按改动路径选出检查、模块验证和受影响的测试
+pnpm parity [--web|--mac|--ios|--android|scan]  # 查看或检查跨端待同步项（docs/PARITY.md）
 ```
 
 不传路径时取工作区的全部改动，可能混入其他会话的修改。改动路径到检查的对应关系在 `scripts/aif.ts` 的 `GLOBAL_CHECKS`，生成物检查从各生成脚本推导，CI 跑全量（`.github/workflows/verify.yml`）。`verify` 只做检查，生成要自己跑：Web 文案先 `pnpm i18n:extract` 并补齐英文；生成物过期时（`verify` 里某个 `gen:*:check` 失败）跑对应的 `pnpm gen:<名字>`。
