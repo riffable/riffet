@@ -151,8 +151,8 @@ struct SessionShareSheet: View {
 
             if model.selectionMode == "recent" {
                 Section {
-                    RiffetChipBar(items: countItems, selection: $model.recentCount,
-                                  inset: RiffetMetrics.groupInset)
+                    RiffetChipBar(items: countItems, inset: RiffetMetrics.groupInset,
+                                  selection: $model.recentCount)
                         .listRowInsets(EdgeInsets())
                 }
             }
@@ -202,8 +202,8 @@ struct SessionShareSheet: View {
             }
 
             Section {
-                RiffetChipBar(items: expiryItems, selection: $model.expiryDays,
-                              inset: RiffetMetrics.groupInset)
+                RiffetChipBar(items: expiryItems, inset: RiffetMetrics.groupInset,
+                              selection: $model.expiryDays)
                     .listRowInsets(EdgeInsets())
             } header: {
                 RiffetSectionTitle(String(localized: "有效期", bundle: .riffet))

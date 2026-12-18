@@ -124,17 +124,7 @@ struct ConversationComposer: View {
         .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); photos = false } }
         .attachmentDrop(enabled: !archived && !draft.uploading, allowLargeFiles: !quickChat, picked)
-        .sheet(isPresented: $expandedEditor) {
-            NavigationStack {
-                TextEditor(text: $draft.text).modifier(ConversationReadingFont()).padding(12).scrollContentBackground(.hidden)
-                    .accessibilityIdentifier("expandedMessageComposer")
-                    .navigationTitle(String(localized: "编辑消息", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("收起") { draft.save(); expandedEditor = false } }
-                        ToolbarItem(placement: .confirmationAction) { Button(defaultSendSteers ? "补充到当前任务" : workbench.working ? "加入队列" : "发送") { primarySend() }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating || sendLaterBusy).accessibilityLabel(sendLabel) }
-                    }
-            }.presentationDetents([.large])
-        }
+        .sheet(isPresented: $expandedEditor) { expandedEditorSheet }
         .sheet(isPresented: $sendLaterSheet) {
             SendLaterTimeSheet(
                 initial: sendLaterAt ?? SendLater.Preset.oneHour.date(),
@@ -173,7 +163,24 @@ struct ConversationComposer: View {
         .onChange(of: scenePhase) { _, phase in
             voice.scenePhaseChanged(phase)
         }
-        .onDisappear { draft.cancelUploads(); voice.teardown() }
+        .onDisappear(perform: handleDisappear)
+    }
+
+    private func handleDisappear() {
+        draft.cancelUploads()
+        voice.teardown()
+    }
+
+    private var expandedEditorSheet: some View {
+        NavigationStack {
+            TextEditor(text: $draft.text).modifier(ConversationReadingFont()).padding(12).scrollContentBackground(.hidden)
+                .accessibilityIdentifier("expandedMessageComposer")
+                .navigationTitle(String(localized: "编辑消息", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("收起") { draft.save(); expandedEditor = false } }
+                    ToolbarItem(placement: .confirmationAction) { Button(defaultSendSteers ? "补充到当前任务" : workbench.working ? "加入队列" : "发送") { primarySend() }.disabled(!acceptsMessages || !draft.canSend || busy || voice.dictating || sendLaterBusy).accessibilityLabel(sendLabel) }
+                }
+        }.presentationDetents([.large])
     }
     private var voiceToggle: some View {
         ComposerVoiceToggle(voice: voice, keyboard: { Task { focused = true } }) { toolGlyph($0) }

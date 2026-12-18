@@ -107,7 +107,7 @@ struct ScheduledMessagesSheet: View {
     }
 
     @ViewBuilder private var content: some View {
-        if initialLoading || (refreshing && entries.isEmpty()) {
+        if initialLoading || (refreshing && entries.isEmpty) {
             Section {
                 HStack(spacing: RiffetMetrics.groupGap) {
                     ProgressView()

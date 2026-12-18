@@ -831,8 +831,8 @@ private struct SlashPermissionsView: View {
         do {
             _ = try await api.nativeSetApproval(id: session.id, approval: id)
             selected = id
-        } catch {
-            if !Task.isCancelled { error = error.riffetMessage }
+        } catch let caught {
+            if !Task.isCancelled { error = caught.riffetMessage }
         }
         pending = false
     }

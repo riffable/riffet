@@ -328,21 +328,23 @@ private struct CommandBlockRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private func statusStyle(_ status: String) -> (label: String, color: Color) {
+        switch status {
+        case "completed": return (THL10n.text("已完成"), palette.success)
+        case "failed": return (THL10n.text("失败"), palette.danger)
+        case "running": return (THL10n.text("运行中"), palette.accent)
+        default: return (status, palette.fg3)
+        }
+    }
+
     @ViewBuilder
     private func StatusBadge(status: String) -> some View {
-        let label: String
-        let color: Color
-        switch status {
-        case "completed": label = THL10n.text("已完成"); color = palette.success
-        case "failed": label = THL10n.text("失败"); color = palette.danger
-        case "running": label = THL10n.text("运行中"); color = palette.accent
-        default: label = status; color = palette.fg3
-        }
-        Text(label)
-            .riffetFont(.caption).foregroundStyle(color)
+        let style = statusStyle(status)
+        Text(style.label)
+            .riffetFont(.caption).foregroundStyle(style.color)
             .padding(.horizontal, THMetrics.badgeHorizontal)
             .padding(.vertical, THMetrics.badgeVertical)
-            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: THMetrics.badgeRadius, style: .continuous))
+            .background(style.color.opacity(0.14), in: RoundedRectangle(cornerRadius: THMetrics.badgeRadius, style: .continuous))
     }
 }
 

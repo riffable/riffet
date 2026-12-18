@@ -62,6 +62,7 @@ enum SendLater {
     }
 
     /// Creates the follow-up on the session's owning server. Throws so the composer can keep the draft.
+    @MainActor
     static func schedule(attempt: SendLaterDraft, workbench: Workbench, sessionID: String, prompt: String,
                          attachments: [Attachment], references: [PromptContextReference], at: Date) async throws {
         let serverID = workbench.serverOf(sessionID)
