@@ -847,11 +847,15 @@ fun SessionScreen(
             ),
         )
     }
-    val fallbackNotice = (status?.modelFallback ?: control?.modelFallback)?.let { fb ->
+    // `control` belongs to the single open lane and rides in the same atomic OpenSessionState as
+    // sessionId; during the one-frame navigation hand-off that lane is still the previous session's,
+    // so gate on this screen's lane to keep its fallback/approval warning from bleeding over.
+    val laneControl = openSession.value.control?.takeIf { openSession.value.sessionId == current.id }
+    val fallbackNotice = (status?.modelFallback ?: laneControl?.modelFallback)?.let { fb ->
         val text = fb.reason?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.session_model_fallback, fb.model)
         FeedbackValue("fallback:${fb.model}:$text", SessionBanner("notice", text, SettingsNoticeKind.WARNING))
     }
-    val approvalWarningNotice = (status?.approvalWarning ?: control?.approvalWarning)?.values?.firstOrNull { it.isNotBlank() }?.let { warn ->
+    val approvalWarningNotice = (status?.approvalWarning ?: laneControl?.approvalWarning)?.values?.firstOrNull { it.isNotBlank() }?.let { warn ->
         FeedbackValue("approvalWarn:$warn", SessionBanner("notice", warn, SettingsNoticeKind.WARNING))
     }
     val bannerSource = listOfNotNull(

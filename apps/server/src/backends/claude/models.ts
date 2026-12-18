@@ -37,10 +37,46 @@ export function isClaudeModelAlias(model: string): boolean {
   return CLAUDE_ALIAS_IDS.has(claudeModelBase(parseNativeModelSelection(model).model).toLowerCase());
 }
 
+/** Whether a 4-digit MMDD token is a plausible date (yearless, so February allows 29). */
+function validMonthDay(digits: string): boolean {
+  const month = Number(digits.slice(0, 2));
+  const day = Number(digits.slice(2, 4));
+  if (month < 1 || month > 12 || day < 1) return false;
+  const days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= days[month - 1]!;
+}
+
+/** Whether a 6-digit YYMMDD token is a real calendar date, leap years included. */
+function validYearMonthDay(digits: string): boolean {
+  const year = 2000 + Number(digits.slice(0, 2));
+  const month = Number(digits.slice(2, 4));
+  const day = Number(digits.slice(4, 6));
+  if (month < 1 || month > 12 || day < 1) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/**
+ * Gateway ids date their snapshots in several shapes: the CLI's 8-digit YYYYMMDD, the relay's
+ * 6-digit YYMMDD and 4-digit MMDD. Only plausible calendar tokens are dropped, so a build number
+ * like `2024` or an impossible date like `0231` stays part of the id.
+ */
+function stripDateSnapshot(id: string): string {
+  return id
+    .replace(/-\d{8}$/, '')
+    .replace(/-(\d{6})$/, (whole, digits: string) => (validYearMonthDay(digits) ? '' : whole))
+    .replace(/-(\d{4})$/, (whole, digits: string) => (validMonthDay(digits) ? '' : whole));
+}
+
 function canonicalClaudeIdentity(model: string): string {
   const base = claudeModelBase(parseNativeModelSelection(model).model).toLowerCase();
   const withoutNamespace = base.includes('/') ? base.slice(base.lastIndexOf('/') + 1) : base;
-  return withoutNamespace.replace(/-\d{8}$/, '');
+  // Relays spell the same release with dots, underscores and dashes (v4.1 vs v4-1).
+  const normalized = withoutNamespace.replace(/[._]/g, '-');
+  // Only the Anthropic-protocol route suffix is stripped. `-codex`/`-openai` are deliberately kept:
+  // they can be part of a real model family (`gpt-5-codex`), and stripping them could hide a fallback.
+  const withoutRoute = normalized.replace(/-(claude|anthropic)$/, '');
+  return stripDateSnapshot(withoutRoute);
 }
 
 /** Whether two non-alias Claude model strings name the same concrete model (ignoring namespaces, parameters and date snapshots). */
