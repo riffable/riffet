@@ -144,6 +144,13 @@ fun isAgentCallRow(data: JsonObject): Boolean {
     return state in TERMINAL_CALL_STATES
 }
 
+/**
+ * Item-level predicate for native hosts. Passing [TimelineItem.Tool.event.data] (a heterogeneous
+ * [JsonObject]) across the Swift/ObjC boundary to [isAgentCallRow] forces an unconditional
+ * dictionary bridge whose per-value cast can abort; reading the map here stays inside Kotlin.
+ */
+fun isAgentCallToolItem(item: TimelineItem.Tool): Boolean = isAgentCallRow(item.event.data)
+
 data class AgentCallRowProjection(
     /** `"call"` or `"wait"` */
     val kind: String,

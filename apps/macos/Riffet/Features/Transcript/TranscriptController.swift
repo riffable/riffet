@@ -827,12 +827,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             readsStale = (row as? TimelineRowSingle)?.item is TimelineItemTool
             if let single = row as? TimelineRowSingle {
                 unconfirmedStop = turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget)
-                if let tool = single.item as? TimelineItemTool, isAgentCallRow(data: tool.event.data) {
+                if let tool = single.item as? TimelineItemTool, isAgentCallToolItem(item: tool) {
                     rowCallKey = callStateKey
                 }
             } else if let process = row as? TimelineRowProcess {
                 unconfirmedStop = turnMatchesStopTarget(process.turnKey, target: unconfirmedStopTarget)
-                if process.items.contains(where: { ($0 as? TimelineItemTool).map { isAgentCallRow(data: $0.event.data) } == true }) {
+                if process.items.contains(where: { ($0 as? TimelineItemTool).map { isAgentCallToolItem(item: $0) } == true }) {
                     rowCallKey = callStateKey
                 }
             }
