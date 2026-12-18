@@ -1,6 +1,6 @@
 # Riffet 后台虚拟屏 H.264 推流技术设计（Phase 2）
 
-日期：2026-12-17。状态：设计稿，尚未实现。范围：`apps/mobile/t2-daemon`、`apps/mobile/androidApp` 的 `VirtualScreenPlugin` 与 `WirelessAdbBootstrap`、`apps/mobile/t2-wireless` 的 `T2LocalClient`、`apps/server` 的 `t2-bridge.ts` 与设备路由、内置插件 `plugins/riffet/mobile-virtual-screen`（`channel.ts` / `protocol.ts` / `web/VirtualScreenPanel.tsx`）。关联文档：[DEVICES.md](DEVICES.md) §3/§5（DeviceChannel 与 T2）、[MOBILE-PLUGINS.md](MOBILE-PLUGINS.md) §2（端侧内核与插件边界）、[design/channels.md](design/channels.md)（插件通道生命周期）。
+日期：2026-12-17。状态：设计稿，尚未实现。范围：`apps/mobile/t2-daemon`、`apps/mobile/androidApp` 的 `VirtualScreenPlugin` 与 `WirelessAdbBootstrap`、`apps/mobile/t2-wireless` 的 `T2LocalClient`、`apps/server` 的 `t2-bridge.ts` 与设备路由、内置插件 `plugins/riffet/mobile-virtual-screen`（`channel.ts` / `protocol.ts` / `web/VirtualScreenPanel.tsx`）。关联文档：[DEVICES.md](../DEVICES.md) §3/§5（DeviceChannel 与 T2）、[MOBILE-PLUGINS.md](../MOBILE-PLUGINS.md) §2（端侧内核与插件边界）、[channels.md](channels.md)（插件通道生命周期）。
 
 本文设计「画面从 Android 设备到浏览器 canvas」这一段，覆盖两个目标：**副屏**（后台 `VirtualDisplay`，`target: 'virtual'`，displayId 为守护进程分配的 N）与**主屏**（`displayId = 0`，`target: 'main'`）。Web 右侧栏面板从单一的「后台副屏」升级为统一的 **「手机屏幕」** 实时预览与操控面，顶部用分段切换在主屏/副屏之间切换，两条目标共用同一套 VS2 管线、canvas 渲染器与触摸/按键路径。Agent 的 `device_virtual_observe` 截图、`device_virtual_act` 批操作继续走现有 Pull 通道，不被推流替换；副屏两者如何共用同一个 `VirtualDisplay` 是 §3.1 的重点，主屏的两条运输层（shell 镜像 / 无障碍兜底）见 §3.6。
 
@@ -162,7 +162,7 @@ P2 的量化验收门槛统一列在 §7.3。
 | `virtual-screen` 插件 | 内置插件 | `live` 通道升级为文本控制 + 二进制媒体；触摸指针消息；协商与降级 |
 | `VirtualScreenPanel` | 插件 Web | WebCodecs 画布、实时指针、降级提示 |
 
-守护进程仍通过无线调试的 shell 通道由 `WirelessAdbBootstrap` 拉起，不新增任何手机端动态代码加载；编码器是 Android 系统 `MediaCodec`，不属于下载的 `.dex`/原生脚本，符合 [MOBILE-PLUGINS.md](MOBILE-PLUGINS.md) §2.0 的红线。
+守护进程仍通过无线调试的 shell 通道由 `WirelessAdbBootstrap` 拉起，不新增任何手机端动态代码加载；编码器是 Android 系统 `MediaCodec`，不属于下载的 `.dex`/原生脚本，符合 [MOBILE-PLUGINS.md](../MOBILE-PLUGINS.md) §2.0 的红线。
 
 ### 2.4 统一目标模型：`target: 'main' | 'virtual'`
 
@@ -297,13 +297,13 @@ READY JSON 增加 `"media": true` 与协议版本 `"vstream": 2`（不新增端�
 1. 首选 `DisplayManager.createVirtualDisplay("RiffetMainMirror", w, h, dpi, encoderSurface, VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR | ...)`：`AUTO_MIRROR` 让该 VD 镜像默认 display，输出面直接是编码器 `InputSurface`，与副屏共用同一个 `ScreenEncoder`、VS2 帧和背压逻辑。尺寸取主屏真实分辨率并按 §3.4 对齐；flag 组合同样走现有的分层降级（先带 trusted/own 相关位，失败退到 `AUTO_MIRROR` 基础位）。
 2. `AUTO_MIRROR` 被某 ROM 拒绝或镜像出来是黑帧时，用 SurfaceControl 隐藏 API 反射（scrcpy 同类路径）：`SurfaceControl.createDisplay(name, secure)` → `setDisplaySurface(token, encoderSurface)` → 设置 layerStack/镜像 display 0，停止时 release/destroyDisplay。反射方法名按 Android 14/15/16 与厂商差异做能力探测，全部失败则该机型 Tier A 不可用。
 
-输入侧把 `InputInjector` 的 displayId 参数从固定 `screen.displayId` 改为按 target 传入 `0`；`pointer.down/move/up`、`key`、`text`、导航动作都能注入主屏。主屏关闭/锁定时镜像为黑或停在锁屏：Power/Wake 按钮发 `KEYCODE_WAKEUP`（224）唤醒；检测到 `Display.STATE_OFF` 或锁屏时，面板提示「请在手机上解锁」，不实现 PIN 解锁（与 [DEVICES.md](DEVICES.md) §4「锁屏解锁可选、默认关闭」一致）。
+输入侧把 `InputInjector` 的 displayId 参数从固定 `screen.displayId` 改为按 target 传入 `0`；`pointer.down/move/up`、`key`、`text`、导航动作都能注入主屏。主屏关闭/锁定时镜像为黑或停在锁屏：Power/Wake 按钮发 `KEYCODE_WAKEUP`（224）唤醒；检测到 `Display.STATE_OFF` 或锁屏时，面板提示「请在手机上解锁」，不实现 PIN 解锁（与 [DEVICES.md](../DEVICES.md) §4「锁屏解锁可选、默认关闭」一致）。
 
 **Tier B：仅无障碍时的零设置兜底（低帧率 JPEG）。**
 
 设备没有配对无线调试、T2 守护进程起不来，但 `riffet.mobile.screen-agent` 无障碍能力可用时（`DeviceCapability.SCREEN_OBSERVE`/`SCREEN_ACT`），主屏模式自动落到现有视觉通道：
 
-- 画面：服务端按约 333 ms 最小间隔（`AccessibilityService.takeScreenshot` 的平台限制，见 [DEVICES.md](DEVICES.md) §2）调用 `screen-agent.capture_frame`（maxEdge 默认 1024、JPEG），经 `plugin.call`/`DeviceChannel` 回来，走 §5.2 的 JPEG 渲染档；实测目标 3–5 fps，不承诺 H.264 延迟。
+- 画面：服务端按约 333 ms 最小间隔（`AccessibilityService.takeScreenshot` 的平台限制，见 [DEVICES.md](../DEVICES.md) §2）调用 `screen-agent.capture_frame`（maxEdge 默认 1024、JPEG），经 `plugin.call`/`DeviceChannel` 回来，走 §5.2 的 JPEG 渲染档；实测目标 3–5 fps，不承诺 H.264 延迟。
 - 输入：`pointer` 事件在服务端翻译成 `act_gestures` 的离散手势（down/move/up 按采样合并成一条路径，或直接用 `tap`/`arc_drag`）；Back/Home/Recents/通知栏走 `screen-agent` 的全局动作（`GLOBAL_ACTION_BACK/HOME/RECENTS/NOTIFICATIONS`）。实时性明显低于 Tier A，面板显示「基础模式（无障碍）」档位标记。
 - 该档不新增 Android 代码，只在服务端 `MediaHub` 之外加一个 `AccessibilityScreenPump`（复用 `T2Bridge.relayPluginOp` 同款 `DeviceChannel.call`），通道消息仍带 `target:'main'`，Web 控件布局完全相同。
 
@@ -582,7 +582,7 @@ MediaHub（apps/server/src/riffet-mcp/media-hub.ts）
 - `plugins/riffet/mobile-virtual-screen/channel.ts`：泵改为「定时触发 + 在途单帧」流水线（采集在途时到点只标记不并发，避免请求堆叠），间隔默认降到 80 ms（约 12 fps），`bufferedAmount` 阈值按字节/帧双重判断；支持服务端下发 `quality/maxEdge` 自适应。
 - `web/VirtualScreenPanel.tsx`：二进制 JPEG 走 `createImageBitmap(new Blob([bytes], {type:'image/jpeg'}))` 再 draw 到 canvas 或维持 `<img>` 但去掉 Base64/data URL；先做 rAF 最新帧替换。
 - `apps/server/src/riffet-mcp/t2-bridge.ts` 与 `VirtualScreenPlugin.kt`：capture 结果增加分段时间戳（守护进程采集完成时间、App 收到时间），随 receipt 回传；服务端记录 capture/relay/fanout 耗时直方图。
-- 新增基准脚本（如 `scripts/bench-virtual-screen.mjs`）：对一台 adb 设备连续采集 N 帧，输出 FPS、各段 P50/P95、码率；5G 路径用网络损伤工具（tc/netem 或等价手段）模拟。
+- 新增基准脚本（如 <!-- doc-paths:off -->`scripts/bench-virtual-screen.mjs`<!-- doc-paths:on -->，设计稿规划、尚未实现）：对一台 adb 设备连续采集 N 帧，输出 FPS、各段 P50/P95、码率；5G 路径用网络损伤工具（tc/netem 或等价手段）模拟。
 - 开关：`RIFFET_VIRTUAL_SCREEN_PUMP_INTERVAL_MS` 等环境变量可回退旧节拍；不改变任何鉴权与安全逻辑。
 
 验收：adb/LAN 实测稳定 10–15 fps；5G 中继 8–12 fps；给出 P0/P1 同机对比的延迟分解报告；`pnpm check:modules`、插件 vitest、t2-daemon 单测全绿。
@@ -636,7 +636,7 @@ plugins/riffet/mobile-virtual-screen/
 
 ### 7.3 M3：硬化、MSE 与双路快照
 
-- `web/vstream/MseStage.ts`：fMP4 封装与 MSE 降级档（含 iOS Safari 验证）。
+- <!-- doc-paths:off -->`web/vstream/MseStage.ts`<!-- doc-paths:on -->（设计稿规划路径，尚未实现）：fMP4 封装与 MSE 降级档（含 iOS Safari 验证）。
 - GL 双路 `GlSurfaceRouter`：推流与快照同时进行，设备端 1 Hz 安全亮度探测，消除 observe 插入停顿。
 - 540p 降档与多分辨率阶梯；60 fps 档按机型热/功耗开放。
 - 多观看者 QoE 调度（按 viewer 链路独立丢帧策略的实测调参）。

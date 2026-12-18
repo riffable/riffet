@@ -138,7 +138,7 @@
 
 ### 4.2 市场插件：`riffet.mobile-turn-game`（纯服务端 / 已迁入官方插件仓）
 
-`riffet.mobile-turn-game` 已从主仓内置插件迁出，现位于官方可选插件仓 [`riffable/riffet-plugins`](https://github.com/riffable/riffet-plugins) 的 `plugins/mobile-turn-game/`，在该仓独立定版本、打 tag、发 Release；主仓只保留市场索引记录 [`site/plugins/registry/riffet.mobile-turn-game.json`](../site/plugins/registry/riffet.mobile-turn-game.json)（`releases.repository` / `tag: mobile-turn-game`）。它不再出现在 `plugins/index.ts#builtinPlugins` 中，与主仓内置的 `riffet.mobile-reflex`、`riffet.mobile-virtual-screen` 分开维护。
+`riffet.mobile-turn-game` 已从主仓内置插件迁出，现位于官方可选插件仓 [`riffable/riffet-plugins`](https://github.com/riffable/riffet-plugins) 的 <!-- doc-paths:off -->`plugins/mobile-turn-game/`<!-- doc-paths:on -->，在该仓独立定版本、打 tag、发 Release；主仓只保留市场索引记录 [`site/plugins/registry/riffet.mobile-turn-game.json`](../site/plugins/registry/riffet.mobile-turn-game.json)（`releases.repository` / `tag: mobile-turn-game`）。它不再出现在 `plugins/index.ts#builtinPlugins` 中，与主仓内置的 `riffet.mobile-reflex`、`riffet.mobile-virtual-screen` 分开维护。
 
 - **零 Android 端垂直代码**：移除原 Android `:plugins:turn-game` 模块与官方设置页中的「卡牌游戏 / 允许的游戏」入口。
 - **插件自治**：
@@ -167,4 +167,4 @@
 
 1. **Track A（Mobile 通用能力下沉）**：在 `:plugins:screen-agent` 实现 `capture_frame`、`wait_visual`、`act_gestures`、`status` 与通用 `LumaCondition`（零业务词），补全 `commonTest` 单测。
 2. **Track B（Android Host & UI 收敛）**：移除 `:plugins:turn-game` 模块及所有引用（`settings.gradle.kts`、`:androidApp`、`MobilePluginManager`、`RiffetDevice`、`DeviceChannel`、`DevicesSection`、双语 strings）；按 §4.1 重组 `DevicesSection`（通知读取归回系统能力、去掉“场景能力”与“卡牌游戏”）。
-3. **Track C（Server 插件纯化为市场形态并迁出主仓）**：`mobile-turn-game` 改为调用 `riffet.mobile.screen-agent` 通用接口，内置/自定义 `GameProfile` 存储到服务端 `host.stateDir()`，单测与说明同步更新；随后整体迁入 `riffable/riffet-plugins` 的 `plugins/mobile-turn-game`（独立版本与 Release），从 `plugins/index.ts#builtinPlugins` 删除，并在主仓新增 `site/plugins/registry/riffet.mobile-turn-game.json` 市场索引。`riffet.mobile-reflex` 与 `riffet.mobile-virtual-screen` 仍作为内置插件留在主仓。
+3. **Track C（Server 插件纯化为市场形态并迁出主仓）**：`mobile-turn-game` 改为调用 `riffet.mobile.screen-agent` 通用接口，内置/自定义 `GameProfile` 存储到服务端 `host.stateDir()`，单测与说明同步更新；随后整体迁入 `riffable/riffet-plugins` 的 <!-- doc-paths:off -->`plugins/mobile-turn-game`<!-- doc-paths:on -->（独立版本与 Release），从 `plugins/index.ts#builtinPlugins` 删除，并在主仓新增 `site/plugins/registry/riffet.mobile-turn-game.json` 市场索引。`riffet.mobile-reflex` 与 `riffet.mobile-virtual-screen` 仍作为内置插件留在主仓。
