@@ -540,8 +540,8 @@ internal fun TerminalScreen(
                     connection.requestSize(fitCols, fitRows)
                 }
 
-                val cols = paneCols ?: fitCols
-                val rows = paneRows ?: fitRows
+                // The socket drops its lease and metadata on exit. The last frame remains scrollable.
+                val cols = surface.columns
                 // Owner: the pane is being sized to fit at the base size. Viewer: shrink to the pane's width.
                 val autoFontSp = if (mine || cols <= fitCols) BASE_FONT_SP else maxOf(MIN_FONT_SP, BASE_FONT_SP * fitCols / cols)
                 val fontSp = (autoFontSp * userFontScale).coerceIn(MIN_FONT_SP, MAX_FONT_SP)

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -58,6 +59,9 @@ import riffet.terminal.WcWidth
 class TerminalSurfaceState(val emulator: TerminalEmulator, private val owner: CoroutineScope? = null) {
     var screen: TerminalFrame by mutableStateOf(TerminalFrame.of(emulator, 0L))
         private set
+
+    /** The viewport follows the displayed grid without recomposing for every output frame. */
+    val columns by derivedStateOf { screen.columns }
 
     val frame: Long get() = screen.frame
 
