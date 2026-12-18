@@ -33,7 +33,8 @@ export default function BrowserPanel({ context }: ViewProps) {
 
 function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visible: boolean; signal: AbortSignal }) {
   const m = useMessages(catalogs);
-  const { ui, navigation } = usePluginHost();
+  const { ui, navigation, request } = usePluginHost();
+  const channelUrl = request.channelUrl?.(BROWSER_LIVE_CHANNEL, sessionId) ?? socketUrl(sessionId);
   const [state, setState] = useState<BrowserLiveState>();
   const [error, setError] = useState<string>();
   const [address, setAddress] = useState('');
@@ -74,7 +75,7 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
     let retry: number | undefined;
     let delay = 1000;
     const connect = () => {
-      const ws = new WebSocket(socketUrl(sessionId));
+      const ws = new WebSocket(channelUrl);
       ws.binaryType = 'arraybuffer';
       socket.current = ws;
       ws.onopen = () => { delay = 1000; };
@@ -97,7 +98,7 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
     const stop = () => { closed = true; window.clearTimeout(retry); socket.current?.close(); socket.current = undefined; };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
-  }, [sessionId, visible, signal, draw]);
+  }, [channelUrl, visible, signal, draw]);
 
   const active = state?.tabs.find((tab) => tab.active);
   useEffect(() => { if (!editing) setAddress(active?.url ?? ''); }, [active?.url, editing]);

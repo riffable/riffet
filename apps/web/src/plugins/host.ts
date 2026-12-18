@@ -11,7 +11,7 @@ import { Notice } from '@/components/ui/notice';
 import { Progress } from '@/components/ui/progress';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { Tip } from '@/components/ui/tooltip';
-import { api, attachmentPath, HttpError, request, sessionMediaUrl, sessionOutlineUrl, sessionRunsUrl, sessionTimelineUrl, sessionTurnSummaryUrl, type ForkSessionResult } from '@/lib/api';
+import { api, attachmentPath, HttpError, pluginChannelSocketUrl, request, sessionMediaUrl, sessionOutlineUrl, sessionRunsUrl, sessionTimelineUrl, sessionTurnSummaryUrl, type ForkSessionResult } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { textOf } from '@/lib/errors';
@@ -274,6 +274,7 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
       get: (path, { signal }: { signal?: AbortSignal } = {}) => request(allowedRequestPath(path, access), { ...(signal ? { signal } : {}) }),
       post: (path, body, { signal }: { signal?: AbortSignal } = {}) =>
         request(allowedRequestPath(path, access), { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}) }),
+      ...(pluginId ? { channelUrl: (name: string, targetSessionId: string) => pluginChannelSocketUrl(pluginId, name, targetSessionId) } : {}),
     },
     settings: {
       get: readSettings,

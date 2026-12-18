@@ -35,3 +35,4 @@ Agent 与用户共用的托管浏览器：服务端用 playwright-core 驱动 Ch
 - 登录页拒绝浏览器、标签页关不掉、滚动跟不上：历史修复集中在 `act.ts` 与 `browsers.ts`，先复现再改。
 - 时间线里截图缺失：看 `tools.ts#toolGroup` 返回的图片内容是否被带出。
 - 浏览器启动失败：`page.ts` 里的浏览器状态与 `engine.ts#browserChoice` 的选择结果。
+- 面板空白且地址栏禁用（如 Antigravity、`pi`、插件 Agent 或互联服务器会话）：Web 面板须经 `PluginHost.request.channelUrl`（`apps/web/src/lib/api.ts#pluginChannelSocketUrl`）构造 `live` 频道地址，携带 `?features=` 与多服务器路由前缀，避免握手被会话可见性钩子以 404 拒绝。

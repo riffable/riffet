@@ -38,7 +38,7 @@ import type {
 } from '@contracts';
 import { boundedCache } from './bounded-cache';
 import { registerBounded } from './cache-registry';
-import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_NO_REPLIES_PROTOCOL } from '@contracts';
+import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CHANNEL_ROUTE, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_NO_REPLIES_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
@@ -1129,6 +1129,14 @@ export function listsSocketUrl(serverId?: string): string {
 /** The entry workbench appearance command channel (C-class, entry-local). */
 export function workbenchAppearanceSocketUrl(): string {
   const url = new URL('/api/workbench/appearance', window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
+}
+
+/** WebSocket URL for a plugin's per-session channel, routed to the session's server with client capabilities. */
+export function pluginChannelSocketUrl(pluginId: string, name: string, sessionId: string): string {
+  const route = `${PLUGIN_CHANNEL_ROUTE(pluginId, name)}?sessionId=${encodeURIComponent(sessionId)}`;
+  const url = new URL(withClientFeatures(serverPath(route, serverOfObject(sessionId))), window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.toString();
 }

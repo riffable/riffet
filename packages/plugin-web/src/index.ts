@@ -202,6 +202,11 @@ export interface RequestOptions { signal?: AbortSignal }
 export interface RequestService {
   get<T>(path: string, options?: RequestOptions): Promise<T>;
   post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T>;
+  /**
+   * WebSocket URL for one of this plugin's per-session channels (`contributes.channels`), routed to
+   * the session's server with the client's declared feature capabilities. Added 2026-12: absent from an older host.
+   */
+  channelUrl?(name: string, sessionId: string): string;
 }
 
 /** The settings keys declared in `WebPlugin.access.settings`, shared with the rest of the app. */

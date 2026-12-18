@@ -119,7 +119,8 @@ export default function VirtualScreenPanel({ context }: ViewProps) {
 
 function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible: boolean; signal: AbortSignal }) {
   const m = useMessages(catalogs);
-  const { ui } = usePluginHost();
+  const { ui, request } = usePluginHost();
+  const channelUrl = request.channelUrl?.(CHANNEL_NAME, sessionId) ?? socketUrl(sessionId);
   const [status, setStatus] = useState<StatusMessage | null>(null);
   const [frameReady, setFrameReady] = useState(false);
   const [frameSecure, setFrameSecure] = useState(false);
@@ -257,7 +258,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     };
 
     const connect = () => {
-      const ws = new WebSocket(socketUrl(sessionId));
+      const ws = new WebSocket(channelUrl);
       socket.current = ws;
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
@@ -365,7 +366,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
-  }, [sessionId, visible, signal, send, applyTarget, updateMediaCodec]);
+  }, [channelUrl, visible, signal, send, applyTarget, updateMediaCodec]);
 
   // Match the capture edge to the actual stage long edge using ResizeObserver's contentRect (zero forced reflow).
   useEffect(() => {

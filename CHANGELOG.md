@@ -49,6 +49,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - A linked server whose tunnel is reset during the TLS handshake no longer crashes the server after startup; it logs the link error and retries.
 - `riffet status` no longer fails after crash-loop protection writes its guard record.
 - Fixed a false “model fell back to …” warning when a gateway reports the configured model under a different spelling, date snapshot, or Anthropic route suffix; on phones the warning also stays scoped to its own conversation while switching.
+- Fixed the web Browser and Phone Screen side panels showing blank with a disabled address bar in Antigravity, pi, plugin-Agent, task-workspace, or linked-server conversations.
 
 ## 0.15.0 - 2026-12-16
 

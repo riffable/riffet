@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILE_BUDGET } from '@contracts';
-import { api, apiFor, attachmentPath, CLIENT_FEATURES, HttpError, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
+import { api, apiFor, attachmentPath, CLIENT_FEATURES, HttpError, pluginChannelSocketUrl, restoreContext, restoreNewSessionContext, mergeRestoredReferences, listNativeCreateRequests, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, withClientFeatures } from './api';
+import { forgetServer, locate } from './server-routing';
 import { acknowledgeRecoveredCreationDraft, creationDraftKey } from '../app/session/composerDraft';
 
 beforeEach(() => {
@@ -275,5 +276,24 @@ describe('projectless request contract', () => {
     expect(url.searchParams.get('features')).toBe(CLIENT_FEATURES);
     expect(url.searchParams.get('path')).toBe('a#b.md');
     expect(url.hash).toBe('#L2');
+  });
+
+  it('routes plugin channel WebSocket URLs to the session server with client capabilities', () => {
+    vi.stubGlobal('window', { location: { href: 'https://riffet.test/sessions/s1' } });
+    try {
+      const local = new URL(pluginChannelSocketUrl('riffet.browser', 'live', 'session-local'));
+      expect(local.protocol).toBe('wss:');
+      expect(local.pathname).toBe('/api/integrations/riffet.browser/channels/live');
+      expect(local.searchParams.get('sessionId')).toBe('session-local');
+      expect(local.searchParams.get('features')).toBe(CLIENT_FEATURES);
+
+      locate(['session-remote'], 'peer-1');
+      const remote = new URL(pluginChannelSocketUrl('riffet.browser', 'live', 'session-remote'));
+      expect(remote.pathname).toBe('/api/servers/peer-1/integrations/riffet.browser/channels/live');
+      expect(remote.searchParams.get('sessionId')).toBe('session-remote');
+      expect(remote.searchParams.get('features')).toBe(CLIENT_FEATURES);
+    } finally {
+      forgetServer('peer-1');
+    }
   });
 });
