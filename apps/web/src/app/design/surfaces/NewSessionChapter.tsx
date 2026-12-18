@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { QuickAction } from '../../QuickAction';
 import { useLingui } from '@lingui/react/macro';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconHistory, IconSquareTerminal, IconTerminal } from '@/components/icons';
@@ -16,19 +16,6 @@ function ProjectChip({ name }: { name: string }) {
     <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-2 text-xs text-fg-2">
       <IconFolderClosed className="size-3.5 shrink-0 text-fg-3" />
       <span className="min-w-0 truncate font-medium">{name}</span>
-    </span>
-  );
-}
-
-/** A start-page shortcut, drawn from `QuickAction` in `ProjectHome.tsx`. */
-function QuickAction({ icon, title, note }: { icon: ReactNode; title: string; note?: string }) {
-  return (
-    <span className="flex min-w-0 items-center gap-3 rounded-xl border border-line bg-elevated px-3.5 py-3 text-left">
-      <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-fg-2 [&_svg]:size-4">{icon}</span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-sm font-medium text-fg">{title}</span>
-        {note && <span className="truncate text-xs text-fg-3">{note}</span>}
-      </span>
     </span>
   );
 }
@@ -170,10 +157,10 @@ function Entries() {
   return (
     <div className="grid gap-6 md:grid-cols-2">
       <Specimen name={t`快捷入口`} prop="QuickAction">
-        <div className="grid w-full gap-2">
-          <QuickAction icon={<IconTerminal />} title="Shell" />
-          <QuickAction icon={<IconColumns2 />} title={t`并行尝试`} note={t`各自在独立 Worktree`} />
-          <QuickAction icon={<IconHistory />} title={t`继续终端会话`} />
+        <div className="grid w-full gap-2 sm:grid-cols-3">
+          <QuickAction onClick={() => {}} icon={<IconTerminal />} title={t`Shell 终端`} />
+          <QuickAction onClick={() => {}} icon={<IconColumns2 />} title={t`并行尝试`} note={t`各自在独立 Worktree`} />
+          <QuickAction onClick={() => {}} icon={<IconHistory />} title={t`继续终端会话`} />
         </div>
       </Specimen>
       <Specimen name={t`最近会话`} prop={t`仅手机`}>

@@ -629,6 +629,10 @@ msgstr "Shell Integration"
 msgid "Shell 环境"
 msgstr "Shell environment"
 
+#: src/app/design/surfaces/NewSessionChapter.tsx
+msgid "Shell 终端"
+msgstr "Shell terminal"
+
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "Shell 预设"
 msgstr "Shell profiles"
@@ -783,7 +787,7 @@ msgstr "Seven overlays, each for one purpose. One action shows one overlay; it o
 
 #: src/app/design/surfaces/NewSessionChapter.tsx
 msgid "三列卡片，手机折叠为一行标题"
-msgstr "Three-column cards, collapsed to a single title row on mobile"
+msgstr "Three cards, collapsed under one heading on phones"
 
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "三条原则与设计决定"

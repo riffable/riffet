@@ -627,6 +627,10 @@ msgstr ""
 msgid "Shell 环境"
 msgstr ""
 
+#: src/app/design/surfaces/NewSessionChapter.tsx
+msgid "Shell 终端"
+msgstr ""
+
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "Shell 预设"
 msgstr ""
