@@ -410,7 +410,13 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
     const files: Array<{ path: string; content: string; language?: ExtensionDocument['language'] }> = [
       { path: `riffet:pack/${pack.id}/SKILL.md`, content: pack.skillText },
     ];
-    if (pack.memoryText) files.push({ path: `riffet:pack/${pack.id}/memory.md`, content: pack.memoryText });
+    if (pack.memoryFiles?.length) {
+      for (const mem of pack.memoryFiles) {
+        files.push({ path: `riffet:pack/${pack.id}/${mem.path}`, content: mem.content });
+      }
+    } else if (pack.memoryText) {
+      files.push({ path: `riffet:pack/${pack.id}/memory.md`, content: pack.memoryText });
+    }
     register({
       key: `skill:pack:${pack.id}`,
       kind: 'skill',
@@ -423,8 +429,19 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
   }
 
   // 3. Built-in Riffet system rules & operational guides
+  register({
+    key: 'rule:assistant',
+    kind: 'rule',
+    name: 'riffet:assistant-rules',
+    activation: 'assistant',
+    description: '个人助理默认规则模版（写入助理目录的 AGENTS.md 初始内容）。',
+    sourcePath: 'riffet:rules/assistant.en.md',
+    files: [
+      { path: 'riffet:rules/assistant.en.md', content: rawPromptSource('assistant.en') },
+      { path: 'riffet:rules/assistant.zh.md', content: rawPromptSource('assistant.zh') },
+    ],
+  });
   const ruleEntries: Array<{ key: string; name: string; activation: RiffetActivation; description: string; source: Parameters<typeof rawPromptSource>[0]; path: string }> = [
-    { key: 'rule:assistant', name: 'riffet:assistant-rules', activation: 'assistant', description: '个人助理默认规则模版（写入助理目录的 AGENTS.md 初始内容）。', source: 'assistant', path: 'riffet:rules/assistant.md' },
     { key: 'rule:assistant-system', name: 'riffet:assistant-system', activation: 'assistant', description: '个人助理系统提示词，约束记忆、委托、工具调用与安全边界。', source: 'assistant-system', path: 'riffet:rules/assistant-system.md' },
     { key: 'rule:quick-chat', name: 'riffet:quick-chat-system', activation: 'auto', description: '快速对话模式的内置系统提示词。', source: 'quick-chat-system', path: 'riffet:rules/quick-chat-system.md' },
     { key: 'rule:task-verify', name: 'riffet:task-verify', activation: 'task', description: '任务看板自动核验阶段的提示词与核验规范。', source: 'task-verify', path: 'riffet:rules/task-verify.md' },

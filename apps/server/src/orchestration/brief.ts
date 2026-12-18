@@ -1,4 +1,6 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { samePromptText, type GitStatus, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import { resolvePromptLanguage } from '../locale.js';
 import { briefPart, type BriefLanguage, type BriefPart } from '../prompts/index.js';
 import type { IdentifiedSession } from '../session-identity.js';
 import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
@@ -232,13 +234,16 @@ export function continuationSection(language: BriefLanguage, kind: 'fork' | 'han
 }
 
 /** Every changed file with its line counts, as the tree stands now. */
-function changedFiles(status: GitStatus | undefined, limit: number): string[] {
+function changedFiles(status: GitStatus | undefined, limit: number, language: BriefLanguage = 'en'): string[] {
   if (!status?.entries.length) return [];
   const lines = status.entries.slice(0, limit).map(entry => {
     const counts = entry.added !== undefined || entry.removed !== undefined ? ` (+${entry.added ?? 0} -${entry.removed ?? 0})` : '';
     return `- ${entry.index}${entry.worktree} ${entry.path}${counts}`;
   });
-  if (status.entries.length > limit) lines.push(`- …另有 ${status.entries.length - limit} 个文件`);
+  if (status.entries.length > limit) {
+    const rest = status.entries.length - limit;
+    lines.push(language === 'zh' ? `- …另有 ${rest} 个文件` : `- …and ${rest} more file(s)`);
+  }
   return lines;
 }
 
@@ -253,6 +258,12 @@ function keepLatest(items: string[], budget: number, size: (item: string) => num
   return { kept, omitted: items.length - kept.length };
 }
 
+export interface BriefLanguageOptions {
+  headers?: IncomingHttpHeaders;
+  ownerLocale?: string;
+  fallback?: BriefLanguage;
+}
+
 /**
  * The context a new conversation starts from when it continues another one — a fork, or a handoff
  * when no model is set to write one. No backend can read another's transcript, so continuity is
@@ -260,9 +271,9 @@ function keepLatest(items: string[], budget: number, size: (item: string) => num
  * changed. When the whole thread does not fit, the oldest turns go first, since the latest state is
  * what the next agent acts on.
  */
-export function writeBrief(source: BriefSource): string {
+export function writeBrief(source: BriefSource, options?: BriefLanguageOptions): string {
   const { inherited, turns } = collect(source);
-  const language = briefLanguage([source.session.title, inherited ?? '', ...turns.map(turn => turn.prompt)]);
+  const language = briefLanguage([source.session.title, inherited ?? '', ...turns.map(turn => turn.prompt)], options);
   const part = (name: BriefPart, vars?: Record<string, string | number>) => briefPart(language, name, vars);
   const rendered = turns.map((turn, index) => {
     const parts = [part('turn', { n: index + 1, prompt: turn.continues ? part('continues') : clip(turn.prompt, PROMPT_LIMIT) })];
@@ -272,23 +283,28 @@ export function writeBrief(source: BriefSource): string {
   });
   const head = part('head', { title: source.session.title, agent: agentOf(source.session) });
   const earlier = inherited ? part('earlier', { text: clipMiddle(inherited, INHERITED_LIMIT) }) : '';
-  const files = changedFiles(source.status, 80);
+  const files = changedFiles(source.status, 80, language);
   const changed = files.length ? clip(part('changed', { branch: source.status!.branch, files: files.join('\n') }), 6_000) : '';
   const { kept, omitted } = keepLatest(rendered, BRIEF_BUDGET - head.length - earlier.length - changed.length);
   return [head, earlier, omitted ? part('transcriptOmitted', { count: omitted }) : part('transcript'), ...(kept.length ? kept : [part('empty')]), changed].filter(Boolean).join('\n\n');
 }
 
 /**
- * The server keeps no interface language, so the brief follows the conversation: Chinese when any
- * of its text (title, earlier handoff, prompts) holds CJK characters, English otherwise.
+ * Resolves the brief language from conversation prose, falling back through request headers,
+ * owner locale, and finally `'en'` via `resolvePromptLanguage`.
  */
-export function briefLanguage(texts: string[]): BriefLanguage {
-  return texts.some(text => /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(text)) ? 'zh' : 'en';
+export function briefLanguage(texts: string[], options?: BriefLanguageOptions): BriefLanguage {
+  return resolvePromptLanguage({
+    headers: options?.headers,
+    text: texts.filter(Boolean).join('\n'),
+    ownerLocale: options?.ownerLocale,
+    fallback: options?.fallback ?? 'en',
+  });
 }
 
-export function sourceLanguage(source: BriefSource): BriefLanguage {
+export function sourceLanguage(source: BriefSource, options?: BriefLanguageOptions): BriefLanguage {
   const { inherited, turns } = collect(source);
-  return briefLanguage([source.session.title, inherited ?? '', ...turns.map(turn => turn.prompt), ...turns.flatMap(turn => turn.replies)]);
+  return briefLanguage([source.session.title, inherited ?? '', ...turns.map(turn => turn.prompt), ...turns.flatMap(turn => turn.replies)], options);
 }
 
 /**

@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
+import { assistantRunBrief } from '../prompts/index.js';
 import { Store } from '../store.js';
+import { Consolidation } from './consolidation.js';
 import { AssistantDelegations } from './delegations.js';
 
 /*
@@ -433,4 +435,60 @@ describe('assistant background runs', () => {
     );
     expect(server.assistantRuns!.recentSummaries(10, pm.id).find(item => item.id === orphanId)?.sessionId).toBeUndefined();
   }, 60_000);
+
+  it('resolves replyLanguage and uses English brief labels for consolidation and delegations', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'riffet-run-locale-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const store = new Store(join(dir, 'workbench.db'));
+    cleanups.push(async () => { store.close(); });
+
+    const project = store.createProject(dir, 'Assistant');
+    const zhSession = store.createSession({ projectId: project.id, kind: 'native' });
+    const enSession = store.createSession({ projectId: project.id, kind: 'native' });
+    const codeOnlySession = store.createSession({ projectId: project.id, kind: 'native' });
+    store.indexMessages([
+      { sessionId: zhSession.id, messageId: 'm1', kind: 'user', text: '记住每周五检查发布', at: '2026-12-01T10:00:00.000Z' },
+      { sessionId: enSession.id, messageId: 'm2', kind: 'user', text: 'Remember to check releases on Friday', at: '2026-12-01T10:00:00.000Z' },
+      { sessionId: codeOnlySession.id, messageId: 'm3', kind: 'user', text: '```\nconst x = 1;\n```', at: '2026-12-01T10:00:00.000Z' },
+    ]);
+
+    const enqueued: Array<{ memberId: string; brief: Record<string, string | number> }> = [];
+    let ownerLocale: string | undefined = 'zh-Hans';
+    const consolidation = new Consolidation({
+      store,
+      timeZone: () => 'UTC',
+      locale: () => ownerLocale,
+      targets: () => [
+        { memberId: 'm-zh', cwd: dir, sessionIds: [zhSession.id], enabled: true },
+        { memberId: 'm-en', cwd: dir, sessionIds: [enSession.id], enabled: true },
+        { memberId: 'm-code', cwd: dir, sessionIds: [codeOnlySession.id], enabled: true },
+      ],
+      has: () => false,
+      enqueue: (_key, brief, memberId) => { enqueued.push({ memberId, brief }); return true; },
+    });
+    consolidation.nightly(new Date('2026-12-01T05:00:00.000Z'));
+    expect(enqueued.find(e => e.memberId === 'm-zh')?.brief).toMatchObject({ replyLanguage: 'Simplified Chinese', note: 'nightly consolidation' });
+    expect(enqueued.find(e => e.memberId === 'm-en')?.brief).toMatchObject({ replyLanguage: 'English', note: 'nightly consolidation' });
+    expect(enqueued.find(e => e.memberId === 'm-code')?.brief).toMatchObject({ replyLanguage: 'Simplified Chinese' });
+    expect(assistantRunBrief('consolidate', enqueued[0]!.brief)).toContain('in Simplified Chinese');
+
+    const fired: Array<{ reason: string; replyLanguage: string }> = [];
+    const delegations = new AssistantDelegations({
+      store,
+      timeZone: () => 'UTC',
+      locale: () => ownerLocale,
+      nextCron: () => new Date('2026-12-02T09:00:00.000Z'),
+      taskStatuses: { baseline: () => ({ workItemId: 'w1', taskNumber: 1, cursor: 'c0' }), events: () => [], subscribe: () => () => {} },
+      pluginEvents: { declared: () => true, backlog: () => 0 },
+      fire: event => { fired.push({ reason: event.reason, replyLanguage: event.replyLanguage }); },
+      expired: () => undefined,
+    });
+    delegations.create({ goal: '关注发布进度', attention: '版本发布时提醒', trigger: { kind: 'plugin-event', topic: 'test/event' } }, 'm-zh');
+    delegations.create({ goal: 'Watch release status', attention: 'Notify on release', trigger: { kind: 'plugin-event', topic: 'test/event' } }, 'm-en');
+    delegations.pluginEvent('test/event', { ok: true }, 'k1');
+    expect(fired).toEqual([
+      { reason: 'Plugin event test/event.', replyLanguage: 'Simplified Chinese' },
+      { reason: 'Plugin event test/event.', replyLanguage: 'English' },
+    ]);
+  });
 });

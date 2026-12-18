@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASSISTANT_BUDGET, WEBHOOK_BUDGET, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { resolvePromptLanguage } from '../locale.js';
+import { promptLanguageLabel } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 
@@ -20,7 +22,7 @@ const FETCH_TIMEOUT_MS = 20_000;
 /** What a run is shown of a changed page. */
 const PAYLOAD_CHARS = 12_000;
 
-export interface DelegationFire { delegation: AssistantDelegation; reason: string; payload: string; cursor: string; key: string }
+export interface DelegationFire { delegation: AssistantDelegation; reason: string; payload: string; cursor: string; key: string; replyLanguage: 'Simplified Chinese' | 'English' }
 type TaskStatusTrigger = Extract<AssistantDelegationTrigger, { kind: 'task-status' }>;
 type TaskStatusEvent = Extract<WorkItemEvent, { kind: 'status' }>;
 const pluginEventKey = (delegationId: string) => `delegation-event:${delegationId}:`;
@@ -51,6 +53,8 @@ export interface AssistantDelegationsDeps {
   fetch?: typeof fetch;
   /** Listeners of the list (clients refresh the 助理 page). */
   changed?(delegation: AssistantDelegation): void;
+  /** Owner's configured UI locale (`settings.assistant.locale`), used as fallback for `replyLanguage`. */
+  locale?(): string | undefined;
 }
 
 interface Row { delegation: AssistantDelegation; nextCheckAt: number }
@@ -280,6 +284,15 @@ export class AssistantDelegations {
     }
   }
 
+  private fireRun(event: Omit<DelegationFire, 'replyLanguage'>): void {
+    const language = resolvePromptLanguage({
+      text: [event.delegation.goal, event.delegation.attention].filter(Boolean).join('\n'),
+      ownerLocale: this.deps.locale?.(),
+      fallback: 'en',
+    });
+    this.deps.fire({ ...event, replyLanguage: promptLanguageLabel(language) });
+  }
+
   /**
    * A plugin emitted [topic] (`host.assistant.emit`). Every open delegation subscribed to it queues one run with the payload
    * in its brief, once per event key; the cursor records the last key. Nothing is kept for a delegation that is not there yet
@@ -304,7 +317,7 @@ export class AssistantDelegations {
         continue;
       }
       this.deps.store.transaction(() => {
-        this.deps.fire({ delegation, reason: `插件事件 ${topic}。`, payload: JSON.stringify({ topic, key: eventKey, ...(payload !== undefined ? { payload } : {}) }), cursor: eventKey, key: pluginEventKey(delegation.id) + eventKey });
+        this.fireRun({ delegation, reason: `Plugin event ${topic}.`, payload: JSON.stringify({ topic, key: eventKey, ...(payload !== undefined ? { payload } : {}) }), cursor: eventKey, key: pluginEventKey(delegation.id) + eventKey });
         this.write({ ...delegation, cursor: eventKey, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, deadline(delegation));
       });
       queued += 1;
@@ -331,7 +344,7 @@ export class AssistantDelegations {
         continue;
       }
       this.deps.store.transaction(() => {
-        this.deps.fire({ delegation, reason: `Webhook 收到${delivery.event ? `事件 ${delivery.event}` : '一次投递'}。`, payload: body, cursor: delivery.key, key: webhookKey(delegation.id) + delivery.key });
+        this.fireRun({ delegation, reason: `Webhook received ${delivery.event ? `event ${delivery.event}` : 'a delivery'}.`, payload: body, cursor: delivery.key, key: webhookKey(delegation.id) + delivery.key });
         this.write({ ...delegation, cursor: delivery.key, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, deadline(delegation));
       });
       queued += 1;
@@ -362,9 +375,9 @@ export class AssistantDelegations {
     };
     this.deps.store.transaction(() => {
       for (const event of matches) {
-        this.deps.fire({
+        this.fireRun({
           delegation,
-          reason: `任务 #${trigger.taskNumber} 进入 ${trigger.status}。`,
+          reason: `Task #${trigger.taskNumber} entered ${trigger.status}.`,
           payload: JSON.stringify({ task: trigger.taskNumber, ...event }),
           cursor: event.id,
           key: taskStatusKey(delegation.id) + event.id,
@@ -396,7 +409,7 @@ export class AssistantDelegations {
       // The slot is moved on before the run starts, so a restart does not run it twice; the key does the rest.
       const slot = new Date(this.nextCheck(delegation.id) ?? now.getTime());
       this.write({ ...delegation, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, this.cronAfter(delegation, now));
-      this.deps.fire({ delegation, reason: `到了约定的时间（${slot.toISOString()}）。`, payload: '', cursor: slot.toISOString(), key: `delegation:${delegation.id}:${slot.toISOString()}` });
+      this.fireRun({ delegation, reason: `Scheduled time reached (${slot.toISOString()}).`, payload: '', cursor: slot.toISOString(), key: `delegation:${delegation.id}:${slot.toISOString()}` });
       return;
     }
     const next = now.getTime() + (trigger.everyMinutes ?? DEFAULT_EVERY_MINUTES) * 60_000;
@@ -424,7 +437,7 @@ export class AssistantDelegations {
     if (seen.cursor === current.cursor) { this.write({ ...current, lastCheckedAt: now.toISOString() }, next); return; }
     // Handled once it fires: the run is keyed by the change, and the next look compares with it.
     this.write({ ...current, cursor: seen.cursor, lastCheckedAt: now.toISOString(), lastRunAt: now.toISOString() }, next);
-    this.deps.fire({ delegation: current, reason: seen.reason, payload: seen.payload, cursor: seen.cursor, key: `delegation:${current.id}:${seen.cursor}` });
+    this.fireRun({ delegation: current, reason: seen.reason, payload: seen.payload, cursor: seen.cursor, key: `delegation:${current.id}:${seen.cursor}` });
   }
 
   private async download(url: string, accept: string): Promise<{ status: number; text: string }> {
@@ -454,8 +467,8 @@ export class AssistantDelegations {
     if (!release.tag_name) return undefined;
     return {
       cursor: release.tag_name,
-      reason: `${repo} 发布了 ${release.tag_name}。`,
-      payload: [`发布：${release.name || release.tag_name}`, release.published_at ? `时间：${release.published_at}` : '', release.html_url ? `地址：${release.html_url}` : '', '', '发布说明：', clip(release.body ?? '（无）', PAYLOAD_CHARS)].join('\n'),
+      reason: `${repo} released ${release.tag_name}.`,
+      payload: [`Release: ${release.name || release.tag_name}`, release.published_at ? `Published: ${release.published_at}` : '', release.html_url ? `URL: ${release.html_url}` : '', '', 'Release notes:', clip(release.body ?? '(none)', PAYLOAD_CHARS)].join('\n'),
     };
   }
 
@@ -464,7 +477,7 @@ export class AssistantDelegations {
     if (status < 200 || status >= 300) throw new Error(`${url} answered ${status}`);
     const content = readable(body);
     if (!content) return undefined;
-    return { cursor: createHash('sha256').update(content).digest('hex').slice(0, 32), reason: `${url} 的内容变了。`, payload: `页面现在的文字（截取）：\n\n${clip(content, PAYLOAD_CHARS)}` };
+    return { cursor: createHash('sha256').update(content).digest('hex').slice(0, 32), reason: `${url} changed.`, payload: `Current page text (excerpt):\n\n${clip(content, PAYLOAD_CHARS)}` };
   }
 }
 

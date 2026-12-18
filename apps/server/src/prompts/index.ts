@@ -26,7 +26,7 @@ export const titlePrompt = () => render('title');
 export const turnSummaryPrompt = () => render('turn-summary');
 export const handoffSummaryPrompt = () => render('handoff-summary');
 export const quickChatSystemPrompt = () => render('quick-chat-system');
-export const assistantInstructions = () => render('assistant');
+export const assistantInstructions = (language: BriefLanguage = 'en') => render(`assistant.${language}`);
 export const assistantSystemPrompt = () => render('assistant-system');
 /** The shared layer for a conversation in a shared chat: no memory, member directory or files. */
 export const assistantPublicSystemPrompt = () => render('assistant-system-public');
@@ -38,7 +38,10 @@ export const chatDiscussionInstructions = (vars: { snapshot: string; quote: stri
 /** The first message of one of the 助理's background runs (docs/ASSISTANT.md §7); every value is filled by the server. */
 /** The first message of a task's 核验 (docs/TASK-BOARD.md §6.1). */
 export const taskVerifyBrief = (vars: Record<string, string | number>) => render('task-verify', vars);
-export const assistantRunBrief = (job: 'supervise' | 'consolidate' | 'delegation', vars: Record<string, string | number>) => render(`assistant-run-${job}`, vars);
+export const assistantRunBrief = (job: 'supervise' | 'consolidate' | 'delegation', vars: Record<string, string | number>) =>
+  render(`assistant-run-${job}`, Object.hasOwn(vars, 'replyLanguage') ? vars : { replyLanguage: 'English', ...vars });
+export const promptLanguageLabel = (language: BriefLanguage): 'Simplified Chinese' | 'English' =>
+  (language === 'zh' ? 'Simplified Chinese' : 'English');
 /** A file of one of Riffet's capability packs for the 助理 (`pack.<id>.<part>.md`). */
 export const assistantPackFile = (name: Extract<PromptName, `pack.${string}`>) => render(name);
 export const deviceObserveDescription = () => render('device-observe');
@@ -77,9 +80,10 @@ export interface RiffetPackSkill {
   description: string;
   skillText: string;
   memoryText?: string;
+  memoryFiles?: Array<{ path: string; content: string }>;
 }
 
-/** Built-in capability pack skills bundled with Riffet (`pack.<id>.skill.md` + optional `pack.<id>.memory.md`). */
+/** Built-in capability pack skills bundled with Riffet (`pack.<id>.skill.md` + optional `pack.<id>.memory[.zh|.en].md`). */
 export function riffetPackSkills(): RiffetPackSkill[] {
   const keys = (Object.keys(PROMPT_SOURCES) as PromptName[]).filter(key => /^pack\.[^.]+\.skill$/.test(key)).sort();
   return keys.map(key => {
@@ -87,13 +91,26 @@ export function riffetPackSkills(): RiffetPackSkill[] {
     const text = PROMPT_SOURCES[key];
     const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
     const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(front)?.[1]?.trim() ?? '';
+    const memoryFiles: Array<{ path: string; content: string }> = [];
     const memoryKey = `pack.${id}.memory` as PromptName;
+    if (Object.hasOwn(PROMPT_SOURCES, memoryKey)) {
+      memoryFiles.push({ path: 'memory.md', content: `${PROMPT_SOURCES[memoryKey]}\n` });
+    } else {
+      for (const lang of ['en', 'zh'] as const) {
+        const langKey = `pack.${id}.memory.${lang}` as PromptName;
+        if (Object.hasOwn(PROMPT_SOURCES, langKey)) {
+          memoryFiles.push({ path: `memory.${lang}.md`, content: `${PROMPT_SOURCES[langKey]}\n` });
+        }
+      }
+    }
+    const memoryText = memoryFiles[0]?.content;
     return {
       id,
       name: field('name') || id,
       description: field('description'),
       skillText: `${text}\n`,
-      ...(Object.hasOwn(PROMPT_SOURCES, memoryKey) ? { memoryText: `${PROMPT_SOURCES[memoryKey]}\n` } : {}),
+      ...(memoryText ? { memoryText } : {}),
+      ...(memoryFiles.length ? { memoryFiles } : {}),
     };
   });
 }

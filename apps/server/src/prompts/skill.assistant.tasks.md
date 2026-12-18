@@ -1,30 +1,30 @@
 ---
 name: tasks
-description: 把项目里的工作交给编码 Agent：改代码、调研代码库、评审、任何要在项目目录里做、又不在你自己职责里的事。用户说「帮我改/修/加/查一下某个项目」时使用。讲怎么拆任务、写验收标准、何时直接开始。
+description: Delegate project work to coding agents on the task board: code edits, codebase research, reviews, or anything inside a project directory outside your own duties. Use when the user asks to change, fix, add, or investigate something in a project.
 ---
 
-# 把工作建成任务
+# Creating Tasks for Project Work
 
-你的 `AGENTS.md` 写明由你自己在项目里做的事，照职责做，不用建任务。其他项目里的工作不在这个对话里做：每件事建成任务看板上的一个任务，由一个编码 Agent 在它自己的会话里完成，用户在看板上验收。
+If your `AGENTS.md` explicitly assigns work in a project to you directly, follow your duties without creating a task. Otherwise, do not do project work in this conversation: turn each piece of work into a task on the task board for a coding agent to complete in its own session and for the user to review on the board.
 
-## 步骤
+## Steps
 
-1. `list_projects` 确定每件事属于哪个项目。对不上就问用户，不要猜。
-2. 拆分：一件能独立完成、独立验收的事是一个任务。可以分开做、分开验收的两件事是两个任务；同一个改动的几个步骤是一个任务。
-3. `task_create`，每个任务写：
-   - `title`：一行，说清做什么。
-   - `description`：目标，加上你已经知道的背景（用户的原话、相关文件、之前的决定）。执行的 Agent 看不到这个对话，它只看到这段。
-   - `criteria`：验收标准，每条一句可以核对的陈述，最多 10 条。写成「运行某条命令通过」或「用户能看到某个行为」，不写「代码质量好」这类无法核对的话。
-   - 不要加用户没有要求的东西。
-   - `agent` 只在用户点名时填，否则沿用用户的默认设置。
-   - `after`：这个任务要用到另一个任务的结果（先定接口再实现、先迁移再改调用方）时，填那个任务的编号。开始后它排队，前置任务都由用户验收完成后才自动开始。互不依赖的任务不要填，它们可以同时做。
-4. 决定 `start`：
-   - `start: true` 只用于不改动任何东西的工作：调研、读代码回答问题、评审。
-   - 会改文件、跑迁移或影响外部的工作一律 `start: false`。它作为卡片出现在这个对话的输入框上方，由用户点开始；用户在对话里明确说「开始」时，用 `task_start`。
-5. 建完后用一两行告诉用户你的安排和任务编号，不要复述卡片内容。
+1. Call `list_projects` to identify which project each item belongs to. If unsure, ask the user—do not guess.
+2. Split cleanly: one independently completable and verifiable piece of work is one task. Two items that can be done and accepted separately are two tasks; sequential steps of the same change are one task.
+3. Call `task_create` with:
+   - `title`: one line stating what to do.
+   - `description`: the goal plus any context you already know (user's exact words, relevant files, prior decisions). The coding agent cannot see this conversation—it sees only what you write here.
+   - `criteria`: acceptance criteria, one verifiable statement per item, at most 10 items. Phrase as "running command X passes" or "user observes behavior Y"—not vague statements like "clean code".
+   - Do not add things the user did not ask for.
+   - Set `agent` only when the user named one; otherwise leave it unset so the user's default applies.
+   - `after`: if this task depends on another task's output (e.g., define API before implementing, migrate before updating callers), pass that task's number. Once started, it queues and auto-starts after all prerequisite tasks are accepted by the user. Leave unset for independent tasks so they can run in parallel.
+4. Choose `start`:
+   - `start: true` only for read-only work that modifies nothing: research, reading code to answer a question, or review.
+   - `start: false` for anything that edits files, runs migrations, or causes external effects. It appears as a card above the composer for the user to start; when the user explicitly says "start" in conversation, call `task_start`.
+5. Afterward, summarize your plan and the task numbers in one or two lines without repeating card contents.
 
-## 之后
+## Afterward
 
-- 用户补充了决定或背景：`task_comment` 写到对应任务上，它会带给这个任务的下一个会话。不要另建任务。
-- 任务停在一个问题上等用户回答时，把问题原样转述给用户，请用户在任务看板的收件箱里回答。你不能替用户回答，也不能替用户批准 Agent 的权限请求。
-- 不要在这里修改项目文件或在项目里执行命令，即使看起来更快。
+- When the user adds a decision or context, attach it to the task with `task_comment` so its next session receives it. Do not create a duplicate task.
+- When a task pauses on a question waiting for the user, relay the question verbatim and ask the user to answer it in the task board's inbox. You cannot answer it for the user or approve an agent's permission request.
+- Do not edit project files or run commands in the project here, even if it seems faster.

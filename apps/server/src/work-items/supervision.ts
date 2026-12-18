@@ -1,4 +1,6 @@
 import type { Session, WorkItem } from '../../../../packages/contracts/src/index.js';
+import { resolvePromptLanguage } from '../locale.js';
+import { promptLanguageLabel } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import { isSystemCommand, type WorkItemService } from './service.js';
 
@@ -39,6 +41,8 @@ export interface SupervisionDeps {
   /** Its latest submission is being checked by the 核验 Agent (docs/TASK-BOARD.md §6.1); the check's end looks again. */
   verifying?(workItemId: string): boolean;
   agentLabel(backendId: string | undefined): string;
+  /** Owner's configured UI locale (`settings.assistant.locale`), used as fallback for `replyLanguage`. */
+  locale?(): string | undefined;
 }
 
 export class Supervision {
@@ -139,26 +143,41 @@ export class Supervision {
   }
 
   private brief(item: WorkItem, session: Session): Record<string, string | number> {
-    const messages = this.deps.store.indexedMessages(session.id).slice(-QUOTED_MESSAGES)
-      .map(message => `[${message.at.slice(0, 16).replace('T', ' ')}] ${message.kind === 'user' ? '收到' : '回复'}：${clip(message.text.trim(), QUOTED_CHARS)}`).join('\n\n');
+    const rawMessages = this.deps.store.indexedMessages(session.id).slice(-QUOTED_MESSAGES);
+    const messages = rawMessages
+      .map(message => `[${message.at.slice(0, 16).replace('T', ' ')}] ${message.kind === 'user' ? 'User' : 'Assistant'}: ${clip(message.text.trim(), QUOTED_CHARS)}`).join('\n\n');
     const submission = item.submission;
+    const questions = (item.questions ?? []).filter(question => question.sessionId === session.id);
+    const language = resolvePromptLanguage({
+      text: [
+        item.title,
+        item.description ?? '',
+        ...(item.criteria ?? []),
+        submission?.summary ?? '',
+        ...questions.map(question => question.text),
+        ...rawMessages.map(message => message.text),
+      ].filter(Boolean).join('\n'),
+      ownerLocale: this.deps.locale?.(),
+      fallback: 'en',
+    });
     return {
       number: item.number,
       title: item.title,
-      status: { todo: '待办', doing: '进行中', watching: '暂缓', review: '待验收', done: '完成', cancelled: '已取消' }[item.status],
-      criteria: item.criteria?.length ? item.criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') : '（没有写验收标准）',
+      status: item.status,
+      criteria: item.criteria?.length ? item.criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') : '(no acceptance criteria specified)',
       // The check rides in `submission`: a brief queued before checks existed has no other variable for it.
-      submission: submission ? `${submission.at.slice(0, 16).replace('T', ' ')}：${clip(submission.summary, 2_000)}（逐条说明和证据用 task_get 看）\n\n核验（另一个 Agent 读过仓库后的结论）：${verificationNote(item)}` : '（还没有交付）',
+      submission: submission ? `${submission.at.slice(0, 16).replace('T', ' ')}: ${clip(submission.summary, 2_000)} (use task_get for per-criterion notes and evidence)\n\nVerification (by another agent reading the repository): ${verificationNote(item)}` : '(no submission yet)',
       sessionId: session.id,
       agent: this.deps.agentLabel(session.backendId),
-      state: { idle: '停下', failed: '出错', interrupted: '被中断' }[session.state as 'idle' | 'failed' | 'interrupted'] ?? session.state,
+      state: { idle: 'idle', failed: 'failed', interrupted: 'interrupted' }[session.state as 'idle' | 'failed' | 'interrupted'] ?? session.state,
       // The question rides in `stopNote`: a brief queued before questions reached the supervisor has no other variable for it.
       stopNote: [
-        session.state === 'failed' && session.error ? `错误：${clip(session.error, 500)}` : '',
-        ...(item.questions ?? []).filter(question => question.sessionId === session.id).map(question =>
-          `它用 task_ask 提了问题（也在用户的收件箱里）：「${clip(question.text, 2_000)}」${question.options?.length ? `，选项：${question.options.join(' / ')}` : ''}。`),
+        session.state === 'failed' && session.error ? `Error: ${clip(session.error, 500)}` : '',
+        ...questions.map(question =>
+          `It asked via task_ask (also in the user's inbox): "${clip(question.text, 2_000)}"${question.options?.length ? `, options: ${question.options.join(' / ')}` : ''}.`),
       ].filter(Boolean).join('\n'),
-      messages: messages || '（没有消息）',
+      messages: messages || '(no messages)',
+      replyLanguage: promptLanguageLabel(language),
     };
   }
 }
@@ -167,8 +186,8 @@ function clip(text: string, limit: number): string { return text.length > limit 
 
 function verificationNote(item: WorkItem): string {
   const check = item.verification;
-  if (!check || check.submittedAt !== item.submission?.at) return '（没有核验）';
-  if (check.state === 'failed') return '（核验没有完成）';
-  if (check.state === 'running') return '（核验还在进行）';
-  return `${{ pass: '通过', fail: '不通过', unclear: '无法判断' }[check.verdict ?? 'unclear']}。\n${clip(check.text ?? '', 3_000)}`;
+  if (!check || check.submittedAt !== item.submission?.at) return '(not verified)';
+  if (check.state === 'failed') return '(verification did not finish)';
+  if (check.state === 'running') return '(verification in progress)';
+  return `${check.verdict ?? 'unclear'}.\n${clip(check.text ?? '', 3_000)}`;
 }

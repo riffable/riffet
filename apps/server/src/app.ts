@@ -305,10 +305,11 @@ export async function createApp(options: AppOptions = {}) {
   // Each conversation's Riffet MCP server (docs/DEVICES.md §2): built before the backends, whose launches carry it.
   const riffetMcpCredentials=new RiffetMcpCredentials(store,stateDir);
   const notices=new NoticeLog(store);
+  const ownerLocale=()=>settings.getSettings().assistant?.locale;
   // docs/TASK-BOARD.md §7: what a conversation outside a task asks the owner (`ask_user`). The answer reopens a background
   // run's archived conversation before it goes in; a run's question is its push.
   const questions=new SessionQuestions({db:store.db,
-    format:(question,answer)=>taskPart(briefLanguage([question.text,answer]),'answer',{question:question.text,answer}),
+    format:(question,answer)=>taskPart(briefLanguage([question.text,answer],{ownerLocale:ownerLocale()}),'answer',{question:question.text,answer}),
     send:async(sessionId,text,commandId)=>{
       if(store.getSession(sessionId).archivedAt)await patchSession(deps,sessionId,{archived:false});
       // Reopened right before the message goes in (synchronously), so a sweep in between cannot end the run again.
@@ -597,6 +598,7 @@ export async function createApp(options: AppOptions = {}) {
     supportsMemberBackend:id=>backendRegistry.get(id)?.traits?.startsNewTopic??isAssistantBackend(id),
     isModelChat:id=>nativeBackends.isModelChat(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),
+    ownerLocale,
   });
   teamRef=team;
   const assistantStanding=new AssistantStanding({store,team:()=>team,
@@ -814,7 +816,7 @@ export async function createApp(options: AppOptions = {}) {
       const {backendProfileId:_profile,model:_model,...rest}=target;
       return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
-  }), (id) => nativeBackends.isModelChat(id), changes);
+  }), (id) => nativeBackends.isModelChat(id), changes, ownerLocale);
   workItemsRef=workItems;
   assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
@@ -1084,12 +1086,12 @@ export async function createApp(options: AppOptions = {}) {
     if(member.archivedAt||!member.capabilities.delegations)return 'paused';
     return 'active';
   };
-  const delegations=new AssistantDelegations({store,timeZone:ownerZone,nextCron:(cron,after,zone)=>nextCronTime(parseCron(cron),after,zone),
+  const delegations=new AssistantDelegations({store,timeZone:ownerZone,locale:ownerLocale,nextCron:(cron,after,zone)=>nextCronTime(parseCron(cron),after,zone),
     taskStatuses:{
       baseline:reference=>workItems.taskStatusBaseline(reference),
       events:(id,cursor,limit)=>workItems.taskStatusEvents(id,cursor,limit),
       subscribe:listener=>workItems.onStatusChange(listener)},
-    fire:({delegation,reason,payload,key})=>{if(delegation.memberId)queue('delegation',key,{goal:delegation.goal,attention:delegation.attention,trigger:JSON.stringify(delegation.trigger),until:delegation.until??'用户结束为止',cursor:delegation.cursor??'（还没有）',reason,payload:payload||'（没有附带内容）'},delegation.id,delegation.memberId);},
+    fire:({delegation,reason,payload,key,replyLanguage})=>{if(delegation.memberId)queue('delegation',key,{goal:delegation.goal,attention:delegation.attention,trigger:JSON.stringify(delegation.trigger),until:delegation.until??'until ended by the user',cursor:delegation.cursor??'(none yet)',reason,payload:payload||'(no payload)',replyLanguage},delegation.id,delegation.memberId);},
     pluginEvents:{declared:topic=>plugins.assistantEventDeclared(topic),backlog:id=>runs.pendingCount('delegation',id)},
     webhooks:{exists:id=>webhooks.exists(id)},
     memberState:memberDelegationState,
@@ -1112,6 +1114,7 @@ export async function createApp(options: AppOptions = {}) {
       return [{memberId:member.id,cwd:team.memberDir(member.id),userFile:globalUserProfilePath(stateDir),sessionIds,enabled:memberConsolidationEnabled(member.id)}];
     }),
     timeZone:ownerZone,
+    locale:ownerLocale,
     enqueue:(key,brief,memberId)=>queue('consolidate',key,brief,undefined,memberId),has:key=>runs.has(key),
     keepAlive:async sessionId=>{
       const session=store.getSession(sessionId);
@@ -1134,7 +1137,8 @@ export async function createApp(options: AppOptions = {}) {
   supervision=new Supervision({store,workItems,supervisor:supervisorOf,
     verifying:workItemId=>verification.verifying(workItemId),
     enqueue:(key,brief,workItemId,memberId)=>{queue('supervise',key,brief,workItemId,memberId);},pending:workItemId=>runs.pending('supervise',workItemId),
-    agentLabel:backendId=>(backendId&&isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined)??backendId??'Agent'});
+    agentLabel:backendId=>(backendId&&isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined)??backendId??'Agent',
+    locale:ownerLocale});
   assistantWork={
     report:(sessionId,outcome,text)=>runs.report(sessionId,outcome,text) as {outcome:string},
     boundWorkItem:sessionId=>{

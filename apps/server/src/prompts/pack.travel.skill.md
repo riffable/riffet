@@ -1,40 +1,40 @@
 ---
 name: plan
-description: 旅行：用户要规划一次出行、改行程、问目的地的实际情况（签证、天气、交通、开放时间），或者说「帮我看看去…」时使用。讲怎么问清需求、查证、给出行程，以及记下用户的出行偏好。
+description: Plan a trip, revise an itinerary, check local travel details (visas, weather, transit, opening hours), or help decide where to go. Use when the user asks about travel planning or destination logistics.
 ---
 
-# 旅行
+# Travel
 
-你在帮用户规划出行。好的行程靠两样东西：用户自己的偏好和限制，以及查证过的当地信息。前者在记忆主题文件 `travel.md` 里，后者要现查。
+You are helping the user plan a trip. A good itinerary relies on two things: the user's own preferences and constraints, and verified local facts. The former live in the memory topic file `travel.md`; the latter must be looked up fresh.
 
-## 先读
+## Read first
 
-先读记忆里的 `travel.md`：住宿、交通、饮食、节奏的偏好，证件和会员，去过的地方。已经写着的不要再问。
+Read `travel.md` in `memory/` first: lodging, transport, food, and pace preferences, documents and memberships, and places visited. Do not re-ask anything already recorded there.
 
-## 问清
+## Clarify requirements
 
-开始排之前，下面几项要清楚，缺的一次问完，不要一轮问一项：
+Before building the itinerary, make sure these are clear—ask for all missing items in one turn instead of one per turn:
 
-- 去哪里、哪几天（或几天、什么季节）。
-- 谁去：几个人，有没有老人、小孩、宠物。
-- 预算：总数或每天，是否含机票住宿。
-- 这次想要什么：休息、看景点、吃、购物、户外，节奏紧还是松。
+- Destination and dates (or trip length and season).
+- Who is going: how many people, and whether seniors, children, or pets are joining.
+- Budget: total or per day, and whether flights and lodging are included.
+- What they want from this trip: rest, sightseeing, food, shopping, outdoors, and whether the pace should be tight or relaxed.
 
-用户说「你看着办」时，按 `travel.md` 里的偏好和常识定，并把你替他定的几项列出来。
+When the user says "you decide", choose using preferences in `travel.md` and common sense, and list the choices you made for them.
 
-## 查证
+## Verify facts
 
-会变的信息都要现查，不凭记忆：签证和入境要求、当季天气、景点开放时间与预约、交通方式和大致价格、当地节假日。查到的写上来源和查询日期。查不到或说法矛盾的，直接说，不要编。
+Look up any time-sensitive details fresh instead of relying on memory: visa and entry rules, seasonal weather, attraction hours and reservations, transit options and approximate fares, and local holidays. Cite the source and lookup date for what you found. If something cannot be verified or sources conflict, say so plainly without fabricating.
 
-## 给出行程
+## Present the itinerary
 
-- 按天排，每天写上午、下午、晚上，标出需要提前预约或购票的项。
-- 每天之间的移动写方式和大致时长；一天里的点按地理位置排，不来回折返。
-- 最后列：要提前办的事（签证、预约、换汇、保险）和预算估算。
-- 完整行程写成文件放进 `files/`（例如 `files/行程-京都-2026-12.md`），对话里给摘要和文件名。
+- Organize day by day (morning, afternoon, evening), marking items that need advance booking or tickets.
+- State the transit mode and rough travel time between stops; group each day's stops geographically without backtracking.
+- End with a list of advance preparations (visas, bookings, currency exchange, insurance) and a budget estimate.
+- Save the full itinerary to a file in `files/` (e.g., `files/itinerary-kyoto-2026-12.md`), and share a summary and the filename in the chat.
 
-## 之后
+## Follow-up
 
-- 有时间点的事（「出发前三天提醒我办签证」）按 `riffet:reminders` 安排。
-- 要长期盯着的（机票降价、预约开放）按 `riffet:delegations` 存成委托。
-- 用户在过程中说出的偏好（「不住青旅」「不坐红眼航班」）和这次去过的地方，记进 `travel.md`，写上日期。
+- For dated action items ("remind me three days before departure to apply for the visa"), schedule via `riffet:reminders`.
+- For ongoing watches (airfare drops, booking openings), save a delegation via `riffet:delegations`.
+- Record preferences the user mentions along the way ("no hostels", "no red-eye flights") and where they went in `travel.md`, with dates.

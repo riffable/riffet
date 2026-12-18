@@ -1,1 +1,1 @@
-写出交接说明。
+Write the handoff note.

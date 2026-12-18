@@ -3,6 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assistantRunBrief } from '../prompts/index.js';
+import { Supervision } from './supervision.js';
+import { verdictOf } from './verification.js';
 import { isSystemCommand, WorkItemService } from './service.js';
 import { Store } from '../store.js';
 import { createApp } from '../app.js';
@@ -631,6 +634,58 @@ it('records recovered workflow deliveries once, only on the original task, witho
     connect();
     expect(board.events(item.id).filter(e => e.kind === 'comment')).toHaveLength(1);
   } finally {
+    board.close();
+    store.close();
+  }
+});
+
+it('parses English and legacy Chinese verdicts and computes supervision replyLanguage', () => {
+  expect(verdictOf('Verdict: pass\nAll good.')).toBe('pass');
+  expect(verdictOf('Verdict: fail\nTests failed.')).toBe('fail');
+  expect(verdictOf('Verdict: fail (tests did not pass)')).toBe('fail');
+  expect(verdictOf('Verdict: unclear\nMissing test logs.')).toBe('unclear');
+  expect(verdictOf('Verdict: unclear (not sure if it passes)')).toBe('unclear');
+  expect(verdictOf('结论：通过\n全部满足')).toBe('pass');
+  expect(verdictOf('结论：不通过\n测试失败')).toBe('fail');
+  expect(verdictOf('结论：无法判断')).toBe('unclear');
+
+  vi.useFakeTimers();
+  const store = new Store(':memory:');
+  const board = new WorkItemService(store);
+  try {
+    const project = store.createProject('/tmp', 'Sup');
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude' });
+    const item = board.create({ title: '排查同步延迟', projectId: project.id, criteria: ['确认根因'], status: 'doing' });
+    board.attachSession(session.id, item.id);
+    store.indexMessages([{ sessionId: session.id, messageId: 'u1', kind: 'user', text: '查一下为什么延迟', at: new Date().toISOString() }]);
+    const queued: Array<Record<string, string | number>> = [];
+    const sup = new Supervision({
+      store,
+      workItems: board,
+      supervisor: () => 'default',
+      enqueue: (_key, brief) => { queued.push(brief); },
+      pending: () => false,
+      agentLabel: () => 'Claude Code',
+      locale: () => 'en',
+    });
+    const stop = sup.start();
+    try {
+      store.updateSession(session.id, { state: 'running' });
+      store.updateSession(session.id, { state: 'idle' });
+      vi.advanceTimersByTime(31_000);
+    } finally {
+      stop();
+    }
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      status: 'doing',
+      state: 'idle',
+      submission: '(no submission yet)',
+      replyLanguage: 'Simplified Chinese',
+    });
+    expect(assistantRunBrief('supervise', queued[0]!)).toContain('in Simplified Chinese');
+  } finally {
+    vi.useRealTimers();
     board.close();
     store.close();
   }

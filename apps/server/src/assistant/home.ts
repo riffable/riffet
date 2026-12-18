@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { AssistantFile, AssistantMemory } from '../../../../packages/contracts/src/index.js';
+import type { AssistantFile, AssistantMemory, PromptLanguage } from '../../../../packages/contracts/src/index.js';
 import { assistantPublicSystemPrompt, assistantSystemPrompt, memberEnvironmentPart, riffetSkills, workbenchAdminPrompt } from '../prompts/index.js';
 import { SERVER_VERSION } from '../version.js';
 
@@ -16,8 +16,16 @@ const run = promisify(execFile);
 const USER_FILE = 'USER.md';
 const MEMORY_DIR = 'memory';
 const MEMORY_INDEX = 'MEMORY.md';
-const USER_SEED = '# 用户\n\n<!-- 用户是谁、希望怎么被帮助：稳定的事实和偏好，保持简短。 -->\n';
-const MEMORY_SEED = '# 记忆\n\n<!-- 每条一行；细节写在旁边的主题文件里。 -->\n';
+export function USER_SEED(lang: PromptLanguage = 'en'): string {
+  return lang === 'zh'
+    ? '# 用户\n\n<!-- 用户是谁、希望怎么被帮助：稳定的事实和偏好，保持简短。 -->\n'
+    : '# User\n\n<!-- Who the user is and how they prefer to be helped: stable facts and preferences, kept brief. -->\n';
+}
+export function MEMORY_SEED(lang: PromptLanguage = 'en'): string {
+  return lang === 'zh'
+    ? '# 记忆\n\n<!-- 每条一行；细节写在旁边的主题文件里。 -->\n'
+    : '# Memory\n\n<!-- One item per line; put details in topic files beside this index. -->\n';
+}
 /** The CLI's own per-machine files, which are not the 助理's notes. */
 const IGNORED = '.claude/settings.local.json\n.cursor/\n';
 /**
@@ -77,6 +85,8 @@ export interface MemberHomeOptions {
    * (its own empty memory directory under `<stateDir>/team-public/`), no workbench admin and no task board (docs/design/channels.md).
    */
   audience?: 'public';
+  /** Language used when seeding missing `USER.md` / `MEMORY.md` templates. Defaults to `'en'`. */
+  lang?: PromptLanguage;
 }
 
 /** Path to the cross-member read-only owner profile (docs/TEAM.md §3.1). */
@@ -85,13 +95,13 @@ export function globalUserProfilePath(stateDir: string): string {
 }
 
 /** Ensures `<stateDir>/team/USER.md` exists, seeding from the legacy assistant `USER.md` when present. */
-export function ensureGlobalUserProfile(stateDir: string, legacyAssistantDir?: string): string {
+export function ensureGlobalUserProfile(stateDir: string, legacyAssistantDir?: string, lang: PromptLanguage = 'en'): string {
   const teamDir = join(stateDir, 'team');
   mkdirSync(teamDir, { recursive: true, mode: 0o700 });
   const target = join(teamDir, USER_FILE);
   if (!existsSync(target)) {
     const legacy = legacyAssistantDir ? read(join(legacyAssistantDir, USER_FILE)) : undefined;
-    writeFileSync(target, legacy && legacy.trim() ? legacy : USER_SEED, { mode: 0o600 });
+    writeFileSync(target, legacy && legacy.trim() ? legacy : USER_SEED(lang), { mode: 0o600 });
   }
   return target;
 }
@@ -109,11 +119,11 @@ export function readGlobalUserProfile(stateDir: string): { text: string; updated
 }
 
 /** Writes the shared global owner profile (owner-only; members cannot write it). */
-export function writeGlobalUserProfile(stateDir: string, text: string): { text: string; updatedAt: string } {
+export function writeGlobalUserProfile(stateDir: string, text: string, lang: PromptLanguage = 'en'): { text: string; updatedAt: string } {
   const teamDir = join(stateDir, 'team');
   mkdirSync(teamDir, { recursive: true, mode: 0o700 });
   const path = join(teamDir, USER_FILE);
-  const normalized = text.trim() ? `${text.trimEnd()}\n` : USER_SEED;
+  const normalized = text.trim() ? `${text.trimEnd()}\n` : USER_SEED(lang);
   writeFileSync(path, normalized, { mode: 0o600 });
   const stat = lstatSync(path);
   return { text: normalized, updatedAt: stat.mtime.toISOString() };
@@ -146,10 +156,11 @@ function publicMemberSystemPrompt(options: MemberHomeOptions): string {
 /** The files a conversation of a team member starts with; each is written only when missing. */
 export function ensureMemberHome(stateDir: string, cwd: string, options: MemberHomeOptions = {}): AssistantHome {
   if (options.audience === 'public') return ensurePublicMemberHome(stateDir, cwd, options);
+  const lang = options.lang ?? 'en';
   const memoryDir = join(cwd, MEMORY_DIR);
   mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
-  seed(join(cwd, USER_FILE), USER_SEED);
-  seed(join(memoryDir, MEMORY_INDEX), MEMORY_SEED);
+  seed(join(cwd, USER_FILE), USER_SEED(lang));
+  seed(join(memoryDir, MEMORY_INDEX), MEMORY_SEED(lang));
   seed(join(cwd, '.gitignore'), IGNORED);
   const runtimeDir = join(stateDir, 'assistant-runtime');
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSISTANT_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { resolvePromptLanguage } from '../locale.js';
+import { promptLanguageLabel } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 import { isPublicSession } from '../session-audience.js';
@@ -44,6 +46,8 @@ export interface ConsolidationDeps {
    * config directory they share by their own period (docs/ASSISTANT.md §4); one touched each night is never old.
    */
   keepAlive?(sessionId: string): Promise<void>;
+  /** Owner's configured UI locale (`settings.assistant.locale`), used as fallback for `replyLanguage`. */
+  locale?(): string | undefined;
 }
 
 export class Consolidation {
@@ -93,7 +97,7 @@ export class Consolidation {
       }
       const key = this.nightlyKey(target.memberId, date);
       if (this.deps.has(key)) continue;
-      this.consolidate(target, target.sessionIds, key, '每晚整理');
+      this.consolidate(target, target.sessionIds, key, 'nightly consolidation');
     }
   }
 
@@ -104,7 +108,7 @@ export class Consolidation {
     const prev = this.lastCompactAt.get(sessionId) ?? 0;
     if (Date.now() - prev < COMPACT_GAP_MS) return;
     this.lastCompactAt.set(sessionId, Date.now());
-    this.consolidate(target, [sessionId], this.compactKey(target.memberId, sessionId, new Date().toISOString().slice(0, 16)), '对话即将压缩');
+    this.consolidate(target, [sessionId], this.compactKey(target.memberId, sessionId, new Date().toISOString().slice(0, 16)), 'conversation is about to compact');
   }
 
   private consolidate(target: ConsolidationTarget, sessionIds: readonly string[], key: string, note: string): void {
@@ -127,19 +131,25 @@ export class Consolidation {
     if (!messages.length) return;
     messages.sort((a, b) => a.at.localeCompare(b.at));
     // The newest are kept when it is too much: older ones were there for an earlier night.
-    const rendered = messages.map(message => `[${message.at.slice(0, 16).replace('T', ' ')}] ${message.kind === 'user' ? '用户' : '你'}：${clip(message.text.trim().replace(/<\/?riffet-context>/g, ''), MESSAGE_CHARS)}`);
+    const rendered = messages.map(message => `[${message.at.slice(0, 16).replace('T', ' ')}] ${message.kind === 'user' ? 'User' : 'You'}: ${clip(message.text.trim().replace(/<\/?riffet-context>/g, ''), MESSAGE_CHARS)}`);
     let total = 0, first = rendered.length;
     while (first > 0 && total + rendered[first - 1]!.length <= ASSISTANT_BUDGET.consolidationChars) total += rendered[--first]!.length + 2;
     if (first === rendered.length) first = rendered.length - 1;
     const included = messages.slice(first);
     const through = included.at(-1)!.at;
+    const language = resolvePromptLanguage({
+      text: included.map(message => message.text).join('\n'),
+      ownerLocale: this.deps.locale?.(),
+      fallback: 'en',
+    });
     const queued = this.deps.enqueue(key, {
       since: included[0]!.at.slice(0, 16).replace('T', ' '),
       until: through.slice(0, 16).replace('T', ' '),
-      note: first > 0 ? `${note}；更早的 ${first} 条超出篇幅，没有带上` : note,
+      note: first > 0 ? `${note}; ${first} earlier message(s) omitted for length` : note,
       messages: rendered.slice(first).join('\n\n'),
       userChars: size(target.userFile ?? join(target.cwd, 'USER.md')).chars,
       indexLines: size(join(target.cwd, 'memory', 'MEMORY.md')).lines,
+      replyLanguage: promptLanguageLabel(language),
     }, target.memberId);
     // Advance each session's own cursor independently so compacting one parallel session never skips another.
     if (queued) {

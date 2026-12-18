@@ -28,10 +28,12 @@ import {
   type OwnerAvatarGenerateRequest,
   type OwnerAvatarType,
   type Project,
+  type PromptLanguage,
   type Session,
   type ToolGroupId,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { requestPromptLanguage } from '../locale.js';
 import { assistantInstructions } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import type { LegacyAssistantSettings } from '../settings/index.js';
@@ -94,6 +96,8 @@ export interface AgentTeamDeps {
   supportsMemberBackend?: (backendId: NativeBackendId) => boolean;
   /** Whether a session runs the direct model-chat runner, whose tool groups are never synced. */
   isModelChat: (backendId: NativeBackendId | undefined) => boolean;
+  /** Owner's configured UI locale (`settings.assistant.locale`), used as fallback for member seed files. */
+  ownerLocale?: () => string | undefined;
 }
 
 const nowIso = () => new Date().toISOString();
@@ -103,9 +107,13 @@ function readText(path: string): string | undefined {
 }
 
 /** The `AGENTS.md` a new member starts with; how every member works is in its system prompt, not here. */
-function defaultMemberInstructions(name: string, description: string | undefined): string {
-  const duty = description?.trim() || '<!-- 这个成员负责什么。 -->';
-  return `# ${name}\n\n## 职责\n\n${duty}\n\n<!-- 可以补充：交付标准（做到什么程度算完成）；红线（哪些事不做，或要先问用户）；对默认权限的调整（例如允许直接发起工单、允许推送临时分支）。 -->\n`;
+export function defaultMemberInstructions(name: string, description: string | undefined, lang: PromptLanguage = 'en'): string {
+  if (lang === 'zh') {
+    const duty = description?.trim() || '<!-- 这个成员负责什么。 -->';
+    return `# ${name}\n\n## 职责\n\n${duty}\n\n<!-- 可以补充：交付标准（做到什么程度算完成）；红线（哪些事不做，或要先问用户）；对默认权限的调整（例如允许直接发起工单、允许推送临时分支）。 -->\n`;
+  }
+  const duty = description?.trim() || '<!-- What this member is responsible for. -->';
+  return `# ${name}\n\n## Responsibilities\n\n${duty}\n\n<!-- Optional: acceptance bar (what counts as done); red lines (what not to do, or when to ask first); adjustments to default permissions (e.g., filing tickets directly, pushing temporary branches). -->\n`;
 }
 
 function normalizeScope(store: Store, raw: AgentMemberScope): AgentMemberScope {
@@ -194,6 +202,10 @@ export class AgentTeamService {
 
   constructor(private readonly deps: AgentTeamDeps) {}
 
+  private defaultLang(): PromptLanguage {
+    return requestPromptLanguage(undefined, this.deps.ownerLocale?.());
+  }
+
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
@@ -269,18 +281,19 @@ export class AgentTeamService {
       return;
     }
 
+    const resolvedLang = this.defaultLang();
     mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
     const instructionsPath = join(legacyDir, INSTRUCTIONS_FILE);
     const currentInstructions = readText(instructionsPath);
     if (currentInstructions === undefined) {
-      writeFileSync(instructionsPath, `${assistantInstructions()}\n`, { mode: 0o600 });
+      writeFileSync(instructionsPath, `${assistantInstructions(resolvedLang)}\n`, { mode: 0o600 });
     }
     const claudePath = join(legacyDir, CLAUDE_FILE);
     const currentClaude = readText(claudePath);
     if (currentClaude === undefined || currentClaude === currentInstructions || currentClaude === CLAUDE_IMPORT_BEFORE) {
       writeFileSync(claudePath, CLAUDE_IMPORT, { mode: 0o600 });
     }
-    ensureGlobalUserProfile(this.deps.stateDir, legacyDir);
+    ensureGlobalUserProfile(this.deps.stateDir, legacyDir, resolvedLang);
 
     const project = legacyProject ?? this.deps.store.createProject(legacyDir, DEFAULT_MEMBER_NAME);
     const stamped = this.deps.store.updateProject(project.id, { system: 'assistant', agentMemberId: LEGACY_DEFAULT_MEMBER_ID });
@@ -335,7 +348,8 @@ export class AgentTeamService {
   /** Returns the initialized `AssistantHome` launch configuration for a member. */
   memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
     const dir = this.memberDir(member.id);
-    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
+    const lang = this.defaultLang();
+    const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, undefined, lang);
     const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.capabilities.workbenchAdmin}:${member.capabilities.orchestrate}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
     if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
@@ -346,6 +360,7 @@ export class AgentTeamService {
       workbenchAdmin: member.capabilities.workbenchAdmin,
       orchestrate: member.capabilities.orchestrate,
       delegations: member.capabilities.delegations,
+      lang,
       ...(audience ? { audience } : {}),
     });
     this.homes.set(cacheKey, home);
@@ -395,7 +410,7 @@ export class AgentTeamService {
    * `origin` records the member package it was imported from. With `commit: false` the caller writes more files
    * into `memberDir` and commits them itself, so two commits never race for the repository's index lock.
    */
-  async create(input: AgentMemberCreate, options: { origin?: AgentMemberOrigin; commit?: boolean } = {}): Promise<AgentMember> {
+  async create(input: AgentMemberCreate, options: { origin?: AgentMemberOrigin; commit?: boolean; lang?: PromptLanguage } = {}): Promise<AgentMember> {
     const members = this.ensureReady();
     const activeCount = members.filter(member => !member.archivedAt).length;
     if (activeCount >= TEAM_BUDGET.maxMembers) {
@@ -422,13 +437,14 @@ export class AgentTeamService {
       const avatar = input.avatar !== undefined ? await this.applyAvatar(id, input.avatar, name) : undefined;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
 
+      const lang = options.lang ?? this.defaultLang();
       const instructions = typeof input.instructions === 'string' && input.instructions.trim()
         ? `${input.instructions.trimEnd().slice(0, INSTRUCTIONS_LIMIT)}\n`
-        : defaultMemberInstructions(name, description);
+        : defaultMemberInstructions(name, description, lang);
       writeFileSync(join(dir, INSTRUCTIONS_FILE), instructions, { mode: 0o600 });
       writeFileSync(join(dir, CLAUDE_FILE), CLAUDE_IMPORT, { mode: 0o600 });
 
-      const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
+      const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, undefined, lang);
       const home = ensureMemberHome(this.deps.stateDir, dir, {
         globalUserFile,
         projectScoped: scope.kind === 'project',
@@ -436,6 +452,7 @@ export class AgentTeamService {
         workbenchAdmin: capabilities.workbenchAdmin,
         orchestrate: capabilities.orchestrate,
         delegations: capabilities.delegations,
+        lang,
       });
 
       if (typeof input.initialMemory === 'string' && input.initialMemory.trim()) {
@@ -694,7 +711,7 @@ export class AgentTeamService {
       .slice(0, limit);
   }
 
-  instructions(memberId: string, text?: string | null): AssistantInstructions {
+  instructions(memberId: string, text?: string | null, lang?: PromptLanguage): AssistantInstructions {
     const member = this.get(memberId);
     const dir = this.memberDir(member.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -704,7 +721,7 @@ export class AgentTeamService {
         throw new AppError('INVALID_ARGUMENT', `Instructions are text of at most ${INSTRUCTIONS_LIMIT} characters`);
       }
       const next = text === null || !text.trim()
-        ? defaultMemberInstructions(member.name, member.description)
+        ? defaultMemberInstructions(member.name, member.description, lang ?? this.defaultLang())
         : `${text.trimEnd()}\n`;
       writeFileSync(path, next, { mode: 0o600 });
       void commitAssistantHome(dir);
@@ -798,20 +815,20 @@ export class AgentTeamService {
     return undefined;
   }
 
-  userProfile(): AgentMemberUserProfile {
-    ensureGlobalUserProfile(this.deps.stateDir);
+  userProfile(lang?: PromptLanguage): AgentMemberUserProfile {
+    ensureGlobalUserProfile(this.deps.stateDir, undefined, lang ?? this.defaultLang());
     const { text, updatedAt } = readGlobalUserProfile(this.deps.stateDir);
     return { text, maxChars: TEAM_BUDGET.globalUserProfileChars, ...(updatedAt ? { updatedAt } : {}) };
   }
 
-  updateUserProfile(text: string): AgentMemberUserProfile {
+  updateUserProfile(text: string, lang?: PromptLanguage): AgentMemberUserProfile {
     if (typeof text !== 'string' || text.includes('\0')) {
       throw new AppError('INVALID_ARGUMENT', 'text must be a valid string');
     }
     if (text.trim().length > TEAM_BUDGET.globalUserProfileChars) {
       throw new AppError('INVALID_ARGUMENT', `Global owner profile cannot exceed ${TEAM_BUDGET.globalUserProfileChars} characters`);
     }
-    const saved = writeGlobalUserProfile(this.deps.stateDir, text);
+    const saved = writeGlobalUserProfile(this.deps.stateDir, text, lang ?? this.defaultLang());
     return { text: saved.text, maxChars: TEAM_BUDGET.globalUserProfileChars, updatedAt: saved.updatedAt };
   }
 }

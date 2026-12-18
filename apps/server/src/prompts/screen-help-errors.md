@@ -1,9 +1,9 @@
-# 错误
-- DEVICE_LOCKED：屏幕锁着或熄屏了。请用户解锁；不要循环重试。
-- DEVICE_STOPPED：用户本人按了停止或触碰了屏幕（接管了）；60 秒内拒绝控制。结束任务并询问用户。
-- DEVICE_HANDOFF_REQUIRED：这一步只能由用户本人做（支付）；手机已把屏幕交给用户。告诉用户；不要重试，也不要绕过。
-- DEVICE_DENIED：用户拒绝了这一步或这次授权。不要重试同样的事；询问用户。
-- DEVICE_NOT_ALLOWED：手机上的控制已关闭，或用户屏蔽了这个应用。
-- DEVICE_CAPABILITY_MISSING：Riffet 的无障碍服务没开；请用户打开。
-- DEVICE_FAILED：这一步无法执行（ref 已不在屏幕上、字段不可编辑…）；重新观察后调整。
-- DEVICE_UNREACHABLE / DEVICE_TIMEOUT：手机没有连接，或没有及时响应。
+# Errors
+- `DEVICE_LOCKED`: the screen is locked or off. Ask the user to unlock it; do not retry in a loop.
+- `DEVICE_STOPPED`: the user pressed stop or touched the screen (took over); control is refused for 60 seconds. Stop the task and ask the user.
+- `DEVICE_HANDOFF_REQUIRED`: this step can only be done by the user directly (payment); the phone handed the screen to the user. Tell the user; do not retry or work around it.
+- `DEVICE_DENIED`: the user declined this step or authorization. Do not retry the same action; ask the user.
+- `DEVICE_NOT_ALLOWED`: control is turned off on the phone, or the user blocked this app.
+- `DEVICE_CAPABILITY_MISSING`: Riffet's accessibility service is not enabled; ask the user to turn it on.
+- `DEVICE_FAILED`: this step could not run (`ref` is no longer on screen, field is not editable…); re-observe and adjust.
+- `DEVICE_UNREACHABLE` / `DEVICE_TIMEOUT`: the phone is not connected, or did not respond in time.

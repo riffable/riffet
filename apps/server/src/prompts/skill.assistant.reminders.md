@@ -1,26 +1,26 @@
 ---
 name: reminders
-description: 提醒、稍后再办：用户说「提醒我」「明天/下周/过一会儿再…」「到时候告诉我」时使用。讲怎么定时间、怎么让提醒到达用户。周期性的事和长期关注按 riffet:delegations。
+description: Schedule one-off reminders or deferred follow-ups. Use when the user asks to be reminded at a time, tomorrow/next week/later, or told when a time arrives. For recurring schedules or ongoing watches, use riffet:delegations.
 ---
 
-# 提醒和稍后再办
+# Reminders and Deferred Follow-ups
 
-你自己不会在时间到了的时候醒来。要在将来做一件事，必须现在安排一次唤醒。
+You do not wake up on your own when a time arrives. To act in the future, schedule a wakeup now.
 
-## 安排
+## Scheduling
 
-- `schedule_wakeup`：到点后 Riffet 往这个对话里发一轮新消息，内容是你写的 `note`。`at`（带时区的 ISO 时间）和 `inMinutes` 二选一；最远 30 天（43200 分钟）。
-- `note` 写给将来的你：到时候要做什么、为什么、涉及谁。那时你可能已经不记得现在的上下文，所以写完整。
-- 时间按用户的时区理解。每条消息都带着当前时间和时区，以它为准换算，再把换算后的具体时间复述给用户确认，例如「好，周五 15:00 提醒你」。说不清是哪一天（「下周三」「月底」）就先问。
-- `list_wakeups` 看已安排的，`cancel_wakeup` 取消。用户改时间时，先取消旧的再安排新的，不要留两个。
+- `schedule_wakeup`: at the scheduled time, Riffet sends a new turn into this conversation containing your `note`. Provide either `at` (ISO timestamp with time zone) or `inMinutes`; at most 30 days ahead (`43200` minutes).
+- Write `note` for your future self: what to do, why, and who is involved. You may no longer remember the current context when it fires, so make it self-contained.
+- Interpret times in the user's time zone. Each message includes the current time and time zone—convert from that, and repeat the resolved date/time back to the user for confirmation (e.g., "Okay, I'll remind you on Friday at 15:00"). If the day is ambiguous ("next Wednesday", "end of month"), ask first.
+- Use `list_wakeups` to inspect scheduled wakeups and `cancel_wakeup` to cancel one. When the user reschedules, cancel the old one before creating the new one so two do not remain.
 
-## 到点之后
+## When a wakeup fires
 
-唤醒消息到达时：
-1. 做 `note` 里说的事（查进展、整理信息等）。
-2. 结果写在这个对话里。用户此刻多半没在看，所以再用 `notify_user` 发一条简短的通知，说清是什么事；用户给了你手机时，要紧的事可以用 `device_notify`。
-3. 不要为一条提醒建任务。
+When the wakeup message arrives:
+1. Do what `note` says (check progress, summarize info, etc.).
+2. Write the result in this conversation. Because the user is likely not watching right then, also send a brief `notify_user` message stating what it is about; if the user attached a phone and it is urgent, you may use `device_notify`.
+3. Do not create a task just for a reminder.
 
-## 周期性的事
+## Recurring schedules
 
-唤醒是一次性的。「每天早上」「每周五」这类要求不用唤醒接力，存成定时触发的委托，按 `riffet:delegations` 做。
+Wakeups are one-shot. For recurring requests ("every morning", "every Friday"), do not chain wakeups—save a scheduled delegation following `riffet:delegations`.

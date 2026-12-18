@@ -29,9 +29,11 @@ export interface VerificationDeps {
   log?(message: string, fields: Record<string, unknown>): void;
 }
 
-/** The verdict on the first line of the answer: `结论：通过` and the like. */
+/** The verdict on the first line of the answer: `Verdict: pass` / `Verdict: fail` / `Verdict: unclear` (plus legacy Chinese lines). */
 export function verdictOf(answer: string): NonNullable<WorkItemVerification['verdict']> {
   const first = answer.split('\n').map(line => line.trim()).find(Boolean) ?? '';
+  const explicit = /^[*_`#\s]*verdict\s*[:：]\s*(pass|fail|unclear)\b/i.exec(first);
+  if (explicit) return explicit[1]!.toLowerCase() as NonNullable<WorkItemVerification['verdict']>;
   if (/不通过|未通过|\bfail/i.test(first)) return 'fail';
   if (/无法判断|unclear|cannot tell/i.test(first)) return 'unclear';
   if (/通过|\bpass/i.test(first)) return 'pass';
@@ -68,7 +70,7 @@ export class Verification {
         this.deps.store.getSession(check.sessionId);
         this.running.set(check.sessionId, item.id);
       } catch {
-        this.deps.workItems.finishVerification(item.id, check.sessionId, { state: 'failed', text: '核验会话不可用' });
+        this.deps.workItems.finishVerification(item.id, check.sessionId, { state: 'failed', text: 'Verification session is unavailable' });
       }
     }
     const first = setTimeout(() => { for (const sessionId of [...this.running.keys()]) void this.settle(sessionId); }, STARTUP_LOOK_MS);
@@ -99,7 +101,7 @@ export class Verification {
     const at = new Date().toISOString();
     const base = { submittedAt: submission.at, submissionId: submission.id, backendId: target.backendId, ...(target.model ? { model: target.model } : {}), at };
     try {
-      const { sessionId } = await this.deps.consult(submission.sessionId, target, `核验任务 #${item.number}：${item.title}`, this.brief(item), sessionId => {
+      const { sessionId } = await this.deps.consult(submission.sessionId, target, `Verify task #${item.number}: ${item.title}`, this.brief(item), sessionId => {
         if (!this.deps.workItems.beginVerification(id, { ...base, sessionId, state: 'running' })) {
           throw new Error('The submission changed before verification started');
         }
@@ -110,7 +112,7 @@ export class Verification {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.deps.log?.('task check: could not start', { workItemId: id, error: message });
-      this.deps.workItems.beginVerification(id, { ...base, state: 'failed', text: `没能开始核验：${message}`, endedAt: at });
+      this.deps.workItems.beginVerification(id, { ...base, state: 'failed', text: `Could not start verification: ${message}`, endedAt: at });
       this.deps.checked?.(id);
     } finally {
       this.opening.delete(id);
@@ -156,20 +158,20 @@ export class Verification {
     return taskVerifyBrief({
       number: item.number,
       title: item.title,
-      description: item.description?.trim() || '（没有描述）',
-      criteria: criteria.length ? criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') : '（没有写验收标准：按任务描述判断）',
+      description: item.description?.trim() || '(no description)',
+      criteria: criteria.length ? criteria.map((line, index) => `${index + 1}. ${line}`).join('\n') : '(no acceptance criteria specified; judge against the task description)',
       summary: submission.summary,
       claims: submission.criteria.length
-        ? submission.criteria.map((entry, index) => `${index + 1}. ${entry.met === true ? '达成' : entry.met === false ? '未达成' : '未说明'}${entry.note ? `：${entry.note}` : ''}`).join('\n')
-        : '（没有逐条说明）',
+        ? submission.criteria.map((entry, index) => `${index + 1}. ${entry.met === true ? 'met' : entry.met === false ? 'not met' : 'unstated'}${entry.note ? `: ${entry.note}` : ''}`).join('\n')
+        : '(no per-criterion notes provided)',
       files: submission.evidence.fileGroups?.length
-        ? submission.evidence.fileGroups.flatMap(group => group.files.map(file => `- ${group.projectId}/${file.path}${file.observed ? '（命令窗口观测）' : ''}`)).slice(0, LISTED).join('\n')
-        : submission.evidence.files.length ? submission.evidence.files.slice(0, LISTED).map(file => `- ${file}`).join('\n') : '（没有记录到）',
-      versions: this.deps.workItems.verificationVersions(item).map(version => `- ${version.id}（项目 ${version.projectId}）`).slice(0, LISTED).join('\n') || '（无可读版本）',
-      coverage: submission.snapshotState === 'complete' ? '已固定有记录的快照。' : '部分改动缺少固定快照。缺少验收所需证据时，写「无法判断」。',
+        ? submission.evidence.fileGroups.flatMap(group => group.files.map(file => `- ${group.projectId}/${file.path}${file.observed ? ' (observed in terminal window)' : ''}`)).slice(0, LISTED).join('\n')
+        : submission.evidence.files.length ? submission.evidence.files.slice(0, LISTED).map(file => `- ${file}`).join('\n') : '(none recorded)',
+      versions: this.deps.workItems.verificationVersions(item).map(version => `- ${version.id} (project ${version.projectId})`).slice(0, LISTED).join('\n') || '(no readable versions)',
+      coverage: submission.snapshotState === 'complete' ? 'Recorded snapshots are pinned.' : 'Some changes are missing pinned snapshots. If required verification evidence is missing, reply with "Verdict: unclear".',
       commands: submission.evidence.commands.length
-        ? submission.evidence.commands.slice(-LISTED).map(command => `- ${command.command} → ${command.exitCode !== undefined ? `退出码 ${command.exitCode}` : command.result}`).join('\n')
-        : '（没有记录到）',
+        ? submission.evidence.commands.slice(-LISTED).map(command => `- ${command.command} → ${command.exitCode !== undefined ? `exit code ${command.exitCode}` : command.result}`).join('\n')
+        : '(none recorded)',
     });
   }
 }

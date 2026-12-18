@@ -963,4 +963,55 @@ describe('team members (docs/TEAM.md)', () => {
     expect(linkPolicy('PUT', '/api/team/user-profile')).toBe('deny');
     expect(linkPolicy('GET', '/api/team/members/:id/memory')).toBe('deny');
   });
+
+  it('seeds member AGENTS.md, USER.md, MEMORY.md, and built-in packs according to request locale and ownerLocale fallback', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-locale-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    const callWithHeaders = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, extraHeaders: Record<string, string> = {}) => {
+      const status = server.app.inject({
+        method,
+        url,
+        headers: { host: '127.0.0.1:4317', ...extraHeaders },
+        ...(payload === undefined ? {} : { payload: payload as object }),
+      });
+      return status;
+    };
+    const auth = await server.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
+    const cookie = String(auth.headers['set-cookie']).split(';')[0]!;
+    const csrf = (auth.json() as { csrfToken: string }).csrfToken;
+    const req = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: unknown, locale?: string) => callWithHeaders(
+      method,
+      url,
+      payload,
+      { cookie, 'x-csrf-token': csrf, ...(locale ? { 'x-riffet-locale': locale } : {}) },
+    );
+
+    const enMember = (await req('POST', '/api/team/members', { name: 'Planner', scope: { kind: 'personal' } }, 'en')).json() as AgentMember;
+    expect(await readFile(join(server.team.memberDir(enMember.id), 'AGENTS.md'), 'utf8')).toContain('## Responsibilities');
+    expect(await readFile(join(server.team.memberDir(enMember.id), 'memory', 'MEMORY.md'), 'utf8')).toContain('# Memory');
+
+    const zhMember = (await req('POST', '/api/team/members', { name: '规划助手', scope: { kind: 'personal' } }, 'zh-Hans')).json() as AgentMember;
+    expect(await readFile(join(server.team.memberDir(zhMember.id), 'AGENTS.md'), 'utf8')).toContain('## 职责');
+    expect(await readFile(join(server.team.memberDir(zhMember.id), 'memory', 'MEMORY.md'), 'utf8')).toContain('# 记忆');
+
+    // Resetting instructions via text: null respects request locale, and falls back to assistant.locale when headers omit it.
+    server.settings.setSettings({ assistant: { locale: 'zh-Hans' } });
+    const resetZh = await req('PUT', `/api/team/members/${enMember.id}/instructions`, { text: null });
+    expect((resetZh.json() as { text: string }).text).toContain('## 职责');
+    const resetEn = await req('PUT', `/api/team/members/${zhMember.id}/instructions`, { text: null }, 'en');
+    expect((resetEn.json() as { text: string }).text).toContain('## Responsibilities');
+
+    // Empty global profile reset and built-in pack metadata/memory follow request locale.
+    const profileEn = await req('PUT', '/api/team/user-profile', { text: '' }, 'en');
+    expect((profileEn.json() as { text: string }).text).toContain('# User');
+    const profileZh = await req('PUT', '/api/team/user-profile', { text: '' }, 'zh-Hans');
+    expect((profileZh.json() as { text: string }).text).toContain('# 用户');
+
+    const packsEn = (await req('GET', '/api/team/packs', undefined, 'en')).json() as { packs: Array<{ id: string; title: string }> };
+    expect(packsEn.packs.find(p => p.id === 'travel')?.title).toBe('Travel');
+    const packsZh = (await req('PUT', '/api/team/packs/travel', undefined, 'zh-Hans')).json() as { packs: Array<{ id: string; title: string }> };
+    expect(packsZh.packs.find(p => p.id === 'travel')?.title).toBe('旅行');
+    expect(await readFile(join(stateDir, 'team', 'packs', 'travel', 'memory.md'), 'utf8')).toContain('# 旅行');
+  });
 });

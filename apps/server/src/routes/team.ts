@@ -27,6 +27,7 @@ import {
 import { proxiedRequest } from '../auth.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
+import { requestPromptLanguage } from '../locale.js';
 import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
 import { addAssistantPack, listAssistantPacks, removeAssistantPack } from '../assistant/packs.js';
 import type { RouteDeps } from './deps.js';
@@ -44,13 +45,15 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     if (!service) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
     return service;
   };
+  const reqLang = (headers: import('node:http').IncomingHttpHeaders) =>
+    requestPromptLanguage(headers, deps.settings.getSettings().assistant?.locale);
 
   app.get<{ Querystring: { includeArchived?: string } }>('/api/team/members', async (request): Promise<AgentMemberList> => ({
     members: team().list({ includeArchived: request.query.includeArchived === '1' || request.query.includeArchived === 'true' }),
   }));
 
   app.post<{ Body: AgentMemberCreate }>('/api/team/members', { bodyLimit: TEAM_BODY_LIMIT }, async (request, reply): Promise<AgentMember> => {
-    const member = await team().create(request.body);
+    const member = await team().create(request.body, { lang: reqLang(request.headers) });
     reply.code(201);
     return member;
   });
@@ -66,12 +69,12 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     reply.code(204);
   });
 
-  app.get('/api/team/user-profile', async (): Promise<AgentMemberUserProfile> => team().userProfile());
+  app.get('/api/team/user-profile', async (request): Promise<AgentMemberUserProfile> => team().userProfile(reqLang(request.headers)));
 
   app.put<{ Body: { text?: unknown } }>('/api/team/user-profile', async (request): Promise<AgentMemberUserProfile> => {
     const text = request.body?.text;
     if (typeof text !== 'string') throw new AppError('INVALID_ARGUMENT', 'text must be a string');
-    return team().updateUserProfile(text);
+    return team().updateUserProfile(text, reqLang(request.headers));
   });
 
   app.get<{ Params: { id: string } }>('/api/team/members/:id/instructions', async (request): Promise<AssistantInstructions> => (
@@ -81,7 +84,7 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
   app.put<{ Params: { id: string }; Body: { text?: unknown } }>('/api/team/members/:id/instructions', async (request): Promise<AssistantInstructions> => {
     const text = request.body?.text;
     if (text !== null && typeof text !== 'string') throw new AppError('INVALID_ARGUMENT', 'text must be text or null');
-    return team().instructions(request.params.id, text);
+    return team().instructions(request.params.id, text, reqLang(request.headers));
   });
 
   app.get<{ Params: { id: string } }>('/api/team/members/:id/memory', async (request): Promise<AssistantMemory> => (
@@ -165,18 +168,18 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     return delegations().end(request.params.id, 'owner');
   });
 
-  app.get('/api/team/packs', async (): Promise<{ packs: AssistantPack[] }> => ({
-    packs: listAssistantPacks(teamPacksCwd),
+  app.get('/api/team/packs', async (request): Promise<{ packs: AssistantPack[] }> => ({
+    packs: listAssistantPacks(teamPacksCwd, reqLang(request.headers)),
   }));
 
   app.put<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
-    const packs = await addAssistantPack(teamPacksCwd, request.params.id);
+    const packs = await addAssistantPack(teamPacksCwd, request.params.id, reqLang(request.headers));
     deps.restartMemberSessions?.();
     return { packs };
   });
 
   app.delete<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
-    const packs = await removeAssistantPack(teamPacksCwd, request.params.id);
+    const packs = await removeAssistantPack(teamPacksCwd, request.params.id, reqLang(request.headers));
     deps.restartMemberSessions?.();
     return { packs };
   });

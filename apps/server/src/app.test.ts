@@ -413,7 +413,7 @@ describe('app route surface after ACP removal', () => {
       expect(titleBody.model).toBe(ref.model);
       expect(titleBody.messages[1].content).toContain(message);
       expect(summaryBody.messages[1].content).toContain(transcript);
-      expect(summaryBody.messages[0].content).toContain('交接说明');
+      expect(summaryBody.messages[0].content).toContain('handoff note');
       expect(summaryBody.max_tokens).toBe(8_192);
       expect(settings.getSettings()).toEqual(before);
       expect(store.listSessions()).toEqual([]);

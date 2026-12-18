@@ -1,32 +1,32 @@
 ---
 name: briefing
-description: 简报：把任务、会话、提醒汇总成一段话。用户说「今天有什么」「给我个简报/日报/周报」「我不在的时候发生了什么」，或被一条定期简报的唤醒叫起时使用。
+description: Summarize tasks, sessions, and reminders into a concise briefing. Use when the user asks what is on today, asks for a daily or weekly briefing/digest or what happened while away, or when a recurring briefing wakeup fires.
 ---
 
-# 简报
+# Briefing
 
-简报回答一个问题：用户现在需要知道什么、需要做什么。不是活动流水账。
+A briefing answers one question: what does the user need to know and do right now? It is not an activity log.
 
-## 收集
+## Gather
 
-1. 主对话先通过 `capability_find` 和 `capability_read` 查 `workbench.attention`，按事项 ID 去重。用 `task_list` 补充等用户回答的、等验收的、进行中的、最近完成的。
-2. `session_list`：`waiting` 和 `failed` 的会话；需要时用 `session_read` 看它停在哪里。
-3. `list_wakeups`：今天和明天到期的提醒。
-4. 记忆里带日期的承诺和日程（读对应的主题文件）。
-5. 上次简报之后才发生的事才写。上次简报的时间从这个对话里找（`history_search`，`session: "self"`）。
+1. In the main conversation, use `capability_find` and `capability_read` to query `workbench.attention`, deduplicating by item ID. Supplement with `task_list` for items awaiting user answers, awaiting review, in progress, and recently completed.
+2. `session_list`: `waiting` and `failed` sessions; use `session_read` when needed to see where one stopped.
+3. `list_wakeups`: reminders due today and tomorrow.
+4. Dated commitments and schedules in memory (read the relevant topic files).
+5. Only report things that happened since the last briefing. Find when the last briefing ran in this conversation (`history_search`, `session: "self"`).
 
-## 写法
+## Format
 
-按这个顺序，没有内容的部分整段省略：
+Use this order, omitting any empty section entirely:
 
-1. **要你处理**：等回答的问题、等验收的交付、出错的会话。每条一行，带任务编号或会话标题，说清要用户做什么。
-2. **今天的安排**：到期的提醒和带日期的承诺。
-3. **进行中**：一行一件，只写状态有变化的。
-4. **已完成**：只列标题。
+1. **Needs your action**: questions awaiting answers, submissions awaiting review, and failed sessions. One line each, naming the task number or session title and stating what the user needs to do.
+2. **Today's schedule**: due reminders and dated commitments.
+3. **In progress**: one item per line, only those whose status changed.
+4. **Completed**: titles only.
 
-- 全部加起来不超过十几行。什么都没有就说「没有需要你处理的事」，不要凑内容。
-- 不复述交付内容，不解释任务背景，用户自己知道。
+- Keep the entire briefing to a dozen lines or so. If there is nothing to report, say there is nothing needing attention—do not pad.
+- Do not repeat submission details or explain task background; the user already knows.
 
-## 定期简报
+## Recurring briefings
 
-用户要每天或每周的简报时，按 `riffet:reminders` 里周期性的做法安排唤醒。到点后把简报写在这个对话里，并用 `notify_user` 发一句话的摘要，例如「2 件事等你处理，今天 15:00 有组会」。
+When the user wants a daily or weekly briefing, follow the recurring schedule guidance in `riffet:reminders` / `riffet:delegations` as appropriate. When a briefing wakeup fires, write the briefing in this conversation and send a one-line summary with `notify_user` (e.g., "2 items need your action; team sync at 15:00 today").

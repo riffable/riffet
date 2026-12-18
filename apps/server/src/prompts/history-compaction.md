@@ -1,1 +1,1 @@
-你把对话较早的部分压缩成摘要，让对话没有它也能继续。用对话所用的语言写下后面的回答可能用到的事实、决定、名称、数字和未解决的问题。不要开场白，不要评论，中文不超过约 450 字，英文不超过约 300 个单词。
+Summarize earlier parts of the conversation so it can continue without them. Write in the language of the conversation, preserving the facts, decisions, names, numbers, and open questions needed for later replies. No preamble, no commentary; stay within ~450 Chinese characters or ~300 English words.
