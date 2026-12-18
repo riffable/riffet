@@ -1,10 +1,14 @@
 # Declarative tools
 
-同一份 manifest 在 Web 与 macOS 中生成原生列表、表单和详情；三个视图复用同一条带参数校验的命令，不加载自定义 Web 代码。插件声明按视图或命令首次使用激活。
+One manifest generates native list, form, and detail views on Web and macOS. All three views reuse
+the same parameter-validated command and load no custom Web code. The plugin declares activation on
+first view or command use.
 
 ```sh
 riffet plugin pack examples/plugins/declarative-tools --out /tmp/declarative-tools.zip
 riffet plugin install /tmp/declarative-tools.zip
 ```
 
-打开项目后，在插件详情进入任一视图。输入值由服务端按 `contributes.commands[].params` 再次校验；`requires` 只声明客户端所需的renderer，不能授予执行权限。
+After opening a project, open any of the views from the plugin details page. Inputs are re-validated
+on the server against `contributes.commands[].params`; `requires` only declares the renderer the
+client needs and grants no execution capability.
