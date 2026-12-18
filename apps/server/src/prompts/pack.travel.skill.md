@@ -31,7 +31,7 @@ Look up any time-sensitive details fresh instead of relying on memory: visa and 
 - Organize day by day (morning, afternoon, evening), marking items that need advance booking or tickets.
 - State the transit mode and rough travel time between stops; group each day's stops geographically without backtracking.
 - End with a list of advance preparations (visas, bookings, currency exchange, insurance) and a budget estimate.
-- Save the full itinerary to a file in `files/` (e.g., `files/itinerary-kyoto-2026-12.md`), and share a summary and the filename in the chat.
+- Save the full itinerary to a file in `files/` (e.g., `files/<trip>-<YYYY-MM>.md`), and share a summary and the filename in the chat.
 
 ## Follow-up
 

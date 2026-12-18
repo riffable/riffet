@@ -370,7 +370,7 @@ skill 只写做法和边界，不替代工具集：对应的工具没有列给�
 
 交付方式（Codex 读同一个目录，见 §4.1）：服务端启动时把这些文件按 Claude Code 的插件布局写到 `<数据目录>/assistant-runtime/riffet/`（`.claude-plugin/plugin.json` 和 `skills/<名称>/SKILL.md`，`assistant/home.ts` 的 `writeSkillPlugin`），启动助理时用 `--plugin-dir` 加载，CLI 把它们列为 `riffet:<名称>`。目录每次启动先清空再写，服务端升级后内容随之更新，删掉的 skill 不会残留。它在助理目录之外，助理的文件工具改不到自己的做法，也不会和用户在 `.claude/skills/` 里同名的 skill 冲突。
 
-默认规则（`prompts/assistant.md`）只保留总的要求和限制，具体做法指向对应的 skill。用户改过 `AGENTS.md` 的，不随服务端更新（§2）。
+默认规则（`prompts/assistant.en.md` / `prompts/assistant.zh.md`）只保留总的要求和限制，具体做法指向对应的 skill。用户改过 `AGENTS.md` 的，不随服务端更新（§2）。
 
 扩展管理页把它们列为单独的来源「Riffet」（[EXTENSIONS.md](EXTENSIONS.md)「Riffet 自带 Skills」）：只读，可以看正文，不能停用、编辑或删除。个人助理页的「能力」数量包含它们。
 
