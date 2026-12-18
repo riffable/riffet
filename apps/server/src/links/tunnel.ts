@@ -23,16 +23,27 @@ export function secure(stream: Duplex, own: LinkIdentity, role: 'client' | 'serv
   // A TLSSocket over a JS stream does not notice that stream closing; without this a handshake can hang forever.
   stream.once('close', () => socket.destroy());
   return new Promise((resolve, reject) => {
-    const fail = (error: Error) => { clearTimeout(timer); socket.destroy(); stream.destroy(); reject(error); };
-    const timer = setTimeout(() => fail(new Error('The link handshake timed out')), LINK_BUDGET.handshakeMs);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      stream.destroy();
+      reject(error);
+    };
+    timer = setTimeout(() => fail(new Error('The link handshake timed out')), LINK_BUDGET.handshakeMs);
+    // Keep a sink after the first error: destroying the reset socket can emit a second ABORT_ERR asynchronously.
+    socket.on('error', fail);
     socket.once(role === 'server' ? 'secure' : 'secureConnect', () => {
       clearTimeout(timer);
       const fingerprint = socket.getPeerCertificate()?.fingerprint256;
       if (!fingerprint) { fail(new Error('The other server presented no certificate')); return; }
       if (pinned && !sameFingerprint(fingerprint, pinned)) { fail(new PinMismatchError('The other server\'s certificate does not match the one recorded at pairing')); return; }
+      settled = true;
       resolve({ socket, fingerprint });
     });
-    socket.once('error', error => fail(error));
     socket.once('close', () => fail(new Error('The connection closed during the link handshake')));
   });
 }

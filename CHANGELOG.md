@@ -46,6 +46,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Phones can now pair from a linked server’s web page. The web app and `riffet pair` share a more compact QR code that adapts to the terminal width. Android and iPhone check the server certificate when scanning a direct connection code.
 - Conversations with background tasks running no longer stall in Sending and time out when an earlier steer or unconfirmed message was previously released.
 - In the English interface, Mac inline slash cards and permission tooltips now show English labels instead of Chinese.
+- A linked server whose tunnel is reset during the TLS handshake no longer crashes the server after startup; it logs the link error and retries.
+- `riffet status` no longer fails after crash-loop protection writes its guard record.
 - Fixed a false “model fell back to …” warning when a gateway reports the configured model under a different spelling, date snapshot, or Anthropic route suffix; on phones the warning also stays scoped to its own conversation while switching.
 
 ## 0.15.0 - 2026-12-16

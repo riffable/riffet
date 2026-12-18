@@ -226,7 +226,9 @@ export function readRecentCrashes(stateDir: string, maxAgeMs = SERVER_BUDGET.rec
   const dir = join(stateDir, 'diagnostics');
   let names: string[];
   try {
-    names = readdirSync(dir).filter(name => name.startsWith(CRASH_PREFIX) && name.endsWith(CRASH_SUFFIX)).sort().reverse();
+    names = readdirSync(dir)
+      .filter(name => name.startsWith(CRASH_PREFIX) && name.endsWith(CRASH_SUFFIX) && name !== CRASH_GUARD_FILE)
+      .sort().reverse();
   } catch {
     return [];
   }

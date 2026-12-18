@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET } from '../../../packages/contracts/src/index.js';
-import { attributePluginFromStack, evaluateCrashLoop, formatCrashSummary, latestCrash, readRecentCrashes, recordUnhandledRejection, writeCrashReport } from './crash-diagnostics.js';
+import { attributePluginFromStack, evaluateCrashLoop, formatCrashSummary, latestCrash, readRecentCrashes, recordUnhandledRejection, writeCrashGuard, writeCrashReport } from './crash-diagnostics.js';
 import { applyCrashLoopProtection } from './cli/launch.js';
 import { nextSupervisorDecision, type SupervisorState } from './cli/supervise.js';
 import { PluginStore } from './plugins/store.js';
@@ -48,6 +48,22 @@ describe('crash diagnostics', () => {
     expect(recent[0]?.error.message).toBe(`boom-${SERVER_BUDGET.crashReportsKept + 2}`);
     expect(latestCrash(dir, SERVER_BUDGET.recentCrashWindowMs, now)?.file).toBe(recent[0]?.file);
     expect(formatCrashSummary(recent[0]!)).toBe(`ERR_HTTP2_INVALID_STREAM: boom-${SERVER_BUDGET.crashReportsKept + 2}`);
+  });
+
+  it('does not mistake the crash-loop guard record for a crash report', () => {
+    const dir = makeStateDir();
+    writeCrashReport(dir, {
+      at: new Date().toISOString(),
+      origin: 'uncaughtException', pid: 100, version: '0.11.0', uptimeMs: 1000,
+      error: { name: 'Error', code: 'ABORT_ERR', message: 'boom' },
+      memory: { rssBytes: 1, heapUsedBytes: 1, heapTotalBytes: 1 },
+    });
+    writeCrashGuard(dir, { at: new Date().toISOString(), action: 'enabled-recovery', crashCount: 3 });
+
+    const crash = latestCrash(dir);
+    expect(readRecentCrashes(dir)).toHaveLength(1);
+    expect(crash?.error.code).toBe('ABORT_ERR');
+    expect(formatCrashSummary(crash!)).toBe('ABORT_ERR: boom');
   });
 
   it('bounds unhandled rejection records on disk and handles unserializable or secret-bearing reasons', async () => {
