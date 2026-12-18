@@ -1,28 +1,28 @@
 # Riffet 运行环境契约
 
-本文是**守护进程及其终端的环境契约**：回答三件事——**哪些变量必须被清洗、哪些必须被完整保留**（§4）、**PATH 与 node 从哪来、按什么顺序兜底**（§5、§6）、**换一台机器/换一个服务管理器怎么保证仍然成立**（§9）。
+本文是守护进程及其终端的环境约定，重点说明三件事：哪些变量必须清洗、哪些必须保留（§4），PATH 与 node 从哪来、按什么顺序回退（§5、§6），以及换一台机器或换一个服务管理器时如何保证这些规则仍然成立（§9）。
 
-**边界**：本文只管进程环境与可执行文件解析。会话数据、协议、UI 不在本文范围。落点在 `apps/server/src/environment.ts`、`apps/server/src/backends/shared/cli-resolve.ts`、`apps/server/src/cli.ts`、`apps/server/src/terminal/service.ts`、`apps/server/src/backends/service.ts` 与 `scripts/riffet-restart.sh`。
+边界：本文只管进程环境与可执行文件解析，不涉及会话数据、协议和界面。实现落在 `apps/server/src/environment.ts`、`apps/server/src/backends/shared/cli-resolve.ts`、`apps/server/src/cli.ts`、`apps/server/src/terminal/service.ts`、`apps/server/src/backends/service.ts` 与 `scripts/riffet-restart.sh`。
 
-状态：**已落地**（2026-10-09）。验收证据见 §11。
+状态：已落地（2026-10-09），验收记录见 §11。
 
 ---
 
 ## 1. 判据
 
-1. **凭证不外泄**：调用方（通常是某个 agent 会话）的环境不得进入守护进程，更不得进入它之后启动的每一个终端。
-2. **工具链不丢失**：守护进程必须能跑到**用户自己装的**那套东西——node、dsh、cursor-agent、claude、codex、pnpm——不管它装在 homebrew、apt、nvm、asdf、mise、fnm、volta 还是某个自定义 npm prefix 下。
-3. **绝不因为环境而启动失败**：没有登录 shell、没有缓存、PATH 为空、rc 文件挂死，都必须能起来，只是降级并**说明**降级到了什么。
-4. **说真话**：后端可用性必须是探针的真实结果，不能是常量；失败必须给出原因和查过哪些目录。
-5. **可诊断**：远端一台机器上重启失败，只看重启日志或一个 URL 就能定位，而不是靠猜。
+1. 凭证不外泄：调用方（通常是某个 agent 会话）的环境不得进入守护进程，更不得进入它之后启动的每一个终端。
+2. 工具链不丢失：守护进程必须能跑到用户自己装的那套工具（node、dsh、cursor-agent、claude、codex、pnpm），不管它装在 homebrew、apt、nvm、asdf、mise、fnm、volta 还是某个自定义 npm prefix 下。
+3. 绝不因为环境而启动失败：没有登录 shell、没有缓存、PATH 为空、rc 文件挂死，都必须能起来，只是降级并说明降级到了什么。
+4. 说真话：后端可用性必须是探针的真实结果，不能是常量；失败必须给出原因和查过哪些目录。
+5. 可诊断：远端一台机器上重启失败，只看重启日志或一个 URL 就能定位，不用靠猜。
 
-判据 1 与判据 2 是最初被混为一谈的一对，见 §3。
+判据 1 与判据 2 最初被混为一谈，原因见 §3。
 
 ## 2. 术语
 
-- **清洗（scrub）**：从继承来的环境里**删除**若干名字，其余原样保留。
-- **重建（rebuild）**：丢弃继承来的环境，从一个白名单**重新拼**一个。本文的前身就是重建，它是本次事故的成因。
-- **解析（resolve）**：为一个后端 CLI 找出可执行的**绝对路径**，而不是把裸名丢给 PATH。
+- 清洗（scrub）：从继承来的环境里删除若干名字，其余原样保留。
+- 重建（rebuild）：丢弃继承来的环境，从一个白名单重新拼一个。本文的前身就是重建，也是本次事故的成因。
+- 解析（resolve）：为一个后端 CLI 找出可执行的绝对路径，不把裸名直接丢给 PATH。
 
 ---
 
@@ -31,30 +31,30 @@
 `scripts/riffet-restart.sh` 用 `env -i` + 白名单重建守护进程的环境，再让守护进程在「干净的登录 shell」里启动。三个事实叠加：
 
 1. 该机器上 `dsh` 只存在于 `~/.local/bin/node/bin/dsh`（自定义 npm prefix）。
-2. 给这个目录加 PATH 的**只有 `~/.zshrc` 一行**；`~/.zprofile`、`~/.bash_profile`、`~/.bashrc`、`/etc/paths.d` 都没有。
-3. 非交互登录 shell（`zsh -lc`）**不读 `.zshrc`**。
+2. 给这个目录加 PATH 的只有 `~/.zshrc` 一行；`~/.zprofile`、`~/.bash_profile`、`~/.bashrc`、`/etc/paths.d` 都没有。
+3. 非交互登录 shell（`zsh -lc`）不读 `.zshrc`。
 
-于是重启后守护进程的 PATH 里没有那个目录。代码里唯一的环境补丁是 `withCliInstallDir()`，它硬编码只追加 `~/.local/bin` —— 差一层目录，救不了 `dsh`。结果：DSH 后端 `available: false / Cannot find "dsh"`。
+于是重启后守护进程的 PATH 里没有那个目录。代码里唯一的环境补丁是 `withCliInstallDir()`，它硬编码只追加 `~/.local/bin`，差了一层目录，救不了 `dsh`。结果 DSH 后端报 `available: false / Cannot find "dsh"`。
 
 同一根因还有两个更隐蔽的后果：
 
-- **守护进程换了 node**：登录环境解析到 homebrew node v26.7.0，而用户交互式使用的、装了全部全局 CLI 的是 `~/.local/bin/node/bin/node` v24.19.0。服务被静默换到了一个用户没有选择的运行时上。
-- **Linux 上可能根本重启不了**：重启用例里的 `login_node` 在非交互登录环境里找不到 node 就 `fail 1`；而只靠 nvm/asdf/mise 提供 node 的机器，初始化恰恰写在 `.bashrc`/`.zshrc` 里。
+- 守护进程换了 node：登录环境解析到 homebrew node v26.7.0，而用户交互式使用的、装了全部全局 CLI 的是 `~/.local/bin/node/bin/node` v24.19.0。服务被静默换到了一个用户没有选择的运行时上。
+- Linux 上可能根本重启不了：重启用例里的 `login_node` 在非交互登录环境里找不到 node 就 `fail 1`；而只靠 nvm/asdf/mise 提供 node 的机器，初始化恰恰写在 `.bashrc`/`.zshrc` 里。
 
-`toolchain_prefix()` 里手工补 java、android、pnpm 三条路径，说明这一类事故此前已经发生过两次。**白名单不可能穷举一台机器怎么装东西**，所以修法是换策略，不是再加一条。
+`toolchain_prefix()` 里手工补 java、android、pnpm 三条路径，说明这一类事故此前已经发生过两次。白名单不可能穷举一台机器怎么装东西，所以修法是换策略，不再靠继续加路径修补。
 
 ## 4. 契约一：清洗，不重建
 
-守护进程的环境以**调用方继承来的环境**为起点，删除下列名字，其余保留：
+守护进程的环境以调用方继承来的环境为起点，删除下列名字，其余保留：
 
 - 前缀：`ANTHROPIC_`、`CLAUDE_`、`CLAUDE_CODE_`、`CURSOR_`、`MIRAGE_`、`SSH_`、`RIFFET_RESTART_`
 - 精确名：`TMUX`、`TMUX_PANE`、`OLDPWD`、`SHLVL`、`_`、`PROMPT_COMMAND`、`RIFFET_RESTART_DETACHED`
 
 身份类变量由我们自己声明，不继承调用方：`HOME`、`USER`、`LOGNAME`、`SHELL`、`TERM`、`LANG`。
 
-**为什么不用 `*_API_KEY` 这类通配**：`DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` 是服务端自己的合法配置，`runtimeSettings()` 会读它们；一刀切会把正常配置删掉。清单只覆盖真正会泄漏的那批——即**agent 运行时导出、并被 restart 继承**的那些。
+为什么不用 `*_API_KEY` 这类通配：`DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` 是服务端自己的合法配置，`runtimeSettings()` 会读它们；一刀切会把正常配置删掉。清单只覆盖真正会泄漏的那批变量，即 agent 运行时导出、并被 restart 继承的那些。
 
-**为什么黑名单而不是白名单**：白名单漏掉一个目录就重演 §3；黑名单漏掉一个名字最多是多带一个变量。风险方向不同。
+为什么用黑名单不用白名单：白名单漏掉一个目录就会重演 §3 的故障；黑名单漏掉一个名字最多是多带一个变量，两者风险方向不同。
 
 扩展方式：
 
@@ -67,32 +67,32 @@
 
 ## 5. 契约二：PATH 与 node 的解析顺序
 
-`resolveEnvironmentPath()` 按优先级取**第一个可用**的来源：
+`resolveEnvironmentPath()` 按优先级取第一个可用的来源：
 
 | 优先级 | 来源 | 说明 |
 |---|---|---|
 | 1 | `RIFFET_PATH` | 显式覆盖。systemd / docker / CI 里没有登录 shell，这是唯一确定答案。restart 脚本采集成功时也会把它钉住。 |
-| 2 | 用户登录 shell 现采 | `"$SHELL" -ilc` → 失败再 `-lc`，**5 秒超时**，用标记包裹取值，见下。 |
+| 2 | 用户登录 shell 现采 | `"$SHELL" -ilc` → 失败再 `-lc`，5 秒超时，用标记包裹取值，见下。 |
 | 3 | 上次成功采集的缓存 | `$STATE_DIR/environment.json`（0600）。开机早于登录、容器、cron 都走这条。 |
 | 4 | 继承来的 `PATH` | 调用方给的，可用就用。 |
 | 5 | 平台默认 | `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` + homebrew / linuxbrew / snap / nix-profile / `~/.local/bin`。 |
 
-随后**无条件追加**（去重、保序）：`JAVA_HOME/bin`、`ANDROID_HOME|ANDROID_SDK_ROOT` 的 `platform-tools` 与 `tools`、`PNPM_HOME/bin`、`RIFFET_PATH_EXTRA`、`~/.local/bin`，以及**运行中 node 自己的目录**（`dirname(process.execPath)`、`<prefix>/bin`；Windows 另有 `<prefix>` 与 `<prefix>/node_modules/.bin`）。
+随后无条件追加（去重、保序）：`JAVA_HOME/bin`、`ANDROID_HOME|ANDROID_SDK_ROOT` 的 `platform-tools` 与 `tools`、`PNPM_HOME/bin`、`RIFFET_PATH_EXTRA`、`~/.local/bin`，以及运行中 node 自己的目录（`dirname(process.execPath)`、`<prefix>/bin`；Windows 另有 `<prefix>` 与 `<prefix>/node_modules/.bin`）。
 
-采集为什么用 `-i`：bash/zsh **只在交互式下**读 `~/.bashrc` / `~/.zshrc`，而 nvm、asdf、mise、pnpm、自定义 npm prefix 通常都写在那里；`-lc` 只是更便宜的第二选择。为什么用标记（`__RIFFET_PATH_BEGIN__…__RIFFET_PATH_END__`）：交互式启动文件会打印横幅，取值必须只认标记之间。为什么要有"可用性"校验（单行、至少两个真实存在的目录）：`bash -ilc` 可能输出一句问候并返回 0，那不是 PATH。超时用后台看护进程实现，因为 macOS 根本没有 `timeout`。**任何一步失败都不致命**，只降级并在报告里写明原因。
+采集为什么用 `-i`：bash/zsh 只在交互式下读 `~/.bashrc` / `~/.zshrc`，而 nvm、asdf、mise、pnpm、自定义 npm prefix 通常都写在那里；`-lc` 只是更轻量的第二选择。用标记（`__RIFFET_PATH_BEGIN__…__RIFFET_PATH_END__`）是因为交互式启动文件可能会打印横幅，取值必须只认标记之间。再加上单行、至少含两个真实目录的校验，可以避开 `bash -ilc` 输出一句问候却返回 0 的假成功。超时用后台看护进程实现，因为 macOS 默认没有 `timeout`。任何一步失败都不致命，只降级并在报告里写明原因。
 
 采集成功（或走了显式覆盖）时写缓存；同一份缓存也让 §9 的服务管理器有一个可复用的快照。
 
-**node 的选择属于同一件事**：restart 脚本不再单独探测 node，而是先解析 PATH，再从中取 node，并做一次 `node <ENTRY> --version` 预检——node 版本不匹配或原生模块（`node-pty`）加载不了时，**在停掉旧服务之前**就失败，而不是把服务留在"已停未起"。
+node 的选择属于同一件事：restart 脚本不再单独探测 node，而是先解析 PATH，再从中取 node，并做一次 `node <ENTRY> --version` 预检。若 node 版本不匹配或原生模块（`node-pty`）加载不了，脚本会在停掉旧服务之前就退出，避免把服务留在「已停未起」的状态。
 
 ## 6. 契约三：后端可执行文件解析
 
 `resolveCliExecutable()` 的顺序：
 
-1. **配置里给了绝对路径**（或 `~` / 相对路径）→ 直接用它。用户已经回答过这个问题，不再二次猜测；文件不存在时仍返回该路径，好让错误信息说的是用户填的那个。
-2. **`shell:<函数名>`** → 交给**用户自己的 shell**（`$SHELL`，zsh/bash/fish）；不再是硬编码 `/bin/zsh`（Linux 上常常没有 zsh）。
-3. **裸名** → 依次搜：守护进程 `PATH` → 已知安装目录（`~/.local/bin`、`~/.local/bin/node/bin`、`~/.npm-global/bin`、`~/.yarn/bin`、`~/.bun/bin`、`~/.volta/bin`、`~/.asdf/shims`、mise shims、`/usr/local/bin`、`/opt/homebrew/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/snap/bin`、`/usr/bin`、`/bin`）→ **运行中 node 的目录**（全局 npm 包通常就落在那里）。
-4. 找不到 → 保留裸名，并把**搜过的目录**一并带出去，用于生成原因文本。
+1. 配置里给了绝对路径（或 `~` / 相对路径）→ 直接用它。用户已经指定过路径，不再二次猜测；文件不存在时仍返回该路径，方便报错直指用户填写的值。
+2. `shell:<函数名>` → 交给用户自己的 shell（`$SHELL`，zsh/bash/fish），不再硬编码 `/bin/zsh`（Linux 上常常没有 zsh）。
+3. 裸名 → 依次搜：守护进程 `PATH` → 已知安装目录（`~/.local/bin`、`~/.local/bin/node/bin`、`~/.npm-global/bin`、`~/.yarn/bin`、`~/.bun/bin`、`~/.volta/bin`、`~/.asdf/shims`、mise shims、`/usr/local/bin`、`/opt/homebrew/bin`、`/home/linuxbrew/.linuxbrew/bin`、`/snap/bin`、`/usr/bin`、`/bin`）→ 运行中 node 的目录（全局 npm 包通常就落在那里）。
+4. 找不到 → 保留裸名，并把搜过的目录一并带出去，用于生成报错说明。
 
 四个后端（`dsh` / `claude` / `codex` / `cursor-agent`）全部走这一条路径，因此"某台机器上只有一个后端挂了"这类不对称结果不再由 PATH 碰运气决定。
 

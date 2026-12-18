@@ -26,10 +26,10 @@ zip 文件，扩展名 `.riffet-member`，上限 `TEAM_BUDGET.packageBytes`（8 
 
 `POST /api/team/members/:id/export`，请求体 `{ memory?: string[] }`，返回 zip 字节。可选的记忆文件名由 `GET /api/team/members/:id/memory` 给出。响应头 `X-Riffet-Redactions` 是带上的记忆里被脱敏的总处数。
 
-- **记忆**：默认一个不带。勾选的文件过 `redactOutbound`（[SECURITY.md](SECURITY.md) 外发脱敏），命中处换成 `[REDACTED:<类型>]`，清单里按文件记数。
-- **密钥换占位**：对成员级与每个 pack 的 `.mcp.json`（`mcpServers.*` 的 `env`、`headers`、`args`、`url`）和 `.claude/settings.json` 的 `env`，键名含 secret、token、password、passwd、credential、authorization、api_key、access_key、private_key（不分大小写），或值被 `redactOutbound` 命中时，换成 `${NAME}`。`NAME` 取键名大写（非字母数字变 `_`）；参数取旗标名，其余取 `<服务名>_ARG_<序号>`、`<服务名>_URL`；同名不同值加 `_2`、`_3` 后缀，同名同值共用。每处记进 `placeholders`：`{ file, path, name }`，`path` 是文件内的 JSON Pointer。普通值保留，已写成 `${VAR}` 的不动。
-- **Claude 设置只带 `hooks` 与 `env`**：CLI 把成员目录的 `.claude/settings.json` 当项目设置读，其余键（`permissions`、`apiKeyHelper`、`statusLine` 等）会授予权限或执行清单里没列的命令；`env` 里决定 CLI 连到哪里的变量（`ANTHROPIC_*`、`CLAUDE_CODE_*`、云厂商凭据、`*_BASE_URL`、代理、`NODE_OPTIONS` 等）也不带，否则对话会发往别人的网关。导入时同样过滤，被滤掉的键列在 `dropped`（`setting`、`not-carried`）。
-- **只在本机有意义的引用不带**：`scope.projectIds`、`target.profileId`、`permissionMode`、`toolGroups` 里的 `server:`、`device:`。
+- 记忆：默认一个不带。勾选的文件过 `redactOutbound`（[SECURITY.md](SECURITY.md) 外发脱敏），命中处换成 `[REDACTED:<类型>]`，清单里按文件记数。
+- 密钥换占位：对成员级与每个 pack 的 `.mcp.json`（`mcpServers.*` 的 `env`、`headers`、`args`、`url`）和 `.claude/settings.json` 的 `env`，键名含 secret、token、password、passwd、credential、authorization、api_key、access_key、private_key（不分大小写），或值被 `redactOutbound` 命中时，换成 `${NAME}`。`NAME` 取键名大写（非字母数字变 `_`）；参数取旗标名，其余取 `<服务名>_ARG_<序号>`、`<服务名>_URL`；同名不同值加 `_2`、`_3` 后缀，同名同值共用。每处记进 `placeholders`：`{ file, path, name }`，`path` 是文件内的 JSON Pointer。普通值保留，已写成 `${VAR}` 的不动。
+- Claude 设置只带 `hooks` 与 `env`：CLI 把成员目录的 `.claude/settings.json` 当项目设置读，其余键（`permissions`、`apiKeyHelper`、`statusLine` 等）会授予权限或执行清单里没列的命令；`env` 里决定 CLI 连到哪里的变量（`ANTHROPIC_*`、`CLAUDE_CODE_*`、云厂商凭据、`*_BASE_URL`、代理、`NODE_OPTIONS` 等）也不带，否则对话会发往别人的网关。导入时同样过滤，被滤掉的键列在 `dropped`（`setting`、`not-carried`）。
+- 只在本机有意义的引用不带：`scope.projectIds`、`target.profileId`、`permissionMode`、`toolGroups` 里的 `server:`、`device:`。
 
 ## 3. 导入
 
@@ -52,17 +52,17 @@ zip 文件，扩展名 `.riffet-member`，上限 `TEAM_BUDGET.packageBytes`（8 
 
 按 [多服务器适配规范](guide/multi-server.md) §2 逐条：
 
-1. **归类**：包本身是文件，不属于任何服务器。导入后的成员沿用 [TEAM.md](TEAM.md) §8.3 的归类（`personal`、`global` 为 C 类，`project` 为依附项目机器），不新增类别。
-2. **A 类合并与离线**：不适用，成员不跨服务器合并。
-3. **路由**：三条路由都在 `/api/team/*` 下，链接策略表里已是 `deny`；访问能力按该前缀继承（GET 为 `read`，其余为 `admin`）。
-4. **客户端请求**：只经按服务器选目标的请求层发往入口服务器。
-5. **对象标识**：导入总是新 UUID；`packageId` 只用于识别来源，不当成员标识。
-6. **插件扩展点**：不新增。
-7. **Riffet MCP 工具**：不新增。
-8. **入口缓存**：无；包只在请求内存在，上限见 §1。
-9. **提醒与推送**：不适用。
-10. **协议字段**：`AgentMember.origin` 是可选字段，旧客户端忽略。
-11. **控制权**：经链接拒绝，对端不能借此向本机导入成员或导出成员的记忆与配置。
+1. 归类：包本身是文件，不属于任何服务器。导入后的成员沿用 [TEAM.md](TEAM.md) §8.3 的归类（`personal`、`global` 为 C 类，`project` 为依附项目机器），不新增类别。
+2. A 类合并与离线：不适用，成员不跨服务器合并。
+3. 路由：三条路由都在 `/api/team/*` 下，链接策略表里已是 `deny`；访问能力按该前缀继承（GET 为 `read`，其余为 `admin`）。
+4. 客户端请求：只经按服务器选目标的请求层发往入口服务器。
+5. 对象标识：导入总是新 UUID；`packageId` 只用于识别来源，不当成员标识。
+6. 插件扩展点：不新增。
+7. Riffet MCP 工具：不新增。
+8. 入口缓存：无；包只在请求内存在，上限见 §1。
+9. 提醒与推送：不适用。
+10. 协议字段：`AgentMember.origin` 是可选字段，旧客户端忽略。
+11. 控制权：经链接拒绝，对端不能借此向本机导入成员或导出成员的记忆与配置。
 
 迁移到另一台自己的服务器靠文件：在两边各自的 Web 里导出、导入。
 

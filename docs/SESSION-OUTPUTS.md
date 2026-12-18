@@ -6,18 +6,18 @@
 
 ## 1. 口径定义
 
-「产出」回答的问题是：**这场会话整体上最终改变了哪些文件、净增删多少行、具体改动是什么。**
+「产出」回答的问题是：这场会话整体上最终改变了哪些文件、净增删多少行、具体改动是什么。
 
-- **覆盖范围**：本会话主车道 + 任意层级子 Agent 车道（递归聚合）+ 观测到的 Shell 命令改动；覆盖整场会话，不受 Sync v3 首屏快照（300 行）或客户端内存窗口截断影响。
-- **终态过滤**：只计入终态生效的工具调用（`completed` 或已落盘的 `observed: true`）；`in_progress`、`pending`、`running`、`queued`、`cancelled`、`rejected` 与非 `observed` 的 `failed` 不计入。
-- **状态分类**：
+- 覆盖范围：本会话主车道 + 任意层级子 Agent 车道（递归聚合）+ 观测到的 Shell 命令改动；覆盖整场会话，不受 Sync v3 首屏快照（300 行）或客户端内存窗口截断影响。
+- 终态过滤：只计入终态生效的工具调用（`completed` 或已落盘的 `observed: true`）；`in_progress`、`pending`、`running`、`queued`、`cancelled`、`rejected` 与非 `observed` 的 `failed` 不计入。
+- 状态分类：
   - `created`：会话首次触碰前文件不存在，末次触碰后存在。
   - `modified`：前后均存在且内容发生变化。
   - `deleted`：首次触碰前存在，末次触碰后不存在。
   - `binary: true`：二进制文件，不报告虚假行数。
-- **净变更抵消**：同一文件反复修改只计净增删；先新建后删除、或先改后完全改回原样（净变更为 0）不出现在产出列表。
-- **外部编辑防串味**：基于连续段检测（§3.1），用户或其他进程在两次 Agent 编辑之间手工修改同一文件时，不会把外部改动的行数误算成 Agent 产出。
-- **点击一致**：点击产出项默认展示**本会话的净 Diff**（`GET /api/v3/sessions/:id/outputs/diff`），即使会话内已经 `git commit` 或工作区混有其他会话改动，仍与列表统计完全一致；Web 端弹窗顶栏同时支持切换「当前工作区 Git 改动」。
+- 净变更抵消：同一文件反复修改只计净增删；先新建后删除、或先改后完全改回原样（净变更为 0）不出现在产出列表。
+- 外部编辑防串味：基于连续段检测（§3.1），用户或其他进程在两次 Agent 编辑之间手工修改同一文件时，不会把外部改动的行数误算成 Agent 产出。
+- 点击一致：点击产出项默认展示本会话的净 Diff（`GET /api/v3/sessions/:id/outputs/diff`），即使会话内已经 `git commit` 或工作区混有其他会话改动，仍与列表统计完全一致；Web 端弹窗顶栏同时支持切换「当前工作区 Git 改动」。
 
 ## 2. 两级口径与平滑降级
 
@@ -54,9 +54,9 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 ### 3.1 单文件快照与分段防串味（`backends/shared/file-snapshots.ts`）
 
 - 内存按 `(sessionId, canonicalPath)` 维护 `{ lastPostHash: string | null | undefined }` 与该会话已消耗的快照字节计数。
-- **工具前（`captureBefore`）**：读取目标路径（异步 `fs/promises`），超过 `OUTPUT_BUDGET.snapshotMaxFileBytes` 不读全文。若 `preHash === lastPostHash`，直接复用哈希、零重复落盘；否则写入 `session_blobs`。
-- **工具后（`captureAfter`）**：读取最新文件算 `postHash`（被删为 `null`），落 `session_blobs`；若被拒绝或失败（非 `observed`），丢弃未生效的待决快照。
-- **连续段合并（`timeline/outputs.ts`）**：
+- 工具前（`captureBefore`）：读取目标路径（异步 `fs/promises`），超过 `OUTPUT_BUDGET.snapshotMaxFileBytes` 不读全文。若 `preHash === lastPostHash`，直接复用哈希、零重复落盘；否则写入 `session_blobs`。
+- 工具后（`captureAfter`）：读取最新文件算 `postHash`（被删为 `null`），落 `session_blobs`；若被拒绝或失败（非 `observed`），丢弃未生效的待决快照。
+- 连续段合并（`timeline/outputs.ts`）：
   - 同一路径按时间顺序处理快照 `(preHash, postHash)`：
   - 若 `preHash === 上一段.postHash`，直接将上一段延伸为 `(上一段.preHash, postHash)`（同一连续编辑段内多次修改自然抵消）。
   - 若 `preHash !== 上一段.postHash`，说明期间发生外部编辑，开启新段，防止把外部修改计入本会话行数。
@@ -72,9 +72,9 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 
 ### 3.3 各后端补齐
 
-- **Claude**：补齐 `MultiEdit`（遍历 `edits[]`）、`NotebookEdit`（`notebook_path` + `new_source`）；结果映射读取 `toolUseResult.structuredPatch` 与 `toolUseResult.type`（区分 `create` 与 `update` 覆写）；编辑工具 `PreToolUse` / `PostToolUse` 接入 `SessionFileSnapshots`。
-- **Codex**：`changeHunks` 携带显式 `status`（`created`/`modified`/`deleted`），消除多 hunk 纯插入误判新建；`commandExecution` 透传 `WorkspaceObserver` 生成的 `fileSnapshots`。
-- **Cursor**：补齐 `Delete` 工具 diff 块；结果超 `FILE_LIMIT` 且含 `diffString` 时解析 unified diff 而不是降级成纯文本丢失；根据 `beforeFullFileContent` 是否为 `undefined` 精确区分新建与修改。
+- Claude：补齐 `MultiEdit`（遍历 `edits[]`）、`NotebookEdit`（`notebook_path` + `new_source`）；结果映射读取 `toolUseResult.structuredPatch` 与 `toolUseResult.type`（区分 `create` 与 `update` 覆写）；编辑工具 `PreToolUse` / `PostToolUse` 接入 `SessionFileSnapshots`。
+- Codex：`changeHunks` 携带显式 `status`（`created`/`modified`/`deleted`），消除多 hunk 纯插入误判新建；`commandExecution` 透传 `WorkspaceObserver` 生成的 `fileSnapshots`。
+- Cursor：补齐 `Delete` 工具 diff 块；结果超 `FILE_LIMIT` 且含 `diffString` 时解析 unified diff，避免降级成纯文本丢失信息；根据 `beforeFullFileContent` 是否为 `undefined` 精确区分新建与修改。
 
 ### 3.4 Sync v3 与 HTTP 契约
 
@@ -112,21 +112,21 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 
 按 [多服务器适配规范](guide/multi-server.md) §2 清单逐项确认：
 
-1. **归类**：**A 类（工作对象）**，依附于单个会话存在。
-2. **A 类路由与展示**：产出数据随会话所在的 Sync v3 流返回，不跨服务器合并；点击拉取 Diff 发往该会话所在的服务器。对端离线时按会话离线状态展示最后缓存或离线提示。
-3. **链接策略表**：新路由 `GET /api/v3/sessions/:id/outputs/diff` 落在 `/api/v3/sessions` 前缀下，继承 `apps/server/src/links/policy.ts` 的 `serve` 与 `apps/server/src/access/capabilities.ts` 的 `read`。
-4. **客户端请求层**：Web 经 `api.sessionOutputDiff(sessionId, path)`（走 `server-routing.ts` 按 `sessionId` 选服务器），不在业务代码里直拼 `/api/`。
-5. **对象标识**：复用会话的全局唯一 UUID，无服务器内递增编号。
-6. **插件扩展点**：不新增扩展点；复用现有 `host.workspaceChanges`（`object` 作用域）。
-7. **助理与 Riffet MCP**：不新增工具；个人助理页按既有规则隐藏产出区。
-8. **入口缓存**：入口服务器不持久保存对端产出副本；Web 客户端仅在当前打开会话的内存状态中持有最多 `OUTPUT_BUDGET.maxOutputs` 条，切换或关闭会话时释放。
-9. **提醒**：不适用（不发通知）。
-10. **旧版本对端兼容**：`hello.outputs` 与 `outputs` 帧均为可选；对端为旧版本时不带该字段，客户端平滑回退到本地计算，点开 Diff 回退到项目 Git Diff。
-11. **对端控制权**：只读会话产出，不触碰任何配置、令牌或链接管理，无越权风险。
+1. 归类：A 类（工作对象），依附于单个会话存在。
+2. A 类路由与展示：产出数据随会话所在的 Sync v3 流返回，不跨服务器合并；点击拉取 Diff 发往该会话所在的服务器。对端离线时按会话离线状态展示最后缓存或离线提示。
+3. 链接策略表：新路由 `GET /api/v3/sessions/:id/outputs/diff` 落在 `/api/v3/sessions` 前缀下，继承 `apps/server/src/links/policy.ts` 的 `serve` 与 `apps/server/src/access/capabilities.ts` 的 `read`。
+4. 客户端请求层：Web 经 `api.sessionOutputDiff(sessionId, path)`（走 `server-routing.ts` 按 `sessionId` 选服务器），不在业务代码里直拼 `/api/`。
+5. 对象标识：复用会话的全局唯一 UUID，无服务器内递增编号。
+6. 插件扩展点：不新增扩展点；复用现有 `host.workspaceChanges`（`object` 作用域）。
+7. 助理与 Riffet MCP：不新增工具；个人助理页按既有规则隐藏产出区。
+8. 入口缓存：入口服务器不持久保存对端产出副本；Web 客户端仅在当前打开会话的内存状态中持有最多 `OUTPUT_BUDGET.maxOutputs` 条，切换或关闭会话时释放。
+9. 提醒：不适用（不发通知）。
+10. 旧版本对端兼容：`hello.outputs` 与 `outputs` 帧均为可选；对端为旧版本时不带该字段，客户端平滑回退到本地计算，点开 Diff 回退到项目 Git Diff。
+11. 对端控制权：只读会话产出，不触碰任何配置、令牌或链接管理，无越权风险。
 
 ## 6. 演进路线
 
-- **Phase 1 & 2（本次落地）**：服务端未截断全量聚合、递归子 Agent 汇总、Sync v3 `outputs` 帧、后端采集补齐（Claude/Codex/Cursor/`WorkspaceObserver`）、单文件快照账本与连续段防串味、`GET /api/v3/sessions/:id/outputs/diff`、Web 与 Mac 原生对接。
-- **Phase 3（后续按需）**：
+- Phase 1 & 2（本次落地）：服务端未截断全量聚合、递归子 Agent 汇总、Sync v3 `outputs` 帧、后端采集补齐（Claude/Codex/Cursor/`WorkspaceObserver`）、单文件快照记录与连续段防串味、`GET /api/v3/sessions/:id/outputs/diff`、Web 与 Mac 原生对接。
+- Phase 3（后续按需）：
   - 独立 Git Worktree 会话直通 `baseCommit..worktree` 净产出（免除逐命令 shadow snapshot 开销，覆盖后台任务与 MCP 写入）。
   - 同工作区大仓借助 OS 文件事件（FSEvents / inotify）缩小 `WorkspaceObserver` 脏路径集，消除大仓 1500ms 超时熔断。

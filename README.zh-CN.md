@@ -100,7 +100,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 ### 02 · 常驻团队成员
 
-将高频重复的工作（如项目 QA 验收、打包发版或个人事务处理）沉淀为具有固定职责与长期记忆的团队成员，免去每次重新说明背景的重复成本。
+可以把高频重复的工作（如项目 QA 验收、打包发版或个人事务处理）整理成拥有固定职责与长期记忆的团队成员，不用每次重新交代背景。
 
 - **从对话一键创建**：在任意会话中让 Agent 将当前流程整理为一位新成员，一次生成职责说明、经验总结、负责项目、所用 Agent 与权限配置；后续可通过对话继续调整，或在团队页手动新建。
 - **职责、记忆与工作范围**：每位成员拥有独立的 `AGENTS.md` 与记忆文件，每晚自动整理去重；可限定仅处理个人事务、仅访问指定代码库或跨项目协作。
@@ -115,7 +115,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reel-team-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/reel-team-light.webp">
-    <img alt="在 pocket-android 的发版会话中将流程沉淀为常驻 Release 团队成员并查看生成的规则与权限，随后在 atlas-api 中 @QA 验证限流改动并收回验证结果" src="docs/assets/reel-team-light.webp" width="100%">
+    <img alt="在 pocket-android 的发版会话中将流程整理为常驻 Release 团队成员并查看生成的规则与权限，随后在 atlas-api 中 @QA 验证限流改动并收回验证结果" src="docs/assets/reel-team-light.webp" width="100%">
   </picture>
 </p>
 

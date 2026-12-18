@@ -90,7 +90,7 @@ agent 接到任务后：
 2. **声明与代码放在一起**。模块的声明和文档放在模块目录里，随代码移动、重命名和删除；全局视图由脚本生成，不手写。
 3. **知识的落点按可靠程度选择**：从结构上消除，好于从单一来源生成，好于检查拦截，好于写进模块文档，好于写进全局文档。
 4. **在接口处验证一致性**。跨实现的一致性（八个后端、两套客户端逻辑）用一套共享场景在接口处验证，不在每个实现里各写一份。
-5. **闭环**。每次修复记录缺了什么；规则记录触发次数；按这些信号升级、降级或删除规则，复核模块边界。
+5. **按反馈迭代**。每次修复记录缺了什么；规则记录触发次数；按这些信号升级、降级或删除规则，复核模块边界。
 6. **机制自身有预算**。agent 上下文有限，分发给 agent 的内容有长度上限；新增一条规则时，说明它替代或淘汰了什么。
 7. **只减不增**：现存超标进基线，新改动不能让基线上升，不做一次性全量改造。
 8. **与具体 agent、具体仓库无关**。机制由仓库文件和命令组成，任何 agent 读到的都是同一份；引擎不写死 Riffet 的目录，插件仓库也能使用。Riffet 自身的会话能力只用来加速。
@@ -210,7 +210,7 @@ co-change:
   - 新增**重试、轮询、定时器或正则兜底窗口**；
   - 新增**临时过渡桥接或双写/双读层**。
 
-**可执行信号（趋势分诊，不设综合分、不阻塞 CI）**：
+**可执行信号（趋势分类，不设综合分、不阻塞 CI）**：
 
 - **`pnpm aif report` 新增 `## 复杂度与重复信号`**：全部由源码与 git 历史直接推导（§3.1），零新增依赖：
   - **同族重复函数候选**：扫描 `apps/server/src/backends/`（不含 `shared/`）与 `plugins/riffet/` 下的非测试 TS 文件，排除接口契约方法与常见生命周期入口名，列出跨 ≥ 2 个同族出现的非泛化多词 helper（含同族内一处独立函数、另一处同类方法的形态），按同族数与函数体行数排序；
@@ -266,7 +266,7 @@ co-change:
 
 rollout 通道：同一次录制里 CLI 写下的 rollout 文件，按解析器实际读取的记录类型白名单保留（`ROLLOUT_KEEP`），去掉 base 与 developer 指令、注入用户消息的环境与指令段落、world state 和名称含 instructions 的字段；回放测试把它交给用量、上下文、计划、压缩与分享的解析函数，比对规整后的输出。
 
-当前覆盖：Codex 在 0.167.2 与 0.172.0 上有 App Server（含 hook 载荷）与 rollout 两个通道、8 个场景（`answer`、`command`、`two-turns`、`approval`、`interrupt`、`resume`、`reconnect`、`profile-switch`），TRAE 在 0.213.1 与 0.217.0 上另有一套；Claude Code 在 2.1.322 与 2.1.332 上有转写与 hook 录制（10 个场景：`answer`、`tool`、`approval`、`approval-stop`、`interrupt`、`subagent`、`compact`、`resume`、`clear`、`stop-failure`，回放同时校验 `interrupt` 实际发出 `C-c`），屏幕录制覆盖 2.1.302、2.1.322 与 2.1.332。Claude 首字前中断场景以及其余后端待补录。
+当前覆盖：Codex 在 0.167.2 与 0.172.0 上有 App Server（含 hook 消息体）与 rollout 两个通道、8 个场景（`answer`、`command`、`two-turns`、`approval`、`interrupt`、`resume`、`reconnect`、`profile-switch`），TRAE 在 0.213.1 与 0.217.0 上另有一套；Claude Code 在 2.1.322 与 2.1.332 上有转写与 hook 录制（10 个场景：`answer`、`tool`、`approval`、`approval-stop`、`interrupt`、`subagent`、`compact`、`resume`、`clear`、`stop-failure`，回放同时校验 `interrupt` 实际发出 `C-c`），屏幕录制覆盖 2.1.302、2.1.322 与 2.1.332。Claude 首字前中断场景以及其余后端待补录。
 
 **同步协议**。`gen:timeline-fixtures` 已为 Kotlin 解码器提供共享测试数据，扩展到 Web 的 TypeScript 消费方，使两套客户端逻辑用同一份数据测试。
 
@@ -329,7 +329,7 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 
 ### 5.8 演进报告
 
-`pnpm aif report [--days 30] [--out 目录]` 汇总按模块的返工率与修复归因、§5.1.1 的 Review 信号、角色宿主的增长与「每个 feat 改动的宿主数」、§5.1.2 的复杂度与重复信号（同族重复函数候选、异步等待/轮询热点、只增不减 fix 热点、过渡脚手架留存）、热点、变更耦合、录制覆盖与豁免。输出写在 `~/.local/share/riffet/aif/`，不进仓库，因为仓库公开、会话数据属于个人。由团队成员「AIF 维护」每周运行并分诊（见 §7 的 2.0 进展）。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。尚未包含：CLI 漂移（仍由 `pnpm record <后端> all --check` 单独运行）、首次编辑前调用数与验证失败数（要等 `tool_calls` 记录目标路径）、锚点复核与规则触发计数（§5.3、§5.7）。
+`pnpm aif report [--days 30] [--out 目录]` 汇总按模块的返工率与修复归因、§5.1.1 的 Review 信号、角色宿主的增长与「每个 feat 改动的宿主数」、§5.1.2 的复杂度与重复信号（同族重复函数候选、异步等待/轮询热点、只增不减 fix 热点、过渡脚手架留存）、热点、变更耦合、录制覆盖与豁免。输出写在 `~/.local/share/riffet/aif/`，不进仓库，因为仓库公开、会话数据属于个人。由团队成员「AIF 维护」每周运行并归类处理（见 §7 的 2.0 进展）。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。尚未包含：CLI 漂移（仍由 `pnpm record <后端> all --check` 单独运行）、首次编辑前调用数与验证失败数（要等 `tool_calls` 记录目标路径）、锚点复核与规则触发计数（§5.3、§5.7）。
 
 ## 6. 优先改造的模块
 
@@ -362,7 +362,7 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 - 已完成：预热键派生；服务端覆盖（14 个模块，其中 13 份新文档，从各目录 90 天内的修复提交、代码注释和功能文档提炼，提交号与日志 scope 已逐条核对）；服务端超限文件进基线（26 个、共 3.8 万行）；Codex rollout 录制与回放；`aif context` 列出上级模块；Codex 审批与中断场景（录制与回放走同一个 `recording.ts#runScenario`，审批由宿主按主操作答复，中断在录制时发出的位置发出）；漂移检测命令 `pnpm record codex all --check`（实测 CLI 与最新录制比较方法集合、场景结果和回放结果，有漂移时退出码为 1，不写入仓库）；变更耦合 `pnpm aif coupling [--days N]`；每周一 10:00（北京时间）由 Riffet 自动化「AIF 每周检查」运行漂移检测和最近一周的耦合挖掘，只汇报不改仓库。
 - 首次耦合挖掘（90 天）：Codex 的 `index.ts`、`runtime.ts` 与 `backends/service.ts` 分别同改 36 次和 29 次，Codex 与 droid、dsh 的 runtime 同改 11–12 次。按提交类型看，两项多数是穿过驱动接口、改到每个后端的新功能和改名，不是漏抽的公共机制，留给 §6 的「后端公共层」。`adapters/cli/claude-code.ts` 与 `backends/claude/index.ts` 每次都一起改，模块边界可能放错，在 Claude 拆分时复核。
 - Codex 拆分方案：[codex-runtime-split.md](codex-runtime-split.md)，待评审。
-- Codex hook 录制：载荷与 App Server 消息录在同一份录制里，`hookProblems` 在回放测试和漂移检测里检查观察依赖的约定；录制改写的 hook 信任在结束后写回。漂移检测在已录制的版本上把本次才出现的方法记为提示而不是漂移：同一版本下这只是本次运行的时序（命令输出是否流式）。
+- Codex hook 录制：hook 数据与 App Server 消息录在同一份录制里，`hookProblems` 在回放测试和漂移检测里检查观察依赖的约定；录制改写的 hook 信任在结束后写回。漂移检测在已录制的版本上把本次才出现的方法记为提示而不是漂移：同一版本下这只是本次运行的时序（命令输出是否流式）。
 - TRAE（`traex`，与 Codex 同一套驱动）录了问答与命令场景，放在 `fixtures/traex/`。与 Codex 相比，它多发 `thread/contextUsage`、`thread/inboxStatus/updated`、`skills/changed` 和推理增量，少发 `thread/readState/changed`。
 - Claude 录制：会话记录文件的增量、hook 与屏幕录在同一条时间线上（`backends/claude/fixtures/transcript-hooks/`），回放经过真实的 hook 端点与运行时，对照日志行、子 agent 车道与状态序列。场景为问答、命令、审批、打断、子 agent；`pnpm record claude <场景> [--check]`。会话记录只保留解析器读取的行类型，用户的全局指令和记忆不进仓库。
 - 录制当天就发现一个缺陷：带 `turnId` 的停止全部被拒（87483f3）。回放按客户端的方式停止并检查结果，回归会直接出现在 `interrupt` 场景里。
@@ -374,20 +374,20 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 AIF 2.0 进展（2026-12-03）：
 - 已完成：§5.1.1 的角色、所有权五问与检查分级；单窗格与双窗格共用 `app/workbenchSession.tsx#renderWorkbenchSession`；`check:layers` 的三类 Web 与公共包边界，其中公开入口由 `SEAMS` 登记；覆盖扩到全部 `packages/*/src`、内置插件、Mac 与移动端（40 个模块，新纳入的 20 个超限文件进基线）；`aif context` 超预算时按「入口与不变量全文 → 全部条目缩为开头 → 只留入口与不变量开头 → 只留标题」逐级缩短，修正了 12-02 版本把 `server.native`、`server.backends.claude`、`server.workspace` 缩成只剩标题的问题；`aif report` 输出 Review 信号与宿主入口数；根 `AGENTS.md` 与 PR 模板写入三句核对。
 - 首份报告（2026-12-03，近 30 天）：`server.routes`、`web.session`、`server.backends.codex` 最近 3 个 fix 都是 `invariant`；`Workbench.tsx`、`app.ts`、`RiffetApp.kt` 净增 857、613、490 行；340 个 feat 平均改动 0.99 个角色宿主，同一端改动多个宿主的 55 个。以此作为 2.0 的起点，按周看趋势。
-- 每周检查交给团队成员「AIF 维护」（Riffet 本机配置，不在仓库里）：运行 `aif report`、漂移检测与耦合挖掘，分诊 Review 信号，只产出建议。
-- 未完成：成员的每周定时委托待设置，原自动化「AIF 每周检查」待停用；Review 信号里需要读代码的三项仍靠人工分诊。
+- 每周检查交给团队成员「AIF 维护」（Riffet 本机配置，不在仓库里）：运行 `aif report`、漂移检测与耦合挖掘，归类 Review 信号，只产出建议。
+- 未完成：成员的每周定时委托待设置，原自动化「AIF 每周检查」待停用；Review 信号里需要读代码的三项仍靠人工复核。
 
 AIF 2.1 进展（2026-12-11）：
 - 已完成：§5.1.2 整理四类复杂度退化模式，设计前置升级为「四句核对」并扩展触发条件；`aif report` 新增 `## 复杂度与重复信号` 四项零依赖推导信号；`aif context` 命中高复杂度区域时在 2000 token 预算内输出一行减法核对提醒；根 `AGENTS.md` 同步更新为四句核对。
 
 AIF 2.2 进展（2026-12-13）：
-- 已完成：模块文档新增 token 预算棘轮（`DOC_TOKEN_LIMIT = 2500`、基线宽限 `+500`，记入 `scripts/aif-baseline.json` 的 `docTokens`），补齐 80 行上限挡不住单行长段堆砌的盲区；瘦身 Top 5 超重模块 `AGENTS.md`（`claude`、`native`、`cursor`、`codex`、`workspace` 全部压至 2400 token 以内）并为 `plugins.cursor`、`plugins.antigravity` 补挂 `recordings: fixtures`；PR 模板同步为 2.1 四句核对；`aif context` 拆分到 `scripts/aif-context.ts`，超预算时省略空节、按当前改动路径优先排序并保真保留关键锚点且不截断反引号；`evaluateFileSizes` 增加 `+100` 有效行阶梯上限（宽限内警告、超出报错）；`aif report` 同族重复函数扫描提高到 `minBodyLines: 10` 并按 `同族数 × 行数` 排序，契约白名单纳入 `packages/plugin-api/src/kit/surface.ts`，`coupling` 排除生成文件与 KMP `*Test/` 测试集；`scripts/` 纳入 `COVERED` 并补充 `scripts/AGENTS.md`，`scripts/aif.ts` 拆分为 `aif.ts`、`aif-context.ts`、`aif-signals.ts`、`aif-runtime.ts`；锁定 `scripts/layers-baseline.json` 中 5 对已下降的越层基线；下沉 4 个后端/插件重复的防 TOCTOU 终端释放校验到 `packages/plugin-api/src/kit/surface-release.ts#verifyTerminalInputRelease`。
+- 已完成：模块文档新增只降不升的 token 预算上限（`DOC_TOKEN_LIMIT = 2500`、基线宽限 `+500`，记入 `scripts/aif-baseline.json` 的 `docTokens`），补齐 80 行上限挡不住单行长段堆砌的盲区；瘦身 Top 5 超重模块 `AGENTS.md`（`claude`、`native`、`cursor`、`codex`、`workspace` 全部压至 2400 token 以内）并为 `plugins.cursor`、`plugins.antigravity` 补挂 `recordings: fixtures`；PR 模板同步为 2.1 四句核对；`aif context` 拆分到 `scripts/aif-context.ts`，超预算时省略空节、按当前改动路径优先排序并保真保留关键锚点且不截断反引号；`evaluateFileSizes` 增加 `+100` 有效行阶梯上限（宽限内警告、超出报错）；`aif report` 同族重复函数扫描提高到 `minBodyLines: 10` 并按 `同族数 × 行数` 排序，契约白名单纳入 `packages/plugin-api/src/kit/surface.ts`，`coupling` 排除生成文件与 KMP `*Test/` 测试集；`scripts/` 纳入 `COVERED` 并补充 `scripts/AGENTS.md`，`scripts/aif.ts` 拆分为 `aif.ts`、`aif-context.ts`、`aif-signals.ts`、`aif-runtime.ts`；锁定 `scripts/layers-baseline.json` 中 5 对已下降的越层基线；下沉 4 个后端/插件重复的防 TOCTOU 终端释放校验到 `packages/plugin-api/src/kit/surface-release.ts#verifyTerminalInputRelease`。
 
-AIF 3.0 进展（2026-12-13，运行时主动闭环）：
+AIF 3.0 进展（2026-12-13，运行时反馈循环）：
 - 已完成：
   - **工具调用路径埋点与会话级范围**：`apps/server/src/stats/schema.ts` 为 `tool_calls` 无版本号增量加列 `kind` 与 `target_path`，`apps/server/src/stats/ledger.ts` 从 `locations`、`content` diff 与 `rawInput` 提取并在 `tool_call_update` 中保留/补全，`apps/server/src/stats/query.ts` 提供 `sessionEditedPaths` 与 `aifToolMetrics`；`scripts/aif-runtime.ts` 通过 `RIFFET_SESSION_ID` 或 `RIFFET_MCP_CREDENTIAL_FILE` 读取本会话改动文件，使 `aif context` / `verify` 不再串入多会话工作区改动，并在 `aif report` 输出本机「首次编辑前调用数」与模块明细。
   - **会话内主动注入（仅 Riffet 项目写操作）**：`apps/server/src/backends/shared/module-context.ts#ModuleContextInjector` 在服务端 `kit` 层（`apps/server/src/backends/shared/`）校验目标属于 Riffet 仓库（根目录 `package.json` 的 `name` 为 `riffet` 且存在 `scripts/aif.ts`）后，向上查找 `AGENTS.md`（含 `module:` frontmatter）、按文件相关性裁剪（≤ 500 token）、`(sessionId, agentId, module)` 去重与 mtime 缓存，已接入 `apps/server/src/backends/claude/hook-routes.ts` 的 `PreToolUse`（仅 `Write`/`Edit`/`MultiEdit`/`NotebookEdit`，不触发 `Read`；压缩 `SessionStart` 与 `SessionEnd` 自动重置，可通过 `RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭）。
-  - **锚点未复核与规则生命周期闭环**：`aif context` 自动提示晚于模块文档改动的锚点文件（§5.3）；`aif context` / `verify` 在 `~/.local/share/riffet/aif/usage.json` 累计模块与同改规则触发次数，`aif report` 汇总高频同改规则与 180 天未触发退役候选（§5.7）。
+  - **锚点未复核与规则生命周期维护**：`aif context` 自动提示晚于模块文档改动的锚点文件（§5.3）；`aif context` / `verify` 在 `~/.local/share/riffet/aif/usage.json` 累计模块与同改规则触发次数，`aif report` 汇总高频同改规则与 180 天未触发退役候选（§5.7）。
 
 阶段 0 顺延的两项：rollout 文件里有完整的系统指令和用户自己的全局指令，入库前要按解析器实际读取的记录类型做白名单，不能只做文本替换；hook 通道由 `observation.ts` 在启动 CLI 时挂载，录制需要同时运行它的 hook 服务。两项都放到阶段 1。
 
@@ -428,10 +428,10 @@ AIF 3.0 进展（2026-12-13，运行时主动闭环）：
 | 2026-11-19 | 先在 Codex 后端完整落地，再推广 | 机制本身需要先验证有效，避免先铺基础设施再发现方向不对 |
 | 2026-12-02 | AIF 2.0：不强推 Web 五层互禁、不设宿主硬行数/5 行接线，改为「所有权五问 + 行为触发式设计前置 + 首批三类 Web/公共包禁边 + 共享装配开缝」 | Web 的 `lib/`、`app/workspace/` 与协调器 `NativeSession` 存在合法组合，硬切五层互禁会把胶水反推回 `Workbench`；低硬上限会奖励转发壳。2.0 以“同类改动修改入口数”与“跨窗格/跨服务器不串态”检验效果；同日对齐 `scripts/aif.ts` 与 2026-11-21 基线警告决定 |
 | 2026-12-03 | 公开入口登记在 `check-layers.mjs` 的 `SEAMS`，首批两条；Review 信号由 `aif report` 产出，`Missed:` 聚集按「最近 3 个已归因 fix 同类」判定，多宿主只看同一端 | 与 `LAYERS` 一样，边界只声明一处；按累计次数判定时，早期大模块的每一类都会超过阈值，信号失去区分度；服务端与客户端在一个 feat 里一起改是正常的跨端功能 |
-| 2026-12-11 | AIF 2.1：新增四句核对的「减法与上游核对」，同族重复/定时器堆叠/只增不减 fix/过渡脚手架落入 `aif report` 与 `aif context` 提醒，不设为 CI 拦截或综合分 | 四类退化各有合法例外（如真实终端适配与过渡期观测），设为 CI 硬拦截会带来高误报和绕过；由代码与 git 历史直接推导并在周报与开工上下文暴露，既零依赖又维持 §9「拦截靠确定性检查、趋势靠报告分诊」的原则 |
+| 2026-12-11 | AIF 2.1：新增四句核对的「减法与上游核对」，同族重复/定时器堆叠/只增不减 fix/过渡脚手架落入 `aif report` 与 `aif context` 提醒，不设为 CI 拦截或综合分 | 四类退化各有合法例外（如真实终端适配与过渡期观测），设为 CI 硬拦截会带来高误报和绕过；由代码与 git 历史直接推导并在周报与开工上下文暴露，既零依赖又维持 §9「拦截靠确定性检查、趋势靠报告排查」的原则 |
 | 2026-12-11 | 单文件 1000 行阈值改为统计有效代码行（`countEffectiveLines`，排除空行、注释与 `import`/`package` 声明） | 物理行数把空行、注释与多行 `import` 计入预算，容易诱使 agent 删注释或压缩排版来凑行数；按有效代码行统计只约束真实逻辑体量 |
-| 2026-12-13 | AIF 2.2：基线文件增长改为 `+100` 有效行阶梯上限（宽限内警告、超出报错），并为模块 `AGENTS.md` 正文引入 `2500` token / `+500` 宽限棘轮（`docTokens`） | 纯警告无法阻止历史基线文件连续膨胀超过 +200 行；仅限 80 行也拦不住把几千字压成单行长段导致 `aif context` 被撑爆。阶梯宽限既避免无关改动被迫当场大拆，又给膨胀设下硬天花板 |
-| 2026-12-13 | `aif context` 省略空节、按改动范围优先保留命中条目并做反引号/锚点保真截断；`aif report` 同族重复提高到 `≥ 10` 行，`coupling` 排除生成物与 KMP `*Test/` | 旧截断按 60 字符硬切会切碎 `` `file#symbol` `` 并留下空小节标题浪费预算；短 helper、生成契约文件（如 `Budgets.kt`）与 `commonTest/` 夹具会淹没周报里的真实信号 |
+| 2026-12-13 | AIF 2.2：基线文件增长改为 `+100` 有效行阶梯上限（宽限内警告、超出报错），并为模块 `AGENTS.md` 正文引入 `2500` token / `+500` 宽限的只降不升上限（`docTokens`） | 纯警告无法阻止历史基线文件连续膨胀超过 +200 行；仅限 80 行也拦不住把几千字压成单行长段导致 `aif context` 被撑爆。阶梯宽限既避免无关改动被迫当场大拆，又给膨胀设下明确上限 |
+| 2026-12-13 | `aif context` 省略空节、按改动范围优先保留命中条目并做反引号/锚点保真截断；`aif report` 同族重复提高到 `≥ 10` 行，`coupling` 排除生成物与 KMP `*Test/` | 旧截断按 60 字符硬切会切碎 `` `file#symbol` `` 并留下空小节标题浪费预算；短 helper、生成契约文件（如 `Budgets.kt`）与 `commonTest/` 测试样本会淹没周报里的真实信号 |
 | 2026-12-13 | `scripts/` 纳入 `COVERED` 并新增 `scripts/AGENTS.md`；`scripts/aif.ts` 按职责拆出 `scripts/aif-context.ts`、`scripts/aif-signals.ts` 与 `scripts/aif-runtime.ts` | 工程脚本本身也会超限和漂移，治理工具应遵守与业务代码相同的模块归属与 1000 有效行边界 |
 | 2026-12-13 | AIF 3.0：在 `stats` 的 `tool_calls` 增量记录 `kind` 与 `target_path`，在 `backends/shared/` 提供 `ModuleContextInjector` 接入 Claude `PreToolUse`（仅写工具、仅 Riffet 项目生效），并在 `aif` 接入本机 `workbench.db` 指标、§5.3 锚点未复核提示与 §5.7 本地触发退役计数 | 2.x 仍依赖 agent 自觉跑命令且缺乏理解成本度量；把上下文注入与路径统计做到运行时，同时限制注入仅在 Riffet 项目编辑文件时触发，避免干扰只读排查与外部项目 |
 
@@ -440,7 +440,7 @@ AIF 3.0 进展（2026-12-13，运行时主动闭环）：
 | 文件 | 改动 |
 |---|---|
 | `AGENTS.md` | 已改：「命令」一节的对照表换成 `aif context` 与 `verify`；新增 fix 尾注要求；预热键的提醒改为指向 `SessionLaunchInput` |
-| `scripts/aif.ts`、`scripts/aif-context.ts`、`scripts/aif-signals.ts`、`scripts/aif-runtime.ts`、`scripts/aif-baseline.json`、`scripts/AGENTS.md` | 已加：模块、上下文打包、信号与棘轮评估、运行时指标与触发计数、验证、检查、提交归因与 `scripts/` 模块文档 |
+| `scripts/aif.ts`、`scripts/aif-context.ts`、`scripts/aif-signals.ts`、`scripts/aif-runtime.ts`、`scripts/aif-baseline.json`、`scripts/AGENTS.md` | 已加：模块、上下文打包、信号与上限评估、运行时指标与触发计数、验证、检查、提交归因与 `scripts/` 模块文档 |
 | `apps/server/src/stats/schema.ts`、`ledger.ts`、`query.ts` | 已改：`tool_calls` 增量加列 `kind` / `target_path`，提供会话改动文件列表与首次编辑前调用数查询 |
 | `apps/server/src/backends/shared/module-context.ts`、`apps/server/src/backends/claude/hook-routes.ts` | 已加/改：Riffet 项目模块上下文发现与写工具每会话单次自动注入（`PreToolUse`） |
 | `packages/plugin-api/src/kit/surface-release.ts` | 已加：跨后端/插件共用的防 TOCTOU 终端释放校验 `verifyTerminalInputRelease` |
