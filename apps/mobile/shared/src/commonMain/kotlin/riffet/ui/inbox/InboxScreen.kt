@@ -369,6 +369,7 @@ internal fun InboxScreen(
                                         list = list,
                                         now = now,
                                         onOpenSession = onOpenSession,
+                                        onOpenSessionById = onOpenSessionById,
                                         onOpenQuestion = { question -> activeQuestionId = question.id },
                                         onOpenApproval = onOpenApproval,
                                     )
@@ -572,6 +573,7 @@ private fun InboxActionRow(
     list: SessionListState,
     now: Long,
     onOpenSession: (Session) -> Unit,
+    onOpenSessionById: (String) -> Unit,
     onOpenQuestion: (SessionQuestion) -> Unit,
     onOpenApproval: (ServerApproval) -> Unit,
 ) {
@@ -686,6 +688,43 @@ private fun InboxActionRow(
                 unread = true,
                 showDot = false,
                 onClick = { onOpenSession(session) },
+            )
+        }
+
+        is InboxEntry.WorkflowWaiting -> {
+            val wf = entry.item
+            val targetSessionId = remember(wf.attempt.sessionId, wf.run.sessionId) {
+                wf.attempt.sessionId.ifBlank { wf.run.sessionId.orEmpty() }
+            }
+            val targetSession = remember(targetSessionId, list.sessions) {
+                if (targetSessionId.isNotBlank()) list.sessions.firstOrNull { it.id == targetSessionId } else null
+            }
+            InboxMessageRow(
+                mark = {
+                    InboxSourceMark(
+                        member = null,
+                        agent = wf.attempt.agent ?: wf.step.agent,
+                        avatarStatus = AvatarStatus.WAITING,
+                        ring = page,
+                        serverId = "",
+                        fallbackIcon = RiffetIcons.MessageQuestion,
+                        fallbackTint = colors.warning,
+                    )
+                },
+                primary = wf.step.title.ifBlank { wf.run.plan.name },
+                time = relativeTimeLabel(entry.timestamp, now),
+                badgeWord = stringResource(Res.string.session_waiting_for_you),
+                badgeColor = colors.warning,
+                secondary = wf.run.plan.name,
+                preview = wf.attempt.output?.trim()?.replace('\n', ' ')?.takeIf { it.isNotEmpty() },
+                unread = true,
+                showDot = false,
+                onClick = {
+                    when {
+                        targetSession != null -> onOpenSession(targetSession)
+                        targetSessionId.isNotBlank() -> onOpenSessionById(targetSessionId)
+                    }
+                },
             )
         }
 

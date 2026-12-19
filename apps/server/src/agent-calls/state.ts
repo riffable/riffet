@@ -1,6 +1,7 @@
 import type { AgentCallState, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import { agree, bucketOf, executionOfLifecycle, lifecycleOf, type RunLifecycle } from '../store/run-lifecycle.js';
+import { completedRun, ENDED_RUN_STATES, endedRun, failedDeliveryRun, isCancelledRun } from '../native/run-settlement.js';
+import { agree, bucketOf, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
  * Pure state semantics for Agent calls (docs/AGENT-CALLS.md): how native run outcomes map to call states,
@@ -9,32 +10,12 @@ import { agree, bucketOf, executionOfLifecycle, lifecycleOf, type RunLifecycle }
 
 export type DeliveryState = 'cancelled' | 'failed' | 'completed';
 
-export const ENDED = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
+export const ENDED = ENDED_RUN_STATES;
 export const ACTIVE_SESSION_STATES = new Set<Session['state']>(['starting', 'running', 'waiting', 'cancelling']);
 
 const PERMANENT_DELIVERY_ERRORS = new Set(['SESSION_NOT_FOUND', 'ARCHIVED_SESSION', 'NOT_NATIVE', 'SESSION_DELETED']);
 
-/** Whether the older `queued` or `running` state holds: the input waits, its turn runs, or a steer's target turn is open. */
-const unendedOf = (life: RunLifecycle): boolean => {
-  const execution = executionOfLifecycle(life);
-  return ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open));
-};
-
-/** `ENDED.has(run.state)`, read from the lifecycle. */
-export function endedRun(run: Run, label: string): boolean {
-  const legacy = ENDED.has(run.state);
-  const life = lifecycleOf(run);
-  return agree(label, legacy, life ? !unendedOf(life) : legacy);
-}
-
-/** `run.state === 'completed'`, read from the lifecycle. */
-export function completedRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'completed';
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered' && !life.target.open
-    : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
-}
+export { completedRun, endedRun };
 
 /** `run.state === 'running'`, read from the lifecycle. */
 export function runningRun(run: Run, label: string): boolean {
@@ -67,13 +48,7 @@ export function uncertainRun(run: Run, label: string): boolean {
 }
 
 /** `run.native?.delivery === 'failed'`, read from the lifecycle. */
-export function failedDelivery(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'failed';
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, !life ? legacy : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
-    || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed');
-}
+export const failedDelivery = failedDeliveryRun;
 
 /** The CLI's message id as the proof the input was received. */
 export function receivedRun(run: Run, label: string): boolean {
@@ -82,16 +57,8 @@ export function receivedRun(run: Run, label: string): boolean {
   return agree(label, legacy, life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : legacy);
 }
 
-export const isCancelledRun = (run: Run): boolean => {
-  const legacy = run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
-    && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'));
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree('agent-calls/state.isCancelledRun', legacy, !life ? legacy
-    : life.ingress.kind === 'aborted' && (life.ingress.cause === 'withdrawn' || life.ingress.cause === 'replaced_by_steer')
-      || execution?.kind === 'settled' && execution.finality === 'authoritative'
-        && (execution.by === 'user_stop' && execution.outcome === 'stopped' || execution.by === 'provider' && execution.outcome === 'cancelled' || execution.by === 'user_ack'));
-};
+export const isCancelledRunForCall = isCancelledRun;
+export { isCancelledRun };
 
 /** An interrupted turn frees a call slot while an unconfirmed send can still recover its answer. */
 export function resultReady(run: Run): boolean {

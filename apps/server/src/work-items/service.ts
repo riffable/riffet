@@ -18,8 +18,8 @@ const notFound = () => new AppError('WORK_ITEM_NOT_FOUND', 'This task does not e
 const now = () => new Date().toISOString();
 /** Pushes in a row supervision may make before the task goes to the owner (docs/TASK-BOARD.md §3). */
 const SUPERVISION_PUSHES = 2;
-/** Turns the server sends on someone's behalf: wake-ups, follow-ups, supervision and the 助理's background runs. */
-export const isSystemCommand = (commandId: string) => /^(?:wakeup-|follow-up-|supervise-|assistant-run-)/.test(commandId);
+/** Turns the server sends on someone's behalf: wake-ups, follow-ups, supervision, background runs, peer messages and workflow steps. */
+export const isSystemCommand = (commandId: string) => /^(?:wakeup-|follow-up-|supervise-|assistant-run-|peer-|workflow-)/.test(commandId);
 
 function title(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) throw invalid('title must not be empty');

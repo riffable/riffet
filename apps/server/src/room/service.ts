@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  defaultBackendPermission,
   isStandingMemberBackend,
   parseLeadingAgentMentions,
   ROOM_BUDGET,
@@ -25,10 +26,10 @@ import {
   type TurnOutlineV3,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { completedRun, endedRun, isCancelledRun, settleTurnAnswer } from '../native/run-settlement.js';
 import { isPublicSession } from '../session-audience.js';
 import { titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { composeGuestPrompt, composeMainUpdates, type RoomPublicEvent } from './prompt.js';
 import { publicParticipant, RoomStore, type StoredRoomParticipant } from './store.js';
 
@@ -58,7 +59,7 @@ export interface RoomOrchestration {
     ids: { sessionId: string; commandId: string },
     options?: { titleSource?: SessionTitleSource },
   ): Promise<Session>;
-  message(sessionId: string, text: string, commandId: string): Run;
+  message(sessionId: string, text: string, commandId: string, options?: { approval?: string }): Run;
 }
 
 export interface RoomTeamDirectory {
@@ -83,42 +84,7 @@ export interface RoomServiceDeps {
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
-const ENDED_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 const TITLE_FROM_PROMPT: SessionTitleSource = 'prompt';
-
-function isEndedRun(run: Run, label: string): boolean {
-  const legacy = ENDED_STATES.has(run.state);
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(
-    label,
-    legacy,
-    life
-      ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind)
-        || execution?.kind === 'running'
-        || (life.role === 'steer' && Boolean(life.target.open)))
-      : legacy,
-  );
-}
-
-function isCompletedRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'completed';
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(
-    label,
-    legacy,
-    !life
-      ? legacy
-      : life.role === 'steer'
-        ? life.ingress.kind === 'delivered' && !life.target.open
-        : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed',
-  );
-}
-
-function isCancelledRun(run: Run): boolean {
-  return run.state === 'cancelled' || run.state === 'interrupted';
-}
 
 function sliceUtf16(text: string, offset: number, limit: number): { start: number; text: string; nextOffset?: number } {
   let start = Math.min(Math.max(0, offset), text.length);
@@ -461,7 +427,13 @@ export class RoomService {
       } else {
         seatSessionId = stored!.seatSessionId;
         const runCommandId = `room-msg-${commandId}-${randomUUID().slice(0, 8)}`;
-        seatRun = this.deps.orchestration.message(seatSessionId, composed.text, runCommandId);
+      const seatSession = this.deps.store.findSession(seatSessionId);
+      const approval = readOnly
+        ? (guest.consultPermission ?? guest.approval)
+        : (guest.approval ?? (guest.consultPermission && seatSession?.approval === guest.consultPermission ? guest.defaultApproval : undefined));
+      seatRun = approval
+        ? this.deps.orchestration.message(seatSessionId, composed.text, runCommandId, { approval })
+        : this.deps.orchestration.message(seatSessionId, composed.text, runCommandId);
         effectiveModel = this.deps.store.findSession(seatSessionId)?.model ?? stored!.model ?? guest.model;
       }
 
@@ -573,6 +545,7 @@ export class RoomService {
     profileId: string;
     model?: string;
     approval?: string;
+    defaultApproval?: string;
     consultPermission?: string;
     supportsRiffetTools: boolean;
     forceReadOnly: boolean;
@@ -622,6 +595,7 @@ export class RoomService {
         profileId: resolved.profile.id,
         model: resolved.model,
         approval: supportedApproval,
+        defaultApproval: caps.supportsPermissionSelection ? defaultBackendPermission(caps) : undefined,
         consultPermission: caps.consultPermission,
         supportsRiffetTools: Boolean(caps.supportsRiffetTools),
         forceReadOnly,
@@ -651,6 +625,7 @@ export class RoomService {
       backendId: entry.backendId,
       profileId: profile.id,
       model,
+      defaultApproval: caps?.supportsPermissionSelection ? defaultBackendPermission(caps) : undefined,
       consultPermission: caps?.consultPermission,
       supportsRiffetTools: Boolean(caps?.supportsRiffetTools),
       forceReadOnly: false,
@@ -668,6 +643,8 @@ export class RoomService {
     if (preferredId && preferred?.capabilities.supportsStandingMember === false) return undefined;
     const pinned = preferred?.profiles.some(item => item.id === member.target?.profileId && !item.isDefault);
     const eligible = preferred && (preferred.available || pinned) && isStandingMemberBackend(preferred);
+    // When a saved TRAE profile becomes unavailable, no other agent should receive this member's instructions.
+    if (!eligible && preferredId === 'traex') return undefined;
     const entry = eligible ? preferred : catalog.find(item => item.available && isStandingMemberBackend(item));
     if (!entry) return undefined;
     const own = preferredId === entry.backendId;
@@ -749,7 +726,7 @@ export class RoomService {
       if (coveredRunIds.has(run.id)) continue;
       const prompt = run.native?.input.text?.trim() || run.prompt.trim();
       if (!prompt) continue;
-      const ended = isEndedRun(run, 'room/service.collectPublicEvents');
+      const ended = endedRun(run, 'room/service.collectPublicEvents');
       raw.push({
         id: `main:${run.id}`,
         at: run.updatedAt || run.createdAt,
@@ -825,7 +802,7 @@ export class RoomService {
         this.roomStore.updateTurn(turn.id, { status: 'failed', error: 'Turn record was lost across restart', completedAt: new Date().toISOString() });
         continue;
       }
-      if (isEndedRun(run, 'room/service.recover')) {
+      if (endedRun(run, 'room/service.recover')) {
         void this.settleTurn(turn, run);
       } else {
         if (seat.state === 'waiting' && turn.status !== 'waiting') {
@@ -840,7 +817,7 @@ export class RoomService {
     if (this.closed) return;
     const turn = this.roomStore.findTurnBySeatRun(run.sessionId, run.id);
     if (!turn || (turn.status !== 'running' && turn.status !== 'waiting')) return;
-    if (isEndedRun(run, 'room/service.onRunChanged')) {
+    if (endedRun(run, 'room/service.onRunChanged')) {
       void this.settleTurn(turn, run);
     }
   }
@@ -898,23 +875,17 @@ export class RoomService {
     if (this.settling.has(turn.id)) return;
     this.settling.add(turn.id);
     try {
-      const completed = isCompletedRun(run, 'room/service.settleTurn');
-      let answer = '';
-      if (completed) {
-        // Wait briefly for timeline folding to catch up behind the runs table.
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          await this.deps.timeline.ready(turn.seatSessionId, 'main').catch(() => undefined);
-          answer = this.readSeatAnswer(turn.seatSessionId, turn.seatRunId);
-          if (answer) break;
-          await new Promise(resolve => setTimeout(resolve, 150));
-        }
-      } else {
+      const completed = completedRun(run, 'room/service.settleTurn');
+      const readAnswer = async () => {
         await this.deps.timeline.ready(turn.seatSessionId, 'main').catch(() => undefined);
-        answer = this.readSeatAnswer(turn.seatSessionId, turn.seatRunId);
-      }
+        return this.readSeatAnswer(turn.seatSessionId, turn.seatRunId);
+      };
+      const answer = completed
+        ? await settleTurnAnswer(readAnswer)
+        : await readAnswer();
 
       const changedFiles = this.readTurnChangedFiles(turn.seatSessionId, run.createdAt);
-      const status: RoomTurnStatus = completed ? 'completed' : isCancelledRun(run) ? 'cancelled' : 'failed';
+      const status: RoomTurnStatus = completed ? 'completed' : isCancelledRun(run, 'room/service.settleTurn.cancelled') ? 'cancelled' : 'failed';
       const seat = this.deps.store.findSession(turn.seatSessionId);
       const updated = this.roomStore.updateTurn(turn.id, {
         status,

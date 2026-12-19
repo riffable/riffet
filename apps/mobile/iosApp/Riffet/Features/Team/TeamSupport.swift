@@ -166,43 +166,231 @@ struct MemberMark: View {
 // MARK: - Mentions
 
 /// What the `@` menu of a conversation offers besides files and sessions: the other members, then the Agents.
+/// Uses KMP `AgentMentionRulesKt` so ranking, boundary rules, and picker slots match Android and macOS.
 struct MentionOptions {
     let members: [AgentMember]
     let agents: [NativeBackendCatalogEntry]
+    let candidates: [AgentMentionCandidate]
     /// The Agent a member without a saved one runs on.
-    /// The Agent's wire id.
     let fallback: String
+    let serverKey: String
 
-    /// Nil without team members or in a quick chat.
+    /// Nil without team members and without available non-chat agents, or in a quick chat.
     @MainActor static func make(workbench: Workbench, session: Session) -> MentionOptions? {
-        guard let members = workbench.teamMembers, session.agentID != AgentID.chat else { return nil }
+        guard session.agentID != AgentID.chat else { return nil }
         let own = workbench.member(of: session)?.id
+        let allMembers = workbench.teamMembers ?? []
+        let candidates = AgentMentionRulesKt.agentMentionCandidates(
+            backends: workbench.backends,
+            members: allMembers,
+            currentMemberId: own
+        )
+        guard !candidates.isEmpty else { return nil }
         let fallback = AssistantKt.assistantStartAgent(catalog: workbench.backends) ?? "claude"
-        return MentionOptions(members: sortTeamMembers(members: members).filter { $0.id != own },
-                              agents: workbench.backends.filter { $0.available && $0.agent != AgentID.chat }, fallback: fallback)
+        return MentionOptions(
+            members: sortTeamMembers(members: allMembers).filter { $0.id != own },
+            agents: workbench.backends.filter { $0.available && $0.agent != AgentID.chat },
+            candidates: candidates,
+            fallback: fallback,
+            serverKey: workbench.api?.baseUrl ?? ""
+        )
+    }
+
+    func rankedMembers(query: String) -> [AgentMember] {
+        let recent = MentionRecencyStore.recentKeys(serverKey: serverKey)
+        return AgentMentionRulesKt.rankAgentMentionCandidates(
+            candidates: candidates.filter { $0.isMember },
+            query: query,
+            recentKeys: recent
+        ).compactMap { $0.member }
+    }
+
+    func rankedAgents(query: String) -> [NativeBackendCatalogEntry] {
+        let recent = MentionRecencyStore.recentKeys(serverKey: serverKey)
+        let byId = Dictionary(uniqueKeysWithValues: agents.map { ($0.agent, $0) })
+        return AgentMentionRulesKt.rankAgentMentionCandidates(
+            candidates: candidates.filter { !$0.isMember },
+            query: query,
+            recentKeys: recent
+        ).compactMap { byId[$0.backendId] }
     }
 
     func mention(_ member: AgentMember) -> AgentMention {
-        AgentMention(backendId: member.target?.backendId ?? fallback, backendProfileId: nil, model: nil, memberId: member.id, label: member.name)
+        MentionRecencyStore.record(serverKey: serverKey, key: "member:\(member.id)")
+        return AgentMention(backendId: member.target?.backendId ?? fallback, backendProfileId: nil, model: nil, memberId: member.id, label: member.name)
     }
     func mention(_ agent: NativeBackendCatalogEntry) -> AgentMention {
-        AgentMention(backendId: agent.agent, backendProfileId: nil, model: nil, memberId: nil, label: agent.label)
+        MentionRecencyStore.record(serverKey: serverKey, key: "agent:\(agent.agent)")
+        return AgentMention(backendId: agent.agent, backendProfileId: nil, model: nil, memberId: nil, label: agent.label)
+    }
+}
+
+private enum MentionRecencyStore {
+    private static let keyPrefix = "riffet.mention-recency|"
+    static func recentKeys(serverKey: String) -> [String] {
+        UserDefaults.standard.stringArray(forKey: keyPrefix + serverKey) ?? []
+    }
+    static func record(serverKey: String, key: String) {
+        var next = recentKeys(serverKey: serverKey).filter { $0 != key }
+        next.insert(key, at: 0)
+        if next.count > 20 { next = Array(next.prefix(20)) }
+        UserDefaults.standard.set(next, forKey: keyPrefix + serverKey)
     }
 }
 
 extension MessageDraft {
-    /// The mentions whose `@name` is still in the text.
+    /// The mentions whose `@name` is still written in the text (via KMP `activeMentionsInText`).
     func liveMentions() -> [AgentMention] {
-        mentions.filter { mention in mention.label.map { text.contains("@" + $0) } ?? false }
+        let clean = AgentMentionRulesKt.stripAgentPickerSlots(text: text)
+        return AgentMentionRulesKt.activeMentionsInText(text: clean, mentions: mentions)
     }
-    /// Backspace into a mention takes the whole token: called with the text before and after an edit.
+    /// Backspace inside any `@mention` (suffix or mid-text) removes the entire mention token cleanly.
     func trimMention(from old: String, to new: String) {
-        guard !mentions.isEmpty, new.count == old.count - 1, old.hasPrefix(new) else { return }
-        for mention in mentions {
-            guard let label = mention.label, old.hasSuffix("@" + label + " ") else { continue }
-            mentions.removeAll { $0.label == label }
-            text = String(old.dropLast(label.count + 2))
-            return
+        let oldUtf16 = old.utf16
+        let newUtf16 = new.utf16
+        guard !mentions.isEmpty, newUtf16.count < oldUtf16.count else { return }
+        var diffStart = 0
+        var oi = oldUtf16.startIndex
+        var ni = newUtf16.startIndex
+        while oi < oldUtf16.endIndex && ni < newUtf16.endIndex && oldUtf16[oi] == newUtf16[ni] {
+            diffStart += 1
+            oi = oldUtf16.index(after: oi)
+            ni = newUtf16.index(after: ni)
+        }
+        let labels = mentions.map { AgentMentionRulesKt.agentMentionLabel(mention: $0, fallbackLabel: nil) }
+        let ranges = AgentMentionRulesKt.mentionRanges(text: old, labels: labels)
+        guard let hit = ranges.first(where: { diffStart >= Int($0.start) && diffStart < Int($0.end) }) else { return }
+        let utf16Len = oldUtf16.count
+        let startOffset = max(0, min(Int(hit.start), utf16Len))
+        var endOffset = max(startOffset, min(Int(hit.end), utf16Len))
+        let endProbe = oldUtf16.index(oldUtf16.startIndex, offsetBy: endOffset)
+        if endOffset < utf16Len, oldUtf16[endProbe] == 0x20 { endOffset += 1 }
+        let rawStart = oldUtf16.index(oldUtf16.startIndex, offsetBy: startOffset)
+        let rawEnd = oldUtf16.index(oldUtf16.startIndex, offsetBy: endOffset)
+        guard let startIdx = rawStart.samePosition(in: old),
+              let endIdx = rawEnd.samePosition(in: old),
+              startIdx <= endIdx else { return }
+        var nextText = old
+        nextText.removeSubrange(startIdx..<endIdx)
+        let targetIndex = Int(hit.index)
+        if mentions.indices.contains(targetIndex) {
+            mentions.remove(at: targetIndex)
+        }
+        text = nextText
+    }
+    /// Replaces provider/model override on one selected Agent mention chip.
+    func updateMention(at index: Int, profileId: String?, model: String?) {
+        guard mentions.indices.contains(index) else { return }
+        let current = mentions[index]
+        mentions[index] = AgentMention(
+            backendId: current.backendId,
+            backendProfileId: profileId,
+            model: model,
+            memberId: current.memberId,
+            label: current.label
+        )
+    }
+}
+
+/// Per-mention provider/model override sheet for iOS (parity with Android `AgentMentionModelSheet` and macOS menu).
+struct AgentMentionOverrideSheet: View {
+    let workbench: Workbench
+    let mention: AgentMention
+    let projectID: String?
+    let onApply: (_ profileId: String?, _ model: String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
+    @State private var selectedProfile: String?
+    @State private var selectedModel: String?
+    @State private var catalog: NativeBackendCatalogEntry?
+
+    init(
+        workbench: Workbench,
+        mention: AgentMention,
+        projectID: String? = nil,
+        onApply: @escaping (_ profileId: String?, _ model: String?) -> Void
+    ) {
+        self.workbench = workbench
+        self.mention = mention
+        self.projectID = projectID.flatMap { $0.isEmpty ? nil : $0 }
+        self.onApply = onApply
+        _selectedProfile = State(initialValue: mention.backendProfileId)
+        _selectedModel = State(initialValue: mention.model)
+    }
+
+    var body: some View {
+        let entry = catalog ?? workbench.backends.first { $0.agent == mention.backendId }
+        let profiles = entry?.profiles ?? []
+        let models = entry?.models ?? []
+        NavigationStack {
+            List {
+                if !profiles.isEmpty {
+                    Section(String(localized: "提供商", bundle: .riffet)) {
+                        ForEach(profiles, id: \.id) { profile in
+                            Button {
+                                selectedProfile = profile.id
+                            } label: {
+                                HStack {
+                                    Text(profile.name).foregroundStyle(palette.fg)
+                                    Spacer()
+                                    if selectedProfile == profile.id {
+                                        Image(systemName: "checkmark").foregroundStyle(palette.accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section(String(localized: "模型", bundle: .riffet)) {
+                    Button {
+                        selectedModel = nil
+                    } label: {
+                        HStack {
+                            Text(String(localized: "默认模型", bundle: .riffet)).foregroundStyle(palette.fg)
+                            Spacer()
+                            if selectedModel == nil {
+                                Image(systemName: "checkmark").foregroundStyle(palette.accent)
+                            }
+                        }
+                    }
+                    ForEach(models, id: \.value) { model in
+                        Button {
+                            selectedModel = model.value
+                        } label: {
+                            HStack {
+                                Text(model.label).foregroundStyle(palette.fg)
+                                Spacer()
+                                if selectedModel == model.value {
+                                    Image(systemName: "checkmark").foregroundStyle(palette.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(mention.label ?? mention.backendId)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "取消", bundle: .riffet)) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "确定", bundle: .riffet)) {
+                        onApply(selectedProfile, selectedModel)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .task(id: selectedProfile) {
+            let loaded = try? await workbench.loadCatalog(mention.backendId, profileID: selectedProfile, projectID: projectID)
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                catalog = loaded
+                if let model = selectedModel, !loaded.models.contains(where: { $0.value == model }) {
+                    selectedModel = nil
+                }
+            }
         }
     }
 }

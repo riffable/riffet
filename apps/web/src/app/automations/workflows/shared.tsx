@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { WORKFLOW_BUDGET, type WorkflowAttempt, type WorkflowRun, type WorkflowStep, type WorkflowVerdict } from '@contracts';
+import { WORKFLOW_BUDGET, type WorkflowAttempt, type WorkflowEvent, type WorkflowRun, type WorkflowStep, type WorkflowVerdict } from '@contracts';
 import { IconRefreshCw } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
@@ -8,6 +8,11 @@ import { Notice } from '@/components/ui/notice';
 import { HttpError } from '@/lib/api';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { errorMessage } from '@/lib/utils';
+import { useOptionalStores } from '../../state/stores';
+
+/** Safety-net poll cadence while `/api/lists/stream` push events are active. */
+export const WORKFLOW_PUSH_FALLBACK_MS = 30_000;
+const PUSH_DEBOUNCE_MS = 120;
 
 export const active = (run: WorkflowRun) => ['running', 'waiting', 'paused'].includes(run.status);
 export const current = (run: WorkflowRun, step: WorkflowStep) => run.attempts.findLast(a => a.stepId === step.id && !a.supersededAt);
@@ -31,17 +36,27 @@ export function Status({ status = 'pending' }: { status?: WorkflowAttempt['statu
   </span>;
 }
 
-/** One active read per mounted project or run. A mutation invalidates any earlier poll. */
-export function useWorkflowRead<T>(read: (signal: AbortSignal) => Promise<T>, live?: (data: T) => boolean) {
+/** One active read per mounted project or run. Push events trigger debounced reloads; polling is a slow fallback. */
+export function useWorkflowRead<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  live?: (data: T) => boolean,
+  matchEvent?: (event: WorkflowEvent) => boolean,
+  streamObjectId?: string,
+) {
   const { t } = useLingui();
+  const lists = useOptionalStores()?.lists;
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
+  const lastReadAt = useRef(0);
+  const matchRef = useRef(matchEvent);
+  matchRef.current = matchEvent;
   const reload = useCallback((replace = true) => {
     if (pending.current && !replace) return;
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
+    lastReadAt.current = Date.now();
     void read(request.signal).then(value => {
       if (!request.signal.aborted) { setData(value); setError(''); }
     }, cause => {
@@ -53,7 +68,20 @@ export function useWorkflowRead<T>(read: (signal: AbortSignal) => Promise<T>, li
     reload();
     return () => pending.current?.abort();
   }, [reload]);
-  useVisibleInterval(() => reload(false), WORKFLOW_BUDGET.pollMs, Boolean(data && live?.(data) && !error));
+  useEffect(() => {
+    if (!lists?.onWorkflowEvent) return;
+    let timer: number | undefined;
+    const unsubscribe = lists.onWorkflowEvent(event => {
+      if (event && matchRef.current && !matchRef.current(event)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => reload(true), PUSH_DEBOUNCE_MS);
+    });
+    return () => { window.clearTimeout(timer); unsubscribe(); };
+  }, [lists, reload]);
+  useVisibleInterval(() => {
+    if (lists?.isStreamOpen(streamObjectId) && Date.now() - lastReadAt.current < WORKFLOW_PUSH_FALLBACK_MS) return;
+    reload(false);
+  }, WORKFLOW_BUDGET.pollMs, Boolean(data && live?.(data) && !error));
   const feedback = error
     ? <Notice tone="danger" action={<Button size="xs" variant="ghost" onClick={() => reload()}><IconRefreshCw />{t`重试`}</Button>}>{error}</Notice>
     : data ? null : <Spinner className="mx-auto my-6 size-4" />;

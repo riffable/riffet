@@ -1,4 +1,4 @@
-import { LINK_BUDGET, type ServerInfo, type Session, type TerminalInfo } from '@contracts';
+import { LINK_BUDGET, type ServerInfo, type Session, type TerminalInfo, type WorkflowEvent } from '@contracts';
 import { api, isUnreachable, type Bootstrap, type ProjectRecord } from '@/lib/api';
 import { entryListCache, linkedListCache, type ListCache } from '@/lib/list-cache';
 import { forgetServer, locate, serverOfObject } from '@/lib/server-routing';
@@ -29,6 +29,14 @@ interface Linked { store: ListsStore; cache: ListCache; workOnly: (state: ListsS
 export function createServerLists(deps: ListsDeps) {
   const entry = createListsStore(deps);
   const linked = new Map<string, Linked>();
+  const workflowListeners = new Set<(event: WorkflowEvent | undefined) => void>();
+  const agentCallListeners = new Set<(event: { callerSessionId: string } | undefined) => void>();
+  entry.onWorkflowEvent((event) => {
+    for (const listener of [...workflowListeners]) listener(event);
+  });
+  entry.onAgentCallsChanged((event) => {
+    for (const listener of [...agentCallListeners]) listener(event);
+  });
   let connected = false;
   const initialServers = entryListCache.load()?.bootstrap.servers ?? [];
   const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {}, linkedDiagrams: {} });
@@ -88,7 +96,22 @@ export function createServerLists(deps: ListsDeps) {
       cache,
     });
     record(serverId, linkedStore.get());
-    const unsubscribe = linkedStore.subscribe(() => { record(serverId, linkedStore.get()); merge(); });
+    const stopStore = linkedStore.subscribe(() => { record(serverId, linkedStore.get()); merge(); });
+    const stopWorkflow = linkedStore.onWorkflowEvent((event) => {
+      if (event) {
+        locate([
+          event.projectId,
+          ...(event.runId ? [event.runId] : []),
+          ...(event.sessionId ? [event.sessionId] : []),
+        ], serverId);
+      }
+      for (const listener of [...workflowListeners]) listener(event);
+    });
+    const stopAgentCalls = linkedStore.onAgentCallsChanged((event) => {
+      if (event) locate([event.callerSessionId], serverId);
+      for (const listener of [...agentCallListeners]) listener(event);
+    });
+    const unsubscribe = () => { stopStore(); stopWorkflow(); stopAgentCalls(); };
     held = { store: linkedStore, cache, workOnly: createWorkOnly(), unsubscribe };
     linked.set(serverId, held);
     if (connected) { void loadLinked(linkedStore); held.disconnect = linkedStore.connect(); }
@@ -212,6 +235,19 @@ export function createServerLists(deps: ListsDeps) {
     onPluginApprovals: entry.onPluginApprovals,
     onInbox: entry.onInbox,
     onCouncil: entry.onCouncil,
+    onWorkflowEvent(listener: (event: WorkflowEvent | undefined) => void): () => void {
+      workflowListeners.add(listener);
+      return () => { workflowListeners.delete(listener); };
+    },
+    onAgentCallsChanged(listener: (event: { callerSessionId: string } | undefined) => void): () => void {
+      agentCallListeners.add(listener);
+      return () => { agentCallListeners.delete(listener); };
+    },
+    isStreamOpen(objectId?: string): boolean {
+      const serverId = objectId ? serverOfObject(objectId) : undefined;
+      if (serverId) return linked.get(serverId)?.store.isStreamOpen() ?? false;
+      return entry.isStreamOpen();
+    },
     onServers: entry.onServers,
     onSecurity: entry.onSecurity,
   };

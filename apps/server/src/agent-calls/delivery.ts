@@ -40,6 +40,7 @@ export interface DeliveryCoordinatorHost {
   isStopping(runId: string): boolean;
   isCallerActive(sessionId: string): boolean;
   callerSenderName(caller: Session): string | undefined;
+  onChange?(callerSessionId: string): void;
 }
 
 export class DeliveryCoordinator {
@@ -132,6 +133,7 @@ export class DeliveryCoordinator {
     if ((runningRun(run, 'agent-calls/delivery.reopenRunning') || completedRun(run, 'agent-calls/delivery.reopenCompleted')) && tracked.deliveredAt !== undefined) {
       this.host.calls.rearm(tracked.runId, run.id);
       this.retries.delete(tracked.runId);
+      this.host.onChange?.(tracked.callerSessionId);
     }
   }
 
@@ -154,6 +156,7 @@ export class DeliveryCoordinator {
       createdAt: run.createdAt,
     });
     this.host.calls.background(run.id);
+    this.host.onChange?.(first.callerSessionId);
   }
 
   private handleContinuationAdoption(run: Run): void {
@@ -200,6 +203,7 @@ export class DeliveryCoordinator {
     if (!adopted) return;
     if (this.host.calls.rearm(latest.runId, adopted.id)) {
       this.retries.delete(latest.runId);
+      this.host.onChange?.(latest.callerSessionId);
     }
   }
 
@@ -246,11 +250,11 @@ export class DeliveryCoordinator {
       }
       try {
         let activeRun: Run;
-        try { activeRun = store.getRun(turn.activeRunId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); continue; }
+        try { activeRun = store.getRun(turn.activeRunId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); this.host.onChange?.(turn.callerSessionId); continue; }
         let caller: Session;
-        try { caller = store.getSession(turn.callerSessionId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); continue; }
+        try { caller = store.getSession(turn.callerSessionId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); this.host.onChange?.(turn.callerSessionId); continue; }
         let callee: Session;
-        try { callee = store.getSession(turn.callId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); continue; }
+        try { callee = store.getSession(turn.callId); } catch { calls.suppress(turn.runId); this.retries.delete(turn.runId); this.host.onChange?.(turn.callerSessionId); continue; }
         if (!resultReady(activeRun)) {
           if (callee.state === 'waiting' && !callee.archivedAt) {
             waitingCallees.add(callee.id);
@@ -358,6 +362,7 @@ export class DeliveryCoordinator {
             incrementRevision: true,
           });
           this.retries.delete(freshTurn.runId);
+          this.host.onChange?.(freshTurn.callerSessionId);
         };
         if (alreadyAccepted) {
           markDelivered();
@@ -387,6 +392,7 @@ export class DeliveryCoordinator {
         if (isPermanentDeliveryError(error)) {
           calls.suppress(turn.runId);
           this.retries.delete(turn.runId);
+          this.host.onChange?.(turn.callerSessionId);
           continue;
         }
         const prev = this.retries.get(turn.runId);

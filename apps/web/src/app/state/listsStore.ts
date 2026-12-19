@@ -1,6 +1,6 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkItemSummary } from '@contracts';
+import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent, type WorkItemSummary } from '@contracts';
 import { apiFor, etagRevision, isUnreachable, listsSocketUrl, listsStreamUrl, openEventSource, openWebSocket, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
@@ -168,6 +168,13 @@ export function createListsStore(deps: ListsDeps) {
   /** Told when a model collaboration started, settled, was read or deleted, and after a reconnect. */
   const councilListeners = new Set<() => void>();
   const announceCouncil = () => { for (const listener of [...councilListeners]) listener(); };
+  /** Told when a workflow definition, run, draft or message changed, and with `undefined` after a reconnect. */
+  const workflowListeners = new Set<(event: WorkflowEvent | undefined) => void>();
+  const announceWorkflow = (event: WorkflowEvent | undefined) => { for (const listener of [...workflowListeners]) listener(event); };
+  /** Told when an agent call made by `callerSessionId` changed, and with `undefined` after a reconnect. */
+  const agentCallListeners = new Set<(event: { callerSessionId: string } | undefined) => void>();
+  const announceAgentCalls = (event: { callerSessionId: string } | undefined) => { for (const listener of [...agentCallListeners]) listener(event); };
+  let streamOpen = false;
   /** Told when a linked server was added or removed, or came up or went down (`server-links-v1`), and after a reconnect. */
   const serverListeners = new Set<() => void>();
   const announceServers = () => { for (const listener of [...serverListeners]) listener(); };
@@ -338,6 +345,20 @@ export function createListsStore(deps: ListsDeps) {
     onCouncil(listener: () => void): () => void {
       councilListeners.add(listener);
       return () => { councilListeners.delete(listener); };
+    },
+    /** Calls [listener] on each `workflows` push, and with `undefined` when the stream reconnects. */
+    onWorkflowEvent(listener: (event: WorkflowEvent | undefined) => void): () => void {
+      workflowListeners.add(listener);
+      return () => { workflowListeners.delete(listener); };
+    },
+    /** Calls [listener] on each `agent-calls` push, and with `undefined` when the stream reconnects. */
+    onAgentCallsChanged(listener: (event: { callerSessionId: string } | undefined) => void): () => void {
+      agentCallListeners.add(listener);
+      return () => { agentCallListeners.delete(listener); };
+    },
+    /** Whether the server push stream is currently open (used to demote domain polls to safety-net fallback). */
+    isStreamOpen(_objectId?: string): boolean {
+      return streamOpen;
     },
     /** Calls [listener] when the linked servers may read differently (`GET /api/servers`). */
     onServers(listener: () => void): () => void {
@@ -680,6 +701,18 @@ export function createListsStore(deps: ListsDeps) {
       const task = (event: Event) => {
         try { const parsed = JSON.parse((event as MessageEvent<string>).data) as Partial<TaskEvent>; if (typeof parsed.id === 'string' && typeof parsed.projectId === 'string') announceTask(parsed as TaskEvent); } catch { /* not a task event */ }
       };
+      const workflows = (event: Event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent<string>).data) as Partial<WorkflowEvent>;
+          if (typeof parsed.projectId === 'string' && typeof parsed.kind === 'string') announceWorkflow(parsed as WorkflowEvent);
+        } catch { /* not a workflow event */ }
+      };
+      const agentCalls = (event: Event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent<string>).data) as { callerSessionId?: unknown };
+          if (typeof parsed.callerSessionId === 'string') announceAgentCalls({ callerSessionId: parsed.callerSessionId });
+        } catch { /* not an agent-calls event */ }
+      };
       /** The push is the whole record, so it replaces the one held. */
       const owner = (event: Event) => {
         try {
@@ -699,7 +732,8 @@ export function createListsStore(deps: ListsDeps) {
         }).catch(() => {});
       };
       const reconnected = () => {
-        if (!linked) { refreshOwner(); refreshTeam(); announceTask(undefined); announcePlugins(); emitPluginData(undefined); announceDevices(); announceChannels(); announceApprovals(); announceInbox(); announceCouncil(); announceServers(); }
+        if (linked) { announceWorkflow(undefined); announceAgentCalls(undefined); }
+        else { refreshOwner(); refreshTeam(); announceTask(undefined); announcePlugins(); emitPluginData(undefined); announceDevices(); announceChannels(); announceApprovals(); announceInbox(); announceCouncil(); announceWorkflow(undefined); announceAgentCalls(undefined); announceServers(); }
         // A `list-delta` server opens the stream with a `changed` naming every list's revision; an older one is read again.
         if (hasDelta()) return;
         announce({}); refreshProjects(true); poll();
@@ -725,6 +759,7 @@ export function createListsStore(deps: ListsDeps) {
         const close = closeStream;
         closeStream = undefined;
         pushed = false;
+        streamOpen = false;
         close?.();
       };
       const streamOpened = (generation: number) => {
@@ -733,6 +768,7 @@ export function createListsStore(deps: ListsDeps) {
         window.clearTimeout(stableTimer);
         stableTimer = window.setTimeout(() => { if (active && generation === streamGeneration) retries = 0; }, STREAM_STABLE_MS);
         pushed = true;
+        streamOpen = true;
         if (store.get().status === 'offline' && !sessionsInFlight && !pendingBootstrap) readSessions();
         if (opened) {
           // One catch-up per flap burst, on the trailing edge.
@@ -753,9 +789,9 @@ export function createListsStore(deps: ListsDeps) {
         try { acceptDiagrams(JSON.parse((event as MessageEvent<string>).data)); } catch { /* legacy payload */ }
         if (!linked) announcePlugins();
       };
-      // Linked objects use that server's lists and diagram engines.
-      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations } : {
-        changed, task, owner, team: refreshTeam, integrations, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, servers: announceServers, security: announceSecurity,
+      // Linked objects use that server's lists, diagram engines, workflow events and agent call events.
+      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations, workflows, 'agent-calls': agentCalls } : {
+        changed, task, owner, team: refreshTeam, integrations, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, workflows, 'agent-calls': agentCalls, servers: announceServers, security: announceSecurity,
       };
       const retry = (probeNow: boolean, expectedGeneration: number) => {
         if (expectedGeneration !== streamGeneration) return;
@@ -815,6 +851,7 @@ export function createListsStore(deps: ListsDeps) {
           if (!active || generation !== streamGeneration) return;
           const wasPushed = pushed;
           pushed = false;
+          streamOpen = false;
           window.clearTimeout(stableTimer);
           stableTimer = undefined;
           if (source.readyState === EventSource.CLOSED) retry(wasPushed, generation);

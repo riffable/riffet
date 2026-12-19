@@ -276,10 +276,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
 }
 
 const LIST_CHANGE_DEBOUNCE_MS = 250;
-type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security';
+type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security' | 'workflows' | 'agent-calls';
 
 /** Both transports notify clients of the same revisions and changes. */
-function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
+function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit, workflows, agentCalls }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
   const emit = (event: ListEvent, data: unknown) => write(event, JSON.stringify(data));
   // A connected client compares these revisions with its own and reads only what moved.
   const changed = (initial = false) => emit('changed', {
@@ -328,6 +328,20 @@ function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagr
     ...(request.headers['x-riffet-link'] ? [] : [securityAudit.subscribe(event => { if (event.kind === 'device-paired' || event.kind === 'link-added') emit('security', event); })]),
     // Team members are class C (entry-server local), so linked peers are not notified.
     ...(request.headers['x-riffet-link'] ? [] : [team?.()?.onChange(() => emit('team', { members: team()?.list() ?? [] })) ?? (() => {})]),
+    workflows?.()?.onWorkflowEvent(event => {
+      try {
+        const project = store.findProject(event.projectId);
+        if (!project || !projectVisibleToClient(request.headers, project)) return;
+      } catch { return; }
+      emit('workflows', event);
+    }) ?? (() => {}),
+    agentCalls?.()?.onChange(callerSessionId => {
+      try {
+        const session = store.findSession(callerSessionId);
+        if (!session || !sessionVisibleToClient(request.headers, session, id => store.findProject(id))) return;
+      } catch { return; }
+      emit('agent-calls', { callerSessionId });
+    }) ?? (() => {}),
   ];
   return () => {
     clearTimeout(pending);

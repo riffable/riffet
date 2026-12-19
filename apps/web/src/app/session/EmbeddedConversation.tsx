@@ -30,16 +30,20 @@ import { isInFlight, runStatusIn } from '../../../../../packages/timeline/src/st
  * transcript, receipts, interaction and stop all follow the same native session. */
 export function EmbeddedConversation({
   session, initialRun, enterBehavior, onSessionChanged, onBringBack, renderModel,
-  capabilities, composePrompt, onSettled, onSubmitStart, beforeComposer, onOpenSession,
+  capabilities, composePrompt, allowInteract, compact, onSettled, onSubmitStart, beforeComposer, onOpenSession,
 }: {
   session: Session;
   initialRun?: Run;
   enterBehavior?: string;
   onSessionChanged: (session: Session) => void;
   onBringBack?: (text: string) => void;
-  renderModel: (disabled: boolean, setModel: (model: string) => void) => ReactNode;
+  renderModel?: (disabled: boolean, setModel: (model: string) => void) => ReactNode;
   capabilities?: NativeBackendCapabilities;
   composePrompt?: (text: string) => string;
+  /** Enable inline interaction approvals and steering without wrapping prompts in a custom formatter. */
+  allowInteract?: boolean;
+  /** Omit model picker and auto-focus when embedded as a secondary participant view. */
+  compact?: boolean;
   onSettled?: () => void;
   onSubmitStart?: () => void;
   beforeComposer?: ReactNode;
@@ -56,7 +60,7 @@ export function EmbeddedConversation({
   const native = useSessionSync(session, { onSessionChanged, onError: setError, notificationsEnabled: false, initialRun, capabilities });
   const activeTurn = native.control?.activeTurn;
   const stopping = native.interrupting || activeTurn?.phase === 'stopping';
-  const interactive = Boolean(composePrompt);
+  const interactive = Boolean(composePrompt || allowInteract);
   const delivering = interactive && (native.control
     ? native.control.inbox.some(entry => entry.placement === 'sending' && entry.status !== 'failed' && entry.status !== 'uncertain')
     : native.runs.some(isInFlight));
@@ -166,7 +170,7 @@ export function EmbeddedConversation({
         serverOffline={native.statusKnown && !native.connected}
         onRetryConnection={native.retryConnection}
         draftKey={session.id}
-        autoFocus
+        autoFocus={!compact}
         embedded
         windowDrop={false}
         attachmentsAllowed={false}
@@ -184,7 +188,7 @@ export function EmbeddedConversation({
         fileMentions={false}
         references={[]}
         onReferencesChange={() => {}}
-        endPickers={renderModel(working || switchingModel || native.hasUnknownSubmission || Boolean(session.archivedAt), model => {
+        endPickers={compact || !renderModel ? undefined : renderModel(working || switchingModel || native.hasUnknownSubmission || Boolean(session.archivedAt), model => {
           setSwitchingModel(true); setError('');
           void api.nativeSetModel(session.id, model).then(onSessionChanged).catch(failure => setError(errorMessage(failure))).finally(() => setSwitchingModel(false));
         })}

@@ -39,6 +39,10 @@ export interface PageAddress {
   markId?: string;
   taskId?: string;
   attemptsGroupId?: string;
+  /** Collaboration deep-link query params (`/collaborations?project=...&run=...` or `&def=...`). */
+  collaborationProjectId?: string;
+  collaborationRunId?: string;
+  collaborationDefId?: string;
   pluginId?: string;
   pluginSubpage?: PluginSubpage;
   /** The `main` plugin view id (`/view?id=<pluginId>/<name>`). */
@@ -67,6 +71,14 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
     address.page = head as AddressPage;
     if (head === 'tasks' && id) address.taskId = id;
     if (head === 'attempts' && id) address.attemptsGroupId = id;
+    if (head === 'collaborations') {
+      const colProject = search.get('project');
+      const colRun = search.get('run');
+      const colDef = search.get('def');
+      if (colProject) address.collaborationProjectId = colProject;
+      if (colRun) address.collaborationRunId = colRun;
+      if (colDef) address.collaborationDefId = colDef;
+    }
     const backendId = search.get('backend');
     const profileId = search.get('profile');
     if (head === 'settings' && id) {
@@ -120,6 +132,14 @@ export function pageAddressUrl(address: PageAddress): string {
   if (page === 'stats') return `/stats${writeStatsSearch(stats)}`;
   if (page === 'tasks' && taskId) return `/tasks/${encodeURIComponent(taskId)}`;
   if (page === 'attempts' && attemptsGroupId) return `/attempts/${encodeURIComponent(attemptsGroupId)}`;
+  if (page === 'collaborations') {
+    const query = new URLSearchParams();
+    if (address.collaborationProjectId) query.set('project', address.collaborationProjectId);
+    if (address.collaborationRunId) query.set('run', address.collaborationRunId);
+    else if (address.collaborationDefId) query.set('def', address.collaborationDefId);
+    const qs = query.toString();
+    return qs ? `/collaborations?${qs}` : '/collaborations';
+  }
   if (page) return `/${page}`;
   if (sessionId) return `/c/${encodeURIComponent(sessionId)}${markId ? `?${new URLSearchParams({ mark: markId })}` : ''}`;
   if (memberId) return `/member?${new URLSearchParams({ id: memberId })}`;

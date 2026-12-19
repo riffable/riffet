@@ -189,21 +189,34 @@ export class OrchestrationService {
    * Opens a conversation with its first message, resolving the backend as the composer would.
    * [attach] runs in the creation's transaction, before anything else sees the new conversation.
    */
-  private launch(input: NativeSessionInput, text: string | NativeRunInput, origin: SessionOrigin, ids: Ids = {}, attach?: (session: Session) => void, titleSource?: SessionTitleSource): { session: Session; run: Run } {
+  private launch(
+    input: NativeSessionInput,
+    text: string | NativeRunInput,
+    origin: SessionOrigin,
+    ids: Ids = {},
+    attach?: (session: Session) => void,
+    titleSource?: SessionTitleSource,
+    preparedReferences?: Array<{ metadata: CapturedSessionReference; bytes?: Buffer }>,
+  ): { session: Session; run: Run } {
     if (this.closed) throw new AppError('SERVICE_CLOSED', 'The workbench is shutting down', 503);
     const { store } = this.deps;
-    const result = store.transaction(() => {
-      const created = store.createNativeSubmission(ids.sessionId ?? randomUUID(), { ...input, origin }, ids.commandId ?? randomUUID(), typeof text === 'string' ? textInput(text) : text, undefined, titleSource ? { titleSource } : undefined);
+    const sessionId = ids.sessionId ?? randomUUID();
+    const runInput = typeof text === 'string' ? textInput(text) : text;
+    const create = (snapshots?: CapturedSessionReference[]) => store.transaction(() => {
+      const created = store.createNativeSubmission(sessionId, { ...input, origin }, ids.commandId ?? randomUUID(), runInput, snapshots, titleSource ? { titleSource } : undefined);
       if (!attach) return created;
       attach(created.session);
       return { ...created, session: store.getSession(created.session.id) };
     });
+    const result = preparedReferences?.length && this.deps.contextReferences
+      ? this.deps.contextReferences.commit(sessionId, preparedReferences, snapshots => create(snapshots))
+      : create();
     this.deps.dispatch.kick();
     return result;
   }
 
   /** A follow-up in an existing conversation under its current settings, as the composer's send does. */
-  private send(sessionId: string, text: string | NativeRunInput, commandId: string = randomUUID(), snapshots?: CapturedSessionReference[]): Run {
+  private send(sessionId: string, text: string | NativeRunInput, commandId: string = randomUUID(), snapshots?: CapturedSessionReference[], options?: { approval?: string }): Run {
     const input = typeof text === 'string' ? textInput(text) : text;
     const session = this.deps.store.getSession(sessionId);
     if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations accept text input', 409);
@@ -211,7 +224,8 @@ export class OrchestrationService {
     if (existing) return this.deps.store.acceptNativeRun(session.id, commandId, input, existing.native!.config);
     this.deps.sessionCommands.admit(session);
     this.deps.nativeBackends.assertAvailable(session);
-    const run = this.deps.store.acceptNativeRun(session.id, commandId, input, { model: session.model, mode: session.mode, approval: session.approval }, undefined, undefined, snapshots);
+    const approval = options?.approval !== undefined ? options.approval : session.approval;
+    const run = this.deps.store.acceptNativeRun(session.id, commandId, input, { model: session.model, mode: session.mode, approval }, undefined, undefined, snapshots);
     this.deps.dispatch.kick();
     return run;
   }
@@ -237,8 +251,8 @@ export class OrchestrationService {
   // ---- Review feedback -------------------------------------------------------------------------
 
   /** A plain message into a conversation, as the owner would send it; `commandId` makes a retry send nothing new. */
-  message(sessionId: string, text: string, commandId: string): Run {
-    return this.send(sessionId, text, commandId);
+  message(sessionId: string, text: string, commandId: string, options?: { approval?: string }): Run {
+    return this.send(sessionId, text, commandId, undefined, options);
   }
 
   /**
@@ -317,13 +331,48 @@ export class OrchestrationService {
    * A conversation the server opens on someone's behalf, like the 助理's background runs (docs/ASSISTANT.md §7):
    * resolved as the composer would, with [origin] recorded. The same [ids] return the conversation the first try made.
    */
-  async start(body: NativeSessionRequest, text: string, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource; beforeLaunch?: () => void }): Promise<Session> {
+  async start(body: NativeSessionRequest, text: string | NativeRunInput, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource; beforeLaunch?: () => void }): Promise<Session> {
     const { session } = await this.withOperation(`launch:${ids.sessionId}`, async () => {
       const again = this.relaunched(ids, origin, body.projectId);
       if (again) return again;
       const input = await resolveNativeSessionInput(this.deps, body);
+      let effectiveIds: Ids = ids;
+      let preparedReferences: Array<{ metadata: CapturedSessionReference; bytes?: Buffer }> | undefined;
+      if (typeof text !== 'string' && text.references?.length) {
+        if (!this.deps.contextReferences) {
+          throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'Referenced conversation is unavailable', 409);
+        }
+        const targetSessionId = ids.sessionId ?? randomUUID();
+        effectiveIds = { ...ids, sessionId: targetSessionId };
+        const freshRefs = text.references.filter(ref => !ref.fromRunId);
+        const freshPrepared = freshRefs.length
+          ? await this.deps.contextReferences.prepare(targetSessionId, { ...text, references: freshRefs })
+          : [];
+        let freshCursor = 0;
+        preparedReferences = [];
+        for (const ref of text.references) {
+          if (ref.fromRunId) {
+            if (!origin.sessionId) {
+              throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'Referenced conversation is unavailable', 409);
+            }
+            const sourceRun = this.deps.store.getRun(ref.fromRunId);
+            const captured = sourceRun.sessionId === origin.sessionId
+              ? sourceRun.native?.contextSnapshots?.find(item => item.sessionId === ref.sessionId)
+              : undefined;
+            const blob = captured && this.deps.store.journal.sessionBlob(origin.sessionId, captured.snapshotRef);
+            if (!captured || !blob) {
+              throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'Referenced conversation is unavailable', 409);
+            }
+            preparedReferences.push({ metadata: structuredClone(captured), bytes: blob.bytes() });
+          } else {
+            const next = freshPrepared[freshCursor++];
+            if (!next) throw new AppError('SESSION_REFERENCE_UNAVAILABLE', 'Referenced conversation is unavailable', 409);
+            preparedReferences.push(next);
+          }
+        }
+      }
       options?.beforeLaunch?.();
-      return this.launch(input, text, origin, ids, undefined, options?.titleSource);
+      return this.launch(input, text, origin, effectiveIds, undefined, options?.titleSource, preparedReferences);
     });
     return session;
   }

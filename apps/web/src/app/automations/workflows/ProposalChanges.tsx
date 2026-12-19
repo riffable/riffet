@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { WorkflowPlan, WorkflowStep } from '@contracts';
 import { IconCheck, IconChevronRight, IconMinus, IconPencilLine, IconPlus } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
 import { Notice } from '@/components/ui/notice';
+import { cn } from '@/lib/utils';
 import { useVerdicts } from './shared';
 
 type Values = Record<string, string | undefined>;
@@ -64,9 +67,16 @@ export function ProposalChanges({ original, proposed, discard, apply }: {
       {after && <dd className="whitespace-pre-wrap text-fg">{after}</dd>}
     </div>)}
   </dl>;
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set(rows.length === 1 ? [rows[0]!.id] : []));
   const cancel = <Button variant="ghost" onClick={discard}>{t`放弃`}</Button>;
   if (!summary.length && !rows.length) return <Notice action={cancel}>{t`方案没有变化。`}</Notice>;
   const writes = proposed.steps.filter(step => step.mode === 'work').map(step => step.title).join(', ');
+  const toggleRow = (id: string) => setOpenRows(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   return <div className="flex min-h-0 flex-col gap-2">
     <div className="flex shrink-0 items-center gap-1">
       <span className="mr-auto truncate text-sm font-medium">{t`修改预览`}</span>
@@ -78,19 +88,23 @@ export function ProposalChanges({ original, proposed, discard, apply }: {
       {summary.length > 0 && values(summary)}
       {rows.map(({ id, old, next, diff }) => {
         const Icon = !old ? IconPlus : !next ? IconMinus : IconPencilLine;
-        return <details key={id} className="group/change rounded-card border border-line bg-elevated" open={rows.length === 1}>
-          <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-card px-2.5 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
+        const expanded = openRows.has(id);
+        return <div key={id} className="rounded-card border border-line bg-elevated">
+          <button type="button" aria-expanded={expanded} onClick={() => toggleRow(id)}
+            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-card px-2.5 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
             <Icon aria-label={!old ? t`新增` : !next ? t`移除` : t`修改`} className="size-3.5 shrink-0 text-fg-3" />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{next?.title ?? old?.title}</span>
-              {next && old && <span className="block truncate text-xs text-fg-3 group-open/change:hidden">
+              {next && old && !expanded && <span className="block truncate text-xs text-fg-3">
                 {diff.map(field => field.key).join(' · ')}
               </span>}
             </span>
-            <IconChevronRight className="size-3.5 shrink-0 text-fg-3 group-open/change:rotate-90" />
-          </summary>
-          <div className="px-3 pb-3">{values(diff)}</div>
-        </details>;
+            <IconChevronRight aria-hidden className={cn('size-3.5 shrink-0 text-fg-3 transition-transform duration-[var(--duration-fast)] motion-reduce:transition-none', expanded && 'rotate-90')} />
+          </button>
+          <Collapse open={expanded}>
+            <div className="px-3 pb-3">{values(diff)}</div>
+          </Collapse>
+        </div>;
       })}
     </div>
   </div>;

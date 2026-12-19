@@ -21,6 +21,11 @@ export function useCollaborationNavigation() {
   return useCallback((target: CollaborationTarget) => {
     void nav.navigate(() => {
       nav.openPage('collaborations');
+      nav.set({
+        collaborationProjectId: target.projectId,
+        collaborationRunId: target.runId,
+        collaborationDefId: target.draft?.definition?.id,
+      });
       ui.set({ collaboration: { ...target, visitId: newId() } });
       ui.setMobileSidebar(false);
     });

@@ -333,7 +333,7 @@ export function WorkflowEditor({ projectId, projectName, session, draft, busy, s
               </div>}
             </WorkflowCanvas>
           </div>
-          {showPanel && <aside className={cn('flex min-h-0 min-w-0 shrink-0 flex-col border-t border-line bg-elevated @3xl:h-full @3xl:border-l @3xl:border-t-0',
+          {showPanel && <aside className={cn('flex min-h-0 min-w-0 shrink-0 flex-col border-t border-line bg-elevated animate-in fade-in-0 duration-[var(--duration-base)] ease-[var(--ease-decelerate)] motion-reduce:animate-none @3xl:h-full @3xl:border-l @3xl:border-t-0 @3xl:slide-in-from-right-2',
             ai ? 'h-2/3 @3xl:w-96 @6xl:w-112' : 'h-1/2 @3xl:w-80 @6xl:w-96')}>
             <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-line px-4">
               <h2 className="mr-auto truncate text-sm font-semibold">{ai ? aiLabel : panel === 'settings' ? settings : step ? t`步骤设置` : edge ? t`连线设置` : t`已选 ${count} 项`}</h2>

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
-import { WORKFLOW_BUDGET as limits, type Session, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep } from '../../../../packages/contracts/src/index.js';
+import { WORKFLOW_BUDGET as limits, type Session, type WorkflowEvent, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep } from '../../../../packages/contracts/src/index.js';
 import { AppError, parseInput } from '../errors.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
@@ -15,7 +15,7 @@ const owner = 'owner';
 
 export class WorkflowBoard {
   private readonly waits = new Map<string, () => void>();
-  constructor(private readonly store: Store) {
+  constructor(private readonly store: Store, private readonly onChange?: (event: WorkflowEvent) => void) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS workflow_messages(
       id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
       audience TEXT NOT NULL, json TEXT NOT NULL);
@@ -42,6 +42,7 @@ export class WorkflowBoard {
       this.store.db.prepare('DELETE FROM workflow_drafts WHERE session_id IN (SELECT session_id FROM workflow_drafts WHERE project_id=? ORDER BY created_at DESC,rowid DESC LIMIT -1 OFFSET ?)')
         .run(session.projectId, limits.steps);
     });
+    this.onChange?.({ projectId: session.projectId, sessionId: session.id, kind: 'draft' });
     return { saved: true, started: false, name: plan.name };
   }
 
@@ -49,6 +50,9 @@ export class WorkflowBoard {
     const result = this.store.db.prepare('DELETE FROM workflow_drafts WHERE project_id=? AND session_id=? AND created_at=?')
       .run(projectId, sessionId, createdAt);
     if (!result.changes) throw new AppError('INVALID_INPUT', 'This draft was already saved or replaced', 409);
+    this.store.afterTransaction(ok => {
+      if (ok) this.onChange?.({ projectId, sessionId, kind: 'draft' });
+    });
   }
 
   forget(ids: readonly string[]): void {
@@ -105,6 +109,7 @@ export class WorkflowBoard {
     if (this.messages(run.id).length >= limits.messages) throw new AppError('CALL_LIMIT', 'Workflow message budget reached', 429);
     this.store.db.prepare('INSERT INTO workflow_messages VALUES(?,?,?,?)').run(message.id, run.id, JSON.stringify(recipients), JSON.stringify(message));
     for (const id of recipients) this.waits.get(id)?.();
+    this.onChange?.({ projectId: run.projectId, runId: run.id, ...(run.sessionId ? { sessionId: run.sessionId } : {}), kind: 'message' });
     return message;
   }
 

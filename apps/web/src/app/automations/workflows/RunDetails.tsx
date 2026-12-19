@@ -1,20 +1,25 @@
 import { rememberRun } from './sessionRuns';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { WORKFLOW_BUDGET as limits, type WorkflowAction, type WorkflowAttempt, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep } from '@contracts';
-import { IconArrowUp, IconDownload, IconEllipsis, IconMessageSquareText, IconPause, IconPlay, IconPlus, IconRotateCcw, IconSquare } from '@/components/icons';
+import { WORKFLOW_BUDGET as limits, type WorkflowAction, type WorkflowAttempt, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep, type WorkflowWorktreeEntry } from '@contracts';
+import { IconArrowUp, IconDownload, IconEllipsis, IconGitBranch, IconGitMerge, IconMessageSquareText, IconPause, IconPlay, IconPlus, IconRotateCcw, IconSquare, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, Select, Textarea } from '@/components/ui/controls';
+import { Badge, Segmented, Select, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { WorkflowCanvas } from './WorkflowCanvas';
 import { ensurePositions } from './graphOps';
 import { exportPlan } from './portable';
 import { Notice } from '@/components/ui/notice';
-import { api } from '@/lib/api';
+import { api, apiFor } from '@/lib/api';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { formatDuration } from '@/lib/format-duration';
+import { serverOfObject } from '@/lib/server-routing';
+import { toast } from '@/lib/toast';
 import { errorMessage, formatDateTime, newId } from '@/lib/utils';
+import { MergeDialog } from '../../panels/PublishSection';
+import { EmbeddedConversation } from '../../session/EmbeddedConversation';
+import { useLists, useSettings, useStores } from '../../state/stores';
 import { active, current, progress, Status, useVerdicts, useWorkflowRead } from './shared';
 import { Assignee, incomplete, newStep, StepForm, useEligibleTargets } from './StepForm';
 import type { Draft } from './WorkflowEditor';
@@ -39,7 +44,9 @@ export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, bus
 }) {
   const { t } = useLingui();
   const read = useCallback((signal: AbortSignal) => api.workflowRun(projectId, runId, signal), [projectId, runId]);
-  const { data, feedback, reload } = useWorkflowRead(read, ({ run }) => active(run) || run.attempts.some(a => a.pendingStop));
+  const matchEvent = useCallback((event: { projectId: string; runId?: string }) =>
+    event.projectId === projectId && (!event.runId || event.runId === runId), [projectId, runId]);
+  const { data, feedback, reload } = useWorkflowRead(read, ({ run }) => active(run) || run.attempts.some(a => a.pendingStop), matchEvent, projectId);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -76,6 +83,7 @@ export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, bus
   const samples = run.attempts.filter(a => !a.reusedFrom && a.agent && a.status !== 'skipped');
   const measured = samples.filter(a => a.tokens !== undefined);
   const tokens = measured.reduce((count, a) => count + a.tokens!, 0).toLocaleString();
+  const hasWorktrees = run.attempts.some(a => a.worktreeProjectId);
   return <>
     <div className="@container min-w-0 space-y-4">
       {feedback}
@@ -110,6 +118,8 @@ export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, bus
         </div>
         <div className="min-w-0 space-y-5">
           <StepDetails key={current(run, focused)?.id ?? focused.id} run={run} step={focused} act={act} busy={busy} open={onOpenSession} replies={replies.current} />
+          {hasWorktrees && <WorktreePanel projectId={projectId} runId={runId} run={run} onOpenSession={onOpenSession} />}
+          <StepMetricsBreakdown run={run} selectedId={focused.id} onSelect={setSelected} />
           {canMessage && <Mailbox run={run} messages={messages} busy={busy}
             send={(text, to) => mutate(async () => { await api.workflowMessage(projectId, runId, { text, to }); })} />}
         </div>
@@ -139,17 +149,29 @@ function AppendStep({ run, busy, onClose, act, error }: { run: WorkflowRun; busy
   </Dialog>;
 }
 
+function attemptDurationMs(attempt: WorkflowAttempt): number {
+  const start = Date.parse(attempt.createdAt);
+  const end = attempt.finishedAt ? Date.parse(attempt.finishedAt) : Date.now();
+  return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0;
+}
+
 function StepDetails({ run, step, act, busy, open, replies }: {
   run: WorkflowRun; step: WorkflowStep; act: Act; busy: boolean; open: Open; replies: Map<string, string>;
 }) {
   const { t } = useLingui();
+  const { lists } = useStores();
+  const enterBehavior = useSettings(s => s.composerEnterBehavior);
   const last = current(run, step);
+  const liveSession = useLists(s => last?.sessionId ? s.sessions.find(item => item.id === last.sessionId) : undefined);
+  const defaultLive = Boolean(liveSession && last && (last.status === 'running' || last.status === 'waiting' || last.inputRequired));
+  const [viewMode, setViewMode] = useState<'live' | 'summary'>(() => defaultLive ? 'live' : 'summary');
   const [answer, setAnswer] = useState(() => last && replies.get(last.id) || '');
   const [replacement, setReplacement] = useState<WorkflowStep>();
   const forkKey = useRef<string>(undefined);
   const verdicts = useVerdicts();
   const attempts = run.attempts.filter(a => a.stepId === step.id);
   const canRetry = run.status !== 'cancelled' && last && !last.pendingStop && ['failed', 'completed', 'cancelled'].includes(last.status);
+  const showLive = Boolean(liveSession && viewMode === 'live');
   const fork = async () => {
     if (!await confirmDialog({ title: t`从这一步开始新运行？`, description: t`原运行会保留，新运行将复用其他有效结果，文件不会回退。`, confirmLabel: t`开始新运行` })) return;
     forkKey.current ??= newId();
@@ -159,6 +181,14 @@ function StepDetails({ run, step, act, busy, open, replies }: {
     <div className="flex items-center justify-between gap-2">
       <h3 className="min-w-0 truncate text-sm font-medium">{step.title}</h3>
       <div className="flex shrink-0 items-center gap-2">
+        {liveSession && (
+          <Segmented<'live' | 'summary'>
+            ariaLabel={t`视图`}
+            value={viewMode}
+            options={[{ value: 'live', label: t`实时对话` }, { value: 'summary', label: t`摘要` }]}
+            onChange={setViewMode}
+          />
+        )}
         <Status status={last?.status} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -177,10 +207,27 @@ function StepDetails({ run, step, act, busy, open, replies }: {
       {step.group && <Badge>{t`允许互发消息`}</Badge>}
       {step.worktree && <Badge>Worktree</Badge>}
       {step.mode === 'work' && <Badge>{t`修改文件`}</Badge>}
+      {step.timeoutMs !== undefined && <Badge>{formatDuration(step.timeoutMs)}</Badge>}
       {step.dependsOn?.map(id => <span key={id}>← {titleOf(run, id)}</span>)}
     </div>
-    <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{step.prompt}</p>
-    {attempts.slice().reverse().map(a => <Attempt key={a.id} attempt={a} open={open} />)}
+    {showLive && liveSession ? (
+      <div className="flex h-96 min-h-0 flex-col overflow-hidden rounded-container border border-line bg-card">
+        <EmbeddedConversation
+          key={liveSession.id}
+          session={liveSession}
+          enterBehavior={enterBehavior}
+          allowInteract
+          compact
+          onSessionChanged={lists.upsertSession}
+          onOpenSession={() => open(liveSession.id)}
+        />
+      </div>
+    ) : (
+      <>
+        <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{step.prompt}</p>
+        {attempts.slice().reverse().map(a => <Attempt key={a.id} attempt={a} open={open} />)}
+      </>
+    )}
     {last?.status === 'waiting' && !step.agent && <>
       <Textarea value={answer} maxLength={limits.answerChars} onChange={e => { replies.set(last.id, e.target.value); setAnswer(e.target.value); }} placeholder={t`补充意见（可选）`} aria-label={t`补充意见`} />
       <div className="flex flex-wrap gap-2">{verdicts.map(v =>
@@ -203,6 +250,8 @@ function StepDetails({ run, step, act, busy, open, replies }: {
 function Attempt({ attempt: a, open }: { attempt: WorkflowAttempt; open: Open }) {
   const { t } = useLingui();
   const verdicts = useVerdicts();
+  const duration = attemptDurationMs(a);
+  const verdict = a.reportedVerdict ?? a.verdict;
   return <div className="space-y-1.5 edge-t pt-2">
     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
       <Status status={a.status} />
@@ -210,15 +259,125 @@ function Attempt({ attempt: a, open }: { attempt: WorkflowAttempt; open: Open })
       {a.reusedFrom && <Badge>{t`已复用`}</Badge>}
       {a.pendingStop && <Badge>{t`停止待确认`}</Badge>}
       {a.inputRequired && <Badge>{t`等你确认`}</Badge>}
-      {a.verdict && <span>{verdicts.find(v => v.value === a.verdict)?.label}</span>}
+      {a.timedOut && <Badge tone="danger">{t`已超时`}</Badge>}
+      {a.worktreeBranch && <Badge>{a.worktreeBranch}</Badge>}
+      {verdict && <span>{verdicts.find(v => v.value === verdict)?.label}</span>}
       <span>{[a.agent, a.model].filter(Boolean).join(' · ')}</span>
-      {a.tokens !== undefined && <span>{t`${a.tokens.toLocaleString()} tokens`}</span>}
+      {duration > 0 && <span className="tabular-nums">{formatDuration(duration)}</span>}
+      {a.tokens !== undefined && <span className="tabular-nums">{t`${a.tokens.toLocaleString()} tokens`}</span>}
       {(a.sessionId || a.sourceSessionId) && <Button size="xs" variant="ghost" onClick={() => open(a.sessionId || a.sourceSessionId!)}><IconMessageSquareText />{t`打开会话`}</Button>}
     </div>
+    {a.reportedSummary && <p className="text-xs text-fg-2 select-text">{a.reportedSummary}</p>}
     {a.error && <Notice tone="danger">{a.error}</Notice>}
     {a.output && <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-sm select-text">{a.output}</p>}
     {a.outputTruncated && <p className="text-xs text-fg-3">{t`回答已截断，全文在原会话中。`}</p>}
   </div>;
+}
+
+function StepMetricsBreakdown({ run, selectedId, onSelect }: { run: WorkflowRun; selectedId: string; onSelect: Open }) {
+  const { t } = useLingui();
+  const rows = useMemo(() => run.plan.steps.map(step => {
+    const attempt = current(run, step);
+    const ms = attempt && attempt.status !== 'skipped' ? attemptDurationMs(attempt) : 0;
+    return { step, attempt, ms, tokens: attempt?.tokens };
+  }), [run]);
+  const maxMs = Math.max(1, ...rows.map(r => r.ms));
+  if (!rows.some(r => r.ms > 0 || (r.tokens ?? 0) > 0)) return null;
+  return <section className="min-w-0 space-y-2 rounded-card border border-line p-4">
+    <h3 className="text-sm font-medium">{t`步骤耗时与用量`}</h3>
+    <div className="space-y-1.5">
+      {rows.map(({ step, attempt, ms, tokens }) => {
+        const pct = ms > 0 ? Math.max(4, Math.round((ms / maxMs) * 100)) : 0;
+        const activeRow = step.id === selectedId;
+        const barTone = attempt?.status === 'failed' || attempt?.timedOut ? 'bg-danger' : attempt?.status === 'running' ? 'bg-accent' : 'bg-fg-3/50';
+        return <button key={step.id} type="button" onClick={() => onSelect(step.id)}
+          className={`flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs transition-colors hover:bg-hover ${activeRow ? 'bg-active text-fg' : 'text-fg-2'}`}>
+          <span className="w-28 shrink-0 truncate">{step.title}</span>
+          <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-subtle">
+            {pct > 0 && <span className={`block h-full rounded-full transition-[width] duration-[var(--duration-base)] ${barTone}`} style={{ width: `${pct}%` }} />}
+          </span>
+          <span className="w-16 shrink-0 text-right tabular-nums text-fg-3">{ms > 0 ? formatDuration(ms) : '—'}</span>
+          <span className="w-20 shrink-0 text-right tabular-nums text-fg-3">{tokens !== undefined ? tokens.toLocaleString() : '—'}</span>
+        </button>;
+      })}
+    </div>
+  </section>;
+}
+
+function WorktreePanel({ projectId, runId, run, onOpenSession }: {
+  projectId: string; runId: string; run: WorkflowRun; onOpenSession: Open;
+}) {
+  const { t } = useLingui();
+  const { workspace } = useStores();
+  const [entries, setEntries] = useState<WorkflowWorktreeEntry[]>();
+  const [error, setError] = useState('');
+  const [cleaning, setCleaning] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<WorkflowWorktreeEntry>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.workflowWorktrees(projectId, runId, controller.signal)
+      .then(data => { if (!controller.signal.aborted) { setEntries(data.worktrees); setError(''); } })
+      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause, t`无法读取 Worktree`)); });
+    return () => controller.abort();
+  }, [projectId, runId, run.updatedAt, revision, t]);
+  const cleanup = async () => {
+    if (!await confirmDialog({
+      title: t`清理未使用 Worktree？`,
+      description: t`未合并且有未提交改动的 Worktree 会保留。`,
+      confirmLabel: t`清理`,
+      destructive: true,
+    })) return;
+    setCleaning(true);
+    try {
+      const result = await api.cleanupWorkflowWorktrees(projectId, runId);
+      const removed = result.removed.length;
+      const skipped = result.skipped.length;
+      toast.success(skipped > 0 ? t`已清理 ${removed} 个，跳过 ${skipped} 个` : t`已清理 ${removed} 个 Worktree`);
+      setRevision(v => v + 1);
+    } catch (cause) {
+      toast.error(errorMessage(cause, t`无法清理 Worktree`));
+    } finally {
+      setCleaning(false);
+    }
+  };
+  if (error) return <Notice tone="danger">{error}</Notice>;
+  if (!entries || !entries.length) return null;
+  return <section className="min-w-0 space-y-2.5 rounded-card border border-line p-4">
+    <div className="flex items-center justify-between gap-2">
+      <h3 className="flex items-center gap-1.5 text-sm font-medium"><IconGitBranch className="size-4 text-fg-3" />{t`Worktree 交付`}</h3>
+      <Button size="xs" variant="ghost" busy={cleaning} onClick={() => void cleanup()}><IconTrash2 />{t`清理未使用 Worktree`}</Button>
+    </div>
+    <div className="divide-y divide-line">
+      {entries.map(entry => {
+        const attempt = run.attempts.find(a => a.id === entry.attemptId);
+        return <div key={entry.attemptId} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+          <span className="min-w-0 truncate font-mono text-fg">{entry.branch || entry.path}</span>
+          {entry.dirty && <Badge tone="warning">{t`未提交改动`}</Badge>}
+          {typeof entry.commits === 'number' && entry.commits > 0 && <Badge>{t`${entry.commits} 个提交`}</Badge>}
+          {entry.error && <span className="text-danger">{entry.error}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {attempt?.sessionId && <Button size="xs" variant="ghost" onClick={() => {
+              if (!workspace.openSession(attempt.sessionId, { split: true, keep: true })) onOpenSession(attempt.sessionId);
+            }}>{t`查看改动`}</Button>}
+            <Button size="xs" variant="secondary" onClick={() => setMergeTarget(entry)}><IconGitMerge />{t`合并`}</Button>
+          </span>
+        </div>;
+      })}
+    </div>
+    {mergeTarget && (
+      <MergeDialog
+        open
+        onOpenChange={open => { if (!open) setMergeTarget(undefined); }}
+        branch={mergeTarget.branch ?? mergeTarget.path}
+        into="HEAD"
+        dirty={Boolean(mergeTarget.dirty)}
+        merge={options => apiFor(serverOfObject(projectId)).mergeWorktree(mergeTarget.worktreeProjectId, options)}
+        onMerged={() => { setMergeTarget(undefined); setRevision(v => v + 1); toast.success(t`已合并`); }}
+        onError={message => toast.error(message)}
+      />
+    )}
+  </section>;
 }
 
 function Mailbox({ run, messages, busy, send }: {

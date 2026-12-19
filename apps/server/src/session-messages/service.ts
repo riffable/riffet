@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { failedDeliveryRun } from '../native/run-settlement.js';
 import type { Store } from '../store.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { agree, lifecycleOf } from '../store/run-lifecycle.js';
 
 /** Command ids of delivered session messages: `peer-<nonce>-<sender session id>` (docs/SESSION-MESSAGES.md §4.1). */
 export const PEER_COMMAND_PREFIX = 'peer-';
 const PEER_COMMAND = /^peer-[0-9a-f]{12}-(.+)$/;
 /** Turns no person started: they do not restart the sender's count (§5). */
-const UNATTENDED_COMMAND = /^(?:peer-|call-|wakeup-|supervise-|assistant-run-)/;
+const UNATTENDED_COMMAND = /^(?:peer-|call-|wakeup-|supervise-|assistant-run-|workflow-)/;
 const COUNTER_PREFIX = 'session-messages:';
 /** How far back the sender's runs are read for the owner's latest message; past that the count starts over. */
 const COUNTER_SCAN = 200;
@@ -66,27 +67,40 @@ export class SessionMessageService {
     if (!this.grantsAny(caller) && !this.named(caller).has(target.id)) {
       throw new AppError('SESSION_MESSAGE_NOT_ALLOWED', 'This conversation may message only conversations the user @-referenced in it, or that sent it a message. Ask the user to @ that conversation, or to turn on 给其他会话发消息 in this conversation\'s 技能与工具.', 403);
     }
+    const key = `${COUNTER_PREFIX}${caller.id}`;
     const counter = this.counter(caller);
     if (counter.count >= SESSION_MESSAGE_BUDGET.autonomous) {
       throw new AppError('SESSION_MESSAGE_LIMIT', `This conversation has sent ${counter.count} messages since the user's last message. Tell the user where things stand and let them decide; the count starts over with their next message.`, 429);
     }
-    // Told how to answer only when it can: an Agent with Riffet tools, in a conversation that may message others.
-    const text = this.envelope(caller, message, this.allowed(target) && await this.deps.takesTools(target).catch(() => false));
-    const commandId = `${PEER_COMMAND_PREFIX}${randomBytes(6).toString('hex')}-${caller.id}`;
-    const { run } = await this.deps.deliver(target.id, text, commandId);
-    this.deps.store.setSetting(`${COUNTER_PREFIX}${caller.id}`, { since: counter.since, count: counter.count + 1 } satisfies Counter);
+    // Reserve the budget slot synchronously before any async I/O so concurrent session_send calls cannot race past the cap.
+    const reservedCount = counter.count + 1;
+    this.deps.store.setSetting(key, { since: counter.since, count: reservedCount } satisfies Counter);
+    const rollback = () => {
+      const current = this.deps.store.getSetting<Counter | false>(key, false);
+      if (current && current.since === counter.since && current.count > 0) {
+        this.deps.store.setSetting(key, { since: current.since, count: current.count - 1 } satisfies Counter);
+      }
+    };
+    let run: Run;
+    try {
+      // Told how to answer only when it can: an Agent with Riffet tools, in a conversation that may message others.
+      const text = this.envelope(caller, message, this.allowed(target) && await this.deps.takesTools(target).catch(() => false));
+      const commandId = `${PEER_COMMAND_PREFIX}${randomBytes(6).toString('hex')}-${caller.id}`;
+      ({ run } = await this.deps.deliver(target.id, text, commandId));
+    } catch (error) {
+      rollback();
+      throw error;
+    }
     const life = lifecycleOf(run);
-    const execution = life && executionOfLifecycle(life);
-    const legacyFailed = run.native?.delivery === 'failed';
-    const failed = agree('session-messages/service.send.failed', legacyFailed, life ? life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
-      || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed' : legacyFailed);
+    const failed = failedDeliveryRun(run, 'session-messages/service.send.failed');
+    if (failed) rollback();
     return {
       session: target.id, title: target.displayTitle ?? target.title,
       runId: run.id,
       delivery: failed ? 'failed' : agree('session-messages/service.send.steer', run.native?.intent === 'steer', life ? life.role === 'steer' : run.native?.intent === 'steer') ? 'steered' : 'queued',
       received: agree('session-messages/service.send.received', Boolean(run.native?.nativeMessageId), life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : Boolean(run.native?.nativeMessageId)),
       ...(failed && run.error ? { error: run.error } : {}),
-      remaining: SESSION_MESSAGE_BUDGET.autonomous - counter.count - 1,
+      remaining: Math.max(0, SESSION_MESSAGE_BUDGET.autonomous - (failed ? reservedCount - 1 : reservedCount)),
     };
   }
 

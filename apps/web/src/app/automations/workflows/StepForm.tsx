@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { AGENT_CALL_BUDGET, WORKFLOW_BUDGET as limits, type NativeBackendCatalogEntry, type WorkflowStep } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconAtSign, IconBot, IconChevronRight } from '@/components/icons';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Collapse } from '@/components/ui/collapse';
 import { Field, Input, Select, Segmented, Textarea, fieldClass } from '@/components/ui/controls';
 import { serverOfObject } from '@/lib/server-routing';
 import { cn, newId } from '@/lib/utils';
@@ -106,6 +107,7 @@ export function StepForm({ projectId, steps, step, onChange, roles = false, appe
   const mode = step.agent === undefined ? 'owner' : step.mode ?? 'consult';
   const when = step.when;
   const repeat = step.repeat;
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(when || repeat || step.group || step.dynamic || step.timeoutMs));
   const prior = new Set<string>();
   function collect(item: WorkflowStep) {
     for (const key of predecessors(item)) {
@@ -148,12 +150,37 @@ export function StepForm({ projectId, steps, step, onChange, roles = false, appe
         </label>;
       })}
     </fieldset>}
-    <details className="group/advanced edge-t pt-2" open={Boolean(when || repeat || step.group || step.dynamic)}>
-      <summary className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-control text-sm text-fg-2 outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 [&::-webkit-details-marker]:hidden">
-        <IconChevronRight aria-hidden className="size-3.5 group-open/advanced:rotate-90" />
-        {mode === 'owner' ? t`条件与重复` : t`条件、重复与通信`}
-      </summary>
+    <div className="edge-t pt-2">
+      <button
+        type="button"
+        aria-expanded={advancedOpen}
+        onClick={() => setAdvancedOpen(v => !v)}
+        className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-control text-left text-sm text-fg-2 outline-none transition-colors hover:text-fg focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11"
+      >
+        <IconChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-[var(--duration-fast)] motion-reduce:transition-none', advancedOpen && 'rotate-90')} />
+        {mode === 'owner' ? t`条件、重复与超时` : t`条件、重复与通信`}
+      </button>
+      <Collapse open={advancedOpen}>
       <div className="mt-2 flex flex-col gap-3">
+        <Field label={t`超时（分钟）`}>
+          <Input
+            type="number"
+            min={1}
+            max={Math.round(limits.stepTimeoutMaxMs / 60_000)}
+            step={1}
+            placeholder={t`默认 30`}
+            value={step.timeoutMs !== undefined ? String(Math.max(1, Math.round(step.timeoutMs / 60_000))) : ''}
+            onChange={e => {
+              const raw = e.target.value.trim();
+              const minutes = raw ? Number(raw) : undefined;
+              const maxMinutes = Math.round(limits.stepTimeoutMaxMs / 60_000);
+              const clamped = minutes !== undefined && Number.isFinite(minutes) && minutes > 0
+                ? Math.min(maxMinutes, Math.max(1, Math.round(minutes)))
+                : undefined;
+              patch({ timeoutMs: clamped !== undefined ? clamped * 60_000 : undefined });
+            }}
+          />
+        </Field>
         {other.length > 0 && <div className="flex items-end gap-2">
           <Field label={t`执行条件`} className="min-w-0 flex-1">
             <Select label={t`执行条件`} value={when?.stepId ?? ''} options={[{ value: '', label: t`无条件` }, ...list.map(row => ({ ...row, disabled: blocked.has(row.value) }))]}
@@ -191,6 +218,7 @@ export function StepForm({ projectId, steps, step, onChange, roles = false, appe
           <label className="flex items-center gap-2 text-sm"><Checkbox checked={Boolean(step.dynamic)} onCheckedChange={checked => patch({ dynamic: checked === true })} />{t`允许追加只读步骤`}</label>
         </>}
       </div>
-    </details>
+      </Collapse>
+    </div>
   </div>;
 }

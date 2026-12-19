@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WorkItemService } from './service.js';
+import { isSystemCommand, WorkItemService } from './service.js';
 import { Store } from '../store.js';
 import { createApp } from '../app.js';
 import { TEAM_BUDGET, type AgentMember, type Session, type WorkItem, type WorkItemEvent } from '../../../../packages/contracts/src/index.js';
@@ -436,6 +436,12 @@ describe('work items', () => {
     expect((await call('PATCH', `/api/work-items/${impl.id}`, { blockedBy: null })).statusCode).toBe(200);
     await vi.waitFor(() => expect(store.listSessions().filter(session => session.workItemId === impl.id)).toHaveLength(1));
   });
+});
+
+it('excludes peer- and workflow- commands from owner presence checks', () => {
+  expect(isSystemCommand('peer-abc123456789-session')).toBe(true);
+  expect(isSystemCommand('workflow-1234')).toBe(true);
+  expect(isSystemCommand('user-command-1')).toBe(false);
 });
 
 it('records recovered workflow deliveries once, only on the original task, without accepting them', () => {

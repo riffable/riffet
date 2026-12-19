@@ -32,7 +32,18 @@ export function useFlowChat(projectId: string, editorId: string, plan: WorkflowP
   const [creating, setCreating] = useState(false);
   const [proposal, setProposal] = useState<Proposal>();
   const [applied, setApplied] = useState<Proposal>();
-  const preview = !offered && proposal?.original === plan ? proposal.plan : undefined;
+  const proposalFresh = Boolean(proposal && flowCanvas(proposal.original) === flowCanvas(plan));
+  const mergePositions = useCallback((candidate: WorkflowPlan) => {
+    const positions = new Map(plan.steps.filter(s => s.position).map(s => [s.id, s.position]));
+    return ensurePositions({
+      ...candidate,
+      steps: candidate.steps.map(step => ({ ...step, position: positions.get(step.id) ?? step.position })),
+    });
+  }, [plan.steps]);
+  const preview = useMemo(
+    () => (!offered && proposalFresh && proposal ? mergePositions(proposal.plan) : undefined),
+    [offered, proposalFresh, proposal, mergePositions],
+  );
   const scope: EditScope = { original: plan, base: preview ?? plan, selection: scoped && selectedIds.length ? selectedIds : undefined };
   const context = useMemo(() => flowEditContext(scope.base, scope.selection, participants), [scope.base, scope.selection, participants]);
   const submitted = useRef<EditScope & { context?: FlowEditContext }>(scope);
@@ -46,7 +57,7 @@ export function useFlowChat(projectId: string, editorId: string, plan: WorkflowP
   const recordScope = () => {
     reading.current?.abort();
     restoring.current = false;
-    if (offered || proposal?.original !== plan) setProposal(undefined);
+    if (offered || !proposalFresh) setProposal(undefined);
     setOffered(false);
     submitted.current = { ...scope, context };
     setError('');
@@ -109,7 +120,7 @@ export function useFlowChat(projectId: string, editorId: string, plan: WorkflowP
     setApplied(proposal);
     discard();
   };
-  const sourceDraft = sessionId && applied?.plan === plan && applied.createdAt === seen.current
+  const sourceDraft = sessionId && applied && flowCanvas(applied.plan) === flowCanvas(plan) && applied.createdAt === seen.current
     ? { sessionId, createdAt: applied.createdAt } : undefined;
   const open = (item?: Session) => {
     if (item && (item.id === sessionId || !history.includes(item))) return;
@@ -124,10 +135,10 @@ export function useFlowChat(projectId: string, editorId: string, plan: WorkflowP
   };
   return {
     session, initialRun: thread?.run, choice, setChoice, start, creating, uncertain,
-    history, open, reset: () => open(), offered: offered && proposal?.original === plan, show: () => setOffered(false),
+    history, open, reset: () => open(), offered: offered && proposalFresh, show: () => setOffered(false),
     scoped, setScoped, preview, discard, apply, settled, recordScope, composePrompt,
     sourceDraft, saved: () => setApplied(undefined),
-    error: error || (proposal && proposal.original !== plan ? t`画布已变化，请让 Agent 根据最新画布调整。` : ''),
+    error: error || (proposal && !proposalFresh ? t`画布已变化，请让 Agent 根据最新画布调整。` : ''),
     setError, onSessionChanged: lists.upsertSession,
   };
 }

@@ -4,7 +4,7 @@ import RiffetKit
 
 /// A page of the connected server's Web (`apps/web/src/app/state/page-url.ts`).
 enum WebPage: Equatable {
-    case home, stats, extensions, automations, marks, tasks, council
+    case home, stats, extensions, automations, marks, tasks, council, workflows
     case plugins(id: String? = nil)
     /// A settings section by its Web id (`settingsSections.ts`); nil opens the dialog where it was.
     case settings(section: String? = nil)
@@ -20,6 +20,7 @@ enum WebPage: Equatable {
         case .marks: "/marks"
         case .tasks: "/tasks"
         case .council: "/council"
+        case .workflows: "/workflows"
         case .plugins: "/plugins"
         case .settings(let section): section.map { "/settings/\($0)" } ?? "/settings"
         case .provider: "/settings/providers"

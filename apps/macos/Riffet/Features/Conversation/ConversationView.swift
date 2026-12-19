@@ -27,6 +27,8 @@ struct ConversationView: View {
     @State private var asideFits = false
     @State private var asideLink = TranscriptScrollLink()
     @State private var composerDockHeight: CGFloat = 0
+    @State private var roomSession = RoomSessionController()
+    @State private var workflowSession = WorkflowSessionController()
 
     /// Read from the workbench's cache, so a switch never shows another conversation's catalog
     /// or an empty one while the new one loads.
@@ -118,13 +120,21 @@ struct ConversationView: View {
             }
         }
         .sessionOrchestration(orchestrator, workbench: workbench, session: session)
-        .onDisappear { composer.flushDraft() }
+        .onDisappear {
+            composer.flushDraft()
+            roomSession.stop()
+            workflowSession.stop()
+        }
         .onChange(of: covered) { _, covered in
             if covered { composer.flushDraft() } else { autoOpen(state.autoOpenAttention, state: state) }
         }
         // Again once the connection is live: a load attempted before the server answered found nothing.
         .task(id: catalogKey) {
             await loadCatalog(reload: false)
+        }
+        .task(id: "\(session.id)|\(workbench.connected)") {
+            roomSession.bind(sessionId: workbench.connected ? session.id : nil, workbench: workbench)
+            workflowSession.bind(sessionId: workbench.connected ? session.id : nil, workbench: workbench)
         }
         .task(id: catalogKey) {
             guard !Task.isCancelled else { return }
@@ -340,6 +350,36 @@ struct ConversationView: View {
                         .transition(ComposerMotion.insert)
                     }
                     .id("\(feedbackScope)|provider-missing")
+                    if let activeRun = workflowSession.activeRun {
+                        WorkflowRunCardView(
+                            run: activeRun,
+                            busy: workflowSession.busyRunIds.contains(activeRun.id),
+                            error: workflowSession.error,
+                            onAction: { action in
+                                Task { await workflowSession.perform(action, on: activeRun, api: workbench.host.api) }
+                            },
+                            onOpenSession: { calleeId in
+                                workbench.callSplit.openCall(calleeId: calleeId, in: workbench, canSplit: workbench.canOpenCallSplit)
+                            },
+                            onOpenWebEditor: WebHandoff.isAvailable(workbench) ? {
+                                WebHandoff.open(.workflows, in: workbench)
+                            } : nil
+                        )
+                        .transition(ComposerMotion.insert)
+                    }
+                    if !roomSession.turns.isEmpty {
+                        RoomLiveTurnsStrip(
+                            turns: roomSession.turns,
+                            teamMembers: workbench.teamMembers ?? [],
+                            onOpenSeat: { seatId in
+                                workbench.callSplit.openCall(calleeId: seatId, in: workbench, canSplit: workbench.canOpenCallSplit)
+                            },
+                            onCancelTurn: { turnId in
+                                Task { await roomSession.cancelTurn(turnId, api: workbench.host.api) }
+                            }
+                        )
+                        .transition(ComposerMotion.insert)
+                    }
                     if let interaction = workbench.interaction, (workbench.control?.blockage == nil && state.requiredAction == nil) || !interaction.actions.isEmpty {
                         InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
                             .id(interaction.id)
@@ -799,6 +839,29 @@ struct ConversationView: View {
         guard destination != .reject else { return }
         // Before the message lands: once it does, the latest turn is the one being sent.
         TranscriptController.followSent(in: session.id)
+        let (cleanText, activeMentions) = workbench.prepareSendMentions(text: text, sessionId: session.id)
+        if !activeMentions.isEmpty {
+            switch await roomSession.sendIfRoomRoute(
+                session: session,
+                text: cleanText,
+                mentions: activeMentions,
+                hasSlashDestination: destination != .message,
+                hasAttachments: !submission.attachments.isEmpty,
+                hasNonAgentContext: !workbench.references.isEmpty,
+                api: workbench.host.api
+            ) {
+            case .sent:
+                composer.clear(sent: submission)
+                composer.flushDraft()
+                if fullscreen && composer.text.isEmpty && composer.items.isEmpty { withAnimation(reduceMotion ? nil : Motion.standard) { fullscreen = false } }
+                return
+            case .failed(let message):
+                composer.notice = message
+                return
+            case .notRoomRoute:
+                break
+            }
+        }
         let queue = enqueue || (!interrupt && (!defaultSendSteers || destination != .message))
         if await workbench.send(text, attachments: submission.attachments, interrupt: interrupt, enqueue: queue, onStored: {
             composer.clear(sent: submission)

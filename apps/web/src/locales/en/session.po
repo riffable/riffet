@@ -149,6 +149,10 @@ msgstr "{running} active"
 msgid "{skipped} 行未改动"
 msgstr "{skipped} unchanged lines"
 
+#: src/app/session/CollaborationRows.tsx
+msgid "{stepCount} 步"
+msgstr "{stepCount} steps"
+
 #: src/app/session/Markdown.tsx
 #: src/app/session/ProseRenderer.tsx
 #: src/app/session/ProseRichBlocks.tsx
@@ -498,6 +502,10 @@ msgstr "Discard"
 msgid "中间部分已省略 · 展开全部"
 msgstr "Middle omitted · Show all"
 
+#: src/app/session/ComposerCollaborationMenu.tsx
+msgid "主 Agent 委派"
+msgstr "Main Agent delegation"
+
 #: src/app/session/SideDiscussion.tsx
 msgid "主会话模型"
 msgstr "Main conversation model"
@@ -694,6 +702,7 @@ msgid "修改 {changedCount} 个文件"
 msgstr "Modified {changedCount} files"
 
 #: src/app/session/Activities.tsx
+#: src/app/session/agentCalls.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/ComposerControls.tsx
 #: src/app/session/RoomTurnView.tsx
@@ -894,10 +903,6 @@ msgctxt "flows"
 msgid "协作"
 msgstr "Flows"
 
-#: src/app/session/composerCollaboration.ts
-msgid "协作仅接收文字和 Agent 提及，请移除附件和其他引用。"
-msgstr "Flows accept text and Agent mentions. Remove attachments and other references."
-
 #. placeholder {0}: formatBytes(max)
 #. placeholder {1}: file.name
 #: src/app/session/composerAttachmentIntake.ts
@@ -947,7 +952,12 @@ msgstr "The original text copy is saved with this session"
 msgid "原消息不可用，无法重试"
 msgstr "Original message unavailable; cannot retry"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "去审批"
+msgstr "Approve"
+
 #: src/app/session/ComposerCollaborationMenu.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "参与者"
 msgstr "Participant"
 
@@ -1047,6 +1057,7 @@ msgstr "Only bitmap images can be favorited"
 msgid "只读问答，不修改文件"
 msgstr "Read-only Q&A; doesn't modify files"
 
+#: src/app/session/CollaborationRows.tsx
 #: src/app/session/ComposerCollaborationMenu.tsx
 msgid "可写"
 msgstr "Can edit"
@@ -1147,6 +1158,11 @@ msgstr "Back to bottom"
 #: src/app/session/ComposerPickers.tsx
 msgid "回复"
 msgstr "Replies"
+
+#. placeholder {0}: participant.label
+#: src/app/session/RoomTurnView.tsx
+msgid "回复 @{0}"
+msgstr "Reply @{0}"
 
 #: src/app/session/RoomTurnView.tsx
 msgid "回复失败"
@@ -1787,6 +1803,10 @@ msgstr "To do"
 msgid "待处理"
 msgstr "Pending"
 
+#: src/app/session/RoomTurnView.tsx
+msgid "待确认"
+msgstr "Pending"
+
 #: src/app/session/ComposerPickers.tsx
 msgid "思考输出"
 msgstr "Reasoning output"
@@ -1833,6 +1853,7 @@ msgstr "Open"
 msgid "打开交互预览：{name}"
 msgstr "Open interactive preview: {name}"
 
+#: src/app/session/agentCalls.tsx
 #: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "打开会话"
@@ -2140,6 +2161,10 @@ msgstr "Couldn't save the outgoing message. Check the browser's storage space."
 msgctxt "session-stop-failed"
 msgid "无法停止"
 msgstr "Couldn't stop"
+
+#: src/app/session/agentCalls.tsx
+msgid "无法停止回复"
+msgstr "Could not stop reply"
 
 #: src/app/session/nativeRunCommands.ts
 msgid "无法停止并发送，排队消息已保留"
@@ -2996,7 +3021,6 @@ msgstr "Cache reads"
 msgid "缓存输入"
 msgstr "Cached input"
 
-#: src/app/session/CollaborationRows.tsx
 #: src/app/session/ComposerDock.tsx
 msgid "编辑"
 msgstr "Edit"
@@ -3085,6 +3109,10 @@ msgstr "Custom agents"
 #: src/app/session/composerCollaboration.ts
 msgid "自由讨论"
 msgstr "Open discussion"
+
+#: src/app/session/composerCollaboration.ts
+msgid "自由讨论仅接收文字和 Agent 提及，请改用协作流程或移除附件和其他引用。"
+msgstr "Discussion only accepts text and Agent mentions. Switch to a workflow or remove attachments and other references."
 
 #: src/app/session/Composer.tsx
 #: src/app/session/nativeRunCommands.ts
@@ -3447,6 +3475,10 @@ msgstr "Choose agent"
 #: src/app/session/DirectoryMenu.tsx
 msgid "选择其他目录…"
 msgstr "Choose another folder…"
+
+#: src/app/session/ComposerControls.tsx
+msgid "选择协作方式…"
+msgstr "Choose collaboration…"
 
 #: src/app/session/ModelPicker.tsx
 msgid "选择成员或模型"

@@ -833,7 +833,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private static func fingerprint(_ environment: EnvironmentValues) -> String {
-            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)"
+            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)|\(AgentCallSessionModel.callsFingerprint(environment.sessionAgentCalls))"
         }
 
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }

@@ -33,6 +33,7 @@ struct ConversationComposer: View {
     @State private var dismissedMenu: ComposerMenuToken.Key?
     /// The model chip's picker panel.
     @State private var modelPanel = false
+    @State private var editingMentionIndex: Int?
     /// The 技能与工具 sheet opened directly from the `+` menu.
     @State private var toolsSheet = false
     @State private var expandedEditor = false
@@ -140,6 +141,17 @@ struct ConversationComposer: View {
             }
             .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
+        .sheet(isPresented: Binding(
+            get: { editingMentionIndex != nil && draft.mentions.indices.contains(editingMentionIndex ?? -1) },
+            set: { if !$0 { editingMentionIndex = nil } }
+        )) {
+            if let index = editingMentionIndex, draft.mentions.indices.contains(index) {
+                AgentMentionOverrideSheet(workbench: workbench, mention: draft.mentions[index], projectID: session.projectId) { profileId, model in
+                    draft.updateMention(at: index, profileId: profileId, model: model)
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
         .focusedSceneValue(\.workbenchSend,
             canSend ? { send(interrupt: false) } : nil)
         .focusedSceneValue(\.workbenchInterrupt,
@@ -217,6 +229,41 @@ struct ConversationComposer: View {
     /// One floating card. The input keeps a single call site; focus and content only add the footer.
     private var card: some View {
         VStack(spacing: 0) {
+            let liveMentions = draft.liveMentions()
+            if !liveMentions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(liveMentions.enumerated()), id: \.offset) { _, mention in
+                            let label = AgentMentionRulesKt.agentMentionLabel(mention: mention, fallbackLabel: nil)
+                            let modelHint = mention.model?.isEmpty == false ? " · \(mention.model!)" : ""
+                            Button {
+                                if mention.memberId == nil,
+                                   let idx = draft.mentions.firstIndex(where: { $0.backendId == mention.backendId && $0.memberId == nil }) {
+                                    editingMentionIndex = idx
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("@\(label)\(modelHint)")
+                                        .riffetFont(.caption, weight: .medium)
+                                        .foregroundStyle(palette.accent)
+                                        .lineLimit(1)
+                                    if mention.memberId == nil {
+                                        Image(systemName: "chevron.down")
+                                            .riffetFont(.caption)
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                }
+                                .padding(.horizontal, RiffetMetrics.floatingGap)
+                                .padding(.vertical, RiffetMetrics.floatingGap / 2)
+                                .background(palette.accentSoft, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, RiffetMetrics.groupInset)
+                    .padding(.top, RiffetMetrics.floatingGap)
+                }
+            }
             HStack(alignment: .center, spacing: 0) {
                 if !expanded { plusMenu; if voiceInput { voiceToggle } }
                 if voiceActive && textEmpty && !handsFree {
@@ -499,6 +546,7 @@ struct ConversationComposer: View {
         let queue = enqueue || (!interrupt && (!exactDefaultSteers || action != .message))
         draft.save()
         let mentioned = draft.liveMentions()
+        let cleanRouteText = AgentMentionRulesKt.stripAgentPickerSlots(text: route.text)
         let stored: () -> Void = {
             draft.clear(sentText: text, sentAttachments: attachments, sentReferences: references, sentRevision: revision)
             if draft.text.isEmpty && draft.attachments.isEmpty && draft.references.isEmpty && draft.pendingFiles.isEmpty {
@@ -509,9 +557,9 @@ struct ConversationComposer: View {
         }
         Task {
             if mentioned.isEmpty {
-                _ = await workbench.send(route.text, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
+                _ = await workbench.send(cleanRouteText, attachments: attachments, interrupt: interrupt, context: references, enqueue: queue, onStored: stored)
             } else {
-                _ = await workbench.sendMentioning(route.text, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
+                _ = await workbench.sendMentioning(cleanRouteText, attachments: attachments, context: references, agents: mentioned, interrupt: interrupt, enqueue: queue, onStored: stored)
             }
         }
     }

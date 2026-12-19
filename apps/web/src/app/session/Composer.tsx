@@ -513,6 +513,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     updateReferences(referencesRef.current.map((item, itemIndex) => itemIndex === index ? next : item));
   };
   const [mentionMenu, setMentionMenu] = useState<number>();
+  const [collabMenuOpen, setCollabMenuOpen] = useState(false);
+  const leadingAgentMention = /^@/.test(text.trimStart());
+  const showCollabMenu = Boolean(props.collaboration && props.agentMentions && !compact && (collaboration.guests.length > 0 || collaboration.choice || collabMenuOpen));
   const atomicMentions = useComposerAtomicMentions({
     storageKey,
     referencesRef,
@@ -864,6 +867,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               reselectUploadKeyRef={reselectUploadKeyRef}
               ingestFiles={ingestFiles}
               onInsertMention={insertMention}
+              onOpenCollaboration={props.collaboration && props.agentMentions && !compact ? () => setCollabMenuOpen(true) : undefined}
               onToggleVoice={() => setVoiceMode(!voice)}
             />
             {holdInFooter && holdBar(false, 'flex-1')}
@@ -933,9 +937,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}
               {!isMobile && props.endPickers && <span className="hidden min-w-0 md:inline-flex">{props.endPickers}</span>}
-              {props.collaboration && props.agentMentions && !compact && (collaboration.guests.length > 0 || collaboration.choice) && (
+              {showCollabMenu && props.collaboration && props.agentMentions && (
                 <ComposerCollaborationMenu key={props.recipientSessionId ?? projectId}
                   state={collaboration} host={props.collaboration} source={props.agentMentions}
+                  leadingMention={leadingAgentMention}
+                  open={collabMenuOpen}
+                  onOpenChange={setCollabMenuOpen}
                   disabled={serverActionDisabled || submitting || Boolean(scheduledAt)}
                   onAdd={insertMention}
                   onEdit={(index, next) => {

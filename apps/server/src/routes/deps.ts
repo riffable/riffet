@@ -40,6 +40,8 @@ import type { ChannelService } from '../channels/service.js';
 import type { LinkService } from '../links/service.js';
 import type { CouncilService } from '../council/service.js';
 import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
+import type { AgentCallService } from '../agent-calls/service.js';
+import type { WorkflowService } from '../workflows/service.js';
 
 export type NativeMessageBody = { commandId?: string; text: string; attachments?: Array<{id?:string}>; context?: Array<{path?:string;line?:number}>; references?: unknown; agents?: unknown; expectedConfigRevision?: number };
 
@@ -49,6 +51,10 @@ export interface RouteDeps {
   profile?: 'full' | 'lite';
   /** Team & members (docs/TEAM.md): evolves the singleton personal assistant into configurable members. */
   team?: () => AgentTeamService | undefined;
+  /** Workflows service; made after the routes' dependencies. */
+  workflows?: () => WorkflowService | undefined;
+  /** Agent calls service; made after the routes' dependencies. */
+  agentCalls?: () => AgentCallService | undefined;
   /** The 助理's delegations (docs/ASSISTANT.md §7.3); made after the routes' dependencies. */
   assistantDelegations?: () => AssistantDelegations | undefined;
   /** Inbound webhook endpoints (docs/WEBHOOKS.md). */

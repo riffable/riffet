@@ -63,7 +63,7 @@ import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '..
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import { mergeRoomTurnsIntoTimeline } from '../session/roomTimeline';
-import { RoomActionsContext } from '../session/RoomTurnView';
+import { RoomActionsContext, RoomParticipantStrip } from '../session/RoomTurnView';
 import { useSessionRoom } from '../session/useSessionRoom';
 import { ViewDots, useViewShortcuts } from '../session/ViewDots';
 import { useSessionViews, useViewPrefs, visibleViews } from '../session/viewPrefs';
@@ -82,6 +82,7 @@ import { useConversationCommands } from './useConversationCommands';
 import { useNativeConfigSwitch } from './useNativeConfigSwitch';
 import { useSessionBlockage } from './BlockageNotice';
 import { useNativeQueueDock, type RestoreDraft } from './useNativeQueue';
+import { AGENT_PICKER_SLOT, mentionText } from '../session/agentMentions';
 import { useNativeSendCommands } from './useNativeSendCommands';
 import { useNativeLifecycle, useTurnAction } from './useNativeSessionActions';
 import { useTerminalDrawer } from './useTerminalDrawer';
@@ -809,6 +810,30 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           inert={composerFullscreen || undefined}
           aria-hidden={composerFullscreen || undefined}
         >
+        {roomEnabled && room.participants.length > 0 && (
+          <RoomParticipantStrip
+            participants={room.participants}
+            turns={room.turns}
+            onOpenSeat={openRoomSeat}
+            onMention={participant => {
+              const slot = participant.memberId ? '' : AGENT_PICKER_SLOT;
+              setRestoreDraft({
+                text: `${mentionText(participant.label)}${slot} `,
+                attachments: [],
+                context: [{
+                  kind: 'agent',
+                  backendId: participant.backendId,
+                  ...(participant.backendProfileId ? { backendProfileId: participant.backendProfileId } : {}),
+                  ...(participant.model ? { model: participant.model } : {}),
+                  ...(participant.memberId ? { memberId: participant.memberId } : {}),
+                  label: participant.label,
+                }],
+                inlinePrefix: true,
+                nonce: Date.now(),
+              });
+            }}
+          />
+        )}
         <SessionMarksContext.Provider value={marks}>
         <ShareSessionContext.Provider value={shareSession}>
         <MessageCommandsContext.Provider value={messageCommands}>

@@ -24,19 +24,31 @@ type Props = {
   host: CollaborationHost;
   source: AgentMentionSource;
   disabled: boolean;
+  /** True when the draft starts with `@`, matching server-side leading-mention Room routing. */
+  leadingMention?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onAdd: () => void;
   onEdit: (index: number, ref: AgentContextReference) => void;
 };
 
-export function ComposerCollaborationMenu({ state, host, source, disabled, onAdd, onEdit }: Props) {
+export function ComposerCollaborationMenu({ state, host, source, disabled, leadingMention, open: controlledOpen, onOpenChange, onAdd, onEdit }: Props) {
   const { t } = useLingui();
   const labels = useCollaborationLabels();
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const [picker, setPicker] = useState<number>();
   const [definitions, setDefinitions] = useState<WorkflowDefinition[]>([]);
   const manage = useCollaborationNavigation();
   const { choice, guests, pinned, participants } = state;
-  const label = choice?.mode === 'custom' ? choice.plan.name : choice ? labels[choice.mode] : t({ message: '协作', context: 'flows' });
+  const routeHint = !choice && guests.length > 0
+    ? (leadingMention ? labels.discussion : t`主 Agent 委派`)
+    : undefined;
+  const label = choice?.mode === 'custom' ? choice.plan.name : choice ? labels[choice.mode] : (routeHint ?? t({ message: '协作', context: 'flows' }));
   const { projectId } = source;
   useEffect(() => {
     if (!open) return;
@@ -60,7 +72,7 @@ export function ComposerCollaborationMenu({ state, host, source, disabled, onAdd
   const canIsolate = choice && (choice.mode === 'parallel' || choice.mode === 'swarm');
   const editsFiles = choice?.mode === 'custom' ? choice.plan.steps.some(step => step.mode === 'work') : canIsolate && choice?.worktree;
   const pinLabel = pinned ? t`取消固定` : t`固定到本会话`;
-  return <div className={cn('flex min-w-0 shrink-0 items-center', choice && 'rounded-control bg-subtle')}>
+  return <div className={cn('flex min-w-0 shrink-0 items-center', (choice || routeHint) && 'rounded-control bg-subtle')}>
     <Popover open={open} onOpenChange={value => { setOpen(value); if (!value) setPicker(undefined); }}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" disabled={disabled} aria-label={choice ? t`Agent 协作 · ${label}` : t`Agent 协作`}

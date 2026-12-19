@@ -40,7 +40,7 @@ export function useComposerDraftSync(options: {
   resetTrigger: () => void;
   setScheduledAt: Dispatch<SetStateAction<Date | null>>;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
-  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; onPersisted?: () => void; nonce: number };
+  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; inlinePrefix?: boolean; onPersisted?: () => void; nonce: number };
   onRestoreDraftConsumed?: (draft: NonNullable<Parameters<typeof useComposerDraftSync>[0]['restoreDraft']>) => void;
   quote?: { text: string; nonce: number };
   onQuoteConsumed?: (quote: NonNullable<Parameters<typeof useComposerDraftSync>[0]['quote']>) => void;
@@ -163,7 +163,19 @@ export function useComposerDraftSync(options: {
     const current = textRef.current;
     const restored = splitQuotes(restoreDraft.text);
     const body = restoreAgentPickerSlots(restored.body, restoreDraft.context ?? []);
-    const nextText = current.trim() ? `${body}\n${current}` : body;
+    if (
+      restoreDraft.inlinePrefix
+      && restoreDraft.context?.length === 1
+      && isAgentReference(restoreDraft.context[0]!)
+      && mentionRanges(current, [referenceLabel(restoreDraft.context[0]!)]).some(hit => hit.start === 0)
+    ) {
+      onRestoreDraftConsumedRef.current?.(restoreDraft);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    const nextText = current.trim()
+      ? (restoreDraft.inlinePrefix ? `${body}${current.replace(/^\s+/, '')}` : `${body}\n${current}`)
+      : body;
     updateText(nextText);
     if (restored.quotes.length) updateQuotes([...restored.quotes, ...quotesRef.current]);
     updateAttachments((existing) => [...restoreDraft.attachments.filter((item) => !existing.some((other) => other.id === item.id)), ...existing]);

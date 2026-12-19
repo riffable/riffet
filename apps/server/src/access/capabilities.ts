@@ -97,6 +97,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/projects/:id/worktree', prefix: true, methods: ['POST'], access: 'exec' },
   { path: '/api/projects/:id/worktrees', methods: ['POST', 'DELETE'], access: 'exec' },
   { path: '/api/projects/:id/worktree-projects', methods: ['POST'], access: 'exec' },
+  { path: '/api/projects/:id/workflows/runs/:runId/worktrees', methods: READ, access: 'read' },
+  { path: '/api/projects/:id/workflows/runs/:runId/worktrees/cleanup', methods: ['POST'], access: 'exec' },
   { path: '/api/projects/:id/configs', prefix: true, methods: ['POST', 'PUT'], access: 'exec' },
   { path: '/api/projects/:id/configs', methods: ['POST'], access: 'exec' },
   { path: '/api/attempts/:id/adopt', methods: ['POST'], access: 'exec' },

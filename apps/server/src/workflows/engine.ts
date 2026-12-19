@@ -11,7 +11,7 @@ import { WorkflowStore } from './store.js';
 import { validateAction, validatePlan, validateSave, validateStart } from './validation.js';
 
 type EngineStore = Pick<Store, 'db' | 'transaction'>;
-type AttemptResult = Pick<WorkflowAttempt, 'output' | 'error' | 'tokens' | 'verdict'> & { status: 'completed' | 'failed' | 'cancelled' };
+type AttemptResult = Pick<WorkflowAttempt, 'output' | 'error' | 'tokens' | 'verdict' | 'timedOut'> & { status: 'completed' | 'failed' | 'cancelled' };
 
 const now = () => new Date().toISOString();
 const active = (run: WorkflowRun) => run.status === 'running' || run.status === 'paused' || run.status === 'waiting';
@@ -82,6 +82,8 @@ export class WorkflowEngine {
           delete a.output;
           delete a.error;
           delete a.verdict;
+          delete a.reportedSummary;
+          delete a.reportedVerdict;
           delete a.outputTruncated;
           if (!a.supersededAt && active(run)) {
             a.status = 'failed';
@@ -134,6 +136,9 @@ export class WorkflowEngine {
         id: randomUUID(), forkedFrom: id, requestId: action.requestId, status: 'running', createdAt: at, updatedAt: at,
         projectId: source.projectId, sessionId: source.sessionId, plan: source.plan, input: source.input, attempts,
         definitionId: source.definitionId, version: source.version,
+        ...(source.attachments?.length ? { attachments: source.attachments } : {}),
+        ...(source.context?.length ? { context: source.context } : {}),
+        ...(source.references?.length ? { references: source.references } : {}),
       };
     });
   }
@@ -259,6 +264,13 @@ export class WorkflowEngine {
     });
   }
 
+  report(id: string, attemptId: string, verdict: NonNullable<WorkflowAttempt['reportedVerdict']>, summary?: string): WorkflowRun {
+    return this.execution.receive(id, attemptId, a => {
+      a.reportedVerdict = verdict;
+      if (summary !== undefined) a.reportedSummary = summary.slice(0, limits.answerChars);
+    });
+  }
+
   settle(id: string, attemptId: string, result: AttemptResult): WorkflowRun {
     return this.execution.receive(id, attemptId, (a, run) => {
       a.status = result.status;
@@ -267,6 +279,7 @@ export class WorkflowEngine {
       a.error = result.error?.slice(0, limits.answerChars);
       a.tokens = result.tokens;
       a.verdict = result.verdict;
+      if (result.timedOut) a.timedOut = true;
       a.finishedAt = now();
       applyRepeat(run, a, a.finishedAt);
     });

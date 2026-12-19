@@ -72,6 +72,34 @@ export function WorkflowCanvas({ plan, run, original, selection, edit, onVisit, 
   const ports = useMemo(() => flowPorts(plan.steps, relations), [plan.steps, relations]);
   const canEdit = Boolean(edit && !hand);
   const runView = Boolean(run);
+  const lineage = useMemo(() => {
+    if (!run || selection.nodes.length !== 1) return undefined;
+    const focusId = selection.nodes[0]!;
+    const nodes = new Set<string>([focusId]);
+    const edges = new Set<string>();
+    const queue = [focusId];
+    while (queue.length) {
+      const target = queue.pop()!;
+      for (const rel of relations) {
+        if (rel.kind === 'repeat' || rel.target !== target) continue;
+        edges.add(rel.id);
+        if (!nodes.has(rel.source)) {
+          nodes.add(rel.source);
+          queue.push(rel.source);
+        }
+      }
+    }
+    return { nodes, edges };
+  }, [run, selection.nodes, relations]);
+  const statusByStep = useMemo(() => {
+    if (!run) return undefined;
+    const map = new Map<string, string>();
+    for (const step of plan.steps) {
+      const attempt = run.attempts.findLast(a => a.stepId === step.id && !a.supersededAt);
+      if (attempt) map.set(step.id, attempt.inputRequired ? 'waiting' : attempt.status);
+    }
+    return map;
+  }, [run, plan.steps]);
   const centerSelection = useRef<Point | undefined>(undefined);
   centerSelection.current = selection.nodes.length === 1
     ? plan.steps.find(step => step.id === selection.nodes[0])?.position : undefined;
@@ -84,13 +112,15 @@ export function WorkflowCanvas({ plan, run, original, selection, edit, onVisit, 
     const handles = ports.byNode.get(step.id)!;
     const old = original?.steps.find(s => s.id === step.id);
     const preview = original && (!old ? 'new' : JSON.stringify(old) !== JSON.stringify(step) ? 'changed' : undefined);
+    const dimmed = Boolean(lineage && !lineage.nodes.has(step.id));
     return {
       id: step.id, type: 'step', width: NODE_WIDTH, height: NODE_HEIGHT, ariaLabel: step.title || t`未命名步骤`,
       position: step.position!, handles,
-      data: { step, handles, run, preview, missing: missing?.(step), onAdd: canEdit ? afterNode : undefined },
+      className: dimmed ? 'flow-lineage-dim' : undefined,
+      data: { step, handles, run, preview, missing: missing?.(step), stepState: statusByStep?.get(step.id), onAdd: canEdit ? afterNode : undefined },
       selected: selection.nodes.includes(step.id),
     };
-  }), [plan, ports, original, run, canEdit, missing, afterNode, selection.nodes, t]);
+  }), [plan, ports, original, run, lineage, statusByStep, canEdit, missing, afterNode, selection.nodes, t]);
   const nodes = moving ? placed.map(node => {
     const position = moving.get(node.id);
     return position ? { ...node, position, dragging: true } : node;
@@ -99,16 +129,22 @@ export function WorkflowCanvas({ plan, run, original, selection, edit, onVisit, 
     const repeat = relation.kind === 'repeat';
     const from = plan.steps.find(s => s.id === relation.source)?.title || t`未命名步骤`;
     const to = plan.steps.find(s => s.id === relation.target)?.title || t`未命名步骤`;
+    const activeFlow = Boolean(!repeat && statusByStep?.get(relation.source) === 'completed' && statusByStep?.get(relation.target) === 'running');
+    const lineageActive = Boolean(lineage && lineage.edges.has(relation.id));
+    const dimmed = Boolean(lineage && !lineage.edges.has(relation.id));
     return {
       id: relation.id, type: 'step', source: relation.source, target: relation.target,
       sourceHandle: repeat ? 'repeat-out' : ports.source.get(relation.id),
       targetHandle: repeat ? 'repeat-in' : ports.target.get(relation.id),
-      className: selection.nodes.includes(relation.source) || selection.nodes.includes(relation.target) ? 'flow-adjacent' : undefined,
+      className: [
+        selection.nodes.includes(relation.source) || selection.nodes.includes(relation.target) ? 'flow-adjacent' : '',
+        dimmed ? 'flow-lineage-dim' : '',
+      ].filter(Boolean).join(' ') || undefined,
       selected: selection.edges.includes(relation.id), reconnectable: canEdit && !repeat,
       ariaLabel: [from, relation.label, to].filter(Boolean).join(' → '),
-      data: { relation, highlight: drop?.id === relation.id, onInsert: canEdit ? insert : undefined },
+      data: { relation, highlight: drop?.id === relation.id, activeFlow, lineageActive, onInsert: canEdit ? insert : undefined },
     };
-  }), [plan, ports, relations, selection, canEdit, drop, insert, t]);
+  }), [plan, ports, relations, selection, statusByStep, lineage, canEdit, drop, insert, t]);
 
   const moveOver: FlowProps['onNodeDrag'] = (event, node, group) => {
     if (group.length > 1 || relations.some(e => e.source === node.id || e.target === node.id)) return;

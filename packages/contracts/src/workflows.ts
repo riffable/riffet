@@ -1,5 +1,39 @@
+import type { SessionReferenceInput } from './session.js';
+
 /** A definition describes reusable rules. A run owns a snapshot, never the grants of a previous run. */
 export type WorkflowVerdict = 'pass' | 'fail' | 'unclear';
+export interface WorkflowAttachmentInput { id: string }
+export interface WorkflowContextInput { path: string; line?: number }
+export interface WorkflowEvent {
+  projectId: string;
+  runId?: string;
+  sessionId?: string;
+  kind: 'run' | 'definition' | 'draft' | 'message';
+}
+export interface WorkflowWorktreeEntry {
+  attemptId: string;
+  stepId: string;
+  worktreeProjectId: string;
+  branch?: string;
+  path: string;
+  status: WorkflowAttempt['status'];
+  dirty?: boolean;
+  commits?: number;
+  error?: string;
+}
+export interface WorkflowWorktreeCleanupItem {
+  attemptId: string;
+  stepId: string;
+  worktreeProjectId: string;
+  branch?: string;
+  path?: string;
+  removed: boolean;
+  reason?: string;
+}
+export interface WorkflowWorktreeCleanupResult {
+  removed: WorkflowWorktreeCleanupItem[];
+  skipped: WorkflowWorktreeCleanupItem[];
+}
 export interface WorkflowStep {
   id: string;
   /** Top left in canvas coordinates. Dragging a node never reorders execution. */
@@ -10,6 +44,8 @@ export interface WorkflowStep {
   model?: string;
   mode?: 'consult' | 'work';
   worktree?: boolean;
+  /** Optional wall-clock timeout in milliseconds for this step attempt. */
+  timeoutMs?: number;
   prompt: string;
   dependsOn?: string[];
   when?: { stepId: string; verdict: WorkflowVerdict };
@@ -46,6 +82,9 @@ export interface WorkflowStart {
   version?: number;
   plan?: WorkflowPlan;
   input: string;
+  attachments?: WorkflowAttachmentInput[];
+  context?: WorkflowContextInput[];
+  references?: SessionReferenceInput[];
 }
 export type WorkflowStatus = 'running' | 'paused' | 'waiting' | 'completed' | 'failed' | 'cancelled';
 export interface WorkflowAttempt {
@@ -63,6 +102,12 @@ export interface WorkflowAttempt {
   error?: string;
   tokens?: number;
   verdict?: WorkflowVerdict;
+  /** Structured verdict reported by the participant via `workflow_report`. */
+  reportedVerdict?: WorkflowVerdict;
+  /** Optional summary accompanying `reportedVerdict`. */
+  reportedSummary?: string;
+  /** True when the attempt was stopped and failed due to exceeding its step timeout. */
+  timedOut?: boolean;
   reusedFrom?: string;
   /** Evidence origin retained across branches for deletion, never a native dispatch target. */
   sourceSessionId?: string;
@@ -71,6 +116,8 @@ export interface WorkflowAttempt {
   inputRequired?: boolean;
   outputTruncated?: boolean;
   worktreeProjectId?: string;
+  /** Git branch created for this step's worktree, if any. */
+  worktreeBranch?: string;
   preparingWorktree?: boolean;
 }
 export interface WorkflowRun extends Omit<WorkflowStart, 'plan'> {

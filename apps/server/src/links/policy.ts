@@ -64,6 +64,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/terminals', prefix: true, policy: 'serve' },
   { path: '/api/projects/:id/reveal', methods: ['POST'], policy: 'deny' },
   { path: '/api/projects/:id/open', policy: 'deny' },
+  { path: '/api/projects/:id/workflows/runs/:runId/worktrees', methods: READ, policy: 'serve' },
+  { path: '/api/projects/:id/workflows/runs/:runId/worktrees/cleanup', methods: ['POST'], policy: 'serve' },
   { path: '/api/projects', prefix: true, policy: 'serve' },
   { path: '/api/attachments', prefix: true, policy: 'serve' },
   { path: '/api/attempts', prefix: true, policy: 'serve' },

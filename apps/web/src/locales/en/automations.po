@@ -12,6 +12,11 @@ msgstr ""
 msgid "{0} tokens"
 msgstr "{0} tokens"
 
+#. placeholder {0}: entry.commits
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "{0} 个提交"
+msgstr "{0, plural, one {# commit} other {# commits}}"
+
 #. placeholder {0}: item.name
 #: src/app/automations/AutomationsPage.tsx
 msgid "{0} 的操作"
@@ -93,6 +98,10 @@ msgstr "Cron expression"
 #: src/app/automations/AutomationsPage.tsx
 msgid "Riffet 未运行"
 msgstr "Riffet was not running"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "Worktree 交付"
+msgstr "Worktree delivery"
 
 #: src/app/automations/automation.ts
 #: src/app/automations/AutomationEditor.tsx
@@ -497,6 +506,10 @@ msgstr "Steps with direct write access to the project: {direct}"
 msgid "可选方案"
 msgstr "Alternatives"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "合并"
+msgstr "Merge"
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "名称"
 msgstr "Name"
@@ -541,6 +554,10 @@ msgstr "Duplicate steps"
 msgid "失败"
 msgstr "Failed"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "实时对话"
+msgstr "Live"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "审查结果是否通过？"
 msgstr "Does the review pass?"
@@ -576,6 +593,10 @@ msgid "已写入的改动会保留。"
 msgstr "Existing changes will be kept."
 
 #: src/app/automations/workflows/RunDetails.tsx
+msgid "已合并"
+msgstr "Merged"
+
+#: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
 msgstr "Reused"
 
@@ -600,6 +621,14 @@ msgstr "Superseded"
 msgid "已核对导入的指令、执行者和权限"
 msgstr "I reviewed the imported instructions, assignees, and permissions"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已清理 {removed} 个 Worktree"
+msgstr "Removed {removed} worktrees"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已清理 {removed} 个，跳过 {skipped} 个"
+msgstr "Removed {removed}, skipped {skipped}"
+
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/AutomationsPage.tsx
 msgid "已移除的项目"
@@ -617,6 +646,10 @@ msgstr "Ended"
 #: src/app/automations/workflows/FlowParts.tsx
 msgid "已调整"
 msgstr "Changed"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已超时"
+msgstr "Timed out"
 
 #: src/app/automations/workflows/shared.tsx
 msgid "已跳过"
@@ -809,6 +842,10 @@ msgstr "Search flows"
 msgid "搜索执行者"
 msgstr "Find an assignee"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "摘要"
+msgstr "Summary"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "撤销"
 msgstr "Undo"
@@ -929,6 +966,10 @@ msgstr "Could not update the run"
 msgid "无法更新自动化"
 msgstr "Couldn't update the automation"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法清理 Worktree"
+msgstr "Couldn't clean up worktrees"
+
 #: src/app/automations/workflows/CollaborationPage.tsx
 msgid "无法识别这个协作文件"
 msgstr "Unrecognized flow file"
@@ -936,6 +977,10 @@ msgstr "Unrecognized flow file"
 #: src/app/automations/AutomationEditor.tsx
 msgid "无法识别这个时间表达式"
 msgstr "Couldn't read this time expression"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法读取 Worktree"
+msgstr "Couldn't load worktrees"
 
 #: src/app/automations/workflows/shared.tsx
 #: src/app/automations/workflows/useFlowChat.ts
@@ -1001,6 +1046,10 @@ msgstr "Server offline"
 msgid "未保存"
 msgstr "Unsaved"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "未合并且有未提交改动的 Worktree 会保留。"
+msgstr "Unmerged worktrees with uncommitted changes are kept."
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "未命名协作"
 msgstr "Untitled flow"
@@ -1017,6 +1066,10 @@ msgstr "Untitled step"
 msgid "未开始"
 msgstr "Not started"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "未提交改动"
+msgstr "Uncommitted changes"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "本次使用"
 msgstr "Use this time"
@@ -1030,12 +1083,12 @@ msgid "权限"
 msgstr "Permissions"
 
 #: src/app/automations/workflows/StepForm.tsx
-msgid "条件、重复与通信"
-msgstr "Conditions, repeats and messaging"
+msgid "条件、重复与超时"
+msgstr "Conditions, loops, and timeout"
 
 #: src/app/automations/workflows/StepForm.tsx
-msgid "条件与重复"
-msgstr "Conditions and repeats"
+msgid "条件、重复与通信"
+msgstr "Conditions, repeats and messaging"
 
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "来源步骤"
@@ -1048,6 +1101,10 @@ msgstr "Source run"
 #: src/app/automations/workflows/CollaborationLibrary.tsx
 msgid "查看协作方式"
 msgstr "View flows"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "查看改动"
+msgstr "View changes"
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "查阅本项目的实现和约束，列出相关源码与证据。"
@@ -1094,6 +1151,10 @@ msgstr "The step ID owner is reserved."
 #: src/app/automations/workflows/graphOps.ts
 msgid "步骤标识重复。"
 msgstr "Step IDs must be unique."
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "步骤耗时与用量"
+msgstr "Duration & tokens"
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "步骤设置"
@@ -1220,6 +1281,18 @@ msgstr "Add schedule"
 msgid "添加项目后可以发起协作。"
 msgstr "Add a project to run a flow."
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理"
+msgstr "Clean up"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理未使用 Worktree"
+msgstr "Clean up unused worktrees"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理未使用 Worktree？"
+msgstr "Clean up unused worktrees?"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "版本"
 msgstr "Versions"
@@ -1272,6 +1345,10 @@ msgstr "Target step"
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "目标步骤会收到来源步骤的结果。"
 msgstr "The target step receives the result of the source step."
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "视图"
+msgstr "Views"
 
 #: src/app/automations/SendLater.tsx
 msgid "移回输入框编辑"
@@ -1426,6 +1503,10 @@ msgstr "Complete the step name, assignee, and instructions."
 #: src/app/automations/SendLater.tsx
 msgid "请选择晚于当前的时间"
 msgstr "Choose a time in the future"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "超时（分钟）"
+msgstr "Timeout (min)"
 
 #: src/app/automations/QuickCreate.tsx
 msgid "跑一遍测试并汇报失败"
@@ -1610,6 +1691,10 @@ msgstr "Acceptance"
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "默认"
 msgstr "Default"
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "默认 30"
+msgstr "Default 30"
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "默认 Agent"

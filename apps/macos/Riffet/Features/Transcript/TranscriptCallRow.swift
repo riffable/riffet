@@ -107,6 +107,39 @@ extension RowBuilder {
         appendFragment(Fragment(frame: CGRect(x: x, y: y + Space.xxs, width: width, height: h), kind: .callRow(spec)))
         return h + Space.xxs * 2
     }
+
+    /// Renders a returned `[Riffet 调用结果]` delivery envelope as a muted bubble with sender attribution.
+    mutating func placeCallDeliveryBubble(_ delivery: CallDelivery, right: CGFloat, limit: CGFloat, y: CGFloat) -> CGFloat {
+        var cursor = y
+        let body = text.plain(delivery.body, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
+        let layout = TextLayout(body, width: limit - 28)
+        let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
+        let origin = CGPoint(x: right - bubble.width, y: cursor)
+        fragments.append(Fragment(
+            frame: CGRect(origin: origin, size: bubble),
+            kind: .box(BoxSpec(fill: style.color(\.bgSubtle), stroke: style.color(\.line), radius: style.radii.floating))
+        ))
+        fragments.append(Fragment(
+            frame: CGRect(x: origin.x + 14, y: origin.y + 10, width: layout.size.width, height: layout.size.height),
+            kind: .text(layout, selectable: true)
+        ))
+        cursor += bubble.height + 4
+        let attribution = NSMutableAttributedString()
+        let nameAttr = NSMutableAttributedString(attributedString: text.plain(delivery.agentName, size: RiffetTextSize.xs.size, weight: .medium, color: style.color(\.fg3)))
+        if !delivery.callId.isEmpty {
+            nameAttr.addAttribute(.link, value: SessionLink.url(delivery.callId), range: NSRange(location: 0, length: nameAttr.length))
+        }
+        attribution.append(nameAttr)
+        if let branch = delivery.branch, !branch.isEmpty {
+            attribution.append(text.plain(" · \(branch)", size: RiffetTextSize.xs.size, color: style.color(\.fg4)))
+        }
+        let attrLayout = TextLayout(attribution, width: limit)
+        fragments.append(Fragment(
+            frame: CGRect(x: right - attrLayout.size.width, y: cursor, width: attrLayout.size.width, height: attrLayout.size.height),
+            kind: .text(attrLayout, selectable: false)
+        ))
+        return (cursor + attrLayout.size.height + 6) - y
+    }
 }
 
 /// Pure AppKit fragment view for `CallRowSpec`; hover and tooltips are routed through `TranscriptController`.

@@ -381,4 +381,24 @@
     <string name="tablet_server_last_online">Offline · Last online %1$s</string>
     <string name="tablet_this_device">This tablet</string>
     <string name="pmodel_details">View details</string>
+    <string name="call_card_waiting">Waiting for you</string>
+    <string name="call_card_failed">Failed</string>
+    <string name="call_card_cancelled">Stopped</string>
+    <string name="call_card_replied">Replied</string>
+    <string name="wf_stage_label">Stage %1$d</string>
+    <string name="wf_owner_step">Owner decision</string>
+    <string name="wf_decision_note_hint">Optional note</string>
+    <string name="wf_action_pause">Pause</string>
+    <string name="wf_action_resume">Resume</string>
+    <string name="wf_action_stop">Stop</string>
+    <string name="wf_action_retry">Retry</string>
+    <string name="wf_status_running">Running</string>
+    <string name="wf_status_paused">Paused</string>
+    <string name="wf_status_waiting">Waiting for you</string>
+    <string name="wf_status_completed">Completed</string>
+    <string name="wf_status_failed">Failed</string>
+    <string name="wf_status_cancelled">Stopped</string>
+    <string name="wf_verdict_pass">Pass</string>
+    <string name="wf_verdict_fail">Fail</string>
+    <string name="wf_verdict_unclear">Unclear</string>
 </resources>

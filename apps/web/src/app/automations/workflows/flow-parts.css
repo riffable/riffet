@@ -16,7 +16,47 @@
 
 .collaboration-flow .flow-card {
   box-shadow: var(--shadow-composer);
-  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+
+.collaboration-flow .flow-card[data-step-state='running'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), var(--shadow-composer-focus);
+}
+
+/* motion-loop: subtle breathing cue for a step paused awaiting user approval or decision */
+@keyframes flow-waiting-breath {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent), var(--shadow-composer); }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 18%, transparent), var(--shadow-composer-focus); }
+}
+
+.collaboration-flow .flow-card[data-step-state='waiting'] {
+  border-color: var(--warning);
+  /* motion-loop: subtle breathing cue for a step paused awaiting user approval or decision */
+  animation: flow-waiting-breath 2.2s var(--ease-standard) infinite;
+}
+
+.collaboration-flow .flow-card[data-step-state='failed'] {
+  border-color: var(--danger);
+}
+
+.collaboration-flow .flow-card[data-step-state='skipped'] {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+.collaboration-flow .flow-card[data-step-state='completed'] {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+}
+
+.collaboration-flow .react-flow__node-step.flow-lineage-dim .flow-card,
+.collaboration-flow .react-flow__edge.flow-lineage-dim {
+  opacity: 0.32;
+}
+
+.collaboration-flow .react-flow__node-step,
+.collaboration-flow .react-flow__edge {
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 .collaboration-flow .react-flow__node-step:hover .flow-card {
@@ -116,6 +156,36 @@
 .collaboration-flow .react-flow__edge .flow-drop {
   stroke: var(--fg);
   stroke-width: 3;
+}
+
+/* motion-loop: directional dash flow on an active edge from a completed step into a running step */
+@keyframes flow-edge-dash {
+  from { stroke-dashoffset: 20; }
+  to { stroke-dashoffset: 0; }
+}
+
+.collaboration-flow .react-flow__edge .flow-edge-active {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  /* motion-loop: directional dash flow on an active edge from a completed step into a running step */
+  animation: flow-edge-dash 1s linear infinite;
+}
+
+.collaboration-flow .react-flow__edge .flow-lineage-active {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collaboration-flow .flow-card[data-step-state='waiting'] {
+    animation: none;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent), var(--shadow-composer);
+  }
+  .collaboration-flow .react-flow__edge .flow-edge-active {
+    animation: none;
+    stroke-dasharray: none;
+  }
 }
 
 /* Keep insertion inside the SVG hover boundary, including while moving onto its control. */

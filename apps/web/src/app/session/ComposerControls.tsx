@@ -1,6 +1,6 @@
 import type { MutableRefObject, ReactNode, RefObject } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowUp, IconAtSign, IconKeyboard, IconMic, IconPaperclip, IconPlus, IconSquare } from '@/components/icons';
+import { IconArrowUp, IconAtSign, IconKeyboard, IconMic, IconPaperclip, IconPlus, IconSquare, IconUsers } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { OfflineActionTip } from '@/components/ui/server-state';
@@ -29,6 +29,7 @@ export interface ComposerLeadingActionsProps {
   reselectUploadKeyRef: MutableRefObject<string | undefined>;
   ingestFiles: (files: FileList | File[] | null, replaceKey?: string) => Promise<void>;
   onInsertMention: () => void;
+  onOpenCollaboration?: () => void;
   onToggleVoice: () => void;
 }
 
@@ -53,12 +54,13 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
     reselectUploadKeyRef,
     ingestFiles,
     onInsertMention,
+    onOpenCollaboration,
     onToggleVoice,
   } = props;
 
   return (
     <div className={cn('flex shrink-0 items-center empty:hidden', compact && 'hidden')}>
-      {(attachable || toolsInMenu) && <>
+      {(attachable || toolsInMenu || onOpenCollaboration) && <>
         {attachable && (
           <input
             ref={fileInputRef}
@@ -75,11 +77,11 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
             }}
           />
         )}
-        {sessionMentions || toolsInMenu ? (
+        {sessionMentions || toolsInMenu || onOpenCollaboration ? (
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={attachable ? t`添加附件` : t`技能与工具`}
-              disabled={disabled || (serverOffline && !sessionMentions) || (uploading && !toolsInMenu)}
+              disabled={disabled || (serverOffline && !sessionMentions && !onOpenCollaboration) || (uploading && !toolsInMenu)}
               className={cn('grid h-11 w-10 shrink-0 place-items-center rounded-control text-fg-3 outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:size-7', compact ? 'hidden' : toggleEntrance)}
             >
               <IconPlus className="size-[18px]" />
@@ -95,8 +97,13 @@ export function ComposerLeadingActions(props: ComposerLeadingActionsProps) {
                   <IconAtSign /><Trans>引用会话</Trans>
                 </DropdownMenuItem>
               )}
+              {onOpenCollaboration && (
+                <DropdownMenuItem disabled={serverOffline} onSelect={onOpenCollaboration}>
+                  <IconUsers /><Trans>选择协作方式…</Trans>
+                </DropdownMenuItem>
+              )}
               {toolsInMenu && <>
-                {(attachable || sessionMentions) && <DropdownMenuSeparator />}
+                {(attachable || sessionMentions || onOpenCollaboration) && <DropdownMenuSeparator />}
                 <ToolsPickerInMenu.Provider value>{toolsPicker}</ToolsPickerInMenu.Provider>
               </>}
             </DropdownMenuContent>

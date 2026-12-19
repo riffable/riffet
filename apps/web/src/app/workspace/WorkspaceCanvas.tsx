@@ -489,7 +489,7 @@ function WorkspacePaneSlot({
       style={style}
       onPointerDownCapture={paneFocus}
       onKeyDownCapture={paneFocus}
-      className="relative flex min-h-0 min-w-0 flex-col bg-card"
+      className="relative flex min-h-0 min-w-0 flex-col bg-card transition-[flex-grow] duration-[var(--duration-base)] ease-[var(--ease-standard)] motion-reduce:transition-none [[data-resizing]_&]:transition-none"
     >
       {showBar && (
         <PaneTabBar

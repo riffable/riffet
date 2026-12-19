@@ -126,6 +126,7 @@ enum TranscriptNativeRow {
             )
         case let .item(item, process, nested):
             guard let tool = item as? TimelineItemTool else { return nil }
+            if AgentCallPresentationKt.isAgentCallToolItem(item: tool) { return nil }
             if let job = tool.job {
                 let expandKey = "job." + job.toolCallId
                 let row = jobRowPresentation(job: job, root: root)

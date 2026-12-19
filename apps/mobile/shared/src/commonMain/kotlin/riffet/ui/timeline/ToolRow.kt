@@ -85,6 +85,10 @@ internal fun ToolRow(
         JobRow(job, root, onOpenFile)
         return
     }
+    if (isAgentCallToolItem(item)) {
+        AgentCallCard(item = item, stale = stale)
+        return
+    }
     RegularToolRow(item, root, stale, onOpenFile)
 }
 

@@ -41,7 +41,8 @@ type ConversationRoute =
   | { kind: 'session'; sessionId: string; markId?: string };
 
 type PageRoute =
-  | { kind: 'inbox' | 'collaborations' | 'automations' | 'extensions' | 'marks' }
+  | { kind: 'inbox' | 'automations' | 'extensions' | 'marks' }
+  | { kind: 'collaborations'; projectId?: string; runId?: string; definitionId?: string }
   | { kind: 'council'; discussionId: string | null }
   | { kind: 'tasks'; taskId?: string }
   | { kind: 'stats'; filters: StatsUiState }
@@ -104,6 +105,9 @@ export interface NavState {
   taskId?: string;
   /** Agent 协作. */
   collaborationsOpen?: boolean;
+  collaborationProjectId?: string;
+  collaborationRunId?: string;
+  collaborationDefId?: string;
   /** 自动化. */
   automationsOpen: boolean;
   /** 多模型讨论. */
@@ -217,7 +221,7 @@ function deepLink({ sessionId, projectId, markId }: PageAddress): DeepLink | und
 export const NO_PAGE = {
   statsOpen: false, inboxOpen: false, tasksOpen: false, collaborationsOpen: false, automationsOpen: false, councilOpen: false,
   marksOpen: false, designOpen: false, extensionsOpen: false, settingsOpen: false, pluginsOpen: false,
-  mainViewId: '', attemptsGroupId: '', taskId: undefined, settingsDetail: undefined, pluginSubpage: undefined,
+  mainViewId: '', attemptsGroupId: '', taskId: undefined, collaborationProjectId: undefined, collaborationRunId: undefined, collaborationDefId: undefined, settingsDetail: undefined, pluginSubpage: undefined,
 } as const satisfies Partial<NavState>;
 
 interface WorkbenchLocation {
@@ -249,7 +253,7 @@ function pageOf(state: NavState): PageRoute | undefined {
   if (state.attemptsGroupId) return { kind: 'attempts', groupId: state.attemptsGroupId };
   if (state.inboxOpen) return { kind: 'inbox' };
   if (state.tasksOpen) return { kind: 'tasks', taskId: state.taskId };
-  if (state.collaborationsOpen) return { kind: 'collaborations' };
+  if (state.collaborationsOpen) return { kind: 'collaborations', projectId: state.collaborationProjectId, runId: state.collaborationRunId, definitionId: state.collaborationDefId };
   if (state.automationsOpen) return { kind: 'automations' };
   if (state.councilOpen) return { kind: 'council', discussionId: state.councilDiscussionId };
 }
@@ -269,7 +273,7 @@ function routeFlags(route: WorkbenchRoute): Partial<NavState> {
     case 'council': return { councilOpen: true, councilDiscussionId: route.discussionId };
     case 'extensions': return { extensionsOpen: true, extensionsMounted: true };
     case 'inbox': return { inboxOpen: true };
-    case 'collaborations': return { collaborationsOpen: true };
+    case 'collaborations': return { collaborationsOpen: true, collaborationProjectId: route.projectId, collaborationRunId: route.runId, collaborationDefId: route.definitionId };
     case 'automations': return { automationsOpen: true };
     case 'marks': return { marksOpen: true };
     default: return {};
@@ -301,6 +305,7 @@ function addressOf(route: WorkbenchRoute, stats: StatsUiState): PageAddress {
     case 'view': return { page: 'view', mainViewId: route.viewId, stats };
     case 'attempts': return { page: 'attempts', attemptsGroupId: route.groupId, stats };
     case 'tasks': return { page: 'tasks', taskId: route.taskId, stats };
+    case 'collaborations': return { page: 'collaborations', collaborationProjectId: route.projectId, collaborationRunId: route.runId, collaborationDefId: route.definitionId, stats };
     case 'plugins': return { page: 'plugins', pluginId: route.pluginId, pluginSubpage: route.subpage, stats };
     case 'settings': return { page: 'settings', settingsSection: route.section, settingsDetail: route.detail, stats };
     case 'design': return { page: 'design', designPlatform: route.platform, designChapter: route.chapter, stats };
@@ -328,11 +333,13 @@ function locationFromAddress(address: PageAddress, state: NavState, resumeSelect
   let route: WorkbenchRoute = conversation;
   switch (address.page) {
     case 'inbox':
-    case 'collaborations':
     case 'automations':
     case 'marks':
     case 'extensions':
       route = { kind: address.page };
+      break;
+    case 'collaborations':
+      route = { kind: 'collaborations', projectId: address.collaborationProjectId, runId: address.collaborationRunId, definitionId: address.collaborationDefId };
       break;
     case 'tasks': route = { kind: 'tasks', taskId: address.taskId }; break;
     case 'attempts': if (address.attemptsGroupId) route = { kind: 'attempts', groupId: address.attemptsGroupId }; break;

@@ -70,6 +70,29 @@ describe('session messages', () => {
     await expect(h.send(a, b)).resolves.toMatchObject({ remaining: SESSION_MESSAGE_BUDGET.autonomous - 1 });
   });
 
+  it('reserves the autonomous counter atomically across concurrent sends and rolls back failed deliveries', async () => {
+    const h = harness();
+    const a = h.conversation('A', { toolGroups: [SESSION_MESSAGE_TOOL_GROUP] }), b = h.conversation('B');
+    // Pre-fill counter to 1 below budget.
+    for (let sent = 0; sent < SESSION_MESSAGE_BUDGET.autonomous - 1; sent++) await h.send(a, b);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    h.deliver.mockImplementationOnce(async (sessionId, text, commandId) => {
+      await gate;
+      return { run: h.store.acceptNativeRun(sessionId, commandId, input(text), { mode: 'default' }) };
+    });
+    const first = h.send(a, b, 'winner');
+    const second = h.send(a, b, 'racer');
+    await expect(second).rejects.toMatchObject({ code: 'SESSION_MESSAGE_LIMIT' });
+    release();
+    await expect(first).resolves.toMatchObject({ remaining: 0 });
+    // Roll back on thrown delivery error so a slot is not permanently leaked.
+    h.owner(a);
+    h.deliver.mockRejectedValueOnce(new Error('network blip'));
+    await expect(h.send(a, b, 'flaky')).rejects.toThrow('network blip');
+    await expect(h.send(a, b, 'retry')).resolves.toMatchObject({ remaining: SESSION_MESSAGE_BUDGET.autonomous - 1 });
+  });
+
   it('reports the recorded delivery path and native receipt independently', async () => {
     const h = harness();
     const sender = h.conversation('Sender', { toolGroups: [SESSION_MESSAGE_TOOL_GROUP] });

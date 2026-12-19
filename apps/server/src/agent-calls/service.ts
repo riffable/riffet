@@ -90,6 +90,7 @@ export class AgentCallService {
    * cancelled within `AGENT_CALL_BUDGET.abortGraceMs`, propagate the stop to the child turn.
    */
   private readonly recentDisconnects = new Map<string, { callerRunId: string; at: number }>();
+  private readonly listeners = new Set<(callerSessionId: string) => void>();
 
   constructor(private readonly deps: AgentCallDeps) {
     this.calls = new AgentCallStore(deps.store.db);
@@ -102,13 +103,21 @@ export class AgentCallService {
       isStopping: runId => this.stopping.has(runId),
       isCallerActive: sessionId => this.active(sessionId),
       callerSenderName: caller => this.callerSenderName(caller),
+      onChange: callerSessionId => this.emitChange(callerSessionId),
     });
     this.off.push(
       deps.store.onRunChanged(run => {
         this.checkRecentDisconnects(run);
         this.delivery.onRunChanged(run);
+        const tracked = this.calls.findByActiveRun(run.id);
+        if (tracked) this.emitChange(tracked.callerSessionId);
       }),
-      deps.store.onSessionState(() => this.delivery.onSessionState()),
+      deps.store.onSessionState(session => {
+        this.delivery.onSessionState();
+        if (session.origin?.kind === 'call' && session.origin.sessionId) {
+          this.emitChange(session.origin.sessionId);
+        }
+      }),
     );
     // A turn some caller was waiting on when the server stopped has no one waiting now: it is handed back as a message.
     this.calls.backgroundAll();
@@ -118,9 +127,23 @@ export class AgentCallService {
     this.delivery.schedule();
   }
 
+  onChange(listener: (callerSessionId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private emitChange(callerSessionId: string): void {
+    for (const listener of this.listeners) {
+      try { listener(callerSessionId); } catch (error) {
+        this.deps.log?.('agent call: change listener failed', { callerSessionId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
   close(): void {
     this.delivery.close();
     this.recentDisconnects.clear();
+    this.listeners.clear();
     for (const off of this.off.splice(0)) off();
   }
 
@@ -141,8 +164,16 @@ export class AgentCallService {
 
   /** Forgets the turns of deleted conversations. */
   forget(sessionIds: readonly string[]): void {
+    const affected = new Set<string>();
+    if (sessionIds.length) {
+      const encoded = JSON.stringify(sessionIds);
+      const rows = this.deps.store.db.prepare(`SELECT DISTINCT caller_session_id AS id FROM agent_call_turns
+        WHERE call_id IN (SELECT value FROM json_each(?)) OR caller_session_id IN (SELECT value FROM json_each(?))`).all(encoded, encoded) as Array<{ id: string }>;
+      for (const row of rows) affected.add(row.id);
+    }
     this.calls.forget(sessionIds);
     this.delivery.forget(sessionIds);
+    for (const callerId of affected) this.emitChange(callerId);
   }
 
   /**
@@ -391,6 +422,7 @@ export class AgentCallService {
           at: now,
         });
       }
+      this.emitChange(freshTurn.callerSessionId);
       return result;
     }).finally(() => {
       this.stopping.delete(targetRunId);
@@ -468,6 +500,7 @@ export class AgentCallService {
       const run = this.deps.store.listRuns(session.id)[0];
       if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
       this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+      this.emitChange(caller.id);
       const notes = [note, limited].filter((item): item is string => Boolean(item));
       return { ...this.calls.get(run.id)!, ...(notes.length ? { notes } : {}) };
     } finally {
@@ -536,6 +569,7 @@ export class AgentCallService {
       const run = this.deps.store.listRuns(session.id)[0];
       if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
       this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+      this.emitChange(caller.id);
       return { ...this.calls.get(run.id)! };
     } finally {
       reservation.release();
@@ -620,6 +654,7 @@ export class AgentCallService {
         mode: first?.mode ?? 'consult',
         createdAt: attempt.run.createdAt,
       });
+      this.emitChange(caller.id);
       return { turn: this.calls.get(attempt.run.id)!, delivery: 'queued' };
     }
     if (attempt.status === 'failed') {
@@ -646,6 +681,7 @@ export class AgentCallService {
       const run = this.deps.orchestration.message(session.id, prompt, `call-follow-${randomUUID()}`);
       const first = turns[0];
       this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode: first?.mode ?? 'consult', createdAt: run.createdAt });
+      this.emitChange(caller.id);
       return this.calls.get(run.id)!;
     } finally {
       reservation.release();
@@ -694,6 +730,7 @@ export class AgentCallService {
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
     this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, prompt, mode: 'consult', createdAt: run.createdAt, byServer: true });
     this.calls.markServerCheckClosed(run.id, run.createdAt);
+    this.emitChange(caller.id);
     return { sessionId: session.id, runId: run.id };
   }
 
@@ -772,6 +809,7 @@ export class AgentCallService {
             incrementRevision: true,
           });
           // Taken after it was handed back as a message: the same answer, said so it is not read as a second one.
+          if (first) this.emitChange(freshTurn.callerSessionId);
           const latest = this.calls.get(freshTurn.runId) ?? freshTurn;
           return first || !latest.background ? result : { ...result, note: [result.note, 'This answer was already sent to you as a message.'].filter(Boolean).join(' ') };
         }

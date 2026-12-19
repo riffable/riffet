@@ -2,7 +2,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
-  WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction,
+  WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction, WorkflowEvent, WorkflowWorktreeEntry, WorkflowWorktreeCleanupResult,
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
@@ -558,6 +558,8 @@ export const api = {
   deleteWorkflow: (projectId: string, id: string) => request<{ ok: true }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   startWorkflow: (body: WorkflowStart) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(body.projectId)}/workflows/runs`, json('POST', body)),
   workflowRun: (projectId: string, id: string, signal?: AbortSignal) => request<{ run: WorkflowRun; messages: WorkflowMessage[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}`, { signal }),
+  workflowWorktrees: (projectId: string, runId: string, signal?: AbortSignal) => request<{ worktrees: WorkflowWorktreeEntry[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(runId)}/worktrees`, { signal }),
+  cleanupWorkflowWorktrees: (projectId: string, runId: string) => request<WorkflowWorktreeCleanupResult>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(runId)}/worktrees/cleanup`, json('POST', {})),
   workflowAction: (projectId: string, id: string, action: WorkflowAction) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}/actions`, json('POST', action)),
   workflowMessage: (projectId: string, id: string, body: { text: string; to?: string }) => request<WorkflowMessage>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}/messages`, json('POST', body)),
   automations: () => request<Automation[]>('/api/automations'),

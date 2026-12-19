@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import riffet.contracts.RiffetNotice
+import riffet.contracts.WorkflowEvent
 import riffet.shared.AppLog
 import riffet.shared.ListsStreamEvent
 import riffet.shared.ListsStreamSession
@@ -32,6 +33,8 @@ class ListsFeed(
     private val onMarks: suspend () -> Unit = {},
     private val onNotice: suspend (RiffetNotice) -> Unit = {},
     private val onInbox: () -> Unit = {},
+    private val onWorkflowEvent: (WorkflowEvent) -> Unit = {},
+    private val onAgentCalls: (callerSessionId: String) -> Unit = {},
     /** Plugin events of the entry server (`serverId` `""`) and of each linked peer; `PluginHub.onListsEvent` fits here. */
     private val onPluginEvent: (serverId: String, event: ListsStreamEvent.Plugin) -> Unit = { _, _ -> },
     /** A linked peer dropped out of the server list (unlinked, or no longer outbound/compatible); `PluginHub.forget` fits here. */
@@ -89,6 +92,8 @@ class ListsFeed(
                     is ListsStreamEvent.Changed -> changed(event.data)
                     is ListsStreamEvent.Team -> store.replaceTeamMembers(event.members)
                     is ListsStreamEvent.Servers -> store.refreshServers()
+                    is ListsStreamEvent.Workflows -> onWorkflowEvent(event.event)
+                    is ListsStreamEvent.AgentCalls -> onAgentCalls(event.callerSessionId)
                     is ListsStreamEvent.Plugin -> onPluginEvent("", event)
                     is ListsStreamEvent.Inbox -> onInbox()
                     is ListsStreamEvent.Notice -> {
@@ -119,8 +124,13 @@ class ListsFeed(
         peerSessions[serverId] = peerStream
         try {
             peerStream.events.collect { event ->
-                if (event is ListsStreamEvent.Changed) peerChanged(serverId, event.data)
-                else if (event is ListsStreamEvent.Plugin) onPluginEvent(serverId, event)
+                when (event) {
+                    is ListsStreamEvent.Changed -> peerChanged(serverId, event.data)
+                    is ListsStreamEvent.Plugin -> onPluginEvent(serverId, event)
+                    is ListsStreamEvent.Workflows -> onWorkflowEvent(event.event)
+                    is ListsStreamEvent.AgentCalls -> onAgentCalls(event.callerSessionId)
+                    else -> Unit
+                }
             }
         } finally {
             if (peerSessions[serverId] === peerStream) peerSessions.remove(serverId)

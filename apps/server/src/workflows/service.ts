@@ -1,9 +1,12 @@
+import type { StatementSync } from 'node:sqlite';
+import { z } from 'zod/v4';
 import {
-  WORKFLOW_BUDGET as limits, type AgentCallState, type Project, type Run, type Session, type SessionOrigin,
-  type WorkflowAction, type WorkflowAttempt, type WorkflowRun, type WorkflowSave,
+  WORKFLOW_BUDGET as limits, type AgentCallState, type NativeRunInput, type Project, type Run, type Session, type SessionOrigin,
+  type WorkflowAction, type WorkflowAttempt, type WorkflowEvent, type WorkflowRun, type WorkflowSave,
   type WorkflowStart, type WorkflowStep,
 } from '../../../../packages/contracts/src/index.js';
-import { AppError } from '../errors.js';
+import { AppError, parseInput } from '../errors.js';
+import { settleTurnAnswer } from '../native/run-settlement.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
@@ -18,7 +21,7 @@ interface WorkflowDeps {
   resultReady(run: Run): boolean;
   turnState(run: Run, session: Session): AgentCallState;
   target(projectId: string, step: WorkflowStep, attempt: WorkflowAttempt): Promise<NativeSessionRequest>;
-  launch(input: NativeSessionRequest, prompt: string, origin: SessionOrigin, ids: { sessionId: string; commandId: string }, guard: () => void): Promise<unknown>;
+  launch(input: NativeSessionRequest, prompt: string | NativeRunInput, origin: SessionOrigin, ids: { sessionId: string; commandId: string }, guard: () => void): Promise<unknown>;
   answer(sessionId: string, runId: string): Promise<string>;
   stop(sessionId: string, runId: string): void;
   worktree(projectId: string): Promise<Project>;
@@ -28,20 +31,28 @@ interface WorkflowDeps {
 }
 
 const invalid = (message: string) => new AppError('INVALID_INPUT', message, 409);
+const reportSchema = z.strictObject({
+  verdict: z.enum(['pass', 'fail', 'unclear']),
+  summary: z.string().max(limits.answerChars).optional(),
+});
 
 /** One lifecycle owner per server. Native dispatch, receipts and approvals stay with the original session. */
 export class WorkflowService {
   private readonly engine: WorkflowEngine;
   readonly board: WorkflowBoard;
   private readonly listeners = new Set<(run: WorkflowRun) => void>();
+  private readonly eventListeners = new Set<(event: WorkflowEvent) => void>();
   private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly timeoutTimers = new Map<string, NodeJS.Timeout>();
   private readonly unsubscribe: () => void;
+  private hasRunFacts: boolean | undefined;
+  private tokensStmt: StatementSync | undefined;
   private scheduled = false;
   private closed = false;
 
   constructor(private readonly deps: WorkflowDeps) {
     this.engine = new WorkflowEngine(deps.store, deps.pinned);
-    this.board = new WorkflowBoard(deps.store);
+    this.board = new WorkflowBoard(deps.store, event => this.emitEvent(event));
     this.unsubscribe = deps.store.onRunChanged(r => {
       if (r.commandId.startsWith('workflow-') && this.deps.resultReady(r)) this.schedule();
     });
@@ -57,7 +68,10 @@ export class WorkflowService {
   async close(): Promise<void> {
     this.closed = true;
     this.unsubscribe();
+    for (const timer of this.timeoutTimers.values()) clearTimeout(timer);
+    this.timeoutTimers.clear();
     this.listeners.clear();
+    this.eventListeners.clear();
     this.board.close();
     await Promise.allSettled(this.inFlight.values());
   }
@@ -65,11 +79,26 @@ export class WorkflowService {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
+  onWorkflowEvent(listener: (event: WorkflowEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => { this.eventListeners.delete(listener); };
+  }
+  private emitEvent(event: WorkflowEvent): void {
+    for (const listen of this.eventListeners) {
+      try { listen(event); } catch (e) { this.deps.log(e); }
+    }
+  }
   private changed(run: WorkflowRun): void {
     this.board.wake(run);
     for (const listen of this.listeners) {
       try { listen(run); } catch (e) { this.deps.log(e); }
     }
+    this.emitEvent({
+      projectId: run.projectId,
+      runId: run.id,
+      ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+      kind: 'run',
+    });
   }
 
   availableDefinitions(projects: string[], projectId: string) { return this.engine.availableDefinitions(projects, projectId); }
@@ -82,23 +111,34 @@ export class WorkflowService {
   definition(id: string, version?: number) { return this.engine.definition(id, version); }
   save(input: WorkflowSave) {
     const source = input.sourceDraft;
-    if (!source && !input.editorSessionId) return this.engine.save(input);
-    const { store } = this.deps;
-    return store.transaction(() => {
-      if (source) this.board.consumeDraft(input.projectId, source.sessionId, source.createdAt);
-      const saved = this.engine.save(input);
-      if (!input.editorSessionId) return saved;
-      const editor = store.getSession(input.editorSessionId);
-      const owner = editor.origin?.workflowEditorId;
-      if (editor.projectId !== input.projectId || !owner || owner.startsWith('saved:')) throw invalid('This editing session no longer belongs to the draft');
-      for (const session of store.listSessions()) {
-        if (session.projectId !== saved.projectId || session.origin?.workflowEditorId !== owner) continue;
-        store.updateSession(session.id, { origin: { ...session.origin, workflowEditorId: 'saved:' + saved.id } });
-      }
-      return saved;
+    const saved = (!source && !input.editorSessionId)
+      ? this.engine.save(input)
+      : (() => {
+        const { store } = this.deps;
+        return store.transaction(() => {
+          if (source) this.board.consumeDraft(input.projectId, source.sessionId, source.createdAt);
+          const next = this.engine.save(input);
+          if (!input.editorSessionId) return next;
+          const editor = store.getSession(input.editorSessionId);
+          const owner = editor.origin?.workflowEditorId;
+          if (editor.projectId !== input.projectId || !owner || owner.startsWith('saved:')) throw invalid('This editing session no longer belongs to the draft');
+          for (const session of store.listSessions()) {
+            if (session.projectId !== next.projectId || session.origin?.workflowEditorId !== owner) continue;
+            store.updateSession(session.id, { origin: { ...session.origin, workflowEditorId: 'saved:' + next.id } });
+          }
+          return next;
+        });
+      })();
+    this.deps.store.afterTransaction(ok => {
+      if (ok) this.emitEvent({ projectId: saved.projectId, kind: 'definition' });
     });
+    return saved;
   }
-  remove(id: string) { this.engine.remove(id); }
+  remove(id: string) {
+    const def = this.engine.definition(id);
+    this.engine.remove(id);
+    this.emitEvent({ projectId: def.projectId, kind: 'definition' });
+  }
   list(projectId: string) { return this.engine.list(projectId); }
 
   *getWorkItemRuns(): Iterable<Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'status' | 'sessionId' | 'updatedAt'> & { name: string }> {
@@ -114,6 +154,8 @@ export class WorkflowService {
       if (!a.sessionId || a.reusedFrom) continue;
       if (this.deps.store.isSessionDeleted(a.sessionId)) {
         delete a.output;
+        delete a.reportedSummary;
+        delete a.reportedVerdict;
         continue;
       }
       if (a.runId) a.tokens = this.tokens(a.runId) ?? a.tokens;
@@ -127,10 +169,24 @@ export class WorkflowService {
   }
 
   private tokens(runId: string): number | undefined {
-    if (!this.deps.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_facts'").get()) return undefined;
-    const row = this.deps.store.db.prepare(`SELECT coalesce(input_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0)+coalesce(output_tokens,0) AS n
-      FROM run_facts WHERE run_id=? AND coalesce(input_tokens,cache_read_tokens,cache_write_tokens,output_tokens) IS NOT NULL`).get(runId);
-    return row ? Number(row.n) : undefined;
+    if (this.hasRunFacts === undefined) {
+      this.hasRunFacts = Boolean(
+        this.deps.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_facts'").get(),
+      );
+      if (this.hasRunFacts) {
+        this.tokensStmt = this.deps.store.db.prepare(`SELECT coalesce(input_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0)+coalesce(output_tokens,0) AS n
+          FROM run_facts WHERE run_id=? AND coalesce(input_tokens,cache_read_tokens,cache_write_tokens,output_tokens) IS NOT NULL`);
+      }
+    }
+    if (!this.hasRunFacts || !this.tokensStmt) return undefined;
+    try {
+      const row = this.tokensStmt.get(runId);
+      return row ? Number(row.n) : undefined;
+    } catch {
+      this.hasRunFacts = false;
+      this.tokensStmt = undefined;
+      return undefined;
+    }
   }
 
   start(input: WorkflowStart): WorkflowRun {
@@ -160,6 +216,7 @@ export class WorkflowService {
     if (action.kind === 'stop' || action.kind === 'cancel') {
       for (const a of current(before).values()) {
         if (a.status !== 'running' || (action.kind === 'stop' && action.attemptId !== a.id)) continue;
+        this.clearTimeoutTimer(a.id);
         const native = this.native(a);
         if (native && !this.deps.resultReady(native)) {
           try { this.deps.stop(a.sessionId, native.id); } catch (e) { this.deps.log(e); }
@@ -179,6 +236,14 @@ export class WorkflowService {
     if (name === 'workflow_message') return this.board.exchange(() => this.engine.get(id), session, args, signal);
     const run = this.engine.get(id);
     const parent = this.board.participant(run, session);
+    if (name === 'workflow_report') {
+      const { verdict, summary } = parseInput(reportSchema, args, 'INVALID_INPUT');
+      const attempt = [...current(run).values()].find(a => a.sessionId === session.id && a.status === 'running');
+      if (!attempt) throw new AppError('AGENT_NOT_ALLOWED', 'No active workflow attempt', 403);
+      const next = this.engine.report(run.id, attempt.id, verdict, summary);
+      this.changed(next);
+      return { recorded: true, verdict };
+    }
     if (name !== 'workflow_expand' || !parent.dynamic || !Array.isArray(args.steps) || args.steps.length > limits.steps || args.steps.some(s => !s || typeof s !== 'object')) {
       throw new AppError('AGENT_NOT_ALLOWED', 'This step cannot expand the plan', 403);
     }
@@ -208,7 +273,59 @@ export class WorkflowService {
       for (const run of this.engine.active()) {
         try { this.reconcile(run); } catch (error) { this.deps.log(error); }
       }
+      const liveAttemptIds = new Set<string>();
+      for (const run of this.engine.active()) {
+        for (const a of current(run).values()) {
+          if (a.status !== 'running') continue;
+          if (run.status === 'paused' && !this.native(a)) continue;
+          liveAttemptIds.add(a.id);
+        }
+      }
+      for (const attemptId of [...this.timeoutTimers.keys()]) {
+        if (!liveAttemptIds.has(attemptId)) this.clearTimeoutTimer(attemptId);
+      }
     });
+  }
+
+  private clearTimeoutTimer(attemptId: string): void {
+    const timer = this.timeoutTimers.get(attemptId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.timeoutTimers.delete(attemptId);
+  }
+
+  private ensureTimeoutTimer(run: WorkflowRun, a: WorkflowAttempt, step: WorkflowStep): void {
+    if (this.closed || this.timeoutTimers.has(a.id) || a.status !== 'running') return;
+    const timeoutMs = step.timeoutMs ?? limits.stepTimeoutDefaultMs;
+    const elapsed = Math.max(0, Date.now() - Date.parse(a.createdAt));
+    const remaining = Math.max(0, timeoutMs - elapsed);
+    const timer = setTimeout(() => {
+      this.timeoutTimers.delete(a.id);
+      if (this.closed) return;
+      try { this.handleAttemptTimeout(run.id, a.id, timeoutMs); } catch (error) { this.deps.log(error); }
+    }, remaining);
+    timer.unref?.();
+    this.timeoutTimers.set(a.id, timer);
+  }
+
+  private handleAttemptTimeout(runId: string, attemptId: string, timeoutMs: number): void {
+    const live = this.engine.get(runId);
+    const attempt = live.attempts.find(item => item.id === attemptId);
+    if (!attempt || attempt.supersededAt || attempt.status !== 'running') return;
+    const native = this.native(attempt);
+    if (native && !this.deps.resultReady(native)) {
+      try { this.deps.stop(attempt.sessionId, native.id); } catch (error) { this.deps.log(error); }
+    }
+    const seconds = Math.round(timeoutMs / 1000);
+    const message = `Step timed out after ${seconds}s`;
+    const settled = this.engine.settle(runId, attemptId, {
+      status: 'failed',
+      error: message,
+      timedOut: true,
+      tokens: native ? this.tokens(native.id) : attempt.tokens,
+    });
+    this.changed(settled);
+    this.schedule();
   }
 
   private native(a: WorkflowAttempt): Run | undefined {
@@ -221,16 +338,26 @@ export class WorkflowService {
     const run = this.engine.get(id);
     if (snapshot.attempts.length !== run.attempts.length || snapshot.status !== run.status) this.changed(run);
     for (const a of current(run).values()) {
-      if (a.status !== 'running' || this.inFlight.has(a.id)) continue;
+      if (a.status !== 'running') {
+        this.clearTimeoutTimer(a.id);
+        continue;
+      }
       const native = this.native(a);
+      if (run.status === 'paused' && !native) {
+        this.clearTimeoutTimer(a.id);
+        continue;
+      }
+      const step = run.plan.steps.find(s => s.id === a.stepId);
+      if (step) this.ensureTimeoutTimer(run, a, step);
+      if (this.inFlight.has(a.id)) continue;
       if (a.runId && native && !this.deps.resultReady(native)) continue;
-      if (run.status === 'paused' && !native) continue;
       const job = this.drive(run, a, native).catch(error => {
         if (this.closed) return;
         const live = this.engine.get(id);
         if (live.status === 'paused' && !this.native(a)) return;
         const existing = this.native(a);
         if (existing && !this.deps.resultReady(existing)) return;
+        this.clearTimeoutTimer(a.id);
         this.changed(this.engine.settle(id, a.id, {
           status: 'failed', error: error instanceof Error ? error.message : String(error),
         }));
@@ -240,6 +367,18 @@ export class WorkflowService {
       });
       this.inFlight.set(a.id, job);
     }
+  }
+
+  private launchInput(run: WorkflowRun, step: WorkflowStep, prompt: string): string | NativeRunInput {
+    const isEntry = dependencies(step).length === 0;
+    const hasExtras = isEntry && Boolean(run.attachments?.length || run.context?.length || run.references?.length);
+    if (!hasExtras) return prompt;
+    return {
+      text: prompt,
+      attachmentIds: run.attachments?.map(item => item.id) ?? [],
+      context: run.context ?? [],
+      ...(run.references?.length ? { references: run.references } : {}),
+    };
   }
 
   private async drive(run: WorkflowRun, a: WorkflowAttempt, native?: Run): Promise<void> {
@@ -268,17 +407,20 @@ export class WorkflowService {
           this.engine.execution.receive(run.id, a.id, attempt => { attempt.preparingWorktree = true; });
           const project = await this.deps.worktree(run.projectId);
           if (this.closed) return;
+          const worktreeBranch = project.worktree?.branch;
           this.engine.execution.update(run.id, r => {
             const attempt = r.attempts.find(item => item.id === a.id)!;
             attempt.worktreeProjectId = project.id;
+            if (worktreeBranch) attempt.worktreeBranch = worktreeBranch;
             delete attempt.preparingWorktree;
           });
           a.worktreeProjectId = project.id;
+          if (worktreeBranch) a.worktreeBranch = worktreeBranch;
         }
         body.projectId = a.worktreeProjectId;
       }
       guard();
-      await this.deps.launch(body, stepPrompt(run, step), {
+      await this.deps.launch(body, this.launchInput(run, step, stepPrompt(run, step)), {
         kind: 'call', sessionId: run.sessionId, groupId: run.id, workflowProjectId: run.projectId,
       }, { sessionId: a.sessionId, commandId: a.commandId }, guard);
       if (this.closed) return;
@@ -291,12 +433,20 @@ export class WorkflowService {
     const session = store.getSession(a.sessionId);
     const status = this.deps.turnState(native, session);
     if (status === 'working' || status === 'input-required') return;
-    const output = await this.deps.answer(session.id, native.id);
+    const read = () => this.deps.answer(session.id, native.id);
+    const rawOutput = status === 'completed'
+      ? await settleTurnAnswer(read, { settleMs: limits.answerSettleMs, intervalMs: limits.answerSettleIntervalMs })
+      : await read();
     if (this.closed) return;
     const latest = this.native(a);
     if (!latest || !this.deps.resultReady(latest) || this.deps.turnState(latest, session) !== status) return;
-    const verdict = verdictOf(output);
+    const latestRun = this.engine.get(run.id);
+    const latestAttempt = latestRun.attempts.find(item => item.id === a.id);
+    if (!latestAttempt || latestAttempt.status !== 'running') return;
+    const output = rawOutput.trim() ? rawOutput : (latestAttempt.reportedSummary ?? rawOutput);
+    const verdict = latestAttempt.reportedVerdict ?? verdictOf(rawOutput);
     const missing = status === 'completed' && (!output.trim() || (needsVerdict(run, step) && !verdict));
+    this.clearTimeoutTimer(a.id);
     this.changed(this.engine.settle(run.id, a.id, {
       status: missing ? 'failed' : status, output, tokens: this.tokens(native.id), verdict,
       error: missing ? 'Missing required workflow answer or verdict' : native.error,

@@ -1,5 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { WORKFLOW_BUDGET as limits, type WorkflowPlan } from '../../../../packages/contracts/src/index.js';
+import {
+  WORKFLOW_BUDGET as limits,
+  type WorkflowPlan,
+  type WorkflowWorktreeCleanupItem,
+  type WorkflowWorktreeCleanupResult,
+  type WorkflowWorktreeEntry,
+} from '../../../../packages/contracts/src/index.js';
 import type { RouteDeps } from './deps.js';
 import { projectVisibleToClient } from '../native/client-features.js';
 import { AppError } from '../errors.js';
@@ -21,7 +27,7 @@ export function checkLocal(linked: unknown, plan: WorkflowPlan): void {
 }
 
 /** The projects prefix applies both the visibility hook and the single-hop server routing policy. */
-export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowService, deps: Pick<RouteDeps, 'store' | 'clientAccess'>): void {
+export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowService, deps: Pick<RouteDeps, 'store' | 'clientAccess' | 'git' | 'workspace' | 'contextReferences'>): void {
   const base = '/api/projects/:id/workflows';
   const detail = base + '/runs/:runId';
   const canManagePlugins = (request: FastifyRequest) => deps.clientAccess(request).capabilities.includes('admin');
@@ -31,6 +37,8 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
     for (const run of runs) {
       for (const a of run.attempts) {
         delete a.output;
+        delete a.reportedSummary;
+        delete a.reportedVerdict;
         a.error = a.error?.slice(0, limits.historyPreviewChars);
       }
     }
@@ -81,16 +89,114 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
     service.remove(definitionId);
     return { ok: true };
   });
-  app.post<{ Params: ProjectParams; Body: Record<string, unknown> }>(base + '/runs', request => {
+  app.post<{ Params: ProjectParams; Body: Record<string, unknown> }>(base + '/runs', async request => {
     const input = validateStart({ ...request.body, projectId: request.params.id });
     const plan = input.plan ?? scope(service.definition(input.definitionId!, input.version), input.projectId).plan;
     checkLocal(request.headers['x-riffet-link'], plan);
     if (input.requestId.includes(':')) throw new AppError('INVALID_INPUT', 'Reserved request id');
+    if (input.attachments?.length) {
+      for (const att of input.attachments) await deps.workspace.readAttachmentMetadata(att.id);
+    }
+    if (input.references?.length) {
+      const refInput = { text: input.input, attachmentIds: [], context: [], references: input.references };
+      deps.contextReferences.requireFeature(request.headers, refInput);
+      deps.contextReferences.validateSources(input.sessionId ?? '', refInput, request.headers);
+    }
     return service.start(input);
   });
   app.get<{ Params: RunParams }>(detail, request => {
     const { id, runId } = request.params;
     return { run: scope(service.get(runId), id), messages: service.board.messages(runId) };
+  });
+  app.get<{ Params: RunParams }>(detail + '/worktrees', async request => {
+    const { id, runId } = request.params;
+    const run = scope(service.get(runId), id);
+    checkLocal(request.headers['x-riffet-link'], run.plan);
+    const worktrees: WorkflowWorktreeEntry[] = [];
+    for (const attempt of run.attempts) {
+      if (!attempt.worktreeProjectId) continue;
+      const wt = deps.store.findProject(attempt.worktreeProjectId);
+      if (!wt || wt.archivedAt) continue;
+      const branch = attempt.worktreeBranch ?? wt.worktree?.branch;
+      let dirty: boolean | undefined;
+      let commits: number | undefined;
+      let error: string | undefined;
+      try {
+        const [status, comparison] = await Promise.all([
+          deps.git.status(wt).catch(() => undefined),
+          deps.git.compare(wt).catch(() => undefined),
+        ]);
+        if (status) dirty = status.entries.length > 0;
+        if (comparison) commits = comparison.commits;
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+      worktrees.push({
+        attemptId: attempt.id,
+        stepId: attempt.stepId,
+        worktreeProjectId: wt.id,
+        ...(branch ? { branch } : {}),
+        path: wt.cwd,
+        status: attempt.status,
+        ...(dirty !== undefined ? { dirty } : {}),
+        ...(commits !== undefined ? { commits } : {}),
+        ...(error ? { error } : {}),
+      });
+    }
+    return { worktrees };
+  });
+  app.post<{ Params: RunParams }>(detail + '/worktrees/cleanup', async request => {
+    const { id, runId } = request.params;
+    const run = scope(service.get(runId), id);
+    checkLocal(request.headers['x-riffet-link'], run.plan);
+    const origin = deps.store.getProject(run.projectId);
+    const removed: WorkflowWorktreeCleanupItem[] = [];
+    const skipped: WorkflowWorktreeCleanupItem[] = [];
+    const activeProjectIds = new Set<string>();
+    for (const activeRun of deps.store.listActiveRuns()) {
+      const session = deps.store.findSession(activeRun.sessionId);
+      if (session) activeProjectIds.add(session.projectId);
+    }
+    const seen = new Set<string>();
+    for (const attempt of run.attempts) {
+      if (!attempt.worktreeProjectId || seen.has(attempt.worktreeProjectId)) continue;
+      seen.add(attempt.worktreeProjectId);
+      const wt = deps.store.findProject(attempt.worktreeProjectId);
+      if (!wt || wt.archivedAt) continue;
+      const branch = attempt.worktreeBranch ?? wt.worktree?.branch;
+      const itemBase = {
+        attemptId: attempt.id,
+        stepId: attempt.stepId,
+        worktreeProjectId: wt.id,
+        ...(branch ? { branch } : {}),
+        path: wt.cwd,
+      };
+      const hasActiveAttempt = run.attempts.some(
+        other => other.worktreeProjectId === wt.id && (other.status === 'running' || other.status === 'waiting'),
+      );
+      if (hasActiveAttempt || activeProjectIds.has(wt.id)) {
+        skipped.push({
+          ...itemBase,
+          removed: false,
+          reason: hasActiveAttempt
+            ? 'Worktree belongs to an active attempt'
+            : 'Worktree has an active native run',
+        });
+        continue;
+      }
+      try {
+        await deps.git.removeWorktree(origin, wt.cwd, { shadow: true });
+        deps.store.updateProject(wt.id, { archivedAt: new Date().toISOString() });
+        removed.push({ ...itemBase, removed: true });
+      } catch (error) {
+        skipped.push({
+          ...itemBase,
+          removed: false,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return { removed, skipped } satisfies WorkflowWorktreeCleanupResult;
   });
   app.post<{ Params: RunParams }>(detail + '/actions', request => {
     const { id, runId } = request.params;

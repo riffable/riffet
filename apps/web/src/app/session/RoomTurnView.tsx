@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { RoomTurn } from '@contracts';
+import type { RoomParticipant, RoomTurn } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowUpRight, IconChevronRight } from '@/components/icons';
 import { Collapse } from '@/components/ui/collapse';
@@ -99,9 +99,24 @@ export const RoomTurnMessage = memo(function RoomTurnMessage({ turn }: { turn: R
   ) : undefined;
 
   return (
-    <div className="group/message flex min-w-0 flex-col gap-2" data-room-turn={turn.id}>
+    <div
+      className={cn(
+        'group/message flex min-w-0 flex-col gap-2 border-l-2 pl-3.5 transition-colors',
+        waiting ? 'border-warning' : failed ? 'border-danger' : running ? 'border-accent' : 'border-line-strong',
+      )}
+      data-room-turn={turn.id}
+    >
       <div className="flex flex-wrap items-center gap-2">
         {onOpenSeat ? <Tip label={t`打开会话`}>{speakerButton}</Tip> : speakerButton}
+        {waiting && onOpenSeat && (
+          <button
+            type="button"
+            onClick={() => onOpenSeat(turn.seatSessionId)}
+            className="inline-flex items-center gap-1 rounded-small bg-warning-soft px-1.5 py-0.5 text-2xs font-medium text-warning transition-opacity hover:opacity-90"
+          >
+            <Trans>去审批</Trans>
+          </button>
+        )}
         {!active && changedCount > 0 && (
           <span className="rounded-md bg-subtle px-1.5 py-0.5 text-2xs text-fg-3">
             {t`修改 ${changedCount} 个文件`}
@@ -126,6 +141,68 @@ export const RoomTurnMessage = memo(function RoomTurnMessage({ turn }: { turn: R
         progress={activeProgress}
         extraActions={!active ? openSeatAction : undefined}
       />
+    </div>
+  );
+});
+
+/**
+ * Compact active-participant strip shown when a conversation has guest room participants.
+ * Supports quick `@mention` insertion and direct jump to waiting approvals.
+ */
+export const RoomParticipantStrip = memo(function RoomParticipantStrip({
+  participants,
+  turns,
+  onOpenSeat,
+  onMention,
+}: {
+  participants: readonly RoomParticipant[];
+  turns: readonly RoomTurn[];
+  onOpenSeat?: (seatSessionId: string) => void;
+  onMention?: (participant: RoomParticipant) => void;
+}) {
+  const { t } = useLingui();
+  const teamMembers = useLists(state => state.teamMembers);
+  if (!participants.length) return null;
+  const latestBySeat = new Map<string, RoomTurn>();
+  for (const turn of turns) latestBySeat.set(turn.seatSessionId, turn);
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto px-4 py-1.5 edge-b bg-bg-subtle/60 text-xs">
+      <span className="shrink-0 text-fg-3"><Trans>参与者</Trans></span>
+      {participants.map(participant => {
+        const latest = latestBySeat.get(participant.seatSessionId);
+        const waiting = latest?.status === 'waiting';
+        const running = latest?.status === 'running';
+        const member = participant.memberId ? teamMembers.find(item => item.id === participant.memberId) : undefined;
+        return (
+          <div key={participant.seatSessionId} className={cn(
+            'inline-flex shrink-0 items-center gap-1 rounded-control border px-2 py-0.5',
+            waiting ? 'border-warning/60 bg-warning-soft text-warning' : 'border-line bg-elevated text-fg-2',
+          )}>
+            <button
+              type="button"
+              onClick={() => onOpenSeat?.(participant.seatSessionId)}
+              disabled={!onOpenSeat}
+              className="inline-flex items-center gap-1.5 text-left transition-colors hover:text-fg disabled:cursor-default"
+            >
+              {running ? <Spinner className="size-3" /> : waiting ? <StatusDot tone="warning" pulse /> : member ? <MemberAvatar member={member} size={14} /> : <AgentLogo backend={participant.backendId} size={14} />}
+              <span className="max-w-28 truncate font-medium">{participant.label}</span>
+              {waiting && <span>{t`待确认`}</span>}
+            </button>
+            {onMention && (
+              <Tip label={t`回复 @${participant.label}`}>
+                <button
+                  type="button"
+                  aria-label={t`回复 @${participant.label}`}
+                  onClick={() => onMention(participant)}
+                  className="ml-0.5 rounded-small px-1 text-fg-3 transition-colors hover:bg-hover hover:text-fg"
+                >
+                  @
+                </button>
+              </Tip>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 });

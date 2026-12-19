@@ -611,7 +611,7 @@ export async function createApp(options: AppOptions = {}) {
   const offIndexFeed=journalFeed.subscribe((_sessionId,lane)=>lane==='main',batch=>liveIndex.observeEntities(batch.sessionId,latestEvents(batch.items)));
   const offServiceFeed=nativeBackends.readJournal(journalFeed);
   const sessionCommands=new SessionCommands();
-  const orchestration=new OrchestrationService({workflows:()=>workflowsRef,store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
+  const orchestration=new OrchestrationService({workflows:()=>workflowsRef,contextReferences,store,settings,nativeBackends,git,dispatch,sessionCommands,auth,team:()=>team,notices,recordAuxiliaryCall,onWakeup:wakeup=>devices.wakeupChanged(wakeup)});
   orchestrationRef=orchestration;
   const app=Fastify({logger:options.logger??false,bodyLimit:SERVER_BUDGET.httpBodyLimitBytes,requestTimeout:60_000});
   // Apps reach this port over TLS with the certificate pinned from the pairing code; browsers keep plain HTTP (docs/TRANSPORT-SECURITY.md §3).
@@ -782,7 +782,7 @@ export async function createApp(options: AppOptions = {}) {
   // docs/WEBHOOKS.md: an accepted delivery goes to the delegations naming the endpoint; they exist once the assistant does.
   const webhooks=new WebhookEndpoints({db:store.db,stateDir,deliver:(id,delivery)=>{if(!assistantDelegationsRef)throw new AppError('SERVICE_STARTING','The assistant is starting; send the delivery again',503);return assistantDelegationsRef.webhookEvent(id,delivery);}});
   const restartMemberSessions=()=>{for(const member of team.list()){for(const session of team.privateSessions(member.id)){reclaimerRef?.restartWhenRested(session.id);}}};
-  const deps:RouteDeps={profile,webhooks,team:()=>team,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
+  const deps:RouteDeps={profile,webhooks,team:()=>team,workflows:()=>workflowsRef,agentCalls:()=>agentCallsRef,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
     if(!request.headers['x-riffet-workbench'] && !request.headers.authorization) return;
     if(!isPrivateMemberInteractiveSession(session)) return;
     const project=store.getProject(session.projectId);

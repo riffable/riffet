@@ -15,6 +15,9 @@ import riffet.contracts.RiffetNotice
 import riffet.contracts.Session
 import riffet.contracts.SessionQuestion
 import riffet.contracts.SessionState
+import riffet.contracts.WorkflowAttempt
+import riffet.contracts.WorkflowRun
+import riffet.contracts.WorkflowStep
 import riffet.shared.AppLog
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
@@ -48,6 +51,31 @@ data class InboxState(
     val answeringQuestionIds: Set<String> = emptySet(),
     val busyNoticeIds: Set<String> = emptySet(),
 )
+
+/** A workflow step needing an owner decision (`!step.agent && attempt.status == WAITING`) or participant input. */
+data class WorkflowWaitingItem(
+    val run: WorkflowRun,
+    val step: WorkflowStep,
+    val attempt: WorkflowAttempt,
+    val isOwnerDecision: Boolean,
+)
+
+/** Extracts active human-decision and input-required steps across [runs] for the unified inbox. */
+fun extractWorkflowWaitingItems(runs: List<WorkflowRun>): List<WorkflowWaitingItem> = buildList {
+    for (run in runs) {
+        if (run.status.isTerminal) continue
+        for ((step, attempt) in run.waitingHumanSteps) {
+            add(
+                WorkflowWaitingItem(
+                    run = run,
+                    step = step,
+                    attempt = attempt,
+                    isOwnerDecision = step.isOwnerDecision,
+                ),
+            )
+        }
+    }
+}
 
 /** One session entry inside the inbox (waiting, review, failed/interrupted unseen, or recently completed unseen). */
 data class InboxSessionEntry(
@@ -90,6 +118,13 @@ sealed interface InboxEntry {
     data class ReviewSession(val entry: InboxSessionEntry) : InboxEntry {
         override val key: String get() = "review:${entry.session.id}"
         override val timestamp: String get() = activityAt(entry.session)
+        override val actionRequired: Boolean get() = true
+    }
+
+    /** A workflow step waiting on owner verdict or participant input. */
+    data class WorkflowWaiting(val item: WorkflowWaitingItem) : InboxEntry {
+        override val key: String get() = "workflow:${item.run.id}:${item.attempt.id}"
+        override val timestamp: String get() = item.attempt.createdAt.ifBlank { item.run.updatedAt }
         override val actionRequired: Boolean get() = true
     }
 
@@ -165,6 +200,26 @@ private fun isStaleBrowserConfirm(notice: RiffetNotice, nowMillis: Long): Boolea
 }
 
 /**
+ * 6-argument overload for Swift callers (SKIE does not export Kotlin default arguments).
+ */
+fun buildInboxSnapshot(
+    list: SessionListState,
+    inbox: InboxState,
+    approvals: List<ServerApproval>,
+    filter: InboxFilter,
+    query: String,
+    nowMillis: Long,
+): InboxSnapshot = buildInboxSnapshot(
+    list = list,
+    inbox = inbox,
+    approvals = approvals,
+    filter = filter,
+    query = query,
+    nowMillis = nowMillis,
+    waitingWorkflows = emptyList(),
+)
+
+/**
  * Projects all high-signal items needing the owner's attention into one ordered, deduplicated snapshot:
  * - Action items: plugin approvals, waiting sessions (project + team), `ask_user` questions, review tasks.
  * - Updates: failed/interrupted unseen sessions, unread/lasting notices, and recently completed unseen sessions.
@@ -176,6 +231,7 @@ fun buildInboxSnapshot(
     filter: InboxFilter,
     query: String = "",
     nowMillis: Long = platformNowMillis(),
+    waitingWorkflows: List<WorkflowWaitingItem> = emptyList(),
 ): InboxSnapshot {
     val needle = query.trim().lowercase()
     val projectsById = list.projects.associateBy { it.id }
@@ -272,10 +328,16 @@ fun buildInboxSnapshot(
         }
     }
 
-    val actionCount = allWaiting.size + inbox.questions.size + sortedApprovals.size + allReviews.size
+    val actionCount = allWaiting.size + inbox.questions.size + sortedApprovals.size + allReviews.size + waitingWorkflows.size
     val unreadNoticeCount = dedupedNotices.count { it.readAt == null }
     val unseenSessionCount = allFailedUnseen.size + recentPendingDone.size
     val pendingCount = actionCount + unreadNoticeCount + unseenSessionCount
+
+    val shownWorkflows = waitingWorkflows.filter { item ->
+        needle.isEmpty() ||
+            item.run.plan.name.lowercase().contains(needle) ||
+            item.step.title.lowercase().contains(needle)
+    }
 
     val shownWaiting = allWaiting.filter(::matchesSession)
     val shownReviews = allReviews.filter(::matchesSession)
@@ -305,6 +367,7 @@ fun buildInboxSnapshot(
         shownApprovals.forEach { entry ->
             add(InboxEntry.Approval(entry, if (entry.serverId.isEmpty()) null else serverNamesById[entry.serverId]))
         }
+        shownWorkflows.forEach { add(InboxEntry.WorkflowWaiting(it)) }
         shownWaiting.forEach { add(InboxEntry.WaitingSession(it)) }
         shownQuestions.forEach { q ->
             val session = sessionsById[q.sessionId]
@@ -321,6 +384,7 @@ fun buildInboxSnapshot(
             { item ->
                 when (item) {
                     is InboxEntry.Approval -> 0
+                    is InboxEntry.WorkflowWaiting -> 1
                     is InboxEntry.WaitingSession -> 1
                     is InboxEntry.Question -> 1
                     is InboxEntry.ReviewSession -> 2

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agent collaboration (Flows, Agent Calls, and Rooms) now pushes live status updates over the workbench stream instead of polling. In Web Flows, step details embed the live participant conversation for streaming output, tool activity, inline approvals, and steering, add a worktree merge and cleanup panel, support deep links, allow attachments and references when starting a flow, and highlight active edges, step states, and upstream dependencies on the canvas. Steps also support configurable timeouts and structured verdict reporting, while Mac, Android, and iPhone gain inline call cards, call delivery parsing, mobile stage-grouped flow tracking with in-place decisions, and iPhone `@Agent` mention chips with per-mention model selection.
 - Team members no longer split into continuous and fresh modes or a single main conversation. Every member can run multiple parallel conversations with independent titles and shared memory, and Android and iPhone let you view, switch, and start new conversations for any member.
 - Flow step conversations appear in the web sidebar while open. Add one to the conversation list or pin it to keep it there.
 - Reopening a flow restores its AI editing history in the editor. These conversations stay out of the sidebar. The canvas follows the workbench theme even when the system theme differs.

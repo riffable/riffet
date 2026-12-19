@@ -12,20 +12,45 @@ func conversationAgentSender(_ from: String?) -> String? {
     }
 }
 
-/// Plain user prompt text with bare web URLs (`http(s)://`, `www.`) styled and clickable, keeping
-/// all other characters literal.
-private func conversationUserMessageText(_ text: String, linkColor: Color, underlineColor: Color) -> AttributedString {
+/// Plain user prompt text with bare web URLs (`http(s)://`, `www.`) and inline `@mentions` styled.
+private func conversationUserMessageText(
+    _ text: String,
+    linkColor: Color,
+    underlineColor: Color,
+    agents: [AgentMention]? = nil,
+    mentionBackground: Color? = nil
+) -> AttributedString {
     let pieces = BareURLs.split(text, includeEmails: false)
-    guard pieces.contains(where: { $0.link != nil }) else { return AttributedString(text) }
-    var result = AttributedString()
-    for piece in pieces {
-        var part = AttributedString(piece.text)
-        if let link = piece.link {
-            part.link = link
-            part.foregroundColor = linkColor
-            part.underlineStyle = Text.LineStyle(pattern: .solid, color: underlineColor)
+    var result: AttributedString
+    if pieces.contains(where: { $0.link != nil }) {
+        result = AttributedString()
+        for piece in pieces {
+            var part = AttributedString(piece.text)
+            if let link = piece.link {
+                part.link = link
+                part.foregroundColor = linkColor
+                part.underlineStyle = Text.LineStyle(pattern: .solid, color: underlineColor)
+            }
+            result.append(part)
         }
-        result.append(part)
+    } else {
+        result = AttributedString(text)
+    }
+    if let agents, !agents.isEmpty, let mentionBackground {
+        let labels = agents.map { AgentMentionRulesKt.agentMentionLabel(mention: $0, fallbackLabel: nil) }
+        let ranges = AgentMentionRulesKt.mentionRanges(text: text, labels: labels)
+        for range in ranges {
+            let startOffset = Int(range.start)
+            let endOffset = Int(range.end)
+            guard startOffset >= 0, endOffset <= text.utf16.count, endOffset > startOffset else { continue }
+            let utf16Start = text.utf16.index(text.utf16.startIndex, offsetBy: startOffset)
+            let utf16End = text.utf16.index(text.utf16.startIndex, offsetBy: endOffset)
+            if let lower = AttributedString.Index(utf16Start, within: result),
+               let upper = AttributedString.Index(utf16End, within: result) {
+                result[lower..<upper].backgroundColor = mentionBackground
+                result[lower..<upper].foregroundColor = linkColor
+            }
+        }
     }
     return result
 }
@@ -325,7 +350,13 @@ struct ConversationTimelineItem: View {
                     CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
                                        delivery: delivery, at: user.event.createdAt)
                 } else if !user.text.isEmpty {
-                    Text(conversationUserMessageText(CallDeliveryKt.stripCallBrief(text: user.text), linkColor: palette.accent, underlineColor: palette.lineStrong).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).modifier(ConversationReadingFont()).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
+                    Text(conversationUserMessageText(
+                        CallDeliveryKt.stripCallBrief(text: user.text),
+                        linkColor: palette.accent,
+                        underlineColor: palette.lineStrong,
+                        agents: user.run?.native?.input.agents,
+                        mentionBackground: palette.accentSoft
+                    ).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).modifier(ConversationReadingFont()).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: 300, alignment: .trailing)

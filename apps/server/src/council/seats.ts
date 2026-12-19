@@ -5,9 +5,9 @@ import {
   COUNCIL_BUDGET, type CouncilDiscussion, type CouncilSeat, type NativeBackendId, type Project, type Run, type RunMetrics, type TimelineRow, type TurnOutlineV3,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { completedRun, endedRun } from '../native/run-settlement.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
 import type { Store } from '../store.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import type { TimelineService } from '../timeline/service.js';
 
 /** How a speech's turn ended: its answer, or why there is none. */
@@ -41,25 +41,6 @@ export interface SeatDriver {
   /** Stops the conversation's turn and deletes it. */
   remove(sessionId: string): Promise<void>;
 }
-
-const ENDED = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
-
-/** `ended`: the older state is not `queued` or `running`, read from the lifecycle. */
-const endedRun = (run: Run, label: string): boolean => {
-  const legacy = ENDED.has(run.state);
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
-};
-
-/** `run.state === 'completed'`, read from the lifecycle. */
-const completedRun = (run: Run, label: string): boolean => {
-  const legacy = run.state === 'completed';
-  const life = lifecycleOf(run);
-  const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered' && !life.target.open
-    : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
-};
 
 /** Where the seats of discussions without a project of the owner's run: an empty directory, never listed. */
 export function councilProject(store: Store, stateDir: string): Project {

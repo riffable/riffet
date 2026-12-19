@@ -1570,4 +1570,11 @@ export const WORKFLOW_BUDGET = {
   steps: 24, attempts: 64, parallel: 5, rounds: 4, keptRuns: 50, keptVersions: 20,
   promptChars: 12_000, answerChars: 8_000, definitions: 64, messages: 100, messageChars: 2_000,
   active: 8, historyPreviewChars: 240, pollMs: 3_000,
+  /** Per-step wall-clock execution bounds (ms). */
+  stepTimeoutMinMs: 1_000,
+  stepTimeoutDefaultMs: 30 * 60_000,
+  stepTimeoutMaxMs: 2 * 60 * 60_000,
+  /** Bounded wait for timeline folding to catch up after a run finishes (ms). */
+  answerSettleMs: 2_000,
+  answerSettleIntervalMs: 150,
 } as const;

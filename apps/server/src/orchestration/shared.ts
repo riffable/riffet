@@ -77,6 +77,10 @@ export interface OrchestrationDeps {
     start(input: WorkflowStart): WorkflowRun;
     get(id: string): WorkflowRun;
   } | undefined;
+  contextReferences?: {
+    prepare(recipient: string, input: NativeRunInput): Promise<Array<{ metadata: CapturedSessionReference; bytes?: Buffer }>>;
+    commit<T>(recipient: string, prepared: Array<{ metadata: CapturedSessionReference; bytes?: Buffer }>, action: (metadata: CapturedSessionReference[]) => T): T;
+  };
   store: Store;
   settings: SettingsService;
   nativeBackends: NativeBackendService;

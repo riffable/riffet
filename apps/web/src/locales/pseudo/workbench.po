@@ -56,6 +56,12 @@ msgstr ""
 msgid "{0} 离线，重连后可发送"
 msgstr ""
 
+#. placeholder {0}: boundProjectNames[0]
+#. placeholder {1}: boundProjectNames.length
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{0} 等 {1} 个项目"
+msgstr ""
+
 #. placeholder {0}: label(failure.backendId)
 #: src/app/ImportSessionDialog.tsx
 msgid "{0} 读取失败"
@@ -1175,6 +1181,11 @@ msgstr ""
 msgid "完成"
 msgstr ""
 
+#. placeholder {0}: item.trigger.cron
+#: src/app/team/MemberConfigDialog.tsx
+msgid "定时 {0}"
+msgstr ""
+
 #: src/app/plugins/PluginClientPreview.tsx
 msgctxt "plugin-client-preview"
 msgid "客户端"
@@ -2271,6 +2282,10 @@ msgstr ""
 msgid "无法离开当前页面"
 msgstr ""
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "无法结束"
+msgstr ""
+
 #: src/app/plugins/PluginPageView.tsx
 msgid "无法读取"
 msgstr ""
@@ -3138,6 +3153,14 @@ msgstr ""
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定项目"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束这项委托？"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx

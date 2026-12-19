@@ -530,8 +530,12 @@ struct RowBuilder {
         if let roomEnvelope, roomEnvelope.hasSections {
             cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
         }
-        let displayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
-        if !displayText.isEmpty {
+        let callDelivery = item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
+        let rawDisplayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
+        let displayText = CallDeliveryKt.stripCallBrief(text: rawDisplayText)
+        if let callDelivery {
+            cursor += placeCallDeliveryBubble(callDelivery, right: x + width, limit: limit, y: cursor)
+        } else if !displayText.isEmpty {
             let body = CallRowSpec.highlightUserMentions(
                 text.plain(displayText, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true),
                 text: displayText,

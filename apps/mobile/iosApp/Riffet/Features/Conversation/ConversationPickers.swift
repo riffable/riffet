@@ -134,9 +134,8 @@ struct ComposerMenuDock: View {
         case .mention:
             var result: [Row] = []
             if let mentions {
-                let query = token.query.lowercased()
-                let members = mentions.members.filter { query.isEmpty || $0.name.lowercased().contains(query) }
-                let agents = mentions.agents.filter { query.isEmpty || $0.label.lowercased().contains(query) }
+                let members = mentions.rankedMembers(query: token.query)
+                let agents = mentions.rankedAgents(query: token.query)
                 if !members.isEmpty { result.append(.header(String(localized: "成员", bundle: .riffet))); result += members.map(Row.member) }
                 if !agents.isEmpty { result.append(.header("Agent")); result += agents.map(Row.agent) }
             }
@@ -267,8 +266,12 @@ struct ComposerMenuDock: View {
     /// `@name ` takes the token's place, and the mention is kept to be sent with the message.
     private func insertMention(_ mention: AgentMention, before: String) {
         guard let label = mention.label else { return }
-        draft.text = before + "@" + label + " "
+        let slot = mention.memberId == nil ? AgentMentionRulesKt.AGENT_PICKER_SLOT : ""
+        draft.text = before + "@" + label + slot + " "
         draft.mentions.removeAll { $0.label == label }
+        if draft.mentions.count >= Int(AgentMentionRulesKt.MAX_AGENT_MENTIONS) {
+            draft.mentions.removeFirst()
+        }
         draft.mentions.append(mention)
         picked()
     }

@@ -56,6 +56,12 @@ msgstr "{0} offline"
 msgid "{0} 离线，重连后可发送"
 msgstr "{0} is offline. Reconnect to send."
 
+#. placeholder {0}: boundProjectNames[0]
+#. placeholder {1}: boundProjectNames.length
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{0} 等 {1} 个项目"
+msgstr "{0} and {1} projects"
+
 #. placeholder {0}: label(failure.backendId)
 #: src/app/ImportSessionDialog.tsx
 msgid "{0} 读取失败"
@@ -1175,6 +1181,11 @@ msgstr "Installation and enablement affect every client connected to this server
 msgid "完成"
 msgstr "Done"
 
+#. placeholder {0}: item.trigger.cron
+#: src/app/team/MemberConfigDialog.tsx
+msgid "定时 {0}"
+msgstr "Schedule {0}"
+
 #: src/app/plugins/PluginClientPreview.tsx
 msgctxt "plugin-client-preview"
 msgid "客户端"
@@ -2271,6 +2282,10 @@ msgstr "Couldn't confirm the authorization status"
 msgid "无法离开当前页面"
 msgstr "Unable to leave the current page"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "无法结束"
+msgstr "Couldn't end it"
+
 #: src/app/plugins/PluginPageView.tsx
 msgid "无法读取"
 msgstr "Could not read"
@@ -3139,6 +3154,14 @@ msgstr "Terminal panel"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定项目"
 msgstr "Project-bound"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束"
+msgstr "End"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束这项委托？"
+msgstr "End this delegation?"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "给其他会话发消息"

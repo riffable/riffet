@@ -94,6 +94,10 @@ internal fun InboxDrawerPreview(
                     when (entry) {
                         is InboxEntry.WaitingSession -> onOpenSession(entry.entry.session)
                         is InboxEntry.ReviewSession -> onOpenSession(entry.entry.session)
+                        is InboxEntry.WorkflowWaiting -> {
+                            val sid = entry.item.attempt.sessionId.ifBlank { entry.item.run.sessionId.orEmpty() }
+                            if (sid.isNotBlank()) onOpenSessionById(sid) else onOpenInbox()
+                        }
                         is InboxEntry.FailedSession -> onOpenSession(entry.entry.session)
                         is InboxEntry.CompletedSession -> onOpenSession(entry.entry.session)
                         is InboxEntry.Approval -> onOpenApproval(entry.entry)
@@ -175,6 +179,17 @@ private fun DrawerInboxPreviewRow(
             serverId = entry.entry.serverId
             fallbackIcon = RiffetIcons.Check
             fallbackTint = colors.accent
+        }
+        is InboxEntry.WorkflowWaiting -> {
+            title = entry.item.step.title.ifBlank { entry.item.run.plan.name }
+            tag = stringResource(Res.string.session_waiting_for_you)
+            tagColor = colors.warning
+            source = entry.item.run.plan.name
+            member = null
+            agent = entry.item.attempt.agent ?: entry.item.step.agent
+            serverId = ""
+            fallbackIcon = RiffetIcons.MessageQuestion
+            fallbackTint = colors.warning
         }
         is InboxEntry.FailedSession -> {
             val isInterrupted = entry.entry.session.state == SessionState.INTERRUPTED

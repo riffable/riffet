@@ -31,6 +31,7 @@ import riffet.contracts.DeviceLease
 import riffet.contracts.DeviceLeaseCancel
 import riffet.contracts.RiffetJson
 import riffet.contracts.RiffetNotice
+import riffet.contracts.WorkflowEvent
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -92,6 +93,10 @@ sealed interface ListsStreamEvent {
     data class Team(val members: List<AgentMember>) : ListsStreamEvent
     /** Linked servers changed (added, removed, went online/offline, or direction toggled). */
     data object Servers : ListsStreamEvent
+    /** Workflow definitions, drafts, runs, or board messages changed (`event: workflows`). */
+    data class Workflows(val event: WorkflowEvent) : ListsStreamEvent
+    /** Active `agent_call` turns for a caller session changed (`event: agent-calls`). */
+    data class AgentCalls(val callerSessionId: String) : ListsStreamEvent
 
     /** What a plugin changed; `PluginHub.onListsEvent` routes these to the plugin stores of the server the stream belongs to. */
     sealed interface Plugin : ListsStreamEvent
@@ -129,6 +134,8 @@ class ListsStreamSource(
                 "changed" -> ListsStreamEvent.Changed(event.data.orEmpty())
                 "team" -> decode(AgentMemberList.serializer(), event.data)?.let { ListsStreamEvent.Team(it.members) }
                 "servers" -> ListsStreamEvent.Servers
+                "workflows" -> decode(WorkflowEvent.serializer(), event.data)?.let(ListsStreamEvent::Workflows)
+                "agent-calls" -> agentCallsCallerSessionId(event.data)?.let(ListsStreamEvent::AgentCalls)
                 "integrations" -> ListsStreamEvent.Integrations
                 "plugin-data" -> ListsStreamEvent.PluginData(event.data.orEmpty())
                 "plugin-approvals" -> ListsStreamEvent.PluginApprovals(approvalRevision(event.data))
@@ -141,6 +148,12 @@ class ListsStreamSource(
 
 private fun approvalRevision(data: String?): Long? =
     runCatching { (RiffetJson.instance.parseToJsonElement(data.orEmpty()) as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull }.getOrNull()
+
+private fun agentCallsCallerSessionId(data: String?): String? =
+    runCatching {
+        (RiffetJson.instance.parseToJsonElement(data.orEmpty()) as? JsonObject)
+            ?.get("callerSessionId")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
 /** Both streams beat every 15 s; three missed beats is a dead socket. */
 private val DEVICE_SILENCE: Duration = 45.seconds

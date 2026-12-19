@@ -34,7 +34,7 @@ data class DiscussionCreateInput(
 suspend fun RiffetApi.agentCalls(sessionId: String, etag: String? = null): ConditionalAgentCalls {
     val response = request(HttpMethod.Get, "/api/sessions/${sessionId.enc()}/calls", ifNoneMatch = etag)
     if (response.status == HttpStatusCode.NotModified) return ConditionalAgentCalls(null, etag)
-    val payload = response.decode<AgentCallListResponse>()
+    val payload = decodeDirect(response, AgentCallListResponse.serializer())
     return ConditionalAgentCalls(payload.calls, response.headers[HttpHeaders.ETag] ?: etag)
 }
 

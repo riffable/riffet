@@ -2,20 +2,27 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { useLingui } from '@lingui/react/macro';
 import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, resolveCatalogSelection, type AgentCall, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
+import { IconArrowUpRight, IconSquare } from '@/components/icons';
+import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { api } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cachedCatalog } from '@/lib/catalog-cache';
 import { isActiveSession, isWaitingSession, sessionActivityAt } from '@/lib/session-order';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
-import { cleanLabel, isRecord, str } from '@/lib/utils';
+import { toast } from '@/lib/toast';
+import { cleanLabel, errorMessage, isRecord, str } from '@/lib/utils';
 import { RowOutcome } from './Activities';
-import { useLists } from '../state/stores';
+import { useLists, useOptionalStores } from '../state/stores';
 import { MemberAvatar } from '../team/MemberAvatar';
 import type { TimelineItem } from './model';
 import { selectionTags } from './ModelPicker';
 import { Disclosure } from './Timeline';
 import { activeToolStates, toolView } from './toolView';
+
+const AGENT_CALL_PUSH_FALLBACK_MS = 30_000;
+const AGENT_CALL_PUSH_DEBOUNCE_MS = 120;
 
 /*
  * One conversation's Agent calling another (docs/AGENT-CALLS.md §6): the `@` menu's Agents, and the row an
@@ -113,11 +120,13 @@ function indexCalls(calls: AgentCall[], previous: CallsIndex): CallsIndex {
  * `AGENT_CALL_BUDGET.cardPollMs` while a call or an active row is unresolved and the page is shown.
  */
 export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenSession, children }: { sessionId: string; projectId: string; activeCallId?: string; onOpenSession?: (id: string) => void; children: ReactNode }) {
+  const lists = useOptionalStores()?.lists;
   const [loaded, setLoaded] = useState<{ sessionId: string; calls: CallsIndex }>();
   const [missing, setMissing] = useState(0);
   const validator = useRef<{ sessionId: string; etag?: string }>(undefined);
   const inFlight = useRef<{ sessionId: string; controller: AbortController }>(undefined);
   const lastAsk = useRef<{ sessionId: string; at: number }>(undefined);
+  const lastReadAt = useRef(0);
   const openRef = useRef(onOpenSession);
   openRef.current = onOpenSession;
   const refresh = useCallback(() => {
@@ -126,6 +135,7 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
     const controller = new AbortController();
     const request = { sessionId, controller };
     inFlight.current = request;
+    lastReadAt.current = Date.now();
     const etag = validator.current?.sessionId === sessionId ? validator.current.etag : undefined;
     if (validator.current?.sessionId !== sessionId) validator.current = undefined;
     void api.agentCalls(sessionId, etag, controller.signal).then(result => {
@@ -159,7 +169,20 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
       inFlight.current = undefined;
     }
   }, [sessionId]);
-  useVisibleInterval(refresh, AGENT_CALL_BUDGET.cardPollMs, missing > 0 || calls.hasWorking);
+  useEffect(() => {
+    if (!lists?.onAgentCallsChanged) return;
+    let timer: number | undefined;
+    const unsubscribe = lists.onAgentCallsChanged(event => {
+      if (event && event.callerSessionId !== sessionId) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, AGENT_CALL_PUSH_DEBOUNCE_MS);
+    });
+    return () => { window.clearTimeout(timer); unsubscribe(); };
+  }, [lists, sessionId, refresh]);
+  useVisibleInterval(() => {
+    if (lists?.isStreamOpen(sessionId) && Date.now() - lastReadAt.current < AGENT_CALL_PUSH_FALLBACK_MS) return;
+    refresh();
+  }, AGENT_CALL_BUDGET.cardPollMs, missing > 0 || calls.hasWorking);
   const value = useMemo<CallsSource>(() => ({
     ...calls,
     projectId,
@@ -273,10 +296,10 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     if (rowActive) return watchMissing?.();
   }, [missing, refresh, watchMissing, reportedCallId, rowActive]);
   return <AgentCallCard itemKey={item.key} kind={tool === 'agent_wait' ? 'wait' : 'call'} call={call} input={input} output={output} status={view.status}
-    rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} />;
+    rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} refresh={source?.refresh} />;
 });
 
-const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open }: {
+const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open, refresh }: {
   itemKey: string;
   kind: 'call' | 'wait';
   call?: AgentCall;
@@ -287,8 +310,11 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, 
   current?: boolean;
   projectId?: string;
   open?: (id: string) => void;
+  refresh?: () => void;
 }) {
   const { t } = useLingui();
+  const [expanded, setExpanded] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const outputState = str(output?.state) as AgentCall['state'] | undefined;
   const state = kind === 'wait'
     ? (outputState ?? (status === 'failed' ? 'failed' : 'completed'))
@@ -301,14 +327,18 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, 
   const member = memberId ? teamMembers.find(item => item.id === memberId) : undefined;
   const backend = call?.backendId ?? (!rawMemberId ? (rawAgent?.split('/')[0] as NativeBackendId | undefined) : undefined);
   // A follow-up names what it asked this time; a settled wait previews the reply; fallback is the call's title.
-  const answerPreview = kind === 'wait' ? firstReadableLine(str(output?.answer) ?? '') : undefined;
+  const fullPrompt = str(input?.prompt)?.trim();
+  const fullAnswer = kind === 'wait' ? str(output?.answer)?.trim() : undefined;
+  const answerPreview = fullAnswer ? firstReadableLine(fullAnswer) : undefined;
   const title = kind === 'wait'
     ? (answerPreview ?? call?.title ?? t`调用 Agent`)
-    : (str(input?.prompt)?.split('\n').map(line => line.trim()).find(Boolean) ?? call?.title ?? t`调用 Agent`);
+    : (fullPrompt?.split('\n').map(line => line.trim()).find(Boolean) ?? call?.title ?? t`调用 Agent`);
   const runsOn = call && projectId !== undefined ? modelLine(call, projectId) : undefined;
   const actorName = member?.name ?? call?.memberName ?? (backend ? backendLabel(backend) : undefined) ?? str(output?.agent) ?? 'Agent';
   const name = [actorName, runsOn].filter(Boolean).join(' · ');
   const latest = kind === 'call' && running && call?.latest ? call.latest : undefined;
+  const previewText = kind === 'wait' ? fullAnswer : (latest ?? fullPrompt);
+  const canExpand = Boolean(previewText || (call && (open || running || state === 'input-required')));
   const statusBadge = state === 'input-required'
     ? <span className="text-xs text-warning">{t`等你确认`}</span>
     : state === 'cancelled'
@@ -316,22 +346,59 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, 
       : kind === 'wait' && state === 'completed'
         ? <span className="text-xs text-fg-4">{t`已回复`}</span>
         : undefined;
+  const stopCall = async () => {
+    if (!call || stopping) return;
+    setStopping(true);
+    try {
+      await api.cancelSession(call.id);
+      refresh?.();
+    } catch (error) {
+      toast.error(errorMessage(error, t`无法停止回复`));
+    } finally {
+      setStopping(false);
+    }
+  };
   return (
     <div data-agent-call={call && itemKey} className="flex min-w-0 flex-col">
       <Disclosure
         touchCompact
-        opensPage={Boolean(call && open)}
         current={current}
-        expandable={false}
+        expandable={canExpand}
         icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
         title={title}
         detail={name}
         inline={state === 'failed' ? <RowOutcome failed /> : undefined}
         status={statusBadge}
-        open={false}
-        onToggle={() => { if (call) open?.(call.id); }}
-      />
-      {latest && <p className="ml-6 min-w-0 truncate text-xs text-fg-3">{latest}</p>}
+        open={expanded}
+        onToggle={() => setExpanded(value => !value)}
+      >
+        <div className="ml-6 mt-1 flex min-w-0 flex-col gap-2 rounded-container border border-line bg-subtle p-2.5 text-xs">
+          {fullPrompt && kind === 'call' && (
+            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg-2 select-text">{fullPrompt}</p>
+          )}
+          {latest && (
+            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-fg-3 select-text">{latest}</p>
+          )}
+          {fullAnswer && (
+            <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-fg-2 select-text">{fullAnswer}</p>
+          )}
+          {call && (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {(running || state === 'input-required') && (
+                <Button size="xs" variant="danger-ghost" busy={stopping} onClick={() => void stopCall()}>
+                  <IconSquare />{t`停止`}
+                </Button>
+              )}
+              {open && (
+                <Button size="xs" variant="secondary" onClick={() => open(call.id)}>
+                  <IconArrowUpRight />{t`打开会话`}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </Disclosure>
+      {!expanded && latest && <p className="ml-6 min-w-0 truncate text-xs text-fg-3">{latest}</p>}
     </div>
   );
 });

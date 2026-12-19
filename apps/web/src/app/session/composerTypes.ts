@@ -161,7 +161,7 @@ export interface ComposerProps {
   /** Background agents still working while the main turn is idle. */
   backgroundCount?: number;
   /** Puts a message (e.g. one taken back from the queue) into the draft; applied at most once per object. */
-  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; onPersisted?: () => void; nonce: number };
+  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; inlinePrefix?: boolean; onPersisted?: () => void; nonce: number };
   /** Called once `restoreDraft` has been applied to the draft so the host can release it. */
   onRestoreDraftConsumed?: (draft: NonNullable<ComposerProps['restoreDraft']>) => void;
   /** Adds a quote taken from the transcript to the draft; applied at most once per object. */

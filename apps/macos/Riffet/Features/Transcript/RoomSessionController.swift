@@ -1,0 +1,236 @@
+import Foundation
+import SwiftUI
+import RiffetKit
+
+/// Live multi-participant room transport controller for macOS conversations.
+/// Consumes KMP `RiffetApiRoom` (`sessionRoom`, `sendRoomMessage`, `cancelRoomTurn`, `streamSessionRoom`)
+/// plus `RoomTimelineKt` helpers (`mergeRoomTurnsIntoTimeline`, `resolveRoomSendRoute`).
+@MainActor
+@Observable
+final class RoomSessionController {
+    enum SendResult {
+        case notRoomRoute
+        case sent
+        case failed(String)
+    }
+
+    private(set) var participants: [RoomParticipant] = []
+    private(set) var turns: [RoomTurn] = []
+    private(set) var lastError: String?
+    private(set) var activeSessionId: String?
+
+    @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var roomStreamSession: RoomStreamSession?
+
+    deinit { streamTask?.cancel() }
+
+    func bind(sessionId: String?, workbench: Workbench) {
+        guard let sessionId, workbench.connected, let api = workbench.host.api else {
+            stop()
+            participants = []
+            turns = []
+            lastError = nil
+            return
+        }
+        guard sessionId != activeSessionId else { return }
+        stop()
+        activeSessionId = sessionId
+        participants = []
+        turns = []
+        lastError = nil
+
+        streamTask = Task { [weak self] in
+            let snapshot = try? await api.sessionRoom(sessionId: sessionId)
+            if Task.isCancelled { return }
+            let stillBound: Bool = {
+                guard let self, self.activeSessionId == sessionId else { return false }
+                if let snapshot { self.applySnapshot(snapshot) }
+                return true
+            }()
+            guard stillBound else { return }
+            let stream = api.streamSessionRoom(sessionId: sessionId)
+            let registered: Bool = {
+                guard let self, self.activeSessionId == sessionId else { return false }
+                self.roomStreamSession = stream
+                return true
+            }()
+            guard registered else { return }
+            for await event in stream.events {
+                if Task.isCancelled { break }
+                let keepGoing: Bool = {
+                    guard let self, self.activeSessionId == sessionId else { return false }
+                    if let snap = event as? RoomStreamEventSnapshot {
+                        self.applySnapshot(snap.snapshot)
+                    } else if let turnEvent = event as? RoomStreamEventTurn {
+                        self.applyTurn(turnEvent.turn)
+                    } else if let participantEvent = event as? RoomStreamEventParticipant {
+                        self.applyParticipant(participantEvent.participant)
+                    }
+                    return true
+                }()
+                if !keepGoing { break }
+            }
+        }
+    }
+
+    func stop() {
+        streamTask?.cancel()
+        streamTask = nil
+        roomStreamSession = nil
+        activeSessionId = nil
+    }
+
+    func applySnapshot(_ snapshot: RoomSnapshot) {
+        participants = snapshot.participants
+        turns = snapshot.turns
+    }
+
+    func applyTurn(_ turn: RoomTurn) {
+        if let idx = turns.firstIndex(where: { $0.id == turn.id }) {
+            turns[idx] = turn
+        } else {
+            turns.append(turn)
+        }
+    }
+
+    func applyParticipant(_ participant: RoomParticipant) {
+        if let idx = participants.firstIndex(where: { $0.id == participant.id }) {
+            participants[idx] = participant
+        } else {
+            participants.append(participant)
+        }
+    }
+
+    func mergedTimeline(_ base: [any TimelineItem]) -> [any TimelineItem] {
+        guard !turns.isEmpty else { return base }
+        return RoomTimelineKt.mergeRoomTurnsIntoTimeline(timeline: base, turns: turns)
+    }
+
+    /// Routes a message through `/api/sessions/:id/room/send` when leading `@` mentions target guests.
+    func sendIfRoomRoute(
+        session: Session,
+        text: String,
+        mentions: [AgentMention],
+        hasSlashDestination: Bool,
+        hasAttachments: Bool,
+        hasNonAgentContext: Bool,
+        api: RiffetApi?
+    ) async -> SendResult {
+        guard let route = RoomTimelineKt.resolveRoomSendRoute(
+            session: session,
+            text: text,
+            mentions: mentions,
+            hasSlashDestination: hasSlashDestination,
+            hasAttachments: hasAttachments,
+            hasNonAgentContext: hasNonAgentContext
+        ) else {
+            return .notRoomRoute
+        }
+        guard let api else {
+            let message = String(localized: "未连接到服务器")
+            lastError = message
+            return .failed(message)
+        }
+        let commandId = "room-\(UUID().uuidString.lowercased())"
+        let request = RoomSendRequest(
+            commandId: commandId,
+            text: route.text,
+            targets: route.targets,
+            agents: route.inlineAgents.isEmpty ? nil : route.inlineAgents,
+            includeMain: route.includeMain ? KotlinBoolean(value: true) : nil
+        )
+        do {
+            let response = try await api.sendRoomMessage(sessionId: session.id, request: request)
+            if activeSessionId == session.id {
+                for turn in response.turns { applyTurn(turn) }
+            }
+            lastError = nil
+            return .sent
+        } catch {
+            let message = error.riffetMessage
+            lastError = message
+            return .failed(message)
+        }
+    }
+
+    func cancelTurn(_ turnId: String, api: RiffetApi?) async {
+        guard let sessionId = activeSessionId, let api else { return }
+        if let updated = try? await api.cancelRoomTurn(sessionId: sessionId, turnId: turnId),
+           activeSessionId == sessionId {
+            applyTurn(updated)
+        }
+    }
+}
+
+/// Compact live room turns strip rendered directly using `RoomTurnRowView` when guest turns arrive.
+struct RoomLiveTurnsStrip: View {
+    let turns: [RoomTurn]
+    let teamMembers: [AgentMember]
+    let onOpenSeat: (String) -> Void
+    let onCancelTurn: (String) -> Void
+    @Environment(\.palette) private var palette
+    @State private var expanded = true
+
+    var body: some View {
+        if !turns.isEmpty {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Button {
+                    withAnimation(Motion.fast) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Image(icon: expanded ? "chevron.down" : "chevron.right")
+                            .font(RiffetFont.footnote)
+                            .foregroundStyle(palette.fg3)
+                        Text(String(localized: "协作回复"))
+                            .font(RiffetFont.caption.weight(.medium))
+                            .foregroundStyle(palette.fg2)
+                        Text("\(turns.count)")
+                            .font(RiffetFont.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.fg4)
+                        Spacer(minLength: Space.xs)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if expanded {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        ForEach(turns.suffix(4), id: \.id) { turn in
+                            let emoji = turn.memberId.flatMap { id -> String? in
+                                guard let avatar = teamMembers.first(where: { $0.id == id })?.avatar,
+                                      avatar.kind == "emoji" else { return nil }
+                                return avatar.value
+                            }
+                            HStack(alignment: .top, spacing: Space.xs) {
+                                RoomTurnRowView(
+                                    item: RoomTurnItemModel(turn: turn, memberEmoji: emoji),
+                                    onOpenSeat: onOpenSeat
+                                )
+                                if turn.status == .running || turn.status == .waiting {
+                                    Button {
+                                        onCancelTurn(turn.id)
+                                    } label: {
+                                        Image(icon: "xmark")
+                                            .font(RiffetFont.footnote)
+                                            .foregroundStyle(palette.fg3)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .tip(String(localized: "停止"))
+                                }
+                            }
+                        }
+                    }
+                    .padding(Space.sm)
+                    .background(
+                        RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+                            .fill(palette.bgSubtle)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+                            .strokeBorder(palette.line, lineWidth: 1)
+                    )
+                }
+            }
+        }
+    }
+}

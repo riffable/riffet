@@ -381,4 +381,24 @@
     <string name="tablet_server_last_online">离线 · %1$s在线</string>
     <string name="tablet_this_device">这台平板</string>
     <string name="pmodel_details">查看详情</string>
+    <string name="call_card_waiting">等你确认</string>
+    <string name="call_card_failed">失败</string>
+    <string name="call_card_cancelled">已停止</string>
+    <string name="call_card_replied">已回复</string>
+    <string name="wf_stage_label">阶段 %1$d</string>
+    <string name="wf_owner_step">需要你决定</string>
+    <string name="wf_decision_note_hint">补充说明（可选）</string>
+    <string name="wf_action_pause">暂停</string>
+    <string name="wf_action_resume">继续</string>
+    <string name="wf_action_stop">停止</string>
+    <string name="wf_action_retry">重试</string>
+    <string name="wf_status_running">运行中</string>
+    <string name="wf_status_paused">已暂停</string>
+    <string name="wf_status_waiting">等你确认</string>
+    <string name="wf_status_completed">已完成</string>
+    <string name="wf_status_failed">失败</string>
+    <string name="wf_status_cancelled">已停止</string>
+    <string name="wf_verdict_pass">通过</string>
+    <string name="wf_verdict_fail">不通过</string>
+    <string name="wf_verdict_unclear">待确认</string>
 </resources>

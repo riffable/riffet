@@ -1,7 +1,7 @@
 import { useRef, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { WORKFLOW_BUDGET, type AgentMention, type RoomSendRequest, type Session, type WorkflowParticipant, type WorkflowPlan } from '@contracts';
-import { api, isAgentReference, type AgentContextReference } from '@/lib/api';
+import { api, isAgentReference, isFileReference, isSessionReference, type AgentContextReference } from '@/lib/api';
 import { isSessionDeleted, onSessionsDeleted } from '@/lib/session-deletion';
 import { createStore, useStore } from '@/lib/store';
 import { errorMessage, newId } from '@/lib/utils';
@@ -92,14 +92,21 @@ export function useComposerCollaboration(props: ComposerProps, mounted: RefObjec
 
   const submit: ComposerProps['onSubmit'] = async (input, files, context, onStored) => {
     if (!host || !selected || !choice || !source) return props.onSubmit(input, files, context, onStored);
-    if (files.length || context.some(ref => !isAgentReference(ref))) {
-      props.onError(t`协作仅接收文字和 Agent 提及，请移除附件和其他引用。`);
+    if (choice.mode === 'discussion' && (files.length || context.some(ref => !isAgentReference(ref)))) {
+      props.onError(t`自由讨论仅接收文字和 Agent 提及，请改用协作流程或移除附件和其他引用。`);
       return false;
     }
     if (choice.mode !== 'custom' && !guests.length) {
       props.onError(t`请先添加参与者`);
       return false;
     }
+    const attachments = files.length ? files.map(file => ({ id: file.id })) : undefined;
+    const fileContext = context.filter(isFileReference).map(({ path, line }) => ({ path, ...(line !== undefined ? { line } : {}) }));
+    const sessionReferences = context.filter(isSessionReference).map(({ sessionId, fromRunId }) => ({
+      kind: 'session' as const,
+      sessionId,
+      ...(fromRunId ? { fromRunId } : {}),
+    }));
     try {
       const plan = choice.mode === 'discussion' ? undefined
         : choice.mode === 'custom' ? bindRoles(choice.plan, participants) : planFor(choice.mode);
@@ -124,12 +131,22 @@ export function useComposerCollaboration(props: ComposerProps, mounted: RefObjec
           if ((step.group || step.dynamic) && !entry.capabilities.supportsRiffetTools) throw new Error(t`${title} 的 Agent 缺少协作工具`);
         }
       }
-      const fingerprint = JSON.stringify([key, host.main, input, plan, guests]);
+      const fingerprint = JSON.stringify([key, host.main, input, plan, guests, attachments, fileContext, sessionReferences]);
       if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, requestId: newId(), sessionId: newId() };
       const { requestId, sessionId } = pending.current;
       const session = host.session ?? await host.create!(sessionId, input.trim().split('\n')[0]!.slice(0, WORKFLOW_BUDGET.historyPreviewChars));
       if (plan) {
-        const run = await api.startWorkflow({ projectId, sessionId: session.id, workItemId: session.workItemId, requestId, input, plan });
+        const run = await api.startWorkflow({
+          projectId,
+          sessionId: session.id,
+          workItemId: session.workItemId,
+          requestId,
+          input,
+          plan,
+          ...(attachments ? { attachments } : {}),
+          ...(fileContext.length ? { context: fileContext } : {}),
+          ...(sessionReferences.length ? { references: sessionReferences } : {}),
+        });
         rememberRun(run);
       } else {
         const targets = guests.map(({ kind: _kind, ...mention }) => mention);

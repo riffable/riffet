@@ -963,6 +963,14 @@ fun SessionScreen(
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
     val truncatedRows = remember(store, truncatedKeys) { riffet.ui.timeline.TruncatedRows(truncatedKeys, store::expandRow) }
+    val sessionApi = remember(api, ownerId) { api?.forServer(ownerId) }
+    val liveConnection = connection is RiffetConnectionState.Live
+    val sessionCalls = riffet.ui.timeline.rememberSessionAgentCalls(sessionApi, current.id, liveConnection)
+    val callMembers by remember(store) {
+        store.list.map { it.teamMembers.orEmpty() }.distinctUntilChanged()
+    }.collectAsState(initial = store.list.value.teamMembers.orEmpty())
+    val workflowState = rememberWorkflowSessionState(sessionApi, current.id, liveConnection, scope)
+    var workflowSheetOpen by remember(current.id) { mutableStateOf(false) }
     val barCovers by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     val remoteOffline by remember(store, current.id) {
         store.list.map { riffet.ui.home.serverBadgeFor(current.id, it)?.offline == true }.distinctUntilChanged()
@@ -971,6 +979,11 @@ fun SessionScreen(
         LocalFileAccess provides fileAccess,
         LocalSubagentOpen provides openSubagentPage,
         riffet.ui.timeline.LocalTruncatedRows provides truncatedRows,
+        riffet.ui.timeline.LocalAgentCalls provides sessionCalls,
+        riffet.ui.timeline.LocalCallTeamMembers provides callMembers,
+        riffet.ui.timeline.LocalOpenAgentCall provides onOpenSession?.let { open -> { id: String ->
+            store.list.value.sessions.firstOrNull { it.id == id }?.let(open)
+        } },
         LocalQuote provides quoteMessage,
         LocalSessionReferenceStore provides store,
         LocalSessionReferenceOpen provides onOpenSession?.let { open -> { id: String ->
@@ -1136,6 +1149,16 @@ fun SessionScreen(
 
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
                         // and the send button reports the disconnected state instead of disappearing.
+                        workflowState?.activeRun?.let { activeRun ->
+                            WorkflowRunCard(
+                                run = activeRun,
+                                onOpen = { workflowSheetOpen = true },
+                                modifier = Modifier.padding(
+                                    horizontal = designMetrics.pageInset,
+                                    vertical = designMetrics.controlInset / 2,
+                                ),
+                            )
+                        }
                         Composer(
                             store = store,
                             session = current,
@@ -1634,6 +1657,23 @@ fun SessionScreen(
             modelCatalog = detail?.catalog.orEmpty(),
             onDismiss = { slashQuery = null },
         )
+    }
+    if (workflowSheetOpen) {
+        workflowState?.activeRun?.let { activeRun ->
+            WorkflowRunSheet(
+                run = activeRun,
+                busy = activeRun.id in workflowState.busyRunIds,
+                error = workflowState.error,
+                onAction = { action -> workflowState.perform(activeRun, action) },
+                onOpenSession = { targetId ->
+                    workflowSheetOpen = false
+                    store.list.value.sessions.firstOrNull { it.id == targetId }?.let { target ->
+                        onOpenSession?.invoke(target)
+                    }
+                },
+                onDismiss = { workflowSheetOpen = false },
+            )
+        }
     }
 }
 

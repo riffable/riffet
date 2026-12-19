@@ -31,6 +31,11 @@ const participant: ToolDefinition[] = [
     inputSchema: object({ text: { ...string, maxLength: limits.messageChars }, to: string, after: string, wait: { type: 'integer', minimum: 0, maximum: 30 } }),
   },
   {
+    name: 'workflow_report',
+    description: 'Report the structured verdict (pass, fail, or unclear) for this workflow step, with an optional concise summary. Preferred over ending your text answer with a WORKFLOW_RESULT line.',
+    inputSchema: object({ verdict, summary: { ...string, maxLength: limits.answerChars } }, ['verdict']),
+  },
+  {
     name: 'workflow_expand',
     description: 'Only for a dynamic assignment. Add read-only follow-up checks using the same Agent after this step. Each id must be unique in the plan.',
     inputSchema: object({ steps: { type: 'array', items: object(assignment, required), minItems: 1, maxItems: limits.steps } }, ['steps']),

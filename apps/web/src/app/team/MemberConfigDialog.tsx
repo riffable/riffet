@@ -10,12 +10,14 @@ import {
   type AgentMemberDispatch,
   type AgentMemberScope,
   type AgentMemberScopeKind,
+  type AssistantDelegation,
   type ChannelsState,
   type ToolGroupId,
 } from '@contracts';
 import { IconBrain, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Input, Segmented, Select, Spinner, Switch, Textarea, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input, Segmented, Spinner, Switch, Textarea, UnderlineTabs, underlineTabId } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { ListRow } from '@/components/ui/list-row';
 import { api, type ProjectRecord } from '@/lib/api';
@@ -65,7 +67,9 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
   const [target, setTarget] = useState<AgentModelValue | undefined>();
   const [targetBaseline, setTargetBaseline] = useState<AgentModelValue | undefined>();
   const [scopeKind, setScopeKind] = useState<AgentMemberScopeKind>('personal');
-  const [projectId, setProjectId] = useState('');
+  const [projectIds, setProjectIds] = useState<string[]>([]);
+  const [delegations, setDelegations] = useState<AssistantDelegation[]>();
+  const [endingDelegation, setEndingDelegation] = useState<string>();
   const [dailyRuns, setDailyRuns] = useState('30');
   const [consolidation, setConsolidation] = useState(true);
   const [dispatch, setDispatch] = useState<AgentMemberDispatch>('edits');
@@ -115,6 +119,8 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     const controller = new AbortController();
     setChannels(undefined);
     api.channels(controller.signal).then(setChannels, () => undefined);
+    setDelegations(undefined);
+    api.teamMemberDelegations(member.id).then(res => { if (!controller.signal.aborted) setDelegations(res.delegations); }, () => { if (!controller.signal.aborted) setDelegations([]); });
     return () => controller.abort();
   }, [open, member?.id]);
   /** Bots, and chats that override their bot, whose handler is this member. */
@@ -140,7 +146,9 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     setTarget(initialTarget);
     setTargetBaseline(initialTarget);
     setScopeKind(member.scope.kind);
-    setProjectId(member.scope.kind === 'project' ? (member.scope.projectIds?.[0] ?? member.projectId) : (codeProjects[0]?.id ?? ''));
+    setProjectIds(member.scope.kind === 'project'
+      ? (member.scope.projectIds?.length ? member.scope.projectIds : [member.projectId])
+      : (codeProjects[0] ? [codeProjects[0].id] : []));
     setDailyRuns(String(member.budget.dailyRuns));
     setConsolidation(member.memory.consolidation);
     setDispatch(member.dispatch ?? 'edits');
@@ -169,7 +177,11 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     setTargetBaseline(resolved);
   }, [open, member, target, isolatedBackends]);
 
-  const effectiveProjectId = scopeKind === 'project' && projectId ? projectId : (member?.projectId ?? '');
+  const effectiveProjectId = scopeKind === 'project' && projectIds[0] ? projectIds[0] : (member?.projectId ?? '');
+  const baselineProjectIds = member?.scope.kind === 'project'
+    ? [...new Set(member.scope.projectIds?.length ? member.scope.projectIds : [member.projectId])].sort()
+    : [];
+  const sortedProjectIds = [...new Set(projectIds)].sort();
 
   const parsedRuns = Number(dailyRuns);
   const [exporting, setExporting] = useState<AgentMember>();
@@ -181,7 +193,7 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     || targetDirty
     || name.trim() !== member.name
     || scopeKind !== member.scope.kind
-    || (scopeKind === 'project' && member.scope.kind === 'project' && projectId !== (member.scope.projectIds?.[0] ?? member.projectId))
+    || (scopeKind === 'project' && member.scope.kind === 'project' && JSON.stringify(sortedProjectIds) !== JSON.stringify(baselineProjectIds))
     || (Number.isFinite(parsedRuns) && Math.round(parsedRuns) !== member.budget.dailyRuns)
     || consolidation !== member.memory.consolidation
     || dispatch !== (member.dispatch ?? 'edits')
@@ -199,7 +211,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     { value: 'capabilities' as const, label: t({ message: '能力', context: 'team-member-tab' }), icon: <IconShieldCheck /> },
   ], [t]);
 
-  const projectOptions = useMemo(() => codeProjects.map((item) => ({ value: item.id, label: item.name })), [codeProjects]);
   const scopeOptions: Array<{ value: AgentMemberScopeKind; label: string; disabled?: boolean }> = useMemo(() => [
     { value: 'personal', label: t`个人事务` },
     { value: 'project', label: t`绑定项目`, disabled: codeProjects.length === 0 },
@@ -219,22 +230,22 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
   if (!member) return null;
 
   const displayName = name.trim() || member.name;
-  const boundProjectName = codeProjects.find((item) => item.id === projectId)?.name;
+  const boundProjectNames = codeProjects.filter((item) => projectIds.includes(item.id)).map((item) => item.name);
   const scopeSummary = scopeKind === 'project'
-    ? (boundProjectName ?? t`绑定项目`)
+    ? (boundProjectNames.length > 1 ? t`${boundProjectNames[0]} 等 ${boundProjectNames.length} 个项目` : boundProjectNames[0] ?? t`绑定项目`)
     : scopeKind === 'global' ? t`跨项目通用` : t`个人事务`;
   const activeTabLabel = tabOptions.find((item) => item.value === tab)?.label ?? '';
 
   const save = async () => {
     const trimmed = name.trim();
     if (!trimmed) { toast.error(t`请填写成员名称`); return; }
-    if (scopeKind === 'project' && !projectId) { toast.error(t`请选择绑定的代码项目`); return; }
+    if (scopeKind === 'project' && !projectIds.length) { toast.error(t`请选择绑定的代码项目`); return; }
     setBusy(true);
     try {
       let latest = member;
       if (metaDirty) {
         const scope: AgentMemberScope = scopeKind === 'project'
-          ? { kind: 'project', projectIds: [projectId] }
+          ? { kind: 'project', projectIds: [...new Set(projectIds)] }
           : { kind: scopeKind };
         const avatarInput = avatarDirty ? avatarInputFromDraft(avatar) : undefined;
         const updated = await api.updateTeamMember(member.id, {
@@ -402,20 +413,28 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                         ariaLabel={t`作用范围`}
                         onChange={(next) => {
                           setScopeKind(next);
-                          if (next === 'project' && !projectId && codeProjects[0]) setProjectId(codeProjects[0].id);
+                          if (next === 'project' && !projectIds.length && codeProjects[0]) setProjectIds([codeProjects[0].id]);
                         }}
                       />
                     </SettingsRow>
 
                     {scopeKind === 'project' && (
                       <SettingsRow title={t`绑定项目`}>
-                        <Select
-                          label={t`绑定项目`}
-                          value={projectId}
-                          options={projectOptions}
-                          onChange={setProjectId}
-                          className="w-64 max-md:w-full"
-                        />
+                        <fieldset className="flex max-h-40 w-64 flex-col gap-1.5 overflow-y-auto max-md:w-full">
+                          <legend className="sr-only">{t`绑定项目`}</legend>
+                          {codeProjects.map((item) => {
+                            const checked = projectIds.includes(item.id);
+                            return (
+                              <label key={item.id} className="flex min-w-0 cursor-pointer items-center gap-2 text-sm text-fg">
+                                <Checkbox
+                                  checked={checked}
+                                  onCheckedChange={(on) => setProjectIds((prev) => on === true ? (prev.includes(item.id) ? prev : [...prev, item.id]) : prev.filter((id) => id !== item.id))}
+                                />
+                                <span className="truncate">{item.name}</span>
+                              </label>
+                            );
+                          })}
+                        </fieldset>
                       </SettingsRow>
                     )}
 
@@ -539,6 +558,38 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                       <Switch checked={capabilities.workbenchAdmin} onCheckedChange={(on) => setCapability('workbenchAdmin', on)} aria-label={t`工作台管理`} />
                     </SettingsRow>
                   </SettingsGroup>
+
+                  {delegations && delegations.some(item => item.state === 'active') && (
+                    <SettingsGroup title={t`后台委托`}>
+                      {delegations.filter(item => item.state === 'active').map((item) => (
+                        <SettingsRow
+                          key={item.id}
+                          title={item.goal}
+                          description={item.trigger.kind === 'schedule' ? t`定时 ${item.trigger.cron}` : item.trigger.kind === 'webhook' ? 'Webhook' : item.trigger.kind === 'plugin-event' ? item.trigger.topic : undefined}
+                        >
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            busy={endingDelegation === item.id}
+                            onClick={() => void (async () => {
+                              if (!await confirmDialog({ title: t`结束这项委托？`, detail: item.goal, confirmLabel: t`结束`, destructive: true })) return;
+                              setEndingDelegation(item.id);
+                              try {
+                                const ended = await api.endTeamDelegation(item.id);
+                                setDelegations(prev => prev?.map(entry => entry.id === ended.id ? ended : entry));
+                              } catch (error) {
+                                toast.error(errorMessage(error, t`无法结束`));
+                              } finally {
+                                setEndingDelegation(undefined);
+                              }
+                            })()}
+                          >
+                            <Trans>结束</Trans>
+                          </Button>
+                        </SettingsRow>
+                      ))}
+                    </SettingsGroup>
+                  )}
 
                   <SettingsGroup title={t`技能与工具`}>
                     <SettingsLinkRow title="Skill · MCP" value={extensionCount === undefined ? undefined : t`${extensionCount} 项`} onClick={openExtensions} />

@@ -153,3 +153,49 @@ it('keeps editing conversations with their flow across saves without merging pro
   expect(store.getSession('another').origin?.workflowEditorId).toBe('draft:another');
   expect(store.getSession('other').origin?.workflowEditorId).toBe('preset:review');
 });
+
+it('validates and captures WorkflowStart.references snapshots so entry steps render cleanly', async () => {
+  const { app, cookie, csrf, call, dispatch, projectDir, store, nativeBackends, contextReferences } = await boot();
+  await dispatch.close();
+  const catalog = nativeBackends.catalog;
+  const backends = await catalog.listBackends();
+  vi.spyOn(catalog, 'listBackends').mockResolvedValue(backends.map(item => ({ ...item, available: true })));
+  const project = store.createProject(projectDir, 'refs-project');
+  const source = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', title: 'Prior context' });
+  const createdAt = new Date().toISOString();
+  store.journal.append(source.id, [
+    { kind: 'user_message_chunk', nativeId: 'u1', turnId: 't1', at: createdAt, payload: {
+      type: 'user_message_chunk', nativeId: 'u1', nativeTurnId: 't1', createdAt,
+      data: { content: { type: 'text', text: 'Use SQLite WAL mode' } },
+    } },
+  ]);
+  const base = '/api/projects/' + project.id + '/workflows/runs';
+  const post = (body: unknown, features?: string) => app.inject({
+    method: 'POST', url: base,
+    headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf, ...(features !== undefined ? { 'x-riffet-features': features } : {}) },
+    payload: body as object,
+  });
+  const payload = {
+    requestId: 'with-refs',
+    input: 'Follow up',
+    plan: { name: 'Ref flow', steps: [{ id: 'entry', title: 'Entry', prompt: 'Check context', agent: 'codex' }] },
+    references: [{ kind: 'session', sessionId: source.id }],
+  };
+  // Missing client feature header must be rejected.
+  const denied = await post(payload, '');
+  expect(denied.statusCode).toBe(409);
+  // Missing/unknown source session must be rejected.
+  const missing = await post({ ...payload, requestId: 'missing-ref', references: [{ kind: 'session', sessionId: 'no-such-session' }] }, 'session-references-v1');
+  expect(missing.statusCode).toBeGreaterThanOrEqual(400);
+  // Valid reference captures snapshot for the entry step and renders without SESSION_REFERENCE_UNAVAILABLE.
+  const started = await post(payload, 'session-references-v1');
+  expect(started.statusCode, started.body).toBe(200);
+  const { id } = started.json();
+  const read = async () => (await call('GET', base + '/' + id)).json().run;
+  await vi.waitFor(async () => expect((await read()).attempts[0]).toMatchObject({ status: 'running', runId: expect.any(String) }));
+  const entryRun = store.getRun((await read()).attempts[0].runId);
+  expect(entryRun.native?.contextSnapshots).toHaveLength(1);
+  const rendered = await contextReferences.render(entryRun);
+  expect(rendered.text).toContain('riffet_session_references');
+  expect(rendered.text).toContain('Use SQLite WAL mode');
+});

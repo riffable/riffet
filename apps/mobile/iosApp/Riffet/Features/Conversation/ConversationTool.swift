@@ -54,33 +54,37 @@ struct ConversationTool: View {
     }
 
     var body: some View {
-        let tool = presentation
-        VStack(alignment: .leading, spacing: 0) {
-            if let activity = currentToolActivity(item: item) {
-                let state = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: 0)
-                toolRow(tool, activity: activity, activityState: state)
-            } else {
-                toolRow(tool, activity: nil, activityState: nil)
-            }
-            // A screenshot is the point of the call, so a folded row still shows it aligned to the text column.
-            if !tool.images.isEmpty && !isExpanded {
-                VStack(alignment: .leading, spacing: TranscriptRowMetrics.blockGap) {
-                    ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in
-                        ConversationToolImage(
-                            image: image,
-                            workbench: workbench,
-                            projectID: projectID,
-                            sessionID: item.event.sessionId,
-                            maxHeight: TranscriptRowMetrics.foldedImageMaxHeight
-                        )
-                    }
+        if AgentCallPresentationKt.isAgentCallToolItem(item: item) {
+            AgentCallCardView(item: item, workbench: workbench, stale: !active)
+        } else {
+            let tool = presentation
+            VStack(alignment: .leading, spacing: 0) {
+                if let activity = currentToolActivity(item: item) {
+                    let state = activityView(activity: activity, stopping: workbench.isStopping(activity: activity.id), nowMillis: 0)
+                    toolRow(tool, activity: activity, activityState: state)
+                } else {
+                    toolRow(tool, activity: nil, activityState: nil)
                 }
-                .padding(.leading, TranscriptRowMetrics.imageIndent)
-                .padding(.bottom, TranscriptRowMetrics.detailBottomPad)
+                // A screenshot is the point of the call, so a folded row still shows it aligned to the text column.
+                if !tool.images.isEmpty && !isExpanded {
+                    VStack(alignment: .leading, spacing: TranscriptRowMetrics.blockGap) {
+                        ForEach(Array(tool.images.enumerated()), id: \.offset) { _, image in
+                            ConversationToolImage(
+                                image: image,
+                                workbench: workbench,
+                                projectID: projectID,
+                                sessionID: item.event.sessionId,
+                                maxHeight: TranscriptRowMetrics.foldedImageMaxHeight
+                            )
+                        }
+                    }
+                    .padding(.leading, TranscriptRowMetrics.imageIndent)
+                    .padding(.bottom, TranscriptRowMetrics.detailBottomPad)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(.leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .multilineTextAlignment(.leading)
     }
 
     /// Something to open: details, or a background task's state.

@@ -101,6 +101,7 @@ struct ConversationView: View {
     @State private var pendingFind: (target: FindTarget, passes: Int)?
     /// How far the find bar reaches below the top bar; rows rest below it.
     @State private var findReach: CGFloat = 0
+    @State private var collaboration = ConversationCollaborationState()
     private let ledger = ConversationInteractionLedger.shared
     private var ledgerKey: String { "\(workbench.baseURL.absoluteString)|\(sessionID)" }
     private var session: Session? { (workbench.selected?.id == sessionID ? workbench.selected : nil) ?? workbench.listedSession(sessionID) }
@@ -371,7 +372,7 @@ struct ConversationView: View {
             // in the same update; only a page still shown after that update is the one in front.
             DispatchQueue.main.async { if presence.shown { workbench.visibleSessionID = sessionID } }
         }
-        .onDisappear { presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }
+        .onDisappear { presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }.modifier(ConversationCollaborationHost(workbench: workbench, sessionID: sessionID, collaboration: collaboration, openSession: sessionNavigator.open))
         .onChange(of: feedbackSource, initial: true) { _, _ in updateFeedback() }
         .onChange(of: feedbackVisible) { _, _ in updateFeedback() }
         .onChange(of: seenActivity, initial: true) { _, activity in
@@ -430,7 +431,7 @@ struct ConversationView: View {
                     onScrollInteraction: { workbench.setTranscriptScrolling($0, sessionID: sessionID, owner: probe) },
                     criticalRefreshRevision: rowRevision(workbench.presentation?.criticalRefreshRevision ?? 0, waitingForInteraction, interactionVersion,
                                                          submittedInteractionRevision, workbench.sendState.interrupting,
-                                                         workbench.loadingNewerHistory, workbench.newerHistoryError ?? ""),
+                                                         workbench.loadingNewerHistory, workbench.newerHistoryError ?? "", collaboration.agentCalls.revision),
                     requestedRefreshRevision: workbench.presentation?.requestedRefreshRevision,
                     onFeedbackVisibility: { feedbackRowVisible = $0 },
                     probe: probe,
@@ -702,7 +703,7 @@ struct ConversationView: View {
             loadingNewer: workbench.loadingNewerHistory, newerError: workbench.newerHistoryError,
             supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records,
             disclosureVersion: disclosureState.version, toolRunVersion: ConversationToolRunChoices.shared.version,
-            marksRevision: marksRevision
+            marksRevision: marksRevision, agentCallsRevision: collaboration.agentCalls.revision
         )
         if let cached = rowCache.hit(fingerprint: planFingerprint) {
             probe.entries = rowCache.cachedEntries
@@ -799,7 +800,7 @@ struct ConversationView: View {
                 let single = row as? TimelineRowSingle, let assistant = single.item as? TimelineItemAssistant { assistant } else { nil }
             let isMarked = assistantForMark.map { marks?.messageMark(sessionId: sessionID, item: $0) != nil } ?? false
             let canMark = assistantForMark.map { marks != nil && SessionMarksKt.markable(item: $0) } ?? false
-            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed, disclosureState: disclosureState), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision, isMarked, canMark)
+            let revision = rowRevision(ConversationRenderPlan.revision(entry, speed: speed, disclosureState: disclosureState), historySensitive ? !nearBottom : false, focusedRow ?? "", blockageRevision, isMarked, canMark, collaboration.agentCalls.rowRevision(for: entry))
             if let prose = TranscriptNativeRow.proseContent(entry, speed: speed, highlight: highlight, marked: isMarked, canMark: canMark) {
                 appendProse(entry.id, revision: revision, highlight: highlight, content: prose)
             } else if highlight == nil, let native = TranscriptNativeRow.make(
@@ -1018,6 +1019,7 @@ struct ConversationView: View {
                     // The reason sits above what it holds: the queued rows in the dock below it.
                     .padding(.bottom, RiffetMetrics.floatingGap)
             }
+            WorkflowRunDockRow(collaboration: collaboration)
             ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
                              openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
                              onSubmitted: interactionSubmitted,

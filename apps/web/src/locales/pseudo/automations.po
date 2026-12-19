@@ -12,6 +12,11 @@ msgstr ""
 msgid "{0} tokens"
 msgstr ""
 
+#. placeholder {0}: entry.commits
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "{0} 个提交"
+msgstr ""
+
 #. placeholder {0}: item.name
 #: src/app/automations/AutomationsPage.tsx
 msgid "{0} 的操作"
@@ -92,6 +97,10 @@ msgstr ""
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "Riffet 未运行"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "Worktree 交付"
 msgstr ""
 
 #: src/app/automations/automation.ts
@@ -497,6 +506,10 @@ msgstr ""
 msgid "可选方案"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "合并"
+msgstr ""
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "名称"
 msgstr ""
@@ -541,6 +554,10 @@ msgstr ""
 msgid "失败"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "实时对话"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "审查结果是否通过？"
 msgstr ""
@@ -576,6 +593,10 @@ msgid "已写入的改动会保留。"
 msgstr ""
 
 #: src/app/automations/workflows/RunDetails.tsx
+msgid "已合并"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
 msgstr ""
 
@@ -600,6 +621,14 @@ msgstr ""
 msgid "已核对导入的指令、执行者和权限"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已清理 {removed} 个 Worktree"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已清理 {removed} 个，跳过 {skipped} 个"
+msgstr ""
+
 #: src/app/automations/AutomationEditor.tsx
 #: src/app/automations/AutomationsPage.tsx
 msgid "已移除的项目"
@@ -616,6 +645,10 @@ msgstr ""
 
 #: src/app/automations/workflows/FlowParts.tsx
 msgid "已调整"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "已超时"
 msgstr ""
 
 #: src/app/automations/workflows/shared.tsx
@@ -809,6 +842,10 @@ msgstr ""
 msgid "搜索执行者"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "摘要"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "撤销"
 msgstr ""
@@ -929,12 +966,20 @@ msgstr ""
 msgid "无法更新自动化"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法清理 Worktree"
+msgstr ""
+
 #: src/app/automations/workflows/CollaborationPage.tsx
 msgid "无法识别这个协作文件"
 msgstr ""
 
 #: src/app/automations/AutomationEditor.tsx
 msgid "无法识别这个时间表达式"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法读取 Worktree"
 msgstr ""
 
 #: src/app/automations/workflows/shared.tsx
@@ -1001,6 +1046,10 @@ msgstr ""
 msgid "未保存"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "未合并且有未提交改动的 Worktree 会保留。"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "未命名协作"
 msgstr ""
@@ -1017,6 +1066,10 @@ msgstr ""
 msgid "未开始"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "未提交改动"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "本次使用"
 msgstr ""
@@ -1030,11 +1083,11 @@ msgid "权限"
 msgstr ""
 
 #: src/app/automations/workflows/StepForm.tsx
-msgid "条件、重复与通信"
+msgid "条件、重复与超时"
 msgstr ""
 
 #: src/app/automations/workflows/StepForm.tsx
-msgid "条件与重复"
+msgid "条件、重复与通信"
 msgstr ""
 
 #: src/app/automations/workflows/GraphInspectors.tsx
@@ -1047,6 +1100,10 @@ msgstr ""
 
 #: src/app/automations/workflows/CollaborationLibrary.tsx
 msgid "查看协作方式"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "查看改动"
 msgstr ""
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
@@ -1093,6 +1150,10 @@ msgstr ""
 
 #: src/app/automations/workflows/graphOps.ts
 msgid "步骤标识重复。"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "步骤耗时与用量"
 msgstr ""
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
@@ -1220,6 +1281,18 @@ msgstr ""
 msgid "添加项目后可以发起协作。"
 msgstr ""
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理未使用 Worktree"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "清理未使用 Worktree？"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "版本"
 msgstr ""
@@ -1271,6 +1344,10 @@ msgstr ""
 
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "目标步骤会收到来源步骤的结果。"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "视图"
 msgstr ""
 
 #: src/app/automations/SendLater.tsx
@@ -1425,6 +1502,10 @@ msgstr ""
 
 #: src/app/automations/SendLater.tsx
 msgid "请选择晚于当前的时间"
+msgstr ""
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "超时（分钟）"
 msgstr ""
 
 #: src/app/automations/QuickCreate.tsx
@@ -1609,6 +1690,10 @@ msgstr ""
 #: src/app/automations/workflows/ProposalChanges.tsx
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "默认"
+msgstr ""
+
+#: src/app/automations/workflows/StepForm.tsx
+msgid "默认 30"
 msgstr ""
 
 #: src/app/automations/AutomationEditor.tsx

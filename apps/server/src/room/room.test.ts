@@ -219,7 +219,7 @@ describe('RoomService', () => {
       },
     };
 
-    const sentPrompts: Array<{ sessionId: string; text: string; origin?: SessionOrigin }> = [];
+    const sentPrompts: Array<{ sessionId: string; text: string; origin?: SessionOrigin; approval?: string }> = [];
     const cancelled: Array<{ sessionId: string; runId: string }> = [];
 
     const catalog: NativeBackendCatalogEntry[] = [
@@ -253,11 +253,12 @@ describe('RoomService', () => {
         sentPrompts.push({ sessionId: accepted.session.id, text, origin });
         return accepted.session;
       },
-      message(sessionId: string, text: string, commandId: string): Run {
+      message(sessionId: string, text: string, commandId: string, options?: { approval?: string }): Run {
         const session = store.getSession(sessionId);
         const input: NativeRunInput = { text, attachmentIds: [], context: [] };
-        const run = store.acceptNativeRun(sessionId, commandId, input, { model: session.model, mode: session.mode, approval: session.approval });
-        sentPrompts.push({ sessionId, text });
+        const approval = options?.approval !== undefined ? options.approval : session.approval;
+        const run = store.acceptNativeRun(sessionId, commandId, input, { model: session.model, mode: session.mode, approval });
+        sentPrompts.push({ sessionId, text, approval });
         return run;
       },
     };
@@ -406,6 +407,123 @@ describe('RoomService', () => {
     const mainRunDuringGuest = store.acceptNativeRun(mainSession.id, 'c-main-sym', { text: '主会话看看 Codex 在干嘛', attachmentIds: [], context: [] }, { mode: 'agent' });
     const symRender = await service.renderForMain(mainRunDuringGuest, mainRunDuringGuest.native!.input);
     expect(symRender.text).toContain('正在处理中');
+    service.close();
+  });
+
+  it('refuses to fall back when a member pinned to traex is unavailable, and enforces read-only on reused parallel seats', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-room-guard-'));
+    dirs.push(dir);
+    const store = new Store(':memory:');
+    const project = store.createProject(dir, 'Guard Project');
+    const mainSession = store.createSession({ projectId: project.id, kind: 'native', title: 'Main', backendId: 'claude', backendProfileId: 'default' });
+    const traexMember = {
+      id: 'm-traex', name: 'TRAE Member', projectId: project.id, scope: { kind: 'project' as const, projectIds: [project.id] },
+      target: { backendId: 'traex' as const }, capabilities: { workspace: true, orchestrate: false, workbenchAdmin: false },
+      description: '', instructions: '', dispatch: 'edits' as const, dailyRuns: 30, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const approvals: Array<string | undefined> = [];
+    const catalog: NativeBackendCatalogEntry[] = [
+      {
+        backendId: 'claude', label: 'Claude', available: true, models: [],
+        profiles: [{ id: 'default', backendId: 'claude', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'claude', label: 'Claude', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true },
+      },
+      {
+        backendId: 'codex', label: 'Codex', available: true, models: [],
+        profiles: [{ id: 'default', backendId: 'codex', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'codex', label: 'Codex', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true, consultPermission: 'read-only' },
+      },
+      {
+        backendId: 'traex', label: 'TRAE', available: false, models: [],
+        profiles: [{ id: 'default', backendId: 'traex', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'traex', label: 'TRAE', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true, consultPermission: 'read-only' },
+      },
+    ];
+    const timeline: RoomTimelineReader = {
+      ready: async () => undefined, outline: () => ({ turns: [] }), turnText: () => undefined, page: () => ({ rows: [] }),
+      outputs: () => ({ items: [], total: 0 }), subscribe: () => () => {},
+    };
+    const service = new RoomService({
+      store, timeline,
+      team: () => ({ find: id => id === traexMember.id ? traexMember as never : undefined }),
+      agents: async () => catalog,
+      capabilities: async id => catalog.find(c => c.backendId === id)?.capabilities,
+      cancel: () => {}, label: id => id,
+      orchestration: {
+        async start(body, text, origin, ids) {
+          approvals.push(body.approval);
+          return store.createNativeSubmission(ids.sessionId, { projectId: body.projectId, title: body.title, backendId: body.backendId, backendProfileId: body.backendProfileId, approval: body.approval, origin }, ids.commandId, { text, attachmentIds: [], context: [] }).session;
+        },
+        message(sessionId, text, commandId, options) {
+          approvals.push(options?.approval);
+          const s = store.getSession(sessionId);
+          return store.acceptNativeRun(sessionId, commandId, { text, attachmentIds: [], context: [] }, { model: s.model, mode: s.mode, approval: options?.approval ?? s.approval });
+        },
+      },
+    });
+    await expect(service.send(mainSession.id, { commandId: 'm1', text: '@TRAE hello', targets: [{ backendId: 'traex', memberId: traexMember.id, label: 'TRAE' }] })).rejects.toMatchObject({ code: 'AGENT_UNAVAILABLE' });
+    // First solo turn opens Codex seat without read-only restriction.
+    const t1 = await service.send(mainSession.id, { commandId: 'c1', text: '@Codex check', targets: [{ backendId: 'codex', label: 'Codex' }] });
+    seedNativeRun(store, t1.turns[0]!.seatRunId, ['queued'], { delivery: 'observed', nativeMessageId: 'm1', nativeTurnId: 't1' }, { state: 'completed' });
+    // Parallel fan-out reusing the same seat MUST enforce consultPermission ('read-only').
+    const t2 = await service.send(mainSession.id, { commandId: 'c2', text: '@Codex @Claude compare', includeMain: true, targets: [{ backendId: 'codex', label: 'Codex' }] });
+    expect(store.getRun(t2.turns[0]!.seatRunId).native?.config.approval).toBe('read-only');
+    expect(approvals.at(-2)).toBe('read-only');
+    service.close();
+  });
+
+  it('restores default approval on subsequent solo turns after an initial parallel fan-out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'riffet-room-approval-'));
+    dirs.push(dir);
+    const store = new Store(':memory:');
+    const project = store.createProject(dir, 'Approval Project');
+    const mainSession = store.createSession({ projectId: project.id, kind: 'native', title: 'Main', backendId: 'claude', backendProfileId: 'default' });
+    const approvals: Array<string | undefined> = [];
+    const catalog: NativeBackendCatalogEntry[] = [
+      {
+        backendId: 'claude', label: 'Claude', available: true, models: [],
+        profiles: [{ id: 'default', backendId: 'claude', name: 'Default', isDefault: true }],
+        capabilities: { backendId: 'claude', label: 'Claude', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true, supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false, modes: [], supportsPermissionSelection: true, permissions: [], supportsInterrupt: true, supportsSteer: true },
+      },
+      {
+        backendId: 'codex', label: 'Codex', available: true, models: [],
+        profiles: [{ id: 'default', backendId: 'codex', name: 'Default', isDefault: true }],
+        capabilities: {
+          backendId: 'codex', label: 'Codex', interactionTransport: 'protocol', supportsResume: true, supportsHistory: true,
+          supportsRiffetTools: true, supportsStandingMember: true, supportsModelSelection: true, supportsModeSelection: false,
+          modes: [], supportsPermissionSelection: true,
+          permissions: [{ id: 'read-only', label: 'Read-only' }, { id: 'full-access', label: 'Full access' }],
+          defaultPermission: 'full-access', consultPermission: 'read-only', supportsInterrupt: true, supportsSteer: true,
+        },
+      },
+    ];
+    const timeline: RoomTimelineReader = {
+      ready: async () => undefined, outline: () => ({ turns: [] }), turnText: () => undefined, page: () => ({ rows: [] }),
+      outputs: () => ({ items: [], total: 0 }), subscribe: () => () => {},
+    };
+    const service = new RoomService({
+      store, timeline,
+      agents: async () => catalog,
+      capabilities: async id => catalog.find(c => c.backendId === id)?.capabilities,
+      cancel: () => {}, label: id => id,
+      orchestration: {
+        async start(body, text, origin, ids) {
+          approvals.push(body.approval);
+          return store.createNativeSubmission(ids.sessionId, { projectId: body.projectId, title: body.title, backendId: body.backendId, backendProfileId: body.backendProfileId, approval: body.approval, origin }, ids.commandId, { text, attachmentIds: [], context: [] }).session;
+        },
+        message(sessionId, text, commandId, options) {
+          approvals.push(options?.approval);
+          const s = store.getSession(sessionId);
+          return store.acceptNativeRun(sessionId, commandId, { text, attachmentIds: [], context: [] }, { model: s.model, mode: s.mode, approval: options?.approval ?? s.approval });
+        },
+      },
+    });
+    const t1 = await service.send(mainSession.id, { commandId: 'p1', text: '@Codex @Claude compare', includeMain: true, targets: [{ backendId: 'codex', label: 'Codex' }] });
+    expect(store.getRun(t1.turns[0]!.seatRunId).native?.config.approval).toBe('read-only');
+    seedNativeRun(store, t1.turns[0]!.seatRunId, ['queued'], { delivery: 'observed', nativeMessageId: 'm1', nativeTurnId: 't1' }, { state: 'completed' });
+    const t2 = await service.send(mainSession.id, { commandId: 'p2', text: '@Codex apply fix', targets: [{ backendId: 'codex', label: 'Codex' }] });
+    expect(store.getRun(t2.turns[0]!.seatRunId).native?.config.approval).toBe('full-access');
+    expect(approvals.at(-1)).toBe('full-access');
     service.close();
   });
 });

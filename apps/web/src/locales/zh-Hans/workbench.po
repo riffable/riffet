@@ -56,6 +56,12 @@ msgstr "{0} 离线"
 msgid "{0} 离线，重连后可发送"
 msgstr "{0} 离线，重连后可发送"
 
+#. placeholder {0}: boundProjectNames[0]
+#. placeholder {1}: boundProjectNames.length
+#: src/app/team/MemberConfigDialog.tsx
+msgid "{0} 等 {1} 个项目"
+msgstr "{0} 等 {1} 个项目"
+
 #. placeholder {0}: label(failure.backendId)
 #: src/app/ImportSessionDialog.tsx
 msgid "{0} 读取失败"
@@ -1175,6 +1181,11 @@ msgstr "安装和启停影响连接这台服务器的所有客户端"
 msgid "完成"
 msgstr "完成"
 
+#. placeholder {0}: item.trigger.cron
+#: src/app/team/MemberConfigDialog.tsx
+msgid "定时 {0}"
+msgstr "定时 {0}"
+
 #: src/app/plugins/PluginClientPreview.tsx
 msgctxt "plugin-client-preview"
 msgid "客户端"
@@ -2271,6 +2282,10 @@ msgstr "无法确认授权状态"
 msgid "无法离开当前页面"
 msgstr "无法离开当前页面"
 
+#: src/app/team/MemberConfigDialog.tsx
+msgid "无法结束"
+msgstr "无法结束"
+
 #: src/app/plugins/PluginPageView.tsx
 msgid "无法读取"
 msgstr "无法读取"
@@ -3139,6 +3154,14 @@ msgstr "终端面板"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定项目"
 msgstr "绑定项目"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束"
+msgstr "结束"
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "结束这项委托？"
+msgstr "结束这项委托？"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "给其他会话发消息"

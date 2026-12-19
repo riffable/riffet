@@ -145,6 +145,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const inboxOpen = useNav((state) => state.inboxOpen);
   const tasksOpen = useNav((state) => state.tasksOpen);
   const collaborationsOpen = useNav(state => state.collaborationsOpen);
+  const collaborationProjectId = useNav(state => state.collaborationProjectId);
+  const collaborationRunId = useNav(state => state.collaborationRunId);
+  const collaborationDefId = useNav(state => state.collaborationDefId);
   const collaboration = useUi(state => state.collaboration);
   useEffect(() => {
     if (!collaborationsOpen && collaboration) ui.set({ collaboration: undefined });
@@ -1079,8 +1082,15 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       />
     );
   } else if (collaborationsOpen) {
-    const close = () => nav.back(() => nav.set({ collaborationsOpen: false }));
-    content = <CollaborationPage key={collaboration?.visitId ?? 'library'} {...collaboration}
+    const close = () => nav.back(() => nav.set({ collaborationsOpen: false, collaborationProjectId: undefined, collaborationRunId: undefined, collaborationDefId: undefined }));
+    content = <CollaborationPage key={collaboration?.visitId ?? 'library'}
+      projectId={collaboration?.projectId ?? collaborationProjectId}
+      sessionId={collaboration?.sessionId}
+      runId={collaboration?.runId ?? collaborationRunId}
+      definitionId={collaboration?.draft?.definition?.id ?? collaborationDefId}
+      create={collaboration?.create}
+      draft={collaboration?.draft}
+      participants={collaboration?.participants}
       onUse={collaboration?.onUse ? plan => { collaboration.onUse?.(plan); close(); } : undefined}
       onClose={close} onOpenSession={openSessionById} onToggleSidebar={desktop ? expandSidebar : openMobileSidebar} />;
   } else if (automationsOpen) {
