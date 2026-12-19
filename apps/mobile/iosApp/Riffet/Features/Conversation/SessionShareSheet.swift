@@ -467,7 +467,7 @@ final class SessionShareModel {
         let generation = statusGeneration
         do {
             let firstRead = status == nil
-            let value = try await api.shareStatus(sessionId: sessionID, fresh: fresh)
+            let value = try await api.shareStatus(sessionId: sessionID, fresh: fresh, publisher: nil)
             guard generation == statusGeneration, !Task.isCancelled else { return }
             status = value
             share = value.share
@@ -530,7 +530,7 @@ final class SessionShareModel {
             default:
                 selection = ShareSelection(mode: "all", count: nil, turnIds: nil, nativeChatId: nil)
             }
-            let body = ShareDraftRequest(selection: selection, appearance: nil, author: author ? KotlinBoolean(bool: true) : nil)
+            let body = ShareDraftRequest(selection: selection, appearance: nil, author: author ? KotlinBoolean(bool: true) : nil, publisher: nil)
             let value = try await api.shareDraft(sessionId: sessionID, body: body, onProgress: nil)
             draft = value
             previewURL = api.resolveUrl(path: value.previewUrl, query: [])
@@ -557,7 +557,7 @@ final class SessionShareModel {
         writing = true
         error = nil
         do {
-            let result = try await api.publishShare(sessionId: sessionID, draftId: draft.id, expiryDays: Int32(expiryDays))
+            let result = try await api.publishShare(sessionId: sessionID, draftId: draft.id, expiryDays: Int32(expiryDays), publisher: nil)
             share = result
             self.draft = nil
             previewURL = nil

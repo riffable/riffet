@@ -431,3 +431,59 @@ it('returns shared allowed actions for local previews, busy and uncertain writes
   publisher('other.pages');
   expect(await service.status(session.id)).toMatchObject({ blocker: { code: 'SHARE_PUBLISHER_UNAVAILABLE' }, share: { id: share.id } });
 });
+
+it('lets a new or cancelled share pick another enabled publisher per request without changing the default', async () => {
+  const { deps, options, session, host: firstHost } = await setup();
+  let secondRemote: PublishedPreview | undefined;
+  const secondHost: SharePublisher = {
+    label: 'Cloud pages', audience: 'Signed-in members',
+    capability: vi.fn(async () => ({ available: true, username: 'member', profile: 'acct_123' })),
+    deploy: vi.fn(async (_directory, alias) => secondRemote = { id: 'app_1', url: `https://cloud.example.com/${alias}/`, expiresAt: new Date(Date.now() + 86400_000).toISOString() }),
+    find: vi.fn(async () => secondRemote),
+    remove: vi.fn(async () => { secondRemote = undefined; }),
+    verify: vi.fn(async () => true),
+  };
+  const all: OwnedSharePublisher[] = [
+    { owner: 'acme.pages', publisher: firstHost },
+    { owner: 'acme.cloud', publisher: secondHost },
+  ];
+  deps.plugins = {
+    sharePublisher: (owner: string) => all.find(item => item.owner === owner),
+    sharePublishers: () => all,
+    defaultSharePublisher: () => all[0],
+    refresh: async () => undefined,
+    appearanceSources: () => [],
+  };
+  const service = new ShareService(deps, options);
+  cleanup.push(async () => { await service.settled(); service.close(); });
+
+  // Status, draft, and publish can target the non-default publisher without touching defaultSharePublisher.
+  const secondStatus = await service.status(session.id, false, 'acme.cloud');
+  expect(secondStatus).toMatchObject({
+    capability: { available: true, username: 'member', profile: 'acct_123', publisher: { id: 'acme.cloud', label: 'Cloud pages' } },
+    actions: { preview: true, publish: true },
+  });
+  const secondDraft = await service.draft(session.id, false, { publisher: 'acme.cloud' });
+  await expect(service.publish(session.id, secondDraft.id, 30, 'acme.pages')).rejects.toMatchObject({ code: 'SHARE_PUBLISHER_CHANGED' });
+  const published = await service.publish(session.id, secondDraft.id, 30, 'acme.cloud');
+  await service.settled();
+  expect(service.get(session.id)).toMatchObject({ state: 'published', publisher: 'acme.cloud', username: 'member', profile: 'acct_123' });
+  expect(secondHost.deploy).toHaveBeenCalledTimes(1);
+  expect(firstHost.deploy).not.toHaveBeenCalled();
+
+  // An active share cannot switch publishers until cancelled.
+  await expect(service.draft(session.id, false, { publisher: 'acme.pages' })).rejects.toMatchObject({ code: 'SHARE_PUBLISHER_CHANGED' });
+  expect((await service.status(session.id, false, 'acme.pages')).capability.publisher?.id).toBe('acme.cloud');
+
+  // Once cancelled, the session can switch to another publisher (and account) with a fresh alias.
+  await service.remove(published.id);
+  await service.settled();
+  const afterRemove = await service.status(session.id, false, 'acme.pages');
+  expect(afterRemove).toMatchObject({ capability: { available: true, username: 'owner', publisher: { id: 'acme.pages' } }, actions: { preview: true, publish: true } });
+  const switchedDraft = await service.draft(session.id, false, { publisher: 'acme.pages' });
+  const republished = await service.publish(session.id, switchedDraft.id, 30, 'acme.pages');
+  await service.settled();
+  expect(republished.alias).not.toBe(published.alias);
+  expect(service.get(session.id)).toMatchObject({ state: 'published', publisher: 'acme.pages', username: 'owner' });
+  expect(firstHost.deploy).toHaveBeenCalledTimes(1);
+});

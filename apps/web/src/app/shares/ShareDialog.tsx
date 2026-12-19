@@ -80,6 +80,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const owner = useLists((state) => state.owner);
   const hasOwner = Boolean(owner?.name || owner?.avatar);
   const [author, setAuthor] = useState(false);
+  const [selectedPublisher, setSelectedPublisher] = useState<string>();
   const [checking, setChecking] = useState(!pdf);
   const [share, setShare] = useState<SessionShare | null>();
   const [draft, setDraft] = useState<ShareDraft>();
@@ -110,7 +111,13 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const printFrame = useRef<HTMLIFrameElement>(null);
   const printWaiter = useRef<((outcome: 'ready' | 'error' | 'aborted') => void) | undefined>(undefined);
   const loadingStatus = !pdf && (checking || share === undefined && !error);
-  const accountName = [capability?.username, capability?.profile].filter(Boolean).join(' · ');
+  const publisher = capability?.publisher;
+  const audience = publisher?.audience;
+  const activeShare = Boolean(share && (share.state !== 'removed' || share.operation));
+  const publishers = capability?.publishers;
+  const canChoosePublisher = !pdf && !activeShare && Boolean(publishers && publishers.length > 1);
+  const requestedPublisher = activeShare ? undefined : selectedPublisher;
+  const accountName = [publisher?.label, capability?.username, capability?.profile].filter(Boolean).join(' · ');
   const now = useNow(open && (loadingStatus || busy || Boolean(draft && !previewLoaded && !previewFailed)));
 
   useEffect(() => {
@@ -123,6 +130,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     const readRevision = ++statusRevision.current;
     const controller = new AbortController();
     setPrintStatus('idle');
+    setSelectedPublisher(undefined);
     setChecking(true); setShare(undefined); setDraft(undefined); setPreviewLoaded(false); setPreviewFailed(false); setError(''); setBusy(false); setProgress(undefined); setStartedAt(Date.now());
     actionBusy.current = false;
     publishIntent.current = undefined;
@@ -171,10 +179,12 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       if (actionBusy.current || reading) return;
       reading = true;
       const readRevision = ++statusRevision.current;
-      void shares.status(sessionId).then(value => {
+      const requested = requestedPublisher;
+      void shares.status(sessionId, false, undefined, requested).then(value => {
         if (!current || readRevision !== statusRevision.current) return;
         setStatus(previous => previous?.share && value.share && value.share.updatedAt < previous.share.updatedAt ? previous : value);
         setShare(previous => previous && value.share && value.share.updatedAt < previous.updatedAt ? previous : value.share);
+        if (!requested && !(value.share && (value.share.state !== 'removed' || value.share.operation))) setSelectedPublisher(undefined);
         reportPublishOutcome(value.share);
       }).catch(reason => {
         if (current && readRevision === statusRevision.current) setError(errorMessage(reason, t`无法读取分享状态`));
@@ -182,7 +192,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     };
     pollStatusRef.current = poll;
     return () => { current = false; pollStatusRef.current = () => {}; };
-  }, [statusPollEnabled, sessionId, share?.operation]);
+  }, [statusPollEnabled, sessionId, share?.operation, requestedPublisher]);
 
   useEffect(() => {
     if (!open || !draft) return;
@@ -212,7 +222,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     return () => window.clearTimeout(timer);
   }, [open, draft, previewLoaded, previewFailed, previewRevision, pdf]);
 
-  const execute = async (action?: (signal: AbortSignal) => Promise<void>, fresh = false, refreshStatus = true) => {
+  const execute = async (action?: (signal: AbortSignal) => Promise<void>, fresh = false, refreshStatus = true, publisherOverride?: string) => {
     if (actionBusy.current) return;
     actionBusy.current = true;
     statusRevision.current += 1;
@@ -225,8 +235,13 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       await action?.(controller.signal);
       if (generation !== epoch.current || controller.signal.aborted || pdf || !refreshStatus) return;
       const readRevision = ++statusRevision.current;
-      const value = await shares.status(sessionId, fresh, controller.signal);
-      if (generation === epoch.current && readRevision === statusRevision.current) { setStatus(value); setShare(value.share); reportPublishOutcome(value.share); }
+      const requested = publisherOverride ?? requestedPublisher;
+      const value = await shares.status(sessionId, fresh, controller.signal, requested);
+      if (generation === epoch.current && readRevision === statusRevision.current) {
+        setStatus(value); setShare(value.share);
+        if (!requested && !(value.share && (value.share.state !== 'removed' || value.share.operation))) setSelectedPublisher(undefined);
+        reportPublishOutcome(value.share);
+      }
     }
     catch (reason) { if (generation === epoch.current && !controller.signal.aborted) { publishIntent.current = undefined; setError(errorMessage(reason, pdf ? t`PDF 导出失败` : t`分享操作失败`)); void syncThemeLibrary(); } }
     finally { if (generation === epoch.current) { if (fresh) setChecking(false); setBusy(false); setProgress(undefined); actionBusy.current = false; actionAbort.current = undefined; } }
@@ -247,12 +262,16 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       toast.success(intent === 'update' ? t`分享链接已更新` : t`分享链接已创建`);
     }
   };
-  const publisher = capability?.publisher;
-  const audience = publisher?.audience;
   const localOnly = pdf || Boolean(capability && !publisher);
   const pending = busy || Boolean(share?.operation && share.operation !== 'uncertain');
   const published = share?.state === 'published' && share.url;
   const canRemove = status?.actions.remove;
+  const switchPublisher = (next: string) => {
+    if (!next || next === (selectedPublisher ?? publisher?.id) || pending || checking) return;
+    setSelectedPublisher(next);
+    setDraft(undefined); setPreviewLoaded(false); setPreviewFailed(false);
+    void execute(undefined, false, true, next);
+  };
   const selection: ShareSelection = selectionMode === 'selected'
     ? { mode: 'selected', turnIds: selectedTurnIds, ...(turnCatalog?.nativeChatId ? { nativeChatId: turnCatalog.nativeChatId } : {}) }
     : selectionMode === 'recent' ? { mode: 'recent', count: recentCount } : { mode: 'all' };
@@ -264,13 +283,13 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     setPrintStatus('idle');
     setProgress({ stage: localOnly ? 'history' : 'auth' });
     const value = await (pdf ? shares.printDraft : shares.draft)(sessionId, value => { if (generation === epoch.current && !signal.aborted) setProgress(value); }, signal, selection, { themeId: appearance.themeId, mode: appearance.mode, ...(themeOption(appearance.themeId)?.builtin === false ? { themeRevision: themeOption(appearance.themeId)!.revision } : {}),
-      ...(effective.uiFont ? { uiFont: effective.uiFont.id } : {}), ...(effective.monoFont ? { monoFont: effective.monoFont.id } : {}), ...(effective.background ? { background: effective.background.id } : {}) }, hasOwner && author);
+      ...(effective.uiFont ? { uiFont: effective.uiFont.id } : {}), ...(effective.monoFont ? { monoFont: effective.monoFont.id } : {}), ...(effective.background ? { background: effective.background.id } : {}) }, hasOwner && author, pdf ? undefined : requestedPublisher);
     if (generation === epoch.current && !signal.aborted) { setDraft(value); setPreviewLoaded(false); setPreviewFailed(false); setPreviewStartedAt(Date.now()); }
   });
   const publish = () => draft && execute(async () => {
     const generation = epoch.current;
     publishIntent.current = published ? 'update' : 'create';
-    const result = await shares.publish(sessionId, draft.id, expiryDays);
+    const result = await shares.publish(sessionId, draft.id, expiryDays, requestedPublisher);
     if (generation === epoch.current) { setPrintStatus('idle'); setShare(result); setDraft(undefined); reportPublishOutcome(result); }
   });
   const print = () => execute(async signal => {
@@ -349,6 +368,14 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
           </div>}
           {!draft && <div className="space-y-4">
             <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-4 max-sm:grid-cols-1 max-sm:gap-y-2">
+              {canChoosePublisher && <>
+                <label htmlFor="share-publisher" className="text-sm text-fg-2"><Trans>发布到</Trans></label>
+                <div className="min-w-0 space-y-1">
+                  <Select id="share-publisher" label={t`发布到`} value={selectedPublisher ?? publisher?.id ?? ''} disabled={pending || checking} onChange={switchPublisher}
+                    options={publishers!.map(item => ({ value: item.id, label: item.label }))} />
+                  {audience && <p className="text-xs text-fg-3">{audience}</p>}
+                </div>
+              </>}
               <label htmlFor="share-selection-mode" className="text-sm text-fg-2">{pdf ? <Trans>导出范围</Trans> : <Trans>分享范围</Trans>}</label>
               <div className="flex min-w-0 items-center gap-2">
                 <Select id="share-selection-mode" label={pdf ? t`导出范围` : t`分享范围`} value={selectionMode} disabled={pending} onChange={setSelectionMode}

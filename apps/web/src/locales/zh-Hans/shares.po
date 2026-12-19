@@ -101,6 +101,7 @@ msgstr "刷新"
 msgid "发布中…"
 msgstr "发布中…"
 
+#: src/app/shares/ShareDialog.tsx
 #: src/app/shares/SharesSection.tsx
 msgid "发布到"
 msgstr "发布到"

@@ -9,7 +9,7 @@ import type { SessionShare, ShareCapability, ShareDraft, ShareDraftProgress, Sha
 import type { OwnedSharePublisher } from '../plugins/registry.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { BUILTIN_THEME_PALETTES } from '../../../../packages/contracts/src/index.js';
-import { AppError } from '../errors.js';
+import { AppError, requireString } from '../errors.js';
 import { captureShareSnapshot, shareTurnCatalog } from './capture.js';
 import { buildSharePackage } from './package.js';
 import { codexGeneratedImageHomes } from '../compat.js';
@@ -41,6 +41,10 @@ function readShare(json: string): ShareRecord {
   const value = JSON.parse(json) as ShareRecord;
   // A row that names no publisher matches none, so it is listed but cannot be updated or cancelled.
   return { ...value, publisher: value.publisher ?? '' };
+}
+/** A cancelled share without a pending operation no longer owns a remote page, so a new share can choose another publisher. */
+function isActiveShare(share?: ShareRecord): share is ShareRecord {
+  return Boolean(share && (share.state !== 'removed' || share.operation));
 }
 function draftPublisher(draft: DraftRecord): string | undefined { return draft.username ? draft.publisher : undefined; }
 function operationError(error: unknown): string {
@@ -93,10 +97,12 @@ export class ShareService {
       ...(choices.length > 1 ? { publishers: choices.map(item => ({ id: item.owner, label: item.publisher.label, audience: item.publisher.audience })) } : {}),
     };
   }
-  async status(sessionId: string, fresh = false): Promise<ShareStatus> {
+  async status(sessionId: string, fresh = false, requestedPublisher?: string): Promise<ShareStatus> {
     this.deps.store.getSession(sessionId);
     const share = this.bySession(sessionId);
-    const capability = await this.capability(fresh, share?.publisher);
+    const active = isActiveShare(share) ? share : undefined;
+    const requested = active ? active.publisher : (requestedPublisher?.trim() || undefined);
+    const capability = await this.capability(fresh, requested);
     const actions = { preview: false, publish: false, remove: false, reconcile: false, retry: false };
     const result: ShareStatus = { capability, share: share ? this.publicShare(share) : null, actions };
     const block = (code: string, message: string, params?: TextParams) => {
@@ -106,11 +112,11 @@ export class ShareService {
     if (this.closed || this.locks.has(sessionId) || (share?.operation && share.operation !== 'uncertain')) return block('SHARE_BUSY', 'A share operation is already running');
     if (!capability.publisher) {
       actions.preview = !share?.operation;
-      return share ? block('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled') : result;
+      return active ? block('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled') : result;
     }
-    if (share && share.publisher !== capability.publisher.id) return block('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled');
+    if (requested && requested !== capability.publisher.id) return block('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled');
     if (!capability.available || !capability.username) return block('SHARE_UNAVAILABLE', capability.message ?? 'Sharing is unavailable', { reason: capability.reason ?? 'unavailable' });
-    if (share && (share.username !== capability.username || (share.profile ?? '') !== (capability.profile ?? ''))) return block('SHARE_ACCOUNT_CHANGED', 'Switch to the publishing account', { reason: 'switch', username: share.username });
+    if (active && (active.username !== capability.username || (active.profile ?? '') !== (capability.profile ?? ''))) return block('SHARE_ACCOUNT_CHANGED', 'Switch to the publishing account', { reason: 'switch', username: active.username });
     actions.remove = Boolean(share && (share.operation === 'uncertain' || share.state !== 'removed') && (share.state === 'published' || share.url || share.previewId || share.deploymentId));
     if (share?.operation === 'uncertain') {
       actions.reconcile = true;
@@ -183,12 +189,13 @@ export class ShareService {
   private check(publisher: SharePublisher, fresh: boolean): Promise<ShareCapability> {
     return publisher.capability({ fresh }).catch((): ShareCapability => ({ available: false, reason: 'unavailable', message: '无法检查分享能力' }));
   }
-  /** For an existing share, the publisher that published it; otherwise the default one. */
-  private publisher(share?: ShareRecord): OwnedSharePublisher {
+  /** For an existing share, the publisher that published it; for a new share, the requested publisher or the default one. */
+  private publisher(share?: ShareRecord, owner?: string): OwnedSharePublisher {
     const { plugins } = this.deps;
-    const owned = share ? plugins.sharePublisher(share.publisher) : plugins.defaultSharePublisher();
+    const requested = share ? share.publisher : owner;
+    const owned = requested !== undefined ? plugins.sharePublisher(requested) : plugins.defaultSharePublisher();
     if (owned) return owned;
-    if (share && plugins.defaultSharePublisher()) throw new AppError('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled', 409);
+    if (requested !== undefined && plugins.defaultSharePublisher()) throw new AppError('SHARE_PUBLISHER_UNAVAILABLE', 'The integration that published this share is not enabled', 409);
     throw new AppError('SHARE_UNAVAILABLE', 'Sharing is unavailable', 400, undefined, { reason: 'no_publisher' });
   }
   private async identity(publisher: SharePublisher, expected?: { username?: string; profile?: string }, fresh = true, signal?: AbortSignal): Promise<ShareIdentity> {
@@ -223,12 +230,13 @@ export class ShareService {
     if (!VALID_ID.test(draftId)) throw new AppError('INVALID_SHARE_DRAFT', 'The share preview is invalid');
     return join(this.draftsRoot, draftId, 'public');
   }
-  async draft(sessionId: string, allowOutsideRead = false, options: { onProgress?: (progress: ShareDraftProgress) => void; signal?: AbortSignal; selection?: unknown; appearance?: unknown; author?: unknown; localOnly?: boolean } = {}): Promise<ShareDraft> {
+  async draft(sessionId: string, allowOutsideRead = false, options: { onProgress?: (progress: ShareDraftProgress) => void; signal?: AbortSignal; selection?: unknown; appearance?: unknown; author?: unknown; publisher?: unknown; localOnly?: boolean } = {}): Promise<ShareDraft> {
     const parsed = ShareSelectionSchema.safeParse(options.selection ?? { mode: 'all' });
     if (!parsed.success) throw new AppError('INVALID_SHARE_SELECTION', 'Choose a valid share range');
     const selection: ShareSelection = parsed.data;
     const appearance = this.appearance(options.appearance);
     if (options.author !== undefined && typeof options.author !== 'boolean') throw new AppError('INVALID_SHARE_AUTHOR', 'Choose whether to show the sharer');
+    const requestedPublisher = options.publisher !== undefined ? requireString(options.publisher, 'publisher', 64).trim() : undefined;
     const showAuthor = options.author === true;
     const unlock = this.lock(sessionId);
     let draftId: string | undefined;
@@ -242,12 +250,17 @@ export class ShareService {
       // Printing is independent of the remote publisher, its account and any unconfirmed write.
       const existing = options.localOnly ? undefined : this.bySession(sessionId);
       if (existing?.operation) throw new AppError('SHARE_UNCONFIRMED', 'Reconcile the previous share operation first', 409);
+      const active = isActiveShare(existing) ? existing : undefined;
+      if (active && requestedPublisher && requestedPublisher !== active.publisher) {
+        throw new AppError('SHARE_PUBLISHER_CHANGED', 'The publishing target changed; generate the preview again', 409);
+      }
       // With no publisher enabled at all a draft is a local preview only.
-      const current = !options.localOnly && this.deps.plugins.defaultSharePublisher() ? this.publisher(existing) : undefined;
+      const targetOwner = active ? undefined : requestedPublisher;
+      const current = !options.localOnly && (active || targetOwner || this.deps.plugins.defaultSharePublisher()) ? this.publisher(active, targetOwner) : undefined;
       let identity: Pick<DraftRecord, 'username' | 'profile' | 'publisher'> = {};
       if (current) {
         progress({ stage: 'auth' });
-        identity = { ...await this.identity(current.publisher, existing, false, options.signal), publisher: current.owner };
+        identity = { ...await this.identity(current.publisher, active, false, options.signal), publisher: current.owner };
       }
       progress({ stage: 'history' });
       const snapshot = await (this.options.capture ?? captureShareSnapshot)(this.deps, sessionId, { selection, signal: options.signal });
@@ -287,8 +300,9 @@ export class ShareService {
   async previewDirectory(draftId: string): Promise<string> { await this.readDraft(draftId); return this.packageDir(draftId); }
   async previewExpiresAt(draftId: string): Promise<number> { return Date.parse((await this.readDraft(draftId)).capturedAt) + DRAFT_TTL; }
 
-  async publish(sessionId: string, draftId: string, expiryDays: number): Promise<SessionShare> {
+  async publish(sessionId: string, draftId: string, expiryDays: number, requestedPublisher?: string): Promise<SessionShare> {
     if (!Number.isInteger(expiryDays) || ![7, 30, 90, 365].includes(expiryDays)) throw new AppError('INVALID_SHARE_EXPIRY', 'The share expiry is invalid');
+    const target = requestedPublisher !== undefined ? requireString(requestedPublisher, 'publisher', 64).trim() : undefined;
     const existing = this.bySession(sessionId);
     if (existing?.operation === 'publishing' && existing.pending?.draftId === draftId && this.active.has(existing.id)) return this.publicShare(existing);
     const unlock = this.lock(sessionId);
@@ -299,14 +313,17 @@ export class ShareService {
       if (draft.sessionId !== sessionId) throw new AppError('SHARE_DRAFT_MISMATCH', 'The share preview belongs to another conversation', 409, undefined, { reason: 'session' });
       if (draft.localOnly) throw new AppError('INVALID_SHARE_DRAFT', 'The share preview is invalid', 409);
       if (existing?.operation) throw new AppError('SHARE_UNCONFIRMED', 'Reconcile the previous share operation first', 409);
-      const current = this.publisher(existing);
+      const active = isActiveShare(existing) ? existing : undefined;
+      if (target && draftPublisher(draft) !== target) throw new AppError('SHARE_PUBLISHER_CHANGED', 'The publishing target changed; generate the preview again', 409);
+      const current = this.publisher(active, active ? undefined : (target ?? draftPublisher(draft)));
       if (draftPublisher(draft) !== current.owner) throw new AppError('SHARE_PUBLISHER_CHANGED', 'The publishing target changed; generate the preview again', 409);
-      const identity = await this.identity(current.publisher, existing ?? draft);
+      const identity = await this.identity(current.publisher, active ?? draft);
       if (draft.username !== identity.username || (draft.profile ?? '') !== (identity.profile ?? '')) throw new AppError('SHARE_ACCOUNT_CHANGED', 'The account changed; generate the preview again', 409, undefined, { reason: 'changed' });
       // A repeated successful request is a receipt lookup, not another remote publish.
-      if (existing?.state === 'published' && existing.publishedHash === draft.hash) return this.publicShare(existing);
+      if (active?.state === 'published' && active.publishedHash === draft.hash) return this.publicShare(active);
       const shareId = existing?.id ?? id();
-      const share: ShareRecord = { ...(existing ?? { id: shareId, sessionId, alias: `riffet-${shareId}`, state: 'unpublished' as const }),
+      const base = active ?? { id: shareId, sessionId, alias: `riffet-${existing ? id() : shareId}`, state: 'unpublished' as const };
+      const share: ShareRecord = { ...base,
         ...identity, publisher: current.owner, title: draft.title, updatedAt: now(), operation: 'publishing', error: undefined,
         pending: { kind: 'publish', draftId, hash: draft.hash, capturedAt: draft.capturedAt, expiryDays, appearance: draft.appearance ?? DEFAULT_APPEARANCE, author: draft.author ?? false } };
       this.save(share);

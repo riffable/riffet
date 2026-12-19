@@ -29,3 +29,4 @@
 | 侧栏任务看板入口与自定义侧栏统一排序 | done | todo | done | done | `docs/guide/mac-scope.md` | 2026-12-18 |
 | 经互联服务器直达对端 Web 配置页 | done | todo | n/a | n/a | `apps/macos/Riffet/Services/WebHandoff.swift` | 2026-12-18 |
 | 工作室（Code Studio）原生界面 | done | todo | n/a | n/a | `docs/CODE-STUDIO.md` | 2026-12-18 |
+| 分享会话弹窗内按次选择发布插件 | done | done | todo | todo | `apps/web/src/app/shares/ShareDialog.tsx` | 2026-12-19 |

@@ -22,7 +22,12 @@ data class ShareSelection(
 )
 
 @Serializable
-data class ShareDraftRequest(val selection: ShareSelection? = null, val appearance: ShareAppearanceRequest? = null, val author: Boolean? = null)
+data class ShareDraftRequest(
+    val selection: ShareSelection? = null,
+    val appearance: ShareAppearanceRequest? = null,
+    val author: Boolean? = null,
+    val publisher: String? = null,
+)
 
 @Serializable
 data class SharePublisherInfo(val id: String, val label: String, val audience: String)

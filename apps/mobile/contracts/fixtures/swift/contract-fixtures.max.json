@@ -11,7 +11,8 @@
       "monoFont": "text",
       "background": "text"
     },
-    "author": true
+    "author": true,
+    "publisher": "text"
   },
   "ShareDraftRequest#$.selection=branch1": {
     "selection": {
@@ -26,7 +27,8 @@
       "monoFont": "text",
       "background": "text"
     },
-    "author": true
+    "author": true,
+    "publisher": "text"
   },
   "ShareDraftRequest#$.selection=branch2": {
     "selection": {
@@ -44,7 +46,8 @@
       "monoFont": "text",
       "background": "text"
     },
-    "author": true
+    "author": true,
+    "publisher": "text"
   },
   "ShareDraftRequest#$.appearance.mode=light": {
     "selection": {
@@ -58,7 +61,8 @@
       "monoFont": "text",
       "background": "text"
     },
-    "author": true
+    "author": true,
+    "publisher": "text"
   },
   "ShareDraftRequest#$.appearance.mode=dark": {
     "selection": {
@@ -72,7 +76,8 @@
       "monoFont": "text",
       "background": "text"
     },
-    "author": true
+    "author": true,
+    "publisher": "text"
   },
   "ShareCapability": {
     "available": true,

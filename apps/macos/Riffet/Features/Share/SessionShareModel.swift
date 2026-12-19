@@ -24,7 +24,16 @@ final class SessionShareModel {
     var previewExpired = false
     var previewRevision = 0
     private(set) var purpose: SessionSharePurpose = .link
+    private(set) var selectedPublisher: String?
     var canPreview: Bool { api != nil && (purpose == .pdf || status?.actions.preview == true) }
+    var hasActiveShare: Bool {
+        guard let share = status?.share else { return false }
+        return share.state != "removed" || share.operation != nil
+    }
+    var canChoosePublisher: Bool {
+        purpose == .link && !hasActiveShare && (status?.capability.publishers?.count ?? 0) > 1
+    }
+    private var requestedPublisher: String? { hasActiveShare ? nil : selectedPublisher }
 
     @ObservationIgnored private var api: RiffetApi?
     @ObservationIgnored private var sessionId = ""
@@ -42,6 +51,7 @@ final class SessionShareModel {
         self.purpose = purpose
         status = nil
         turns = nil
+        selectedPublisher = nil
         checking = purpose == .link
         guard api != nil else {
             checking = false
@@ -74,6 +84,7 @@ final class SessionShareModel {
         poll = nil
         turnRead = nil
         api = nil
+        selectedPublisher = nil
         busy = false
         generating = false
         loadingTurns = false
@@ -89,10 +100,12 @@ final class SessionShareModel {
         let epoch = lifetime
         statusRead += 1
         let read = statusRead
+        let requested = requestedPublisher
         do {
-            let value = try await api.shareStatus(sessionId: sessionId, fresh: fresh)
+            let value = try await api.shareStatus(sessionId: sessionId, fresh: fresh, publisher: requested)
             guard epoch == lifetime, read == statusRead, !Task.isCancelled else { return }
             status = value
+            if requested == nil, !hasActiveShare { selectedPublisher = nil }
             error = ""
         } catch {
             guard epoch == lifetime, read == statusRead, !Task.isCancelled else { return }
@@ -127,11 +140,15 @@ final class SessionShareModel {
         previewExpired = false
     }
 
-    /// A draft is bound to the publisher it was captured for, so changing the default drops it.
-    func setDefaultPublisher(_ id: String) {
-        guard let api, status?.share == nil, status?.capability.publisher?.id != id, !busy else { return }
+    /// A draft is bound to the publisher it was captured for, so changing the target drops it
+    /// and re-checks capability for this share without changing the global default.
+    func selectPublisher(_ id: String) {
+        guard canChoosePublisher, (selectedPublisher ?? status?.capability.publisher?.id) != id, !busy else { return }
+        selectedPublisher = id
         clearDraft()
-        perform { _, _ in _ = try await api.setDefaultSharePublisher(id: id) }
+        checking = true
+        error = ""
+        Task { await refresh() }
     }
 
     func cancelGeneration() {
@@ -152,7 +169,8 @@ final class SessionShareModel {
         previewExpired = false
         generating = true
         perform { epoch, request in
-            let body = ShareDraftRequest(selection: selection, appearance: appearance, author: author ? KotlinBoolean(bool: true) : nil)
+            let targetPublisher = self.purpose == .link ? self.requestedPublisher : nil
+            let body = ShareDraftRequest(selection: selection, appearance: appearance, author: author ? KotlinBoolean(bool: true) : nil, publisher: targetPublisher)
             let progress: (ShareDraftProgress) -> Void = { stage in
                 Task { @MainActor in
                     guard self.lifetime == epoch, self.generation == request else { return }
@@ -173,7 +191,8 @@ final class SessionShareModel {
 
     func publish(days: Int) {
         guard let api, let draft, previewReady, status?.actions.publish == true, !busy else { return }
-        perform { _, _ in _ = try await api.publishShare(sessionId: self.sessionId, draftId: draft.id, expiryDays: Int32(days)) }
+        let targetPublisher = requestedPublisher
+        perform { _, _ in _ = try await api.publishShare(sessionId: self.sessionId, draftId: draft.id, expiryDays: Int32(days), publisher: targetPublisher) }
     }
 
     func remove() {

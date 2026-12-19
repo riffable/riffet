@@ -6,8 +6,8 @@ import { HttpError } from './errors';
 
 const post = (body?: unknown): RequestInit => ({ method: 'POST', ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
 
-const prepareDraft = (route: 'draft' | 'print') => async (sessionId: string, onProgress?: (progress: ShareDraftProgress) => void, signal?: AbortSignal, selection?: ShareSelection, appearance?: ShareAppearanceRequest, author?: boolean): Promise<ShareDraft> => {
-  const response = await requestResponse(`${sessionShareUrl(sessionId)}/${route}`, { ...post({ ...(selection ? { selection } : {}), ...(appearance ? { appearance } : {}), ...(author ? { author } : {}) }), headers: { Accept: 'application/x-ndjson' }, signal });
+const prepareDraft = (route: 'draft' | 'print') => async (sessionId: string, onProgress?: (progress: ShareDraftProgress) => void, signal?: AbortSignal, selection?: ShareSelection, appearance?: ShareAppearanceRequest, author?: boolean, publisher?: string): Promise<ShareDraft> => {
+  const response = await requestResponse(`${sessionShareUrl(sessionId)}/${route}`, { ...post({ ...(selection ? { selection } : {}), ...(appearance ? { appearance } : {}), ...(author ? { author } : {}), ...(publisher ? { publisher } : {}) }), headers: { Accept: 'application/x-ndjson' }, signal });
   if (!(response.headers.get('content-type') ?? '').includes('application/x-ndjson')) return response.json() as Promise<ShareDraft>;
   if (!response.body) throw new Error(i18n._(msg`预览连接已中断，请重试`));
   const reader = response.body.getReader();
@@ -44,14 +44,19 @@ export const shares = {
   /** Of `publisher` when it is enabled, else of the one new shares use. */
   capability: (fresh = false, signal?: AbortSignal, publisher?: string) =>
     request<ShareCapability>(shareCapabilityUrl(fresh, publisher), { signal }),
-  status: (sessionId: string, fresh = false, signal?: AbortSignal) => request<ShareStatus>(`${sessionShareUrl(sessionId)}/status${fresh ? '?fresh=true' : ''}`, { signal }),
+  status: (sessionId: string, fresh = false, signal?: AbortSignal, publisher?: string) => {
+    const query = new URLSearchParams();
+    if (fresh) query.set('fresh', 'true');
+    if (publisher) query.set('publisher', publisher);
+    return request<ShareStatus>(`${sessionShareUrl(sessionId)}/status${query.size ? `?${query}` : ''}`, { signal });
+  },
   list: () => request<SessionShare[]>(sharesListUrl()),
   get: (sessionId: string, signal?: AbortSignal) => request<SessionShare | null>(sessionShareUrl(sessionId), { signal }),
   turns: (sessionId: string, signal?: AbortSignal) => request<ShareTurnCatalog>(`${sessionShareUrl(sessionId)}/turns`, { signal }),
   draft: prepareDraft('draft'),
   /** A local print preview, independent of a configured publisher or publishing account. */
   printDraft: prepareDraft('print'),
-  publish: (sessionId: string, draftId: string, expiryDays: number) => request<SessionShare>(sessionShareUrl(sessionId), post({ draftId, expiryDays })),
+  publish: (sessionId: string, draftId: string, expiryDays: number, publisher?: string) => request<SessionShare>(sessionShareUrl(sessionId), post({ draftId, expiryDays, ...(publisher ? { publisher } : {}) })),
   remove: (id: string) => request<SessionShare>(shareRecordUrl(id), { method: 'DELETE' }),
   reconcile: (id: string) => request<SessionShare>(`${shareRecordUrl(id)}/reconcile`, post()),
   retry: (id: string) => request<SessionShare>(`${shareRecordUrl(id)}/retry`, post()),

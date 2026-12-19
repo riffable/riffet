@@ -14,7 +14,7 @@ export const ShareAppearanceRequestSchema = z.object({
   monoFont: z.string().min(1).max(160).optional(),
   background: z.string().min(1).max(160).optional(),
 });
-export const ShareDraftRequestSchema = z.object({ selection: ShareSelectionSchema.optional(), appearance: ShareAppearanceRequestSchema.optional(), author: z.boolean().optional() });
+export const ShareDraftRequestSchema = z.object({ selection: ShareSelectionSchema.optional(), appearance: ShareAppearanceRequestSchema.optional(), author: z.boolean().optional(), publisher: z.string().min(1).max(64).optional() });
 const SharePublisherInfoSchema = z.object({ id: z.string(), label: z.string(), audience: z.string() });
 export const ShareCapabilitySchema = z.object({
   available: z.boolean(),

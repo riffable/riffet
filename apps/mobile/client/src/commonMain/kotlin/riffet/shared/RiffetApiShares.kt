@@ -16,8 +16,13 @@ private fun shareSessionPath(id: String) = "/api/sessions/${id.enc()}/share"
 private fun sharePath(id: String) = "/api/shares/${id.enc()}"
 
 @Throws(Exception::class)
-suspend fun RiffetApi.shareStatus(sessionId: String, fresh: Boolean = false): ShareStatus =
-    get("${shareSessionPath(sessionId)}/status", if (fresh) listOf("fresh" to "true") else emptyList()).decode()
+suspend fun RiffetApi.shareStatus(sessionId: String, fresh: Boolean = false, publisher: String? = null): ShareStatus {
+    val query = buildList {
+        if (fresh) add("fresh" to "true")
+        if (!publisher.isNullOrBlank()) add("publisher" to publisher)
+    }
+    return get("${shareSessionPath(sessionId)}/status", query).decode()
+}
 
 @Throws(Exception::class)
 suspend fun RiffetApi.shares(): List<SessionShare> = get("/api/shares").decode()
@@ -66,8 +71,12 @@ private suspend fun RiffetApi.shareDraftAt(path: String, body: ShareDraftRequest
     }
 
 @Throws(Exception::class)
-suspend fun RiffetApi.publishShare(sessionId: String, draftId: String, expiryDays: Int): SessionShare =
-    post(shareSessionPath(sessionId), buildJsonObject { put("draftId", draftId); put("expiryDays", expiryDays) }).decode()
+suspend fun RiffetApi.publishShare(sessionId: String, draftId: String, expiryDays: Int, publisher: String? = null): SessionShare =
+    post(shareSessionPath(sessionId), buildJsonObject {
+        put("draftId", draftId)
+        put("expiryDays", expiryDays)
+        if (!publisher.isNullOrBlank()) put("publisher", publisher)
+    }).decode()
 
 @Throws(Exception::class)
 suspend fun RiffetApi.removeShare(id: String): SessionShare = delete(sharePath(id)).decode()

@@ -41,3 +41,5 @@ DSH 分享沿用官方历史读取器，以保留 fork 继承、格式迁移和�
 ## 客户端状态
 
 `GET /api/sessions/:id/share/status` 返回 `ShareStatus`：能力、已有分享、阻塞原因和可用动作（`preview`、`publish`、`remove`、`reconcile`、`retry`）。动作由服务端统一计算，客户端只叠加本地 busy 和预览是否就绪；写入接口仍会重新校验。
+
+多个发布插件同时启用时，未分享或已取消分享的会话可在分享弹窗里按次选择发布目标：`GET /api/sessions/:id/share/status`、`POST /api/sessions/:id/share/draft` 和 `POST /api/sessions/:id/share` 都接受可选 `publisher`，只作用于本次分享而不改动全局默认发布插件；已有活跃分享（未撤销或仍有进行中操作）仍绑定原发布插件，撤销后再次发布才允许切换并生成新别名。

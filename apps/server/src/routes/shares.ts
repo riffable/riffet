@@ -18,7 +18,7 @@ const PREVIEW_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'un
 export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, service = new ShareService(deps)): void {
   app.get<{ Querystring: { fresh?: string; publisher?: string } }>('/api/shares/capability', request => service.capability(request.query.fresh === 'true', request.query.publisher));
   app.get('/api/shares', async () => service.list());
-  app.get<{ Params: { id: string }; Querystring: { fresh?: string } }>('/api/sessions/:id/share/status', request => service.status(request.params.id, request.query.fresh === 'true'));
+  app.get<{ Params: { id: string }; Querystring: { fresh?: string; publisher?: string } }>('/api/sessions/:id/share/status', request => service.status(request.params.id, request.query.fresh === 'true', request.query.publisher));
   app.get<{ Params: { id: string } }>('/api/sessions/:id/share', async request => service.get(request.params.id));
   app.get<{ Params: { id: string } }>('/api/sessions/:id/share/turns', async (request, reply) => {
     const controller = new AbortController();
@@ -27,12 +27,13 @@ export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, servi
     try { return await service.turns(request.params.id, controller.signal); }
     finally { reply.raw.off('close', close); }
   });
-  for (const [path, localOnly] of [['draft', false], ['print', true]] as const) app.post<{ Params: { id: string }; Body: { selection?: unknown; appearance?: unknown; author?: unknown } | undefined }>(`/api/sessions/:id/share/${path}`, async (request, reply) => {
+  for (const [path, localOnly] of [['draft', false], ['print', true]] as const) app.post<{ Params: { id: string }; Body: { selection?: unknown; appearance?: unknown; author?: unknown; publisher?: unknown } | undefined }>(`/api/sessions/:id/share/${path}`, async (request, reply) => {
     const allowOutsideRead = deps.allowOutsideRead(request.headers);
     const selection = request.body?.selection;
     const appearance = request.body?.appearance;
     const author = request.body?.author;
-    if (!request.headers.accept?.includes('application/x-ndjson')) return service.draft(request.params.id, allowOutsideRead, { selection, appearance, author, localOnly });
+    const publisher = request.body?.publisher;
+    if (!request.headers.accept?.includes('application/x-ndjson')) return service.draft(request.params.id, allowOutsideRead, { selection, appearance, author, publisher, localOnly });
     // Keep progress on the authenticated mutation itself: no separate job, polling or replay.
     const controller = new AbortController();
     const send = (event: ShareDraftEvent) => {
@@ -48,7 +49,7 @@ export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, servi
     const close = () => { controller.abort(); clearInterval(heartbeat); deps.streams.delete(reply.raw); unwatch(); };
     reply.raw.once('close', close);
     try {
-      const draft = await service.draft(request.params.id, allowOutsideRead, { selection, appearance, author, localOnly, signal: controller.signal, onProgress: progress => send({ type: 'progress', progress }) });
+      const draft = await service.draft(request.params.id, allowOutsideRead, { selection, appearance, author, publisher, localOnly, signal: controller.signal, onProgress: progress => send({ type: 'progress', progress }) });
       send({ type: 'ready', draft });
     } catch (error) {
       if (!controller.signal.aborted) send({ type: 'error', message: error instanceof AppError ? error.message : '无法生成分享预览',
@@ -58,10 +59,11 @@ export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, servi
       if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
     }
   });
-  app.post<{ Params: { id: string }; Body: { draftId?: unknown; expiryDays?: unknown } }>('/api/sessions/:id/share', async (request, reply) => {
+  app.post<{ Params: { id: string }; Body: { draftId?: unknown; expiryDays?: unknown; publisher?: unknown } }>('/api/sessions/:id/share', async (request, reply) => {
     const days = request.body?.expiryDays ?? 30;
     if (typeof days !== 'number') throw new AppError('INVALID_SHARE_EXPIRY', 'The share expiry is invalid');
-    const share = await service.publish(request.params.id, requireString(request.body?.draftId, 'draftId', 32), days);
+    const publisher = request.body?.publisher !== undefined ? requireString(request.body.publisher, 'publisher', 64) : undefined;
+    const share = await service.publish(request.params.id, requireString(request.body?.draftId, 'draftId', 32), days, publisher);
     return reply.code(share.operation ? 202 : 200).send(share);
   });
   app.delete<{ Params: { id: string } }>('/api/shares/:id', async (request, reply) => {

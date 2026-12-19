@@ -24,6 +24,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The built-in Browser plugin now shares one default profile across projects and quick chats so sign-ins carry over automatically, while letting agents open ephemeral isolated tabs with per-tab dark mode, mobile and network emulation. It also adds readable article snapshots, incremental diffs, Set-of-Mark annotated screenshots with coordinate fallback, native dialog and file-chooser support, full network and performance inspection, and live error banners, new-tab buttons and non-blocking frame decoding in the web and Mac panels.
 - The built-in Phone Screen plugin in the web side panel lets you view and control a paired Android phone on either its main screen or a hidden background virtual screen, with real-time H.264 streaming, live latency display, direct touch and drag, Chinese and Unicode text paste, a searchable app launcher, and quick hardware controls (back, home, recents, volume, rotation, screenshot, and power). Finance and payment apps remain blocked from background control.
 - Paired Android devices now support on-device plugins bridged to the workbench and Agents, including notification forwarding, automatic ad-skipping and screen-rule automation (with GKD subscription import, presets, and per-app rules), and numbered Set-of-Mark overlays on phone screenshots.
+- When multiple share publisher plugins are enabled, the web and Mac share dialogs let you choose the publishing target per share without changing the global default.
 
 ### Mac
 

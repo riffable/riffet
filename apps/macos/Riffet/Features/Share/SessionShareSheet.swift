@@ -36,7 +36,13 @@ struct SessionShareSheet: View {
     }
     private var hasOwner: Bool { workbench.owner.map { ($0.name?.isEmpty == false) || $0.avatar != nil } ?? false }
     private var validSelection: Bool { selectionMode != "selected" || !selected.isEmpty && model.turns != nil && !model.loadingTurns }
-    private var formKey: String { "\(selectionMode)|\(recentCount)|\(selected.sorted().joined(separator: ","))|\(themeId)|\(mode)|\(showAuthor)" }
+    private var formKey: String { "\(model.selectedPublisher ?? "")|\(selectionMode)|\(recentCount)|\(selected.sorted().joined(separator: ","))|\(themeId)|\(mode)|\(showAuthor)" }
+    private var accountLabel: String {
+        [model.status?.capability.publisher?.label, model.status?.capability.username]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
     private var controlsDisabled: Bool { model.busy || model.checking || refreshing || printer.printing }
     private var notice: String? {
         if !model.error.isEmpty { return model.error }
@@ -97,11 +103,11 @@ struct SessionShareSheet: View {
                                        options: [7, 30, 90, 365].map { ($0, String(localized: "\($0) 天")) })
                             }
                         }
-                        if model.status?.share == nil, let publishers = model.status?.capability.publishers, publishers.count > 1 {
+                        if model.canChoosePublisher, let publishers = model.status?.capability.publishers {
                             field("发布到") {
                                 choice("发布到", selection: Binding(
-                                    get: { model.status?.capability.publisher?.id ?? "" },
-                                    set: { model.setDefaultPublisher($0) }
+                                    get: { model.selectedPublisher ?? model.status?.capability.publisher?.id ?? "" },
+                                    set: { model.selectPublisher($0) }
                                 ), options: publishers.map { ($0.id, $0.label) })
                             }
                         }
@@ -279,8 +285,8 @@ struct SessionShareSheet: View {
             } else if model.busy || model.status?.blocker?.code == "SHARE_BUSY" {
                 Spinner()
                 Text(model.progress)
-            } else if let username = model.status?.capability.username {
-                Text(username).lineLimit(1).truncationMode(.middle)
+            } else if !accountLabel.isEmpty {
+                Text(accountLabel).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
             if model.generating {

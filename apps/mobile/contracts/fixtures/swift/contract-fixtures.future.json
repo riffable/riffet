@@ -14,6 +14,7 @@
       "futureField": 4
     },
     "author": true,
+    "publisher": "text",
     "futureField": 4
   },
   "ShareDraftRequest#$.selection=branch1": {
@@ -32,6 +33,7 @@
       "futureField": 4
     },
     "author": true,
+    "publisher": "text",
     "futureField": 4
   },
   "ShareDraftRequest#$.selection=branch2": {
@@ -53,6 +55,7 @@
       "futureField": 4
     },
     "author": true,
+    "publisher": "text",
     "futureField": 4
   },
   "ShareDraftRequest#$.appearance.mode=light": {
@@ -70,6 +73,7 @@
       "futureField": 4
     },
     "author": true,
+    "publisher": "text",
     "futureField": 4
   },
   "ShareDraftRequest#$.appearance.mode=dark": {
@@ -87,6 +91,7 @@
       "futureField": 4
     },
     "author": true,
+    "publisher": "text",
     "futureField": 4
   },
   "ShareCapability": {

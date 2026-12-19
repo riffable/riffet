@@ -41,6 +41,8 @@ export interface ShareDraftRequest {
   appearance?: ShareAppearanceRequest;
   /** Show the owner's name and avatar on the page; read from the owner profile when the draft is built. */
   author?: boolean;
+  /** Target share publisher plugin id for a new share; ignored when updating an active share. */
+  publisher?: string;
 }
 
 /** A frozen reading copy. Provider configuration and untouched protocol payloads never belong here. */
