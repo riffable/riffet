@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { WORKBENCH_APPEARANCE_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
 import { localRequest, type Auth } from '../auth.js';
 import { AppError } from '../errors.js';
+import { linkWebOfRequest } from '../links/socket.js';
 import type { WorkbenchAppearance } from '../riffet-mcp/workbench-appearance.js';
 
 interface WorkbenchAppearanceRoutes {
@@ -19,7 +20,7 @@ export function registerWorkbenchAppearanceRoutes(app: FastifyInstance, { auth, 
       const owner = auth.authenticate(request);
       const origin = request.headers.origin;
       // Workbench document proofs depend on the browser enforcing the workbench's opener policy.
-      if (!origin || owner.kind !== 'cookie' || (!origin.startsWith('https://') && !localRequest(request))) {
+      if (!origin || owner.kind !== 'cookie' || (!origin.startsWith('https://') && !localRequest(request) && !linkWebOfRequest(request.raw))) {
         throw new AppError('WORKBENCH_UNAVAILABLE', 'Open the Riffet Web workbench to use this connection', 403);
       }
     },

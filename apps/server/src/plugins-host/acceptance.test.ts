@@ -13,8 +13,9 @@ import { createApp } from '../app.js';
 // Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
 // run through the HTTP API of a real app, the way a user or the CLI would.
 
-// Remote requests that reach the plugin-specific local-only guards have already passed transport authorization.
+// Encrypted remote requests pass transport authorization; unencrypted ones lack `admin`.
 const trustedRemote = '192.0.2.9';
+const untrustedRemote = '192.0.2.10';
 const examples = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../../examples/plugins');
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -178,13 +179,12 @@ describe('the sample packages, installed through the HTTP API', () => {
     expect(JSON.parse(await readFile(join(stateDir, 'plugins.json'), 'utf8')).development).toEqual({});
   });
 
-  it('uninstalls environment development packages through the authenticated local management route', async () => {
+  it('uninstalls environment development packages through encrypted administrator sessions and rejects unencrypted remote callers', async () => {
     const pkg = join(examples, 'graphite-theme');
     const { app, call, row, stateDir } = await boot([pkg], undefined, true);
     const selected = await row('example.graphite-theme');
     expect(selected).toMatchObject({ source: 'development', developmentPath: expect.any(String) });
     const url = '/api/integrations/example.graphite-theme?' + new URLSearchParams({ source: 'development', path: selected.developmentPath! });
-    // A caller cannot label a development target as installed to bypass its local-only guard.
     expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=installed', undefined, {}, trustedRemote)).statusCode).toBe(404);
     expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=development&path=/not-a-known-plugin')).statusCode).toBe(404);
     expect((await call('DELETE', '/api/integrations/example.graphite-theme?source=builtin')).statusCode).toBe(400);
@@ -192,17 +192,18 @@ describe('the sample packages, installed through the HTTP API', () => {
     const before = await readFile(join(pkg, 'riffet-plugin.json'), 'utf8');
     expect((await app.inject({ method: 'DELETE', url, headers: { host: '127.0.0.1:4317' } })).statusCode).toBe(401);
     expect((await call('DELETE', url, undefined, { 'x-csrf-token': '' })).statusCode).toBe(403);
-    const remoteHeaders: Record<string, string>[] = [{ 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' }, { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' }, { 'tailscale-user-login': 'remote@example.com' }];
-    for (const headers of remoteHeaders) {
-      const denied = await call('DELETE', url, undefined, headers);
+    // Unencrypted non-loopback requests lack `admin` and cannot manage development packages.
+    for (const options of [
+      { headers: { 'x-forwarded-for': '203.0.113.9' } },
+      { remoteAddress: untrustedRemote },
+    ]) {
+      const denied = await call('DELETE', url, undefined, options.headers ?? {}, options.remoteAddress);
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error.code).toBe('PLUGIN_DEVELOPMENT_LOCAL_ONLY');
+      expect(denied.json().error.code).toBe('INSECURE_CONNECTION_READ_ONLY');
     }
-    const remote = await call('DELETE', url, undefined, {}, trustedRemote);
-    expect(remote.statusCode).toBe(403);
-    expect(remote.json().error.code).toBe('PLUGIN_DEVELOPMENT_LOCAL_ONLY');
     expect(await row('example.graphite-theme')).toMatchObject({ source: 'development' });
-    expect((await call('DELETE', url)).statusCode).toBe(200);
+    // An encrypted remote administrator session (e.g. trusted network / HTTPS proxy) can manage development packages.
+    expect((await call('DELETE', url, undefined, {}, trustedRemote)).statusCode).toBe(200);
     expect(await row('example.graphite-theme')).toBeUndefined();
     expect(await readFile(join(pkg, 'riffet-plugin.json'), 'utf8')).toBe(before);
     await app.close();
@@ -490,7 +491,7 @@ describe('explicitly trusted local installations', () => {
     expect(JSON.stringify(logs)).not.toContain('private-fixture-token');
   });
 
-  it('keeps manifest trust claims isolated, accepts explicit local upload trust and rejects remote trust changes', async () => {
+  it('keeps manifest trust claims isolated, allows explicit trust over encrypted admin sessions and rejects unencrypted remote callers', async () => {
     const { call, upload, row } = await boot([], undefined, true);
     const fixture = await localPackage('acme.trust-request', '1.0.0', `
       export default { activate() { return { status: async () => ({ state: 'ready', message: String(process.pid) }) }; } };
@@ -502,23 +503,41 @@ describe('explicitly trusted local installations', () => {
     expect(isolated.status?.message).not.toBe(String(process.pid));
     expect(isolated.installed!.versions[0]!.trusted).toBeUndefined();
 
-    const proxied = await call('POST', '/api/integrations/install', { path: fixture.directory, grant: [], trusted: true }, { 'x-forwarded-for': '192.0.2.10', 'x-forwarded-proto': 'https' });
-    expect(proxied.statusCode).toBe(403);
-    expect(proxied.json().error.code).toBe('PLUGIN_PATH_INSTALL_LOCAL_ONLY');
-    const conflict = await call('POST', '/api/integrations/install', { path: fixture.directory, grant: [], trusted: true });
+    // Unencrypted remote requests lack `admin` and cannot install from path or submit trusted uploads.
+    const insecurePath = await call('POST', '/api/integrations/install', { path: fixture.directory, grant: [], trusted: true }, { 'x-forwarded-for': '192.0.2.10' });
+    expect(insecurePath.statusCode).toBe(403);
+    expect(insecurePath.json().error.code).toBe('INSECURE_CONNECTION_READ_ONLY');
+    expect((await call('GET', '/api/integrations/market', undefined, {}, untrustedRemote)).json().trustedAllowed).toBe(false);
+    const conflict = await call('POST', '/api/integrations/install', { path: fixture.directory, grant: [], trusted: true }, { 'x-forwarded-for': '192.0.2.10', 'x-forwarded-proto': 'https' });
     expect(conflict.statusCode).toBe(409);
     expect(conflict.json().error.code).toBe('PLUGIN_TRUST_CONFLICT');
     expect((await row('acme.trust-request')).installed!.versions[0]!.trusted).toBeUndefined();
     expect((await call('DELETE', '/api/integrations/acme.trust-request')).statusCode).toBe(200);
-    const remoteRequests: Array<{ remoteAddress?: string; headers?: Record<string, string> }> = [{ remoteAddress: trustedRemote }, { headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' } }, { headers: { 'tailscale-user-login': 'remote@example.com' } }];
-    for (const options of remoteRequests) {
+
+    const insecureRequests: Array<{ remoteAddress?: string; headers?: Record<string, string> }> = [
+      { remoteAddress: untrustedRemote },
+      { headers: { 'x-forwarded-for': '203.0.113.9' } },
+      { headers: { forwarded: 'for=203.0.113.9' } },
+    ];
+    for (const options of insecureRequests) {
       const rejected = await upload(fixture.archive, [], 'trust.tgz', { trusted: 'true' }, options);
       expect(rejected.statusCode).toBe(403);
-      expect(rejected.json().error.code).toBe('PLUGIN_TRUST_LOCAL_ONLY');
+      expect(rejected.json().error.code).toBe('INSECURE_CONNECTION_READ_ONLY');
     }
-    const trusted = await upload(fixture.archive, [], 'trust.tgz', { trusted: 'true' });
-    expect(trusted.statusCode).toBe(200);
-    expect(await row('acme.trust-request')).toMatchObject({ status: { message: String(process.pid) }, installed: { versions: [{ trusted: true }] } });
+
+    // Encrypted remote administrator sessions (trusted network, HTTPS proxy, Tailscale Serve) can confirm trust.
+    const encryptedRequests: Array<{ remoteAddress?: string; headers?: Record<string, string> }> = [
+      { remoteAddress: trustedRemote },
+      { headers: { 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' } },
+      { headers: { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' } },
+      { headers: { 'tailscale-user-login': 'remote@example.com' } },
+    ];
+    for (const options of encryptedRequests) {
+      const trusted = await upload(fixture.archive, [], 'trust.tgz', { trusted: 'true' }, options);
+      expect(trusted.statusCode).toBe(200);
+      expect(await row('acme.trust-request')).toMatchObject({ status: { message: String(process.pid) }, installed: { versions: [{ trusted: true }] } });
+      expect((await call('DELETE', '/api/integrations/acme.trust-request')).statusCode).toBe(200);
+    }
   });
 
   it('asks for explicit trust before legacy model IDs or declared host requirements and leaves failed imports uninstalled', async () => {
@@ -533,9 +552,10 @@ describe('explicitly trusted local installations', () => {
       expect(pending.statusCode).toBe(409);
       expect(pending.json().error).toMatchObject({ code: 'PLUGIN_TRUST_REQUIRED', details: { id, capabilities: grant, trustedRequired: true, trustedAllowed: true } });
       expect(await row(id)).toBeUndefined();
-      const remote = await upload(fixture.archive, grant, 'plugin.tgz', {}, { remoteAddress: trustedRemote });
-      expect(remote.json().error.details.trustedAllowed).toBe(false);
-      const installed = await upload(fixture.archive, grant, 'plugin.tgz', { trusted: 'true' });
+      const remotePending = await upload(fixture.archive, grant, 'plugin.tgz', {}, { remoteAddress: trustedRemote });
+      expect(remotePending.statusCode).toBe(409);
+      expect(remotePending.json().error.details.trustedAllowed).toBe(true);
+      const installed = await upload(fixture.archive, grant, 'plugin.tgz', { trusted: 'true' }, { remoteAddress: trustedRemote });
       expect(installed.statusCode).toBe(200);
       expect(installed.json()).toMatchObject({ id, installed: { versions: [{ trusted: true }] } });
       if (id === 'acme.gateway') expect(installed.json().declared.modelSources[0].id).toBe('gateway');

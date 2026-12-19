@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
 import { SERVER_BUDGET, WORKBENCH_APPEARANCE_BUDGET } from '../../../packages/contracts/src/budgets.js';
 import { isApiRequest, localRequest } from './auth.js';
+import { linkWebOfRequest } from './links/socket.js';
 import type { Store } from './store.js';
 
 const gzipAsync = promisify(gzip), brotliAsync = promisify(brotliCompress);
@@ -40,7 +41,7 @@ function isTopLevelDocument(request: FastifyRequest): boolean {
 }
 
 function canIsolateOpener(request: FastifyRequest): boolean {
-  if (localRequest(request) || request.protocol === 'https') return true;
+  if (localRequest(request) || linkWebOfRequest(request.raw) || request.protocol === 'https') return true;
   return String(request.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim().toLowerCase() === 'https';
 }
 
@@ -69,7 +70,7 @@ export function registerWebAssets(app: FastifyInstance, root?: string, documentP
     // The Vite middleware renders the development document. A tab navigating to this loopback
     // route receives an empty response, so no HTML or script exposes the proof to its opener.
     app.get('/__riffet/workbench-document-proof', (request, reply) => {
-      if (!localRequest(request) || !isTopLevelDocument(request)) return reply.code(404).send();
+      if (!(localRequest(request) || linkWebOfRequest(request.raw)) || !isTopLevelDocument(request)) return reply.code(404).send();
       return reply.header('Cache-Control', 'no-store').header('X-Riffet-Workbench-Document-Proof', documentProofs.issue()).code(204).send();
     });
   }

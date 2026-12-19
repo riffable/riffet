@@ -27,7 +27,7 @@ export interface InstalledPluginVersion {
   installedAt: string;
   /** What the user granted for this version. */
   capabilities: string[];
-  /** Explicitly trusted by a local operator; server code runs with Riffet's permissions. Absent means isolated. */
+  /** Explicitly trusted by an administrator; server code runs with Riffet's permissions. Absent means isolated. */
   trusted?: boolean;
   selected: boolean;
 }
@@ -50,7 +50,7 @@ export interface PluginGrantRequired {
   capabilities: string[];
   /** This package needs in-process host access; the declaration never grants it. */
   trustedRequired?: boolean;
-  /** This request came directly from the service machine, where explicit trust is allowed. */
+  /** This request came over an encrypted administrator session, where explicit trust is allowed. */
   trustedAllowed?: boolean;
   /** The package's declared model sources. `hosts` are the only addresses an isolated package's source may send requests and the profile's key to, besides one the user typed; a source without it is not limited. */
   modelSources?: Array<{ id: string; hosts?: string[] }>;

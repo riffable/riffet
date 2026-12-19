@@ -65,7 +65,7 @@ export function PluginGrantDialog({ request, busy, onConfirm, onCancel }: {
             </label>
             <p id={trustDescriptionId} className="text-xs text-fg-3"><Trans>允许插件使用 Riffet 的文件、网络和进程权限</Trans></p>
           </div>}
-          {trustUnavailable && <p className="text-sm text-fg"><Trans>请在服务器所在设备上安装此插件</Trans></p>}
+          {trustUnavailable && <p className="text-sm text-fg"><Trans>请通过加密连接以管理员权限安装此插件</Trans></p>}
           <p className="text-xs text-fg-3"><Trans>安装到当前连接的服务器</Trans></p>
         </DialogBody>
         <DialogFooter>

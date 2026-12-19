@@ -14,12 +14,13 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { SecretInput } from '@/components/ui/secret-input';
 import { api } from '@/lib/api';
 import { confirmDialog } from '@/lib/dialogs';
+import { isLoopbackHost } from '@/lib/platform';
 import { cn, errorMessage, timeAgo } from '@/lib/utils';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
 
 /** The address a sender posts to: this page's origin, which a sender elsewhere may not reach. */
 const addressOf = (endpoint: WebhookEndpoint) => `${window.location.origin}${endpoint.path}`;
-const loopbackPage = () => ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+const loopbackPage = () => isLoopbackHost(window.location.hostname);
 
 function useDeliveryLabel() {
   const { t } = useLingui();

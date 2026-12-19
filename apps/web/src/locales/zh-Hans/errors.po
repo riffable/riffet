@@ -3345,7 +3345,7 @@ msgstr "插件依赖形成循环，请调整依赖声明"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_DEVELOPMENT_LOCAL_ONLY"
-msgstr "开发链接只能在运行 Riffet 的设备上管理"
+msgstr "开发链接需要通过加密连接的管理员会话管理"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -3470,7 +3470,7 @@ msgstr "插件包无效：{message}"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_PATH_INSTALL_LOCAL_ONLY"
-msgstr "从本地路径安装只能在运行 Riffet 的设备上操作，请改为上传插件包"
+msgstr "从路径安装需要通过加密连接的管理员会话，或改为上传插件包"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -3535,12 +3535,12 @@ msgstr "该版本已按不同的信任状态安装，请先卸载该版本再更
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TRUST_LOCAL_ONLY"
-msgstr "信任安装只能在运行 Riffet 的设备上直接操作"
+msgstr "信任安装需要通过加密连接的管理员会话操作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TRUST_REQUIRED"
-msgstr "该插件需要在运行 Riffet 的设备上显式信任后才能安装"
+msgstr "该插件需要通过加密连接的管理员会话显式信任后才能安装"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json

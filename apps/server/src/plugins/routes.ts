@@ -13,8 +13,6 @@ import { parseMultipart } from '../plugins-host/multipart.js';
 import { PluginUpdateChecks } from './update-check.js';
 import { addMarketSource, checkMarketReference, downloadMarketPackage, marketOffer, marketRecord, marketSources, removeMarketSource, resolveMarketPackage, setMarketSourceEnabled } from '../plugins-host/market.js';
 
-const onServiceMachine = (request: FastifyRequest) => localRequest(request);
-
 /** A grant is a JSON list of capability names, or a comma-separated line of them. */
 function grantOf(text: string): string[] {
   const value = text.trim();
@@ -28,12 +26,13 @@ function grantOf(text: string): string[] {
 /** Built-in plugins (docs/PLUGIN_ARCHITECTURE.md). Device codes stay in the registry; clients only see a flow id. */
 export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth' | 'clientAccess'>>, caches?: ServerCacheRegistry): void {
   const { plugins } = deps;
+  const canManageTrusted = (request: FastifyRequest) => deps.clientAccess ? deps.clientAccess(request).capabilities.includes('admin') : localRequest(request);
   if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth);
   const install = async (request: FastifyRequest, input: Parameters<typeof plugins.install>[0], details: Record<string, unknown> = {}) => {
     try { return forClient(request, [await plugins.install(input)])[0]!; }
     catch (error) {
       if (error instanceof AppError && (error.code === 'PLUGIN_GRANT_REQUIRED' || error.code === 'PLUGIN_TRUST_REQUIRED') && error.details && typeof error.details === 'object') {
-        throw new AppError(error.code, error.message, error.statusCode, { ...error.details, ...details, trustedAllowed: onServiceMachine(request) });
+        throw new AppError(error.code, error.message, error.statusCode, { ...error.details, ...details, trustedAllowed: canManageTrusted(request) });
       }
       throw error;
     }
@@ -49,7 +48,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   const unregister = caches?.register(checks);
   app.addHook('onClose', async () => { unregister?.(); checks.close(); });
   const marketList = async (request: FastifyRequest, fresh = false): Promise<PluginMarketList> => ({
-    ...await checks.list(fresh ? 'refresh' : 'browse'), trustedAllowed: onServiceMachine(request),
+    ...await checks.list(fresh ? 'refresh' : 'browse'), trustedAllowed: canManageTrusted(request),
   });
   app.get('/api/integrations/updates', () => checks.check());
   // The last evaluation: only `refresh` detects again.
@@ -79,12 +78,12 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   app.post<{ Params: { id: string } }>('/api/integrations/:id/reload', async request => plugins.reload(request.params.id));
 
   app.post<{ Body: { path?: unknown } }>('/api/integrations/development', { bodyLimit: 4096 }, async request => {
-    if (!onServiceMachine(request)) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development links are only available from this machine', 403);
+    if (!canManageTrusted(request)) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development links require an encrypted administrator session', 403);
     if (typeof request.body?.path !== 'string' || !request.body.path) throw new AppError('INVALID_INPUT', 'path must be text');
     return plugins.linkDevelopment(request.body.path);
   });
   app.delete<{ Params: { id: string } }>('/api/integrations/development/:id', async request => {
-    if (!onServiceMachine(request)) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development links are only available from this machine', 403);
+    if (!canManageTrusted(request)) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development links require an encrypted administrator session', 403);
     return { integrations: await plugins.unlinkDevelopment(request.params.id) };
   });
 
@@ -92,7 +91,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   app.get<{ Querystring: { refresh?: string } }>('/api/integrations/market', async (request): Promise<PluginMarketList> => marketList(request, request.query.refresh === '1'));
   app.get<{ Params: { id: string }; Querystring: { version?: string; source?: string } }>('/api/integrations/market/:id', async request => {
     const found = await resolveMarketPackage(checkMarketReference({ id: request.params.id, version: request.query.version || undefined, source: request.query.source || undefined }), marketOptions());
-    return { ...marketOffer(found), ...(found.trustedRequired ? { trustedAllowed: onServiceMachine(request) } : {}) };
+    return { ...marketOffer(found), ...(found.trustedRequired ? { trustedAllowed: canManageTrusted(request) } : {}) };
   });
   // Any signed-in client may manage sources: adding one decides what can be found, and every install still needs its grant.
   app.post<{ Body: { url?: unknown } }>('/api/integrations/sources', { bodyLimit: 4096 }, async request => {
@@ -121,7 +120,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   });
 
   // Installing: a multipart upload of a .tgz (`package`, with `grant`), `{ path, grant }` naming a
-  // directory or .tgz on this machine, which only a request from this machine may do (the CLI), or
+  // directory or .tgz on this machine (requiring an encrypted administrator session), or
   // `{ market: { source?, id, version? }, grant }`, a release of a plugin index that the server downloads.
   // The parser is local to this scope so no other route accepts a multipart body.
   void app.register(async scope => {
@@ -136,24 +135,24 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
         const trust = parts.filter(part => part.name === 'trusted');
         const choice = trust[0]?.data.toString('utf8').trim();
         if (trust.length > 1 || (choice !== undefined && choice !== 'true' && choice !== 'false')) throw new AppError('INVALID_INPUT', 'trusted must be true or false');
-        if (choice === 'true' && (!onServiceMachine(request))) throw new AppError('PLUGIN_TRUST_LOCAL_ONLY', 'Trusted installation is only available directly on the service machine', 403);
+        if (choice === 'true' && !canManageTrusted(request)) throw new AppError('PLUGIN_TRUST_LOCAL_ONLY', 'Trusted installation requires an encrypted administrator session', 403);
         return install(request, { input: { archive: file.data }, source: `upload:${basename(file.filename!).slice(0, 120) || 'package.tgz'}`, grant, ...(choice === 'true' ? { trusted: true } : {}) });
       }
       const body = request.body;
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('INVALID_INPUT', 'Expected a multipart upload, { path, grant } or { market, grant }');
       const { path, grant, trusted, market } = body as Record<string, unknown>;
       if (trusted !== undefined && typeof trusted !== 'boolean') throw new AppError('INVALID_INPUT', 'trusted must be a boolean');
-      // From the plugin index: any client may ask, trust stays with the service machine as for an upload.
+      // From the plugin index: any encrypted administrator session may confirm trust, as for an upload.
       if (market !== undefined) {
         const reference = checkMarketReference(market);
-        if (trusted === true && !onServiceMachine(request)) throw new AppError('PLUGIN_TRUST_LOCAL_ONLY', 'Trusted installation is only available directly on the service machine', 403);
+        if (trusted === true && !canManageTrusted(request)) throw new AppError('PLUGIN_TRUST_LOCAL_ONLY', 'Trusted installation requires an encrypted administrator session', 403);
         const options = marketOptions();
         const found = await resolveMarketPackage(reference, options);
         const archive = await downloadMarketPackage(found, { ports: options.ports });
         return install(request, { input: { archive }, source: marketRecord(found), grant, expected: found, ...(trusted === true ? { trusted: true } : {}) }, { sourceId: found.sourceId });
       }
       if (typeof path !== 'string' || !path) throw new AppError('INVALID_INPUT', 'path must be text');
-      if (!onServiceMachine(request)) throw new AppError('PLUGIN_PATH_INSTALL_LOCAL_ONLY', 'Installing from a path is only available from this machine; upload the package instead', 403);
+      if (!canManageTrusted(request)) throw new AppError('PLUGIN_PATH_INSTALL_LOCAL_ONLY', 'Installing from a path requires an encrypted administrator session; upload the package instead', 403);
       return install(request, { input: { path }, source: `path:${path}`, grant, ...(trusted === true ? { trusted: true } : {}) });
     });
   });
@@ -165,7 +164,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
     const { source, path } = request.query;
     if (source !== undefined && source !== 'installed' && source !== 'development') throw new AppError('INVALID_INPUT', 'source must be installed or development');
     if (path !== undefined && typeof path !== 'string') throw new AppError('INVALID_INPUT', 'path must be text');
-    return { integrations: forClient(request, await plugins.uninstall(request.params.id, { source, path, allowDevelopment: onServiceMachine(request) })) };
+    return { integrations: forClient(request, await plugins.uninstall(request.params.id, { source, path, allowDevelopment: canManageTrusted(request) })) };
   });
   app.delete<{ Params: { id: string } }>('/api/integrations/:id/data', async request => ({ integrations: forClient(request, await plugins.deleteData(request.params.id)) }));
   app.post<{ Params: { id: string; action: string } }>('/api/integrations/:id/actions/:action', { bodyLimit: 4096 }, async request => plugins.runAction(request.params.id, request.params.action));

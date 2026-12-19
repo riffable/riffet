@@ -23307,12 +23307,12 @@
         }
       }
     },
-    "请在服务器所在设备上安装此插件": {
+    "请通过加密连接以管理员权限安装此插件": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Install this plugin on the device running the server"
+            "value": "Install this plugin over an encrypted administrator session"
           }
         }
       }

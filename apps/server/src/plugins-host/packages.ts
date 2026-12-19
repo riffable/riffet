@@ -82,7 +82,7 @@ export async function inspectPackage(directory: string, options: { agents?: 'all
     const required = manifest.requiresTrustedHost || id.startsWith('riffet.') || manifest.contributes?.sharePublisher
       || (options.agents !== 'allow' && manifest.contributes?.agentBackends?.length)
       || manifest.contributes?.modelSources?.some(source => installedModelSourceProblem(id, source.id));
-    if (required) throw new AppError('PLUGIN_TRUST_REQUIRED', `${id} requires Riffet's in-process host permissions; explicitly trust it on the service machine (CLI: --trusted)`, 409, { id, version: manifest.version!, capabilities, trustedRequired: true });
+    if (required) throw new AppError('PLUGIN_TRUST_REQUIRED', `${id} requires Riffet's in-process host permissions; explicitly trust it over an encrypted administrator session (CLI: --trusted)`, 409, { id, version: manifest.version!, capabilities, trustedRequired: true });
   }
   return { manifest, entries, capabilities };
 }

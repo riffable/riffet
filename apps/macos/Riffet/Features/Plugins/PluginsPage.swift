@@ -774,7 +774,7 @@ struct PluginsPage: View {
                     Toggle("信任此插件", isOn: Binding(get: { store.trustedInstall }, set: { store.trustedInstall = $0 })).disabled(store.busy)
                     Text("允许插件使用 Riffet 的文件、网络和进程权限").font(.caption).foregroundStyle(palette.fg3)
                 } else if store.grant?.trustedRequired == true {
-                    Text("请在服务器所在设备上安装此插件").font(.caption).foregroundStyle(palette.fg3)
+                    Text("请通过加密连接以管理员权限安装此插件").font(.caption).foregroundStyle(palette.fg3)
                 }
                 Text("安装到当前连接的服务器").font(.caption).foregroundStyle(palette.fg3)
             }

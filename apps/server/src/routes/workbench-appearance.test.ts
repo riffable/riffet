@@ -7,6 +7,7 @@ import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { expect, it } from 'vitest';
 import { Auth } from '../auth.js';
+import { LINK_WEB_SOCKET, type LinkedSocket } from '../links/socket.js';
 import { WorkbenchAppearance } from '../riffet-mcp/workbench-appearance.js';
 import { registerWorkbenchAppearanceRoutes } from './workbench-appearance.js';
 
@@ -23,7 +24,15 @@ it('binds a Web setting only to the proven workbench of that run and waits for i
   const proofs = new Set<string>();
   const issue = () => { const id = randomUUID(); proofs.add(id); return id; };
   await app.register(websocket);
-  app.addHook('onRequest', async request => auth.checkOrigin(request));
+  app.addHook('onRequest', async request => {
+    if (request.headers['x-test-link-web']) {
+      const raw = request.raw as { socket?: LinkedSocket };
+      raw.socket ??= {};
+      raw.socket[LINK_WEB_SOCKET] = 'peer-linux';
+      request.headers['x-riffet-link-web'] = 'peer-linux';
+    }
+    auth.checkOrigin(request);
+  });
   registerWorkbenchAppearanceRoutes(app, {
     auth, workbenchAppearance: channel,
     documentProofs: { issue, consume: value => typeof value === 'string' && proofs.delete(value) },
@@ -57,6 +66,10 @@ it('binds a Web setting only to the proven workbench of that run and waits for i
     const stranger = await signIn();
     await expect(app.injectWS(path, { headers: host })).rejects.toThrow('401');
     await expect(app.injectWS(path, { headers: { ...headers, origin: 'http://localhost', 'x-forwarded-for': '192.0.2.2' } })).rejects.toThrow('403');
+    const relayedHeaders = { ...headers, host: 'linux.localhost:5100', origin: 'http://linux.localhost:5100', 'x-test-link-web': '1' };
+    const relayed = await registered(relayedHeaders);
+    expect(relayed.connectionId).toEqual(expect.any(String));
+    relayed.socket.terminate();
     const device = auth.issueDevice('native');
     await expect(app.injectWS(path, { headers: { ...host, authorization: `Bearer ${device.token}` } })).rejects.toThrow('403');
     const unsupported = await app.injectWS(path, { headers });

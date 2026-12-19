@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { WORKBENCH_APPEARANCE_BUDGET } from '../../../packages/contracts/src/budgets.js';
+import { LINK_WEB_SOCKET, type LinkedSocket } from './links/socket.js';
 import { registerWebAssets, WorkbenchDocumentProofs } from './static-assets.js';
 import { Store } from './store.js';
 
@@ -19,6 +20,9 @@ test('keeps one-use workbench proofs in top-level shell navigations, outside sha
     const html = '<!doctype html><head><title>Riffet</title></head><body></body>';
     await writeFile(join(root, 'index.html'), html);
     await writeFile(join(root, 'preview.html'), html);
+    app.addHook('onRequest', async request => {
+      if (request.headers['x-test-link-web']) (request.raw.socket as LinkedSocket)[LINK_WEB_SOCKET] = 'peer-linux';
+    });
     registerWebAssets(app, root, proofs);
 
     const fetched = await app.inject({ url: '/index.html' });
@@ -49,6 +53,10 @@ test('keeps one-use workbench proofs in top-level shell navigations, outside sha
     expect(proofs.consume(secondProof)).toBe(true);
     const throughTlsProxy = await app.inject({ url: '/', headers: { ...navigation, host: 'dev.example:443', 'x-forwarded-proto': 'https' } });
     expect(proofs.consume(proofMeta.exec(throughTlsProxy.body)?.[1])).toBe(true);
+
+    const throughLinkWeb = await app.inject({ url: '/', headers: { ...navigation, host: 'linux.localhost:5100', 'x-riffet-link-web': 'peer-linux', 'x-test-link-web': '1' } });
+    expect(throughLinkWeb.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(proofs.consume(proofMeta.exec(throughLinkWeb.body)?.[1])).toBe(true);
   } finally {
     await app.close();
     store.close();

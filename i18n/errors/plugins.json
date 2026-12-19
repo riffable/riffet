@@ -164,8 +164,8 @@
     "en": "The plugin requirements would form a dependency cycle"
   },
   "PLUGIN_DEVELOPMENT_LOCAL_ONLY": {
-    "zh": "开发链接只能在运行 Riffet 的设备上管理",
-    "en": "Development links can only be managed from the server device"
+    "zh": "开发链接需要通过加密连接的管理员会话管理",
+    "en": "Development links require an encrypted administrator session"
   },
   "PLUGIN_DEVELOPMENT_NOT_LINKED": {
     "zh": "这个插件没有保存的开发链接",
@@ -244,8 +244,8 @@
     "en": "Invalid plugin package: {message}"
   },
   "PLUGIN_PATH_INSTALL_LOCAL_ONLY": {
-    "zh": "从本地路径安装只能在运行 Riffet 的设备上操作，请改为上传插件包",
-    "en": "Installing from a path is only available on the server device; upload the package instead"
+    "zh": "从路径安装需要通过加密连接的管理员会话，或改为上传插件包",
+    "en": "Installing from a path requires an encrypted administrator session; upload the package instead"
   },
   "PLUGIN_SERVICE_NOT_REQUIRED": {
     "zh": "使用其他插件的服务前，需要在 requires 中声明对它的依赖",
@@ -292,12 +292,12 @@
     "en": "This version is installed with a different trust setting; uninstall that version before changing trust"
   },
   "PLUGIN_TRUST_LOCAL_ONLY": {
-    "zh": "信任安装只能在运行 Riffet 的设备上直接操作",
-    "en": "Trusted installation is only available directly on the server device"
+    "zh": "信任安装需要通过加密连接的管理员会话操作",
+    "en": "Trusted installation requires an encrypted administrator session"
   },
   "PLUGIN_TRUST_REQUIRED": {
-    "zh": "该插件需要在运行 Riffet 的设备上显式信任后才能安装",
-    "en": "This plugin requires explicit trust on the server device before it can be installed"
+    "zh": "该插件需要通过加密连接的管理员会话显式信任后才能安装",
+    "en": "This plugin requires explicit trust over an encrypted administrator session before it can be installed"
   },
   "PLUGIN_UNKNOWN_HOST_CALL": {
     "zh": "插件调用了未知的宿主接口",

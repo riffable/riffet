@@ -51,6 +51,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - `riffet status` no longer fails after crash-loop protection writes its guard record.
 - Fixed a false “model fell back to …” warning when a gateway reports the configured model under a different spelling, date snapshot, or Anthropic route suffix; on phones the warning also stays scoped to its own conversation while switching.
 - Fixed the web Browser and Phone Screen side panels showing blank with a disabled address bar in Antigravity, pi, plugin-Agent, task-workspace, or linked-server conversations.
+- Fixed installing or updating trusted plugins and managing development plugins being blocked when opening a server’s web interface remotely over an encrypted connection (such as a linked-server relay, HTTPS proxy, or Tailscale), and enabled workbench appearance sync on linked-server web relays.
 
 ## 0.15.0 - 2026-12-16
 

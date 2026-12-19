@@ -520,6 +520,6 @@ CLI 的编译器由宿主运行依赖提供，不查找插件私有编译器；�
 
 ### 页面安装信任与整插件移除
 
-本机 Web/Mac 上传与 CLI 路径安装使用相同的版本信任记录；multipart `trusted=true` 必须来自 loopback、无代理头、`Host` 为回环名，且通过认证/CSRF。隔离校验遇到需要宿主能力的包，返回结构化 `PLUGIN_TRUST_REQUIRED`，客户端显式确认后重传；`requiresTrustedHost` 只描述需求，不授予执行权限。保留旧模型源 ID 等兼容包使用同一确认流程。
+Web/Mac 上传、市场安装与 CLI 路径安装使用相同的版本信任记录；`trusted=true` 必须来自具备 `admin` 能力的加密会话（含本机回环、HTTPS 反代、Tailscale 与经服务器互联转发的网页会话），且通过认证/CSRF。隔离校验遇到需要宿主能力的包，返回结构化 `PLUGIN_TRUST_REQUIRED`，客户端显式确认后重传；`requiresTrustedHost` 只描述需求，不授予执行权限。保留旧模型源 ID 等兼容包使用同一确认流程。
 
 整插件 DELETE 在管理队列中处理 `source` 和开发目录 `path`，以描述符的 `developmentPath` 精确定位同 ID 的不同来源和目录。安装包一次移除所有版本，开发包持久排除自动发现；均保留设置和数据，检查运行任务，先保存移除记录再停止匹配的作用域。坏包或目录暂时不存在时仍保留管理目标，不能借用同 ID 健康插件的身份。描述符 `developmentLinked` 仍只表示保存的关联，原 unlink 接口保留。dev 首次成功构建建立关联，后续仅重载，已解除的关联不会被 watcher 恢复。

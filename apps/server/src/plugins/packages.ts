@@ -438,7 +438,7 @@ export function uninstall(ctx: RegistryContext, id: string, options: { source?: 
     if (!options.source && (roots.size > 1 || roots.size > 0 && (record || current?.source === 'builtin'))) throw new AppError('PLUGIN_TARGET_AMBIGUOUS', 'Several plugin sources have this id; specify source and the development path', 409);
     const source = options.source ?? (roots.size ? 'development' : 'installed');
     if (source === 'development') {
-      if (options.allowDevelopment === false) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development plugins can only be managed from the server device', 403);
+      if (options.allowDevelopment === false) throw new AppError('PLUGIN_DEVELOPMENT_LOCAL_ONLY', 'Development plugins require an encrypted administrator session', 403);
       const root = options.path === undefined ? roots.size === 1 ? [...roots][0] : undefined : await canonicalPath(options.path);
       if (!root || !roots.has(root)) throw new AppError(roots.size > 1 && !options.path ? 'PLUGIN_TARGET_AMBIGUOUS' : 'INTEGRATION_NOT_FOUND', 'Choose a known development package directory', roots.size > 1 && !options.path ? 409 : 404);
       const entry = current?.source === 'development' && current.root === root ? current : undefined;

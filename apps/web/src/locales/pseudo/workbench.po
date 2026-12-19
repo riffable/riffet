@@ -3314,10 +3314,6 @@ msgstr ""
 msgid "该会话已不存在"
 msgstr ""
 
-#: src/app/plugins/PluginGrantDialog.tsx
-msgid "请在服务器所在设备上安装此插件"
-msgstr ""
-
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "请填写成员名称"
@@ -3330,6 +3326,10 @@ msgstr ""
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "请选择绑定的代码项目"
+msgstr ""
+
+#: src/app/plugins/PluginGrantDialog.tsx
+msgid "请通过加密连接以管理员权限安装此插件"
 msgstr ""
 
 #: src/app/use-session-actions.ts

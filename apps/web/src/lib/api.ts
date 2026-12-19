@@ -631,7 +631,7 @@ export const api = {
     request<ActionStep>(`/api/integrations/${encodeURIComponent(id)}/actions/${encodeURIComponent(action)}`, { ...json('POST', {}), signal }),
   pollPluginFlow: (id: string, flowId: string, signal?: AbortSignal) =>
     request<ActionStep>(`/api/integrations/${encodeURIComponent(id)}/flows/${encodeURIComponent(flowId)}/poll`, { ...json('POST', {}), signal }),
-  /** Grants and execution trust are explicitly confirmed per version; trusted uploads require a local request. */
+  /** Grants and execution trust are explicitly confirmed per version; trusted uploads require an encrypted administrator session. */
   installPlugin: (file: File, grant: string[] = [], trusted = false) => {
     const body = new FormData();
     body.set('package', file);

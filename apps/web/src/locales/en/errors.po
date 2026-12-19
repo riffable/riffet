@@ -3345,7 +3345,7 @@ msgstr "The plugin requirements would form a dependency cycle"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_DEVELOPMENT_LOCAL_ONLY"
-msgstr "Development links can only be managed from the server device"
+msgstr "Development links require an encrypted administrator session"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -3470,7 +3470,7 @@ msgstr "Invalid plugin package: {message}"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_PATH_INSTALL_LOCAL_ONLY"
-msgstr "Installing from a path is only available on the server device; upload the package instead"
+msgstr "Installing from a path requires an encrypted administrator session; upload the package instead"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
@@ -3535,12 +3535,12 @@ msgstr "This version is installed with a different trust setting; uninstall that
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TRUST_LOCAL_ONLY"
-msgstr "Trusted installation is only available directly on the server device"
+msgstr "Trusted installation requires an encrypted administrator session"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.PLUGIN_TRUST_REQUIRED"
-msgstr "This plugin requires explicit trust on the server device before it can be installed"
+msgstr "This plugin requires explicit trust over an encrypted administrator session before it can be installed"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json

@@ -9,6 +9,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError } from '@/lib/api';
 import { promptDialog } from '@/lib/dialogs';
+import { isLoopbackHost } from '@/lib/platform';
 import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { cn, errorMessage } from '@/lib/utils';
@@ -169,7 +170,7 @@ function ShellHeader({ terminal, profiles, outputReader, onCreate, onChanged, on
   const ports = terminal.listeningPorts ?? [];
   const firstPort = ports[0];
   const local = !serverOfObject(terminal.projectId) && !serverOfObject(id)
-    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+    && isLoopbackHost(window.location.hostname);
   return (
     <>
       {firstPort && local && ports.length === 1 && !onOpenView ? (
