@@ -64,8 +64,6 @@ export interface MemberHomeOptions {
   globalUserFile?: string;
   /** Whether this member works inside a bound code project (`scope.kind === 'project'`). */
   projectScoped?: boolean;
-  /** Whether each invocation starts a fresh isolated conversation (`sessionMode === 'fresh'`). */
-  freshMode?: boolean;
   /** The member the directory belongs to; names its system prompt file. */
   memberId?: string;
   /** Whether the member may query and change the workbench (`capabilities.workbenchAdmin`). */
@@ -123,15 +121,14 @@ export function writeGlobalUserProfile(stateDir: string, text: string): { text: 
 
 /**
  * The shared way of working, then what holds for this member only: where its directory and the owner's profile are,
- * what its working directory is, and whether it is one long conversation. Who a member is comes from its `AGENTS.md`
- * alone; the default member is not set apart.
+ * and what its working directory is. Who a member is comes from its `AGENTS.md` alone; the default member is not set apart.
  */
 function memberSystemPrompt(options: MemberHomeOptions, memberDir: string, userFile: string, userWritable: boolean): string {
   const environment = [
     memberEnvironmentPart('head', { memberDir, userFile }),
     memberEnvironmentPart(options.projectScoped ? 'workdirProject' : 'workdirOwn'),
     memberEnvironmentPart(userWritable ? 'userWritable' : 'userReadOnly'),
-    memberEnvironmentPart(options.freshMode ? 'fresh' : 'continuous'),
+    memberEnvironmentPart('conversation'),
   ].join('\n');
   const parts = [assistantSystemPrompt(), environment, ...(options.workbenchAdmin ? [workbenchAdminPrompt()] : [])];
   return `${parts.join('\n\n')}\n`;

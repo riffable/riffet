@@ -159,7 +159,6 @@ try {
   const member = await call<{ id: string; projectId: string }>('POST', '/api/team/members', {
     name: '个人助理',
     scope: { kind: 'global' },
-    sessionMode: 'continuous',
     target: { backendId: 'claude', profileId: claude.backendProfileId, model },
   });
   const assistant = services.store.getProject(member.projectId);

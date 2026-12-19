@@ -172,11 +172,6 @@ msgstr ""
 msgid "Worktree"
 msgstr ""
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "一条主对话，/new 换话题"
-msgstr ""
-
 #: src/app/hostShortcuts.ts
 msgid "上一个标签"
 msgstr ""
@@ -265,10 +260,6 @@ msgstr ""
 
 #: src/app/SidebarUserMenu.tsx
 msgid "个人资料与更多"
-msgstr ""
-
-#: src/app/team/MemberSidebarSessions.tsx
-msgid "主对话"
 msgstr ""
 
 #: src/app/DirectoryPicker.tsx
@@ -850,10 +841,6 @@ msgstr ""
 msgid "卸载插件？"
 msgstr ""
 
-#: src/app/team/MemberSessionsList.tsx
-msgid "历史执行记录"
-msgstr ""
-
 #: src/app/use-session-actions.ts
 msgid "原会话已不存在，只能查看收藏里保存的内容"
 msgstr ""
@@ -1210,11 +1197,6 @@ msgctxt "session-view"
 msgid "对话"
 msgstr ""
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "对话模式"
-msgstr ""
-
 #: src/app/team/ImportMemberDialog.tsx
 msgid "导入"
 msgstr ""
@@ -1381,8 +1363,9 @@ msgstr ""
 msgid "已归档"
 msgstr ""
 
+#. placeholder {0}: target.title
 #: src/app/use-session-actions.ts
-msgid "已归档「{shownTitle}」"
+msgid "已归档「{0}」"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -1672,11 +1655,6 @@ msgstr ""
 
 #: src/app/hostShortcuts.ts
 msgid "拆到右侧分屏"
-msgstr ""
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "持续对话"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -2713,16 +2691,6 @@ msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每晚，以及主对话压缩前"
-msgstr ""
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开"
-msgstr ""
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开对话，靠记忆复用"
 msgstr ""
 
 #: src/plugins/CodeFile.tsx

@@ -116,11 +116,9 @@ struct MemberSessionsSection: View {
 }
 
 enum MemberSessionList {
-    /// The main conversation first, then the rest newest first.
+    /// Conversations newest first.
     @MainActor static func ordered(member: AgentMember, workbench: Workbench) -> [Session] {
-        let all = memberSessions(member: member, sessions: workbench.list.sessions)
-        guard let main = memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions) else { return all }
-        return [main] + all.filter { $0.id != main.id }
+        memberSessions(member: member, sessions: workbench.list.sessions)
     }
 }
 

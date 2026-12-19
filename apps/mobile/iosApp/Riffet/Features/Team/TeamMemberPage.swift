@@ -1,14 +1,12 @@
 import SwiftUI
 import RiffetKit
 
-/// A member's page, pushed from the 团队 list (mobile.md §9.12): a continuous member opens on its main conversation,
-/// else on the new-session composer that starts it; a fresh member opens on its conversations with the composer below.
+/// A member's page, pushed from the 团队 list (mobile.md §9.12): opens on its conversations with the composer below
+/// so the reader can switch between existing conversations or start a new parallel one.
 struct TeamMemberPage: View {
     let workbench: Workbench
     let memberID: String
     @State private var setup: AssistantSetup
-    /// The main conversation just made, shown before the member's own `mainSessionId` arrives.
-    @State private var started: String?
     @State private var panel = false
     @State private var switcher = false
     @Environment(\.padLayout) private var padLayout
@@ -37,35 +35,13 @@ struct TeamMemberPage: View {
         .onChange(of: workbench.member(memberID) == nil) { _, gone in if gone, workbench.list.loaded { dismiss() } }
     }
 
-    /// The panel hangs off the page, not one kind of it: 成员信息 opens it on a fresh member's page and on a continuous
-    /// member's page before its main conversation exists.
     private func page(_ member: AgentMember) -> some View {
-        Group { if member.continuous { continuous(member) } else { fresh(member) } }
-            .sheet(isPresented: $panel) {
-                MemberPanel(workbench: workbench, member: member, setup: setup, open: { navigator.open($0) }, onDeleted: { navigator.popToRoot() })
-            }
-    }
-
-    private func mainID(_ member: AgentMember) -> String? {
-        if let id = memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id { return id }
-        guard let id = started else { return nil }
-        return workbench.listedSession(id)?.archivedAt == nil ? id : nil
-    }
-
-    @ViewBuilder private func continuous(_ member: AgentMember) -> some View {
-        if let id = mainID(member) {
-            // A member of a project works in code like any conversation there; the others have the assistant's restrictions.
-            ConversationView(workbench: workbench, sessionID: id, assistant: member.scope.kind == "project" ? nil : setup, member: member).id(id)
-        } else {
-            NewTaskView(workbench: workbench, onStart: { started = $0.id }, onOpenSession: { navigator.open($0) }, assistant: setup, member: member)
-                .toolbar { memberToolbar(member) }
-        }
-    }
-
-    @ViewBuilder private func fresh(_ member: AgentMember) -> some View {
         NewTaskView(workbench: workbench, onStart: { navigator.open($0.id) }, onOpenSession: { navigator.open($0) }, assistant: setup, member: member,
                     pageContent: AnyView(MemberSessionsContent(workbench: workbench, member: member, open: { navigator.open($0) })))
             .toolbar { memberToolbar(member) }
+            .sheet(isPresented: $panel) {
+                MemberPanel(workbench: workbench, member: member, setup: setup, open: { navigator.open($0) }, onDeleted: { navigator.popToRoot() })
+            }
     }
 
     @ToolbarContentBuilder private func memberToolbar(_ member: AgentMember) -> some ToolbarContent {

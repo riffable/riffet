@@ -207,23 +207,17 @@ export function sessionsOfMember(member: AgentMember, sessions: readonly Session
 
 /**
  * Picks the conversation to show when opening a team member: the last opened interactive session
- * if still active, otherwise the mode default (`mainSessionId` for `continuous`, latest for `fresh`).
+ * if still active, otherwise the most recently active conversation.
  */
 export function resolveMemberLandingSession(
   member: AgentMember,
   sessions: readonly Session[],
-  options?: { rememberedSessionId?: string; fallbackMainSessionId?: string },
+  options?: { rememberedSessionId?: string },
 ): Session | undefined {
   const owned = sessionsOfMember(member, sessions);
   if (options?.rememberedSessionId) {
     const remembered = owned.find((item) => item.id === options.rememberedSessionId);
     if (remembered) return remembered;
-  }
-  if (member.sessionMode === 'continuous') {
-    const mainId = member.mainSessionId ?? options?.fallbackMainSessionId;
-    if (!mainId) return undefined;
-    return owned.find((item) => item.id === mainId)
-      ?? sessions.find((item) => item.id === mainId && !item.archivedAt);
   }
   return sortSessionsByActivity(owned)[0];
 }

@@ -58,14 +58,12 @@
 | `id` | `string` | UUID；由原个人助理迁移而来的保留稳定 id（如 `default`） |
 | `name` | `string` | 显示名称，如「个人助理」「投资理财」「Riffet QA」「SCM 打包」 |
 | `scope` | `{ kind: 'global' \| 'personal' \| 'project'; projectIds?: string[] }` | 作用范围：`global` 可跨项目；`personal` 无代码项目；`project` 绑定 1 个或多个项目 |
-| `sessionMode` | `'continuous' \| 'fresh'` | 会话方式：`continuous` 维护一条长期主对话（支持 `/new`）；`fresh` 每次发起开一条干净的新会话 |
 | `target` | `{ backendId; profileId?; model?; permissionMode? }` | 默认使用的底层 Agent（所选提供商需支持成员隔离）、Provider、模型与权限档位 |
 | `capabilities` | `AgentMemberCapabilities` | 成员专属权限集合（§4.1）：`workspace`、`orchestrate`（调度）、`delegations`、`workbenchAdmin`，在常规会话底座之上叠加并受 `scope` 约束 |
 | `dispatch?` | `'edits' \| 'all'` | 开始任务前（§4.1）：不设为 `edits` |
-| `toolGroups?` | `ToolGroupId[]` | 成员默认继承的会话工具组（互联机器 `server:<id>`、配对设备 `device:<id>`、插件工具组、`riffet.agents`、`riffet.sessions`），对主对话、`fresh`、被调用与后台委托统一生效 |
+| `toolGroups?` | `ToolGroupId[]` | 成员默认继承的会话工具组（互联机器 `server:<id>`、配对设备 `device:<id>`、插件工具组、`riffet.agents`、`riffet.sessions`），对成员交互会话、被调用与后台委托统一生效 |
 | `memory` | `{ consolidation: boolean }` | 是否参与每晚自动记忆整理，默认开 |
 | `budget` | `{ dailyRuns: number }` | 任意 24 小时内后台运行次数上限（跟进、记忆整理、委托共用），受 `TEAM_BUDGET` 约束 |
-| `mainSessionId?` | `string` | 仅 `continuous` 模式：当前主对话 id |
 | `pinned?` | `boolean` | 侧栏置顶标记 |
 | `archivedAt?` | `number` | 归档时间；归档后停止后台触发并移出默认列表，记忆与历史会话保留 |
 | `createdAt`、`updatedAt` | `number` | 创建与修改时间 |
@@ -133,14 +131,12 @@ Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirect
 
 当成员为 `personal` 或 `global`（无特定项目）时，`cwd` 直接落在 `<stateDir>/team/<memberId>/`，与现有助理一致。
 
-### 3.4 双会话模式的记忆更新闭环
+### 3.4 记忆更新闭环
 
-记忆必须随执行自然沉淀，不依赖用户手工维护规则：
+记忆随执行自然沉淀，所有成员共享同一套机制，不再区分会话模式：
 
-- **连续对话（`continuous`）**：沿用 [ASSISTANT.md](ASSISTANT.md) §5.4 与 §7.4。对话中当轮写入新结论（明确区分 `Said` 与 `Inferred` 并标出处日期），每晚 4 点（用户时区）及主对话压缩前自动整理去重、压回体积上限。
-- **按次新建（`fresh`）**：
-  1. **运行收尾自记**：系统提示要求成员在结束本轮前，将新发现的环境事实、踩坑规避方法、最新基准水位（如 `lastVerifiedCommit`、最新版本号）写入自己的 `memory/`；
-  2. **夜间兜底整理**：每晚 4 点，如果该成员过去 24 小时有新完成的独立会话且启用了 `memory.consolidation`，整理任务读取这些会话的最终摘要与改动，补记漏掉的经验并清理过期条目。过去 24 小时无运行的成员直接跳过，零消耗。
+- **对话内自记**：每条私人交互会话在当轮写入新结论、环境事实、踩坑规避与最新基线（明确区分 `Said` 与 `Inferred` 并标出处日期），每轮结束 5 秒后自动 git commit。
+- **每晚与压缩前整理**：每晚 4 点（用户时区）及任一私人交互会话压缩前，增量读取该成员所有未归档私人交互会话的新增消息并自动整理去重、压回体积上限。过去周期内无新消息的成员直接跳过，零消耗。
 
 ## 4. 能力拼装、隔离与协作
 

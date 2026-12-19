@@ -612,19 +612,16 @@ describe('native backend session identity', () => {
     } finally { store.close(); }
   });
 
-  it('selects idle continuous member standing conversations for cold trimming bounded by consolidation cursor', () => {
+  it('selects idle member conversations for cold trimming bounded by consolidation cursor', () => {
     const store = new Store(':memory:');
     try {
       const memberProject = store.createProject('/tmp/member-trim', '研究助手');
       store.updateProject(memberProject.id, { system: 'assistant', agentMemberId: 'member-1' });
       const main = store.createSession({ projectId: memberProject.id, kind: 'native', state: 'idle', agentMemberId: 'member-1' });
-      store.updateProject(memberProject.id, { mainSessionId: main.id });
       store.setSetting('team:members', [{
         id: 'member-1',
-        sessionMode: 'continuous',
         scope: { kind: 'personal' },
         projectId: memberProject.id,
-        mainSessionId: main.id,
         memory: { consolidation: true },
       }]);
       const now = Date.parse('2026-11-21T00:00:00.000Z');

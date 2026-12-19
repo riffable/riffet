@@ -172,11 +172,6 @@ msgstr "Shell terminal"
 msgid "Worktree"
 msgstr "Worktree"
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "一条主对话，/new 换话题"
-msgstr "One main thread; /new starts a fresh topic"
-
 #: src/app/hostShortcuts.ts
 msgid "上一个标签"
 msgstr "Previous tab"
@@ -266,10 +261,6 @@ msgstr "Personal info"
 #: src/app/SidebarUserMenu.tsx
 msgid "个人资料与更多"
 msgstr "Personal info and more"
-
-#: src/app/team/MemberSidebarSessions.tsx
-msgid "主对话"
-msgstr "Main conversation"
 
 #: src/app/DirectoryPicker.tsx
 msgid "主目录"
@@ -850,10 +841,6 @@ msgstr "Uninstall plugin"
 msgid "卸载插件？"
 msgstr "Uninstall plugin?"
 
-#: src/app/team/MemberSessionsList.tsx
-msgid "历史执行记录"
-msgstr "Past runs"
-
 #: src/app/use-session-actions.ts
 msgid "原会话已不存在，只能查看收藏里保存的内容"
 msgstr "The original session is gone; only the saved favorite is available."
@@ -1210,11 +1197,6 @@ msgctxt "session-view"
 msgid "对话"
 msgstr "Chat"
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "对话模式"
-msgstr "Session mode"
-
 #: src/app/team/ImportMemberDialog.tsx
 msgid "导入"
 msgstr "Import"
@@ -1381,9 +1363,10 @@ msgstr "Added to new task draft"
 msgid "已归档"
 msgstr "Archived"
 
+#. placeholder {0}: target.title
 #: src/app/use-session-actions.ts
-msgid "已归档「{shownTitle}」"
-msgstr "Archived \"{shownTitle}\""
+msgid "已归档「{0}」"
+msgstr "Archived \"{0}\""
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "已恢复默认规则"
@@ -1673,11 +1656,6 @@ msgstr "Skills & tools"
 #: src/app/hostShortcuts.ts
 msgid "拆到右侧分屏"
 msgstr "Split to right pane"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "持续对话"
-msgstr "Continuous"
 
 #: src/app/Sidebar.tsx
 msgid "按时间平铺"
@@ -2714,16 +2692,6 @@ msgstr "Daily run limit"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每晚，以及主对话压缩前"
 msgstr "Nightly, and before the main conversation is compacted"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开"
-msgstr "Fresh per run"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开对话，靠记忆复用"
-msgstr "Fresh conversation each time, reusing memory"
 
 #: src/plugins/CodeFile.tsx
 msgid "比较"

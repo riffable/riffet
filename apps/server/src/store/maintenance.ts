@@ -2,6 +2,7 @@ import { STORAGE_BUDGET, type Session } from '../../../../packages/contracts/src
 import { runFailure } from '../errors.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { restartObservation } from '../session-identity.js';
+import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
@@ -212,32 +213,39 @@ export function coldSessionsForTrimming(port: StorePort, nowMs = Date.now()): st
   return ids;
 }
 
-/** Active continuous members' standing conversations and age cutoffs (`beforeAt`) for trimming old oversized tool outputs. */
+/** Active members' unarchived private interactive conversations and age cutoffs (`beforeAt`) for trimming old oversized tool outputs. */
 export function memberMainsForTrimming(port: StorePort, nowMs = Date.now()): Array<{ sessionId: string; beforeAt: string }> {
   if (STORAGE_BUDGET.assistantTrimDays <= 0) return [];
-  const members = port.getSetting<Array<{ id?: string; sessionMode?: string; archivedAt?: string; projectId?: string; mainSessionId?: string; scope?: { kind?: string }; memory?: { consolidation?: boolean } }> | undefined>('team:members', undefined);
+  const members = port.getSetting<Array<{ id?: string; archivedAt?: string; projectId?: string; scope?: { kind?: string }; memory?: { consolidation?: boolean } }> | undefined>('team:members', undefined);
   if (!Array.isArray(members) || !members.length) return [];
   const defaultCutoff = new Date(nowMs - STORAGE_BUDGET.assistantTrimDays * 86_400_000).toISOString();
-  const projectsById = new Map(port.listProjects().map(project => [project.id, project]));
-  const seen = new Set<string>();
-  const targets: Array<{ sessionId: string; beforeAt: string }> = [];
+  const activeMembers = new Map<string, { projectId?: string; scopeKind?: string; consolidation: boolean }>();
+  const memberByProject = new Map<string, string>();
   for (const member of members) {
-    if (!member.id || member.archivedAt || member.sessionMode !== 'continuous') continue;
-    const project = member.projectId ? projectsById.get(member.projectId) : undefined;
-    const mainId = member.mainSessionId ?? (member.scope?.kind !== 'project' ? project?.mainSessionId : undefined);
-    if (!mainId || seen.has(mainId)) continue;
-    const session = port.get<Session>('sessions', mainId);
-    if (!session || typeof session.archivedAt === 'string' || ACTIVE_SESSION_STATES.has(session.state)) continue;
+    if (!member.id || member.archivedAt) continue;
+    activeMembers.set(member.id, { projectId: member.projectId, scopeKind: member.scope?.kind, consolidation: member.memory?.consolidation !== false });
+    if (member.scope?.kind !== 'project' && member.projectId) memberByProject.set(member.projectId, member.id);
+  }
+  if (!activeMembers.size) return [];
+  const targets: Array<{ sessionId: string; beforeAt: string }> = [];
+  for (const session of port.listSessions()) {
+    if (ACTIVE_SESSION_STATES.has(session.state) || !isPrivateMemberInteractiveSession(session)) continue;
+    const memberId = session.agentMemberId ?? memberByProject.get(session.projectId);
+    if (!memberId) continue;
+    const member = activeMembers.get(memberId);
+    if (!member) continue;
     let beforeAt = defaultCutoff;
-    if (member.memory?.consolidation !== false) {
-      let consolidatedThrough = port.getSetting<string | undefined>(`member-consolidated-through:${member.id}`, undefined);
-      if (consolidatedThrough === undefined && member.id === 'default') {
+    if (member.consolidation) {
+      let consolidatedThrough = port.getSetting<string | undefined>(`member-consolidated-through:${memberId}:${session.id}`, undefined);
+      if (consolidatedThrough === undefined) {
+        consolidatedThrough = port.getSetting<string | undefined>(`member-consolidated-through:${memberId}`, undefined);
+      }
+      if (consolidatedThrough === undefined && memberId === 'default') {
         consolidatedThrough = port.getSetting<string | undefined>('assistant-consolidated-through', undefined);
       }
       if (consolidatedThrough && consolidatedThrough < beforeAt) beforeAt = consolidatedThrough;
     }
-    seen.add(mainId);
-    targets.push({ sessionId: mainId, beforeAt });
+    targets.push({ sessionId: session.id, beforeAt });
   }
   return targets;
 }

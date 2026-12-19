@@ -125,20 +125,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         if(project.system==='assistant'&&!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
         // Quick chats and standing member conversations are not work on the board.
         const workItemId=input.origin?.workflowEditorId||project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
-        if(member&&teamService)teamService.assertCanOpenConversation(member,clientSessionId,{allowTopic:Boolean(body.agentMemberId)});
+        if(member&&teamService)teamService.assertCanStartConversation(member);
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
-        let main;
-        if(member&&teamService){
-          const claimed=teamService.claimMainSession(member.id,clientSessionId);
-          if(claimed&&member.scope.kind!=='project'){
-            const renamed=store.updateSession(clientSessionId,{title:member.name,titleSource:'user'});
-            store.appendEvent(clientSessionId,'session',{session:renamed});
-            main=renamed;
-          }
-        }
         if(workItemId)workItems.attachSession(clientSessionId,workItemId);if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
-        // With the project, so the client knows this is the main conversation before it selects it.
-        return main?{...accepted,session:main,project:store.getProject(project.id)}:accepted;});
+        return accepted;});
       if(body.chatConfig!==undefined&&nativeBackends.isModelChat(result.session.backendId)&&deps.chat){
         deps.chat.updateConfig(result.session.id,body.chatConfig,result.session);
       }

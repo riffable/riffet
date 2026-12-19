@@ -8,7 +8,7 @@ import RiffetKit
 struct TeamSidebarGroup<Row: View>: View {
     let workbench: Workbench
     let style: StyleSpec
-    @ViewBuilder let row: (_ session: Session, _ main: Bool) -> Row
+    @ViewBuilder let row: (_ session: Session) -> Row
     @AppStorage("riffet.team-collapsed") private var collapsed = false
     @AppStorage("riffet.expanded-members") private var expandedRaw = ""
     /// Members whose whole history the reader unfolded; not remembered.
@@ -78,9 +78,6 @@ struct TeamSidebarGroup<Row: View>: View {
     @ViewBuilder private func block(of member: AgentMember, expanded wanted: Bool, members: [AgentMember]) -> some View {
         let listed = workbench.listedSessions(of: member)
         let open = wanted && !listed.isEmpty
-        let main = member.continuous
-            ? memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id
-            : nil
         let (shown, hidden, canCollapse) = slice(listed, member: member)
         let state = memberRowState(
             member: member, projects: workbench.list.projects, sessions: workbench.list.sessions,
@@ -98,7 +95,7 @@ struct TeamSidebarGroup<Row: View>: View {
             toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) }
         )
         if open {
-            ForEach(shown, id: \.id) { session in row(session, session.id == main) }
+            ForEach(shown, id: \.id) { session in row(session) }
             if hidden > 0 {
                 CustomLinkRow(symbol: "ellipsis", title: String(localized: "展开其余 \(hidden) 个会话"), style: style) {
                     showingAll.insert(member.id)

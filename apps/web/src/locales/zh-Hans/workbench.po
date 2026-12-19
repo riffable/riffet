@@ -172,11 +172,6 @@ msgstr "Shell 终端"
 msgid "Worktree"
 msgstr "Worktree"
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "一条主对话，/new 换话题"
-msgstr "一条主对话，/new 换话题"
-
 #: src/app/hostShortcuts.ts
 msgid "上一个标签"
 msgstr "上一个标签"
@@ -266,10 +261,6 @@ msgstr "个人资料"
 #: src/app/SidebarUserMenu.tsx
 msgid "个人资料与更多"
 msgstr "个人资料与更多"
-
-#: src/app/team/MemberSidebarSessions.tsx
-msgid "主对话"
-msgstr "主对话"
 
 #: src/app/DirectoryPicker.tsx
 msgid "主目录"
@@ -850,10 +841,6 @@ msgstr "卸载插件"
 msgid "卸载插件？"
 msgstr "卸载插件？"
 
-#: src/app/team/MemberSessionsList.tsx
-msgid "历史执行记录"
-msgstr "历史执行记录"
-
 #: src/app/use-session-actions.ts
 msgid "原会话已不存在，只能查看收藏里保存的内容"
 msgstr "原会话已不存在，只能查看收藏里保存的内容"
@@ -1210,11 +1197,6 @@ msgctxt "session-view"
 msgid "对话"
 msgstr "对话"
 
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "对话模式"
-msgstr "对话模式"
-
 #: src/app/team/ImportMemberDialog.tsx
 msgid "导入"
 msgstr "导入"
@@ -1381,9 +1363,10 @@ msgstr "已带入新建任务草稿"
 msgid "已归档"
 msgstr "已归档"
 
+#. placeholder {0}: target.title
 #: src/app/use-session-actions.ts
-msgid "已归档「{shownTitle}」"
-msgstr "已归档「{shownTitle}」"
+msgid "已归档「{0}」"
+msgstr "已归档「{0}」"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "已恢复默认规则"
@@ -1673,11 +1656,6 @@ msgstr "技能与工具"
 #: src/app/hostShortcuts.ts
 msgid "拆到右侧分屏"
 msgstr "拆到右侧分屏"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "持续对话"
-msgstr "持续对话"
 
 #: src/app/Sidebar.tsx
 msgid "按时间平铺"
@@ -2714,16 +2692,6 @@ msgstr "每日运行上限"
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每晚，以及主对话压缩前"
 msgstr "每晚，以及主对话压缩前"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开"
-msgstr "每次新开"
-
-#: src/app/team/CreateMemberDialog.tsx
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每次新开对话，靠记忆复用"
-msgstr "每次新开对话，靠记忆复用"
 
 #: src/plugins/CodeFile.tsx
 msgid "比较"

@@ -153,12 +153,12 @@
         }
       }
     },
-    "每晚，以及主对话压缩前" : {
+    "每晚，以及对话压缩前" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nightly, and before the main conversation is compacted"
+            "value" : "Nightly, and before a conversation is compacted"
           }
         }
       }

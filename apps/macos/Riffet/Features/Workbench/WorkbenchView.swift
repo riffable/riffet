@@ -915,8 +915,6 @@ struct SessionTitleView: View {
     /// The sleeping glyph turns into the play it leads to under the pointer, as on Web.
     @State private var resumeHovered = false
 
-    private var standingMember: AgentMember? { workbench.standingMember(of: session) }
-
     private var projectTitle: String? {
         guard session.agentID != AgentDirectory.quickChat, let project = workbench.project(session.projectId), !project.isAssistant else { return nil }
         if project.isTaskWorkspace { return String(localized: "未关联项目") }
@@ -946,26 +944,17 @@ struct SessionTitleView: View {
     var body: some View {
         VStack(spacing: 1) {
             TitleWithStatusLayout(spacing: 6) {
-                if let standingMember {
-                    // A continuous member's main conversation carries the member's name and has no rename.
-                    Text(standingMember.name)
-                        .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
+                Button { draft = session.title; renaming = true } label: {
+                    Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
+                        .font(.riffet(size: S(13), weight: .medium))
                         .foregroundStyle(palette.fg)
                         .lineLimit(1)
-                        .padding(.horizontal, Space.xs + Space.xxs)
-                } else {
-                    Button { draft = session.title; renaming = true } label: {
-                        Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
-                            .font(.riffet(size: S(13), weight: .medium))
-                            .foregroundStyle(palette.fg)
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(HoverRowStyle())
-                    .tip("重命名会话")
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(HoverRowStyle())
+                .tip("重命名会话")
                 HStack(spacing: 6) {
                     status
                         .font(.riffet(size: S(11)))
@@ -986,7 +975,7 @@ struct SessionTitleView: View {
                 if let projectTitle {
                     Text(projectTitle)
                 }
-                if let backend = session.agent, standingMember == nil {
+                if let backend = session.agent {
                     Text("·")
                     Label { Text(backendLabel(backend)) } icon: {
                         AgentIcon(id: backend, size: 13, color: agentMarkColor(backend, palette))

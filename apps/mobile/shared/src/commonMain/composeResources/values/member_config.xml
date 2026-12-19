@@ -13,7 +13,7 @@
     <string name="member_config_workbench_admin">工作台管理</string>
     <string name="member_config_workbench_admin_desc">读取状态与修改外观设置</string>
     <string name="member_config_consolidation">记忆整理</string>
-    <string name="member_config_consolidation_desc">每晚，以及主对话压缩前</string>
+    <string name="member_config_consolidation_desc">每晚，以及对话压缩前</string>
     <string name="member_config_daily_runs">每日运行上限</string>
     <string name="member_config_daily_runs_hint">1–%1$d 次</string>
     <string name="member_config_name_required">请填写成员名称</string>

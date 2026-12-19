@@ -494,10 +494,6 @@ msgstr ""
 msgid "丢弃"
 msgstr ""
 
-#: src/app/session/useSessionReturn.ts
-msgid "个人助理"
-msgstr ""
-
 #: src/app/session/TimelineBlocks.tsx
 msgid "中间部分已省略 · 展开全部"
 msgstr ""

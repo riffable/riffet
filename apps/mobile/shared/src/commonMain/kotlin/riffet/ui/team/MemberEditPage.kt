@@ -62,8 +62,6 @@ import riffet_mobile.shared.generated.resources.member_config_tool_groups
 import riffet_mobile.shared.generated.resources.settings_save
 import riffet_mobile.shared.generated.resources.team_agent_model
 import riffet_mobile.shared.generated.resources.team_create
-import riffet_mobile.shared.generated.resources.team_mode_continuous
-import riffet_mobile.shared.generated.resources.team_mode_fresh
 import riffet_mobile.shared.generated.resources.team_name
 import riffet_mobile.shared.generated.resources.team_new_member
 import riffet_mobile.shared.generated.resources.team_project
@@ -73,7 +71,6 @@ import riffet_mobile.shared.generated.resources.team_fact_scope
 import riffet_mobile.shared.generated.resources.team_scope_global
 import riffet_mobile.shared.generated.resources.team_scope_personal
 import riffet_mobile.shared.generated.resources.team_scope_project
-import riffet_mobile.shared.generated.resources.team_session_mode
 
 /** Create uses the scope defaults. Editing starts from the member snapshot captured by the route. */
 @Composable
@@ -109,7 +106,6 @@ internal fun MemberEditPage(
             },
         )
     }
-    var modeChoice by remember(member?.id) { mutableStateOf(member?.sessionMode) }
     var capabilities by remember(member?.id) {
         mutableStateOf(member?.capabilities ?: AgentMemberCapabilities())
     }
@@ -152,8 +148,6 @@ internal fun MemberEditPage(
             projectId = projects.firstOrNull()?.id
         }
     }
-    // Fresh by default for a project's member, which is a place to run things; continuous for the rest.
-    val mode = modeChoice ?: if (scopeKind == "project") "fresh" else "continuous"
 
     // The catalog is read against the project the member would start in. Edit seeds it with the member's target.
     val config = rememberMemberConfig(api, member?.id ?: "new-member")
@@ -208,7 +202,6 @@ internal fun MemberEditPage(
             description.trim() != member.description.orEmpty() ||
             emojiPatch != null ||
             scopeValue != member.scope ||
-            mode != member.sessionMode ||
             (targetPatch != null && targetPatch != member.target) ||
             capabilities != member.capabilities ||
             dispatch != (member.dispatch ?: "edits") ||
@@ -249,7 +242,6 @@ internal fun MemberEditPage(
                             avatar = AgentMemberAvatarInput("emoji", emoji),
                             instructions = role.trim().takeIf { it.isNotEmpty() },
                             scope = scopeValue,
-                            sessionMode = mode,
                             target = AgentMemberTarget(
                                 backendId = config.agent,
                                 profileId = config.profileId,
@@ -264,7 +256,6 @@ internal fun MemberEditPage(
                         description = description,
                         emoji = emojiPatch,
                         scope = scopeValue,
-                        sessionMode = mode,
                         target = targetPatch,
                         capabilities = capabilities,
                         dispatch = dispatch,
@@ -350,12 +341,6 @@ internal fun MemberEditPage(
                 value = project?.name ?: list.projects.firstOrNull { it.id == projectId }?.name,
                 chevron = true, enabled = !busy,
                 onClick = { projectSheet = true },
-            )
-            SettingsChoiceRow(
-                title = stringResource(Res.string.team_session_mode),
-                options = listOf("continuous" to stringResource(Res.string.team_mode_continuous), "fresh" to stringResource(Res.string.team_mode_fresh)),
-                value = mode, enabled = !busy,
-                onSelect = { modeChoice = it },
             )
             // The summary (model, effort, profile) runs long: under the title rather than squeezing it. The agent
             // mark and name sit at the end so the card's dividers keep one inset.

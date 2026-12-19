@@ -28,7 +28,6 @@ class AgentMentionRulesTest {
         name = name,
         description = description,
         scope = AgentMemberScope("global"),
-        sessionMode = "continuous",
         target = AgentMemberTarget(backendId = "claude"),
         projectId = "proj-member",
         archivedAt = archivedAt,

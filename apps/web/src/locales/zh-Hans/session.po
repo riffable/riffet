@@ -494,10 +494,6 @@ msgstr "与服务器的连接中断"
 msgid "丢弃"
 msgstr "丢弃"
 
-#: src/app/session/useSessionReturn.ts
-msgid "个人助理"
-msgstr "个人助理"
-
 #: src/app/session/TimelineBlocks.tsx
 msgid "中间部分已省略 · 展开全部"
 msgstr "中间部分已省略 · 展开全部"

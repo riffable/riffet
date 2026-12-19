@@ -10,7 +10,7 @@ import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
 import { ListRow, rowReveal } from '@/components/ui/list-row';
 import { AgentLogo } from '@/components/AgentLogo';
-import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
+import { isAssistantProject } from '@/lib/project-family';
 import { api, type ProjectRecord } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { serverOfObject } from '@/lib/server-routing';
@@ -216,17 +216,7 @@ export interface SessionInfoProps {
 export function SessionInfo({ session, quickChat, project, projectName, model, modelDetail, modelFallback, branch, changes, changesVisible, state, usage, approval, panelTab, terminalOpen, onTogglePanel, onToggleTerminal, onNavigate, assistant, head = true, children, barEnd }: SessionInfoProps) {
   const { t } = useLingui();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
-  const teamMembers = useLists((state) => state.teamMembers);
-  const ownerMember = session.agentMemberId
-    ? teamMembers.find((item) => item.id === session.agentMemberId)
-    : project?.agentMemberId
-      ? teamMembers.find((item) => item.id === project.agentMemberId)
-      : teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id);
-  const isMainSession = Boolean(
-    mainSessionIdOf(project) === session.id
-    || (ownerMember && ownerMember.sessionMode === 'continuous' && ownerMember.mainSessionId === session.id),
-  );
-  const title = isMainSession && ownerMember ? ownerMember.name : session.title;
+  const title = session.title;
   const go = (action: () => void) => () => { onNavigate(); action(); };
   const backend = sessionBackend(session);
   const tags = session.tags.filter(Boolean);

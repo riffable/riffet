@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isPublicSession } from '../session-audience.js';
+import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -18,7 +18,6 @@ import {
   type AgentMemberDispatch,
   type AgentMemberOrigin,
   type AgentMemberScope,
-  type AgentMemberSessionMode,
   type AgentMemberTarget,
   type AgentMemberUpdate,
   type AgentMemberUserProfile,
@@ -205,8 +204,13 @@ export class AgentTeamService {
   }
 
   private readRaw(): AgentMember[] {
-    const saved = this.deps.store.getSetting<AgentMember[] | undefined>(MEMBERS_SETTING_KEY, undefined);
-    return Array.isArray(saved) ? saved.map(item => ({ ...item, capabilities: normalizeCapabilities(item.scope?.kind ?? 'personal', item.capabilities) })) : [];
+    const saved = this.deps.store.getSetting<Array<AgentMember & { sessionMode?: unknown; mainSessionId?: unknown }> | undefined>(MEMBERS_SETTING_KEY, undefined);
+    return Array.isArray(saved)
+      ? saved.map(({ sessionMode: _sm, mainSessionId: _ms, ...item }) => ({
+        ...item,
+        capabilities: normalizeCapabilities(item.scope?.kind ?? 'personal', item.capabilities),
+      }))
+      : [];
   }
 
   private writeRaw(members: AgentMember[]): void {
@@ -283,12 +287,10 @@ export class AgentTeamService {
       id: LEGACY_DEFAULT_MEMBER_ID,
       name: DEFAULT_MEMBER_NAME,
       scope: { kind: 'global' },
-      sessionMode: 'continuous',
       capabilities: defaultMemberCapabilities('global'),
       memory: { consolidation: true },
       budget: { dailyRuns: TEAM_BUDGET.defaultDailyRuns },
       projectId: stamped.id,
-      ...(stamped.mainSessionId ? { mainSessionId: stamped.mainSessionId } : {}),
       createdAt: stamped.createdAt || stamp,
       updatedAt: stamp,
     }, legacy ?? {});
@@ -332,13 +334,12 @@ export class AgentTeamService {
   memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
     const dir = this.memberDir(member.id);
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
-    const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.sessionMode}:${member.capabilities.workbenchAdmin}:${member.capabilities.orchestrate}:${member.capabilities.delegations}`;
+    const cacheKey = `${audience ?? 'private'}:${member.id}:${member.scope.kind}:${member.capabilities.workbenchAdmin}:${member.capabilities.orchestrate}:${member.capabilities.delegations}`;
     const cached = this.homes.get(cacheKey);
     if (cached && existsSync(cached.memoryDir) && existsSync(cached.systemPromptFile) && existsSync(cached.pluginDir)) return cached;
     const home = ensureMemberHome(this.deps.stateDir, dir, {
       globalUserFile,
       projectScoped: member.scope.kind === 'project',
-      freshMode: member.sessionMode === 'fresh',
       memberId: member.id,
       workbenchAdmin: member.capabilities.workbenchAdmin,
       orchestrate: member.capabilities.orchestrate,
@@ -406,9 +407,6 @@ export class AgentTeamService {
       ? input.description.trim().slice(0, DESCRIPTION_LIMIT)
       : undefined;
     const scope = normalizeScope(this.deps.store, input.scope);
-    const sessionMode: AgentMemberSessionMode = input.sessionMode === 'fresh' || input.sessionMode === 'continuous'
-      ? input.sessionMode
-      : (scope.kind === 'project' ? 'fresh' : 'continuous');
     const target = normalizeTarget(input.target, this.deps.supportsMemberBackend);
     const capabilities = normalizeCapabilities(scope.kind, input.capabilities);
     const toolGroups = input.toolGroups !== undefined ? normalizeToolGroups(input.toolGroups) : undefined;
@@ -432,7 +430,6 @@ export class AgentTeamService {
       const home = ensureMemberHome(this.deps.stateDir, dir, {
         globalUserFile,
         projectScoped: scope.kind === 'project',
-        freshMode: sessionMode === 'fresh',
         memberId: id,
         workbenchAdmin: capabilities.workbenchAdmin,
         orchestrate: capabilities.orchestrate,
@@ -467,7 +464,6 @@ export class AgentTeamService {
         ...(avatar ? { avatar } : {}),
         ...(description ? { description } : {}),
         scope,
-        sessionMode,
         ...(target ? { target } : {}),
         capabilities,
         ...(toolGroups ? { toolGroups } : {}),
@@ -516,12 +512,6 @@ export class AgentTeamService {
     if (patch.scope !== undefined) {
       validatedScope = normalizeScope(this.deps.store, patch.scope);
       next.scope = validatedScope;
-    }
-    if (patch.sessionMode !== undefined) {
-      if (patch.sessionMode !== 'continuous' && patch.sessionMode !== 'fresh') {
-        throw new AppError('INVALID_ARGUMENT', 'sessionMode must be continuous or fresh');
-      }
-      next.sessionMode = patch.sessionMode;
     }
     if (patch.target !== undefined) {
       if (patch.target === null) {
@@ -602,13 +592,6 @@ export class AgentTeamService {
         }
       }
     }
-    if ((current.sessionMode === 'continuous' && next.sessionMode === 'fresh') || current.projectId !== next.projectId) {
-      delete next.mainSessionId;
-      if (current.scope.kind !== 'project') {
-        const project = this.deps.store.listProjects().find(p => p.id === current.projectId && p.system === 'assistant');
-        if (project?.mainSessionId) this.deps.store.updateProject(project.id, { mainSessionId: undefined });
-      }
-    }
     if (renamed && next.scope.kind !== 'project') {
       try { this.deps.store.updateProject(next.projectId, { name: renamed }); } catch { /* missing */ }
     }
@@ -616,36 +599,32 @@ export class AgentTeamService {
     const updated = members.map((item, idx) => idx === index ? next : item);
     this.homes.clear();
     this.writeRaw(updated);
-    if (toolGroupsChanged && next.sessionMode === 'continuous') {
-      this.syncMainSessionToolGroups(next, current.toolGroups ?? [], next.toolGroups ?? []);
+    if (toolGroupsChanged) {
+      this.syncMemberToolGroups(next, current.toolGroups ?? [], next.toolGroups ?? []);
     }
     return next;
   }
 
-  private syncMainSessionToolGroups(member: AgentMember, previous: readonly ToolGroupId[], next: readonly ToolGroupId[]): void {
-    let mainId = member.mainSessionId;
-    if (!mainId && member.scope.kind !== 'project') {
-      try { mainId = this.deps.store.getProject(member.projectId).mainSessionId; } catch { /* missing */ }
-    }
-    if (!mainId) return;
-    const session = this.deps.store.findSession(mainId);
-    if (!session || session.archivedAt || this.deps.isModelChat(session.backendId)) return;
+  private syncMemberToolGroups(member: AgentMember, previous: readonly ToolGroupId[], next: readonly ToolGroupId[]): void {
     const removed = new Set(previous.filter(group => !next.includes(group)));
     const added = next.filter(group => !previous.includes(group));
-    const currentGroups = session.toolGroups ?? [];
-    const merged = [
-      ...currentGroups.filter(group => !removed.has(group)),
-      ...added.filter(group => !currentGroups.includes(group)),
-    ]
-      .filter(group => !group.startsWith('device:') || !this.deps.isDevicePaired || this.deps.isDevicePaired(group.slice('device:'.length)))
-      .slice(0, TOOL_GROUP_MAX);
-    if (JSON.stringify(merged) === JSON.stringify(currentGroups)) return;
-    const markPending = Boolean(this.deps.shouldMarkConfigPending?.(session));
-    const saved = this.deps.store.updateSession(session.id, {
-      toolGroups: merged.length ? merged : undefined,
-      ...(markPending ? { configPending: true } : {}),
-    });
-    this.deps.store.appendEvent(saved.id, 'session', { session: saved });
+    for (const session of this.privateSessions(member.id)) {
+      if (this.deps.isModelChat(session.backendId)) continue;
+      const currentGroups = session.toolGroups ?? [];
+      const merged = [
+        ...currentGroups.filter(group => !removed.has(group)),
+        ...added.filter(group => !currentGroups.includes(group)),
+      ]
+        .filter(group => !group.startsWith('device:') || !this.deps.isDevicePaired || this.deps.isDevicePaired(group.slice('device:'.length)))
+        .slice(0, TOOL_GROUP_MAX);
+      if (JSON.stringify(merged) === JSON.stringify(currentGroups)) continue;
+      const markPending = Boolean(this.deps.shouldMarkConfigPending?.(session));
+      const saved = this.deps.store.updateSession(session.id, {
+        toolGroups: merged.length ? merged : undefined,
+        ...(markPending ? { configPending: true } : {}),
+      });
+      this.deps.store.appendEvent(saved.id, 'session', { session: saved });
+    }
   }
 
   delete(id: string): void {
@@ -664,42 +643,33 @@ export class AgentTeamService {
     this.deps.onMemberDeleted?.(id);
   }
 
-  /** Records `sessionId` as a `continuous` member's active standing conversation. */
-  claimMainSession(memberId: string, sessionId: string): AgentMember | undefined {
-    const members = this.ensureReady();
-    const index = members.findIndex(item => item.id === memberId);
-    if (index < 0) return undefined;
-    const member = members[index]!;
-    if (member.sessionMode !== 'continuous') return undefined;
-    // A conversation in a shared chat is never the member's own standing conversation.
-    try { if (isPublicSession(this.deps.store.getSession(sessionId))) return undefined; } catch { /* unknown id: claimed as before */ }
-    if (member.mainSessionId && member.mainSessionId !== sessionId) {
-      try {
-        if (!this.deps.store.getSession(member.mainSessionId).archivedAt) return undefined;
-      } catch { /* deleted */ }
-    }
-    if (member.mainSessionId === sessionId) return member;
-    const next: AgentMember = { ...member, mainSessionId: sessionId, updatedAt: nowIso() };
-    this.writeRaw(members.map((item, idx) => idx === index ? next : item));
-    if (member.scope.kind !== 'project') {
-      try {
-        const project = this.deps.store.getProject(member.projectId);
-        if (project.system === 'assistant' && project.mainSessionId !== sessionId) {
-          this.deps.store.updateProject(project.id, { mainSessionId: sessionId });
-        }
-      } catch { /* ignore */ }
-    }
-    return next;
+  /** Asserts that a member may open a new conversation. */
+  assertCanStartConversation(member: AgentMember): void {
+    if (member.archivedAt) throw new AppError('TEAM_MEMBER_ARCHIVED', 'Restore this team member before starting a conversation', 409);
   }
 
-  /** Asserts that a member may open a new conversation (`allowTopic` permits extra independent topics for `continuous` members). */
-  assertCanOpenConversation(member: AgentMember, sessionId: string, options?: { allowTopic?: boolean }): void {
-    if (member.archivedAt) throw new AppError('TEAM_MEMBER_ARCHIVED', 'Restore this team member before starting a conversation', 409);
-    if (options?.allowTopic || member.sessionMode !== 'continuous' || !member.mainSessionId || member.mainSessionId === sessionId) return;
-    try {
-      if (this.deps.store.getSession(member.mainSessionId).archivedAt) return;
-    } catch { return; }
-    throw new AppError('ASSISTANT_CONVERSATION_EXISTS', `${member.name} already has an active conversation; continue that one`, 409);
+  /**
+   * Lists unarchived private interactive conversations belonging to a member (newest first, excluding background
+   * runs, shared/public chats, calls, councils, discussions, and rooms).
+   */
+  privateSessions(memberId: string, limit = 50): Session[] {
+    const member = this.find(memberId);
+    if (!member || member.archivedAt) return [];
+    const capped = Math.max(1, Math.min(200, limit));
+    return this.deps.store.listSessions()
+      .filter(session => {
+        if (!isPrivateMemberInteractiveSession(session)) return false;
+        if (session.agentMemberId === member.id) return true;
+        if (member.scope.kind !== 'project' && !session.agentMemberId && session.projectId === member.projectId) return true;
+        return false;
+      })
+      .sort((a, b) => (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt))
+      .slice(0, capped);
+  }
+
+  /** The member's most recently active unarchived private interactive conversation, if any. */
+  latestPrivateSession(memberId: string): Session | undefined {
+    return this.privateSessions(memberId, 1)[0];
   }
 
   /** Lists conversations belonging to a member (newest first, excluding background runs). */

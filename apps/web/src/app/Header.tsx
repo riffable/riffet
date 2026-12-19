@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
+import { isAssistantProject } from '@/lib/project-family';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import type { ProjectRecord } from '@/lib/api';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
@@ -141,16 +141,9 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
         : isAssistantProject(project)
           ? teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
           : undefined;
-  // A continuous member's main conversation (or legacy 助理's) carries its setup in 会话信息.
-  const isAssistantMain = Boolean(
-    (project && session && mainSessionIdOf(project) === session.id)
-    || (member && member.sessionMode === 'continuous' && session && member.mainSessionId === session.id),
-  );
-  const hasMemberSetup = Boolean(isAssistantMain || member);
-  // The member/助理 standing page: a title row of its own, even under tabs (docs/ASSISTANT.md).
-  const assistantPage = Boolean((member || isAssistantProject(project)) && (!session || isAssistantMain || Boolean(session.agentMemberId)));
-  // Continuous main conversation uses the member's name; fresh runs show their own title.
-  const title = isAssistantMain ? (member?.name ?? t`个人助理`) : session?.title ?? '';
+  const hasMemberSetup = Boolean(member);
+  const assistantPage = Boolean((member || isAssistantProject(project)) && (!session || Boolean(session.agentMemberId) || isAssistantProject(project)));
+  const title = session?.title ?? '';
   const backends = useCatalog((state) => state.backends);
   const assistantSetup = useAssistantSetup({
     projectId: project?.id ?? '',
@@ -340,7 +333,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
         {/* On a phone the title starts right after the menu button's own padding (mobile.md §10.2). */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm md:pl-1">
           {project && !session && !(center && mobile) && <><span className="min-w-0 truncate font-medium text-fg">{assistantPage ? (member?.name ?? t`个人助理`) : projectName}</span>{worktreeBadge}</>}
-          {project && session && !mobile && !isAssistantMain && (
+          {project && session && !mobile && (
             <>
               {sessionServer && (
                 <Tip label={sessionServer.label}>
@@ -366,8 +359,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
               {showHeaderOffline && <span className="flex shrink-0" role="status"><StatusPillActions.Provider value={false}><OfflineStatusPill label={availability.label} onRetry={availability.retry} /></StatusPillActions.Provider></span>}
             </button>
           )}
-          {isAssistantMain && !mobile && <span className="min-w-0 truncate font-medium text-fg">{title}</span>}
-          {session && !mobile && !isAssistantMain && (
+          {session && !mobile && (
             <>
               <Tip label={availability.offline ? availability.actionDisabledReason : title}>
                 <span className="-mx-1 inline-flex min-w-0">
@@ -383,7 +375,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
               wait as `state` — "等待确认" next to a badge that also says "等待确认" — so it replaces
               the state label instead of sitting beside it, exactly as the phone row already does. */}
           {session && !mobile && <div className="flex min-w-0 shrink-0 items-center gap-1.5 pl-1 text-xs text-fg-3">
-            {!quickChat && !isAssistantMain && <Tip label={label(sessionBackend(session))}>
+            {!quickChat && <Tip label={label(sessionBackend(session))}>
               <span role="img" aria-label={label(sessionBackend(session))} tabIndex={0} className="inline-flex shrink-0 items-center rounded-small focus-visible:outline-2 focus-visible:outline-focus">
                 <AgentLogo backend={sessionBackend(session)} size={14} />
               </span>

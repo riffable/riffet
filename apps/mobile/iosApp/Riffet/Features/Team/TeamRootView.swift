@@ -131,13 +131,9 @@ struct TeamMemberRowLabel: View {
         .accessibilityLabel([member.name, line, time].filter { !$0.isEmpty }.joined(separator: "，"))
     }
 
-    /// The conversation's title; a continuous member resting on its main conversation tells what it is for instead.
+    /// The conversation's title, falling back to the member's description when it has none yet.
     private func secondLine(_ state: MemberRowState) -> String {
         guard let session = state.session else { return member.description_ ?? "" }
-        if state.mark == .none, member.continuous,
-           memberMain(member: member, projects: workbench.list.projects, sessions: workbench.list.sessions)?.id == session.id {
-            return member.description_ ?? ""
-        }
         return session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
     }
 }

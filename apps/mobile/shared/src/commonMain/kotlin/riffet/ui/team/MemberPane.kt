@@ -24,7 +24,6 @@ import riffet.contracts.Session
 import riffet.contracts.SessionState
 import riffet.shared.callerMember
 import riffet.shared.downloadsSupported
-import riffet.shared.memberMain
 import riffet.shared.memberSessions
 import riffet.ui.page.PaneAction
 import riffet.ui.page.PaneEnd
@@ -155,10 +154,8 @@ internal fun MemberPaneSessions(entries: MemberPaneEntries, store: SessionStore)
     val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val now = platformNowMillis()
     var allOpen by remember(member.id) { mutableStateOf(false) }
-    val sessions = remember(member, list.sessions, list.projects) {
-        val owned = memberSessions(member, list.sessions)
-        val main = memberMain(member, list.projects, list.sessions)
-        if (main == null) owned else listOf(main) + owned.filter { it.id != main.id }
+    val sessions = remember(member, list.sessions) {
+        memberSessions(member, list.sessions)
     }
     if (sessions.isEmpty()) return
     val running = sessions.count(::sessionRunning)

@@ -143,7 +143,7 @@ private struct TeamMemberSheetRow: View {
         let mark: MemberRowMark = waiting ? .none : state.mark
         let owned = memberSessions(member: member, sessions: sessions)
         let session = waiting ? owned.first { $0.id != state.session?.id }
-            : state.session ?? memberMain(member: member, projects: list.projects, sessions: sessions) ?? owned.first
+            : state.session ?? owned.first
         let activity = session.flatMap { ServerTime.date(SidebarModelKt.activityAt(session: $0)) }
         let recent = session != nil && (mark == .running || activity.map { Date.now.timeIntervalSince($0) < Self.recent } == true)
         let description = member.description_.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }

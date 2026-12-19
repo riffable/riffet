@@ -55,7 +55,6 @@ describe('list cache', () => {
       id: 'default',
       name: '个人助理',
       scope: { kind: 'global' },
-      sessionMode: 'continuous',
       capabilities: { workspace: true, orchestrate: true, delegations: true, workbenchAdmin: true },
       memory: { consolidation: true },
       budget: { dailyRuns: 30 },

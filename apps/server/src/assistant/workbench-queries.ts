@@ -1,9 +1,10 @@
 import { z } from 'zod/v4';
-import type { NativeStatus, Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeStatus, Project, Session } from '../../../../packages/contracts/src/index.js';
 import { ASSISTANT_QUERY_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
 import { defineRead } from '../assistant-capability.js';
 import { AppError } from '../errors.js';
 import type { RestartAssessment } from '../native/dispatch.js';
+import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import { zoneOf } from './standing.js';
 
@@ -33,6 +34,8 @@ interface WorkbenchSources {
   pluginInventory(): Promise<PluginInventoryEntry[]>;
   pluginToolGroups(session: Session): ReadonlyArray<{ id: string; tools: string[] }>;
   restartability(): RestartAssessment;
+  /** Whether [session] belongs to an active member with `workbenchAdmin`. Defaults to `project.system === 'assistant'`. */
+  canAdministerWorkbench?(session: Session, project: Project): boolean;
 }
 
 const pageSize = z.number().int().min(1).max(budget.pageItems);
@@ -54,14 +57,16 @@ function pluginSummary(plugin: PluginInventoryEntry) {
   };
 }
 
-/** Only the main conversation may read its owner's workbench diagnostics. */
+/** Only an active workbench-admin member's private interactive conversation may read its owner's workbench diagnostics. */
 export function createAssistantWorkbenchQueries(sources: WorkbenchSources) {
   const main = (id: string) => {
     const session = sources.store.getSession(id);
     const project = sources.store.getProject(session.projectId);
-    if (session.archivedAt || session.state === 'archived' || project.archivedAt || session.origin?.kind === 'assistant'
-      || project.system !== 'assistant' || project.mainSessionId !== id) {
-      throw new AppError('TOOL_NOT_AVAILABLE', 'This query is only available to the personal assistant main conversation', 403);
+    const allowed = sources.canAdministerWorkbench
+      ? sources.canAdministerWorkbench(session, project)
+      : project.system === 'assistant';
+    if (project.archivedAt || !isPrivateMemberInteractiveSession(session) || !allowed) {
+      throw new AppError('TOOL_NOT_AVAILABLE', 'This query is only available to a member with workbench management enabled', 403);
     }
     return session;
   };

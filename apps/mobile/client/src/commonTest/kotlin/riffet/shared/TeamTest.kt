@@ -26,7 +26,7 @@ class TeamTest {
     private val assistantProject = Project("assistant", "Assistant", "/assistant", createdAt = time, updatedAt = time, system = "assistant")
     private val member = AgentMember(
         id = "member-a", name = "Assistant", scope = AgentMemberScope("personal"),
-        sessionMode = "continuous", projectId = assistantProject.id, createdAt = time, updatedAt = time,
+        projectId = assistantProject.id, createdAt = time, updatedAt = time,
     )
 
     @Test fun memberPatchOmitsUntouchedSettingsAndExplicitlyClearsAnOldModel() = runTest {
@@ -43,7 +43,7 @@ class TeamTest {
         }) { installRiffetClient() }
         try {
             val saved = RiffetApi(http, "http://entry").updateTeamMember(
-                original, original.name, "", null, original.scope, original.sessionMode, target.copy(model = null),
+                original, original.name, "", null, original.scope, target.copy(model = null),
                 original.capabilities.copy(delegations = true), "edits", true, 0, emptyList(),
             )
             assertEquals("Renamed elsewhere", saved.name)

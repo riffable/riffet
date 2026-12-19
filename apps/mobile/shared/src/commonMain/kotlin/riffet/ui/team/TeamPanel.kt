@@ -63,7 +63,6 @@ import riffet.contracts.SessionState
 import riffet.shared.MemberRowMark
 import riffet.shared.MemberRowState
 import riffet.shared.callerMember
-import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
 import riffet.ui.theme.LocalPageActive
@@ -273,7 +272,7 @@ private fun memberCard(member: AgentMember, state: MemberRowState?, projects: Li
     val mark = if (waiting) MemberRowMark.NONE else state?.mark ?: MemberRowMark.NONE
     val owned = memberSessions(member, sessions)
     val session = if (waiting) owned.firstOrNull { it.id != state?.session?.id }
-        else state?.session ?: memberMain(member, projects, sessions) ?: owned.firstOrNull()
+        else state?.session ?: owned.firstOrNull()
     val recent = session != null && (mark == MemberRowMark.RUNNING ||
         (instantMillis(activityAt(session))?.let { now - it < RecentMillis } ?: false))
     val description = member.description?.takeIf { it.isNotBlank() }

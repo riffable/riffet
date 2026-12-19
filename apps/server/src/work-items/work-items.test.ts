@@ -225,13 +225,11 @@ describe('work items', () => {
 
   it('lets the assistant plan and start tasks, each start opening one conversation', async () => {
     const { store, call, project, items, riffetMcp, assistant } = await boot();
-    const member = (await call('POST', '/api/team/members', { name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' })).json() as AgentMember;
+    const member = (await call('POST', '/api/team/members', { name: '个人助理', scope: { kind: 'global' } })).json() as AgentMember;
     const home = store.getProject(member.projectId);
     // The assistant's own conversation is not a task, and only it is given the board tools.
     const mainReply = await call('POST', '/api/sessions', { kind: 'native', projectId: home.id, backendId: 'claude', clientSessionId: 'a1', initialMessage: { commandId: 'c-a1', text: 'Fix the login and add a test' } });
     expect(mainReply.statusCode, mainReply.body).toBe(202);
-    // The reply names the main conversation, so a client never shows it as an ordinary one first.
-    expect(mainReply.json().project).toMatchObject({ id: home.id, mainSessionId: 'a1' });
     expect(store.getSession('a1').workItemId).toBeUndefined();
     expect(riffetMcp.tools(store.getSession('a1')).map(tool => tool.name)).toContain('task_create');
     // A scheduled task would open conversations in its project that no list shows; it wakes itself instead.
@@ -241,14 +239,9 @@ describe('work items', () => {
     expect(riffetMcp.tools(store.getSession('s1')).map(tool => tool.name)).not.toContain('task_create');
     expect(riffetMcp.tools(store.getSession('s1')).map(tool => tool.name)).not.toContain('session_read');
 
-    // The first conversation opened there is the 助理's main one, and stays it until it is archived.
-    expect(store.getProject(home.id).mainSessionId).toBe('a1');
-    expect(store.getSession('a1')).toMatchObject({ title: '个人助理', titleSource: 'user' });
-    // While it can be opened, no client starts a second one there.
+    // A member can open multiple parallel conversations in its own project.
     const another = await call('POST', '/api/sessions', { kind: 'native', projectId: home.id, backendId: 'claude', clientSessionId: 'a2', initialMessage: { commandId: 'c-a2', text: 'Another' } });
-    expect([another.statusCode, (another.json() as { error: { code: string } }).error.code]).toEqual([409, 'ASSISTANT_CONVERSATION_EXISTS']);
-    expect(store.getProject(home.id).mainSessionId).toBe('a1');
-    expect(store.getProject(project.id).mainSessionId).toBeUndefined();
+    expect(another.statusCode, another.body).toBe(202);
     // It sees the owner's conversations, never its own project's or another system project's.
     const listed = await assistant.call('session_list', {}, { sessionId: 'a1' }) as { sessions: Array<{ id: string }> };
     expect(listed.sessions.map(session => session.id)).toEqual(['s1']);

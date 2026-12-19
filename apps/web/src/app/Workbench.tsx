@@ -78,7 +78,7 @@ import { useWorkbenchPalette } from './workbenchPalette';
 import { renderWorkbenchSession, type WorkbenchSessionShared } from './workbenchSession';
 import { Onboarding } from './onboarding/Onboarding';
 import { useFirstRun } from './onboarding/useFirstRun';
-import { isAssistantProject, isQuickChatProject, mainSessionIdOf, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
+import { isAssistantProject, isQuickChatProject, regularProjects, resolveMemberLandingSession, sortProjectsByRecentUse } from '@/lib/project-family';
 import { isStandingMemberBackend, memberChoice, sortTeamMembers, withAssistantDefaults } from './work-items/assistant';
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { ImportMemberDialog } from './team/ImportMemberDialog';
@@ -500,19 +500,17 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       ui.set({ previewTarget: undefined });
     });
   };
-  /** Opens a standing team member: restores its last opened interactive conversation if still active, otherwise falls back to main (`continuous`) or latest (`fresh`). */
+  /** Opens a standing team member: restores its last opened interactive conversation if still active, otherwise opens its latest. */
   const openMember = useCallback((member: AgentMember) => {
-    const memberProject = projects.find((item) => item.id === member.projectId);
     const targetSession = resolveMemberLandingSession(member, sessions, {
       rememberedSessionId: nav.get().memberSessions[member.id],
-      fallbackMainSessionId: mainSessionIdOf(memberProject),
     });
     void nav.navigate(() => {
       nav.set({ projectId: targetSession?.projectId ?? member.projectId, memberId: member.id, sessionId: targetSession?.id ?? '', ...NO_PAGE });
       ui.set({ previewTarget: undefined });
       ui.setMobileSidebar(false);
     });
-  }, [projects, sessions, nav, ui]);
+  }, [sessions, nav, ui]);
 
   const openNewMemberSession = useCallback((member: AgentMember) => {
     void nav.navigate(() => {

@@ -56,7 +56,7 @@ export interface RouteDeps {
   /** The 助理's background runs (docs/ASSISTANT.md §7.1); made after the routes' dependencies. */
   assistantRuns?: () => AssistantRuns | undefined;
   /** Restarts continuous team members' standing CLIs once they rest, so they pick up changed shared packs. */
-  restartContinuousMembers?: () => void;
+  restartMemberSessions?: () => void;
   /** Stops a conversation's CLI once it rests, so its next message starts it with what changed in its launch. */
   restartWhenRested?: (sessionId: string) => void;
   /** IM channels: accounts, bound users and chats (docs/design/channels.md). */

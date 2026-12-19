@@ -151,8 +151,8 @@ struct CustomSidebar: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        TeamSidebarGroup(workbench: workbench, style: style) { session, main in
-                            sessionRow(session, showProject: false, style: style, title: main ? String(localized: "主对话") : nil, quiet: true)
+                        TeamSidebarGroup(workbench: workbench, style: style) { session in
+                            sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
                         }
                         VStack(alignment: .leading, spacing: 0) {
                             CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {

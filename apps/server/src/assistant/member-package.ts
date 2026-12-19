@@ -294,7 +294,6 @@ export function exportMemberPackage(team: AgentTeamService, memberId: string, re
       ...(member.description ? { description: member.description } : {}),
       ...(avatar ? { avatar } : {}),
       scope: { kind: member.scope.kind },
-      sessionMode: member.sessionMode,
       ...(member.target?.backendId || member.target?.model
         ? { target: { ...(member.target.backendId ? { backendId: member.target.backendId } : {}), ...(member.target.model ? { model: member.target.model } : {}) } }
         : {}),
@@ -394,7 +393,6 @@ function readManifest(data: Uint8Array): MemberPackageManifest {
   };
   const member = raw.member;
   if (!isObject(member) || !isObject(member.scope) || !SCOPES.includes(member.scope.kind as AgentMemberScopeKind)) throw invalid('manifest member is invalid');
-  if (member.sessionMode !== 'continuous' && member.sessionMode !== 'fresh') throw invalid('manifest sessionMode is invalid');
   const capabilities = isObject(member.capabilities) ? member.capabilities : {};
   const flag = (key: keyof AgentMemberCapabilities) => capabilities[key] === true;
   const target = isObject(member.target) ? member.target : {};
@@ -420,7 +418,6 @@ function readManifest(data: Uint8Array): MemberPackageManifest {
       ...(avatar?.kind === 'emoji' && typeof avatar.value === 'string' ? { avatar: { kind: 'emoji' as const, value: avatar.value.slice(0, 16) } } : {}),
       ...(avatar?.kind === 'image' && typeof avatar.file === 'string' && /^avatar\.(png|webp|jpg)$/.test(avatar.file) ? { avatar: { kind: 'image' as const, file: avatar.file } } : {}),
       scope: { kind: member.scope.kind as AgentMemberScopeKind },
-      sessionMode: member.sessionMode,
       ...(typeof target.backendId === 'string' || typeof target.model === 'string'
         ? { target: { ...(typeof target.backendId === 'string' ? { backendId: target.backendId as NativeBackendId } : {}), ...(typeof target.model === 'string' ? { model: target.model.slice(0, 200) } : {}) } }
         : {}),
@@ -617,7 +614,6 @@ export async function importMemberPackage(team: AgentTeamService, bytes: Uint8Ar
     ...(avatar ? { avatar } : {}),
     ...(instructions ? { instructions: strFromU8(instructions) } : {}),
     scope,
-    sessionMode: manifest.member.sessionMode,
     // permissionMode is never carried: the backend default applies.
     ...(backendId || profileId || manifest.member.target?.model
       ? { target: { ...(backendId ? { backendId } : {}), ...(profileId ? { profileId } : {}), ...(backendId && manifest.member.target?.model ? { model: manifest.member.target.model } : {}) } }

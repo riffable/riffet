@@ -82,9 +82,7 @@ export function useInboxAlerts({ sessions, teamMembers, inboxOpen, anyPageOpen, 
     if (inboxOpen) return true;
     if (anyPageOpen) return false;
     if (selectedSessionId && notice.sessionId === selectedSessionId) return true;
-    if (activeMember && activeMember.sessionMode === 'continuous' && member && activeMember.id === member.id) {
-      if (!notice.sessionId || notice.sessionId === activeMember.mainSessionId) return true;
-    }
+    if (!notice.sessionId && activeMember && member && activeMember.id === member.id) return true;
     return false;
   }, [inboxOpen, anyPageOpen, selectedSessionId, activeMember]);
 

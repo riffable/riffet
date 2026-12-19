@@ -583,8 +583,6 @@ export function Sidebar(props: Props) {
       if (running) { map.set(member.id, running); continue; }
       const unread = owned.find((item) => isDoneUnseen(item));
       if (unread) { map.set(member.id, unread); continue; }
-      const main = member.mainSessionId ? owned.find((item) => item.id === member.mainSessionId) : undefined;
-      if (main) { map.set(member.id, main); continue; }
       const latest = sortSessionsByActivity(owned)[0];
       if (latest) map.set(member.id, latest);
     }
@@ -1036,7 +1034,6 @@ export function Sidebar(props: Props) {
                       const current = memberSessions.find((item) => item.id === selectedSessionId);
                       if (current && !shown.includes(current)) shown = [...shown, current];
                     }
-                    const mainId = member.sessionMode === 'continuous' && memberSessions[0]?.origin?.kind !== 'call' ? memberSessions[0]?.id : undefined;
                     // With its conversations listed, the open one is marked there rather than on the member.
                     const selected = props.activeMemberId === member.id && !(expanded && shown.some((item) => item.id === selectedSessionId));
                     // A listed conversation carries its own mark; the member row keeps only what is not listed (a call it started).
@@ -1114,7 +1111,6 @@ export function Sidebar(props: Props) {
                             <MemberSessionRow
                               key={item.id}
                               session={item}
-                              main={item.id === mainId}
                               selected={item.id === selectedSessionId}
                               mobile={mobile}
                               time={relativeTime(sessionActivityAt(item))}

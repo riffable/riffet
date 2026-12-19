@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import type { AgentMember, Session } from '@contracts';
-import type { ProjectRecord } from '@/lib/api';
-import { isAssistantProject, mainSessionIdOf } from '@/lib/project-family';
+import { sessionsOfMember } from '@/lib/project-family';
+import { sortSessionsByActivity } from '@/lib/session-order';
 import { NO_PAGE } from '../state/navStore';
 import { useLists, useNav, useStores } from '../state/stores';
 
@@ -13,24 +13,8 @@ export interface SessionReturnAction {
 
 function sessionTitle(
   target: Session,
-  projects: readonly ProjectRecord[],
-  teamMembers: readonly AgentMember[],
-  assistantFallback: string,
   sessionFallback: string,
 ): string {
-  const project = projects.find((item) => item.id === target.projectId);
-  const member = target.agentMemberId
-    ? teamMembers.find((item) => item.id === target.agentMemberId)
-    : project?.agentMemberId
-      ? teamMembers.find((item) => item.id === project.agentMemberId)
-      : isAssistantProject(project)
-        ? teamMembers.find((item) => !item.archivedAt && item.projectId === project?.id)
-        : undefined;
-  const isAssistantMain = Boolean(
-    (project && mainSessionIdOf(project) === target.id)
-    || (member && member.sessionMode === 'continuous' && member.mainSessionId === target.id),
-  );
-  if (isAssistantMain) return member?.name ?? assistantFallback;
   return (target.displayTitle ?? target.title) || sessionFallback;
 }
 
@@ -49,9 +33,9 @@ function resolveStructuralParentId(
     const member = session.agentMemberId
       ? teamMembers.find((item) => item.id === session.agentMemberId)
       : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId);
-    const mainId = member?.mainSessionId;
-    const main = mainId ? sessions.find((item) => item.id === mainId) : undefined;
-    return main && !main.archivedAt && main.id !== session.id ? main.id : undefined;
+    if (!member) return undefined;
+    const latest = sortSessionsByActivity(sessionsOfMember(member, sessions)).find((item) => item.id !== session.id);
+    return latest?.id;
   }
   return undefined;
 }
@@ -88,7 +72,6 @@ export function useSessionReturn({
   // Select primitive strings so unrelated session activity updates never re-render the header.
   const structuralParentId = useLists((state) => resolveStructuralParentId(session, state.sessions, state.teamMembers));
 
-  const assistantFallback = t`个人助理`;
   const sessionFallback = t`上一会话`;
   const memberFallback = t`成员`;
   const newSessionFallback = t`新会话`;
@@ -99,7 +82,7 @@ export function useSessionReturn({
       const { route } = activeVisitReturn;
       if (route.kind === 'session') {
         const source = state.sessions.find((item) => item.id === route.sessionId);
-        return source ? sessionTitle(source, state.projects, state.teamMembers, assistantFallback, sessionFallback) : sessionFallback;
+        return source ? sessionTitle(source, sessionFallback) : sessionFallback;
       }
       if (route.kind === 'member') {
         return state.teamMembers.find((item) => item.id === route.memberId)?.name ?? memberFallback;
@@ -111,7 +94,7 @@ export function useSessionReturn({
     }
     if (!structuralParentId) return undefined;
     const parent = state.sessions.find((item) => item.id === structuralParentId);
-    return parent ? sessionTitle(parent, state.projects, state.teamMembers, assistantFallback, sessionFallback) : undefined;
+    return parent ? sessionTitle(parent, sessionFallback) : undefined;
   });
 
   const label = (() => {

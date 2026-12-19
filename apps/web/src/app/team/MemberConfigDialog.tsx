@@ -10,7 +10,6 @@ import {
   type AgentMemberDispatch,
   type AgentMemberScope,
   type AgentMemberScopeKind,
-  type AgentMemberSessionMode,
   type ChannelsState,
   type ToolGroupId,
 } from '@contracts';
@@ -67,7 +66,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
   const [targetBaseline, setTargetBaseline] = useState<AgentModelValue | undefined>();
   const [scopeKind, setScopeKind] = useState<AgentMemberScopeKind>('personal');
   const [projectId, setProjectId] = useState('');
-  const [sessionMode, setSessionMode] = useState<AgentMemberSessionMode>('continuous');
   const [dailyRuns, setDailyRuns] = useState('30');
   const [consolidation, setConsolidation] = useState(true);
   const [dispatch, setDispatch] = useState<AgentMemberDispatch>('edits');
@@ -143,7 +141,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     setTargetBaseline(initialTarget);
     setScopeKind(member.scope.kind);
     setProjectId(member.scope.kind === 'project' ? (member.scope.projectIds?.[0] ?? member.projectId) : (codeProjects[0]?.id ?? ''));
-    setSessionMode(member.sessionMode);
     setDailyRuns(String(member.budget.dailyRuns));
     setConsolidation(member.memory.consolidation);
     setDispatch(member.dispatch ?? 'edits');
@@ -185,7 +182,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     || name.trim() !== member.name
     || scopeKind !== member.scope.kind
     || (scopeKind === 'project' && member.scope.kind === 'project' && projectId !== (member.scope.projectIds?.[0] ?? member.projectId))
-    || sessionMode !== member.sessionMode
     || (Number.isFinite(parsedRuns) && Math.round(parsedRuns) !== member.budget.dailyRuns)
     || consolidation !== member.memory.consolidation
     || dispatch !== (member.dispatch ?? 'edits')
@@ -209,10 +205,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
     { value: 'project', label: t`绑定项目`, disabled: codeProjects.length === 0 },
     { value: 'global', label: t`跨项目通用` },
   ], [t, codeProjects.length]);
-  const modeOptions: Array<{ value: AgentMemberSessionMode; label: string }> = useMemo(() => [
-    { value: 'continuous', label: t`持续对话` },
-    { value: 'fresh', label: t`每次新开` },
-  ], [t]);
 
   const dispatchOptions: Array<{ value: AgentMemberDispatch; label: string }> = useMemo(() => [
     { value: 'edits', label: t`改代码的先问我` },
@@ -257,7 +249,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
             },
           } : {}),
           scope,
-          sessionMode,
           capabilities,
           dispatch,
           memory: { consolidation },
@@ -433,15 +424,6 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
                         <Switch checked={capabilities.workspace} onCheckedChange={(on) => setCapability('workspace', on)} aria-label={t`读写代码目录`} />
                       </SettingsRow>
                     )}
-
-                    <SettingsRow
-                      title={t`对话模式`}
-                      description={sessionMode === 'continuous'
-                        ? t`一条主对话，/new 换话题`
-                        : t`每次新开对话，靠记忆复用`}
-                    >
-                      <Segmented value={sessionMode} options={modeOptions} ariaLabel={t`对话模式`} onChange={setSessionMode} />
-                    </SettingsRow>
 
                     <SettingsRow title={t`每日运行上限`} description={t`1–${TEAM_BUDGET.maxDailyRuns} 次`}>
                       <Input

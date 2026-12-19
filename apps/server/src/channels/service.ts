@@ -6,7 +6,6 @@ import type {
 } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
-import { NEW_TOPIC } from '../assistant/standing.js';
 import { taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { ChannelAccessRequests } from './access.js';
 import { ChannelBindings, accountRules, addressKeys, chatKey, effectiveRules, type StoredRules } from './bindings.js';
@@ -396,12 +395,6 @@ export class ChannelService {
     switch (command.name) {
       case 'bind': await this.reply(connection, m.address, m.anchor, REPLY.bound); return;
       case 'new': {
-        const plan = this.resolve(m, chat);
-        if (!('problem' in plan) && this.continuous(plan)) {
-          await this.submit({ ...m, text: NEW_TOPIC }, connection);
-          await this.reply(connection, m.address, m.anchor, REPLY.newTopic);
-          return;
-        }
         this.bindings.unbind(m.address, this.rulesOf(chat).sessions === 'chat');
         await this.reply(connection, m.address, m.anchor, REPLY.newSession);
         return;
@@ -487,17 +480,6 @@ export class ChannelService {
     return home && !home.archivedAt ? { kind: 'member', member, handler, projectId: home.id, workspace: false, private: true } : { problem: 'handler' };
   }
 
-  /** A continuous member in a private context keeps one main conversation; `/new` there starts a topic. */
-  private continuous(plan: Plan): plan is Extract<Plan, { kind: 'member' }> {
-    return plan.kind === 'member' && plan.private && plan.member.sessionMode === 'continuous';
-  }
-
-  private mainOf(member: AgentMember): StoredSession | undefined {
-    const id = member.mainSessionId ?? (member.scope.kind !== 'project' ? this.projectOf(member.projectId)?.mainSessionId : undefined);
-    if (!id) return undefined;
-    try { const found = this.deps.store.getSession(id); return found.archivedAt ? undefined : found; } catch { return undefined; }
-  }
-
   private submit(m: InboundMessage, connection: ChannelConnection): Promise<void> {
     const chat = this.bindings.chat(chatKey(m.account, m.address.chatId));
     const key = addressKeys(m.address, chat ? this.rulesOf(chat).sessions === 'chat' : false)[0]!;
@@ -540,14 +522,6 @@ export class ChannelService {
       // The last message the conversation admitted, read before this one becomes the anchor.
       let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
       const anchor = { messageId: m.anchor.messageId, ...(m.time ? { at: m.time } : {}), ...(m.threadId ? { threadId: m.threadId } : {}) };
-      if (!('problem' in plan) && this.continuous(plan)) {
-        const main = this.mainOf(plan.member);
-        if (!session || session.archivedAt || session.id !== main?.id) {
-          session = main;
-          previous = main ? this.bindings.admittedOf(main.id) : undefined;
-          if (main) this.bindings.bind(m.address, flat, main.id, anchor);
-        }
-      }
       if (!session && 'problem' in plan) { await this.hold(m, chat, plan.problem, connection); return; }
       if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
       const material = await gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length });
@@ -573,12 +547,7 @@ export class ChannelService {
           )).run;
         } else {
           const sessionInput = { ...(await this.sessionInputFor(plan)), origin };
-          run = store.transaction(() => {
-            if (this.continuous(plan)) this.deps.team?.()?.assertCanOpenConversation(plan.member, sessionId, { allowTopic: true });
-            const made = store.createNativeSubmission(sessionId, sessionInput, m.messageId, input);
-            if (this.continuous(plan)) this.claimMain(plan.member, sessionId);
-            return made;
-          }).run;
+          run = store.transaction(() => store.createNativeSubmission(sessionId, sessionInput, m.messageId, input)).run;
         }
         dispatch.kick();
         this.turnTracker.track(run);
@@ -600,14 +569,6 @@ export class ChannelService {
       void connection.acknowledge(m.anchor, 'failed').catch(() => undefined);
       await this.reply(connection, m.address, m.anchor, REPLY.failed(error instanceof AppError && error.statusCode < 500 ? error.message : '服务暂时不可用'));
     }
-  }
-
-  /** The conversation a continuous member keeps: what a client does when it opens that member's first one (`routes/sessions.ts`). */
-  private claimMain(member: AgentMember, sessionId: string): void {
-    const claimed = this.deps.team?.()?.claimMainSession(member.id, sessionId);
-    if (!claimed || member.scope.kind === 'project') return;
-    const renamed = this.deps.store.updateSession(sessionId, { title: member.name, titleSource: 'user' });
-    this.deps.store.appendEvent(sessionId, 'session', { session: renamed });
   }
 
   /** No project (or no usable member) yet: say so, and keep the message for ten minutes in case the rules are set meanwhile. */

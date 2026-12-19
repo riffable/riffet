@@ -5,7 +5,6 @@ import { promptDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage } from '@/lib/utils';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { mainSessionIdOf } from '@/lib/project-family';
 import { ResumeInTerminalDialog } from './ResumeInTerminalDialog';
 import { Header, type HeaderSlots } from './Header';
 import type { UiStore } from './state/uiStore';
@@ -62,21 +61,6 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
   const terminalShown = panelOpen && terminalOfTab(panelTab) !== undefined;
   const infoSessionId = useUi((state) => state.sessionInfoSessionId);
   const infoOpen = Boolean(sessionId && infoSessionId === sessionId);
-  const selectedMemberId = useNav((state) => state.memberId);
-  const teamMembers = useLists((state) => state.teamMembers);
-  const activeMember = session?.agentMemberId
-    ? teamMembers.find((item) => item.id === session.agentMemberId)
-    : selectedMemberId
-      ? teamMembers.find((item) => item.id === selectedMemberId)
-      : project?.agentMemberId
-        ? teamMembers.find((item) => item.id === project.agentMemberId)
-        : project?.system === 'assistant'
-          ? teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)
-          : undefined;
-  const isAssistantMain = Boolean(
-    (project && session && mainSessionIdOf(project) === session.id)
-    || (activeMember && activeMember.sessionMode === 'continuous' && session && activeMember.mainSessionId === session.id),
-  );
   // The popover describes one session; close it when switching away from that session.
   useLayoutEffect(() => {
     if (sessionId && ui.get().sessionInfoSessionId === sessionId) {
@@ -107,8 +91,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       onToggleTerminal={() => handlers.toggleTerminal()}
       onOpenMemberConfig={(memberId) => handlers.openMemberConfig(memberId)}
       {...(session ? {
-        // Member topics and fresh runs can be renamed; tags and pins only apply to global sidebar lists.
-        ...(isAssistantMain ? {} : { onRename: () => handlers.sessionAction(session, 'rename') }),
+        onRename: () => handlers.sessionAction(session, 'rename'),
         ...(assistantOwned ? {} : {
           onEditTags: () => handlers.sessionAction(session, 'tags'),
           onTogglePin: () => handlers.sessionAction(session, 'pin'),

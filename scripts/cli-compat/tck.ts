@@ -2941,9 +2941,9 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       let session: Session;
       let r1: Run;
       if (command === '/new') {
-        // Riffet handles /new only in a continuous member’s main conversation.
+        // Riffet handles /new in interactive team member conversations.
         const member = await ctx.server.call<{ id: string; projectId: string }>('POST', '/api/team/members', {
-          name: 'Compat new topic', scope: { kind: 'personal' }, sessionMode: 'continuous',
+          name: 'Compat new topic', scope: { kind: 'personal' },
           target: { backendId: ctx.spec.id, profileId: ctx.profileId, model: ctx.model },
         });
         const created = await ctx.server.call<{ session: Session; run: Run }>('POST', '/api/sessions', {

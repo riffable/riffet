@@ -519,10 +519,7 @@ fun RiffetApp(
                                                     presenter = installed.presenter,
                                                     onReading = installed.onReading,
                                                     marks = installed.marks,
-                                                    member = remember(open.id, team, list.projects, list.sessions) {
-                                                        team?.let { riffet.shared.memberOf(open, list.projects, it) }
-                                                            ?.takeIf { riffet.shared.memberMain(it, list.projects, list.sessions)?.id == open.id }
-                                                    },
+                                                    member = null,
                                                 )
                                             }
                                             if (renaming) {

@@ -70,16 +70,16 @@ internal fun TeamTab(
     }
     var panelOpen by remember { mutableStateOf(false) }
     var topicsOpen by remember { mutableStateOf(false) }
-    // A fresh member's topics: the bar's second line and its sheet (mobile.md §9.12).
-    val topics = remember(current, list.sessions) { if (current.continuous) null else memberSessions(current, list.sessions) }
+    // The member's conversations: the bar's second line and its topic sheet (mobile.md §9.12).
+    val topics = remember(current, list.sessions) { memberSessions(current, list.sessions) }
     val anchor = remember { TeamHeaderAnchor() }
     val focusRequest = remember { ComposerFocusRequest() }
 
     val newTopicLabel = stringResource(Res.string.team_new_topic)
-    val model = rememberUpdatedState(TeamBar(current, sorted, states, panelOpen, topics?.let { list ->
-        // The shown topic, or 新话题 before its first message; ⌄ and the sheet only once there is a topic to pick.
-        TopicLine(root?.shownTitle ?: newTopicLabel, sheet = list.isNotEmpty() || root != null)
-    }))
+    val model = rememberUpdatedState(TeamBar(current, sorted, states, panelOpen, if (topics.isNotEmpty() || root != null) {
+        // The shown conversation, or 新话题 while composing a new parallel one; ⌄ opens the sheet to switch or start another.
+        TopicLine(root?.shownTitle ?: newTopicLabel, sheet = true)
+    } else null))
     val newTopic = rememberUpdatedState {
         focusRequest.pending = true
         onSwitch(current, true)
@@ -115,7 +115,7 @@ internal fun TeamTab(
         else key(current.id) { page(current, header) }
     }
 
-    if (topicsOpen && topics != null) TopicSheet(
+    if (topicsOpen) TopicSheet(
         member = current,
         topics = topics,
         shown = root,
@@ -134,7 +134,7 @@ internal fun TeamTab(
             TeamPanelActions(
                 onSwitch = { member, focus ->
                     if (focus) focusRequest.pending = true
-                    if (member.id != current.id || focus && !member.continuous) onSwitch(member, focus && !member.continuous)
+                    if (member.id != current.id || focus) onSwitch(member, focus)
                 },
                 onOpenSession = onOpenSession,
                 onNewMember = onNewMember,

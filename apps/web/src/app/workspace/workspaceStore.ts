@@ -507,7 +507,6 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
   const sessionOf = (id: string) => lists.get().sessions.find((session) => session.id === id);
   const isMain = (id: string) => {
     const state = lists.get();
-    if (state.projects.some((project) => project.mainSessionId === id)) return true;
     const session = state.sessions.find((item) => item.id === id);
     if (!session) return false;
     return Boolean(session.agentMemberId) || state.projects.some((project) => project.id === session.projectId && project.system === 'assistant');

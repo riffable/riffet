@@ -124,7 +124,7 @@ export function briefPart(language: BriefLanguage, part: BriefPart, vars?: Recor
   return section(`brief.${language}`, part, vars);
 }
 
-export type MemberEnvironmentPart = 'head' | 'headPublic' | 'workdirOwn' | 'workdirProject' | 'workdirProjectPublic' | 'userReadOnly' | 'userWritable' | 'continuous' | 'fresh';
+export type MemberEnvironmentPart = 'head' | 'headPublic' | 'workdirOwn' | 'workdirProject' | 'workdirProjectPublic' | 'userReadOnly' | 'userWritable' | 'conversation';
 /** One part of what a member's system prompt says about its own setting, after the shared `assistant-system` (docs/TEAM.md §3.3). */
 export function memberEnvironmentPart(part: MemberEnvironmentPart, vars?: Record<string, string | number>): string {
   return section('member-environment', part, vars);

@@ -121,7 +121,7 @@ try {
   const project = server.services.store.createProject(sandbox.projectDir, 'Member probe');
   for (const label of ['amber', 'violet']) {
     const member = await server.call<AgentMember>('POST', '/api/team/members', {
-      name: label, scope: { kind: 'project', projectIds: [project.id] }, sessionMode: label === 'amber' ? 'continuous' : 'fresh',
+      name: label, scope: { kind: 'project', projectIds: [project.id] },
       target: { backendId: 'traex', model, permissionMode: 'on-request' }, instructions: 'ROLE_' + label,
       capabilities: { externalTools: true },
     });
@@ -250,7 +250,6 @@ try {
   const bgMember = await server.call<{ id: string; projectId: string }>('POST', '/api/team/members', {
     name: 'Background Probe',
     scope: { kind: 'global' },
-    sessionMode: 'continuous',
     target: { backendId: 'traex', model },
   });
   const assistant = server.services.store.getProject(bgMember.projectId);

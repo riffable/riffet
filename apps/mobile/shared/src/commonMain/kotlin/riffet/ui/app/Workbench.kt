@@ -75,7 +75,6 @@ import riffet.shared.createAppPreferences
 import riffet.shared.deliveryMember
 import riffet.shared.deliveryWorktree
 import riffet.shared.memberAvatarUrl
-import riffet.shared.memberMain
 import riffet.shared.memberOf
 import riffet.shared.memberSessions
 import riffet.shared.rememberMemberTarget
@@ -170,28 +169,31 @@ internal fun Workbench(
             sorted.firstOrNull { it.id == teamMemberId } ?: sorted.firstOrNull()
         }
     }
-    // Which conversation the tab shows for it: a fresh member's picked topic else its newest, none while a new one is
-    // being started; a conversation sent from the member's own page, until the list has it.
-    var teamTopicId by remember(teamCurrent?.id) { mutableStateOf<String?>(null) }
-    var newTopicMemberId by remember { mutableStateOf<String?>(null) }
-    val teamNewTopic = teamCurrent != null && newTopicMemberId == teamCurrent.id
-    var teamStarted by remember(teamCurrent?.id) { mutableStateOf<Session?>(null) }
-    val teamMain = remember(teamCurrent, list.projects, list.sessions, teamTopicId, teamNewTopic, teamStarted) {
+    // Which conversation the tab shows for its member: the picked one else its newest, none while a new one is
+    // being started; a conversation sent from the member's own page, until the list has it. Keyed by ownerId in
+    // value rather than remember(teamCurrent?.id) so cross-member deep links keep their target conversation.
+    var teamTopic by remember { mutableStateOf(TeamTopicSelection()) }
+    val teamMain = remember(teamCurrent, prepared, teamTopic) {
         teamCurrent?.let { member ->
-            val picked = teamTopicId?.let { id -> prepared.sessionById(id) ?: teamStarted?.takeIf { it.id == id } }
-            when {
-                member.continuous -> memberMain(member, list.projects, list.sessions) ?: picked
-                teamNewTopic -> null
-                else -> picked ?: memberSessions(member, list.sessions).firstOrNull()
+            val state = teamTopic.takeIf { it.ownerId == member.id } ?: TeamTopicSelection()
+            if (state.newTopic) return@let null
+            val picked = state.pickedId?.let { id ->
+                val listed = prepared.sessionById(id)
+                if (listed != null) listed.takeIf { it.archivedAt == null }
+                else state.started?.takeIf { it.id == id && it.archivedAt == null }
             }
+            picked ?: memberSessions(member, prepared.list.sessions).firstOrNull()
         }
     }
     val switchTeam: (AgentMember, Boolean) -> Unit = { member, newTopic ->
         teamMemberId = member.id
         preferences.setString(PreferenceKeys.TEAM_MEMBER, member.id)
-        teamTopicId = null
-        teamStarted = null
-        newTopicMemberId = member.id.takeIf { newTopic }
+        teamTopic = TeamTopicSelection(ownerId = member.id, newTopic = newTopic)
+    }
+    val switchMemberSession: (AgentMember, String?) -> Unit = { member, sessionId ->
+        teamMemberId = member.id
+        preferences.setString(PreferenceKeys.TEAM_MEMBER, member.id)
+        teamTopic = TeamTopicSelection(ownerId = member.id, pickedId = sessionId)
     }
     val switchMember: (AgentMember) -> Unit = { switchTeam(it, false) }
     val teamRoot = rememberUpdatedState(teamCurrent != null && teamPage == null)
@@ -237,7 +239,7 @@ internal fun Workbench(
         openSession = openSession,
     )
 
-    ResolveWorkbenchRequest(navigation, store, prepared, switchMember, openSession)
+    ResolveWorkbenchRequest(navigation, store, prepared, switchMemberSession, openSession)
 
     // The session's catalog and its four writes, held here rather than in the screen below: the
     // details pane on the right shows the same 模型 / 权限 and issues the same writes, and one
@@ -408,11 +410,7 @@ internal fun Workbench(
                     presenter = installed.presenter,
                     onReading = installed.onReading,
                     marks = installed.marks,
-                    // Only a continuous member's main conversation is the member itself; its other conversations, and a
-                    // fresh member's, keep their own titles, as on the iPhone.
-                    member = remember(open.id, team, list.projects, list.sessions) {
-                        team?.let { memberOf(open, list.projects, it) }?.takeIf { memberMain(it, list.projects, list.sessions)?.id == open.id }
-                    },
+                    member = null,
                 )
             }
         }
@@ -829,8 +827,7 @@ internal fun Workbench(
                                                     root = teamMain,
                                                     onSwitch = switchTeam,
                                                     onPickTopic = { picked ->
-                                                        teamTopicId = picked.id
-                                                        newTopicMemberId = null
+                                                        teamTopic = TeamTopicSelection(ownerId = teamCurrent.id, pickedId = picked.id)
                                                     },
                                                     onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                     onOpenSession = openSession,
@@ -877,11 +874,9 @@ internal fun Workbench(
                                                             // The first send stays on the tab: the page becomes the conversation it started.
                                                             onOpenSession = { made ->
                                                                 store.refresh()
-                                                                teamStarted = made
-                                                                teamTopicId = made.id
-                                                                newTopicMemberId = null
+                                                                teamTopic = TeamTopicSelection(ownerId = member.id, pickedId = made.id, started = made)
                                                             },
-                                                            head = if (member.continuous) null else ({ FreshMemberIntro(member) }),
+                                                            head = { FreshMemberIntro(member) },
                                                             onStarted = { backend, profile, model ->
                                                                 scope.launch {
                                                                     val saved = runCatching { api?.rememberMemberTarget(member.id, backend, profile, model) }.getOrNull()
@@ -1011,6 +1006,13 @@ internal fun Workbench(
         )
     }
 }
+
+private data class TeamTopicSelection(
+    val ownerId: String? = null,
+    val pickedId: String? = null,
+    val started: Session? = null,
+    val newTopic: Boolean = false,
+)
 
 private class ImportScope(val projectId: String?)
 

@@ -3,7 +3,8 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowRightLeft, IconGitBranch } from '@/components/icons';
 import type { Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
-import { isDescendantWorktree } from '@/lib/project-family';
+import { isDescendantWorktree, sessionsOfMember } from '@/lib/project-family';
+import { sortSessionsByActivity } from '@/lib/session-order';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import type { CallSenderInfo } from '../session/Timeline';
 import { useLists } from '../state/stores';
@@ -21,6 +22,7 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
   const { t } = useLingui();
   const labelOf = useBackendLabel();
   const teamMembers = useLists((state) => state.teamMembers);
+  const allSessions = useLists((state) => state.sessions);
   // Where this conversation came from reads as its first line, the way a branched chat names its
   // parent, and where it went as its last line: both are part of the transcript, not fixed bars,
   // since a handed-off conversation can still be continued here.
@@ -71,7 +73,9 @@ export function useSessionLineage({ session, findSession, referenceProjects, onO
       ? teamMembers.find((item) => item.id === session.agentMemberId)
       : teamMembers.find((item) => !item.archivedAt && item.projectId === session.projectId))
     : undefined;
-  const runOwnerMainId = runOwnerMember?.mainSessionId;
+  const runOwnerMainId = runOwnerMember
+    ? sortSessionsByActivity(sessionsOfMember(runOwnerMember, allSessions)).find((item) => item.id !== session.id)?.id
+    : undefined;
   const lineage = parentId && session.origin?.kind !== 'call' ? (
     <div className="mb-6 flex items-center justify-center gap-1.5 text-xs text-fg-3">
       {session.origin?.kind === 'fork' ? <IconGitBranch className="size-3.5" /> : <IconArrowRightLeft className="size-3.5" />}

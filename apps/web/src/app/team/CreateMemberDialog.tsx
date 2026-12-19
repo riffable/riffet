@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { isStandingMemberBackend, memberChoice, type AgentMember, type AgentMemberScope, type AgentMemberScopeKind, type AgentMemberSessionMode, type AgentMemberTarget } from '@contracts';
+import { isStandingMemberBackend, memberChoice, type AgentMember, type AgentMemberScope, type AgentMemberScopeKind, type AgentMemberTarget } from '@contracts';
 import { IconChevronDown, IconUpload } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Field, fieldClass, Input, Segmented, Select, Textarea } from '@/components/ui/controls';
@@ -43,7 +43,6 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated, onImpor
   const [instructions, setInstructions] = useState('');
   const [scopeKind, setScopeKind] = useState<AgentMemberScopeKind>('personal');
   const [projectId, setProjectId] = useState('');
-  const [sessionMode, setSessionMode] = useState<AgentMemberSessionMode>('continuous');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -55,7 +54,6 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated, onImpor
     setInstructions('');
     setScopeKind('personal');
     setProjectId(codeProjects[0]?.id ?? '');
-    setSessionMode('continuous');
     setError('');
   }, [open]);
 
@@ -86,10 +84,6 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated, onImpor
     { value: 'project', label: t`绑定项目`, disabled: codeProjects.length === 0 },
     { value: 'global', label: t`跨项目通用` },
   ], [t, codeProjects.length]);
-  const modeOptions: Array<{ value: AgentMemberSessionMode; label: string }> = useMemo(() => [
-    { value: 'continuous', label: t`持续对话` },
-    { value: 'fresh', label: t`每次新开` },
-  ], [t]);
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -113,7 +107,6 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated, onImpor
         name: trimmed,
         ...(avatarInput ? { avatar: avatarInput } : {}),
         scope,
-        sessionMode,
         ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
         ...(chosenTarget ? { target: chosenTarget } : {}),
       });
@@ -203,16 +196,6 @@ export function CreateMemberDialog({ open, projects, onClose, onCreated, onImpor
                   placeholder={t`选择项目`}
                 />
               )}
-            </div>
-
-            <div className="flex flex-col gap-2 edge-t pt-5">
-              <span className="text-sm font-medium text-fg"><Trans>对话模式</Trans></span>
-              <Segmented fill value={sessionMode} options={modeOptions} ariaLabel={t`对话模式`} onChange={setSessionMode} />
-              <p className="text-xs text-fg-3">
-                {sessionMode === 'continuous'
-                  ? t`一条主对话，/new 换话题`
-                  : t`每次新开对话，靠记忆复用`}
-              </p>
             </div>
           </div>
         </DialogBody>

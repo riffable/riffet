@@ -510,20 +510,10 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           try {
             const restored = await api.updateSession(target.id, { archived: false });
             upsertSession(restored);
-            // Through the handler: the closure's selection is from before the archive moved off this conversation.
-            // A 助理 conversation restored after another took its place is no longer its page: stay put.
-            const replaced = lists.get().projects.some((item) => isAssistantProject(item) && item.id === restored.projectId && item.mainSessionId !== restored.id);
-            if (wasSelected && !replaced) handlers.selectSession(restored);
+            if (wasSelected) handlers.selectSession(restored);
           } catch (error) { toast.error(errorMessage(error, t`撤销失败`)); }
         };
-        // Its page's name, not the stored title, as the header shows it.
-        const ownerMember = target.agentMemberId
-          ? lists.get().teamMembers.find((item) => item.id === target.agentMemberId)
-          : lists.get().teamMembers.find((item) => item.mainSessionId === target.id);
-        const shownTitle = ownerMember && (ownerMember.mainSessionId === target.id || lists.get().projects.some((item) => item.mainSessionId === target.id))
-          ? ownerMember.name
-          : target.title;
-        if (archiving) toast.success(t`已归档「${shownTitle}」`, { action: { label: t`撤销`, onClick: () => void undo() } });
+        if (archiving) toast.success(t`已归档「${target.title}」`, { action: { label: t`撤销`, onClick: () => void undo() } });
       }
     } catch (error) { toast.error(errorMessage(error, t({ message: '操作失败', context: 'workbench-action-failed' }))); }
   };

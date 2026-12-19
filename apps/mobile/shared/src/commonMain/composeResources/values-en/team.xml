@@ -20,9 +20,6 @@
     <string name="team_scope_global">Global</string>
     <string name="team_scope_personal">Personal</string>
     <string name="team_scope_project">Project</string>
-    <string name="team_session_mode">Conversations</string>
-    <string name="team_mode_continuous">One continuous</string>
-    <string name="team_mode_fresh">New each time</string>
     <string name="team_name">Name</string>
     <string name="team_role">Role</string>
     <string name="team_role_footer">Written into its AGENTS.md</string>

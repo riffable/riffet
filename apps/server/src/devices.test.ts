@@ -243,9 +243,8 @@ describe('device channel',()=>{
       const connection = await booted.stream(target.token);
       await until(() => booted.devices.online(target.device.id));
 
-      const member = await booted.team.create({ name: 'Assistant', scope: { kind: 'global' }, sessionMode: 'continuous' });
+      const member = await booted.team.create({ name: 'Assistant', scope: { kind: 'global' } });
       const main = booted.store.createSession({ projectId: member.projectId, agentMemberId: member.id, kind: 'native', backendId: 'codex' });
-      booted.team.claimMainSession(member.id, main.id);
       const rpc = booted.mcp(main.id);
       const name = 'device_riffet_appearance';
       expect((await rpc('tools/list')).tools).toEqual(expect.arrayContaining([expect.objectContaining({ name })]));

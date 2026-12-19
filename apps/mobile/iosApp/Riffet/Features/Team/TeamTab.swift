@@ -104,11 +104,11 @@ struct TeamTab: View {
 
     private func page(_ member: AgentMember, members: [AgentMember]) -> some View {
         let setup = setups.of(member)
-        let topics = member.continuous ? [] : derived.topics(member)
+        let topics = derived.topics(member)
         let shown = rootID(member, topics: topics)
-        let topicLine: TeamTopicLine? = member.continuous ? nil : TeamTopicLine(
+        let topicLine: TeamTopicLine? = (!topics.isEmpty || shown != nil) ? TeamTopicLine(
             label: shown.flatMap { workbench.listedSession($0)?.shownTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "新话题", bundle: .riffet),
-            pickable: !topics.isEmpty || shown != nil)
+            pickable: true) : nil
         let othersWaiting = workbench.listPresentation.hasOtherWaitingMember(memberId: member.id)
         let barState = TeamBarState(current: member, members: members, waiting: othersWaiting, topic: topicLine)
         let title = bar.view(workbench)
@@ -121,7 +121,7 @@ struct TeamTab: View {
             } else {
                 NewTaskView(workbench: workbench, onStart: { [owner = member.id] session in begin(session.id, owner: owner) }, onOpenSession: { navigator.open($0) },
                             assistant: setup, member: member,
-                            pageContent: member.continuous ? nil : AnyView(TeamFreshIntro(workbench: workbench, member: member)))
+                            pageContent: AnyView(TeamMemberIntro(workbench: workbench, member: member)))
                     .id("compose." + member.id)
                     .toolbar { composeToolbar(title) }
                     .sheet(isPresented: $detailsOpen) {
@@ -158,15 +158,14 @@ struct TeamTab: View {
         }
     }
 
-    /// The conversation the tab shows for [member]: a continuous member's main one; a fresh member's picked topic, else
-    /// its newest, none while a new topic is being started. A conversation started here counts before the list has it.
+    /// The conversation the tab shows for [member]: its picked conversation else its newest, none while a new
+    /// conversation is being started. A conversation started here counts before the list has it.
     private func rootID(_ member: AgentMember, topics: [Session]) -> String? {
         let topic = self.topic.owner == member.id ? self.topic : TeamTopicState()
         let picked = topic.picked.flatMap { id -> String? in
             if let session = workbench.listedSession(id) { return session.archivedAt == nil ? id : nil }
             return id == topic.started ? id : nil
         }
-        if member.continuous { return derived.main(member)?.id ?? picked }
         if topic.newTopic { return nil }
         return picked ?? topics.first?.id
     }
@@ -205,17 +204,12 @@ struct TeamTab: View {
         attention = nil
     }
 
-    /// Where [session] shows on the phone's tab when it is a member's root there: a continuous member's main
-    /// conversation, or any open topic of a fresh one, on this server. Nil for the rest, which open as a page.
+    /// Where [session] shows on the phone's tab when it is a member's root there: any open conversation of a member on
+    /// this server. Nil for the rest, which open as a page.
     @MainActor static func root(of session: Session, in workbench: Workbench) -> TeamRootTarget? {
         let list = workbench.list
         guard list.serverOf(objectId: session.id).isEmpty, let member = workbench.member(of: session) else { return nil }
-        if member.continuous {
-            let sessions = !list.hasObjectServers() ? list.sessions : list.sessions.filter { list.serverOf(objectId: $0.id).isEmpty }
-            guard memberMain(member: member, projects: list.projects, sessions: sessions)?.id == session.id else { return nil }
-        } else {
-            guard !memberSessions(member: member, sessions: [session]).isEmpty else { return nil }
-        }
+        guard !memberSessions(member: member, sessions: [session]).isEmpty else { return nil }
         return TeamRootTarget(memberID: member.id, sessionID: session.id)
     }
 }
@@ -249,23 +243,17 @@ struct TeamRootTarget: Equatable {
 /// The tab's conversation cache, updated once per list and read for the open member.
 @MainActor private final class TeamDerived {
     private var key: HeldIdentity?
-    private var projects: [Project] = []
     /// This server's conversations: a linked server's are under its own members, whose ids can be the same.
     private(set) var sessions: [Session] = []
     private var topicsByMember: [String: [Session]] = [:]
-    private var mainByMember: [String: Session] = [:]
-    private var withoutMain: Set<String> = []
 
     func update(_ workbench: Workbench) {
         let list = workbench.list
         let key = HeldIdentity(list)
         guard key != self.key else { return }
         self.key = key
-        projects = list.projects
         sessions = !list.hasObjectServers() ? list.sessions : list.sessions.filter { list.serverOf(objectId: $0.id).isEmpty }
         topicsByMember = [:]
-        mainByMember = [:]
-        withoutMain = []
     }
 
     func topics(_ member: AgentMember) -> [Session] {
@@ -273,14 +261,6 @@ struct TeamRootTarget: Equatable {
         let topics = memberSessions(member: member, sessions: sessions)
         topicsByMember[member.id] = topics
         return topics
-    }
-
-    func main(_ member: AgentMember) -> Session? {
-        if let main = mainByMember[member.id] { return main }
-        if withoutMain.contains(member.id) { return nil }
-        let main = memberMain(member: member, projects: projects, sessions: sessions)
-        if let main { mainByMember[member.id] = main } else { withoutMain.insert(member.id) }
-        return main
     }
 }
 
@@ -336,21 +316,22 @@ private struct TeamBarHost: View {
     }
 }
 
-/// What a fresh member is for and how it runs, where the conversation will be while no topic is shown (mobile.md
+/// What a member is for and how it runs, where the conversation will be while composing a new conversation (mobile.md
 /// §9.12): a new topic not yet sent, or a member with none.
-private struct TeamFreshIntro: View {
+private struct TeamMemberIntro: View {
     let workbench: Workbench
     let member: AgentMember
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let mode = [String(localized: "每次新建", bundle: .riffet), member.target?.backendId.map { workbench.agentLabel($0) }]
-            .compactMap { $0 }.joined(separator: " · ")
+        let agent = member.target?.backendId.map { workbench.agentLabel($0) }
         VStack(spacing: RiffetPanelMetrics.gap) {
             if let description = member.description_, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(description).riffetFont(.caption).foregroundStyle(palette.fg2).multilineTextAlignment(.center).lineLimit(2)
             }
-            Text(mode).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+            if let agent {
+                Text(agent).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+            }
         }
         .padding(.horizontal, RiffetMetrics.pageInset * 2)
         .padding(.top, RiffetMetrics.groupGap * 2)

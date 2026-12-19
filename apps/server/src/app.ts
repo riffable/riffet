@@ -18,6 +18,7 @@ import { registerPluginViewFrame } from './plugins/view-frame.js';
 import { applyProcessEnvironment, expandHome } from './environment.js';
 import { isWithinCanonicalSync } from '@riffet/plugin-api/kit';
 import { Store } from './store.js';
+import { isPrivateMemberInteractiveSession } from './session-audience.js';
 import { startWalCheckpoints } from './wal-checkpoint.js';
 import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js';
 import { ServerCacheRegistry } from './memory/cache-registry.js';
@@ -768,6 +769,7 @@ export async function createApp(options: AppOptions = {}) {
     store,ownerName:()=>owner.get().name,timeZone:()=>settings.getSettings().assistant?.timeZone,
     nativeStatus:id=>nativeBackends.status(id),pluginSettings:(id,offset,limit)=>plugins.workbenchSettingFields(id,offset,limit),pluginInventory:()=>plugins.workbenchInventory(),
     pluginToolGroups:session=>riffetMcp.pluginToolGroups(session),restartability:()=>dispatch.restartability(),
+    canAdministerWorkbench:(session,project)=>{const member=team.resolveFor(project,session);return Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin);},
   });
   riffetMcp.registerCapabilities(new CapabilityCatalog(
     [...workbenchReads(workbenchQueries), attentionRead(assistantRef), assistantEventsRead(()=>plugins.assistantEvents()),webhooksRead(()=>webhooks), instanceSettingsRead(settings), webThemeRead(themes,()=>appearance.catalog()), sharedThemeRead(themes),
@@ -779,14 +781,15 @@ export async function createApp(options: AppOptions = {}) {
   const council=createCouncilService({store,stateDir,orchestration,timeline,nativeBackends,dispatch,workItems,deletion:()=>deletionRef,log:app.log});
   // docs/WEBHOOKS.md: an accepted delivery goes to the delegations naming the endpoint; they exist once the assistant does.
   const webhooks=new WebhookEndpoints({db:store.db,stateDir,deliver:(id,delivery)=>{if(!assistantDelegationsRef)throw new AppError('SERVICE_STARTING','The assistant is starting; send the delivery again',503);return assistantDelegationsRef.webhookEvent(id,delivery);}});
-  const restartContinuousMembers=()=>{for(const member of team.list()){const id=memberMainRef?.(member.id);if(id)reclaimerRef?.restartWhenRested(id);}};
+  const restartMemberSessions=()=>{for(const member of team.list()){for(const session of team.privateSessions(member.id)){reclaimerRef?.restartWhenRested(session.id);}}};
   const deps:RouteDeps={profile,webhooks,team:()=>team,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
-    if((!request.headers['x-riffet-workbench'] && !request.headers.authorization) || session.origin?.kind==='assistant') return;
+    if(!request.headers['x-riffet-workbench'] && !request.headers.authorization) return;
+    if(!isPrivateMemberInteractiveSession(session)) return;
     const project=store.getProject(session.projectId);
     const member=team.resolveFor(project,session);
-    const allowed=Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin && member.sessionMode==='continuous' && (member.mainSessionId===session.id || (member.scope.kind!=='project' && project.mainSessionId===session.id)));
+    const allowed=Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartContinuousMembers,restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,mediaHub,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartMemberSessions,restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,mediaHub,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -954,11 +957,7 @@ export async function createApp(options: AppOptions = {}) {
   const ownerZone=()=>settings.getSettings().assistant?.timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone;
   const memberMain=(memberId:string):string|undefined=>{
     try{
-      const member=team.find(memberId);
-      if(!member||member.archivedAt||member.sessionMode!=='continuous')return undefined;
-      const id=member.mainSessionId??(member.scope.kind!=='project'?store.getProject(member.projectId).mainSessionId:undefined);
-      if(!id)return undefined;
-      return store.getSession(id).archivedAt?undefined:id;
+      return team.latestPrivateSession(memberId)?.id;
     }catch{return undefined;}
   };
   const memberConsolidationEnabled=(memberId:string):boolean=>{
@@ -981,9 +980,9 @@ export async function createApp(options: AppOptions = {}) {
       try{project=store.getProject(member.projectId);}catch{return undefined;}
       if(project.archivedAt)return undefined;
       const choice=memberChoice(member.target,backends);
-      return {memberId:member.id,project,choice,mainSessionId:memberMain(member.id),dailyRuns:memberDailyLimit(member.id)};
+      return {memberId:member.id,project,choice,dailyRuns:memberDailyLimit(member.id)};
     },
-    mainSessionOf:memberMain,
+    noticeSessionOf:memberMain,
     waitsOnOwner:sessionId=>questions.isOpen(sessionId),
     dailyLimit:memberDailyLimit,
     totalDailyLimit:()=>team.list().reduce((sum,member)=>sum+member.budget.dailyRuns,0),
@@ -1004,8 +1003,9 @@ export async function createApp(options: AppOptions = {}) {
     }});
   memberMainRef=memberMain;
   for(const member of team.list()){
-    const mainId=memberMain(member.id);
-    if(mainId&&riffetMcp.mainNeedsToolRefresh(mainId,member.id))reclaimer.restartWhenRested(mainId);
+    for(const session of team.privateSessions(member.id)){
+      if(riffetMcp.mainNeedsToolRefresh(session.id))reclaimer.restartWhenRested(session.id);
+    }
   }
   // What an agent tells the owner with notify_user, or a wake-up's notice, reaches their phone too; a background run
   // pushes its own, and records whether it went out (docs/ASSISTANT.md §7.1).
@@ -1044,9 +1044,9 @@ export async function createApp(options: AppOptions = {}) {
   assistantDelegationsRef=delegations;
   consolidation=new Consolidation({store,
     targets:()=>team.list().flatMap(member=>{
-      const mainSessionId=memberMain(member.id);
-      if(!mainSessionId)return [];
-      return [{memberId:member.id,cwd:team.memberDir(member.id),userFile:globalUserProfilePath(stateDir),mainSessionId,enabled:memberConsolidationEnabled(member.id)}];
+      const sessionIds=team.privateSessions(member.id).map(session=>session.id);
+      if(!sessionIds.length)return [];
+      return [{memberId:member.id,cwd:team.memberDir(member.id),userFile:globalUserProfilePath(stateDir),sessionIds,enabled:memberConsolidationEnabled(member.id)}];
     }),
     timeZone:ownerZone,
     enqueue:(key,brief,memberId)=>queue('consolidate',key,brief,undefined,memberId),has:key=>runs.has(key),
@@ -1102,7 +1102,7 @@ export async function createApp(options: AppOptions = {}) {
     for(const id of packProblemIds)plugins.setAssistantPackProblem(id,undefined);
     packProblemIds=new Set(result.problems.keys());
     for(const [id,problem] of result.problems)plugins.setAssistantPackProblem(id,problem);
-    if(result.changed)restartContinuousMembers();
+    if(result.changed)restartMemberSessions();
   }).catch(error=>console.warn('[riffet] plugin capability packs were not synced',error));};
   if(!lite){
     stopAssistantWork.push(plugins.onChange(syncPacks));

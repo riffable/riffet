@@ -1,5 +1,5 @@
 import { workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
-import { canSessionAskUser, isPublicSession } from '../session-audience.js';
+import { canSessionAskUser, isPrivateMemberInteractiveSession, isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
@@ -251,24 +251,21 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return session ? this.signatureOf(session) : undefined;
   }
 
-  private toolListKey(memberId: string): string {
-    return `member:last-tool-list:${memberId}`;
+  private toolListKey(sessionId: string): string {
+    return `member:last-tool-list:${sessionId}`;
   }
 
   private rememberMainTools(session: Session, signature: string): void {
     if (this.assistantRole(session) !== 'main') return;
-    const member = this.memberOf(session);
-    if (!member) return;
-    const key = this.toolListKey(member.id);
-    const value = `${session.id}:${signature}`;
-    if (this.deps.store.getSetting(key, '') !== value) this.deps.store.setSetting(key, value);
+    const key = this.toolListKey(session.id);
+    if (this.deps.store.getSetting(key, '') !== signature) this.deps.store.setSetting(key, signature);
   }
 
   /** A running CLI may survive a service upgrade with an older list; low-frequency reads do not affect this signature. */
-  mainNeedsToolRefresh(sessionId: string, memberId?: string): boolean {
-    const resolvedMember = memberId ?? (() => { try { return this.memberOf(this.deps.store.getSession(sessionId))?.id; } catch { return undefined; } })();
-    if (!resolvedMember) return false;
-    return this.deps.store.getSetting(this.toolListKey(resolvedMember), '') !== `${sessionId}:${this.signature(sessionId)}`;
+  mainNeedsToolRefresh(sessionId: string): boolean {
+    const saved = this.deps.store.getSetting(this.toolListKey(sessionId), '');
+    if (!saved) return false;
+    return saved !== this.signature(sessionId);
   }
 
   private signatureOf(session: Session, draft = false): string {
@@ -385,7 +382,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (session.origin.job === 'consolidate') return 'consolidate';
       return this.deps.boundWorkItem?.(session.id) ? 'task-watch' : 'run';
     }
-    if (member.sessionMode === 'continuous' && (draft || session.id === member.mainSessionId || (member.scope.kind !== 'project' && session.id === project.mainSessionId))) return 'main';
+    if (isPrivateMemberInteractiveSession(session)) return 'main';
     return 'assistant';
   }
 
@@ -623,7 +620,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       const restricted = boardTool.audience === 'task-read' && (role === 'supervise' || role === 'task-watch');
       const taskScope = restricted ? this.deps.boundWorkItem?.(session.id) : undefined;
       if (restricted && !taskScope) return errorResult('TOOL_NOT_AVAILABLE', 'This run has no bound task.');
-      const ownSessionId = session.origin?.kind === 'assistant' ? member?.mainSessionId : session.id;
+      const ownSessionId = session.origin?.kind === 'assistant' ? (member ? this.deps.team?.()?.latestPrivateSession?.(member.id)?.id : undefined) : session.id;
       const publicChat = isPublicSession(session);
       // A shared chat, a member called by another session, or a room guest seat do not orchestrate.
       const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call' && session.origin?.kind !== 'room';

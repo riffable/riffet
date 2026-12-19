@@ -80,7 +80,7 @@ describe('assistant background runs', () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-assistant-runs-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
     const first = await boot(stateDir);
-    const member = await first.team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' });
+    const member = await first.team.create({ name: '个人助理', scope: { kind: 'global' } });
     const runs = first.assistantRuns!;
     const brief = { goal: 'Watch releases', attention: 'Anything', trigger: '{}', until: '2027-01-01', cursor: 'v1', reason: 'v2 is out.', payload: 'notes' };
     // A run starts only while what it is for is still there.
@@ -118,7 +118,7 @@ describe('assistant background runs', () => {
     expect(elsewhere.json()).toMatchObject({ error: { code: 'ASSISTANT_BACKEND_UNSUPPORTED' } });
     const opened = await first.app.inject({ method: 'POST', url: '/api/sessions', headers, payload: { kind: 'native', projectId: session.projectId, backendId: 'claude', clientSessionId: 'main', initialMessage: { commandId: 'm1', text: 'hello' } } });
     expect(opened.statusCode, opened.body).toBe(202);
-    expect(first.store.getProject(member.projectId).mainSessionId).toBe('main');
+    expect(first.team.latestPrivateSession(member.id)?.id).toBe('main');
     // The push is held back, as if the server stopped before it went out.
     let releasePush!: (value: boolean) => void;
     vi.mocked(first.push.notice).mockImplementationOnce(() => new Promise(resolve => { releasePush = resolve; }));
@@ -159,7 +159,7 @@ describe('assistant background runs', () => {
     const task = first.workItems.create({ title: 'Review deployment' });
     const other = first.workItems.create({ title: 'Unrelated task' });
     first.workItems.patch(task.id, { status: 'review' });
-    const coordinator = await first.team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' });
+    const coordinator = await first.team.create({ name: '个人助理', scope: { kind: 'global' } });
     const assistant = first.store.getProject(coordinator.projectId);
     const status = await first.app.inject({ method: 'GET', url: '/api/auth/status', headers: { host: '127.0.0.1:4317' } });
     const headers = { host: '127.0.0.1:4317', cookie: String(status.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': (status.json() as { csrfToken: string }).csrfToken };
@@ -260,18 +260,15 @@ describe('assistant background runs', () => {
     const advisor = await server.team.create({
       name: '投资理财顾问',
       scope: { kind: 'personal' },
-      sessionMode: 'continuous',
       capabilities: { delegations: true, orchestrate: false, workspace: false, workbenchAdmin: false },
     });
     const advisorMain = server.store.createSession({
       id: 'advisor-main', projectId: advisor.projectId, agentMemberId: advisor.id, kind: 'native', backendId: 'claude',
     });
-    server.team.claimMainSession(advisor.id, advisorMain.id);
 
     const chief = await server.team.create({
       name: '协调员',
       scope: { kind: 'global' },
-      sessionMode: 'continuous',
     });
     const otherDelegation = server.assistantDelegations.create({
       goal: 'Chief member watch', attention: 'Chief only', trigger: { kind: 'schedule', cron: '0 9 * * 1' },
@@ -307,7 +304,7 @@ describe('assistant background runs', () => {
 
     // Project-scoped member with 调度 cannot search outside its bound project or read personal members' history.
     const boundProj = server.store.createProject(join(stateDir, 'bound'), 'BoundCode');
-    const qa = await server.team.create({ name: 'QA', scope: { kind: 'project', projectIds: [boundProj.id] }, sessionMode: 'fresh' });
+    const qa = await server.team.create({ name: 'QA', scope: { kind: 'project', projectIds: [boundProj.id] } });
     const qaSession = server.store.createSession({ projectId: boundProj.id, agentMemberId: qa.id, kind: 'native', backendId: 'claude' });
     const qaMcp = await mcpOf(server, qaSession.id);
     expect(await qaMcp('tools/call', { name: 'history_search', arguments: { query: 'advisor-secret-token-42' } })).toMatchObject({ structuredContent: { hits: [] } });

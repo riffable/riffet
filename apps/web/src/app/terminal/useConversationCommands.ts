@@ -199,7 +199,7 @@ export function useConversationCommands(options: Options) {
       { name: 'btw', description: t`在侧边讨论`, enabled: canDiscuss, run: ask },
       { name: 'side', description: t`在侧边讨论`, enabled: canDiscuss, run: ask },
       { name: 'fork', description: t`另开会话`, enabled: canFork && !working, run: async args => !!await latest.current.fork(args) },
-      { name: 'rename', description: t`重命名会话`, enabled: !assistantMain, run: async args => {
+      { name: 'rename', description: t`重命名会话`, enabled: true, run: async args => {
         const current = latest.current;
         if (!args) handlers.sessionAction(current.session, 'rename');
         else current.onSessionChanged(await api.updateSession(current.session.id, { title: args }));

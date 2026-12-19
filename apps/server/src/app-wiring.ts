@@ -9,6 +9,7 @@ import { RoutePatterns, routeAccess, type Capability } from './access/capabiliti
 import { grantsFor } from './access/grants.js';
 import { secureTransport, trustedNetworks } from './access/transport.js';
 import type { AgentTeamService } from './assistant/team.js';
+import { isPrivateMemberInteractiveSession } from './session-audience.js';
 import type { Auth, AuthContext } from './auth.js';
 import { isNativeBackendId, type NativeBackendRegistry } from './backends/registry.js';
 import type { NativeBackendService } from './backends/service.js';
@@ -44,12 +45,11 @@ export function createActiveWorkbenchRunResolver(deps: {
 }): (sessionId: string) => string | undefined {
   return (sessionId) => {
     const session = deps.store.getSession(sessionId);
-    if (session.archivedAt || session.state === 'archived' || session.origin?.kind === 'assistant') return undefined;
+    if (!isPrivateMemberInteractiveSession(session)) return undefined;
     const project = deps.store.getProject(session.projectId);
     if (project.archivedAt) return undefined;
     const member = deps.team()?.resolveFor(project, session);
-    if (!member || member.archivedAt || !member.capabilities.workbenchAdmin || member.sessionMode !== 'continuous') return undefined;
-    if (sessionId !== member.mainSessionId && !(member.scope.kind !== 'project' && sessionId === project.mainSessionId)) return undefined;
+    if (!member || member.archivedAt || !member.capabilities.workbenchAdmin) return undefined;
     const turn = deps.nativeBackends().ownedForegroundTurn(sessionId);
     if (!turn) return undefined;
     const run = deps.store.getRun(turn.ownerRunId);

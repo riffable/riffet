@@ -16,9 +16,6 @@ struct NewMemberView: View {
     @State private var descriptionText = ""
     @State private var scope = "personal"
     @State private var projectID: String?
-    @State private var sessionMode = "continuous"
-    /// The reader chose the session mode; until then it follows the scope.
-    @State private var modeChosen = false
     @State private var projects = false
     @State private var toolsOpen = false
     @State private var toolDevices = ToolDevices()
@@ -119,8 +116,6 @@ struct NewMemberView: View {
         _descriptionText = State(initialValue: member.description_ ?? "")
         _scope = State(initialValue: member.scope.kind)
         _projectID = State(initialValue: member.scope.kind == "project" ? (member.scope.projectIds?.first ?? member.projectId) : nil)
-        _sessionMode = State(initialValue: member.sessionMode)
-        _modeChosen = State(initialValue: true)
         _capabilities = State(initialValue: member.capabilities)
         _dispatch = State(initialValue: member.dispatch ?? "edits")
         _consolidation = State(initialValue: member.memory.consolidation)
@@ -166,7 +161,6 @@ struct NewMemberView: View {
         if descriptionTrimmed != (member.description_ ?? "") { return true }
         if emojiChanged { return true }
         if bindingChanged { return true }
-        if sessionMode != member.sessionMode { return true }
         if targetChanged { return true }
         if capabilities.workspace != member.capabilities.workspace
             || capabilities.orchestrate != member.capabilities.orchestrate
@@ -244,7 +238,6 @@ struct NewMemberView: View {
         .task(id: contextKey) { await loadCatalog() }
         .onChange(of: contextProject, initial: true) { _, id in if draft.projectID != id { draft.projectID = id } }
         .onChange(of: scope) { _, value in
-            if !modeChosen { sessionMode = value == "project" ? "fresh" : "continuous" }
             // Create starts empty and drops a picked Agent that the new scope cannot use; edit keeps the snapshot target.
             if snapshot == nil, value != "project" || !offered.contains(where: { $0.agent == AgentID.normalized(draft.backendName) }) {
                 draft.backendName = nil; draft.profileID = nil; draft.model = nil
@@ -288,10 +281,6 @@ struct NewMemberView: View {
                     SettingsRowLabel(title: String(localized: "项目", bundle: .riffet), value: workbench.project(projectID)?.name).contentShape(Rectangle())
                 }.riffetGroupedPress(first: false, last: false)
             }
-            RiffetPickerRow(title: String(localized: "会话", bundle: .riffet), options: [
-                .init(id: "continuous", title: String(localized: "连续对话", bundle: .riffet)),
-                .init(id: "fresh", title: String(localized: "每次新建", bundle: .riffet)),
-            ], selection: Binding(get: { sessionMode }, set: { sessionMode = $0; modeChosen = true }))
             Button { modelPanel = true } label: {
                 SettingsRowLabel(title: "Agent", value: NativeConfigurationSummary.shortModel(catalog: catalog, selection: draft.model)).contentShape(Rectangle())
             }.riffetGroupedPress(first: false, last: true)
@@ -301,7 +290,7 @@ struct NewMemberView: View {
     private var memorySection: some View {
         Section {
             MemberConfigSwitchRow(title: String(localized: "记忆整理", bundle: .riffet),
-                                  detail: String(localized: "每晚，以及主对话压缩前", bundle: .riffet),
+                                  detail: String(localized: "每晚，以及对话压缩前", bundle: .riffet),
                                   isOn: consolidation) { consolidation = $0 }
         } header: {
             RiffetSectionTitle(String(localized: "记忆", bundle: .riffet))
@@ -357,7 +346,7 @@ struct NewMemberView: View {
         let input = AgentMemberCreate(name: nameTrimmed, avatar: AgentMemberAvatarInput(kind: "emoji", value: emoji),
                                       instructions: text.isEmpty ? nil : text,
                                       scope: AgentMemberScope(kind: scope, projectIds: scope == "project" ? projectID.map { [$0] } : nil),
-                                      sessionMode: sessionMode, target: target)
+                                      target: target)
         do {
             let member = try await api.createTeamMember(input: input)
             workbench.store.applyTeamMember(member: member)
@@ -398,7 +387,6 @@ struct NewMemberView: View {
                 description: descriptionTrimmed,
                 emoji: emojiChanged ? emoji : nil,
                 scope: scopeToSend,
-                sessionMode: sessionMode,
                 target: target,
                 capabilities: capabilities,
                 dispatch: dispatch,

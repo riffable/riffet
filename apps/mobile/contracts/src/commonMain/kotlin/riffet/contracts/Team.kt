@@ -40,8 +40,7 @@ data class AgentMemberMemorySettings(val consolidation: Boolean = true)
 data class AgentMemberBudget(val dailyRuns: Int = 0)
 
 /**
- * A standing team member. [sessionMode] is `continuous` (one main conversation, [mainSessionId]) or `fresh`
- * (a new conversation each time). [projectId] is its own system project for `personal`/`global` members and the
+ * A standing team member. [projectId] is its own system project for `personal`/`global` members and the
  * first bound project for `project` ones.
  */
 @Serializable
@@ -51,7 +50,6 @@ data class AgentMember(
     val avatar: AgentMemberAvatar? = null,
     val description: String? = null,
     val scope: AgentMemberScope,
-    val sessionMode: String,
     val target: AgentMemberTarget? = null,
     val capabilities: AgentMemberCapabilities = AgentMemberCapabilities(),
     val toolGroups: List<String>? = null,
@@ -60,14 +58,11 @@ data class AgentMember(
     /** `edits` or `all`: which tasks the member may start itself; unset is `edits`. */
     val dispatch: String? = null,
     val projectId: String,
-    val mainSessionId: String? = null,
     val pinned: Boolean? = null,
     val archivedAt: String? = null,
     val createdAt: String,
     val updatedAt: String,
-) {
-    val continuous: Boolean get() = sessionMode == "continuous"
-}
+)
 
 @Serializable
 data class AgentMemberList(val members: List<AgentMember> = emptyList())
@@ -87,7 +82,6 @@ data class AgentMemberCreate(
     val avatar: AgentMemberAvatarInput? = null,
     val instructions: String? = null,
     val scope: AgentMemberScope,
-    val sessionMode: String? = null,
     val target: AgentMemberTarget? = null,
 )
 
@@ -102,7 +96,6 @@ data class AgentMemberUpdate(
     val description: String? = null,
     val avatar: AgentMemberAvatarInput? = null,
     val scope: AgentMemberScope? = null,
-    val sessionMode: String? = null,
     val capabilities: JsonElement? = null,
     val dispatch: String? = null,
     val memory: AgentMemberMemorySettings? = null,

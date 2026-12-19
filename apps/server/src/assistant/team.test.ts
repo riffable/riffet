@@ -180,7 +180,6 @@ describe('team members (docs/TEAM.md)', () => {
     const def = bootstrap.teamMembers![0]!;
     expect(def.id).toBe('default');
     expect(def.scope.kind).toBe('global');
-    expect(def.sessionMode).toBe('continuous');
     expect(server.store.getProject(def.projectId)).toMatchObject({ system: 'assistant', agentMemberId: 'default' });
 
     // Legacy USER.md was migrated to shared global profile.
@@ -188,15 +187,14 @@ describe('team members (docs/TEAM.md)', () => {
     expect(profileRes.statusCode).toBe(200);
     expect((profileRes.json() as { text: string }).text).toContain('偏好简洁中文回复');
 
-    // Editing migrated default instructions, scope, sessionMode, and archived all succeed uniformly.
+    // Editing migrated default instructions, scope, and archived all succeed uniformly.
     const saveInst = await server.call('PUT', '/api/team/members/default/instructions', {
       text: '# Custom Legacy Assistant\n\nAlways reply concisely.\n',
     });
     expect(saveInst.statusCode).toBe(200);
     expect(((await server.call('GET', '/api/team/members/default/instructions')).json() as { text: string }).text).toContain('Always reply concisely.');
 
-    const main = server.store.createSession({ projectId: def.projectId, agentMemberId: def.id, kind: 'native', backendId: 'claude' });
-    server.team.claimMainSession(def.id, main.id);
+    server.store.createSession({ projectId: def.projectId, agentMemberId: def.id, kind: 'native', backendId: 'claude' });
     const item = server.workItems.create({ title: 'Release' });
     const watch = { memberId: def.id, trigger: { kind: 'schedule', cron: '0 9 * * 1' } };
     const url = `/api/work-items/${item.id}/watch-delegation`;
@@ -206,14 +204,10 @@ describe('team members (docs/TEAM.md)', () => {
     const repo = server.store.createProject(repoDir, 'repo');
     const updated = await server.call('PATCH', '/api/team/members/default', {
       scope: { kind: 'project', projectIds: [repo.id] },
-      sessionMode: 'fresh',
       archived: true,
     });
     expect(updated.statusCode, updated.body).toBe(200);
-    expect(updated.json()).toMatchObject({ id: 'default', scope: { kind: 'project', projectIds: [repo.id] }, sessionMode: 'fresh', archivedAt: expect.any(String) });
-
-    expect(server.store.getProject(def.projectId).mainSessionId).toBeUndefined();
-    expect(server.team.get(def.id).mainSessionId).toBeUndefined();
+    expect(updated.json()).toMatchObject({ id: 'default', scope: { kind: 'project', projectIds: [repo.id] }, archivedAt: expect.any(String) });
 
     // Deleting migrated default returns 204, clears workItems.supervisor, and never resurrects on restart.
     server.settings.setSettings({ workItems: { supervisor: 'default' } });
@@ -255,12 +249,11 @@ describe('team members (docs/TEAM.md)', () => {
     const server = await boot(stateDir);
     const repoProject = server.store.createProject(repoDir, 'riffet-repo');
 
-    // Create a personal continuous member (investing) with emoji avatar and restricted capabilities.
+    // Create a personal member (investing) with emoji avatar and restricted capabilities.
     const personalRes = await server.call('POST', '/api/team/members', {
       name: '理财分析',
       avatar: { kind: 'emoji', value: '📈' },
       scope: { kind: 'personal' },
-      sessionMode: 'continuous',
       instructions: '# 理财分析\n\n只看公开财报与资产配置。\n',
       initialMemory: '# 持仓基线\n\n偏好指数基金定投。\n',
       capabilities: {
@@ -321,7 +314,6 @@ describe('team members (docs/TEAM.md)', () => {
       name: '发版助手',
       avatar: { kind: 'generated', request: { style: 'test.avatars/badge', seed: 'seed-1' } },
       scope: { kind: 'personal' },
-      sessionMode: 'fresh',
     }, { commit: false });
     expect(generatedMember.avatar?.kind).toBe('image');
     const generatedFile = styledTeam.avatarFile(generatedMember.id);
@@ -330,11 +322,10 @@ describe('team members (docs/TEAM.md)', () => {
     expect([...generatedBytes.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
     styledTeam.delete(generatedMember.id);
 
-    // Create a project-scoped fresh member (Riffet QA) with 调度 but no workbench admin.
+    // Create a project-scoped member (Riffet QA) with 调度 but no workbench admin.
     const qaRes = await server.call('POST', '/api/team/members', {
       name: 'Riffet 验收',
       scope: { kind: 'project', projectIds: [repoProject.id] },
-      sessionMode: 'fresh',
       instructions: '# Riffet 验收\n\n验收通过前必须跑完回归检查。\n',
       capabilities: {
         workspace: true,
@@ -346,7 +337,6 @@ describe('team members (docs/TEAM.md)', () => {
     expect(qaRes.statusCode, qaRes.body).toBe(201);
     const qa = qaRes.json() as AgentMember;
     expect(qa.projectId).toBe(repoProject.id);
-    expect(qa.sessionMode).toBe('fresh');
 
     // Shared USER.md enforces character limit and is readable from every member's memory view.
     const overLimit = 'a'.repeat(TEAM_BUDGET.globalUserProfileChars + 50);
@@ -513,7 +503,6 @@ describe('team members (docs/TEAM.md)', () => {
             name: string;
             description?: string;
             scope: { kind: string; projectIds?: string[] };
-            sessionMode: string;
             projectId: string;
             capabilities: { workspace: boolean; orchestrate: boolean; workbenchAdmin: boolean };
             avatar?: { kind: string; value: string };
@@ -528,7 +517,6 @@ describe('team members (docs/TEAM.md)', () => {
     const created = createdBody.result.structuredContent.created;
     expect(created.name).toBe('构建助手');
     expect(created.scope).toEqual({ kind: 'project', projectIds: [repoProject.id] });
-    expect(created.sessionMode).toBe('fresh');
     expect(created.projectId).toBe(repoProject.id);
     // workbenchAdmin is ignored for project members (no privilege escalation).
     expect(created.capabilities.workspace).toBe(true);
@@ -622,10 +610,9 @@ describe('team members (docs/TEAM.md)', () => {
       name: 'agent_member',
       arguments: { action: 'create', name: '阅读笔记', description: '整理每日文章摘要' },
     });
-    const personalCreated = (personalRes.json() as { result: { isError?: boolean; structuredContent: { created: { id: string; scope: { kind: string }; sessionMode: string } } } }).result;
+    const personalCreated = (personalRes.json() as { result: { isError?: boolean; structuredContent: { created: { id: string; scope: { kind: string } } } } }).result;
     expect(personalCreated.isError).toBeUndefined();
     expect(personalCreated.structuredContent.created.scope).toEqual({ kind: 'personal' });
-    expect(personalCreated.structuredContent.created.sessionMode).toBe('continuous');
 
     // scope='global' created via MCP never escalates to workbenchAdmin, and includeArchived lists archived members.
     const globalRes = (await rpc(assistantSession.id, 'tools/call', {
@@ -735,7 +722,6 @@ describe('team members (docs/TEAM.md)', () => {
     const createRes = await server.call('POST', '/api/team/members', {
       name: 'ArchAgent 发版助手',
       scope: { kind: 'project', projectIds: [repoProject.id] },
-      sessionMode: 'continuous',
       target: { backendId: 'traex', permissionMode: 'danger-full-access' },
       toolGroups: [linkedPeerGroup],
     });
@@ -845,19 +831,18 @@ describe('team members (docs/TEAM.md)', () => {
     });
   });
 
-  it('allows a continuous member to start independent topic sessions without replacing its main session', async () => {
+  it('allows a member to start multiple parallel conversations with independent titles', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-topic-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
     const server = await boot(stateDir);
     const createMemberRes = await server.call('POST', '/api/team/members', {
       name: '投资理财顾问',
       scope: { kind: 'personal' },
-      sessionMode: 'continuous',
     });
     expect(createMemberRes.statusCode, createMemberRes.body).toBe(201);
     const advisor = createMemberRes.json() as AgentMember;
 
-    // First conversation claims `mainSessionId` and adopts the member's name.
+    // First conversation starts with its own topic title rather than locking a mainSessionId.
     const mainRes = await server.call('POST', '/api/sessions', {
       kind: 'native',
       projectId: advisor.projectId,
@@ -867,10 +852,9 @@ describe('team members (docs/TEAM.md)', () => {
       initialMessage: { commandId: 'cmd-main', text: '建立我的资产配置框架' },
     });
     expect(mainRes.statusCode, mainRes.body).toBe(202);
-    expect(server.team.get(advisor.id).mainSessionId).toBe('advisor-main');
-    expect(server.store.getSession('advisor-main').title).toBe('投资理财顾问');
+    expect(server.store.getSession('advisor-main').agentMemberId).toBe(advisor.id);
 
-    // Second explicit member conversation opens an independent topic without overwriting `mainSessionId`.
+    // Second explicit member conversation opens an independent parallel session.
     const topicRes = await server.call('POST', '/api/sessions', {
       kind: 'native',
       projectId: advisor.projectId,
@@ -880,7 +864,6 @@ describe('team members (docs/TEAM.md)', () => {
       initialMessage: { commandId: 'cmd-topic', text: '分析一下英伟达财报' },
     });
     expect(topicRes.statusCode, topicRes.body).toBe(202);
-    expect(server.team.get(advisor.id).mainSessionId).toBe('advisor-main');
     const topicSession = server.store.getSession('advisor-topic');
     expect(topicSession.agentMemberId).toBe(advisor.id);
     expect(topicSession.title).not.toBe('投资理财顾问');
@@ -888,9 +871,8 @@ describe('team members (docs/TEAM.md)', () => {
     const listed = server.team.listSessions(advisor.id).map(s => s.id);
     expect(listed).toEqual(expect.arrayContaining(['advisor-main', 'advisor-topic']));
 
-    // `/new` starts a new topic across all interactive member conversations (continuous main,
-    // extra topic, and fresh member sessions), while excluding background runs, call seats,
-    // and ordinary non-member project conversations.
+    // `/new` starts a new topic across all interactive member conversations while excluding
+    // background runs, call seats, and ordinary non-member project conversations.
     const standing = new AssistantStanding({ store: server.store, team: () => server.team });
     expect(standing.newTopic('advisor-main', '/new')).toBe(true);
     expect(standing.newTopic('advisor-topic', '/new')).toBe(true);
@@ -900,7 +882,6 @@ describe('team members (docs/TEAM.md)', () => {
     const freshMember = await server.team.create({
       name: '调研专员',
       scope: { kind: 'personal' },
-      sessionMode: 'fresh',
     });
     const freshSession = server.store.createSession({
       projectId: freshMember.projectId,

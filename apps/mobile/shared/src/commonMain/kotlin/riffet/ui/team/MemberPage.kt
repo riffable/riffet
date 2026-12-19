@@ -39,8 +39,6 @@ import riffet.ui.session.SessionHeader
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
-import riffet_mobile.shared.generated.resources.Res
-import riffet_mobile.shared.generated.resources.team_mode_fresh
 
 /**
  * A member's new-session page on the 团队 tab: shares [NewSessionStage] and [HomeStageScene] with
@@ -104,10 +102,7 @@ private fun MemberStageCaption(member: AgentMember) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val description = member.description.orEmpty().trim()
-    val freshLine = if (!member.continuous) {
-        val agent = member.target?.backendId?.let { riffet.ui.agents.agentName(it) }
-        listOfNotNull(stringResource(Res.string.team_mode_fresh), agent).joinToString(" · ")
-    } else null
+    val agentLine = member.target?.backendId?.let { riffet.ui.agents.agentName(it) }
     Column(
         modifier = Modifier.padding(horizontal = metrics.pageInset),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -131,10 +126,10 @@ private fun MemberStageCaption(member: AgentMember) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (!freshLine.isNullOrBlank()) {
+        if (!agentLine.isNullOrBlank()) {
             Spacer(Modifier.height(if (description.isNotEmpty()) metrics.controlInset / 3 else NewSessionPlaceGap / 2))
             Text(
-                text = freshLine,
+                text = agentLine,
                 style = typography.caption,
                 color = colors.fg3,
                 textAlign = TextAlign.Center,

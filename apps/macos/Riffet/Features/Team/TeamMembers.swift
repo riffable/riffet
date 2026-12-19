@@ -13,18 +13,9 @@ extension Workbench {
         return memberOf(session: session, projects: list.projects, members: members)
     }
 
-    /// The continuous member whose standing main conversation [session] is, or nil for any other conversation.
-    func standingMember(of session: Session) -> AgentMember? {
-        guard let member = member(of: session), member.continuous else { return nil }
-        let main = memberMain(member: member, projects: list.projects, sessions: list.sessions)
-        return main?.id == session.id ? member : nil
-    }
-
-    /// The member's conversations as its row lists them: a continuous member's main one first, then by activity.
+    /// The member's conversations as its row lists them: ordered by latest activity.
     func listedSessions(of member: AgentMember) -> [Session] {
-        let all = memberSessions(member: member, sessions: list.sessions)
-        guard member.continuous, let main = memberMain(member: member, projects: list.projects, sessions: list.sessions) else { return all }
-        return [main] + all.filter { $0.id != main.id }
+        memberSessions(member: member, sessions: list.sessions)
     }
 
     // MARK: Landing
@@ -43,11 +34,11 @@ extension Workbench {
         UserDefaults.standard.set(remembered, forKey: memberSessionsKey)
     }
 
-    /// What the member's row opens: the conversation last open here, its main one, its newest; nil without any.
+    /// What the member's row opens: the conversation last open here, else its newest; nil without any.
     func landingSession(of member: AgentMember) -> Session? {
         let owned = memberSessions(member: member, sessions: list.sessions)
         if let id = rememberedMemberSessions[member.id], let session = owned.first(where: { $0.id == id }) { return session }
-        return memberMain(member: member, projects: list.projects, sessions: list.sessions) ?? owned.first
+        return owned.first
     }
 
     func openMember(_ member: AgentMember) {

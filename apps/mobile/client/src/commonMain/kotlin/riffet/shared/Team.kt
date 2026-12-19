@@ -48,7 +48,7 @@ suspend fun RiffetApi.createTeamMember(input: AgentMemberCreate): AgentMember = 
 @Throws(Exception::class)
 suspend fun RiffetApi.updateTeamMember(
     member: AgentMember, name: String, description: String, emoji: String?,
-    scope: AgentMemberScope, sessionMode: String, target: AgentMemberTarget?,
+    scope: AgentMemberScope, target: AgentMemberTarget?,
     capabilities: AgentMemberCapabilities, dispatch: String, consolidation: Boolean,
     dailyRuns: Int, toolGroups: List<String>?,
 ): AgentMember {
@@ -77,7 +77,6 @@ suspend fun RiffetApi.updateTeamMember(
         description = description.trim().takeIf { it != member.description.orEmpty() },
         avatar = emoji?.takeIf { it.isNotBlank() && it != member.avatar?.value }?.let { AgentMemberAvatarInput("emoji", it) },
         scope = scope.takeIf { it != member.scope },
-        sessionMode = sessionMode.takeIf { it != member.sessionMode },
         target = selection,
         capabilities = permissions.takeIf { it.isNotEmpty() },
         dispatch = dispatch.takeIf { it != (member.dispatch ?: "edits") },
@@ -216,21 +215,10 @@ fun memberSessions(member: AgentMember, sessions: List<Session>): List<Session> 
     }
     .sortedByDescending(::activityAt)
 
-/**
- * A `continuous` member's main conversation: the one it names, else its project's, else its newest that no one
- * called it into. Null for a `fresh` member, or when none is open (archived or deleted counts as none).
- */
-fun memberMain(member: AgentMember, projects: List<Project>, sessions: List<Session>): Session? {
-    if (!member.continuous) return null
-    val owned = memberSessions(member, sessions)
-    val named = member.mainSessionId ?: projects.firstOrNull { it.id == member.projectId }?.mainSessionId
-    return named?.let { id -> owned.firstOrNull { it.id == id } } ?: owned.firstOrNull { it.origin?.kind != "call" }
-}
-
 /** What a member's row in the 团队 list shows on its right: one mark, the most urgent. */
 enum class MemberRowMark { NONE, WAITING, RUNNING, UNREAD }
 
-/** The conversation a member's row speaks for and its mark: waiting on you, running, unread, else the main or newest. */
+/** The conversation a member's row speaks for and its mark: waiting on you, running, unread, else its newest. */
 data class MemberRowState(val session: Session?, val mark: MemberRowMark)
 
 fun memberRowState(
@@ -262,7 +250,7 @@ fun memberRowState(
     owned.firstOrNull { it.state == SessionState.RUNNING || it.state == SessionState.STARTING || it.state == SessionState.CANCELLING }
         ?.let { return MemberRowState(it, MemberRowMark.RUNNING) }
     owned.firstOrNull(::isUnread)?.let { return MemberRowState(it, MemberRowMark.UNREAD) }
-    return MemberRowState(memberMain(member, projects, sessions) ?: owned.firstOrNull(), MemberRowMark.NONE)
+    return MemberRowState(owned.firstOrNull(), MemberRowMark.NONE)
 }
 
 /** Conversations blocked on the reader, by the tab that lists them: 任务's own, and the team members'. */

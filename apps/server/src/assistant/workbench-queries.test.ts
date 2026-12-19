@@ -47,7 +47,7 @@ it('projects workbench identity, plugin authorization and restart impact from co
       }),
     });
 
-    expect(() => queries.identity(background.id)).toThrow('only available to the personal assistant main conversation');
+    expect(() => queries.identity(background.id)).toThrow('only available to a member with workbench management enabled');
     expect(queries.identity(main.id)).toMatchObject({
       owner: { name: null, timeZone: 'Asia/Shanghai', timeZoneSource: 'configured' },
       assistant: { role: 'main', backendId: 'codex', configuredModel: 'configured', runtimeModel: 'reported' },

@@ -1,6 +1,7 @@
 import type { Session, SessionOrigin } from '../../../packages/contracts/src/index.js';
 
 const DISALLOWED_ASK_USER_ORIGINS: ReadonlySet<SessionOrigin['kind']> = new Set(['call', 'council', 'room', 'link']);
+const PRIVATE_MEMBER_INTERACTIVE_ORIGINS: ReadonlySet<SessionOrigin['kind']> = new Set(['fork', 'handoff', 'attempt', 'template', 'channel']);
 
 /**
  * A team member's conversation opened from a group chat or someone else's private chat (docs/design/channels.md):
@@ -8,6 +9,19 @@ const DISALLOWED_ASK_USER_ORIGINS: ReadonlySet<SessionOrigin['kind']> = new Set(
  */
 export function isPublicSession(session: Pick<Session, 'origin'> | undefined): boolean {
   return session?.origin?.kind === 'channel' && session.origin.channel?.audience === 'public';
+}
+
+/**
+ * Whether a conversation is an unarchived, owner-facing interactive session of a team member (excluding
+ * background runs, agent calls, public chats, linked-server sessions, plugins, automations, schedules,
+ * councils, rooms, discussions, flow editors, and unlisted sessions).
+ */
+export function isPrivateMemberInteractiveSession(
+  session: Pick<Session, 'archivedAt' | 'state' | 'origin' | 'listed'> | undefined,
+): boolean {
+  if (!session || session.archivedAt || session.state === 'archived' || session.listed === false || isPublicSession(session)) return false;
+  const origin = session.origin?.kind;
+  return origin === undefined || PRIVATE_MEMBER_INTERACTIVE_ORIGINS.has(origin);
 }
 
 /**

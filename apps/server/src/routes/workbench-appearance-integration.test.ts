@@ -56,7 +56,7 @@ it('routes assistant appearance changes from an accepted Web turn through MCP to
     const web = { ...headers, 'x-riffet-workbench': connectionId as string };
     let received = 0;
     socket.on('message', () => { received++; });
-    const member = await team.create({ name: '工作台助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const member = await team.create({ name: '工作台助理', scope: { kind: 'global' } }, { commit: false });
     const project = store.getProject(member.projectId);
     const warm = riffetMcp.provisional(project.id)!;
     warm.revoke();

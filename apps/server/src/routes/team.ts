@@ -171,13 +171,13 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
 
   app.put<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
     const packs = await addAssistantPack(teamPacksCwd, request.params.id);
-    deps.restartContinuousMembers?.();
+    deps.restartMemberSessions?.();
     return { packs };
   });
 
   app.delete<{ Params: { id: string } }>('/api/team/packs/:id', async (request): Promise<{ packs: AssistantPack[] }> => {
     const packs = await removeAssistantPack(teamPacksCwd, request.params.id);
-    deps.restartContinuousMembers?.();
+    deps.restartMemberSessions?.();
     return { packs };
   });
 

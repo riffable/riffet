@@ -6,9 +6,9 @@ import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
 import { isPublicSession } from '../session-audience.js';
 
 /*
- * Memory consolidation (docs/ASSISTANT.md §7.4, docs/TEAM.md): each night, and before a continuous member's
- * main conversation is summarized, a background run reads what was said since the last one and puts what is
- * worth keeping into that member's memory files.
+ * Memory consolidation (docs/ASSISTANT.md §7.4, docs/TEAM.md): each night, and before a member's private
+ * conversation is summarized, a background run reads what was said since the last one across that member's
+ * conversations and puts what is worth keeping into that member's memory files.
  */
 
 /** The hour of the night it runs, in the owner's time zone. */
@@ -25,13 +25,14 @@ export interface ConsolidationTarget {
   cwd: string;
   /** Optional path to the effective USER.md profile (shared read-only profile for team members). */
   userFile?: string;
-  mainSessionId: string;
+  /** Unarchived private interactive conversations owned by this member (newest first). */
+  sessionIds: string[];
   enabled: boolean;
 }
 
 export interface ConsolidationDeps {
   store: Store;
-  /** All active continuous members eligible for keep-alive and/or consolidation. */
+  /** All active members eligible for keep-alive and/or consolidation. */
   targets(): ConsolidationTarget[];
   timeZone(): string;
   /** Queues the run for [memberId]; false when [key] was used already, and nothing new starts. */
@@ -39,7 +40,7 @@ export interface ConsolidationDeps {
   /** Whether a run under [key] exists. */
   has(key: string): boolean;
   /**
-   * Marks a main conversation's CLI history as in use. Other conversations' CLIs clean old histories out of the
+   * Marks a conversation's CLI history as in use. Other conversations' CLIs clean old histories out of the
    * config directory they share by their own period (docs/ASSISTANT.md §4); one touched each night is never old.
    */
   keepAlive?(sessionId: string): Promise<void>;
@@ -58,7 +59,11 @@ export class Consolidation {
     return () => { if (this.timer) clearInterval(this.timer); };
   }
 
-  private cursorKey(memberId: string): string {
+  private cursorKey(memberId: string, sessionId: string): string {
+    return `member-consolidated-through:${memberId}:${sessionId}`;
+  }
+
+  private legacyMemberCursorKey(memberId: string): string {
     return `member-consolidated-through:${memberId}`;
   }
 
@@ -66,66 +71,84 @@ export class Consolidation {
     return `consolidate:${memberId}:${date}`;
   }
 
-  private compactKey(memberId: string, stamp: string): string {
-    return `consolidate:${memberId}:compact:${stamp}`;
+  private compactKey(memberId: string, sessionId: string, stamp: string): string {
+    return `consolidate:${memberId}:compact:${sessionId}:${stamp}`;
   }
 
-  /** Once a night, after the hour, for every active continuous member whose main conversation said anything since the last one. */
+  /** Once a night, after the hour, for every active member whose private conversations said anything since the last one. */
   nightly(now = new Date()): void {
     const { date, hour } = localParts(now, this.deps.timeZone());
     if (hour < NIGHT_HOUR) return;
     const targets = this.deps.targets();
     const activeIds = new Set(targets.map(target => target.memberId));
+    const activeSessions = new Set(targets.flatMap(target => target.sessionIds));
     for (const id of this.keptOn.keys()) { if (!activeIds.has(id)) this.keptOn.delete(id); }
-    for (const id of this.lastCompactAt.keys()) { if (!activeIds.has(id)) this.lastCompactAt.delete(id); }
+    for (const id of this.lastCompactAt.keys()) { if (!activeSessions.has(id)) this.lastCompactAt.delete(id); }
     for (const target of targets) {
       if (this.keptOn.get(target.memberId) !== date && this.deps.keepAlive) {
         this.keptOn.set(target.memberId, date);
-        void this.deps.keepAlive(target.mainSessionId).catch(error => console.warn('[riffet] could not keep member history alive', target.memberId, error instanceof Error ? error.message : error));
+        for (const sessionId of target.sessionIds) {
+          void this.deps.keepAlive(sessionId).catch(error => console.warn('[riffet] could not keep member history alive', target.memberId, error instanceof Error ? error.message : error));
+        }
       }
       const key = this.nightlyKey(target.memberId, date);
       if (this.deps.has(key)) continue;
-      this.consolidate(target, key, '每晚整理');
+      this.consolidate(target, target.sessionIds, key, '每晚整理');
     }
   }
 
-  /** A member's main conversation is about to be summarized: what it holds is read once more before the details go. */
+  /** A member's private conversation is about to be summarized: what it holds is read once more before the details go. */
   compacting(sessionId: string): void {
-    const target = this.deps.targets().find(item => item.mainSessionId === sessionId);
+    const target = this.deps.targets().find(item => item.sessionIds.includes(sessionId));
     if (!target) return;
-    const prev = this.lastCompactAt.get(target.memberId) ?? 0;
+    const prev = this.lastCompactAt.get(sessionId) ?? 0;
     if (Date.now() - prev < COMPACT_GAP_MS) return;
-    this.lastCompactAt.set(target.memberId, Date.now());
-    this.consolidate(target, this.compactKey(target.memberId, new Date().toISOString().slice(0, 16)), '主对话即将压缩');
+    this.lastCompactAt.set(sessionId, Date.now());
+    this.consolidate(target, [sessionId], this.compactKey(target.memberId, sessionId, new Date().toISOString().slice(0, 16)), '对话即将压缩');
   }
 
-  private consolidate(target: ConsolidationTarget, key: string, note: string): void {
-    if (!target.enabled) return;
-    // What was said in a shared chat is never put into the member's memory (docs/design/channels.md).
-    try { if (isPublicSession(this.deps.store.getSession(target.mainSessionId))) return; } catch { /* gone: nothing is read below either */ }
-    const cursorKey = this.cursorKey(target.memberId);
-    let since = this.deps.store.getSetting<string | undefined>(cursorKey, undefined);
-    if (since === undefined && target.memberId === LEGACY_DEFAULT_MEMBER_ID) {
-      since = this.deps.store.getSetting<string | undefined>(LEGACY_CURSOR_KEY, undefined);
+  private consolidate(target: ConsolidationTarget, sessionIds: readonly string[], key: string, note: string): void {
+    if (!target.enabled || !sessionIds.length) return;
+    let legacySince = this.deps.store.getSetting<string | undefined>(this.legacyMemberCursorKey(target.memberId), undefined);
+    if (legacySince === undefined && target.memberId === LEGACY_DEFAULT_MEMBER_ID) {
+      legacySince = this.deps.store.getSetting<string | undefined>(LEGACY_CURSOR_KEY, undefined);
     }
-    const messages = this.deps.store.indexedMessages(target.mainSessionId).filter(message => message.kind !== 'tool' && (!since || message.at > since));
+    const messages: Array<{ sessionId: string; at: string; kind: 'user' | 'assistant'; text: string }> = [];
+    for (const sessionId of sessionIds) {
+      // What was said in a shared chat is never put into the member's memory (docs/design/channels.md).
+      try { if (isPublicSession(this.deps.store.getSession(sessionId))) continue; } catch { continue; }
+      const since = this.deps.store.getSetting<string | undefined>(this.cursorKey(target.memberId, sessionId), undefined) ?? legacySince;
+      for (const message of this.deps.store.indexedMessages(sessionId)) {
+        if (message.kind !== 'tool' && (!since || message.at > since)) {
+          messages.push({ sessionId, at: message.at, kind: message.kind, text: message.text });
+        }
+      }
+    }
     if (!messages.length) return;
+    messages.sort((a, b) => a.at.localeCompare(b.at));
     // The newest are kept when it is too much: older ones were there for an earlier night.
     const rendered = messages.map(message => `[${message.at.slice(0, 16).replace('T', ' ')}] ${message.kind === 'user' ? '用户' : '你'}：${clip(message.text.trim().replace(/<\/?riffet-context>/g, ''), MESSAGE_CHARS)}`);
     let total = 0, first = rendered.length;
     while (first > 0 && total + rendered[first - 1]!.length <= ASSISTANT_BUDGET.consolidationChars) total += rendered[--first]!.length + 2;
     if (first === rendered.length) first = rendered.length - 1;
-    const through = messages.at(-1)!.at;
+    const included = messages.slice(first);
+    const through = included.at(-1)!.at;
     const queued = this.deps.enqueue(key, {
-      since: messages[first]!.at.slice(0, 16).replace('T', ' '),
+      since: included[0]!.at.slice(0, 16).replace('T', ' '),
       until: through.slice(0, 16).replace('T', ' '),
       note: first > 0 ? `${note}；更早的 ${first} 条超出篇幅，没有带上` : note,
       messages: rendered.slice(first).join('\n\n'),
       userChars: size(target.userFile ?? join(target.cwd, 'USER.md')).chars,
       indexLines: size(join(target.cwd, 'memory', 'MEMORY.md')).lines,
     }, target.memberId);
-    // Read through here: the next one starts after it, whether or not this one finds anything to keep.
-    if (queued) this.deps.store.setSetting(cursorKey, through);
+    // Advance each session's own cursor independently so compacting one parallel session never skips another.
+    if (queued) {
+      const latestBySession = new Map<string, string>();
+      for (const message of included) latestBySession.set(message.sessionId, message.at);
+      for (const [sessionId, at] of latestBySession) {
+        this.deps.store.setSetting(this.cursorKey(target.memberId, sessionId), at);
+      }
+    }
   }
 }
 

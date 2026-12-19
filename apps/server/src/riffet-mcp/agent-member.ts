@@ -5,7 +5,6 @@ import type {
   AgentMemberCapabilities,
   AgentMemberCreate,
   AgentMemberScopeKind,
-  AgentMemberSessionMode,
   AgentMemberUpdate,
   NativeBackendId,
   Project,
@@ -21,6 +20,7 @@ export interface AgentMemberMcpTeam {
   create(input: AgentMemberCreate): Promise<AgentMember>;
   update(id: string, patch: AgentMemberUpdate): Promise<AgentMember>;
   instructions(id: string, text?: string | null): { text: string; custom: boolean };
+  latestPrivateSession?(memberId: string): Session | undefined;
 }
 
 export const AGENT_MEMBER_TOOL: ToolDefinition = {
@@ -34,7 +34,6 @@ export const AGENT_MEMBER_TOOL: ToolDefinition = {
     description: { type: 'string', description: 'One-line role summary shown in the sidebar and @ menu (at most 300 characters; empty string clears on update).' },
     scope: { type: 'string', enum: ['project', 'personal', 'global'], description: 'project: bound to code project(s) (default when creating from a code project); personal: independent domain member with its own directory (default otherwise); global: cross-project coordinator.' },
     projectIds: { type: 'array', items: { type: 'string' }, description: 'Bound code project ids when scope is "project". Defaults to this conversation\'s project when creating inside a non-system project.' },
-    sessionMode: { type: 'string', enum: ['continuous', 'fresh'], description: 'continuous keeps one standing conversation (default for personal/global); fresh opens a clean conversation per run while keeping shared memory (default for project).' },
     instructions: { type: 'string', description: 'Full markdown written to the member\'s AGENTS.md (at most 64000 characters). On create, omitted writes a starter template; on update, replaces AGENTS.md.' },
     initialMemory: { type: 'string', description: 'For action="create": distilled baseline facts, conventions, or pitfalls written to memory/initial-notes.md (at most 32000 characters).' },
     emoji: { type: 'string', description: 'Optional emoji avatar, e.g. "🧪", "📦", "📈" (empty string clears on update).' },
@@ -80,7 +79,6 @@ function formatMember(member: AgentMember) {
     name: member.name,
     ...(member.description ? { description: member.description } : {}),
     scope: member.scope,
-    sessionMode: member.sessionMode,
     projectId: member.projectId,
     ...(member.target ? { target: member.target } : {}),
     capabilities: member.capabilities,
@@ -180,14 +178,6 @@ export async function callAgentMemberTool(
       else throw new AppError('INVALID_ARGUMENT', 'projectIds is required when scope is "project" outside a code project conversation');
     }
 
-    let sessionMode: AgentMemberSessionMode | undefined;
-    if (args.sessionMode !== undefined && args.sessionMode !== null && args.sessionMode !== '') {
-      if (args.sessionMode !== 'continuous' && args.sessionMode !== 'fresh') {
-        throw new AppError('INVALID_ARGUMENT', 'sessionMode must be continuous or fresh');
-      }
-      sessionMode = args.sessionMode;
-    }
-
     const backendId = stringArg(args, 'backendId', 40, false)?.trim() as NativeBackendId | undefined;
     const profileId = stringArg(args, 'profileId', 120, false)?.trim();
     const model = stringArg(args, 'model', 200, false)?.trim();
@@ -214,7 +204,6 @@ export async function callAgentMemberTool(
       ...(initialMemory !== undefined ? { initialMemory } : {}),
       ...(emoji ? { avatar: { kind: 'emoji', value: emoji } } : {}),
       scope: scopeKind === 'project' ? { kind: 'project', projectIds: projectIds! } : { kind: scopeKind },
-      ...(sessionMode ? { sessionMode } : {}),
       ...(target ? { target } : {}),
       // Never allow MCP creation to grant workbenchAdmin or toolGroups (owner-only in Member Settings).
       capabilities: { ...capabilities, workbenchAdmin: false },
@@ -269,13 +258,6 @@ export async function callAgentMemberTool(
       if (existing.scope.kind !== 'project') throw new AppError('INVALID_ARGUMENT', 'projectIds can only be updated when scope is "project"');
       if (!parsedProjectIds.length) throw new AppError('INVALID_ARGUMENT', 'projectIds cannot be empty for a project-scoped member');
       patch.scope = { kind: 'project', projectIds: parsedProjectIds };
-    }
-
-    if (args.sessionMode !== undefined && args.sessionMode !== null && args.sessionMode !== '') {
-      if (args.sessionMode !== 'continuous' && args.sessionMode !== 'fresh') {
-        throw new AppError('INVALID_ARGUMENT', 'sessionMode must be continuous or fresh');
-      }
-      patch.sessionMode = args.sessionMode;
     }
 
     const targetPatch: NonNullable<Exclude<AgentMemberUpdate['target'], null | undefined>> = {};

@@ -176,13 +176,21 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // or file mentions, which all act on a project's code or open another conversation there (docs/ASSISTANT.md §3).
   const projectSystem = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.system);
   const assistant = projectSystem === 'assistant';
-  // Its main conversation, where singleton standing responsibilities apply (docs/ASSISTANT.md §3).
+  // Private interactive conversation of a member with workbenchAdmin: binds live appearance changes.
   const assistantMain = useLists((state) => {
+    if (session.archivedAt || session.state === 'archived' || session.listed === false) return false;
+    const kind = session.origin?.kind;
+    if (kind !== undefined && kind !== 'fork' && kind !== 'handoff' && kind !== 'attempt' && kind !== 'template' && kind !== 'channel') return false;
+    if (kind === 'channel' && session.origin?.channel?.audience === 'public') return false;
     const project = state.projects.find((item) => item.id === session.projectId);
-    if (project?.system === 'assistant' && project.mainSessionId === session.id) return true;
-    if (!session.agentMemberId) return false;
-    const member = state.teamMembers.find((item) => item.id === session.agentMemberId);
-    return Boolean(member && member.sessionMode === 'continuous' && member.mainSessionId === session.id);
+    const member = session.agentMemberId
+      ? state.teamMembers.find((item) => item.id === session.agentMemberId)
+      : project?.agentMemberId
+        ? state.teamMembers.find((item) => item.id === project.agentMemberId)
+        : project?.system === 'assistant'
+          ? state.teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)
+          : undefined;
+    return Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin);
   });
   // Any user-facing conversation of a team member (or the personal assistant) supports `/new` topic resets.
   const supportsNewTopic = (assistant || Boolean(session.agentMemberId))

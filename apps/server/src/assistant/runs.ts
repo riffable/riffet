@@ -29,6 +29,8 @@ export interface AssistantRun {
   /** The brief's values; the text is rendered at launch. */
   brief: Record<string, string | number>;
   sessionId?: string;
+  /** Conversation where a `tell`/`ask` notice and push were delivered; when equal to `sessionId`, the run stays unarchived. */
+  noticeSessionId?: string;
   outcome?: RunOutcome;
   text?: string;
   /** An `ask` that reached a device, or found none to reach. */
@@ -49,7 +51,6 @@ export interface AssistantRunMemberTarget {
   memberId: string;
   project: Project;
   choice: AssistantChoice | undefined;
-  mainSessionId?: string;
   dailyRuns: number;
 }
 
@@ -57,10 +58,10 @@ export interface AssistantRunsDeps {
   store: Store;
   settings(): AppSettings;
   backends(): Promise<NativeBackendCatalogEntry[]>;
-  /** Resolves per-member execution context (project, backend/model, main session, daily budget). */
+  /** Resolves per-member execution context (project, backend/model, daily budget). */
   resolveMember(memberId: string, backends: readonly NativeBackendCatalogEntry[]): AssistantRunMemberTarget | undefined;
-  /** Resolves the current standing conversation of [memberId] for notices, pushes and pending notes. */
-  mainSessionOf?(memberId: string): string | undefined;
+  /** Resolves the preferred active private conversation of [memberId] for notices and pushes, if any. */
+  noticeSessionOf?(memberId: string): string | undefined;
   /** Daily background run budget for [memberId]. */
   dailyLimit?(memberId: string): number;
   /** Sum of daily background run budgets across active members (0 when team is empty). */
@@ -168,7 +169,7 @@ export class AssistantRuns {
   reopen(sessionId: string): void {
     const run = this.bySession(sessionId);
     if (!run || run.state === 'running' || run.state === 'queued') return;
-    const { outcome: _outcome, text: _text, pushed: _pushed, error: _error, endedAt: _endedAt, ...rest } = run;
+    const { outcome: _outcome, text: _text, pushed: _pushed, error: _error, endedAt: _endedAt, noticeSessionId: _noticeSessionId, ...rest } = run;
     this.write({ ...rest, state: 'running', reopenedAt: new Date().toISOString() });
   }
 
@@ -286,8 +287,8 @@ export class AssistantRuns {
     return { days: USAGE_DAYS, jobs: rows, started: this.startedSince(Date.now() - DAY_MS, memberId), limit, waiting };
   }
 
-  private resolveMainSession(memberId: string, override?: string): string | undefined {
-    return override ?? this.deps.mainSessionOf?.(memberId);
+  private resolveNoticeSession(memberId: string, override?: string): string | undefined {
+    return override ?? this.deps.noticeSessionOf?.(memberId);
   }
 
   private async launch(run: AssistantRun): Promise<void> {
@@ -328,33 +329,40 @@ export class AssistantRuns {
    * `run_report` from the run's conversation. The outcome and where it goes are one write; a second report of
    * the same run returns the first. The push, for `ask`, follows the write.
    */
-  report(sessionId: string, outcome: RunOutcome, text: string | undefined, mainSessionId?: string): AssistantRun {
+  report(sessionId: string, outcome: RunOutcome, text: string | undefined, targetSessionOverride?: string): AssistantRun {
     const run = this.bySession(sessionId);
     if (!run) throw new AppError('NOT_A_RUN', 'run_report is for background runs');
     if (run.outcome) return run;
     if (outcome !== 'silent' && !text?.trim()) throw new AppError('INVALID_ARGUMENT', 'text is required unless the outcome is silent');
     const clean = text?.trim().slice(0, 2000);
     const owner = this.ownerOf(run);
-    const targetMain = this.resolveMainSession(owner, mainSessionId);
     // Asked with `ask_user`: the question in the inbox is the notice and the push.
     const asked = outcome === 'ask' && Boolean(this.deps.waitsOnOwner?.(sessionId));
-    const reported: AssistantRun = { ...run, outcome, ...(clean ? { text: clean } : {}), ...(outcome === 'ask' && !asked ? { pushed: false } : {}) };
+    const needsTargetSession = Boolean(clean) && (outcome === 'tell' || (outcome === 'ask' && !asked));
+    const noticeSessionId = needsTargetSession ? (this.resolveNoticeSession(owner, targetSessionOverride) ?? sessionId) : undefined;
+    const reported: AssistantRun = {
+      ...run,
+      outcome,
+      ...(clean ? { text: clean } : {}),
+      ...(noticeSessionId ? { noticeSessionId } : {}),
+      ...(outcome === 'ask' && !asked ? { pushed: false } : {}),
+    };
     this.deps.store.transaction(() => {
       this.write(reported);
       if (outcome === 'silent' || !clean) return;
       if (outcome === 'ask' && run.job === 'supervise' && run.subject) { this.deps.markStuck(run.subject, clean); return; }
       if (outcome === 'ask' && asked) return;
       this.addPending(run.id, clean, owner);
-      if ((outcome === 'ask' || outcome === 'tell') && targetMain) this.deps.notice(targetMain, clean);
+      if (noticeSessionId) this.deps.notice(noticeSessionId, clean);
     });
-    if (outcome === 'ask' && !asked) void this.deliverPush(reported, targetMain);
+    if (outcome === 'ask' && !asked && noticeSessionId) void this.deliverPush(reported, noticeSessionId);
     return reported;
   }
 
-  private async deliverPush(run: AssistantRun, mainSessionId: string | undefined): Promise<void> {
-    if (!mainSessionId || !run.text) return;
+  private async deliverPush(run: AssistantRun, targetSessionId: string | undefined): Promise<void> {
+    if (!targetSessionId || !run.text) return;
     let pushed = false;
-    try { pushed = await this.deps.push(mainSessionId, run.text, `assistant-run-${run.id}`); } catch { pushed = false; }
+    try { pushed = await this.deps.push(targetSessionId, run.text, `assistant-run-${run.id}`); } catch { pushed = false; }
     // The server may have closed while the push was out; the next start pushes it again.
     try {
       const current = this.get(run.id);
@@ -395,7 +403,8 @@ export class AssistantRuns {
       // error, failed.
       const failed = !run.outcome && (!session || session.state === 'failed' || session.state === 'waiting');
       this.write({ ...run, state: failed ? 'failed' : 'done', ...(run.outcome ? {} : { outcome: 'silent' as const }), ...(failed ? { error: session?.error ?? (session?.state === 'waiting' ? 'Stopped on a prompt nobody answers' : 'Its conversation is gone') } : {}), endedAt: new Date().toISOString() });
-      if (session && !session.archivedAt && !this.deps.waitsOnOwner?.(sessionId)) { try { await this.deps.archive(sessionId); } catch { /* the next sweep */ } }
+      const keepForNotice = run.noticeSessionId === sessionId;
+      if (session && !session.archivedAt && !keepForNotice && !this.deps.waitsOnOwner?.(sessionId)) { try { await this.deps.archive(sessionId); } catch { /* the next sweep */ } }
     } finally { this.finishing.delete(run.id); }
     await this.prune();
     void this.pump();
@@ -460,7 +469,10 @@ export class AssistantRuns {
       if (this.settled(session)) await this.finish(run.sessionId);
       else if (Date.now() - Date.parse(current.reopenedAt ?? session.createdAt) - (current.setupWaitMs ?? 0) > RUN_LIMIT_MS) {
         this.fail(run.id, 'Took too long');
-        try { await this.deps.archive(run.sessionId); } catch { /* the next sweep */ }
+        const keepForNotice = current.noticeSessionId === run.sessionId;
+        if (!keepForNotice && !this.deps.waitsOnOwner?.(run.sessionId)) {
+          try { await this.deps.archive(run.sessionId); } catch { /* the next sweep */ }
+        }
       }
     }
     for (const run of this.db.prepare("SELECT json FROM assistant_runs WHERE json LIKE '%\"pushed\":false%'").all().map(row => this.parse(row)!)) {
@@ -469,7 +481,7 @@ export class AssistantRuns {
         this.write({ ...run, pushed: true });
         continue;
       }
-      await this.deliverPush(run, this.resolveMainSession(this.ownerOf(run)));
+      await this.deliverPush(run, run.noticeSessionId ?? this.resolveNoticeSession(this.ownerOf(run)) ?? run.sessionId);
     }
     void this.pump();
   }

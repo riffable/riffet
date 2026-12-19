@@ -30,7 +30,7 @@ export function MemberSessionsList({ member, sessions, onSelectSession }: Props)
   return (
     <section className="mt-6 md:mt-8">
       <h2 className="mb-1 px-2 text-xs font-medium text-fg-3">
-        {member.sessionMode === 'fresh' ? <Trans>历史执行记录</Trans> : <Trans>最近会话</Trans>}
+        <Trans>最近会话</Trans>
       </h2>
       <div className="flex flex-col">
         {rows.map((session) => (

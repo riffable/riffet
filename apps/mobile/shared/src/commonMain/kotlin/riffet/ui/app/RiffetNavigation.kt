@@ -11,8 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import riffet.contracts.AgentMember
 import riffet.contracts.Session
-import riffet.shared.memberMain
 import riffet.shared.memberOf
+import riffet.shared.memberSessions
 import riffet.ui.state.SessionListPresentation
 import riffet.ui.state.SessionStore
 import riffet.ui.timeline.platformNowMillis
@@ -149,7 +149,7 @@ class RiffetNavigation {
     internal fun openRequestedSession(
         request: SessionRequest,
         prepared: SessionListPresentation,
-        switchMember: ((AgentMember) -> Unit)?,
+        switchMember: ((AgentMember, String?) -> Unit)?,
         openSession: (Session) -> Unit,
     ) {
         if (request !== requested) return
@@ -164,10 +164,10 @@ class RiffetNavigation {
         pluginsOpen = false
         inboxOpen = false
         pairingRequested = false
-        if (member != null && memberMain(member, list.projects, list.sessions)?.id == target.id) {
+        if (member != null && memberSessions(member, list.sessions).any { it.id == target.id }) {
             close()
             teamPage = null
-            switchMember?.invoke(member)
+            switchMember?.invoke(member, target.id)
             tab = HomeTab.ASSISTANT
         } else {
             tab = if (member == null) HomeTab.TASKS else HomeTab.ASSISTANT

@@ -87,7 +87,7 @@ internal fun ResolveWorkbenchRequest(
     navigation: RiffetNavigation,
     store: SessionStore,
     prepared: SessionListPresentation,
-    switchMember: (AgentMember) -> Unit,
+    switchMember: (AgentMember, String?) -> Unit,
     openSession: (Session) -> Unit,
 ) {
     val requested = navigation.requested

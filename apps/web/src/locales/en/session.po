@@ -494,10 +494,6 @@ msgstr "Lost the connection to the server"
 msgid "丢弃"
 msgstr "Discard"
 
-#: src/app/session/useSessionReturn.ts
-msgid "个人助理"
-msgstr "Assistant"
-
 #: src/app/session/TimelineBlocks.tsx
 msgid "中间部分已省略 · 展开全部"
 msgstr "Middle omitted · Show all"

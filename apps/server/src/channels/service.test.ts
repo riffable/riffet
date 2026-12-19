@@ -193,17 +193,17 @@ describe('channel core', () => {
     await vi.waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ id: sessionId }), { model: 'opus[effort=high]' }));
   });
 
-  it("continues the personal member's one main conversation in a private chat, and opens a public, projectless one for it in a group", async () => {
+  it('routes a member by channel session rules in a private chat, and opens a public, projectless one for it in a group', async () => {
     const { channels, store, team, account, inbound, bind, message, sent } = await boot();
-    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' } }, { commit: false });
     await bind();
-    await channels.updateAccount(account.id, { rules: { handler: { kind: 'member', memberId: member.id } } });
+    await channels.updateAccount(account.id, { rules: { handler: { kind: 'member', memberId: member.id }, sessions: 'chat' } });
     inbound(message('m1', 'hello'));
     // Its agent is chosen from the catalog, which a first read probes.
     await vi.waitFor(() => expect(store.listSessions().filter(session => session.agentMemberId === member.id)).toHaveLength(1), { timeout: 15_000 });
     const main = store.listSessions()[0]!;
     expect(main.origin?.channel?.audience).toBeUndefined();
-    // Another topic of the same chat is the same conversation, not a second one.
+    // With sessions: 'chat', another topic of the same chat continues the same conversation.
     inbound({ ...message('m2', 'again'), address: { account: account.id, chatId: 'oc_1', chatType: 'p2p', threadKey: 't2' } });
     await vi.waitFor(() => expect(store.listRuns(main.id).map(run => run.commandId)).toEqual(['m1', 'm2']));
     expect(store.listSessions()).toHaveLength(1);
@@ -220,7 +220,7 @@ describe('channel core', () => {
 
   it('reads the project, flat and model a chat stored before rules as its overrides', async () => {
     const { channels, store, team, project, account } = await boot();
-    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' } }, { commit: false });
     const assistant = store.getProject(member.projectId);
     const at = new Date().toISOString();
     const chat = (chatId: string, extra: object) => [`${account.id}:${chatId}`, { key: `${account.id}:${chatId}`, account: account.id, chatId, chatType: 'p2p', updatedAt: at, ...extra }];
@@ -396,7 +396,7 @@ describe('channel core', () => {
     vi.spyOn(nativeBackends, 'assertAvailable').mockImplementation(() => undefined);
     vi.spyOn(nativeBackends.catalog, 'availableBackendIds').mockResolvedValue(['claude']);
     const project = store.createProject(projectDir, 'workspace');
-    const member = await team.create({ name: '个人助理', scope: { kind: 'global' }, sessionMode: 'continuous' }, { commit: false });
+    const member = await team.create({ name: '个人助理', scope: { kind: 'global' } }, { commit: false });
     const assistant = store.getProject(member.projectId);
 
     // Secretless channel connects without any secret fields and auto-binds `ownerIdentity`.

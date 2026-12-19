@@ -30,7 +30,6 @@ describe('member packages', () => {
     const source = await server.team.create({
       name: 'Release helper',
       scope: { kind: 'personal' },
-      sessionMode: 'fresh',
       instructions: '# Release helper\n\n## 职责\n\n发版。\n',
       target: { backendId: 'claude', permissionMode: 'bypassPermissions' },
       capabilities: { orchestrate: true, workbenchAdmin: true, delegations: true },

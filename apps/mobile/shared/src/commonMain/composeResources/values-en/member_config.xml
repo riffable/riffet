@@ -13,7 +13,7 @@
     <string name="member_config_workbench_admin">Workbench admin</string>
     <string name="member_config_workbench_admin_desc">Read status and adjust appearance settings</string>
     <string name="member_config_consolidation">Memory consolidation</string>
-    <string name="member_config_consolidation_desc">Nightly, and before the main conversation is compacted</string>
+    <string name="member_config_consolidation_desc">Nightly, and before a conversation is compacted</string>
     <string name="member_config_daily_runs">Daily run limit</string>
     <string name="member_config_daily_runs_hint">1–%1$d runs</string>
     <string name="member_config_name_required">Enter a member name</string>

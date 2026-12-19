@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Team members no longer split into continuous and fresh modes or a single main conversation. Every member can run multiple parallel conversations with independent titles and shared memory, and Android and iPhone let you view, switch, and start new conversations for any member.
 - Flow step conversations appear in the web sidebar while open. Add one to the conversation list or pin it to keep it there.
 - Reopening a flow restores its AI editing history in the editor. These conversations stay out of the sidebar. The canvas follows the workbench theme even when the system theme differs.
 - On the web, design and add flows from a conversation. AI editing opens a separate conversation where you can adjust reasoning effort, follow up, stop, and preview changes. Export the flow from More actions.

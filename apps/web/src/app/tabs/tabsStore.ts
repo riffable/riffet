@@ -157,7 +157,6 @@ export function createTabsStore({ lists, nav, ui, handlers }: TabsDeps) {
   /** The 助理's and team members' conversations are their own pages, never tabs (docs/ASSISTANT.md, docs/TEAM.md). */
   const isMain = (id: string) => {
     const state = lists.get();
-    if (state.projects.some((project) => project.mainSessionId === id)) return true;
     const session = state.sessions.find((item) => item.id === id);
     if (!session) return false;
     return Boolean(session.agentMemberId) || state.projects.some((project) => project.id === session.projectId && project.system === 'assistant');

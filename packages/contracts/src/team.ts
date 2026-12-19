@@ -26,12 +26,6 @@ export interface AgentMemberScope {
   projectIds?: string[];
 }
 
-/**
- * - `continuous`: keeps one standing conversation (with `/new` topic resets), e.g. general assistant or investing.
- * - `fresh`: opens a clean isolated conversation per invocation while retaining shared memory, e.g. QA or packager.
- */
-export type AgentMemberSessionMode = 'continuous' | 'fresh';
-
 export interface AgentMemberCapabilities {
   /** Change files when called with `mode: "work"` (bound project members; others work in their own directory). */
   workspace: boolean;
@@ -62,7 +56,6 @@ export interface AgentMember {
   avatar?: AgentMemberAvatar;
   description?: string;
   scope: AgentMemberScope;
-  sessionMode: AgentMemberSessionMode;
   target?: AgentMemberTarget;
   capabilities: AgentMemberCapabilities;
   /**
@@ -80,8 +73,6 @@ export interface AgentMember {
    * primary bound code project id for `project` members.
    */
   projectId: string;
-  /** Current standing conversation id when `sessionMode === 'continuous'`. */
-  mainSessionId?: string;
   pinned?: boolean;
   archivedAt?: string;
   /** Set when the member was imported from a member package (docs/MEMBER-PACKAGES.md). */
@@ -103,7 +94,6 @@ export interface AgentMemberCreate {
   instructions?: string;
   initialMemory?: string;
   scope: AgentMemberScope;
-  sessionMode?: AgentMemberSessionMode;
   target?: AgentMemberTarget;
   capabilities?: Partial<AgentMemberCapabilities>;
   toolGroups?: ToolGroupId[];
@@ -118,7 +108,6 @@ export interface AgentMemberUpdate {
   avatar?: AgentMemberAvatarInput | null;
   description?: string | null;
   scope?: AgentMemberScope;
-  sessionMode?: AgentMemberSessionMode;
   target?: {
     backendId?: NativeBackendId | null;
     profileId?: string | null;
@@ -183,7 +172,6 @@ export interface MemberPackageManifest {
     /** An emoji, or the name of an image file inside the package. */
     avatar?: { kind: 'emoji'; value: string } | { kind: 'image'; file: string };
     scope: { kind: AgentMemberScopeKind };
-    sessionMode: AgentMemberSessionMode;
     target?: { backendId?: NativeBackendId; model?: string };
     /** A request: the importer intersects it with the defaults of its own scope. */
     capabilities: AgentMemberCapabilities;
