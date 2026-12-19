@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { Attachment, DiscussionCreateRequest, DiscussionSource, ModelInfo, Run, Session } from '@contracts';
+import { resolveCatalogSelection, type Attachment, type DiscussionCreateRequest, type DiscussionSource, type ModelInfo, type Run, type Session } from '@contracts';
 import { IconChevronDown, IconEllipsis, IconMaximize, IconMessagesSquare, IconMinimize, IconTrash2, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type NativeSessionCreateResult } from '@/lib/api';
-import { catalogParams, catalogSelection, parseSelection, serializeSelection } from '@/lib/models';
+import { catalogEntry, catalogParams, catalogSelection, parseSelection, serializeSelection } from '@/lib/models';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { EmbeddedConversation } from './EmbeddedConversation';
 import { Composer } from './Composer';
@@ -427,15 +427,19 @@ function DiscussionModel({ models, value, disabled, onChange }: {
   models: ReturnType<typeof useDiscussionModels>; value?: string; disabled?: boolean; onChange: (model: string) => void;
 }) {
   const { t } = useLingui();
-  const selection = parseSelection(value);
+  const resolved = models.catalog.length ? (resolveCatalogSelection(models.catalog, value) ?? value) : value;
+  const selection = parseSelection(resolved);
+  const rawParams = parseSelection(value).params;
   const choices = models.catalog.map(model => ({ id: model.value, label: model.name }));
   if (selection.model && !choices.some(item => item.id === selection.model)) choices.unshift({ id: selection.model, label: selection.model.split(':').slice(2).join(':') });
   const params = catalogParams(models.catalog, selection.model, selection.params);
-  const select = (model: string, overrides = selection.params) => {
-    const selected = parseSelection(catalogSelection(models.catalog, model, overrides));
-    onChange(serializeSelection(selected.model, { ...selected.params, ...(selection.params.fast ? { fast: selection.params.fast } : {}) }));
+  const select = (model: string, overrides = selection.params, preferredParam?: string) => {
+    const next = catalogSelection(models.catalog, model, overrides, preferredParam);
+    const selected = parseSelection(next);
+    const hasNativeVariant = Boolean(catalogEntry(models.catalog, model)?.nativeVariants?.length);
+    onChange(hasNativeVariant ? next : serializeSelection(selected.model, { ...selected.params, ...(rawParams.fast ? { fast: rawParams.fast } : {}) }));
   };
-  return <Tip label={models.providerName ?? t`主会话模型`}><div className="min-w-0 max-w-full"><ModelPicker models={choices} value={selection.model} params={params} onChange={model => select(model)} onParamChange={(id, next) => select(selection.model, { ...selection.params, [id]: next })} disabled={disabled || models.loading && !value} loading={models.loading && !models.catalog.length} error={models.error} onRetry={() => void models.refresh()} /></div></Tip>;
+  return <Tip label={models.providerName ?? t`主会话模型`}><div className="min-w-0 max-w-full"><ModelPicker models={choices} value={selection.model} params={params} onChange={model => select(model)} onParamChange={(id, next) => select(selection.model, { ...selection.params, [id]: next }, id)} disabled={disabled || models.loading && !value} loading={models.loading && !models.catalog.length} error={models.error} onRetry={() => void models.refresh()} /></div></Tip>;
 }
 
 function DiscussionConversation({ session, initialRun, enterBehavior, onSessionChanged, onBringBack }: {

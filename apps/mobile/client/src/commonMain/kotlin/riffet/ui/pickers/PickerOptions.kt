@@ -350,11 +350,6 @@ fun resolveModelSelection(catalog: List<ModelInfo>, selection: String?): ParsedS
     catalog.firstOrNull { it.value == parsed.model }?.let { info ->
         return ParsedSelection(info.value, normalizeEffortAlias(info, parsed.params))
     }
-    // A provider can keep the selector a session saved before a rename. Its parameters are the
-    // reader's own, so only the model identity moves to the catalog's current value.
-    catalog.firstOrNull { parsed.model in it.aliases.orEmpty() }?.let { info ->
-        return ParsedSelection(info.value, normalizeEffortAlias(info, parsed.params))
-    }
     if (parsed.model.endsWith("[1m]", ignoreCase = true)) {
         val base = parsed.model.replace(TRAILING_1M_MARKER, "")
         val info = catalog.firstOrNull { it.value == base }
@@ -374,6 +369,13 @@ fun resolveModelSelection(catalog: List<ModelInfo>, selection: String?): ParsedS
         params["fast"] = slots.fast.toString()
         params.putAll(normalizeEffortAlias(info, parsed.params))
         return ParsedSelection(info.value, params)
+    }
+    // A provider can keep the selector a session saved before a rename. Its parameters are the
+    // reader's own, so only the model identity moves to the catalog's current value. Checked after
+    // `nativeVariants` so catalogs that list variant ids in both fields (e.g. Antigravity) keep
+    // the variant's encoded effort/thinking/fast slots.
+    catalog.firstOrNull { parsed.model in it.aliases.orEmpty() }?.let { info ->
+        return ParsedSelection(info.value, normalizeEffortAlias(info, parsed.params))
     }
     return parsed
 }

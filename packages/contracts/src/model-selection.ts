@@ -63,8 +63,8 @@ export function parseSelection(value?: string): { model: string; params: Record<
 /** The catalog entry a selector names, including identities the provider kept from a rename. */
 export function catalogEntry(catalog: ModelInfo[], model: string): ModelInfo | undefined {
   return catalog.find((item) => item.value === model)
-    ?? catalog.find((item) => item.aliases?.includes(model))
-    ?? catalog.find((item) => item.nativeVariants?.some((variant) => variant.value === model));
+    ?? catalog.find((item) => item.nativeVariants?.some((variant) => variant.value === model))
+    ?? catalog.find((item) => item.aliases?.includes(model));
 }
 
 export function serializeSelection(model: string, params: Record<string, string>): string {

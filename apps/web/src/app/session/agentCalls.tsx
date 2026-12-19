@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, type AgentCall, type AgentMember, type NativeBackendId, type Session } from '@contracts';
+import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, resolveCatalogSelection, type AgentCall, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { api } from '@/lib/api';
@@ -239,8 +239,9 @@ const firstReadableLine = (text: string) => text.split('\n').map(line => line.re
 /** What a call runs on, as the model menu's trigger says it: the model's name, then its effort and Fast. */
 function modelLine(call: AgentCall, projectId: string): string | undefined {
   if (!call.model) return undefined;
-  const { model, params } = parseSelection(call.model);
   const catalog = cachedCatalog(`${projectId}:${call.backendId}:${call.backendProfileId ?? 'default'}`)?.models ?? [];
+  const resolved = catalog.length ? (resolveCatalogSelection(catalog, call.model) ?? call.model) : call.model;
+  const { model, params } = parseSelection(resolved);
   const info = catalogEntry(catalog, model);
   if (!info) return [model, params.effort].filter(Boolean).join(' ');
   const tags = selectionTags(catalogParams(catalog, info.value, params));
