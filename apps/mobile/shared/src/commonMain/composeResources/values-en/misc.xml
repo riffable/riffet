@@ -154,6 +154,12 @@
     <string name="composer_stop">Stop</string>
     <string name="composer_stop_background">Stop background task</string>
     <string name="composer_add_attachment">Add attachment</string>
+    <string name="composer_plus_add">Add</string>
+    <string name="composer_plus_reference_both">Reference file or session</string>
+    <string name="composer_plus_reference_file">Cite project file</string>
+    <string name="composer_plus_commands_skills">Commands &amp; Skills</string>
+    <string name="composer_mention_model_auto">Auto</string>
+    <string name="composer_mention_pick_model">Choose model &amp; parameters</string>
     <string name="composer_dictation">Voice input</string>
     <string name="composer_dictation_cancel">Cancel</string>
     <string name="composer_dictation_discard">Discard</string>

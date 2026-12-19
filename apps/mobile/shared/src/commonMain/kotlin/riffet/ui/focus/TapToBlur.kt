@@ -68,6 +68,7 @@ private class BlurOnTapNode : DelegatingNode(), CompositionLocalConsumerModifier
             val tap = awaitTap(down)
             if (tap && !coordinator.isKept(requireLayoutCoordinates().localToWindow(down.position))) {
                 currentValueOf(LocalFocusManager).clearFocus()
+                coordinator.outsideTapCount++
             }
             awaitAllUp()
         } finally {

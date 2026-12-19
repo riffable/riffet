@@ -7818,6 +7818,16 @@
         }
       }
     },
+    "引用文件或会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reference file or session"
+          }
+        }
+      }
+    },
     "引用项目文件" : {
       "localizations" : {
         "en" : {

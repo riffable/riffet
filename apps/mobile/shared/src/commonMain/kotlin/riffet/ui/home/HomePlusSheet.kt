@@ -35,13 +35,17 @@ import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.composer_plus_commands_skills
 import riffet_mobile.shared.generated.resources.external_import_action
 import riffet_mobile.shared.generated.resources.home_plus_photos
+import riffet_mobile.shared.generated.resources.pickers_tools_title
 import riffet_mobile.shared.generated.resources.session_files
+import riffet_mobile.shared.generated.resources.session_reference_action
 
 /**
- * The new-session composer's `+` (mobile.md §9.13): attachments and the option to continue a terminal conversation.
- * Each entry acts first and the sheet then slides away, so nothing waits for the animation.
+ * The new-session composer's `+` (mobile.md §9.13): attachments, `@`/`/` triggers, 技能与工具, and
+ * continuing a terminal conversation. Each entry acts first and the sheet then slides away, so
+ * nothing waits for the animation.
  */
 @Composable
 internal fun HomePlusSheet(
@@ -50,12 +54,19 @@ internal fun HomePlusSheet(
     onPhotos: (() -> Unit)?,
     onFiles: (() -> Unit)?,
     uploading: Boolean,
+    /** Summary shown next to 技能与工具; null omits the trailing value. */
+    toolsSummary: String? = null,
+    onOpenTools: (() -> Unit)? = null,
+    onReferenceSession: (() -> Unit)? = null,
+    onInsertSlash: (() -> Unit)? = null,
     /** Continue a terminal conversation; null where the server cannot import. */
     onImport: (() -> Unit)?,
 ) {
     PickerSheetFrame(onDismiss = onDismiss) {
         val host = LocalPickerHost.current
         val metrics = LocalInterfaceStyle.current.metrics
+        val colors = LocalRiffetColors.current
+        val typography = LocalRiffetTypography.current
         val act: (() -> Unit) -> Unit = { action -> action(); host?.dismiss?.invoke() }
         PickerPage(title = title) {
             Column(Modifier.fillMaxWidth()) {
@@ -66,9 +77,46 @@ internal fun HomePlusSheet(
                 if (attach.isNotEmpty()) {
                     HomePlusTiles(attach)
                 }
-                if (attach.isNotEmpty() && onImport != null) {
+                val hasTriggers = onReferenceSession != null || onInsertSlash != null
+                val hasRows = hasTriggers || onOpenTools != null || onImport != null
+                if (attach.isNotEmpty() && hasRows) {
                     Spacer(Modifier.height(metrics.controlInset / 2))
                     RiffetMenuSeparator()
+                }
+                onReferenceSession?.let { cite ->
+                    SheetActionRow(
+                        label = stringResource(Res.string.session_reference_action),
+                        icon = RiffetIcons.MessageCircle,
+                        onClick = { act(cite) },
+                    )
+                }
+                onInsertSlash?.let { slash ->
+                    SheetActionRow(
+                        label = stringResource(Res.string.composer_plus_commands_skills),
+                        icon = RiffetIcons.SquareTerminal,
+                        onClick = { act(slash) },
+                    )
+                }
+                if (hasTriggers && (onOpenTools != null || onImport != null)) {
+                    RiffetMenuSeparator()
+                }
+                onOpenTools?.let { openTools ->
+                    SheetActionRow(
+                        label = stringResource(Res.string.pickers_tools_title),
+                        icon = RiffetIcons.Puzzle,
+                        onClick = { act(openTools) },
+                        trailing = toolsSummary?.takeIf { it.isNotEmpty() }?.let { summary ->
+                            {
+                                Text(
+                                    text = summary,
+                                    style = typography.caption,
+                                    color = colors.fg3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                    )
                 }
                 if (onImport != null) SheetActionRow(
                     label = stringResource(Res.string.external_import_action),

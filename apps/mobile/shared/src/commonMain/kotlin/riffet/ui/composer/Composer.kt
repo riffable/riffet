@@ -276,6 +276,11 @@ fun Composer(
     workbenchCommands: List<riffet.contracts.NativeSlashItem> = emptyList(),
     /** Auto-opens the session terminal when a terminal-output slash command is submitted. */
     onOpenTerminal: (() -> Unit)? = null,
+    /** Summary shown next to 技能与工具 inside the `+` menu; null hides the trailing badge. */
+    toolsSummary: String? = null,
+    /** Opens the conversation's 技能与工具 sheet directly from the `+` menu. */
+    onOpenTools: (() -> Unit)? = null,
+    toolsEnabled: Boolean = true,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -302,6 +307,8 @@ fun Composer(
     var text by draft.text
     var attachments by draft.attachments
     var references by draft.references
+    var agentMentions by draft.agentMentions
+    var editingMentionIndex by remember(session.id) { mutableStateOf<Int?>(null) }
     SideEffect { drafts?.save(session.id, draft) }
     DisposableEffect(drafts, session.id) {
         onDispose { drafts?.save(session.id, draft) }
@@ -407,7 +414,7 @@ fun Composer(
     val steer = store.prefersSteerWhileRunning() && canSteerNow && draftSteerable
     fun submit(enqueue: Boolean = false) {
         if (sendLaterBusy) return
-        val prompt = text.trim()
+        val prompt = stripAgentPickerSlots(text).trim()
         if (prompt.isEmpty() || isBareComposerTrigger(prompt) || uploading || !connected || configSwitching || awaitingSubmission) return
         val command = parseLeadingSlashCommand(prompt)
         if (!enqueue && command != null && onWorkbenchCommand != null) {
@@ -466,8 +473,8 @@ fun Composer(
         store.clearComposerMessages()
         onSubmit()
         val completion = draft.submit(writeScope ?: scope, { drafts?.save(session.id, draft) }) { _, sent, sentContext, onStored ->
-            val submitted = route.text
-            val called = mentions?.named(submitted).orEmpty()
+            val submitted = stripAgentPickerSlots(route.text)
+            val called = mentions?.named(submitted, agentMentions).orEmpty()
             // A queued message calls who it mentions as well, as on the web.
             if (called.isNotEmpty()) store.sendMentioning(submitted, sent, sentContext, called, enqueue = queue, onStored = onStored)
             else if (queue) store.enqueue(submitted, sent, sentContext, onStored)
@@ -487,7 +494,7 @@ fun Composer(
     // after the server accepts; a failure leaves text, attachments and references untouched.
     fun submitLater(atMillis: Long) {
         if (sendLaterBusy) return
-        val prompt = text.trim()
+        val prompt = stripAgentPickerSlots(text).trim()
         if (prompt.isEmpty() || isBareComposerTrigger(prompt) || uploading || !connected || configSwitching || awaitingSubmission) return
         if (atMillis <= platformNowMillis()) {
             localError = { stringResource(Res.string.send_later_time_passed) }
@@ -644,6 +651,16 @@ fun Composer(
                 thumbnails = thumbnails - id
             },
             onAttach = if (!archived && picker.available) ({ picker.launch() }) else null,
+            plusActions = if (archived) null else ComposerPlusActions(
+                onPhotos = if (picker.available) picker::launchMedia else null,
+                onFiles = if (picker.available) picker::launch else null,
+                canReferenceFiles = api != null && session.projectId != null,
+                canReferenceSessions = supportsSessionReferences,
+                canInsertSlash = slash != null || workbenchCommands.isNotEmpty(),
+                toolsSummary = toolsSummary,
+                onOpenTools = onOpenTools,
+                toolsEnabled = toolsEnabled,
+            ),
             settings = settings,
             running = working || turnCanStop || canStopStartingRun,
             background = background,
@@ -694,7 +711,28 @@ fun Composer(
             dictation = dictation,
             mentions = mentions,
             mentionTokens = mentions?.tokens.orEmpty(),
+            agentMentions = agentMentions,
+            onAgentMentionsChange = { agentMentions = it },
+            openMentionIndex = editingMentionIndex,
+            onOpenMentionModel = if (api != null) ({ index -> editingMentionIndex = index }) else null,
+            mentionServerId = serverId,
         )
+
+        val targetIndex = editingMentionIndex
+        val openMention = targetIndex?.let { agentMentions.getOrNull(it) }
+        val mentionApi = remember(api, serverId) { api?.forServer(serverId) }
+        if (targetIndex != null && openMention != null && openMention.memberId == null && mentionApi != null) {
+            AgentMentionModelSheet(
+                mention = openMention,
+                api = mentionApi,
+                projectId = session.projectId,
+                serverId = serverId,
+                onSelect = { updated ->
+                    agentMentions = agentMentions.mapIndexed { idx, existing -> if (idx == targetIndex) updated else existing }
+                },
+                onDismiss = { editingMentionIndex = null },
+            )
+        }
 
         // One block, so the column's gap below the card is paid once, and only while it is open.
         Reveal(ComposerNotices(references, localError?.invoke(), sendState.error).takeIf { it.any }) { notices ->
@@ -768,6 +806,7 @@ internal fun ComposerCard(
     upload: UploadBatch?,
     onRemoveAttachment: (String) -> Unit,
     onAttach: (() -> Unit)?,
+    plusActions: ComposerPlusActions? = null,
     settings: ComposerSettings?,
     sendEnabled: Boolean,
     sendBusy: Boolean,
@@ -809,6 +848,12 @@ internal fun ComposerCard(
     mentions: MentionTargets? = null,
     /** The `@name` texts already inserted: a backspace into one takes it whole. */
     mentionTokens: List<String> = emptyList(),
+    /** Active `@Agent`/`@Member` mentions with optional per-Agent provider/model selections. */
+    agentMentions: List<riffet.contracts.AgentMention> = emptyList(),
+    onAgentMentionsChange: ((List<riffet.contracts.AgentMention>) -> Unit)? = null,
+    openMentionIndex: Int? = null,
+    onOpenMentionModel: ((Int) -> Unit)? = null,
+    mentionServerId: String? = null,
     /** Armed send-later time (epoch millis); null when no schedule is pending. */
     scheduledAt: Long? = null,
     /** A follow-up request is in flight: the send button shows its busy state. */
@@ -999,7 +1044,17 @@ internal fun ComposerCard(
             else -> {}
         }
     }
-    val trigger = if ((slash != null || extraCommands.isNotEmpty()) && focused && value.selection.collapsed) detectSlashTrigger(value.text, value.selection.start) else null
+    // Keep `/` and `@` popups open after the soft keyboard is put away (e.g. Back or keyboard hide
+    // button clears focus), so the user can still scroll and pick without the keyboard covering half
+    // the screen. Tapping the transcript, pressing Back again, picking an item, clearing the trigger,
+    // or opening `+` / model settings all close it normally.
+    val focusCoordinator = LocalFocusCoordinator.current
+    var triggerPinned by remember { mutableStateOf(false) }
+    var dismissedSlash by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var dismissedMention by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    val triggerActive = focused || triggerPinned
+    val trigger = if ((slash != null || extraCommands.isNotEmpty()) && triggerActive && value.selection.collapsed && dismissedSlash != (value.text to value.selection.start))
+        detectSlashTrigger(value.text, value.selection.start) else null
     val slashGroups = remember(slash, extraCommands, trigger) {
         if (trigger == null) emptyList() else buildList {
             val base = slash?.groupsFor(trigger).orEmpty()
@@ -1020,9 +1075,25 @@ internal fun ComposerCard(
         }
     }
     var referenceHighlight by remember { mutableStateOf(0) }
-    var dismissedMention by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    val mention = if ((onReferenceSession != null || mentions != null || onSearchFiles != null) && focused && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
+    val mention = if ((onReferenceSession != null || mentions != null || onSearchFiles != null) && triggerActive && value.selection.collapsed && dismissedMention != (value.text to value.selection.start))
         mentionPattern.find(value.text.take(value.selection.start)) else null
+    val hasOpenTrigger = mention != null || (trigger != null && slashGroups.isNotEmpty())
+    LaunchedEffect(focused, hasOpenTrigger) {
+        if (focused && hasOpenTrigger) triggerPinned = true
+        else if (!hasOpenTrigger) triggerPinned = false
+    }
+    val dismissOpenTrigger: () -> Unit = {
+        triggerPinned = false
+        if (mention != null) dismissedMention = value.text to value.selection.start
+        if (trigger != null) dismissedSlash = value.text to value.selection.start
+    }
+    var lastOutsideTap by remember { mutableStateOf(focusCoordinator.outsideTapCount) }
+    LaunchedEffect(focusCoordinator.outsideTapCount) {
+        if (focusCoordinator.outsideTapCount != lastOutsideTap) {
+            lastOutsideTap = focusCoordinator.outsideTapCount
+            dismissOpenTrigger()
+        }
+    }
     val mentionQuery = mention?.groupValues?.get(1)
     val mentionStart = mentionQuery?.let { value.selection.start - it.length - 1 }
     // Ranks every session: only while an @ mention is open, and once per query, not per keystroke.
@@ -1052,11 +1123,48 @@ internal fun ComposerCard(
     val mentionNeedle = mentionQuery.orEmpty()
     val mentionMembers = remember(mentions, mentionNeedle) { mentions?.members.orEmpty().filter { it.member.name.contains(mentionNeedle, ignoreCase = true) } }
     val mentionAgents = remember(mentions, mentionNeedle) { mentions?.agents.orEmpty().filter { it.label.contains(mentionNeedle, ignoreCase = true) } }
-    // Writes `@name ` where the `@` was typed.
-    val insertMention: (String) -> Unit = { label ->
+    val slashRanges = remember(value.text, slash, extraCommands) { findInvokedSlashRanges(value.text, slash, extraCommands) }
+    val extraMentionLabels = remember(mentions) {
+        mentions?.members?.map { it.member.name }.orEmpty() + mentions?.agents?.map { it.label }.orEmpty()
+    }
+    val inlineMarks = remember(value.text, agentMentions, extraMentionLabels, slashRanges) {
+        computeComposerInlineMarks(value.text, agentMentions, extraMentionLabels, slashRanges)
+    }
+    var textLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+
+    fun upsertAgentMention(item: riffet.contracts.AgentMention) {
+        val key = item.memberId?.let { "member:$it" } ?: "agent:${item.backendId}"
+        val existingIdx = agentMentions.indexOfFirst { (it.memberId?.let { id -> "member:$id" } ?: "agent:${it.backendId}") == key }
+        val nextList = when {
+            existingIdx >= 0 -> agentMentions.mapIndexed { idx, cur -> if (idx == existingIdx) item else cur }
+            agentMentions.size < MAX_AGENT_MENTIONS -> agentMentions + item
+            else -> agentMentions
+        }
+        onAgentMentionsChange?.invoke(nextList)
+    }
+
+    val pickMemberMention: (MentionMember) -> Unit = { target ->
         val start = mentionStart ?: value.selection.start
-        val inserted = "@$label "
+        val inserted = "@${target.member.name} "
         val next = value.text.replaceRange(start, value.selection.start, inserted)
+        mentions?.mentionOf(target)?.let(::upsertAgentMention)
+        field = TextFieldValue(next, TextRange(start + inserted.length))
+        onTextChange(next)
+    }
+    val pickAgentMention: (MentionAgent) -> Unit = { target ->
+        val start = mentionStart ?: value.selection.start
+        val slot = if (onOpenMentionModel != null) AGENT_PICKER_SLOT else ""
+        val inserted = "@${target.label}$slot "
+        val next = value.text.replaceRange(start, value.selection.start, inserted)
+        val remembered = RememberedAgentMentionStore.read(preferences, mentionServerId, target.agent)
+        upsertAgentMention(
+            riffet.contracts.AgentMention(
+                backendId = target.agent,
+                backendProfileId = remembered?.backendProfileId,
+                model = remembered?.model,
+                label = target.label,
+            ),
+        )
         field = TextFieldValue(next, TextRange(start + inserted.length))
         onTextChange(next)
     }
@@ -1125,6 +1233,49 @@ internal fun ComposerCard(
         HoldToTalkOverlay(hold?.takeIf { !it.released || dictationState.phase == DictationPhase.Failed }, dictationState, holdPresence,
             onRetry = { dictation?.retry() },
             onDiscard = { dictation?.cancel(); hold = null })
+        val popupTriggerState: ComposerTriggerState? = when {
+            mention != null -> ComposerTriggerState.Mention(
+                query = mentionNeedle,
+                members = mentionMembers,
+                agents = mentionAgents,
+                sessions = referenceItems,
+                files = fileItems,
+                hasMentionsSource = mentions != null,
+            )
+            trigger != null && slashGroups.isNotEmpty() -> ComposerTriggerState.Slash(trigger, slashGroups)
+            else -> null
+        }
+        ComposerTriggerPopup(
+            state = popupTriggerState,
+            sessionProjects = sessionProjects,
+            canReferenceFiles = onReferenceFile != null,
+            onPickSlash = pick@{ open, item ->
+                val caret0 = value.selection.start
+                if (!value.selection.collapsed || open.start !in 0..caret0 || caret0 > value.text.length) return@pick
+                val (next, caret) = applySlashPick(value.text, caret0, open, item)
+                field = TextFieldValue(next, TextRange(caret))
+                onTextChange(next)
+            },
+            onPickMember = pickMemberMention,
+            onPickAgent = pickAgentMention,
+            onPickSession = { candidate ->
+                onReferenceSession?.invoke(candidate)
+                if (mentionStart != null) {
+                    val next = value.text.removeRange(mentionStart, value.selection.start)
+                    field = TextFieldValue(next, TextRange(mentionStart))
+                    onTextChange(next)
+                }
+            },
+            onPickFile = { entry ->
+                onReferenceFile?.invoke(entry.path)
+                if (mentionStart != null) {
+                    val next = value.text.removeRange(mentionStart, value.selection.start)
+                    field = TextFieldValue(next, TextRange(mentionStart))
+                    onTextChange(next)
+                }
+            },
+            onDismiss = dismissOpenTrigger,
+        )
         RiffetMaterialContent {
         if (singleLineDock && dictating && dictation != null && hold == null) {
             DictationBar(
@@ -1220,118 +1371,6 @@ internal fun ComposerCard(
                 }
             }
         }
-        if (mention != null) {
-            val rowShape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
-            val sectionModifier = Modifier.padding(start = metrics.rowPadding, end = metrics.rowPadding, top = 6.dp, bottom = 2.dp)
-            Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-                if (mentionMembers.isNotEmpty()) {
-                    Text(stringResource(Res.string.team_mention_members), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
-                    mentionMembers.forEach { target ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 42.dp)
-                                .clip(rowShape)
-                                .clickable(role = Role.Button) { insertMention(target.member.name) }
-                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
-                        ) {
-                            riffet.ui.team.MemberAvatar(target.member, 22.dp)
-                            Text(target.member.name, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            target.projectName?.let { Text(it, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
-                    }
-                }
-                if (mentionAgents.isNotEmpty()) {
-                    Text(stringResource(Res.string.team_mention_agents), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
-                    mentionAgents.forEach { target ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 42.dp)
-                                .clip(rowShape)
-                                .clickable(role = Role.Button) { insertMention(target.label) }
-                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
-                        ) {
-                            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
-                                riffet.ui.agents.AgentGlyph(target.agent, size = 18.dp)
-                            }
-                            Text(target.label, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                if (fileItems.isNotEmpty() && onReferenceFile != null) {
-                    Text(stringResource(Res.string.composer_mention_files), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
-                    fileItems.forEach { entry ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 42.dp)
-                                .clip(rowShape)
-                                .clickable(role = Role.Button) {
-                                    onReferenceFile(entry.path)
-                                    if (mentionStart != null) {
-                                        val next = value.text.removeRange(mentionStart, value.selection.start)
-                                        field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
-                                    }
-                                }
-                                .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
-                        ) {
-                            Icon(RiffetIcons.FileText, null, tint = colors.fg3, modifier = Modifier.size(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.name, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val parent = entry.path.substringBeforeLast('/', "")
-                                if (parent.isNotEmpty()) {
-                                    Text(parent, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (referenceItems.isNotEmpty() || (mentions == null && fileItems.isEmpty())) Text(stringResource(Res.string.session_reference_group), style = typography.caption, color = colors.fg4, modifier = sectionModifier)
-                referenceItems.forEach { candidate ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 42.dp)
-                            .clip(rowShape)
-                            .clickable(role = Role.Button) {
-                                onReferenceSession?.invoke(candidate)
-                                if (mentionStart != null) {
-                                    val next = value.text.removeRange(mentionStart, value.selection.start)
-                                    field = TextFieldValue(next, TextRange(mentionStart)); onTextChange(next)
-                                }
-                            }
-                            .padding(horizontal = metrics.rowPadding, vertical = 8.dp),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(candidate.title, style = typography.bodySmall, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(sessionProjects.firstOrNull { it.id == candidate.projectId }?.name, candidate.agent).joinToString(" · "),
-                            style = typography.caption,
-                            color = colors.fg3,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (referenceItems.isEmpty() && mentionMembers.isEmpty() && mentionAgents.isEmpty() && fileItems.isEmpty()) {
-                    Text(
-                        stringResource(Res.string.session_reference_no_match),
-                        style = typography.caption,
-                        color = colors.fg3,
-                        modifier = Modifier.padding(horizontal = metrics.rowPadding, vertical = 8.dp),
-                    )
-                }
-            }
-            SlashMenuDivider()
-        }
-
         if (upload != null) UploadRow(upload)
         Reveal(attachments.takeIf { it.isNotEmpty() }) { shown ->
             AttachmentChips(
@@ -1340,24 +1379,6 @@ internal fun ComposerCard(
                 onRemove = onRemoveAttachment,
                 modifier = Modifier.padding(start = metrics.controlInset, end = metrics.controlInset, top = metrics.controlInset * 5 / 6),
             )
-        }
-
-        Reveal(if (trigger != null && slashGroups.isNotEmpty()) trigger to slashGroups else null) { (open, groups) ->
-            Column {
-                SlashMenu(
-                    groups = groups,
-                    onPick = pick@{ item ->
-                        // The menu may still be on its way out with the trigger it opened for: ignore a
-                        // pick the draft no longer matches.
-                        val caret0 = value.selection.start
-                        if (!value.selection.collapsed || open.start !in 0..caret0 || caret0 > value.text.length) return@pick
-                        val (next, caret) = applySlashPick(value.text, caret0, open, item)
-                        field = TextFieldValue(next, TextRange(caret))
-                        onTextChange(next)
-                    },
-                )
-                SlashMenuDivider()
-            }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1371,8 +1392,12 @@ internal fun ComposerCard(
                 onValueChange = { incoming ->
                     val next = withMentionDeleted(value, incoming, mentionTokens)
                     field = next
-                    if (next.text != text) onTextChange(next.text)
+                    if (next.text != text) {
+                        onAgentMentionsChange?.invoke(activeMentionsInText(next.text, agentMentions))
+                        onTextChange(next.text)
+                    }
                 },
+                onTextLayout = { textLayout = it },
                 textStyle = typography.input.copy(color = colors.fg),
                 cursorBrush = SolidColor(LocalRiffetSurfaces.current.focus),
                 interactionSource = interactionSource,
@@ -1428,7 +1453,32 @@ internal fun ComposerCard(
                             Text(text = placeholder, style = typography.input, color = colors.fg3.copy(alpha = 0.78f),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        inner()
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .drawInlineMarkPills(
+                                    layoutResult = textLayout,
+                                    marks = inlineMarks,
+                                    fillColor = colors.accent.copy(alpha = 0.14f),
+                                    cornerRadiusPx = with(imeDensity) { 6.dp.toPx() },
+                                    padXPx = with(imeDensity) { 2.dp.toPx() },
+                                    padYPx = with(imeDensity) { 1.dp.toPx() },
+                                ),
+                        ) {
+                            inner()
+                            if (onOpenMentionModel != null) {
+                                AgentMentionChevronOverlay(
+                                    layoutResult = textLayout,
+                                    marks = inlineMarks,
+                                    mentions = agentMentions,
+                                    openMentionIndex = openMentionIndex,
+                                    onOpenModelPicker = { idx ->
+                                        dismissOpenTrigger()
+                                        onOpenMentionModel(idx)
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
             )
@@ -1494,7 +1544,28 @@ internal fun ComposerCard(
                 modifier = footer,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onAttach != null) {
+                val showPlusMenu = plusActions != null && plusActions.hasAny
+                if (showPlusMenu) {
+                    ComposerPlusButton(
+                        actions = plusActions,
+                        upload = upload,
+                        toolWidth = toolWidth,
+                        onOpenMenu = dismissOpenTrigger,
+                        onInsertTrigger = { sigil ->
+                            if (voice && !dictating) setVoice(false)
+                            dismissedMention = null
+                            dismissedSlash = null
+                            triggerPinned = true
+                            val next = insertComposerTrigger(value, sigil)
+                            field = next
+                            onTextChange(next.text)
+                            focusRequester.requestFocus()
+                            keyboard?.show()
+                        },
+                    )
+                    // The voice toggle sits right against the plus: one group of tools.
+                    if (dictation == null) Spacer(Modifier.width(metrics.controlInset * 2 / 3))
+                } else if (onAttach != null) {
                     IconButton(onClick = onAttach, enabled = !uploading, modifier = Modifier.width(toolWidth)) {
                         if (upload != null && !upload.failed) {
                             val uploadingLabel = stringResource(Res.string.composer_uploading)
@@ -1531,7 +1602,7 @@ internal fun ComposerCard(
                     if (voice && !draftEmpty) HoldToTalkBar(
                         pressed = hold?.released == false, finishing = holdFinishing, enabled = holdEnabled, tall = false,
                         onPress = holdPress, onZone = holdZone, onEnd = holdEnd,
-                    ) else if (settings != null) SettingsChip(settings)
+                    ) else if (settings != null) SettingsChip(settings, onBeforeOpen = dismissOpenTrigger)
                 }
                 Spacer(Modifier.width(metrics.controlInset * 2 / 3))
                 // Send and stop trade places with a quick scale and fade, not a cut.
@@ -1595,7 +1666,7 @@ internal fun ComposerCard(
  * holds the spinner or the warning, so the label never shifts.
  */
 @Composable
-private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifier) {
+private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifier, onBeforeOpen: () -> Unit = {}) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
@@ -1605,7 +1676,10 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
         modifier = modifier.then(settings.anchorModifier)
             .heightIn(min = metrics.controlHeight)
             .clip(RoundedCornerShape(style.controlRadius))
-            .clickable(enabled = settings.enabled, onClickLabel = stringResource(Res.string.composer_send_settings), role = Role.Button, onClick = settings.onOpen)
+            .clickable(enabled = settings.enabled, onClickLabel = stringResource(Res.string.composer_send_settings), role = Role.Button) {
+                onBeforeOpen()
+                settings.onOpen()
+            }
             .padding(horizontal = metrics.controlInset / 2),
         verticalAlignment = Alignment.CenterVertically,
     ) {

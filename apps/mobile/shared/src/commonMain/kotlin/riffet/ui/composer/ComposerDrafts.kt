@@ -10,6 +10,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import riffet.contracts.AgentMention
 import riffet.contracts.Attachment
 import riffet.contracts.RiffetJson
 import riffet.shared.AppPreferences
@@ -21,6 +22,7 @@ private data class SavedComposerDraft(
     val text: String = "",
     val attachments: List<Attachment> = emptyList(),
     val references: List<PromptContextReference> = emptyList(),
+    val agentMentions: List<AgentMention> = emptyList(),
 )
 
 internal class ComposerDraft {
@@ -36,6 +38,7 @@ internal class ComposerDraft {
     }
     val attachments = mutableStateOf<List<Attachment>>(emptyList())
     val references = mutableStateOf<List<PromptContextReference>>(emptyList())
+    val agentMentions = mutableStateOf<List<AgentMention>>(emptyList())
 
     /** Check a receipt against the submitted revision, including text changed away and back. */
     fun captureRevision(): () -> Boolean {
@@ -47,7 +50,10 @@ internal class ComposerDraft {
 
     fun clearSubmitted(prompt: String, attachmentIds: Set<String>, context: List<PromptContextReference>, revision: Long = textRevision) {
         // A draft left with only blank lines (a return the keyboard committed around the send) is spent too.
-        if ((textRevision == revision && text.value.trim() == prompt) || text.value.isBlank()) text.value = ""
+        if ((textRevision == revision && stripAgentPickerSlots(text.value).trim() == prompt) || stripAgentPickerSlots(text.value).isBlank()) {
+            text.value = ""
+            agentMentions.value = emptyList()
+        }
         attachments.value = attachments.value.filterNot { it.id in attachmentIds }
         references.value = references.value.filterNot { it in context }
     }
@@ -59,7 +65,7 @@ internal class ComposerDraft {
         send: suspend (String, List<Attachment>, List<PromptContextReference>, () -> Unit) -> Boolean,
     ): Deferred<Boolean> {
         val revision = textRevision
-        val prompt = text.value.trim()
+        val prompt = stripAgentPickerSlots(text.value).trim()
         val sent = attachments.value.toList()
         val sentContext = references.value.toList()
         return scope.async(start = CoroutineStart.UNDISPATCHED) {
@@ -119,16 +125,21 @@ class ComposerDrafts private constructor(
         ComposerDraft().apply {
             if (restored != null) {
                 // Blank lines alone are no draft: one saved earlier held the dock open on an empty prompt.
-                text.value = restored.text.takeIf { it.isNotBlank() }.orEmpty()
+                val restoredText = restored.text.takeIf { it.isNotBlank() }.orEmpty()
+                val activeMentions = activeMentionsInText(restoredText, restored.agentMentions)
+                text.value = restoreAgentPickerSlots(restoredText, activeMentions)
                 attachments.value = restored.attachments
                 references.value = restored.references
+                agentMentions.value = activeMentions
             }
         }
     }
 
     internal fun save(sessionId: String, draft: ComposerDraft) {
         if (temporary || sessionId in forgotten) return
-        val value = SavedComposerDraft(draft.text.value.takeIf { it.isNotBlank() }.orEmpty(), draft.attachments.value, draft.references.value)
+        val cleanText = stripAgentPickerSlots(draft.text.value).takeIf { it.isNotBlank() }.orEmpty()
+        val activeMentions = activeMentionsInText(cleanText, draft.agentMentions.value)
+        val value = SavedComposerDraft(cleanText, draft.attachments.value, draft.references.value, activeMentions)
         val encoded = if (value == SavedComposerDraft()) null else RiffetJson.instance.encodeToString(value)
         if (saved[sessionId] != encoded) {
             preferences.setString("${prefix}composer-draft:$sessionId", encoded)

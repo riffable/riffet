@@ -154,6 +154,12 @@
     <string name="composer_stop">停止</string>
     <string name="composer_stop_background">停止后台任务</string>
     <string name="composer_add_attachment">添加附件</string>
+    <string name="composer_plus_add">添加</string>
+    <string name="composer_plus_reference_both">引用文件或会话</string>
+    <string name="composer_plus_reference_file">引用项目文件</string>
+    <string name="composer_plus_commands_skills">命令与技能</string>
+    <string name="composer_mention_model_auto">自动</string>
+    <string name="composer_mention_pick_model">选择模型与参数</string>
     <string name="composer_dictation">语音输入</string>
     <string name="composer_dictation_cancel">取消</string>
     <string name="composer_dictation_discard">放弃</string>

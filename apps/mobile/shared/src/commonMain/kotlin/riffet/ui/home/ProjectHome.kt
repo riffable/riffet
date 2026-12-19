@@ -105,6 +105,8 @@ import riffet.shared.ToolGroups
 import riffet.shared.RiffetApi
 import riffet.shared.sessionReference
 import riffet.ui.composer.ComposerCard
+import riffet.ui.composer.ComposerPlusActions
+import riffet.ui.composer.appendComposerTrigger
 import riffet.ui.composer.rememberComposerUploads
 import riffet.ui.composer.MAX_ATTACHMENT_BYTES
 import riffet.ui.icons.RiffetIcons
@@ -676,6 +678,7 @@ private fun HomeContent(
     // One sheet for the settings → agent / model / mode / tools hop: the scrim and the sheet stay up
     // and only the page changes, so the pickers never tear down and remount.
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
+    var homeToolsFromSettings by remember { mutableStateOf(true) }
     var plusOpen by remember { mutableStateOf(false) }
     val catalogReady = config.capabilities != null
     // Regular conversations start from the last pick on this device; a team member (including the
@@ -940,6 +943,15 @@ private fun HomeContent(
                             picker.available -> ({ picker.launch() })
                             else -> null
                         },
+                        plusActions = if (newSession) null else ComposerPlusActions(
+                            onPhotos = if (picker.available && (target != null || (projectless && activeServerId.isEmpty()))) picker::launchMedia else null,
+                            onFiles = if (picker.available && (target != null || (projectless && activeServerId.isEmpty()))) picker::launch else null,
+                            canReferenceSessions = caps?.supportsSessionReferences == true,
+                            canInsertSlash = config.slashFor(target?.id, activeServerId) != null,
+                            toolsSummary = if (toolsShown) toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null) else null,
+                            onOpenTools = if (toolsShown) ({ homeToolsFromSettings = false; sheet = HomeSheet.Tools }) else null,
+                            toolsEnabled = api != null,
+                        ),
                         settings = ComposerSettings(
                             label = currentModelLabel,
                             agent = if (newSession) agentName else null,
@@ -1026,12 +1038,24 @@ private fun HomeContent(
     }
 
     val canAttach = target != null || (projectless && activeServerId.isEmpty())
+    val homeSlash = config.slashFor(target?.id, activeServerId)
+    val homeToolsSummary = if (toolsShown) toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null) else null
     if (plusOpen && newSession) HomePlusSheet(
         title = member?.name ?: target?.name ?: stringResource(Res.string.session_projectless_task),
         onDismiss = { plusOpen = false },
         onPhotos = if (picker.available && canAttach) picker::launchMedia else null,
         onFiles = if (picker.available && canAttach) picker::launch else null,
         uploading = uploading,
+        toolsSummary = homeToolsSummary,
+        onOpenTools = if (toolsShown) ({ homeToolsFromSettings = false; sheet = HomeSheet.Tools }) else null,
+        onReferenceSession = if (caps?.supportsSessionReferences == true) ({
+            text = appendComposerTrigger(text, "@")
+            composerFocus.requestFocus()
+        }) else null,
+        onInsertSlash = if (homeSlash != null) ({
+            text = appendComposerTrigger(text, "/")
+            composerFocus.requestFocus()
+        }) else null,
         onImport = onImport,
     )
 
@@ -1045,7 +1069,7 @@ private fun HomeContent(
                 add(SendSettingRow(label = stringResource(Res.string.session_permission), value = optionLabelOf(permissions, config.approval, stringResource(Res.string.pickers_approval_title))) { sheet = HomeSheet.Approval })
             }
             if (toolsShown) {
-                add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { sheet = HomeSheet.Tools })
+                add(SendSettingRow(label = stringResource(Res.string.pickers_tools_title), value = toolsSummary(pickedTools, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null), icon = RiffetIcons.Puzzle) { homeToolsFromSettings = true; sheet = HomeSheet.Tools })
             }
         }
         val selectableBackends = if (projectless) config.backends.filterNot { it.backendId == NativeBackendId.CHAT } else config.backends
@@ -1059,7 +1083,12 @@ private fun HomeContent(
         // A pick applies its choice first and the sheet then slides away on its own
         // (`PickerHost.dismiss`), so nothing below closes the sheet by hand.
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor) { shown ->
+        PickerSheet(
+            page = page,
+            onDismiss = { sheet = null },
+            depth = { if (it == HomeSheet.Tools && !homeToolsFromSettings) 0 else it.ordinal },
+            anchor = modelAnchor,
+        ) { shown ->
             val back = { sheet = HomeSheet.Settings }
             when (shown) {
                 HomeSheet.Settings -> SendSettingsPage(
@@ -1118,7 +1147,7 @@ private fun HomeContent(
                     onChange = changeToolGroups,
                     extensions = extensions,
                     enabled = api != null,
-                    onBack = back,
+                    onBack = if (homeToolsFromSettings) back else null,
                 )
                 HomeSheet.Approval -> caps?.let {
                     ApprovalPickerPage(

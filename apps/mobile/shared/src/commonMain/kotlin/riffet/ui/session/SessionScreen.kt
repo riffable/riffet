@@ -415,6 +415,7 @@ fun SessionScreen(
         }
     }
     var sheet by remember { mutableStateOf<SessionSheet?>(null) }
+    var toolsFromSettings by remember { mutableStateOf(true) }
     var contextOpen by remember { mutableStateOf(false) }
     var slashQuery by remember { mutableStateOf<SlashQueryKind?>(null) }
 
@@ -1210,6 +1211,9 @@ fun SessionScreen(
                                 }
                             },
                             onOpenTerminal = openSessionTerminal,
+                            toolsSummary = if (toolsShown) toolsSummary(toolGroups, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null) else null,
+                            onOpenTools = if (toolsShown) ({ toolsFromSettings = false; sheet = SessionSheet.Tools }) else null,
+                            toolsEnabled = writeBlocked == null,
                             capabilities = capabilities,
                             // Durable sends auto-resume hibernated/offline runtimes on the server (matching web NativeSession.tsx).
                             acceptsMessages = !remoteOffline,
@@ -1453,7 +1457,13 @@ fun SessionScreen(
     sheet?.let { page ->
         // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
         TabletopInputModal {
-        PickerSheet(page = page, onDismiss = { sheet = null }, depth = { it.ordinal }, anchor = modelAnchor, embedAnchored = true) { shown ->
+        PickerSheet(
+            page = page,
+            onDismiss = { sheet = null },
+            depth = { if (it == SessionSheet.Tools && !toolsFromSettings) 0 else it.ordinal },
+            anchor = modelAnchor,
+            embedAnchored = true,
+        ) { shown ->
             when (shown) {
                 SessionSheet.Settings -> {
                     // One notice, the most actionable first: a failed restore, why writes are blocked, then a
@@ -1509,7 +1519,7 @@ fun SessionScreen(
                                         value = toolsSummary(toolGroups, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null),
                                         icon = RiffetIcons.Puzzle,
                                         enabled = writeBlocked == null,
-                                    ) { sheet = SessionSheet.Tools },
+                                    ) { toolsFromSettings = true; sheet = SessionSheet.Tools },
                                 )
                             }
                         },
@@ -1580,7 +1590,7 @@ fun SessionScreen(
                         footnote = stringResource(Res.string.pickers_tools_next_launch).takeIf { current.terminalId != null },
                         error = detail?.error,
                         enabled = writeBlocked == null,
-                        onBack = { sheet = SessionSheet.Settings },
+                        onBack = if (toolsFromSettings) ({ sheet = SessionSheet.Settings }) else null,
                     )
                 }
 

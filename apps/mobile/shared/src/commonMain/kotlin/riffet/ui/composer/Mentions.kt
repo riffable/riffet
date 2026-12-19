@@ -44,18 +44,29 @@ class MentionTargets(val members: List<MentionMember>, val agents: List<MentionA
 
     fun mentionOf(target: MentionAgent): AgentMention = AgentMention(backendId = target.agent, label = target.label)
 
-    /** The `@name` tokens the field deletes whole on backspace. */
-    val tokens: List<String> = members.map { "@" + it.member.name } + agents.map { "@" + it.label }
+    /** The `@name` tokens the field deletes whole on backspace (both with and without the 1em picker slot). */
+    val tokens: List<String> = members.map { "@" + it.member.name } +
+        agents.flatMap { listOf("@${it.label}$AGENT_PICKER_SLOT", "@" + it.label) }
 
     /**
-     * Who [text] calls: every target whose `@name` stands in it as a word. Read from the text when it is sent, so a
-     * draft that leaves the conversation and comes back still calls who it names. A member's name wins over an Agent
-     * of the same label.
+     * Who [text] calls: every target whose `@name` stands in it as a word, preserving any per-mention
+     * provider/model override picked in [picked]. A member's name wins over an Agent of the same label.
      */
-    fun named(text: String): List<AgentMention> {
+    fun named(text: String, picked: List<AgentMention> = emptyList()): List<AgentMention> {
+        val clean = stripAgentPickerSlots(text)
+        val pickedByKey = HashMap<String, AgentMention>(picked.size)
+        for (item in activeMentionsInText(clean, picked)) {
+            val key = item.memberId?.let { "member:$it" } ?: "agent:${item.backendId}"
+            if (key !in pickedByKey) pickedByKey[key] = item
+        }
         val memberNames = members.mapTo(mutableSetOf()) { it.member.name }
-        return members.filter { mentionedIn(text, it.member.name) }.map(::mentionOf) +
-            agents.filter { it.label !in memberNames && mentionedIn(text, it.label) }.map(::mentionOf)
+        val resolvedMembers = members.filter { mentionedIn(clean, it.member.name) }.map { target ->
+            pickedByKey["member:${target.member.id}"] ?: mentionOf(target)
+        }
+        val resolvedAgents = agents.filter { it.label !in memberNames && mentionedIn(clean, it.label) }.map { target ->
+            pickedByKey["agent:${target.agent}"] ?: mentionOf(target)
+        }
+        return resolvedMembers + resolvedAgents
     }
 }
 

@@ -33,6 +33,8 @@ struct ConversationComposer: View {
     @State private var dismissedMenu: ComposerMenuToken.Key?
     /// The model chip's picker panel.
     @State private var modelPanel = false
+    /// The 技能与工具 sheet opened directly from the `+` menu.
+    @State private var toolsSheet = false
     @State private var expandedEditor = false
     /// Armed send-later time; nil sends immediately. Kept per session and reset on switch.
     @State private var laterDraft = SendLaterDraft()
@@ -131,6 +133,12 @@ struct ConversationComposer: View {
                 onCancel: { sendLaterSheet = false },
                 onConfirm: { at in sendLaterSheet = false; pickSendLater(at) }
             )
+        }
+        .sheet(isPresented: $toolsSheet) {
+            NavigationStack {
+                SessionOptionsView(workbench: workbench, session: session, focus: .tools, initialCatalog: catalog)
+            }
+            .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
         .focusedSceneValue(\.workbenchSend,
             canSend ? { send(interrupt: false) } : nil)
@@ -341,16 +349,39 @@ struct ConversationComposer: View {
         Image(systemName: name).font(.system(size: Self.glyphSize)).foregroundStyle(palette.fg)
             .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
     }
+    private var showsToolsInPlus: Bool {
+        guard !quickChat, !archived, let capabilities = catalog?.capabilities else { return false }
+        return capabilities.supportsRiffetTools || ExtensionsOff.shared.toggles(capabilities: capabilities) != nil
+    }
+    private var toolsSummaryInPlus: String {
+        let picks = ToolGroups.shared.picks(groups: session.toolGroups)
+        let off = ExtensionsOff.shared.clean(value: session.extensionsOff)
+        let switches = ExtensionsOff.shared.toggles(capabilities: catalog?.capabilities) != nil
+        return ToolsPick.summary(picks, off: switches ? off.count : 0, switches: switches)
+    }
     private var plusMenu: some View {
         Menu {
             Button("选择照片", systemImage: "photo") { photos = true }
             Button("选择文件", systemImage: "doc") { files = true }
             // A quick chat has no project files to cite and no commands or skills.
-            if !quickChat { Button("引用项目文件", systemImage: "at") { insertTrigger("@") } }
-            if catalog?.capabilities.supportsSessionReferences == true {
-                Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
+            if !quickChat {
+                Divider()
+                let citeTitle = catalog?.capabilities.supportsSessionReferences == true
+                    ? String(localized: "引用文件或会话", bundle: .riffet)
+                    : String(localized: "引用项目文件", bundle: .riffet)
+                Button(citeTitle, systemImage: "at") { insertTrigger("@") }
+                Button(String(localized: "命令与技能", bundle: .riffet), systemImage: "slash.circle") { insertTrigger("/") }
             }
-            Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") }
+            if showsToolsInPlus {
+                Divider()
+                Button {
+                    focused = false
+                    toolsSheet = true
+                } label: {
+                    Label(String(localized: "技能与工具", bundle: .riffet), systemImage: "puzzlepiece.extension")
+                    Text(toolsSummaryInPlus)
+                }
+            }
         } label: {
             toolGlyph("plus")
         }.disabled(draft.uploading).accessibilityLabel("添加附件、引用或命令")

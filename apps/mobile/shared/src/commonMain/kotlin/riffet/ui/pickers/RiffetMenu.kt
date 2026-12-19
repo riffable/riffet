@@ -205,16 +205,23 @@ private fun MenuPopup(
     val safeInsets = WindowInsets.safeDrawing
     val insetTop = safeInsets.getTop(density)
     val insetBottom = safeInsets.getBottom(density)
+    val containerSize = LocalWindowInfo.current.containerSize
     var viewport by remember(window) { mutableStateOf<IntRect?>(null) }
     val placement = remember { MenuPlacement() }
     val xOffset = with(density) { offset.x.roundToPx() }
     val yOffset = with(density) { offset.y.roundToPx() }
     val margin = with(density) { metrics.controlInset.roundToPx() * 2 / 3 }
-    val position = remember(window, xOffset, yOffset, margin, side, top, bottom, insetTop, insetBottom, anchor) {
+    val position = remember(window, xOffset, yOffset, margin, side, top, bottom, insetTop, insetBottom, containerSize, anchor) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 val trigger = anchor?.bounds() ?: anchorBounds
-                var safe = IntRect(0, insetTop, windowSize.width, windowSize.height - insetBottom)
+                // On Android `Popup` passes `visibleDisplayFrame.size` as `windowSize` (already
+                // reduced by the soft keyboard and status bar), while `anchorBounds` and
+                // `safeDrawing` insets are in root-window coordinates. Using `containerSize` keeps
+                // all three in the same coordinate space and prevents double-subtracting the IME.
+                val rootWidth = if (containerSize.width > 0) containerSize.width else windowSize.width
+                val rootHeight = if (containerSize.height > 0) containerSize.height else windowSize.height
+                var safe = IntRect(0, insetTop, rootWidth, (rootHeight - insetBottom).coerceAtLeast(insetTop))
                 for (fold in window.folds) {
                     if (!fold.halfOpened || (!fold.separating && !fold.occluding)) continue
                     val b = fold.bounds
@@ -271,7 +278,8 @@ private fun MenuPopup(
                 val widthCap = minOf(constraints.maxWidth - side * 2, safe?.width ?: constraints.maxWidth, (panelWidth ?: metrics.menuMaxWidth).roundToPx(), 640.dp.roundToPx())
                     .coerceAtLeast(0)
                 val availableHeight = minOf(constraints.maxHeight - top - bottom, safe?.height ?: constraints.maxHeight).coerceAtLeast(0)
-                val heightCap = minOf(availableHeight, menu.maxHeightDp.dp.roundToPx(), (availableHeight * menu.maxHeightFraction).toInt())
+                val screenHeightCap = ((containerSize.height.takeIf { it > 0 } ?: availableHeight) * menu.maxHeightFraction).toInt()
+                val heightCap = minOf(availableHeight, menu.maxHeightDp.dp.roundToPx(), screenHeightCap)
                 val child = measurable.measure(constraints.copy(minWidth = minOf(constraints.minWidth, widthCap), maxWidth = widthCap,
                     minHeight = minOf(constraints.minHeight, heightCap), maxHeight = heightCap))
                 layout(child.width, child.height) { child.placeRelative(0, 0) }

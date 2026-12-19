@@ -97,10 +97,10 @@ enum NativeConfigurationSummary {
     }
 }
 
-/// Which part of a conversation's options a sheet shows: all of them (会话选项), or what the model panel
-/// leaves out (更多设置: context, mode, permissions, tools).
+/// Which part of a conversation's options a sheet shows: all of them (会话选项), what the model panel
+/// leaves out (更多设置: context, mode, permissions, tools), or 技能与工具 directly from the `+` menu.
 enum SessionOptionFocus: String, Identifiable {
-    case all, settings
+    case all, settings, tools
     var id: String { rawValue }
 }
 
@@ -261,7 +261,15 @@ struct SessionOptionsView: View {
     @State private var catalog: NativeBackendCatalogEntry?
     @State private var pending = false
     @State private var error: String?
-    @State private var loading = true
+    @State private var loading: Bool
+
+    init(workbench: Workbench, session: Session, focus: SessionOptionFocus = .all, initialCatalog: NativeBackendCatalogEntry? = nil) {
+        self.workbench = workbench
+        self.session = session
+        self.focus = focus
+        _catalog = State(initialValue: initialCatalog)
+        _loading = State(initialValue: initialCatalog == nil)
+    }
     @State private var receipt: Session?
     @State private var restoring = false
     @State private var toolDevices = ToolDevices()
@@ -327,8 +335,33 @@ struct SessionOptionsView: View {
                             off: extensionsOff, onChange: setExtensionsOff)
     }
     private func toolsShown(_ catalog: NativeBackendCatalogEntry) -> Bool { phonesShown(catalog) || extensionsPick(catalog) != nil }
-    private var title: String { switch focus { case .all: String(localized: "会话选项", bundle: .riffet); case .settings: String(localized: "更多设置", bundle: .riffet) } }
-    var body: some View {
+    private var title: String {
+        switch focus {
+        case .all: String(localized: "会话选项", bundle: .riffet)
+        case .settings: String(localized: "更多设置", bundle: .riffet)
+        case .tools: String(localized: "技能与工具", bundle: .riffet)
+        }
+    }
+    @ViewBuilder var body: some View {
+        if focus == .tools, let catalog {
+            let local = allowServers(catalog)
+            ToolsPickerPage(
+                value: tools,
+                devices: local ? toolDevices.devices : nil,
+                onChange: setTools,
+                plugins: local ? toolDevices.plugins : nil,
+                servers: local ? workbench.list.servers : [],
+                linkedStatus: workbench.list.linkedStatus,
+                agents: callsOffered(catalog),
+                allowServers: local,
+                extensions: extensionsPick(catalog),
+                footnote: current.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效", bundle: .riffet),
+                error: toolsError,
+                enabled: !pending && current.archivedAt == nil
+            )
+            .readsToolDevices(toolDevices, workbench: workbench, enabled: !remoteSession)
+            .onChange(of: workbench.selected?.configRevision) { _, _ in if workbench.selected?.id == session.id { receipt = nil } }
+        } else {
         RiffetForm {
             if focus == .all { Section("会话") {
                 SettingsRowLabel(title: String(localized: "项目", bundle: .riffet), value: workbench.project(current.projectId)?.name ?? current.projectId)
@@ -403,10 +436,11 @@ struct SessionOptionsView: View {
             } }
         }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .bottomBar)
-        .task { await load() }
+        .task { if catalog == nil { await load() } }
         .task(id: usageScope) { await loadUsage(usageScope) }
         .readsToolDevices(toolDevices, workbench: workbench, enabled: !remoteSession)
         .onChange(of: workbench.selected?.configRevision) { _, _ in if workbench.selected?.id == session.id { receipt = nil } }
+        }
     }
     @MainActor private func loadUsage(_ scope: ModelUsageScope) async {
         usageRead = nil

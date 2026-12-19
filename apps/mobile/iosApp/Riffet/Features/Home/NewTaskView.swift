@@ -55,6 +55,8 @@ struct NewTaskView: View {
     /// The composer's `+` sheet, and what it picked that opens a sheet of its own once it has gone.
     @State private var plusOpen = false
     @State private var plusPending: HomePlusSheet.Pick?
+    /// The 技能与工具 sheet opened directly from `+`.
+    @State private var toolsSheet = false
     /// The left panel (mobile.md §2.7), and what it hands back to open once it has gone.
     @State private var panelOpen = false
     @State private var panelPending: WorkbenchPanel.After?
@@ -325,9 +327,31 @@ struct NewTaskView: View {
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: importAll ? nil : project?.id, open: onOpenSession) }
         .sheet(isPresented: $plusOpen, onDismiss: runPlusPending) {
-            HomePlusSheet(title: place.title ?? String(localized: "新会话", bundle: .riffet), uploading: uploading, offered: plusOffered) { pick in
+            HomePlusSheet(
+                title: place.title ?? String(localized: "新会话", bundle: .riffet),
+                uploading: uploading,
+                citeTitle: plusCiteTitle,
+                toolsSummary: showsToolsInPlus ? toolsSummaryInPlus : nil,
+                offered: plusOffered
+            ) { pick in
                 plusPending = pick
             }
+        }
+        .sheet(isPresented: $toolsSheet) {
+            NavigationStack {
+                ToolsPickerPage(
+                    value: pickedTools,
+                    devices: localToolsSupported ? toolDevices.devices : nil,
+                    onChange: pickTools,
+                    plugins: localToolsSupported ? toolDevices.plugins : nil,
+                    servers: localToolsSupported ? workbench.list.servers : [],
+                    linkedStatus: workbench.list.linkedStatus,
+                    agents: offersTools,
+                    allowServers: localToolsSupported,
+                    extensions: extensions
+                )
+            }
+            .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
         .sheet(isPresented: $panelOpen, onDismiss: runPanelPending) {
             WorkbenchPanel(workbench: workbench, startIn: { id in
@@ -422,12 +446,25 @@ struct NewTaskView: View {
 
     /// Any sheet of this page is up: a keyboard rising in it is not the page's.
     private var sheetShown: Bool {
-        plusOpen || panelOpen || projects || sceneProjects || servers || directories || modelPanel || importing || files || photos || downloadsOpen || downloaded != nil
+        plusOpen || toolsSheet || panelOpen || projects || sceneProjects || servers || directories || modelPanel || importing || files || photos || downloadsOpen || downloaded != nil
+    }
+
+    private var showsToolsInPlus: Bool { offersTools || extensions != nil }
+    private var toolsSummaryInPlus: String {
+        ToolsPick.summary(pickedTools, off: extensions != nil ? extensionsOff.count : 0, switches: extensions != nil)
+    }
+
+    private var plusCiteTitle: String {
+        if citesFiles && citesSessions { return String(localized: "引用文件或会话", bundle: .riffet) }
+        return citesSessions ? String(localized: "引用会话", bundle: .riffet) : String(localized: "引用项目文件", bundle: .riffet)
     }
 
     private var plusOffered: Set<HomePlusSheet.Pick> {
         var offered: Set<HomePlusSheet.Pick> = []
         if canAttach { offered.formUnion([.photos, .files]) }
+        if citesFiles || citesSessions { offered.insert(.cite) }
+        if project != nil && agent != AgentID.chat { offered.insert(.commandsSkills) }
+        if showsToolsInPlus { offered.insert(.tools) }
         if activeServerID.isEmpty { offered.insert(.importTerminal) }
         return offered
     }
@@ -438,6 +475,9 @@ struct NewTaskView: View {
         switch pick {
         case .photos: photos = true
         case .files: files = true
+        case .cite: insertTrigger("@")
+        case .commandsSkills: insertTrigger("/")
+        case .tools: toolsSheet = true
         case .importTerminal: importAll = false; importing = true
         }
     }
@@ -675,11 +715,11 @@ struct NewTaskView: View {
                                         selection: Binding(get: { choice.approval }, set: { draft.approval = $0 }))
                     }
                 }
-                if offersTools {
+                if showsToolsInPlus {
                     Section {
                         ToolsPickerLink(value: pickedTools, devices: localToolsSupported ? toolDevices.devices : nil, onChange: pickTools,
                                         plugins: localToolsSupported ? toolDevices.plugins : nil, servers: localToolsSupported ? workbench.list.servers : [],
-                                        linkedStatus: workbench.list.linkedStatus, agents: offersTools, allowServers: localToolsSupported)
+                                        linkedStatus: workbench.list.linkedStatus, agents: offersTools, allowServers: localToolsSupported, extensions: extensions)
                     }
                 }
             }
@@ -829,11 +869,21 @@ struct NewTaskView: View {
         Menu {
             Button("照片", systemImage: "photo") { photos = true }
             Button("文件", systemImage: "doc") { files = true }
-            if citesFiles { Button("引用项目文件", systemImage: "at") { insertTrigger("@") } }
-            if citesSessions {
-                Button("引用会话", systemImage: "text.bubble") { insertTrigger("@") }
+            if citesFiles || citesSessions || agent != AgentID.chat {
+                Divider()
+                if citesFiles || citesSessions { Button(plusCiteTitle, systemImage: "at") { insertTrigger("@") } }
+                if agent != AgentID.chat { Button(String(localized: "命令与技能", bundle: .riffet), systemImage: "slash.circle") { insertTrigger("/") } }
             }
-            Button("命令与技能", systemImage: "slash.circle") { insertTrigger("/") }
+            if showsToolsInPlus {
+                Divider()
+                Button {
+                    writing = false
+                    toolsSheet = true
+                } label: {
+                    Label(String(localized: "技能与工具", bundle: .riffet), systemImage: "puzzlepiece.extension")
+                    Text(toolsSummaryInPlus)
+                }
+            }
         } label: {
             Image(systemName: "plus").riffetFont(.barTitle, weight: .regular).foregroundStyle(palette.fg)
                 .frame(width: Self.toolWidth, height: RiffetMetrics.hitTarget).contentShape(Rectangle())

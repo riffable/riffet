@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet_mobile.shared.generated.resources.*
@@ -44,15 +46,19 @@ internal fun SlashMenu(
     groups: List<Pair<Boolean, List<NativeSlashItem>>>,
     onPick: (NativeSlashItem) -> Unit,
     modifier: Modifier = Modifier,
+    queryKey: String = "",
+    maxHeight: Dp = 220.dp,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
+    val scroll = rememberScrollState()
+    LaunchedEffect(queryKey) { scroll.scrollTo(0) }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 220.dp)
-            .verticalScroll(rememberScrollState())
+            .heightIn(max = maxHeight)
+            .verticalScroll(scroll)
             .padding(vertical = 4.dp),
     ) {
         groups.forEach { (skills, items) ->

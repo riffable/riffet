@@ -51,6 +51,10 @@ class FocusCoordinator {
     var pressing: Boolean by mutableStateOf(false)
         internal set
 
+    /** Incremented on every tap on a [blurOnTap] area outside all [keepsFocusOnTap] controls. */
+    var outsideTapCount: Int by mutableIntStateOf(0)
+        internal set
+
     private var activeEditors by mutableIntStateOf(0)
     internal val editing: Boolean get() = activeEditors > 0
 
