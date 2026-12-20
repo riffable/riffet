@@ -299,7 +299,6 @@ struct AgentMentionOverrideSheet: View {
     let projectID: String?
     let onApply: (_ profileId: String?, _ model: String?) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
     @State private var selectedProfile: String?
     @State private var selectedModel: String?
     @State private var catalog: NativeBackendCatalogEntry?
@@ -318,55 +317,42 @@ struct AgentMentionOverrideSheet: View {
         _selectedModel = State(initialValue: mention.model)
     }
 
+    private var entry: NativeBackendCatalogEntry? {
+        catalog ?? workbench.backends.first { $0.agent == mention.backendId }
+    }
+    private var profiles: [NativeBackendProfile] { entry?.profiles ?? [] }
+    private var models: [ModelInfo] { entry?.models ?? [] }
+
+    @ViewBuilder private var profileSection: some View {
+        if !profiles.isEmpty {
+            Section(String(localized: "提供商", bundle: .riffet)) {
+                ForEach(profiles, id: \.id) { profile in
+                    PickerCheckRow(title: profile.name, checked: selectedProfile == profile.id) {
+                        selectedProfile = profile.id
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var modelSection: some View {
+        Section(String(localized: "模型", bundle: .riffet)) {
+            PickerCheckRow(title: String(localized: "默认模型", bundle: .riffet), checked: selectedModel == nil) {
+                selectedModel = nil
+            }
+            ForEach(models, id: \.value) { model in
+                PickerCheckRow(title: model.name, checked: selectedModel == model.value) {
+                    selectedModel = model.value
+                }
+            }
+        }
+    }
+
     var body: some View {
-        let entry = catalog ?? workbench.backends.first { $0.agent == mention.backendId }
-        let profiles = entry?.profiles ?? []
-        let models = entry?.models ?? []
         NavigationStack {
             List {
-                if !profiles.isEmpty {
-                    Section(String(localized: "提供商", bundle: .riffet)) {
-                        ForEach(profiles, id: \.id) { profile in
-                            Button {
-                                selectedProfile = profile.id
-                            } label: {
-                                HStack {
-                                    Text(profile.name).foregroundStyle(palette.fg)
-                                    Spacer()
-                                    if selectedProfile == profile.id {
-                                        Image(systemName: "checkmark").foregroundStyle(palette.accent)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Section(String(localized: "模型", bundle: .riffet)) {
-                    Button {
-                        selectedModel = nil
-                    } label: {
-                        HStack {
-                            Text(String(localized: "默认模型", bundle: .riffet)).foregroundStyle(palette.fg)
-                            Spacer()
-                            if selectedModel == nil {
-                                Image(systemName: "checkmark").foregroundStyle(palette.accent)
-                            }
-                        }
-                    }
-                    ForEach(models, id: \.value) { model in
-                        Button {
-                            selectedModel = model.value
-                        } label: {
-                            HStack {
-                                Text(model.label).foregroundStyle(palette.fg)
-                                Spacer()
-                                if selectedModel == model.value {
-                                    Image(systemName: "checkmark").foregroundStyle(palette.accent)
-                                }
-                            }
-                        }
-                    }
-                }
+                profileSection
+                modelSection
             }
             .navigationTitle(mention.label ?? mention.backendId)
             .navigationBarTitleDisplayMode(.inline)
@@ -389,6 +375,27 @@ struct AgentMentionOverrideSheet: View {
                 catalog = loaded
                 if let model = selectedModel, !loaded.models.contains(where: { $0.value == model }) {
                     selectedModel = nil
+                }
+            }
+        }
+    }
+}
+
+/// Checkmark row for the profile/model picker; extracted to keep the picker body
+/// under the SwiftUI type-checker expression budget.
+private struct PickerCheckRow: View {
+    @Environment(\.palette) private var palette
+    let title: String
+    let checked: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(palette.fg)
+                Spacer()
+                if checked {
+                    Image(systemName: "checkmark").foregroundStyle(palette.accent)
                 }
             }
         }

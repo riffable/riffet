@@ -425,29 +425,6 @@ private fun MailListView(
 }
 
 @Composable
-private fun AccountChipStrip(
-    accounts: List<MailAccount>,
-    activeId: String?,
-    onSelect: (String) -> Unit,
-) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    LazyRow(
-        modifier = Modifier.fillMaxWidth().horizontalSwipeChild(),
-        contentPadding = PaddingValues(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2),
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-    ) {
-        items(accounts, key = { it.id }) { account ->
-            ChipButton(
-                label = account.email.ifBlank { account.displayName.orEmpty() },
-                active = account.id == activeId,
-                trailingIcon = null,
-                onClick = { onSelect(account.id) },
-            )
-        }
-    }
-}
-
-@Composable
 private fun FilterChipStrip(state: MailUiState, controller: MailController) {
     val metrics = LocalInterfaceStyle.current.metrics
     val flaggedLabel = stringResource(Res.string.mail_folder_flagged)

@@ -543,7 +543,8 @@ struct NewTaskView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             notes.riffetTypeBoundary()
                             if assistant != nil {
-                                assistantCards.padding(.top, 12).riffetTypeBoundary()
+                                NewTaskAssistantCards { page in writing = false; assistantPage = page }
+                                    .padding(.top, 12).riffetTypeBoundary()
                             }
                         }
                         .padding(.horizontal, RiffetMetrics.pageInset).padding(.bottom, 24)
@@ -895,17 +896,25 @@ struct NewTaskView: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(draft.attachments, id: \.id) { attachment in
-                    chip { Text(attachment.name).lineLimit(1) } remove: { draft.attachments.removeAll { $0.id == attachment.id } }
+                    NewTaskChip { Text(attachment.name).lineLimit(1) } remove: { draft.attachments.removeAll { $0.id == attachment.id } }
                 }
                 ForEach(draft.pendingFiles) { file in
                     if projectless {
-                        projectlessFileChip(file)
+                        NewTaskProjectlessFileChip(
+                            file: file,
+                            uploading: uploading,
+                            onRetry: { uploadProjectless([], retry: file) },
+                            onRemove: {
+                                projectlessUpload?.cancel()
+                                draft.removePending(file.id)
+                            }
+                        )
                     } else {
                         PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: project?.id)
                     }
                 }
                 ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
-                    chip {
+                    NewTaskChip {
                         if reference.kind == "session", let id = reference.sessionId {
                             Button { draft.save(); onOpenSession(id) } label: {
                                 Label(reference.title ?? id, systemImage: "text.bubble").lineLimit(1)
@@ -916,19 +925,6 @@ struct NewTaskView: View {
                 }
             }.padding(.horizontal, 12)
         }.disabled(locked)
-    }
-    private func chip<Content: View>(@ViewBuilder _ content: () -> Content, remove: @escaping () -> Void) -> some View {
-        HStack(spacing: 0) {
-            content().padding(.leading, 10)
-            Button(action: remove) {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(palette.fg3)
-                    .frame(minWidth: RiffetMetrics.hitTarget, minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
-            }
-            .accessibilityLabel("移除")
-        }
-        .riffetFont(.caption).foregroundStyle(palette.fg2)
-        .frame(minHeight: RiffetMetrics.hitTarget)
-        .background { Capsule().fill(palette.press).frame(height: RiffetMetrics.chipHeight - 4) }
     }
     /// Catalog, draft and recovery notes sit under the card.
     @ViewBuilder private var notes: some View {
@@ -947,25 +943,6 @@ struct NewTaskView: View {
             }
         }
         .padding(.top, 8)
-    }
-    /// 记忆, 规则 and 能力 under the composer, before the assistant has a conversation.
-    private var assistantCards: some View {
-        HStack(spacing: 10) {
-            ForEach([AssistantPage.memory, .rules, .abilities]) { page in
-                Button { writing = false; assistantPage = page } label: { toolCard(LocalizedStringKey(page.title), symbol: page.symbol) }
-            }
-        }.buttonStyle(RiffetDimPressStyle())
-    }
-    private func toolCard(_ title: LocalizedStringKey, symbol: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
-        return HStack(spacing: 12) {
-            SettingsIcon(symbol: symbol)
-            Text(title).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, RiffetMetrics.groupInset).frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight, alignment: .leading)
-        .background(palette.bgSubtle, in: shape)
-        .contentShape(shape)
     }
     private var catalogStatus: String { loadingCatalog ? String(localized: "正在加载", bundle: .riffet) : catalogError ?? "" }
     private func loadCatalog(reload: Bool = false) async {
@@ -1033,18 +1010,6 @@ struct NewTaskView: View {
                 if projectless && activeServerID.isEmpty { draft.error = error.riffetMessage }
             }
         }
-    }
-
-    private func projectlessFileChip(_ file: ImportedAttachment) -> some View {
-        ProjectlessFileChip(
-            file: file,
-            uploading: uploading,
-            onRetry: { uploadProjectless([], retry: file) },
-            onRemove: {
-                projectlessUpload?.cancel()
-                draft.removePending(file.id)
-            }
-        )
     }
 
     /// The page owns the in-flight task, and the existing draft owns any staged file after it is saved.
