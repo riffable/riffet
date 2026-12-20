@@ -271,6 +271,36 @@
         }
       }
     },
+    "全部标签页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Tabs"
+          }
+        }
+      }
+    },
+    "关闭其他": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Others"
+          }
+        }
+      }
+    },
+    "%lld 个标签页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Tabs"
+          }
+        }
+      }
+    },
     "停靠在右侧": {
       "localizations": {
         "en": {

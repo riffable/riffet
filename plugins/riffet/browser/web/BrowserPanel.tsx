@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLUGIN_CHANNEL_ROUTE } from '@contracts';
 import { useMessages, usePluginHost, type ViewProps } from '@riffet/plugin-web';
 import { BROWSER_LIVE_CHANNEL, BROWSER_PLUGIN_ID, type BrowserLiveClientMessage, type BrowserLiveServerMessage, type BrowserLiveState, type BrowserModifiers } from '../protocol';
+import { BrowserTabsMenu, BrowserTabStrip, COMPACT_TAB_WIDTH } from './BrowserTabBar';
 import { catalogs } from './messages';
 
 /*
@@ -39,12 +40,28 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const [error, setError] = useState<string>();
   const [address, setAddress] = useState('');
   const [editing, setEditing] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const socket = useRef<WebSocket | undefined>(undefined);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
   const lastMove = useRef(0);
   const decoding = useRef(false);
   const queued = useRef<ArrayBuffer | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const sync = () => {
+      const width = el.clientWidth;
+      if (width > 0) setCompact(width < COMPACT_TAB_WIDTH);
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const send = useCallback((message: BrowserLiveClientMessage) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
@@ -164,21 +181,30 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   };
 
   const pending = state?.pending;
+  const tabs = state?.tabs ?? [];
+  const hasMultiTabs = tabs.length > 1;
   const Icon = ui.icon;
   const BackIcon = Icon('chevron-right');
   const ReloadIcon = Icon('refresh-cw');
   const GlobeIcon = Icon('globe');
   const CloseIcon = Icon('x');
   const PlusIcon = Icon('plus');
-  const LockIcon = Icon('lock');
   const AlertIcon = Icon('circle-alert');
   const navButton = (label: string, onClick: () => void, icon: ReactNode, disabled = false) => (
     <ui.Tip label={label}><ui.Button variant="ghost" size="icon-xs" aria-label={label} disabled={disabled} onClick={onClick}>{icon}</ui.Button></ui.Tip>
   );
-  const running = Boolean(state?.tabs.length);
+  const running = tabs.length > 0;
+  const onSelectTab = (id: string) => send({ type: 'select', tab: id });
+  const onCloseTab = (id: string) => send({ type: 'close', tab: id });
+  const onCloseOtherTabs = (keepId: string) => {
+    for (const tab of tabs) {
+      if (tab.id !== keepId) send({ type: 'close', tab: tab.id });
+    }
+  };
+  const onNewTab = () => send({ type: 'newTab' });
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={root} className="flex h-full min-h-0 flex-col">
       {error && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-line bg-danger-soft px-3 py-1.5 text-xs">
           <AlertIcon className="size-3.5 shrink-0 text-danger" />
@@ -189,7 +215,16 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
           </button>
         </div>
       )}
-      <div className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
+      {!compact && hasMultiTabs && (
+        <BrowserTabStrip
+          tabs={tabs}
+          onSelect={onSelectTab}
+          onClose={onCloseTab}
+          onCloseOthers={onCloseOtherTabs}
+          onNewTab={onNewTab}
+        />
+      )}
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
         {navButton(m.back, () => send({ type: 'back' }), <BackIcon className="size-4 rotate-180" />, !running)}
         {navButton(m.forward, () => send({ type: 'forward' }), <BackIcon className="size-4" />, !running)}
         {navButton(m.reload, () => send({ type: 'reload' }), <ReloadIcon className="size-4" />, !running)}
@@ -198,49 +233,36 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
             aria-label={m.address}
             value={address}
             disabled={!state?.installed}
-            onFocus={() => setEditing(true)}
+            onFocus={(event) => { setEditing(true); event.currentTarget.select(); }}
             onBlur={() => setEditing(false)}
             onChange={(event) => setAddress(event.target.value)}
             className="h-7 w-full text-xs"
           />
         </form>
-        {state?.installed && navButton(m.newTab, () => send({ type: 'newTab' }), <PlusIcon className="size-4" />)}
+        {compact && hasMultiTabs ? (
+          <BrowserTabsMenu
+            compact
+            tabs={tabs}
+            onSelect={onSelectTab}
+            onClose={onCloseTab}
+            onCloseOthers={onCloseOtherTabs}
+            onNewTab={onNewTab}
+          />
+        ) : (!hasMultiTabs && state?.installed && navButton(m.newTab, onNewTab, <PlusIcon className="size-4" />))}
       </div>
-      {(state?.tabs.length ?? 0) > 1 && (
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-line px-2 py-1">
-          {state!.tabs.map((tab) => (
-            <div key={tab.id} title={tab.url}
-              onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); send({ type: 'close', tab: tab.id }); } }}
-              className={`group flex max-w-44 shrink-0 items-center rounded text-xs ${tab.active ? 'bg-hover text-fg' : 'text-fg-3 hover:bg-hover hover:text-fg'}`}>
-              <button type="button" onClick={() => send({ type: 'select', tab: tab.id })} className="min-w-0 truncate py-0.5 pl-2 text-left">
-                {tab.title || tab.url}
-              </button>
-              {tab.isolated === true && (
-                <ui.Tip label={m.isolatedTab}>
-                  <span className="mx-0.5 flex shrink-0 items-center" role="img" aria-label={m.isolatedTab}>
-                    <LockIcon className="size-3 text-fg-4" />
-                  </span>
-                </ui.Tip>
-              )}
-              <button type="button" aria-label={m.closeTab} onClick={() => send({ type: 'close', tab: tab.id })}
-                className={`mx-0.5 grid size-4 shrink-0 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg ${tab.active ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
-                <CloseIcon className="size-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
       {pending && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-warning-soft px-3 py-2 text-xs">
-          <span className="min-w-0 flex-1 truncate text-fg">
+        <div className="flex shrink-0 items-start gap-2 border-b border-line bg-warning-soft px-3 py-2 text-xs">
+          <span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words leading-5 text-fg">
             {pending.kind === 'confirm' ? `${m.category[pending.category]} · ${pending.target}` : pending.reason}
           </span>
-          {pending.kind === 'confirm' ? (
-            <>
-              <ui.Button variant="ghost" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: false })}>{m.deny}</ui.Button>
-              <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: true })}>{m.allow}</ui.Button>
-            </>
-          ) : <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'done' })}>{m.done}</ui.Button>}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {pending.kind === 'confirm' ? (
+              <>
+                <ui.Button variant="ghost" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: false })}>{m.deny}</ui.Button>
+                <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: true })}>{m.allow}</ui.Button>
+              </>
+            ) : <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'done' })}>{m.done}</ui.Button>}
+          </div>
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-subtle">

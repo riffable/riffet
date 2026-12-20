@@ -7,6 +7,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - The Mac plugin center groups installed and available plugins by purpose. Switch plugins on or off without dimming the page. Both detail views now render Markdown tables and code blocks. Mac Markdown tables use row separators and skip empty headers.
+- The built-in Browser panel now adapts its multi-tab chrome to the panel width on Web and Mac: wide panels place a compact tab strip with uniform widths, dividers, and an all-tabs popover above the address bar, narrow panels fold tabs into a toolbar count popover with "Close others", and handoff notices wrap instead of truncating to one line.
 - Review file history, compare versions, and preview and undo changes to a text file on Web, Mac, iPhone, and Android.
 - In Settings → Files & Editor on the web, choose which projects to record automatically, how long to keep versions, and how much storage to use.
 - On the web, open a file’s history from its preview or diff, select files to undo, or start a new collaboration project from a saved version. Use the file count beside Outputs to filter by turn. Undo eligible edits across a turn or task submission.

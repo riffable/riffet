@@ -84,7 +84,6 @@
     "apps/mobile/iosApp/Riffet/Features/Management/NativeStatsView.swift": 2
   },
   "fontSize": {
-    "apps/macos/Riffet/Features/Browser/BrowserPanel.swift": 7,
     "apps/macos/Riffet/Features/Canvas/Inspector/CanvasInspector.swift": 20,
     "apps/macos/Riffet/Features/Canvas/Overlays/CanvasOverlays.swift": 13,
     "apps/macos/Riffet/Features/Canvas/Page/CanvasPage.swift": 1,
