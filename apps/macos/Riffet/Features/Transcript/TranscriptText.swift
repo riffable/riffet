@@ -360,6 +360,55 @@ struct TranscriptText {
         return result
     }
 
+    /// Measure cells and separators together so row selection and drawing share the same geometry.
+    mutating func table(header: [AttributedString], rows: [[AttributedString]], alignments: [MarkdownTableAlignment], width: CGFloat) -> TableSpec? {
+        let columns = max(header.count, rows.map(\.count).max() ?? 0)
+        guard columns > 0 else { return nil }
+        let maxText: CGFloat = 336
+        func nsAlignment(_ column: Int) -> NSTextAlignment {
+            guard column < alignments.count else { return .left }
+            switch alignments[column] {
+            case .center: return .center
+            case .right: return .right
+            case .left: return .left
+            }
+        }
+        func attributed(_ value: AttributedString?, header: Bool, alignment: NSTextAlignment) -> NSAttributedString {
+            cell(value ?? AttributedString(""), size: 13, lineHeight: 20, weight: header ? .medium : .regular, color: header ? style.color(\.fg2) : style.color(\.fg), alignment: alignment)
+        }
+        func naturalLayout(_ value: AttributedString?, header: Bool, alignment: NSTextAlignment) -> TextLayout {
+            let attr = attributed(value, header: header, alignment: alignment)
+            let natural = TextLayout(attr, width: maxText, wraps: false)
+            return natural.size.width <= maxText ? natural : TextLayout(attr, width: maxText)
+        }
+        var headerCells = (0..<columns).map { naturalLayout($0 < header.count ? header[$0] : nil, header: true, alignment: nsAlignment($0)) }
+        var bodyCells = rows.map { row in (0..<columns).map { naturalLayout($0 < row.count ? row[$0] : nil, header: false, alignment: nsAlignment($0)) } }
+        var widths = headerCells.map { $0.size.width }
+        for row in bodyCells {
+            for (index, layout) in row.enumerated() { widths[index] = max(widths[index], layout.size.width) }
+        }
+        widths = widths.map { ceil(min(maxText, max(Space.lg, $0))) }
+        // Give wrapped columns the available room before increasing the height of every row.
+        let available = width - CGFloat(columns - 1) * TableSpec.gap
+        let spare = max(0, available - widths.reduce(0, +))
+        let wide = widths.indices.filter { widths[$0] >= maxText }
+        for column in wide { widths[column] += floor(spare / CGFloat(wide.count)) }
+        for column in 0..<columns {
+            let align = nsAlignment(column)
+            guard align != .left || widths[column] > maxText else { continue }
+            let cellWidth = widths[column]
+            headerCells[column] = TextLayout(attributed(column < header.count ? header[column] : nil, header: true, alignment: align), width: cellWidth)
+            for rowIndex in rows.indices {
+                bodyCells[rowIndex][column] = TextLayout(attributed(column < rows[rowIndex].count ? rows[rowIndex][column] : nil, header: false, alignment: align), width: cellWidth)
+            }
+        }
+        // GFM key/value tables use a syntactic header with no labels.
+        if !rows.isEmpty, header.allSatisfy({ $0.characters.allSatisfy(\.isWhitespace) }) { headerCells = [] }
+        let displayed = headerCells.isEmpty ? bodyCells : [headerCells] + bodyCells
+        let heights = displayed.map { ($0.map(\.size.height).max() ?? 0) + 2 * Space.sm }
+        return TableSpec(header: headerCells, rows: bodyCells, columns: widths, rowHeights: heights)
+    }
+
     // MARK: Code
 
     /// Source text in the code face, coloured by [runs] when the highlighter has them.

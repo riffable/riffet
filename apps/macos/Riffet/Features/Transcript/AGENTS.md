@@ -39,6 +39,7 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 ## 排障
 
+- 插件说明复用 `MarkdownView` 的受限模式，只允许网页链接。表格省略空表头时，排版与绘制都使用 `TableSpec.rowHeights` 中的可见行。
 - 打开引用时若快照损坏，走原会话的 `SessionStore.sessionReferencePages`，让解析失败回到行内重试。直接在 Swift 调用不带 `@Throws` 的 Kotlin 原文解析函数会让异常终止进程。
 - Mac 和 iPhone 共用 `MarkdownModel.swift#FileLink.target(href:)` 解析 Codex 的 `sandbox:/…` 文件链接。只取绝对文件路径，按原会话的项目预览。
 - macOS 与移动端/Web 工具组汇总不一致：按 `co-change` 对照 `TranscriptLayout.swift#toolRun` 与 `apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#toolRunSummary`。

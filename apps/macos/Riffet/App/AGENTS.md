@@ -20,6 +20,7 @@ macOS 原生客户端的工作台核心状态桥接、会话操作命令与服�
 
 ## 外部行为
 
+- 插件目录随当前连接的 `PluginDirectoryStore` 更新。断开时取消订阅并清空目录，恢复前台时由 `MacHost` 刷新。
 - 经 SKIE 消费 `apps/mobile/client` 提供的同步流、缓存与模型，并通过本机服务或 LaunchAgent 托管后端。
 
 - 会话阻塞只镜像控制快照；动作与版本检查由 `SessionStore.runBlockageAction` 处理，Swift 不写入第二份阻塞状态。

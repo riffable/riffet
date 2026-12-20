@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import riffet.contracts.RiffetJson
+import riffet.contracts.PLUGIN_PACKAGE_BUDGET_ICON_BYTES
 
 // RiffetApi endpoints for plugin UI on the phones and the Mac (docs/design/plugin-clients.md §5.1): approvals, the
 // plugin page with subpages, and icon paths. Which kinds and views the server returns follows the capability header
@@ -173,6 +174,27 @@ suspend fun RiffetApi.queryPlugin(
     return RiffetJson.instance.parseToJsonElement(text)
 }
 
+/** The summary route returns an empty object for an unfinished turn or an unconfigured model. */
+@Throws(Exception::class)
+suspend fun RiffetApi.pluginTurnSummary(sessionId: String, turn: String): String? {
+    require(turn != "." && turn != "..")
+    val result = get("/api/sessions/${sessionId.enc()}/turns/${turn.enc()}/summary").decode<JsonObject>()
+    return (result["summary"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+}
+
+/** Keep arbitrary JSON inside Kotlin when a native bridge calls a query. */
+@Throws(Exception::class)
+suspend fun RiffetApi.queryPluginJson(
+    queryId: String,
+    paramsJson: String?,
+    projectId: String?,
+    sessionId: String?,
+    locale: String,
+): String {
+    val params = paramsJson?.let { RiffetJson.instance.parseToJsonElement(it) as JsonObject }
+    return queryPlugin(queryId, params, projectId, sessionId, locale).toString()
+}
+
 /**
  * `GET /api/integrations/:id/files/<path>` read through Ktor (preserving Bearer auth, TLS pinning, mTLS,
  * server roaming and linked-server routing). Refuses paths with `..` or responses exceeding [maxBytes].
@@ -191,7 +213,16 @@ suspend fun RiffetApi.pluginFile(
     }
     val encodedPath = segments.joinToString("/") { it.enc() }
     val query = if (versionKey.isNullOrEmpty()) emptyList() else listOf("v" to versionKey)
-    return streamGet("/api/integrations/${pluginId.enc()}/files/$encodedPath", query) { response ->
+    return pluginAsset("/api/integrations/${pluginId.enc()}/files/$encodedPath", query, maxBytes)
+}
+
+/** The package mark is available while the plugin is disabled too. */
+@Throws(Exception::class)
+suspend fun RiffetApi.pluginIcon(pluginId: String, version: String): ByteArray =
+    pluginAsset("/api/plugin-icons/${pluginId.enc()}", listOf("v" to version), PLUGIN_PACKAGE_BUDGET_ICON_BYTES)
+
+private suspend fun RiffetApi.pluginAsset(path: String, query: List<Pair<String, String>>, maxBytes: Long): ByteArray =
+    streamGet(path, query) { response ->
         val declared = response.contentLength()
         if (declared != null && declared !in 0..maxBytes) error("Plugin file exceeds $maxBytes bytes")
         val channel = response.bodyAsChannel()
@@ -209,4 +240,3 @@ suspend fun RiffetApi.pluginFile(
         }
         out.copyOf(size)
     }
-}

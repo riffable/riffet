@@ -7,13 +7,15 @@ struct MarkdownView: View {
     let source: String
     var compact = false
     var muted = false
+    /// Plugin documentation has no access to the current project or app URL handlers.
+    var webLinksOnly = false
     @State private var model = MarkdownViewModel()
     @Environment(\.conversationProjectId) private var projectId
     @Environment(\.workbenchScope) private var workbench
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        MarkdownRepresentable(source: source, compact: compact, muted: muted, projectId: projectId, workbench: workbench, dark: colorScheme == .dark, model: model, revision: model.revision)
+        MarkdownRepresentable(source: source, compact: compact, muted: muted, webLinksOnly: webLinksOnly, projectId: webLinksOnly ? nil : projectId, workbench: webLinksOnly ? nil : workbench, dark: colorScheme == .dark, model: model, revision: model.revision)
     }
 }
 
@@ -44,6 +46,7 @@ private struct MarkdownRepresentable: NSViewRepresentable {
     let source: String
     let compact: Bool
     let muted: Bool
+    let webLinksOnly: Bool
     let projectId: String?
     /// The window the view is in; clicks reach no window without it.
     let workbench: Workbench?
@@ -117,8 +120,10 @@ private struct MarkdownRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HostView {
         let cell = TranscriptCell(style: TranscriptStyle.current(dark: dark))
-        cell.fileMenu = { [workbench] path in
-            FileOpener.menuItems(path: path, projectId: projectId, workbench: workbench)
+        if !webLinksOnly {
+            cell.fileMenu = { [workbench] path in
+                FileOpener.menuItems(path: path, projectId: projectId, workbench: workbench)
+            }
         }
         cell.onAction = { [model, workbench] action in
             switch action {
@@ -126,14 +131,18 @@ private struct MarkdownRepresentable: NSViewRepresentable {
                 model.ui.toggle(action, row: "markdown")
                 model.revision += 1
             case let .openURL(url):
-                if let target = FileLink.parse(url) {
+                if webLinksOnly {
+                    guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+                          url.host != nil, url.user == nil, url.password == nil else { return }
+                    NSWorkspace.shared.open(url)
+                } else if let target = FileLink.parse(url) {
                     FileOpener.activate(path: target.path, line: target.line, projectId: projectId, workbench: workbench)
                 } else if url.scheme != MathText.scheme {
                     NSWorkspace.shared.open(url)
                 }
-            case let .openFile(path, line):
+            case let .openFile(path, line) where !webLinksOnly:
                 FileOpener.activate(path: path, line: line, projectId: projectId, workbench: workbench)
-            case let .openImage(item):
+            case let .openImage(item) where !webLinksOnly:
                 ImageViewer.shared.show(item)
             case let .openVisualization(path, title, wide):
                 guard let workbench else { break }
@@ -157,14 +166,14 @@ private struct MarkdownRepresentable: NSViewRepresentable {
 
     private func layout(_ width: CGFloat, _ coordinator: Coordinator) -> RowLayout {
         let style = TranscriptStyle.current(dark: dark)
-        let key = "\(style.key)|\(revision)|\(compact)|\(muted)|\(source.hashValue)"
+        let key = "\(style.key)|\(revision)|\(compact)|\(muted)|\(webLinksOnly)|\(source.hashValue)"
         if key != coordinator.key {
             coordinator.key = key
             coordinator.layouts.removeAll()
         }
         if let hit = coordinator.layouts[width] { return hit }
         var builder = RowBuilder(style: style, width: width, ui: model.ui, root: nil, projectId: projectId, stale: true)
-        let layout = builder.markdownLayout(source, key: "markdown", muted: muted, compact: compact)
+        let layout = builder.markdownLayout(source, key: "markdown", muted: muted, compact: compact, webLinksOnly: webLinksOnly)
         if coordinator.layouts.count > 8 { coordinator.layouts.removeAll() }
         coordinator.layouts[width] = layout
         model.pending.formUnion(layout.pending)

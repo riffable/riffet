@@ -481,10 +481,9 @@ struct AgentSettings: View {
 
     /// A server without plugins leaves the list empty; saved sources then show their raw id.
     private func loadPlugins(_ workbench: Workbench) async {
-        let api = workbench.host.api
-        let loaded = try? await api?.plugins()
-        guard let loaded else { return }
-        PluginsStore.shared.update(loaded)
+        guard let api = workbench.host.api, let loaded = try? await api.plugins(),
+              !Task.isCancelled, workbench.host.api === api else { return }
+        PluginsStore.shared.update(loaded, from: api)
         guard loaded != plugins else { return }
         plugins = loaded
     }

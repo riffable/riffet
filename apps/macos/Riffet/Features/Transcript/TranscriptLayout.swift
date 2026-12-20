@@ -286,6 +286,7 @@ struct RowBuilder {
     /// The Markdown block being laid out may still grow: the last block of a streaming row's text.
     private var growing = false
     private var markdownDepth = 0
+    private var webLinksOnly = false
 
     init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil, callContext: CallRowContext = CallRowContext()) {
         self.style = style
@@ -447,7 +448,8 @@ struct RowBuilder {
     }
 
     /// Markdown on its own (outside the transcript), at [width] from the left edge.
-    mutating func markdownLayout(_ source: String, key: String, muted: Bool, compact: Bool) -> RowLayout {
+    mutating func markdownLayout(_ source: String, key: String, muted: Bool, compact: Bool, webLinksOnly: Bool = false) -> RowLayout {
+        self.webLinksOnly = webLinksOnly
         fragments = []
         chapters = []
         answerBody = nil
@@ -1557,6 +1559,9 @@ struct RowBuilder {
                 if !first { cursor += gap }
                 first = false
                 cursor += displayMath(tex, x: x, y: cursor, width: width)
+            case .image where webLinksOnly, .visualization where webLinksOnly:
+                // Documentation must not load project files or remote images merely by being read.
+                continue
             case let .image(alt, src):
                 if !first { cursor += gap }
                 first = false
@@ -1632,7 +1637,10 @@ struct RowBuilder {
             fragments.append(Fragment(frame: CGRect(x: x, y: y, width: 2, height: cursor - y), kind: .box(BoxSpec(fill: style.color(\.lineStrong), radius: 1))))
             return cursor - y
         case let .table(header, rows, alignments):
-            return table(header: header, rows: rows, alignments: alignments, x: x, y: y, width: width)
+            guard let spec = text.table(header: header, rows: rows, alignments: alignments, width: width) else { return 0 }
+            let height = spec.height
+            fragments.append(Fragment(frame: CGRect(x: x, y: y, width: width, height: height), kind: .table(spec)))
+            return height
         case .rule:
             fragments.append(Fragment(frame: CGRect(x: x, y: y + 8, width: width, height: 1), kind: .box(BoxSpec(fill: style.color(\.line)))))
             return 17
@@ -1799,50 +1807,6 @@ struct RowBuilder {
         }
         fragments[boxIndex].frame = CGRect(x: x, y: y, width: width, height: cursor - y)
         return cursor - y
-    }
-
-    private mutating func table(header: [AttributedString], rows: [[AttributedString]], alignments: [MarkdownTableAlignment], x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
-        let columns = max(header.count, rows.map(\.count).max() ?? 0)
-        guard columns > 0 else { return 0 }
-        let maxText: CGFloat = 336
-        func nsAlignment(_ column: Int) -> NSTextAlignment {
-            guard column < alignments.count else { return .left }
-            switch alignments[column] {
-            case .center: return .center
-            case .right: return .right
-            case .left: return .left
-            }
-        }
-        func attributed(_ value: AttributedString?, header: Bool, alignment: NSTextAlignment) -> NSAttributedString {
-            text.cell(value ?? AttributedString(""), size: 13, lineHeight: 20, weight: header ? .medium : .regular, color: header ? style.color(\.fg2) : style.color(\.fg), alignment: alignment)
-        }
-        func naturalLayout(_ value: AttributedString?, header: Bool, alignment: NSTextAlignment) -> TextLayout {
-            let attr = attributed(value, header: header, alignment: alignment)
-            let natural = TextLayout(attr, width: maxText, wraps: false)
-            return natural.size.width <= maxText ? natural : TextLayout(attr, width: maxText)
-        }
-        var headerCells = (0..<columns).map { naturalLayout($0 < header.count ? header[$0] : nil, header: true, alignment: nsAlignment($0)) }
-        var bodyCells = rows.map { row in (0..<columns).map { naturalLayout($0 < row.count ? row[$0] : nil, header: false, alignment: nsAlignment($0)) } }
-        var widths = headerCells.map { $0.size.width + 24 }
-        for row in bodyCells {
-            for (index, layout) in row.enumerated() { widths[index] = max(widths[index], layout.size.width + 24) }
-        }
-        widths = widths.map { ceil(min(360, max(40, $0))) }
-        for column in 0..<columns {
-            let align = nsAlignment(column)
-            guard align != .left else { continue }
-            let cellWidth = max(1, widths[column] - 24)
-            headerCells[column] = TextLayout(attributed(column < header.count ? header[column] : nil, header: true, alignment: align), width: cellWidth)
-            for rowIndex in rows.indices {
-                bodyCells[rowIndex][column] = TextLayout(attributed(column < rows[rowIndex].count ? rows[rowIndex][column] : nil, header: false, alignment: align), width: cellWidth)
-            }
-        }
-        let headerHeight = (headerCells.map(\.size.height).max() ?? 0) + 14
-        let rowHeights = bodyCells.map { ($0.map(\.size.height).max() ?? 0) + 14 }
-        let spec = TableSpec(header: headerCells, rows: bodyCells, columns: widths, headerHeight: headerHeight, rowHeights: rowHeights)
-        let height = headerHeight + rowHeights.reduce(0) { $0 + $1 + 1 } + 2
-        fragments.append(Fragment(frame: CGRect(x: x, y: y, width: width, height: height), kind: .table(spec)))
-        return height
     }
 
     // MARK: Small pieces

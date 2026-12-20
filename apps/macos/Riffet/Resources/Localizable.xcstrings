@@ -1,6 +1,96 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "页面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages"
+          }
+        }
+      }
+    },
+    "侧边面板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side panels"
+          }
+        }
+      }
+    },
+    "后台": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background"
+          }
+        }
+      }
+    },
+    "插件分类": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugin categories"
+          }
+        }
+      }
+    },
+    "没有可用更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No updates available"
+          }
+        }
+      }
+    },
+    "卸载插件版本？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstall this plugin version?"
+          }
+        }
+      }
+    },
+    "有更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updates available"
+          }
+        }
+      }
+    },
+    "检查更新": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for updates"
+          }
+        }
+      }
+    },
+    "本地安装": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local installation"
+          }
+        }
+      }
+    },
     "未连接到服务器": {
       "localizations": {
         "en": {
@@ -23137,32 +23227,12 @@
         }
       }
     },
-    "Agent 与模型": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agents and models"
-          }
-        }
-      }
-    },
     "工作台": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Workbench"
-          }
-        }
-      }
-    },
-    "服务与分享": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Services and sharing"
           }
         }
       }

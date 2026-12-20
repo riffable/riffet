@@ -28,16 +28,16 @@ struct PluginSourcesSheet: View {
                     HStack(spacing: Space.md) {
                         TextField("插件源", text: $address, prompt: Text(verbatim: "https://"))
                             .labelsHidden().onSubmit(add)
-                        Button("添加", action: add).disabled(trimmed.isEmpty || store.sourceBusy)
+                        Button("添加", action: add).buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(trimmed.isEmpty || store.sourceBusy)
                     }
                     if let message = store.sourceError {
-                        Text(message).font(.callout).foregroundStyle(palette.danger).textSelection(.enabled)
+                        Text(message).font(RiffetFont.label).foregroundStyle(palette.danger).textSelection(.enabled)
                     }
                 }
             }
             .riffetForm()
             .scrollContentBackground(.hidden)
-                .frame(minHeight: 320)
+            .frame(minHeight: 0, idealHeight: 320, maxHeight: .infinity)
         }
         .onAppear { store.sourceError = nil }
         .confirmSheet(
@@ -50,17 +50,18 @@ struct PluginSourcesSheet: View {
 
     private func row(_ source: PluginSource) -> some View {
         HStack(spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(PluginManagementStore.displayName(source)).font(.callout).foregroundStyle(palette.fg).lineLimit(1)
-                Text(source.url).font(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(PluginManagementStore.displayName(source)).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
+                Text(source.url).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.middle)
                 if let error = source.error, source.enabled {
-                    Text(error).font(.caption).foregroundStyle(palette.danger).lineLimit(2)
+                    Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(2)
                 } else if let count = source.plugins {
-                    Text("\(Int(count.intValue)) 个插件").font(.caption).foregroundStyle(palette.fg3)
+                    Text("\(Int(count.intValue)) 个插件").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 }
             }
             Spacer(minLength: Space.md)
-            if !source.builtin {
+            CopyButton(text: source.url, help: String(localized: "复制地址"))
+            if !source.builtin && !source.fixed {
                 Button { removing = source } label: { Image(icon: "trash") }
                     .buttonStyle(IconButtonStyle(size: 26))
                     .tip("移除").accessibilityLabel("移除")

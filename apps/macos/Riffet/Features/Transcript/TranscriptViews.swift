@@ -1160,18 +1160,14 @@ final class TableBlockView: FragmentView {
     private let strip = ScrollStrip()
     private let grid = Grid()
     private let fadeMask = CAGradientLayer()
-    private let border = BoxView()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         strip.documentView = grid
-        strip.layer?.cornerCurve = .continuous
         strip.contentView.postsBoundsChangedNotifications = true
-        border.strokeWidth = 0.5
         fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
         fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         addSubview(strip)
-        addSubview(border)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(contentBoundsChanged(_:)),
@@ -1192,9 +1188,6 @@ final class TableBlockView: FragmentView {
     func configure(_ spec: TableSpec) {
         grid.host = host
         grid.configure(spec)
-        let radius = host?.style.radii.container ?? 10
-        strip.layer?.cornerRadius = radius
-        border.configure(BoxSpec(stroke: host?.style.color(\.lineStrong), radius: radius))
         needsLayout = true
     }
 
@@ -1202,9 +1195,8 @@ final class TableBlockView: FragmentView {
         super.layout()
         guard let spec = grid.spec else { return }
         let width = min(bounds.width, spec.width)
-        let frame = NSRect(x: 0, y: 1, width: width, height: bounds.height - 2)
+        let frame = NSRect(x: 0, y: 0, width: width, height: bounds.height)
         strip.frame = frame
-        border.frame = frame
         grid.frame = NSRect(x: 0, y: 0, width: spec.width, height: frame.height)
         updateFades()
     }
@@ -1272,30 +1264,28 @@ final class TableBlockView: FragmentView {
             }
             var index = 0
             var y: CGFloat = 0
-            for row in -1..<spec.rows.count {
-                let height = row < 0 ? spec.headerHeight : spec.rowHeights[row]
+            for height in spec.rowHeights {
                 var x: CGFloat = 0
                 for column in spec.columns.indices {
                     let layout = layouts[index]
-                    cells[index].frame = NSRect(x: x + 12, y: y + 7, width: max(layout.size.width + 2, spec.columns[column] - 24), height: layout.size.height)
-                    x += spec.columns[column]
+                    cells[index].frame = NSRect(x: x, y: y + Space.sm, width: max(layout.size.width, spec.columns[column]), height: layout.size.height)
+                    x += spec.columns[column] + TableSpec.gap
                     index += 1
                 }
-                y += height + (row < 0 ? 0 : 1)
-                if row < 0 { y += 1 }
+                y += height + TableSpec.separator
             }
             needsDisplay = true
         }
 
         override func draw(_ dirtyRect: NSRect) {
             guard let spec, let style = host?.style else { return }
-            style.blockFill.setFill()
-            NSRect(x: 0, y: 0, width: bounds.width, height: spec.headerHeight).fill()
-            style.color(\.line).setFill()
-            var y = spec.headerHeight
-            for height in spec.rowHeights {
-                NSRect(x: 0, y: y, width: bounds.width, height: 0.5).fill()
-                y += 1 + height
+            var y: CGFloat = 0
+            for (index, height) in spec.rowHeights.dropLast().enumerated() {
+                y += height
+                let header = index == 0 && !spec.header.isEmpty
+                style.color(header ? \.lineStrong : \.line).setFill()
+                NSRect(x: 0, y: y, width: bounds.width, height: TableSpec.separator).fill()
+                y += TableSpec.separator
             }
         }
     }

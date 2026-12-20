@@ -209,9 +209,12 @@ struct TableSpec {
     let header: [TextLayout]
     let rows: [[TextLayout]]
     let columns: [CGFloat]
-    let headerHeight: CGFloat
+    /// Text widths only. The first and last column sit flush with the surrounding prose.
+    static let gap = 2 * Space.md
+    static let separator: CGFloat = 1
     let rowHeights: [CGFloat]
-    var width: CGFloat { columns.reduce(0, +) }
+    var width: CGFloat { columns.reduce(0, +) + CGFloat(max(0, columns.count - 1)) * Self.gap }
+    var height: CGFloat { rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * Self.separator }
 }
 
 struct ImageSpec {

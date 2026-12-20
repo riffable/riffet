@@ -102,3 +102,8 @@ fun pluginGroupOf(declarations: PluginDeclarations?): PluginGroup =
  */
 val PluginDescriptor.placement: PluginGroup
     get() = group?.let { wire -> PluginGroup.entries.firstOrNull { it.wire == wire } } ?: pluginGroupOf(declared)
+
+/** Older indexes only send contribution names. Use the same priority as the installed catalog. */
+val PluginMarketEntry.placement: PluginGroup
+    get() = PluginGroup.entries.firstOrNull { it.wire == group }
+        ?: pluginGroupOf(JsonObject(contributes.associateWith { JsonPrimitive(true) }))

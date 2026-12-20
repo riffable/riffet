@@ -75,7 +75,7 @@ enum InspectorViewRegistry {
 
     /// Renderers of views a plugin declares with `renderer: { kind }`, drawn from the declaration
     /// alone, by `kind`. A kind with no renderer here is not shown.
-    static let capabilities: Set<String> = Set(["tasks", "list", "form", "detail"].map { "renderer." + $0 } + PluginBridgeMethod.allCases.map { "bridge." + $0.rawValue })
+    static let capabilities: Set<String> = Set(PluginCapabilities.shared.MACOS)
 
     private static let declarativeRenderers: [String: MakeDeclared] = [
         "list": { AnyView(DeclarativePluginView(workbench: $0, project: $1, declaration: $2)) },
@@ -94,24 +94,22 @@ enum InspectorViewRegistry {
     /// Native renderers of a plugin's own `file`-location views by view ID.
     private static let pluginFileRenderers: [String: MakeFile] = [:]
 
-    /// The native renderer of a view that declares the Mac as a client, if there is one.
+    /// Declarative renderers are host-provided. Only code views select a client.
     private static func nativeRenderer(for view: ViewDeclaration) -> Make? {
-        guard view.clients.contains("macos") else { return nil }
         if let renderer = view.renderer {
             guard let declared = declarativeRenderers[renderer.kind] else { return nil }
             return { declared($0, $1, view) }
         }
-        return pluginRenderers[view.id]
+        return view.clients.contains("macos") ? pluginRenderers[view.id] : nil
     }
 
-    /// The native renderer of a `file`-location view that declares the Mac as a client, if there is one.
+    /// File slots follow the same renderer negotiation as sidebar slots.
     private static func nativeFileRenderer(for view: ViewDeclaration) -> MakeFile? {
-        guard view.clients.contains("macos") else { return nil }
         if let renderer = view.renderer {
             guard let declared = declarativeRenderers[renderer.kind] else { return nil }
             return { workbench, project, _ in declared(workbench, project, view) }
         }
-        return pluginFileRenderers[view.id]
+        return view.clients.contains("macos") ? pluginFileRenderers[view.id] : nil
     }
 
     /// Builds a `PluginWebPackage` for an isolated web view when compatible and eligible.
@@ -120,10 +118,10 @@ enum InspectorViewRegistry {
               let entry = plugin.webEntry,
               plugin.compatibility?.web.map({ $0.range.isEmpty || PluginEntry.admits($0.range) }) ?? true,
               view.clients.contains("web"), view.renderer == nil, !hasNative else { return nil }
+        let grant = RiffetKit.PluginBridgeGrant.companion.from(plugin: plugin, view: view)
         return PluginWebPackage(
             id: plugin.id, title: plugin.displayTitle, entryPath: entry.path, integrity: entry.integrity, version: plugin.version,
-            capabilities: Set(plugin.capabilities ?? []), commands: Set((plugin.declared?.commands ?? []).map(\.id)),
-            externalLinks: view.requires.contains("bridge.navigation.openExternal")
+            capabilities: grant.capabilities, commands: grant.commands, queries: grant.queries, externalLinks: grant.externalLinks
         )
     }
 
@@ -157,7 +155,7 @@ enum InspectorViewRegistry {
             for view in plugin.declared?.views ?? [] {
                 guard view.locations.contains("sidebar"), facts.matches(view.whenCondition),
                       !entries.contains(where: { $0.id == view.id }) else { continue }
-                let compatible = view.requires.allSatisfy({ capabilities.contains($0) }) && (plugin.compatibility?.web.map({ $0.range.isEmpty || PluginEntry.admits($0.range) }) ?? true)
+                let compatible = view.requires.allSatisfy({ capabilities.contains($0) }) && (view.renderer != nil || (plugin.compatibility?.web.map({ $0.range.isEmpty || PluginEntry.admits($0.range) }) ?? true))
                 let make: Make
                 if !compatible { make = { _, _ in AnyView(Text("当前客户端版本不兼容").foregroundStyle(.secondary)) } }
                 else if let renderer = nativeRenderer(for: view) ?? webRenderer(for: view, of: plugin) { make = renderer }
@@ -195,7 +193,7 @@ enum InspectorViewRegistry {
                 guard !extensions.isEmpty else { continue }
                 if let requiredExtension, !extensions.contains(requiredExtension) { continue }
                 let compatible = view.requires.allSatisfy({ capabilities.contains($0) })
-                    && (plugin.compatibility?.web.map({ $0.range.isEmpty || PluginEntry.admits($0.range) }) ?? true)
+                    && (view.renderer != nil || (plugin.compatibility?.web.map({ $0.range.isEmpty || PluginEntry.admits($0.range) }) ?? true))
                 let make: MakeFile
                 if !compatible {
                     make = { _, _, _ in AnyView(Text("当前客户端版本不兼容").foregroundStyle(.secondary)) }

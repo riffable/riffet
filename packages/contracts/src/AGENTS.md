@@ -30,5 +30,6 @@ verify:
 
 ## 排障
 
+- 插件视图未出现时，先对照 `plugin-capabilities.ts` 的位置、渲染器与桥方法。漏报能力会让服务端过滤视图，修改后运行 `pnpm gen:plugin-capabilities`。
 - `pnpm typecheck` 在 `schema/parity.ts` 报错：说明 TS interface 与 Zod schema 字段或可选性不一致，先对齐两边定义。
 - `pnpm gen:contracts:check` 或 `pnpm gen:budgets:check` 失败：运行对应的 `pnpm gen:contracts` / `pnpm gen:budgets` 并核对跨端 diff。

@@ -63,7 +63,7 @@ Mac 的会话正文另有一套（[决定](../DECISIONS.md) 2026-12-12 会话正
 **现状**：
 
 - Mac 与 iPhone（`MarkdownModel.swift`）的 `<kbd>` 按行内代码绘制，暂未做成按键胶囊。
-- Mac（`TranscriptViews.swift` 的 `TableBlockView`）、iPhone（`ConversationMarkdown.swift`）与 Android（`TranscriptMarkdownTable.kt`）的表格仍有外框和表头底色，还没改成只有行间横线。
+- iPhone（`ConversationMarkdown.swift`）与 Android（`TranscriptMarkdownTable.kt`）的表格仍有外框和表头底色，还没改成只有行间横线。
 - Android（`riffet/ui/timeline/MarkdownRender.kt`）的链接只有强调色、没有下划线：Compose 的 `SpanStyle` 画不出与文字不同色的下划线，满色下划线又太重。
 - Android（`riffet/ui/timeline/MarkdownRender.kt`）目前仅将 `<br>` / `<br/>` 转为换行，暂不支持 `<kbd>`、`<sup>`、`<sub>` 的语义渲染。
 

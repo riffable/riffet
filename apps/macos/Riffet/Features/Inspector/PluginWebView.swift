@@ -23,7 +23,8 @@ struct PluginWebView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let base = workbench.host.api?.baseUrl {
+        if let api = workbench.host.api {
+            let base = api.baseUrl
             let sessionId = workbench.showingHome ? nil : workbench.selected?.id
             // A file view is always one instance per file, matching `apps/web/src/plugins/PluginView.tsx`.
             let instanceId = filePath.map { "\(viewId):\(project.id):\($0)" }
@@ -36,6 +37,7 @@ struct PluginWebView: View {
                 theme: PluginBridgeTheme(scheme: dark ? "dark" : "light", vars: Dictionary(uniqueKeysWithValues: colors.roleValues().map { ("--" + $0.key, $0.value) })),
                 background: palette.nsColor(\.bg)
             )
+            .id(ObjectIdentifier(api))
             .id([base, project.id, sessionId ?? "", filePath ?? "", instanceId, package.fingerprint].joined(separator: "|"))
         } else {
             ContentUnavailableView("加载失败", icon: "exclamationmark.triangle")

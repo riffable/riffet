@@ -56,6 +56,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 ## 排障
 
 - `parseCallJsonPrefix` 和 `safeErrorDiagnostic` 逐字符扫描引号和转义，避免长文本正则递归。
+- 插件查询用 `queryPluginJson` 避免跨语言字典转换。市场与已装分类都用 `placement`。
 - `RiffetConnection.pair(payload)` 用独立客户端核对二维码的 `fp`，多地址复用 `firstProven`。只向选中的地址兑换一次，凭据写入成功后才更新共享的 `TransportPins`。
 
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。

@@ -42,6 +42,9 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 排障
 
+- 插件面板激活后一直加载，检查 `PluginViewActivation` 的任务标识。目录刷新只改了状态说明或配置时，激活仍可完成，但不能覆盖新目录。
+- 开关插件时整页变暗，检查卡片是否误用了全页 `busy`。启停进度由 `PluginManagementStore.switching` 按插件记录。介绍页加载 README 不依赖可选的功能入口。
+- 插件更新后应留在原列表。排查授权与详情切换时，检查当前源、已选版本和连接。详情正文随父窗口压缩，避免用上一个授权窗的高度固定正文。
 - 悬停时崩溃，系统日志里 `TipPanel` 反复更新约束，先查 `Theme/Tooltip.swift#TipCenter`。提示窗口由 `show` 测量并设置大小，手动定尺寸的浮层统一用 `NSPanel.installManuallySizedContent` 让 SwiftUI 跟随容器，直接作为窗口根视图会触发重复调整。
 - 重启服务器被拒或一直等待：看 `Server/ServerHost.swift#RestartBlocker` 列出的阻塞项，对应服务端有未结束的回合或任务。
 - 开关或服务状态在界面里回到旧值：先查对应订阅是否经 `FlowSubscriptions`，直接读流会让迟到元素覆盖新值。

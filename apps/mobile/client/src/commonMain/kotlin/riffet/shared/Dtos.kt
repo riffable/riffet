@@ -368,6 +368,7 @@ data class PluginDescriptor(
     val capabilities: List<String>? = null,
     /** With `process.exec`: the commands the package runs on this machine, outside the sandbox. */
     val executables: List<String>? = null,
+    val icon: ViewIcon? = null,
 )
 
 @Serializable

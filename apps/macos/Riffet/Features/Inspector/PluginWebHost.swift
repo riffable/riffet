@@ -13,16 +13,17 @@ struct PluginWebPackage {
     let version: String?
     let capabilities: Set<String>
     let commands: Set<String>
+    var queries: Set<String> = []
     /// The view lists `bridge.navigation.openExternal` in its `requires`.
     var externalLinks = false
 
     var network: Bool { capabilities.contains("network") }
-    var grant: PluginBridgeGrant { PluginBridgeGrant(packageId: id, capabilities: capabilities, commands: commands, externalLinks: externalLinks) }
+    var grant: PluginBridgeGrant { PluginBridgeGrant(packageId: id, capabilities: capabilities, commands: commands, queries: queries, externalLinks: externalLinks) }
 
     /// Changes when the page or what the package holds changes, so a running view is rebuilt: a
     /// revoked capability must not outlive the page that was opened with it.
     var fingerprint: String {
-        [id, entryPath, integrity ?? "", version ?? "", capabilities.sorted().joined(separator: ","), commands.sorted().joined(separator: ","), externalLinks ? "ext" : ""].joined(separator: "|")
+        [id, entryPath, integrity ?? "", version ?? "", capabilities.sorted().joined(separator: ","), commands.sorted().joined(separator: ","), queries.sorted().joined(separator: ","), externalLinks ? "ext" : ""].joined(separator: "|")
     }
 }
 
@@ -78,6 +79,7 @@ final class PluginWebSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
     private let services: PluginBridgeServices
     private let scheme: PluginSchemeHandler
     private let pageURL: URL?
+    private let subscriptions = FlowSubscriptions()
     private var dataTask: Task<Void, Never>?
     private var bridge: PluginBridge?
     /// The number of the channel the page opened; the only one that is answered.
@@ -136,6 +138,7 @@ final class PluginWebSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
     func close() {
         guard !closed else { return }
         closed = true
+        subscriptions.cancelAll()
         dataTask?.cancel(); dataTask = nil
         bridge?.close()
         bridge = nil
@@ -166,6 +169,9 @@ final class PluginWebSession: NSObject, WKNavigationDelegate, WKScriptMessageHan
         guard bridge == nil else { return }
         channel = number
         bridge = PluginBridge(grant: package.grant, services: services) { [weak self] text in self?.deliver(text, channel: number) }
+        services.observePluginData({ [weak self] topic in
+            self?.bridge?.push("plugin.data", topic.map { ["topic": $0] } ?? [:])
+        }, in: subscriptions)
         if package.capabilities.contains("sessions.read") {
             dataTask = Task { [weak self] in
                 var previous = ""

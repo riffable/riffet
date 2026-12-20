@@ -33,7 +33,7 @@ struct PluginFlowSheet: View {
             // the page's footprint sits under whichever step is shown.
             ZStack(alignment: .topLeading) {
                 if deviceFlow { codeFootprint }
-                VStack(alignment: .leading, spacing: 16) { steps }
+                VStack(alignment: .leading, spacing: Space.lg) { steps }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -48,9 +48,9 @@ struct PluginFlowSheet: View {
 
     /// The code page's rows, empty: the QR square, the code, the link and the waiting line.
     private var codeFootprint: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Space.lg) {
             Color.clear.frame(width: qrSide, height: qrSide)
-            Text(verbatim: " ").font(.system(.title2, design: .monospaced))
+            Text(verbatim: " ").font(RiffetFont.mono(RiffetTextSize.xl.size))
             Text(verbatim: " ")
             HStack { Color.clear.frame(width: 16, height: 16); Text(verbatim: " ") }
         }
@@ -75,9 +75,9 @@ struct PluginFlowSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.lineSoft))
             }
             if let userCode = code.userCode {
-                Text(userCode).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
+                Text(userCode).font(RiffetFont.mono(RiffetTextSize.xl.size)).textSelection(.enabled)
             }
-            if let url = URL(string: code.verificationUri) { Link("打开授权页", destination: url) }
+            if let url = URL(string: code.verificationUri) { Link("打开授权页", destination: url).buttonStyle(.riffetLink) }
             HStack { Spinner(size: .small); Text("等待授权…").foregroundStyle(palette.fg3) }
         case let .hint(text, command):
             PluginHintRow(text: text, command: command)
@@ -142,7 +142,7 @@ struct PluginHintRow: View {
             SettingsHint(text, symbol: command == nil ? "info.circle" : "terminal")
             if let command {
                 Text(command)
-                    .font(.riffet(size: S(11.5), design: .monospaced))
+                    .font(RiffetFont.codeSmall)
                     .foregroundStyle(palette.fg2)
                     .textSelection(.enabled)
                 CopyButton(text: command, help: String(localized: "复制命令"))

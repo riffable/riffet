@@ -152,10 +152,10 @@ struct SheetScaffold<Content: View, Leading: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.layoutPriority(1)
             bodyView
             if showsFooter {
-                footer
+                footer.layoutPriority(1)
             } else {
                 Spacer().frame(height: Space.lg + Space.xs)
             }
@@ -257,7 +257,10 @@ struct SheetScaffold<Content: View, Leading: View>: View {
 
     /// The parent window's height less 64; a screen's when no window is key yet.
     private static func windowLimit() -> CGFloat {
-        let height = NSApp.keyWindow?.contentLayoutRect.height ?? NSScreen.main?.visibleFrame.height ?? 800
+        // The previous sheet can still be key when a grant switches to a detail view.
+        var owner = NSApp.keyWindow
+        while let parent = owner?.sheetParent { owner = parent }
+        let height = owner?.contentLayoutRect.height ?? NSScreen.main?.visibleFrame.height ?? 800
         return max(height - Space.xxl * 2, 240)
     }
 }

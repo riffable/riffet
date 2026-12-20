@@ -12,21 +12,32 @@ final class PluginManagementStore {
     var filter = "all"
     var draft: [String: String] = [:]
     var baseline: PluginDescriptor?
-    var error: String?
+    private var inventoryError: String?
+    private var operationError: String?
+    var error: String? { operationError ?? inventoryError }
     var busy = false
+    /// The requested switch value while that plugin is being updated.
+    private(set) var switching: [String: Bool] = [:]
     var loading = false
     var recovery = false
     var diagnostics: [PluginDiagnostic] = []
-    /// READMEs by plugin id and language; an empty one is a plugin without, a missing one is not read yet.
+    /// READMEs by package revision and language. An empty value falls back to the description.
     var readmes: [String: String] = [:]
     var logs: [PluginLogEntry] = []
     @ObservationIgnored private var readSerial = 0
-    var grant: PluginGrantRequired?
+    private(set) var grant: PluginGrantRequired?
     var trustedInstall = false
-    @ObservationIgnored private var package: (data: Data, name: String)?
-    /// A release of the plugin index being installed, or asked for by a `riffet://plugins/install` link before this page connected.
-    @ObservationIgnored private var market: (id: String, version: String?, source: String?)?
-    @ObservationIgnored private var api: RiffetApi?
+    private enum InstallTarget {
+        case link(id: String, version: String?, source: String?, updating: Bool)
+        case release(PluginMarketOffer, updating: Bool)
+        case package(Data, name: String)
+    }
+    private var installTarget: InstallTarget?
+    var updating: Bool {
+        if case let .release(_, updating) = installTarget { return updating }
+        return false
+    }
+    private var api: RiffetApi?
     @ObservationIgnored private var serverKey: String?
     @ObservationIgnored private var generation = 0
     /// The public plugin index as the server lists it; nil until first loaded.
@@ -59,44 +70,58 @@ final class PluginManagementStore {
             if !busy { await refresh() }
             return
         }
-        generation += 1; busy = false; loading = false; marketLoading = false; sourceBusy = false; sourceError = nil; marketSource = "all"; trustedInstall = false
+        generation += 1
+        let current = generation
+        busy = false; loading = false; marketLoading = false; sourceBusy = false; sourceError = nil
+        switching = [:]
+        readmes = [:]
+        // The first link can arrive before the page connects. An offer already read on a
+        // previous connection must be requested again.
+        if serverKey != nil { clearInstall() }
         if let next, serverKey != next.baseUrl {
-            // A link that arrived before the first connection is for this server; one left pending on another is not.
-            if serverKey != nil { market = nil }
             serverKey = next.baseUrl
-            marketList = nil; marketError = nil
-            items = []; selectedID = ""; draft = [:]; baseline = nil; grant = nil; package = nil; trustedInstall = false
+            marketList = nil; marketSource = "all"; marketError = nil
+            items = []; recovery = false; inventoryError = nil; operationError = nil
+            collapse()
         }
         api = next
         await refresh()
-        if let market, grant == nil { await offer(id: market.id, version: market.version, source: market.source) }
+        if current == generation, case let .link(id, version, source, updating) = installTarget {
+            installTarget = nil
+            await requestMarketInstall(id: id, version: version, source: source, updating: updating)
+        }
     }
 
     /// From the plugin market page: the release is shown for confirmation, never installed by the link alone.
-    func requestMarketInstall(id: String, version: String?, source: String? = nil) async {
-        package = nil; market = (id, version, source); trustedInstall = false
-        if api != nil { await offer(id: id, version: version, source: source) }
-    }
-    private func offer(id: String, version: String?, source: String?) async {
-        let current = generation
-        await run { api in
-            let offer = try await api.marketPluginOffer(id: id, version: version, source: source)
-            if current == self.generation { self.market = (offer.id, offer.version, offer.sourceId); self.grant = offer.grant }
+    func requestMarketInstall(id: String, version: String?, source: String? = nil, updating: Bool = false) async {
+        guard !busy, !dirty, !sourceBusy, installTarget == nil else { return }
+        guard api != nil else {
+            if serverKey == nil { installTarget = .link(id: id, version: version, source: source, updating: updating) }
+            return
         }
-        if grant == nil { market = nil }
+        let current = generation
+        await run(refresh: false) { api in
+            let offer = try await api.marketPluginOffer(id: id, version: version, source: source)
+            guard current == self.generation, !Task.isCancelled else { return }
+            let changesInstalledVersion = self.items.contains {
+                $0.id == offer.id && $0.marketSourceID == offer.sourceId && $0.installed?.selected != offer.version
+            }
+            self.installTarget = .release(offer, updating: updating || changesInstalledVersion)
+            self.grant = offer.grant
+        }
     }
     func loadMarket(refresh: Bool = false) async {
-        guard let api else { return }
+        guard let api, !sourceBusy else { return }
         let current = generation
         marketSerial += 1
         let reading = marketSerial
-        marketLoading = true; marketError = nil
+        marketLoading = true
         defer { if current == generation, reading == marketSerial { marketLoading = false } }
         do {
             let list = try await api.marketPlugins(refresh: refresh)
-            guard current == generation, reading == marketSerial else { return }
-            marketList = list; keepSourceFilter()
-        } catch { if current == generation, reading == marketSerial { marketError = error.riffetMessage } }
+            guard current == generation, reading == marketSerial, !Task.isCancelled else { return }
+            marketList = list; marketError = nil; keepSourceFilter()
+        } catch { if current == generation, reading == marketSerial, !Task.isCancelled { marketError = error.riffetMessage } }
     }
     /// Sources that feed the list, in the server's order.
     var enabledSources: [PluginSource] { (marketList?.sources ?? []).filter(\.enabled) }
@@ -105,8 +130,20 @@ final class PluginManagementStore {
     func sourceName(_ id: String) -> String {
         marketList?.sources.first { $0.id == id }.map(Self.displayName) ?? id
     }
-    private static func installedKey(_ items: [PluginDescriptor]) -> String {
-        items.map { "\($0.id)@\($0.installed?.selected ?? $0.version ?? "")" }.sorted().joined(separator: "\n")
+    func update(for plugin: PluginDescriptor) -> PluginMarketEntry? {
+        guard connected, marketError == nil, inventoryError == nil, let source = plugin.marketSourceID,
+              let installed = plugin.installed, enabledSources.contains(where: { $0.id == source && $0.error == nil })
+        else { return nil }
+        return marketList?.plugins.first {
+            $0.id == plugin.id && $0.sourceId == source && $0.compatible && $0.update
+                && $0.installed?.sameSource == true && $0.installed?.version == installed.selected
+        }
+    }
+    private static func installedKey(_ items: [PluginDescriptor]) -> [String] {
+        items.compactMap { plugin -> String? in
+            guard let version = plugin.installed?.selected else { return nil }
+            return "\(plugin.id)@\(version)|\(plugin.marketSourceID ?? "")"
+        }.sorted()
     }
     static func displayName(_ source: PluginSource) -> String {
         if let name = source.name, !name.isEmpty { return name }
@@ -119,8 +156,10 @@ final class PluginManagementStore {
     }
     /// Source changes answer with the whole list, which replaces the one shown.
     private func changeSources(_ action: (RiffetApi) async throws -> PluginMarketList) async -> Bool {
-        guard let api, !sourceBusy else { return false }
+        guard let api, !sourceBusy, !busy, installTarget == nil else { return false }
         let current = generation
+        marketSerial += 1
+        marketLoading = false
         sourceBusy = true; sourceError = nil
         defer { if current == generation { sourceBusy = false } }
         do {
@@ -138,8 +177,9 @@ final class PluginManagementStore {
     func collapse() { selectedID = ""; baseline = nil; draft = [:]; diagnostics = []; logs = [] }
     func discard() { draft = [:]; baseline = selected }
 
-    func refresh(detect: Bool = false) async {
+    func refresh(clearError: Bool = false, detect: Bool = false) async {
         guard let api else { return }
+        if clearError || detect { operationError = nil }
         let current = generation
         readSerial += 1
         let reading = readSerial
@@ -147,29 +187,64 @@ final class PluginManagementStore {
         defer { if current == generation, reading == readSerial { loading = false } }
         do {
             if detect { _ = try await api.refreshPlugins() }
+            guard current == generation, reading == readSerial, !Task.isCancelled else { return }
             let inventory = try await api.pluginInventory()
             let loaded = inventory.integrations
-            guard current == generation, reading == readSerial else { return }
+            guard current == generation, reading == readSerial, !Task.isCancelled else { return }
             recovery = inventory.recovery
             // The market marks what is installed as of its read: a change to the installed list reads it again.
             let installedChanged = Self.installedKey(items) != Self.installedKey(loaded)
-            items = loaded; if !dirty { error = nil }
-            if installedChanged, marketList != nil { Task { await self.loadMarket() } }
+            if loaded != items { items = loaded }
+            inventoryError = nil
+            if !readmes.isEmpty {
+                let live = Set(loaded.map(Self.readmeKey))
+                let retained = readmes.filter { live.contains($0.key) }
+                if retained.count != readmes.count { readmes = retained }
+            }
+            if installedChanged, marketList != nil {
+                Task { if current == self.generation { await self.loadMarket() } }
+            }
             if !dirty && !busy { baseline = selected }
-            PluginsStore.shared.update(loaded)
-        } catch { if current == generation, reading == readSerial { self.error = error.riffetMessage } }
+            PluginsStore.shared.update(loaded, from: api)
+        } catch { if current == generation, reading == readSerial, !Task.isCancelled { inventoryError = error.riffetMessage } }
     }
 
-    private func run(_ action: (RiffetApi) async throws -> Void) async {
-        guard let api, !busy else { return }
+    private func run(refresh: Bool = true, _ action: (RiffetApi) async throws -> Void) async {
+        guard let api, !busy, !sourceBusy else { return }
         let current = generation
-        busy = true; error = nil
+        busy = true; operationError = nil
         defer { if current == generation { busy = false } }
-        do { try await action(api); if current == generation { await refresh() } }
-        catch { if current == generation { self.error = error.riffetMessage } }
+        do { try await action(api); if refresh, current == generation { await self.refresh() } }
+        catch { if current == generation, !Task.isCancelled { operationError = error.riffetMessage } }
     }
+    func setEnabled(_ enabled: Bool, for plugin: PluginDescriptor) async {
+        let key = Self.key(plugin)
+        guard let api, !busy, !dirty, !sourceBusy, installTarget == nil, switching[key] == nil,
+              let currentPlugin = items.first(where: { Self.key($0) == key }),
+              !currentPlugin.rejected, currentPlugin.stopping == nil, currentPlugin.enabled != enabled
+        else { return }
+        let current = generation
+        switching[key] = enabled
+        operationError = nil
+        defer { if current == generation { switching.removeValue(forKey: key) } }
+        do {
+            let saved = try await api.updatePlugin(id: currentPlugin.id, update: PluginUpdate(
+                enablement: enabled ? "on" : "off", settings: nil, force: nil, configRevision: nil
+            ))
+            guard current == generation else { return }
+            if Self.key(saved) == key, let index = items.firstIndex(where: { Self.key($0) == key }), items[index] != saved {
+                items[index] = saved
+            }
+            // A read begun before the patch may still be on the wire. Starting a new read
+            // invalidates that response before it can overwrite the patched descriptor.
+            await refresh()
+        } catch {
+            if current == generation, !Task.isCancelled { operationError = error.riffetMessage }
+        }
+    }
+
     func enable(_ value: String, force: Bool = false, plugin: PluginDescriptor? = nil) async {
-        guard let selected = plugin ?? selected else { return }
+        guard let selected = plugin ?? selected, switching[Self.key(selected)] == nil else { return }
         await run { api in _ = try await api.updatePlugin(id: selected.id, update: PluginUpdate(enablement: value, settings: nil, force: KotlinBoolean(bool: force), configRevision: nil)) }
     }
     func save() async {
@@ -190,47 +265,76 @@ final class PluginManagementStore {
     }
 
     func choosePackage() async {
-        guard !busy else { return }
+        guard !dirty, installTarget == nil else { return }
         let current = generation
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        guard await panel.begin() == .OK, current == generation, let url = panel.url else { return }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size <= 32 * 1024 * 1024 else { error = String(localized: "插件包不能超过 32 MB"); return }
-            package = (try Data(contentsOf: url), url.lastPathComponent); market = nil
-            trustedInstall = false
-            await install(grant: [])
-        } catch { self.error = error.riffetMessage }
-    }
-    func install(grant capabilities: [String], trusted: Bool = false) async {
-        guard package != nil || market?.version != nil else { return }
-        let package = package, market = market
-        let current = generation
-        await run { api in
-            do {
-                let result = if let package {
-                    try await api.installPluginPackage(bytes: byteArrayFromData(data: package.data), fileName: package.name, grant: capabilities, trusted: trusted)
-                } else {
-                    try await api.installMarketPlugin(id: market!.id, version: market!.version!, source: market!.source ?? "riffet", grant: capabilities, trusted: trusted)
-                }
-                guard current == self.generation else { return }
-                self.grant = result.grant
-                self.trustedInstall = false
-                if let plugin = result.plugin {
-                    self.selectedID = Self.key(plugin); self.package = nil; self.market = nil
-                    self.query = ""; self.filter = "all"
-                    self.diagnostics = []; self.baseline = plugin
-                }
-            } catch {
-                if current == self.generation { self.grant = nil; self.trustedInstall = false; self.market = nil }
-                throw error
+        await run(refresh: false) { api in
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            guard await panel.begin() == .OK, current == self.generation, !Task.isCancelled, let url = panel.url else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let limit = Int(BudgetsKt.PLUGIN_PACKAGE_BUDGET_ARCHIVE_BYTES)
+            let bytes = try await Task.detached(priority: .userInitiated) {
+                let handle = try FileHandle(forReadingFrom: url)
+                defer { try? handle.close() }
+                return try handle.read(upToCount: limit + 1) ?? Data()
+            }.value
+            guard current == self.generation, !Task.isCancelled else { return }
+            guard bytes.count <= limit else {
+                self.operationError = String(localized: "插件包不能超过 32 MB")
+                return
             }
+            let target = InstallTarget.package(bytes, name: url.lastPathComponent)
+            self.installTarget = target
+            try await self.install(target, api: api, current: current, capabilities: [], trusted: false)
         }
     }
-    func cancelInstall() { grant = nil; package = nil; market = nil; trustedInstall = false }
+
+    func install(grant capabilities: [String], trusted: Bool = false) async {
+        guard !dirty, let grant, let target = installTarget, capabilities == grant.capabilities,
+              !grant.trustedRequired || (trusted && grant.trustedAllowed) else { return }
+        let current = generation
+        await run(refresh: false) { api in
+            try await self.install(target, api: api, current: current, capabilities: capabilities, trusted: trusted && grant.trustedAllowed)
+        }
+    }
+
+    private func install(_ target: InstallTarget, api: RiffetApi, current: Int, capabilities: [String], trusted: Bool) async throws {
+        do {
+            let result: PluginInstallationResult
+            switch target {
+            case let .package(data, name):
+                result = try await api.installPluginPackage(bytes: byteArrayFromData(data: data), fileName: name, grant: capabilities, trusted: trusted)
+            case let .release(offer, _):
+                result = try await api.installMarketPlugin(id: offer.id, version: offer.version, source: offer.sourceId, grant: capabilities, trusted: trusted)
+            case .link:
+                return
+            }
+            guard current == generation else { return }
+            if let nextGrant = result.grant {
+                grant = nextGrant
+                trustedInstall = false
+            } else {
+                let opensDetails = !updating
+                if let plugin = result.plugin, opensDetails {
+                    query = ""; filter = "all"
+                    select(plugin)
+                }
+                clearInstall()
+                await refresh()
+            }
+        } catch {
+            if current == generation { clearInstall() }
+            throw error
+        }
+    }
+
+    func cancelInstall() {
+        if !busy { clearInstall() }
+    }
+
+    private func clearInstall() { grant = nil; installTarget = nil; trustedInstall = false }
     func selectVersion(_ version: String) async {
         guard let selected else { return }
         await run { api in _ = try await api.selectPluginVersion(id: selected.id, version: version) }
@@ -256,12 +360,16 @@ final class PluginManagementStore {
             if current == self.generation, key == self.selected.map(Self.key) { self.diagnostics = result }
         }
     }
-    static func readmeKey(_ plugin: PluginDescriptor) -> String { plugin.id + "|" + PluginPageModel.locale }
-    /// Read once per plugin and language; a failure shows the description instead.
+    static func readmeKey(_ plugin: PluginDescriptor) -> String {
+        [key(plugin), plugin.installed?.selected ?? plugin.version ?? "", plugin.selectedPackage?.integrity ?? "", PluginPageModel.locale].joined(separator: "|")
+    }
+    /// A changed package gets its own README. An older read can only populate its original revision.
     func loadReadme(_ plugin: PluginDescriptor) async {
         let key = Self.readmeKey(plugin)
         guard let api, readmes[key] == nil, !plugin.rejected else { return }
+        let current = generation
         let text = (try? await api.pluginReadme(id: plugin.id, locale: PluginPageModel.locale))?.readme ?? ""
+        guard current == generation, !Task.isCancelled, items.contains(where: { Self.readmeKey($0) == key }) else { return }
         readmes[key] = text
     }
     func setRecovery(_ enabled: Bool) async { await run { api in _ = try await api.setPluginRecovery(enabled: enabled) } }
@@ -273,16 +381,21 @@ final class PluginManagementStore {
 }
 
 extension PluginDescriptor {
-    /// Section on the plugins page. The server's group comes from the unfiltered declarations; `declared` may lack views and menus this client cannot draw.
-    var pageGroup: String {
-        switch group {
-        case "agents", "models": return "agents"
-        case "pages", "panels", "sessions", "appearance": return "workbench"
-        case "share", "bots", "background": return "services"
-        default: break
-        }
-        if declared?.agentBackends?.isEmpty == false || declared?.modelSources?.isEmpty == false { return "agents" }
-        if declared?.appearance != nil || declared?.tasks?.isEmpty == false || declared?.views?.contains(where: { !$0.locations.contains("settings") }) == true { return "workbench" }
-        return "services"
+    fileprivate var selectedPackage: InstalledPluginVersion? {
+        guard let installed else { return nil }
+        return installed.versions.first { $0.version == installed.selected }
     }
+
+    /// The prefix and source formats match the server's market records. Older indexes omit the source.
+    var marketSourceID: String? {
+        guard source == "installed", let record = selectedPackage?.source, record.hasPrefix("market:"),
+              let separator = record.firstIndex(of: "@"), record.index(after: separator) != record.endIndex
+        else { return nil }
+        let origin = record[record.index(record.startIndex, offsetBy: "market:".count)..<separator]
+        let pieces = origin.split(separator: "/", omittingEmptySubsequences: false)
+        if pieces.count == 1, pieces[0] == id { return RiffetApiPluginsKt.PLUGIN_SOURCE_BUILTIN }
+        if pieces.count == 2, !pieces[0].isEmpty, pieces[1] == id { return String(pieces[0]) }
+        return nil
+    }
+
 }

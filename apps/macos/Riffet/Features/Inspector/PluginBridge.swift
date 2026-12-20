@@ -67,19 +67,24 @@ enum PluginBridgeMethod: String, CaseIterable {
     case themeGet = "theme.get"
     case sessionsGet = "sessions.get"
     case sessionsOutline = "sessions.outline"
+    case turnSummary = "sessions.turnSummary"
+    case turnSummaries = "sessions.turnSummaries"
     case sessionsTimeline = "sessions.timeline"
     case filesRead = "files.read"
     case openSession = "navigation.openSession"
     case openPath = "navigation.openPath"
+    case openView = "navigation.openView"
+    case openAssistant = "navigation.openAssistant"
     case openExternal = "navigation.openExternal"
     case notifyInfo = "notify.info"
     case notifyError = "notify.error"
     case executeCommand = "commands.execute"
+    case pluginQuery = "plugin.query"
 
     /// `BRIDGE_CAPABILITY`: what a method needs; none means any view may call it.
     var capability: String? {
         switch self {
-        case .sessionsGet, .sessionsOutline, .sessionsTimeline, .sessionsList, .sessionsRuns: "sessions.read"
+        case .sessionsGet, .sessionsOutline, .turnSummary, .turnSummaries, .sessionsTimeline, .sessionsList, .sessionsRuns: "sessions.read"
         case .projectsList: "projects.read"
         default: nil
         }
@@ -153,6 +158,7 @@ struct PluginBridgeGrant {
     var packageId: String
     var capabilities: Set<String>
     var commands: Set<String>
+    var queries: Set<String> = []
     /// The view lists `bridge.navigation.openExternal` in its `requires`.
     var externalLinks = false
 }
@@ -172,6 +178,8 @@ protocol PluginBridgeServices: AnyObject {
     func session(_ id: String) -> PluginBridgeSession?
     /// The turns of one lane, oldest first: a JSON array.
     func outline(sessionId: String, lane: String) async throws -> Any
+    var turnSummariesEnabled: Bool { get }
+    func turnSummary(sessionId: String, turn: String) async throws -> String?
     /// One page of a lane, as the server answers it: a JSON object.
     func timeline(sessionId: String, lane: String, from: Int, rows: Int) async throws -> Any
     /// Whether the user is working in the view now: it is shown and holds the keyboard focus. Steering
@@ -179,6 +187,8 @@ protocol PluginBridgeServices: AnyObject {
     var userIsInteracting: Bool { get }
     /// The web view that shows the page, handed over once it exists; `userIsInteracting` looks at it.
     func attach(_ view: NSView)
+    func openPluginView(_ id: String) throws
+    func openAssistant() throws
     func openSession(_ id: String)
     func openPath(_ path: String)
     /// Opens an `http(s)` address in the default browser; the bridge has checked the address and the user's action.
@@ -186,8 +196,10 @@ protocol PluginBridgeServices: AnyObject {
     /// Bytes of a file in the view's project, encoded as `{ path, size, offset, data }`.
     func readFile(path: String, offset: Int, length: Int) async throws -> [String: Any]
     func notify(_ tone: PluginNoticeTone, _ text: String)
-    /// Runs the package's command `<pluginId>/<name>` on the server and answers what it answered
-    /// (`CommandResult`), as parsed JSON; the host takes no action of its own from it.
+    /// A read-only query declared by this package. No raw notification data leaves the host.
+    func query(id: String, params: [String: Any]?) async throws -> Any
+    func observePluginData(_ receive: @escaping (String?) -> Void, in subscriptions: FlowSubscriptions)
+    /// The command result is passed back to the view without acting on it.
     func execute(command: String, args: [String: Any]) async throws -> Any
 }
 
@@ -268,7 +280,7 @@ final class PluginBridge {
             switch method {
             case .hostInfo:
                 try Self.expectNoParams(params)
-                finish(id, .success(["platform": "macos", "webApiVersion": PluginEntry.webApiVersion, "bridgeVersion": PluginEntry.bridgeVersion, "renderers": ["tasks", "list", "form", "detail"], "methods": PluginBridgeMethod.allCases.map(\.rawValue), "execution": ["server": services.context.serviceId, "client": "macos"]]))
+                finish(id, .success(["platform": "macos", "webApiVersion": PluginEntry.webApiVersion, "bridgeVersion": PluginEntry.bridgeVersion, "baseStyleVersion": PluginPageDocument.baseStyleVersion, "renderers": ["tasks", "list", "form", "detail"], "methods": PluginBridgeMethod.allCases.map(\.rawValue), "execution": ["server": services.context.serviceId, "client": "macos"]]))
             case .projectsList:
                 let input = try Self.only(params ?? [:], ["offset", "limit"])
                 let projectId = services.context.projectId
@@ -303,6 +315,18 @@ final class PluginBridge {
                 let sessionId = try Self.text(input, "sessionId", max: 200), lane = try Self.lane(input)
                 _ = try ownSession(sessionId)
                 later(id) { [services] in ["turns": try await services.outline(sessionId: sessionId, lane: lane)] }
+            case .turnSummaries:
+                try Self.expectNoParams(params)
+                finish(id, .success(["enabled": services.turnSummariesEnabled]))
+            case .turnSummary:
+                let input = try Self.only(params, ["sessionId", "turn"])
+                let sessionId = try Self.text(input, "sessionId", max: 200)
+                let turn = try Self.text(input, "turn", max: 300)
+                _ = try ownSession(sessionId)
+                later(id) { [services] in
+                    let summary = try await services.turnSummary(sessionId: sessionId, turn: turn)
+                    return summary.map { ["summary": $0] } ?? [:]
+                }
             case .sessionsTimeline:
                 let input = try Self.only(params, ["sessionId", "lane", "from", "rows"])
                 let sessionId = try Self.text(input, "sessionId", max: 200), lane = try Self.lane(input)
@@ -340,6 +364,16 @@ final class PluginBridge {
                 guard services.context.projectId != nil else { throw PluginBridgeFailure(.forbidden, "This view has no project") }
                 services.openPath(path)
                 finish(id, .success(NSNull()))
+            case .openView:
+                let view = try Self.text(Self.only(params, ["viewId"]), "viewId", max: 200)
+                try requireInteraction()
+                try services.openPluginView(view)
+                finish(id, .success(NSNull()))
+            case .openAssistant:
+                try Self.expectNoParams(params)
+                try requireInteraction()
+                try services.openAssistant()
+                finish(id, .success(NSNull()))
             case .openExternal:
                 let value = try Self.text(Self.only(params, ["url"]), "url", max: PluginBridgeLimits.url)
                 guard let url = URL(string: value), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
@@ -354,6 +388,16 @@ final class PluginBridge {
                 let text = try Self.text(Self.only(params, ["text"]), "text", max: PluginBridgeLimits.text)
                 services.notify(method == .notifyError ? .error : .info, text)
                 finish(id, .success(NSNull()))
+            case .pluginQuery:
+                let input = try Self.only(params, ["id", "params"])
+                let query = try Self.text(input, "id", max: 200)
+                let parts = query.split(separator: "/", omittingEmptySubsequences: false)
+                guard grant.queries.contains(query), parts.count == 2, parts[0] == grant.packageId, !parts[1].isEmpty else {
+                    throw PluginBridgeFailure(.forbidden, "The package does not declare this query")
+                }
+                let arguments = input["params"] as? [String: Any]
+                if input["params"] != nil && arguments == nil { throw Self.invalid("params must be an object") }
+                later(id) { [services] in try await services.query(id: query, params: arguments) }
             case .executeCommand:
                 let input = try Self.only(params, ["id", "args"])
                 let command = try Self.text(input, "id", max: 200)

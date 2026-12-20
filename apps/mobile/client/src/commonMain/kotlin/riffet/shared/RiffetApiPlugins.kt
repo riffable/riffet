@@ -90,6 +90,8 @@ data class PluginMarketEntry(
     val trustedRequired: Boolean? = null,
     /** False when no release runs on this server. */
     val compatible: Boolean,
+    val group: String? = null,
+    val iconSvg: String? = null,
 )
 
 @Serializable

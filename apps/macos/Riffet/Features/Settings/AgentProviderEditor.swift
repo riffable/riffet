@@ -114,9 +114,9 @@ struct AgentProviderEditor: View {
         }
         do {
             let loaded = try await api.plugins()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, workbench.host.api === api else { return }
             plugins = loaded
-            PluginsStore.shared.update(loaded)
+            PluginsStore.shared.update(loaded, from: api)
             pluginsLoaded = true
         } catch {
             guard !Task.isCancelled else { return }

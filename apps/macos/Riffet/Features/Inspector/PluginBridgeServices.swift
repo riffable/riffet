@@ -13,12 +13,14 @@ final class WorkbenchPluginServices: PluginBridgeServices {
     var theme: PluginBridgeTheme
 
     private let workbench: Workbench
+    private let api: RiffetApi?
     private let base: String
     private let package: PluginWebPackage
     private weak var view: NSView?
 
     init(workbench: Workbench, base: String, package: PluginWebPackage, context: PluginBridgeContext, theme: PluginBridgeTheme) {
         self.workbench = workbench
+        self.api = workbench.host.api
         self.base = base
         self.package = package
         self.context = context
@@ -57,6 +59,17 @@ final class WorkbenchPluginServices: PluginBridgeServices {
         return (reply as? [String: Any])?["turns"] ?? []
     }
 
+    var turnSummariesEnabled: Bool { workbench.settings?.auxiliaryModels?.summary != nil }
+
+    func turnSummary(sessionId: String, turn: String) async throws -> String? {
+        guard let api, workbench.host.api === api, api.serverOf(objectId: sessionId) == nil else {
+            throw PluginBridgeFailure(.forbidden, "This view cannot query another server")
+        }
+        let summary = try await api.pluginTurnSummary(sessionId: sessionId, turn: turn)
+        guard workbench.host.api === api else { throw CancellationError() }
+        return summary
+    }
+
     func timeline(sessionId: String, lane: String, from: Int, rows: Int) async throws -> Any {
         try await read("/api/v3/sessions/\(Self.component(sessionId))/timeline?lane=\(Self.component(lane))&from=\(from)&rows=\(rows)&budget=\(PluginBridgeLimits.pageBytes)")
     }
@@ -69,6 +82,24 @@ final class WorkbenchPluginServices: PluginBridgeServices {
     var userIsInteracting: Bool {
         guard context.visible, let view, let window = view.window, !view.isHidden, let responder = window.firstResponder as? NSView else { return false }
         return responder === view || responder.isDescendant(of: view)
+    }
+
+    func openPluginView(_ id: String) throws {
+        guard let api, workbench.host.api === api, id.hasPrefix(package.id + "/"),
+              workbench.plugins.contains(where: { $0.enabled && $0.id == package.id && $0.declared?.views?.contains(where: { $0.id == id }) == true })
+        else { throw PluginBridgeFailure(.forbidden, "The package does not declare this view") }
+        guard workbench.currentProjectId == context.projectId, !workbench.inspectorUnavailable,
+              let tab = workbench.inspectorTab(panel: id) else {
+            throw PluginBridgeFailure(.notFound, "This view is not available here")
+        }
+        workbench.showInspector(tab)
+    }
+
+    func openAssistant() throws {
+        guard let api, workbench.host.api === api, let member = workbench.sortedTeamMembers.first else {
+            throw PluginBridgeFailure(.notFound, "No assistant is available here")
+        }
+        workbench.openMember(member)
     }
 
     func openSession(_ id: String) {
@@ -127,6 +158,30 @@ final class WorkbenchPluginServices: PluginBridgeServices {
         if tone == .error { content.sound = .default }
         let request = UNNotificationRequest(identifier: "plugin-notice." + package.id, content: content, trigger: nil)
         Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
+    func observePluginData(_ receive: @escaping (String?) -> Void, in subscriptions: FlowSubscriptions) {
+        guard let api, api === workbench.host.api, let server = workbench.host.plugins?.server(serverId: ""),
+              server.belongsTo(api: api) else { return }
+        subscriptions.observe(server.dataEvents) { [weak self] raw in
+            guard let self, self.workbench.host.api === api,
+                  let event = try? JSONSerialization.jsonObject(with: Data((raw as String).utf8)) as? [String: Any],
+                  event["pluginId"] as? String == self.package.id else { return }
+            receive(event["topic"] as? String)
+        }
+    }
+
+    func query(id: String, params: [String: Any]?) async throws -> Any {
+        // A package from the entry server has no grant for objects on a linked server.
+        guard let api, workbench.host.api === api, api.serverOf(objectId: context.projectId) == nil,
+              api.serverOf(objectId: context.sessionId) == nil else {
+            throw PluginBridgeFailure(.forbidden, "This view cannot query another server")
+        }
+        let input = try params.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        let result = try await api.queryPluginJson(queryId: id, paramsJson: input, projectId: context.projectId,
+                                                   sessionId: context.sessionId, locale: context.locale)
+        guard workbench.host.api === api else { throw CancellationError() }
+        return try JSONSerialization.jsonObject(with: Data(result.utf8), options: .fragmentsAllowed)
     }
 
     /// The command is the package's own, `<pluginId>/<name>` (the bridge has checked that). The server

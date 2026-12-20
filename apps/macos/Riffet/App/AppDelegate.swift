@@ -42,9 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppModel.shared.host.foreground = true
+            // Foregrounding refreshes loaded directories. Retry a failed initial read as well.
+            AppModel.shared.host.plugins?.server(serverId: "").plugins.ensureLoaded()
             AppPresence.refreshAppearanceAccess()
             MacDeviceService.shared.permissionsChanged()
-            PluginsStore.shared.appBecameActive()
             Task {
                 await AppModel.shared.checkService()
                 await AppModel.shared.redetectLocalServer()
@@ -56,7 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AppModel.shared.host.foreground = false
             AppModel.shared.host.appearanceForeground(active: false)
-            PluginsStore.shared.appResigned()
         }
     }
 

@@ -264,23 +264,23 @@ Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现�
 | `sessions.runs` | `{ sessionId, offset?, limit? }` | `BridgePage<BridgeRun>`（`{ items, next? }`） | `sessions.read`，限视图所属项目 |
 | `sessions.get` | `{ sessionId }` | 会话的 id、项目、标题、状态、后端、模型、模式、标签与时间 | `sessions.read`，限视图所属项目 |
 | `sessions.outline` | `{ sessionId, lane? }` | `{ turns }`（`TurnOutlineV3`） | 同上 |
-| `sessions.turnSummary` | `{ sessionId, turn }`（`turn` 为大纲里的键） | `{ summary? }`：已结束一轮的一句话结论，由「画布摘要」辅助模型首次请求时写出并保存；未选模型、该轮未结束或无答案时为空 | 同上；仅 Web 宿主 |
-| `sessions.turnSummaries` | 无 | `{ enabled }`：是否已选「画布摘要」模型 | 同上；仅 Web 宿主 |
+| `sessions.turnSummary` | `{ sessionId, turn }`（`turn` 为大纲里的键） | `{ summary? }`：已结束一轮的一句话结论，由「画布摘要」辅助模型首次请求时写出并保存；未选模型、该轮未结束或无答案时为空 | 同上；Web 和 Mac 宿主 |
+| `sessions.turnSummaries` | 无 | `{ enabled }`：是否已选「画布摘要」模型 | 同上；Web 和 Mac 宿主 |
 | `sessions.timeline` | `{ sessionId, lane?, from, rows? }` | 一页时间线行（含工具输入输出） | 同上 |
 | `files.read` | `{ path?, offset?, length? }`（`path` 缺省为上下文的文件，`length` 至多 512 KB） | `{ path, size, offset, data }`，`data` 为 base64；到文件末尾后为空 | 视图自己的文件不需要能力，项目里的其他文件要 `projects.read`；按用户自己的读取规则（项目外、凭据文件同样受限），经 `GET /api/projects/:id/file/raw` 的 Range 请求读取 |
 | `navigation.openSession` | `{ sessionId }` | `null` | 限视图所属项目；仅在用户操作过该视图之后（Web：`document.activeElement` 是该框架；Mac：视图可见且是或包含第一响应者），否则 `denied` |
 | `navigation.openPath` | `{ path }`（相对项目根，不含 `..`） | `null` | 同上 |
 | `navigation.openExternal` | `{ url }`（`http:` 或 `https:`，至多 2000 字符，不带用户名密码） | `null` | 视图的 `requires` 列出 `bridge.navigation.openExternal`，否则 `forbidden`；同样要求用户操作过该视图。Web 在新标签页打开（`noopener,noreferrer`，依赖用户在框架里的点击让浏览器放行），Mac 用默认浏览器。不在 `host.info.methods` 里的宿主视为不支持 |
-| `navigation.openView` | `{ viewId }` | `null` | Web，在用户操作后打开本包可用的主页面或侧栏视图 |
-| `navigation.openAssistant` | 无 | `null` | Web，在用户操作后打开入口服务器的个人助理 |
-| `plugin.query` | `{ id, params? }` | JSON 值 | Web，仅调用本包声明的查询；`plugin.data` 推送可选的 `topic`，视图据此重读 |
+| `navigation.openView` | `{ viewId }` | `null` | 用户操作后，Web 可打开本包的主页面或侧栏视图，Mac 可打开本包在当前项目可见的侧栏视图 |
+| `navigation.openAssistant` | 无 | `null` | 用户操作后，Web 和 Mac 打开入口服务器团队列表中的首位可用成员 |
+| `plugin.query` | `{ id, params? }` | JSON 值 | Web 和 Mac 只调用本包声明的查询，入口服务器的授权不能用于互联服务器的对象。`plugin.data` 只向所属插件推送可选的 `topic`，视图据此重读 |
 | `notify.info` / `notify.error` | `{ text }` | `null` | 无；提示前加包名 |
 | `commands.execute` | `{ id, args? }`（`args` 为名称到文本、数字或布尔值） | 服务端的 `CommandResult`（`done`、`open` 或 `task`） | 只限本包 `contributes.commands` 声明的命令（`id` 以 `<包 id>/` 开头）；宿主以视图的项目与会话经 `POST /api/integrations/:id/commands/:name` 执行，宿主不据结果自行跳转，由视图决定（可再调 `navigation.*`） |
 
 错误码：`invalid_request`、`unknown_method`、`invalid_params`、`denied`（缺能力）、`forbidden`、`not_found`（含别的项目的会话）、`rate_limited`、`too_large`、`unsupported`、`failed`。`sessions.read` 授予读取视图所属项目里会话的时间线行，行里有对话与工具输入输出，授权时按这个分量看。
 
 - 客户端：`packages/plugin-web/src/bridge-client.ts` 无依赖，随视图一起打包：`connect()` 返回连接，`call(method, params)` 带类型地调用，`on('context' | 'theme', fn)` 监听推送，主题变量默认写到文档根上，视图的 CSS 直接用 `var(--fg)`。协议类型（`BridgeMethods`、`BridgeEvents`、`BRIDGE_LIMITS`）从 `@riffet/plugin-web` 导出。样例：`examples/plugins/session-stats/`。
-- Mac：非内置包、声明 `web` 客户端、有 `webEntry`、侧栏位置的视图，在没有原生渲染器时用 `WKWebView` 承接（Mac 没有会话视图注册，只有侧栏）；内置的仅 Web 视图仍不可用。页面由 `riffet-plugin://<插件 id>/index.html` 的 scheme handler 提供，脚本经带令牌的客户端取回并校验 `integrity`；数据存储是非持久的，内容规则列表在没有 `network` 时拦截所有网络请求，除引导页外的导航一律拒绝。页内的垫片在文档开始时提供同样的端口语义（`MessageChannel` 一端留在页内，经 `WKScriptMessageHandler` 与 `evaluateJavaScript` 往返），所以同一个客户端不改就能用；引导页遵循与 Web 相同的握手协议，垫片只回应第一次，之后的握手不新建桥，限流与未完成计数不会被重置。请求的校验用 Swift 再实现一遍，调色板用同一套角色名推送。`navigation.*` 要求视图可见且是或包含窗口的第一响应者，否则 `denied`；长按链接预览关闭；`commands.execute` 经带令牌的客户端 POST 到命令路由。入口脚本的地址带 `?v=<入口 integrity，没有则包版本>`，升级后不会命中旧缓存。Mac 另按自己的桥协议版本（1）核对 `compatibility.web.range`（范围匹配与服务端的 `satisfies` 相同），不兼容的视图不提供，与服务端判 `ok: false` 同。
+- Mac：非内置包、声明 `web` 客户端、有 `webEntry`、位于侧栏或文件预览的视图，在没有原生渲染器时用 `WKWebView` 承接；内置的仅 Web 视图仍不可用。页面由 `riffet-plugin://<插件 id>/index.html` 的 scheme handler 提供，脚本经带令牌的客户端取回并校验 `integrity`；数据存储是非持久的，内容规则列表在没有 `network` 时拦截所有网络请求，除引导页外的导航一律拒绝。页内的垫片在文档开始时提供同样的端口语义（`MessageChannel` 一端留在页内，经 `WKScriptMessageHandler` 与 `evaluateJavaScript` 往返），所以同一个客户端不改就能用；引导页遵循与 Web 相同的握手协议，垫片只回应第一次，之后的握手不新建桥，限流与未完成计数不会被重置。请求的校验用 Swift 再实现一遍，调色板用同一套角色名推送。`navigation.*` 要求视图可见且是或包含窗口的第一响应者，否则 `denied`；长按链接预览关闭；`commands.execute` 经带令牌的客户端 POST 到命令路由。入口脚本的地址带 `?v=<入口 integrity，没有则包版本>`，升级后不会命中旧缓存。Mac 另按自己的桥协议版本（1）核对 `compatibility.web.range`（范围匹配与服务端的 `satisfies` 相同），不兼容的视图不提供，与服务端判 `ok: false` 同。
 
 ## 助理扩展点
 

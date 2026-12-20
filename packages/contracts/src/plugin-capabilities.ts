@@ -64,7 +64,8 @@ const WEB_BRIDGE = bridge([
 /** The bridge methods the Mac's `WKWebView` shim serves (`PluginBridgeMethod` in `apps/macos/Riffet/Features/Inspector/PluginBridge.swift`). */
 const MACOS_BRIDGE = bridge([
   'host.info', 'projects.list', 'sessions.list', 'sessions.runs', 'context.get', 'theme.get', 'sessions.get', 'sessions.outline',
-  'sessions.timeline', 'navigation.openSession', 'navigation.openPath', 'navigation.openExternal', 'notify.info', 'notify.error', 'commands.execute',
+  'sessions.turnSummary', 'sessions.turnSummaries', 'sessions.timeline', 'files.read', 'plugin.query', 'navigation.openSession',
+  'navigation.openPath', 'navigation.openView', 'navigation.openAssistant', 'navigation.openExternal', 'notify.info', 'notify.error', 'commands.execute',
 ]);
 
 /** The bridge methods Android and iOS isolated WebView hosts serve (`PluginBridgeDispatcher` in `apps/mobile/client`). */
@@ -98,7 +99,10 @@ const WEB: readonly string[] = [
 const MACOS: readonly string[] = [
   ...(['list', 'detail', 'form', 'tasks'] as const).map(pluginCapability.renderer),
   pluginCapability.location('sidebar'),
+  pluginCapability.location('file'),
   pluginCapability.location('settings'),
+  PLUGIN_CAPABILITY_APPROVAL,
+  PLUGIN_CAPABILITY_ICON_PATHS,
   pluginCapability.page('meter'), pluginCapability.page('link'), PLUGIN_CAPABILITY_SUBPAGE,
   pluginCapability.commandMenu('message'),
   ...PLUGIN_COMMAND_RESULT_KINDS.map(pluginCapability.commandResult),

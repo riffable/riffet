@@ -4,51 +4,44 @@ import RiffetKit
 
 /// The current server's plugins, shared by every window.
 ///
-/// One list per connection instead of one per workbench: a window opened later sees the same plugins
-/// as the main one, and a change settings read reaches all of them. The Mac does not follow the
-/// server's list stream, so the list is read again when the app becomes active, now and then while it
-/// stays active, and whenever a settings page hands over a fresher copy. The appearance catalog depends
-/// on which plugins are on, so it is read in the same moments.
+/// MacHost owns the directory and refreshes it on integrations events and foregrounding.
+/// This mirror also accepts the inventory returned to an editor on the same connection.
 @MainActor
 @Observable
 final class PluginsStore {
     static let shared = PluginsStore()
 
-    private static let interval: TimeInterval = 60
+    @ObservationIgnored private let subscriptions = FlowSubscriptions()
 
     private(set) var items: [PluginDescriptor] = []
     /// Changes with `items`; what is derived from the list (a project's types) is keyed on it.
     private(set) var revision = 0
     /// Plugin Agents' declared icons as paths (`/api/agent-icons/:id?format=paths`), only for Agents `items`
-    /// declares one for; dropped whenever the list or the server changes.
+    /// declares one for; invalidated when the icon declarations or server change.
     private(set) var agentIcons: [String: IconPaths] = [:]
     @ObservationIgnored private var requestedIcons: Set<String> = []
 
     @ObservationIgnored private var api: RiffetApi?
-    @ObservationIgnored private var attachedServer: String?
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var timer: Timer?
 
     private init() {}
 
-    /// Points the store at one server. Another server's plugins are not kept.
-    func attach(api: RiffetApi, serverKey: String) {
-        if attachedServer != serverKey, !items.isEmpty {
-            items = []
-            revision += 1
-            dropAgentIcons()
-        }
-        attachedServer = serverKey
+    /// A reconnect can change the grants even when the server address stays the same.
+    func attach(api: RiffetApi, directory: PluginDirectoryStore) {
+        detach()
         self.api = api
-        generation += 1
-        let generation = self.generation
-        Task { await load(api: api, generation: generation) }
+        subscriptions.observe(directory.state) { [weak self] state in
+            guard let self, self.api === api, state.loaded, !state.loading, state.error == nil else { return }
+            self.update(state.plugins, from: api)
+        }
+        directory.ensureLoaded()
     }
 
     func detach() {
+        subscriptions.cancelAll()
+        if !items.isEmpty { items = []; revision += 1 }
         generation += 1
         api = nil
-        attachedServer = nil
         dropAgentIcons()
     }
 
@@ -69,42 +62,23 @@ final class PluginsStore {
         requestedIcons = []
     }
 
-    /// Reads the cached list (not a fresh detection) and the appearance catalog again.
-    func refresh() {
-        guard let api else { return }
-        let generation = self.generation
-        Task { await load(api: api, generation: generation) }
-    }
-
-    /// A settings page read the list itself; its copy replaces this one.
-    func update(_ loaded: [PluginDescriptor]) {
-        set(loaded)
-        AppearanceStore.shared.refresh()
-    }
-
-    func appBecameActive() {
-        refresh()
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-    }
-
-    func appResigned() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    private func load(api: RiffetApi, generation: Int) async {
-        guard let loaded = try? await api.plugins(), generation == self.generation else { return }
-        set(loaded)
-        AppearanceStore.shared.refresh()
-    }
-
-    private func set(_ loaded: [PluginDescriptor]) {
-        guard loaded != items else { return }
+    func update(_ loaded: [PluginDescriptor], from api: RiffetApi) {
+        guard self.api === api, loaded != items else { return }
+        // A toggle must not remove every Agent icon or reapply an unrelated theme.
+        let before = items
         items = loaded
         revision += 1
-        dropAgentIcons()
+        if before.filter({ $0.declared?.appearance != nil }) != loaded.filter({ $0.declared?.appearance != nil }) {
+            AppearanceStore.shared.refresh()
+        }
+        let sources = loaded.filter { $0.declared?.agentBackends != nil }
+        let sameIcons = before.filter { $0.declared?.agentBackends != nil }.elementsEqual(sources) {
+            $0.id == $1.id && $0.version == $1.version && $0.source == $1.source &&
+                $0.declared?.agentBackends == $1.declared?.agentBackends
+        }
+        if !sameIcons {
+            generation += 1
+            dropAgentIcons()
+        }
     }
 }

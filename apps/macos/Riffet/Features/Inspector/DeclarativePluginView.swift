@@ -6,6 +6,7 @@ struct DeclarativePluginView: View {
     let workbench: Workbench
     let project: Project
     let declaration: ViewDeclaration
+    @Environment(\.palette) private var palette
     @State private var values: [String: String] = [:]
 
     private var renderer: ViewRenderer? { declaration.renderer }
@@ -33,8 +34,8 @@ struct DeclarativePluginView: View {
                         ForEach(renderer.items, id: \.id) { item in
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 if let command = item.command { Button(label(item.title)) { execute(command, args: item.argumentValues()) }.buttonStyle(.riffetLink) }
-                                else { Text(label(item.title)).font(.callout) }
-                                if let description = item.description_ { Text(label(description)).font(.caption).foregroundStyle(.secondary) }
+                                else { Text(label(item.title)).font(RiffetFont.label) }
+                                if let description = item.description_ { Text(label(description)).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                             }
                         }
                     case "detail":
@@ -58,7 +59,7 @@ struct DeclarativePluginView: View {
                             execute(renderer.command, args: Dictionary(uniqueKeysWithValues: renderer.fields.map { ($0.key, values[$0.key] ?? $0.initialValue()) }))
                         }.buttonStyle(SolidButtonStyle(kind: .primary)).disabled(renderer.fields.contains { $0.required && (values[$0.key] ?? $0.initialValue()).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                     default:
-                        Text("当前客户端版本不兼容").foregroundStyle(.secondary)
+                        Text("当前客户端版本不兼容").foregroundStyle(palette.fg3)
                     }
                 }
             }.padding(Space.md).frame(maxWidth: .infinity, alignment: .leading)
@@ -73,30 +74,49 @@ struct PluginViewActivation: View {
     let viewId: String
     let content: AnyView
     @Environment(\.inspectorPanelVisible) private var visible
+    @Environment(\.palette) private var palette
     @State private var ready = false
     @State private var failure: String?
-    private var lifecycle: String {
-        let plugin = workbench.plugins.first { $0.id == pluginId }
-        return (workbench.host.api?.baseUrl ?? "") + String(visible) + (plugin?.activation?.state ?? "") + String(plugin?.active?.boolValue ?? true)
+    private struct ActivationKey: Equatable {
+        let connection: ObjectIdentifier?
+        let view: String
+        let visible: Bool
+        let package: String?
+        let version: String?
+        let active: Bool
+        let activation: PluginActivationState?
     }
+
+    private var lifecycle: ActivationKey {
+        let plugin = workbench.plugins.first { $0.id == pluginId && $0.enabled }
+        return ActivationKey(connection: workbench.host.api.map(ObjectIdentifier.init), view: viewId, visible: visible,
+                             package: plugin.map { PluginManagementStore.key($0) }, version: plugin?.version,
+                             active: plugin?.active?.boolValue ?? true, activation: plugin?.activation)
+    }
+
     var body: some View {
+        let key = lifecycle
         Group {
-            if let failure { Text(failure).font(.callout).foregroundStyle(.secondary) }
+            if let failure { Text(failure).font(RiffetFont.label).foregroundStyle(palette.fg3) }
             else if ready { content }
             else { Spinner(size: .small) }
-        }.task(id: lifecycle) {
-            guard visible else { return }
+        }.task(id: key) {
+            guard key.visible, key == lifecycle else { return }
             failure = nil
-            guard let plugin = workbench.plugins.first(where: { $0.id == pluginId }), plugin.enabled else { return }
-            if plugin.active?.boolValue != false || plugin.activation?.events.contains("view") != true { ready = true; return }
+            guard let plugin = workbench.plugins.first(where: { $0.id == pluginId && $0.enabled }) else { ready = false; return }
+            if key.active || key.activation?.events.contains("view") != true { ready = true; return }
             ready = false
             do {
                 guard let api = workbench.host.api else { return }
                 let activated = try await api.activatePluginView(id: pluginId, viewId: viewId)
-                guard !Task.isCancelled else { return }
-                PluginsStore.shared.update(workbench.plugins.map { $0.id == pluginId ? activated : $0 })
+                guard !Task.isCancelled, key == lifecycle else { return }
+                // A status-only refresh can replace the descriptor during activation.
+                // Keep the fresher directory and still finish opening this view.
+                if workbench.plugins.contains(plugin) {
+                    PluginsStore.shared.update(workbench.plugins.map { $0 == plugin ? activated : $0 }, from: api)
+                }
                 ready = true
-            } catch { if !Task.isCancelled { failure = error.riffetMessage } }
+            } catch { if !Task.isCancelled, key == lifecycle { failure = error.riffetMessage } }
         }
     }
 }

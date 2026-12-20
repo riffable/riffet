@@ -505,7 +505,9 @@ final class AppModel {
         if let api = host.api {
             theme.attach(api: api, serverKey: base)
             AppearanceStore.shared.attach(api: api, serverKey: base)
-            PluginsStore.shared.attach(api: api, serverKey: base)
+            if let directory = host.plugins?.server(serverId: "").plugins {
+                PluginsStore.shared.attach(api: api, directory: directory)
+            }
         }
         shell?.close()
         let next = Workbench(store: store, host: host, baseURL: url, local: local)

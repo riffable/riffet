@@ -79,11 +79,12 @@ struct PluginPageForm: View {
                     Button { subpages.removeLast() } label: {
                         Label("返回", icon: "chevron.left")
                     }
+                    .buttonStyle(.riffetLink)
                     .disabled(model.busy)
                 }
             }
             if let text = model.error ?? model.message {
-                Section { Text(text).font(.callout).foregroundStyle(model.error == nil ? palette.fg3 : palette.danger).textSelection(.enabled) }
+                Section { Text(text).font(RiffetFont.label).foregroundStyle(model.error == nil ? palette.fg3 : palette.danger).textSelection(.enabled) }
             }
             if model.path == path, let page = model.page {
                 ForEach(page.sections, id: \.id) { section in
@@ -94,7 +95,7 @@ struct PluginPageForm: View {
                     } header: {
                         if let title = section.title { SettingsSectionHeader(title: title) }
                     } footer: {
-                        if let footer = section.footer { Text(footer).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3) }
+                        if let footer = section.footer { Text(footer).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                     }
                 }
             } else if model.error == nil {
@@ -196,7 +197,7 @@ private struct PluginPageRow: View {
         case "row":
             SettingsRow(item.label, detail: item.detail) {
                 HStack(spacing: Space.md) {
-                    if let value = item.value { Text(value).font(.riffet(size: S(13))).monospacedDigit().foregroundStyle(palette.fg2) }
+                    if let value = item.value { Text(value).font(RiffetFont.label).monospacedDigit().foregroundStyle(palette.fg2) }
                     ForEach(Array(item.buttons.enumerated()), id: \.offset) { _, button in pageButton(button) }
                 }
             }
@@ -227,7 +228,7 @@ private struct PluginPageRow: View {
 
     @ViewBuilder private var choice: some View {
         if item.label != heading {
-            Text(item.label).font(.riffet(size: S(13))).foregroundStyle(palette.fg)
+            Text(item.label).font(RiffetFont.label).foregroundStyle(palette.fg)
         }
         ForEach(item.options, id: \.value) { option in
             let selected = option.value == item.value
@@ -240,7 +241,7 @@ private struct PluginPageRow: View {
                             .foregroundStyle(selected ? palette.accent : palette.fg3)
                         Text(option.label).foregroundStyle(palette.fg)
                         Spacer(minLength: Space.md)
-                        if let detail = option.detail { Text(detail).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3) }
+                        if let detail = option.detail { Text(detail).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                     }
                     .contentShape(Rectangle())
                 }
@@ -254,7 +255,7 @@ private struct PluginPageRow: View {
     }
 
     private func pageButton(_ button: PluginPageButton) -> some View {
-        Button(button.label) { press(button) }.controlSize(.small).disabled(locked || button.disabled)
+        Button(button.label) { press(button) }.buttonStyle(SolidButtonStyle(kind: button.destructive ? .danger : .secondary)).controlSize(.small).disabled(locked || button.disabled)
     }
 }
 
@@ -278,7 +279,7 @@ private struct PluginPageTextRow: View {
                 }
                 .textFieldStyle(RiffetFieldStyle()).labelsHidden().frame(maxWidth: 320)
                 .focused($focused).onSubmit(commit).disabled(locked)
-                if item.secret && item.set { Button("清除") { set(.text(item.key ?? "", nil)) }.controlSize(.small).disabled(locked) }
+                if item.secret && item.set { Button("清除") { set(.text(item.key ?? "", nil)) }.buttonStyle(SolidButtonStyle(kind: .secondary)).controlSize(.small).disabled(locked) }
             }
         }
         .onAppear { if !item.secret { draft = item.value ?? "" } }
@@ -308,10 +309,10 @@ private struct PluginPageListRow: View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 ForEach(item.values, id: \.self) { value in
                     HStack {
-                        Text(value).font(.riffet(size: S(13))).foregroundStyle(palette.fg).textSelection(.enabled)
+                        Text(value).font(RiffetFont.label).foregroundStyle(palette.fg).textSelection(.enabled)
                         Spacer()
                         Button { set(.list(item.key ?? "", item.values.filter { $0 != value })) } label: {
-                            Image(icon: "xmark").font(.riffet(size: S(10), weight: .semibold))
+                            Image(icon: "xmark").font(RiffetFont.footnote)
                         }
                         .buttonStyle(IconButtonStyle(size: 20)).disabled(locked)
                         .tip(String(localized: "移除 \(value)")).accessibilityLabel(String(localized: "移除 \(value)"))

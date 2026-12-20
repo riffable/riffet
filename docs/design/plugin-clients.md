@@ -13,11 +13,11 @@
 | Agent（`agentBackends`） | 完整 | 完整 | 不声明 `plugin-agents`，服务端隐藏插件 Agent | 同 Android |
 | 外观资源（`appearance`） | 完整 | 字体、背景 | 配色、字体、背景、图标包 | 部分 |
 | 辅助模型（`modelUses`）、工具组（`agentTools`） | 完整 | 完整 | 完整 | 完整 |
-| 插件审批（`/api/plugin-approvals`） | 收件箱 | 无 | 无 | 只有推送 |
+| 插件审批（`/api/plugin-approvals`） | 收件箱 | 收件箱与菜单栏 | 无 | 只有推送 |
 | 插件页（`page`） | 全部条目种类与子页 | 6 种基础条目、额度条、链接与子页 | 全部条目种类与子页 | 同 Android |
-| 声明式视图（`renderer`） | `list` `form` `detail` `tasks` `page` | `list` `form` `detail` `tasks`，只在 `sidebar` | 无 | 无 |
-| 命令（`commands`） | 命令面板、快捷键、`message`、`selection` | `message` | 无 | 无 |
-| 代码视图（网页入口） | iframe 隔离视图与内置应用内模块 | 侧栏的隔离视图（`WKWebView`） | 无 | 无 |
+| 声明式视图（`renderer`） | `list` `form` `detail` `tasks` `page` | `list` `form` `detail` `tasks`，在 `sidebar` 和 `file` | 无 | 无 |
+| 命令（`commands`） | 命令面板、快捷键、`message`、`selection` | 命令面板、快捷键、`message` | 无 | 无 |
+| 代码视图（网页入口） | iframe 隔离视图与内置应用内模块 | 侧栏和文件预览的隔离视图（`WKWebView`） | 无 | 无 |
 
 三个原生客户端共用 Kotlin 的 `client` 模块（网络、数据结构、状态）。Android 的界面是 Compose（`apps/mobile/shared`），iPhone 是 SwiftUI（`apps/mobile/iosApp`），Mac 是 SwiftUI 与 AppKit（`apps/macos`）。
 
@@ -47,7 +47,7 @@
 | **L0 声明** | Agent、模型源、分享目标、头像风格、语音识别、工具组、辅助模型、外观、命令、审批 | 宿主在已有的位置绘制这些对象 | 全部 |
 | **L1 插件页** | `PluginPage`：状态、设置、汇总、对象列表、子页 | 宿主用原生控件绘制；客户端不认识的条目种类由服务端降级为 `row` | 全部（Mac 冻结在 6 种基础条目） |
 | **L2 声明式视图** | `renderer` 为 `list`、`detail`、`form`、`tasks`、`page` 的视图 | 宿主绘制 | 声明了对应能力的客户端 |
-| **L3 代码视图** | 网页入口：Web 的 iframe 隔离视图、内置插件的应用内模块、Mac 的 `WKWebView` | 插件自己的代码 | Web；Mac 只在侧栏。手机目前不画，前提见 §10 |
+| **L3 代码视图** | 网页入口：Web 的 iframe 隔离视图、内置插件的应用内模块、Mac 的 `WKWebView` | 插件自己的代码 | Web；Mac 在侧栏和文件预览中。手机目前不画，前提见 §10 |
 
 选择顺序沿用[插件界面](system/plugins.md) §1，补两条：
 
@@ -102,7 +102,7 @@
 | `session-view` | 与对话、终端并列 | 不承载 | 会话详情里的一行，点开推入整页 |
 | `sidebar` | 辅助侧栏页签 | 辅助侧栏页签 | 按实例：`per-session` 进会话详情，`per-project` 进项目页，`single` 进插件列表 |
 | `panel` | 保留 | 保留 | 不承载 |
-| `file` | 文件视图的「更多操作」 | 不承载 | 文件查看的「更多」，在 L2 之后 |
+| `file` | 文件视图的「更多操作」 | 文件预览的「更多操作」 | 文件查看的「更多」，在 L2 之后 |
 | `settings` | 插件详情的页签 | 已注册的原生渲染器 | 只承载内置入口，同 Web |
 
 客户端不承载某个位置时，就不在能力集里声明这个 `location.*`。只在这个位置出现的视图由服务端过滤掉。
@@ -172,7 +172,7 @@ Android（Compose）和 iPhone（SwiftUI）各画一次，组件取自各端已�
 
 ### 5.3 Mac
 
-- 发送能力集，对应它已经实现的能力。
+- 发送能力集，对应它已经实现的能力。声明式视图按位置和渲染器筛选，代码视图另查 `clients`。侧栏与文件预览按插件声明接收数据更新，视图关闭后停止订阅。
 - 插件 Agent、审批共用 §5.1 的数据层。审批属于 Mac 的系统能力（通知与审批），补齐原生实现。
 - 插件页按 M 类冻结：只靠服务端降级获得新内容，不新增条目种类。
 - `renderer: page`、`session-view` 不补。

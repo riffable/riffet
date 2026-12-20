@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- The Mac plugin center groups installed and available plugins by purpose. Switch plugins on or off without dimming the page. Both detail views now render Markdown tables and code blocks. Mac Markdown tables use row separators and skip empty headers.
 - Agent collaboration (Flows, Agent Calls, and Rooms) now pushes live status updates over the workbench stream instead of polling. In Web Flows, step details embed the live participant conversation for streaming output, tool activity, inline approvals, and steering, add a worktree merge and cleanup panel, support deep links, allow attachments and references when starting a flow, and highlight active edges, step states, and upstream dependencies on the canvas. Steps also support configurable timeouts and structured verdict reporting, while Mac, Android, and iPhone gain inline call cards, call delivery parsing, mobile stage-grouped flow tracking with in-place decisions, and iPhone `@Agent` mention chips with per-mention model selection.
 - Team members no longer split into continuous and fresh modes or a single main conversation. Every member can run multiple parallel conversations with independent titles and shared memory, and Android and iPhone let you view, switch, and start new conversations for any member.
 - Flow step conversations appear in the web sidebar while open. Add one to the conversation list or pin it to keep it there.
@@ -46,6 +47,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Mac, updating a plugin keeps your place in the list. Plugin details keep the title and Close button visible in short windows. You can check for updates from Installed and use compatible file previews and live plugin panels.
 - Fixed crashes on Mac, Android, and iPhone when displaying long, truncated Agent replies, complex commands, or long error messages. Mac also handles damaged session references and duplicate plugin form fields safely.
 - Dragging a floating panel over the Mac title bar now moves only the panel. Typing a custom answer to an Agent question highlights just the input field.
 - Fixed a Mac crash when hovering over the sidebar button after collapsing the sidebar.
