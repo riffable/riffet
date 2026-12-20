@@ -47,7 +47,10 @@ import riffet.ui.design.GroupSpacer
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.pickers.PickerNavRow
 import riffet.ui.pickers.PickerOverlay
+import riffet.ui.pickers.SheetInset
+import riffet.ui.pickers.ToggleRow
 import riffet.ui.platform.ApprovalVerification
 import riffet.ui.platform.VerificationAvailability
 import riffet.ui.platform.approvalVerificationAvailability
@@ -327,34 +330,37 @@ private fun ReflexRulesGroup(state: riffet.shared.DevicePlatformState, platform:
             title = stringResource(Res.string.settings_device_reflex_rules),
             onDismiss = { showRules = false },
         ) {
+            val metrics = LocalInterfaceStyle.current.metrics
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(bottom = metrics.controlInset),
             ) {
                 if (state.reflexRules.isEmpty()) {
-                    Group { GroupRow(stringResource(Res.string.settings_device_reflex_empty)) }
+                    Text(
+                        stringResource(Res.string.settings_device_reflex_empty),
+                        style = LocalRiffetTypography.current.body,
+                        color = LocalRiffetColors.current.fg3,
+                        modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset),
+                    )
                 } else {
-                    Group {
-                        state.reflexRules.forEach { rule ->
-                            val scopeHint = rule.appIds.take(2).joinToString(", ").ifBlank { "*" }
-                            if (!rule.approvedByOwner) {
-                                GroupRow(
-                                    rule.name,
-                                    subtitle = scopeHint,
-                                    value = stringResource(Res.string.settings_device_reflex_approve),
-                                    chevron = true,
-                                    onClick = { platform.approveReflexRule(rule.id, true) },
-                                )
-                            } else {
-                                SettingsSwitchRow(
-                                    rule.name,
-                                    scopeHint,
-                                    checked = rule.enabled,
-                                    onCheckedChange = { enabled -> platform.approveReflexRule(rule.id, enabled) },
-                                )
-                            }
+                    state.reflexRules.forEach { rule ->
+                        val scopeHint = rule.appIds.take(2).joinToString(", ").ifBlank { "*" }
+                        if (!rule.approvedByOwner) {
+                            PickerNavRow(
+                                label = rule.name,
+                                value = stringResource(Res.string.settings_device_reflex_approve),
+                                hint = scopeHint,
+                                onClick = { platform.approveReflexRule(rule.id, true) },
+                            )
+                        } else {
+                            ToggleRow(
+                                label = rule.name,
+                                on = rule.enabled,
+                                onToggle = { enabled -> platform.approveReflexRule(rule.id, enabled) },
+                                hint = scopeHint,
+                            )
                         }
                     }
                 }

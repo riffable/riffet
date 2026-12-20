@@ -465,8 +465,10 @@ internal fun PaneMoreSheet(
                 Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
             }
         }
-        content(act)
-        Spacer(Modifier.height(metrics.controlInset / 2))
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            content(act)
+            Spacer(Modifier.height(metrics.controlInset / 2))
+        }
     }
 }
 

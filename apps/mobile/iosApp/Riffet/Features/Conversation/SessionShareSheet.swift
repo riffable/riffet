@@ -62,6 +62,7 @@ struct SessionShareSheet: View {
                 Text(String(localized: "平台确认取消后，链接才会失效。", bundle: .riffet))
             }
         }
+        .interactiveDismissDisabled(model.draft != nil)
         .task { await model.load() }
         .task(id: model.operation) {
             while model.pending {

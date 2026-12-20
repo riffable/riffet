@@ -113,6 +113,7 @@ import riffet.ui.pairing.displayServerAddress
 import riffet.ui.pickers.LOW_QUOTA_LEFT
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.RiffetMenuSeparator
+import riffet.ui.pickers.SheetActionRow
 import riffet.ui.pickers.planName
 import riffet.ui.pickers.remainingPercent
 import riffet.ui.pickers.tightestWindow
@@ -267,18 +268,22 @@ private fun Favorites(api: RiffetApi, onFavorite: (FolderFavorite) -> Unit) {
         )
     }
     if (favoritesOpen && favorites.isNotEmpty()) PickerOverlay(title = stringResource(Res.string.drawer_favorites), onDismiss = { favoritesOpen = false }) {
-        Group { FavoriteRows(favorites) { favoritesOpen = false; onFavorite(it) } }
+        val metrics = LocalInterfaceStyle.current.metrics
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset / 2)) {
+            FavoriteRows(favorites) { favoritesOpen = false; onFavorite(it) }
+        }
     }
 }
 
 @Composable
 private fun FavoriteRows(favorites: List<FolderFavorite>, onFavorite: (FolderFavorite) -> Unit) {
     favorites.forEach { favorite ->
-        GroupRow(
-            title = favoriteName(favorite),
-            subtitle = favorite.path,
-            leading = { PaneIcon(RiffetIcons.Folder) },
-        ) { onFavorite(favorite) }
+        SheetActionRow(
+            label = favoriteName(favorite),
+            icon = RiffetIcons.Folder,
+            description = favorite.path,
+            onClick = { onFavorite(favorite) },
+        )
     }
 }
 

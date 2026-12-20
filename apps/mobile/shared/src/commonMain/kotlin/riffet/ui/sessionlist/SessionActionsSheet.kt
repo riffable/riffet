@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -117,26 +119,28 @@ internal fun SessionActionsSheet(
                         Icon(RiffetIcons.Close, stringResource(Res.string.pickers_close), Modifier.size(metrics.iconSize), tint = colors.fg3)
                     }
                 }
-                if (task != null && onTaskStatus != null) {
-                    TaskStatusActionRow(task = task, onClick = { pickingTaskStatus = true })
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    if (task != null && onTaskStatus != null) {
+                        TaskStatusActionRow(task = task, onClick = { pickingTaskStatus = true })
+                    }
+                    SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, onClick = { act(onRename) })
+                    SheetActionRow(
+                        stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
+                        if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
+                        onClick = { act { onPin(!pinned) } },
+                    )
+                    SheetActionRow(
+                        stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
+                        if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
+                        onClick = { act { onArchive(!archived) } },
+                    )
+                    if (onDelete != null) {
+                        RiffetMenuSeparator()
+                        SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
+                            onClick = { act(onDelete) })
+                    }
+                    Spacer(Modifier.height(metrics.controlInset / 2))
                 }
-                SheetActionRow(stringResource(Res.string.session_rename), RiffetIcons.Pencil, onClick = { act(onRename) })
-                SheetActionRow(
-                    stringResource(if (pinned) Res.string.session_unpin else Res.string.session_pin),
-                    if (pinned) RiffetIcons.PinOff else RiffetIcons.Pin,
-                    onClick = { act { onPin(!pinned) } },
-                )
-                SheetActionRow(
-                    stringResource(if (archived) Res.string.session_restore else Res.string.session_archive),
-                    if (archived) RiffetIcons.ArchiveRestore else RiffetIcons.Archive,
-                    onClick = { act { onArchive(!archived) } },
-                )
-                if (onDelete != null) {
-                    RiffetMenuSeparator()
-                    SheetActionRow(stringResource(Res.string.session_delete_menu), RiffetIcons.Trash, danger = true, enabled = deleteEnabled,
-                        onClick = { act(onDelete) })
-                }
-                Spacer(Modifier.height(metrics.controlInset / 2))
             }
         }
     }

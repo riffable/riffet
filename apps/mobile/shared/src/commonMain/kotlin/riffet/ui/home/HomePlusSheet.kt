@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -69,7 +71,7 @@ internal fun HomePlusSheet(
         val typography = LocalRiffetTypography.current
         val act: (() -> Unit) -> Unit = { action -> action(); host?.dismiss?.invoke() }
         PickerPage(title = title) {
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 val attach = buildList {
                     onPhotos?.let { add(PaneAction(RiffetIcons.Image, stringResource(Res.string.home_plus_photos), enabled = !uploading) { act(it) }) }
                     onFiles?.let { add(PaneAction(RiffetIcons.FileText, stringResource(Res.string.session_files), enabled = !uploading) { act(it) }) }

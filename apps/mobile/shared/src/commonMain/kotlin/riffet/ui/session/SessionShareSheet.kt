@@ -1,26 +1,32 @@
 package riffet.ui.session
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,6 +43,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -45,28 +52,37 @@ import riffet.contracts.ShareDraft
 import riffet.contracts.SessionShare
 import riffet.shared.RiffetApi
 import riffet.shared.localizedWarnings
+import riffet.ui.design.ChipItem
+import riffet.ui.design.ChipRow
 import riffet.ui.design.ConfirmDialog
-import riffet.ui.design.Group
-import riffet.ui.design.GroupRow
-import riffet.ui.design.GroupTitle
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetCheckbox
-import riffet.ui.design.RiffetRadioButton
-import riffet.ui.design.RiffetSwitch
+import riffet.ui.design.RiffetMaterialWindow
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.design.Spinner
+import riffet.ui.design.materialContentBackground
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.LocalTabMenu
+import riffet.ui.page.PageBarAction
+import riffet.ui.page.PageTopBar
+import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerOverlay
-import riffet.ui.settings.PageBanner
+import riffet.ui.pickers.SectionLabel
+import riffet.ui.pickers.SheetInset
+import riffet.ui.pickers.SheetNotice
+import riffet.ui.pickers.ToggleRow
 import riffet.ui.settings.SettingsNoticeKind
+import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.formatDateTime
+import riffet.ui.timeline.viewerDialogProperties
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.pickers_close
 import riffet_mobile.shared.generated.resources.session_share_author
 import riffet_mobile.shared.generated.resources.session_share_back
 import riffet_mobile.shared.generated.resources.session_share_captured_at
@@ -183,35 +199,39 @@ internal fun SessionShareSheet(
         snackbar?.show(copiedLabel)
     }
 
-    PickerOverlay(
-        title = stringResource(Res.string.session_share_title),
-        subtitle = sessionTitle,
-        onDismiss = onDismiss,
-        fullHeight = true,
-        onBack = if (state.draft != null) ({ controller.backToForm() }) else null,
-    ) {
-        if (state.loading && state.status == null) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Spinner(18.dp)
-                    Text(stringResource(Res.string.session_share_loading_status), style = LocalRiffetTypography.current.body, color = LocalRiffetColors.current.fg3)
+    if (state.draft != null) {
+        // Full-page reader: a WebView inside a draggable bottom sheet fights vertical swipe-to-dismiss
+        // and only gets a slice of screen height. Giving the frozen preview its own edge-to-edge page
+        // lets scrolling stay native while back returns to the share form.
+        SessionSharePreviewScreen(
+            sessionTitle = sessionTitle,
+            controller = controller,
+            state = state,
+            onBack = { if (!state.busy) controller.backToForm() },
+            onClose = { if (!state.busy) onDismiss() },
+            onPublishRequest = { confirmPublish = true },
+        )
+    } else {
+        PickerOverlay(
+            title = stringResource(Res.string.session_share_title),
+            subtitle = sessionTitle,
+            onDismiss = onDismiss,
+            fullHeight = false,
+        ) {
+            if (state.loading && state.status == null) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 180.dp), contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Spinner(18.dp)
+                        Text(stringResource(Res.string.session_share_loading_status), style = LocalRiffetTypography.current.body, color = LocalRiffetColors.current.fg3)
+                    }
                 }
+                return@PickerOverlay
             }
-            return@PickerOverlay
-        }
 
-        if (state.draft != null) {
-            SessionShareDraftPhase(
-                controller = controller,
-                state = state,
-                modifier = Modifier.weight(1f),
-                onPublishRequest = { confirmPublish = true },
-            )
-        } else {
             SessionShareFormPhase(
                 controller = controller,
                 state = state,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f, fill = false),
                 onCopyLink = copyLink,
                 onOpenLink = { url -> uriHandler.openUri(url) },
                 onRevokeRequest = { confirmRevoke = true },
@@ -265,7 +285,6 @@ private fun SessionShareFormPhase(
 ) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    val surfaces = LocalRiffetSurfaces.current
     val metrics = LocalInterfaceStyle.current.metrics
     val scroll = rememberScrollState()
     val published = state.share?.takeIf { it.state == "published" && !it.url.isNullOrBlank() }
@@ -273,63 +292,67 @@ private fun SessionShareFormPhase(
     val actions = state.actions
 
     Column(modifier.fillMaxWidth().verticalScroll(scroll)) {
-        Column(Modifier.padding(horizontal = metrics.pageInset, vertical = metrics.sectionGap / 2), verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)) {
-            if (state.draftBusy) {
+        if (state.draftBusy) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset / 2)) {
                 SessionShareProgressLine(state.draftStage)
             }
-            state.error?.takeIf { it.isNotBlank() }?.let { error ->
-                PageBanner(error, SettingsNoticeKind.ERROR)
-            } ?: state.error?.let {
-                PageBanner(stringResource(Res.string.session_share_generic_error), SettingsNoticeKind.ERROR)
-            }
-            state.blockerText?.let { blocker ->
-                PageBanner(blocker, SettingsNoticeKind.INFO)
-            }
-            state.capability?.takeIf { !it.available }?.let { capability ->
-                PageBanner(capabilityText(capability), SettingsNoticeKind.INFO)
-            }
+        }
+        state.error?.takeIf { it.isNotBlank() }?.let { error ->
+            SheetNotice(error, SettingsNoticeKind.ERROR)
+        } ?: state.error?.let {
+            SheetNotice(stringResource(Res.string.session_share_generic_error), SettingsNoticeKind.ERROR)
+        }
+        state.blockerText?.let { blocker ->
+            SheetNotice(blocker, SettingsNoticeKind.INFO)
+        }
+        state.capability?.takeIf { !it.available }?.let { capability ->
+            SheetNotice(capabilityText(capability), SettingsNoticeKind.INFO)
+        }
 
-            published?.let { share ->
-                PublishedShareCard(share, onCopyLink, onOpenLink)
+        published?.let { share ->
+            PublishedShareCard(share, onCopyLink, onOpenLink)
+        }
+
+        if (operation != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset / 2)) {
+                OperationLine(operation)
             }
+        }
 
-            if (operation != null) {
-                OperationLine(operation, state.busy)
-            }
+        ScopeGroup(state, controller)
 
-            ScopeGroup(state, controller)
+        if (state.selectionMode == "selected") {
+            TurnsGroup(state, controller)
+        }
 
-            if (state.selectionMode == "selected") {
-                TurnsGroup(state, controller)
-            }
+        ExpiryGroup(state, controller)
 
-            ExpiryGroup(state, controller)
+        if (state.ownerName != null || state.ownerAvatarUrl != null) {
+            ToggleRow(
+                label = stringResource(Res.string.session_share_author),
+                on = state.author,
+                onToggle = controller::setAuthor,
+                enabled = !state.busy,
+            )
+        }
 
-            if (state.ownerName != null || state.ownerAvatarUrl != null) {
-                Group {
-                    GroupRow(
-                        title = stringResource(Res.string.session_share_author),
-                        trailing = {
-                            RiffetSwitch(checked = state.author, onCheckedChange = controller::setAuthor, enabled = !state.busy)
-                        },
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(RiffetIcons.Shield, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(15.dp))
-                Text(
-                    stringResource(Res.string.session_share_privacy_note),
-                    style = typography.caption,
-                    color = colors.fg3,
-                )
-            }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset / 2),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(RiffetIcons.Shield, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(15.dp))
+            Text(
+                stringResource(Res.string.session_share_privacy_note),
+                style = typography.caption,
+                color = colors.fg3,
+            )
         }
     }
 
     // Pinned footer: the primary action never scrolls away.
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset),
+        Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset),
         verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
     ) {
         if (operation == "uncertain" && actions != null) {
@@ -386,7 +409,7 @@ private fun capabilityText(capability: ShareCapability): String = when (capabili
 }
 
 @Composable
-private fun OperationLine(operation: String, busy: Boolean) {
+private fun OperationLine(operation: String) {
     val colors = LocalRiffetColors.current
     val text = when (operation) {
         "publishing" -> stringResource(Res.string.session_share_operation_publishing)
@@ -410,23 +433,30 @@ private fun PublishedShareCard(
     val surfaces = LocalRiffetSurfaces.current
     val metrics = LocalInterfaceStyle.current.metrics
     val url = share.url.orEmpty()
-    Group {
-        Column(Modifier.fillMaxWidth().padding(metrics.groupInset), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SelectionContainer {
-                Text(url, style = typography.bodySmall, color = colors.accent, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            val meta = listOfNotNull(
-                share.expiresAt?.let { formatDateTime(it)?.let { date -> stringResource(Res.string.session_share_expires_at, date) } },
-                share.capturedAt?.let { formatDateTime(it)?.let { date -> stringResource(Res.string.session_share_captured_at, date) } },
-                share.publisher?.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(meta, style = typography.caption, color = colors.fg3)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
-                RiffetTextButton(onClick = { onCopy(url) }) { Text(stringResource(Res.string.session_share_copy)) }
-                RiffetTextButton(onClick = { onOpen(url) }) { Text(stringResource(Res.string.session_share_open_link)) }
-            }
+    val cardShape = RoundedCornerShape(metrics.groupRadius)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SheetInset, vertical = metrics.controlInset / 2)
+            .clip(cardShape)
+            .background(materialContentBackground(surfaces.groupedPage))
+            .padding(metrics.rowPadding),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SelectionContainer {
+            Text(url, style = typography.bodySmall, color = colors.accent, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        val meta = listOfNotNull(
+            share.expiresAt?.let { formatDateTime(it)?.let { date -> stringResource(Res.string.session_share_expires_at, date) } },
+            share.capturedAt?.let { formatDateTime(it)?.let { date -> stringResource(Res.string.session_share_captured_at, date) } },
+            share.publisher?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        if (meta.isNotBlank()) {
+            Text(meta, style = typography.caption, color = colors.fg3)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
+            RiffetTextButton(onClick = { onCopy(url) }) { Text(stringResource(Res.string.session_share_copy)) }
+            RiffetTextButton(onClick = { onOpen(url) }) { Text(stringResource(Res.string.session_share_open_link)) }
         }
     }
 }
@@ -439,103 +469,87 @@ private fun ScopeGroup(state: SessionShareState, controller: SessionShareControl
         "recent" to stringResource(Res.string.session_share_scope_recent),
         "selected" to stringResource(Res.string.session_share_scope_selected),
     )
-    Group {
-        GroupTitle(stringResource(Res.string.session_share_scope))
+    SectionLabel(stringResource(Res.string.session_share_scope), strong = true)
+    Column(Modifier.fillMaxWidth().selectableGroup()) {
         options.forEach { (mode, label) ->
-            GroupRow(
-                title = label,
-                leading = { RiffetRadioButton(selected = state.selectionMode == mode, onClick = { controller.setSelectionMode(mode) }, enabled = !state.busy) },
-                onClick = { controller.setSelectionMode(mode) },
-                enabled = !state.busy,
+            OptionRow(
+                label = label,
+                selected = state.selectionMode == mode,
+                onClick = { if (!state.busy) controller.setSelectionMode(mode) },
             )
         }
-        if (state.selectionMode == "recent") {
-            ChoiceChips(
-                options = listOf(5, 10, 20, 50),
-                selected = state.recentCount,
-                label = { stringResource(Res.string.session_share_turns, it) },
-                onSelect = controller::setRecentCount,
-                enabled = !state.busy,
-                modifier = Modifier.padding(start = metrics.groupInset, end = metrics.groupInset, bottom = metrics.controlInset / 2),
-            )
-        }
+    }
+    if (state.selectionMode == "recent") {
+        val counts = listOf(5, 10, 20, 50)
+        val items = counts.map { count -> ChipItem(count.toString(), stringResource(Res.string.session_share_turns, count)) }
+        ChipRow(
+            items = items,
+            selected = state.recentCount.toString(),
+            onSelect = { key -> if (!state.busy) key.toIntOrNull()?.let(controller::setRecentCount) },
+            contentPadding = PaddingValues(horizontal = SheetInset, vertical = metrics.controlInset / 2),
+        )
     }
 }
 
 @Composable
 private fun ExpiryGroup(state: SessionShareState, controller: SessionShareController) {
     val metrics = LocalInterfaceStyle.current.metrics
-    Group {
-        GroupTitle(stringResource(Res.string.session_share_expiry))
-        ChoiceChips(
-            options = listOf(7, 30, 90, 365),
-            selected = state.expiryDays,
-            label = { stringResource(Res.string.session_share_days, it) },
-            onSelect = controller::setExpiryDays,
-            enabled = !state.busy,
-            modifier = Modifier.padding(start = metrics.groupInset, end = metrics.groupInset, bottom = metrics.controlInset / 2),
-        )
-    }
-}
-
-/** Compact single-choice chips built from the sheet's own tokens; reused for turn count and expiry. */
-@Composable
-private fun <T> ChoiceChips(
-    options: List<T>,
-    selected: T,
-    label: @Composable (T) -> String,
-    onSelect: (T) -> Unit,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalRiffetColors.current
-    val surfaces = LocalRiffetSurfaces.current
-    val typography = LocalRiffetTypography.current
-    val metrics = LocalInterfaceStyle.current.metrics
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val background = if (isSelected) surfaces.primaryAction else surfaces.card
-            val content = if (isSelected) surfaces.primaryActionContent else colors.fg2
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(metrics.controlRadius))
-                    .background(background)
-                    .border(metrics.hairlineWidth, surfaces.hairline, RoundedCornerShape(metrics.controlRadius))
-                    .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button) { onSelect(option) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            ) {
-                Text(label(option), style = typography.caption, color = content, maxLines = 1)
-            }
-        }
-    }
+    val days = listOf(7, 30, 90, 365)
+    val items = days.map { day -> ChipItem(day.toString(), stringResource(Res.string.session_share_days, day)) }
+    SectionLabel(stringResource(Res.string.session_share_expiry), strong = true)
+    ChipRow(
+        items = items,
+        selected = state.expiryDays.toString(),
+        onSelect = { key -> if (!state.busy) key.toIntOrNull()?.let(controller::setExpiryDays) },
+        contentPadding = PaddingValues(horizontal = SheetInset, vertical = metrics.controlInset / 2),
+    )
 }
 
 @Composable
 private fun TurnsGroup(state: SessionShareState, controller: SessionShareController) {
     val colors = LocalRiffetColors.current
+    val surfaces = LocalRiffetSurfaces.current
     val typography = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
-    Group {
-        GroupTitle(
+    val cardShape = RoundedCornerShape(metrics.groupRadius)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(
+                start = SheetInset,
+                end = (SheetInset - metrics.controlInset / 2).coerceAtLeast(0.dp),
+                top = metrics.rowPadding,
+                bottom = metrics.controlInset / 3,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
             text = stringResource(Res.string.session_share_selected_count, state.selectedTurnIds.size),
-            action = {
-                val allSelected = state.turns.isNotEmpty() && state.selectedTurnIds.size == state.turns.size
-                RiffetTextButton(
-                    onClick = { if (allSelected) controller.clearTurns() else controller.selectAllTurns() },
-                    enabled = !state.turnsLoading && state.turns.isNotEmpty(),
-                ) {
-                    Text(stringResource(if (allSelected) Res.string.session_share_clear else Res.string.session_share_select_all))
-                }
-            },
+            style = typography.footnote,
+            color = colors.fg,
+            fontWeight = EmphasisWeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        val allSelected = state.turns.isNotEmpty() && state.selectedTurnIds.size == state.turns.size
+        RiffetTextButton(
+            onClick = { if (allSelected) controller.clearTurns() else controller.selectAllTurns() },
+            enabled = !state.turnsLoading && state.turns.isNotEmpty(),
+        ) {
+            Text(stringResource(if (allSelected) Res.string.session_share_clear else Res.string.session_share_select_all))
+        }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SheetInset)
+            .clip(cardShape)
+            .background(materialContentBackground(surfaces.groupedPage)),
+    ) {
         when {
             state.turnsLoading -> Row(
-                Modifier.fillMaxWidth().padding(metrics.groupInset),
+                Modifier.fillMaxWidth().padding(metrics.rowPadding),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -543,7 +557,7 @@ private fun TurnsGroup(state: SessionShareState, controller: SessionShareControl
                 Text(stringResource(Res.string.session_share_turns_loading), style = typography.bodySmall, color = colors.fg3)
             }
             state.turnsError != null -> Row(
-                Modifier.fillMaxWidth().padding(metrics.groupInset),
+                Modifier.fillMaxWidth().padding(metrics.rowPadding),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -556,16 +570,16 @@ private fun TurnsGroup(state: SessionShareState, controller: SessionShareControl
                 stringResource(Res.string.session_share_turns_empty),
                 style = typography.bodySmall,
                 color = colors.fg3,
-                modifier = Modifier.padding(metrics.groupInset),
+                modifier = Modifier.padding(metrics.rowPadding),
             )
             else -> Column(
-                Modifier.fillMaxWidth().heightIn(max = 264.dp).verticalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
             ) {
                 state.turns.forEach { turn ->
                     val checked = turn.id in state.selectedTurnIds
                     Row(
-                        Modifier.fillMaxWidth().clickable { controller.toggleTurn(turn.id, !checked) }
-                            .padding(horizontal = metrics.groupInset, vertical = 8.dp),
+                        Modifier.fillMaxWidth().clickable(enabled = !state.busy) { controller.toggleTurn(turn.id, !checked) }
+                            .padding(horizontal = metrics.rowPadding, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -590,55 +604,117 @@ private fun TurnsGroup(state: SessionShareState, controller: SessionShareControl
 }
 
 @Composable
-private fun SessionShareDraftPhase(
+private fun SessionSharePreviewScreen(
+    sessionTitle: String,
     controller: SessionShareController,
     state: SessionShareState,
-    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onPublishRequest: () -> Unit,
 ) {
+    val surfaces = LocalRiffetSurfaces.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
     val draft = state.draft ?: return
     val warnings = remember(draft.id, draft.warningRefs) { draft.localizedWarnings() }
+    val captured = formatDateTime(draft.capturedAt)
 
-    Column(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            formatDateTime(draft.capturedAt)?.let { captured ->
-                Text(stringResource(Res.string.session_share_captured_at, captured), style = typography.caption, color = colors.fg3)
-            }
-            warnings.forEach { warning ->
-                Text(warning, style = typography.caption, color = colors.warning)
-            }
-        }
-        SessionSharePreviewPane(
-            api = controller.api,
-            draft = draft,
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = metrics.pageInset),
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset),
-            horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RiffetTextButton(onClick = controller::backToForm, enabled = !state.busy) {
-                Text(stringResource(Res.string.session_share_back))
-            }
-            Spacer(Modifier.weight(1f))
-            if (state.actions?.publish == true) {
-                RiffetButton(
-                    text = when {
-                        state.busy -> stringResource(Res.string.session_share_publishing)
-                        state.share?.state == "published" -> stringResource(Res.string.session_share_publish_update)
-                        else -> stringResource(Res.string.session_share_publish)
-                    },
-                    onClick = onPublishRequest,
-                    primary = true,
-                    enabled = !state.busy,
-                )
-            } else {
-                RiffetTextButton(onClick = { controller.refreshStatus(true) }) {
-                    Text(stringResource(Res.string.session_share_refresh))
+    Dialog(
+        onDismissRequest = onBack,
+        properties = viewerDialogProperties(),
+    ) {
+        RiffetMaterialWindow {
+            CompositionLocalProvider(LocalTabMenu provides null) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(surfaces.page),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(surfaces.page)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                    ) {
+                        PageTopBar(
+                            title = stringResource(Res.string.session_share_preview_title),
+                            subtitle = sessionTitle,
+                            onBack = onBack,
+                            actions = {
+                                PageBarAction(
+                                    icon = RiffetIcons.Close,
+                                    description = stringResource(Res.string.pickers_close),
+                                    onClick = onClose,
+                                    enabled = !state.busy,
+                                )
+                            },
+                        )
+                    }
+
+                    state.error?.let { err ->
+                        SheetNotice(
+                            err.takeIf { it.isNotBlank() } ?: stringResource(Res.string.session_share_generic_error),
+                            SettingsNoticeKind.ERROR,
+                        )
+                    }
+
+                    if (captured != null || warnings.isNotEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                .padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            captured?.let {
+                                Text(stringResource(Res.string.session_share_captured_at, it), style = typography.caption, color = colors.fg3)
+                            }
+                            warnings.forEach { warning ->
+                                Text(warning, style = typography.caption, color = colors.warning)
+                            }
+                        }
+                    }
+
+                    SessionSharePreviewPane(
+                        api = controller.api,
+                        draft = draft,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                    )
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(surfaces.page)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(horizontal = metrics.pageInset, vertical = metrics.controlInset),
+                        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RiffetTextButton(onClick = onBack, enabled = !state.busy) {
+                            Text(stringResource(Res.string.session_share_back))
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (state.actions?.publish == true) {
+                            RiffetButton(
+                                text = when {
+                                    state.busy -> stringResource(Res.string.session_share_publishing)
+                                    state.share?.state == "published" -> stringResource(Res.string.session_share_publish_update)
+                                    else -> stringResource(Res.string.session_share_publish)
+                                },
+                                onClick = onPublishRequest,
+                                primary = true,
+                                enabled = !state.busy,
+                            )
+                        } else {
+                            RiffetTextButton(onClick = { controller.refreshStatus(true) }) {
+                                Text(stringResource(Res.string.session_share_refresh))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -654,7 +730,7 @@ private fun SessionSharePreviewPane(api: RiffetApi, draft: ShareDraft, modifier:
     var failed by remember(draft.id) { mutableStateOf(false) }
     var reloadToken by remember(draft.id) { mutableIntStateOf(0) }
 
-    Box(modifier.clip(RoundedCornerShape(LocalInterfaceStyle.current.metrics.controlRadius)).background(LocalRiffetSurfaces.current.page)) {
+    Box(modifier.background(LocalRiffetSurfaces.current.page)) {
         androidx.compose.runtime.key(api, draft.id, reloadToken) {
             SessionSharePreview(
                 api = api,

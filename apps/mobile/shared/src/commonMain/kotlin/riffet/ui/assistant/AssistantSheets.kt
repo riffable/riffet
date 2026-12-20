@@ -1,5 +1,6 @@
 package riffet.ui.assistant
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -22,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -33,15 +36,17 @@ import riffet.ui.page.PaneRow
 import riffet.ui.page.PaneSection
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.RiffetProgressIndicator
-import riffet.ui.design.Group
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
-import riffet.ui.design.GroupTitle
+import riffet.ui.design.GroupRows
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetIconButton
+import riffet.ui.design.materialContentBackground
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.PickerOverlay
+import riffet.ui.pickers.SectionLabel
 import riffet.ui.pickers.SheetInset
 import riffet.ui.sessionlist.relativeTimeAgo
 import riffet.ui.theme.LocalRiffetColors
@@ -167,13 +172,13 @@ private fun MemorySheet(setup: AssistantSetup, onDismiss: () -> Unit) {
             }
             else -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 if (memory.profile.isNotBlank()) {
-                    GroupTitle(stringResource(Res.string.assistant_memory_profile))
-                    Group { Text(memory.profile.trim(), style = type.body, color = colors.fg, modifier = Modifier.padding(LocalInterfaceStyle.current.metrics.rowPadding)) }
+                    SectionLabel(stringResource(Res.string.assistant_memory_profile))
+                    SheetCard { Text(memory.profile.trim(), style = type.body, color = colors.fg, modifier = Modifier.padding(LocalInterfaceStyle.current.metrics.rowPadding)) }
                 }
                 // With no topic files yet, what it remembers is the lines of its index.
                 if (notes.isNotEmpty() || memory.index.isNotBlank()) {
-                    GroupTitle(stringResource(Res.string.assistant_memory_notes))
-                    Group {
+                    SectionLabel(stringResource(Res.string.assistant_memory_notes))
+                    SheetCard {
                         if (notes.isEmpty()) Text(memory.index.trim(), style = type.body, color = colors.fg, modifier = Modifier.padding(LocalInterfaceStyle.current.metrics.rowPadding))
                         notes.forEach { note ->
                             val shown = expanded == note.entry.name
@@ -257,7 +262,7 @@ private fun RulesSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
     PickerOverlay(title = stringResource(Res.string.assistant_rules), onDismiss = onDismiss, fullHeight = true) {
         if (loaded == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RiffetProgressIndicator() }
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Group {
+            SheetCard {
                 GroupField(
                     value = draft, onValueChange = { draft = it }, singleLine = false, minLines = 12, mono = true,
                     enabled = !busy,
@@ -322,7 +327,7 @@ private fun DelegationsSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
                 Text(stringResource(Res.string.assistant_delegations_empty), style = type.row, color = colors.fg3)
             }
             else -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                Group {
+                SheetCard {
                     items.forEach { item ->
                         val active = item.state == "active"
                         GroupRow(
@@ -347,4 +352,19 @@ private fun DelegationsSheet(setup: AssistantSetup, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+/** A grouped card tinted to stay distinct on a floating sheet surface (even when opened from a grouped side pane). */
+@Composable
+private fun SheetCard(content: @Composable () -> Unit) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val shape = RoundedCornerShape(metrics.groupRadius)
+    GroupRows(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = SheetInset)
+            .clip(shape)
+            .background(materialContentBackground(LocalRiffetSurfaces.current.groupedPage)),
+        content = content,
+    )
 }

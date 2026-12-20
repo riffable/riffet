@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -78,7 +80,7 @@ internal fun TaskStatusPickerPage(
         subtitle = stringResource(Res.string.timeline_task_number, task.number.toInt()),
         onBack = onBack,
     ) {
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
             WorkItemStatuses.forEach { status ->
                 if (status == "watching") Spacer(Modifier.height(metrics.menuGroupGap * 2))
                 OptionRow(
@@ -95,8 +97,8 @@ internal fun TaskStatusPickerPage(
                     onClick = { onSelect(status) },
                 )
             }
+            Spacer(Modifier.height(metrics.controlInset / 2))
         }
-        Spacer(Modifier.height(metrics.controlInset / 2))
     }
 }
 

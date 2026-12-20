@@ -1,14 +1,17 @@
 package riffet.ui.session
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -37,15 +41,15 @@ import riffet.shared.handoffDraft
 import riffet.shared.handoffSession
 import riffet.ui.agents.AgentGlyph
 import riffet.ui.composer.newClientId
-import riffet.ui.design.Group
-import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.Spinner
-import riffet.ui.icons.Icon
-import riffet.ui.icons.RiffetIcons
+import riffet.ui.design.materialContentBackground
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.pickers.AnimatedSheetNotice
+import riffet.ui.pickers.OptionRow
+import riffet.ui.pickers.PickerNavRow
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetInset
 import riffet.ui.pickers.modelLabel
@@ -270,18 +274,21 @@ internal fun ForkHandoffSheet(
         }
     }
 
+    val surfaces = LocalRiffetSurfaces.current
+    val fieldShape = RoundedCornerShape(metrics.groupRadius)
+    val isHandoff = mode == ForkHandoffMode.HANDOFF
     PickerOverlay(
         title = title,
         // A draft generation is cancelled with the sheet; only a launch in flight must not be abandoned.
         onDismiss = { if (!busy) onDismiss() },
-        fullHeight = true,
+        fullHeight = isHandoff,
     ) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f, fill = isHandoff).verticalScroll(rememberScrollState())) {
             // Target Agent: rows rather than a dropdown, so every choice stays visible with why it cannot be picked.
             val catalog = backends
             when {
                 catalog == null -> Row(
-                    Modifier.fillMaxWidth().padding(vertical = metrics.controlInset * 2),
+                    Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = metrics.controlInset * 2),
                     horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -294,24 +301,21 @@ internal fun ForkHandoffSheet(
                     color = colors.fg3,
                     modifier = Modifier.padding(horizontal = SheetInset, vertical = metrics.controlInset),
                 )
-                else -> Group {
+                else -> Column(Modifier.fillMaxWidth().selectableGroup()) {
                     catalog.forEach { entry ->
                         val selected = entry.agent == targetId
-                        GroupRow(
-                            title = entry.label,
-                            subtitle = entry.reason?.takeIf { !entry.available && it.isNotBlank() },
-                            subtitleLines = 2,
-                            enabled = entry.available && !busy && !generating,
+                        OptionRow(
+                            label = entry.label,
+                            selected = selected,
                             leading = {
                                 AgentGlyph(entry.agent, 20.dp, serverId = serverId.orEmpty())
                             },
-                            trailing = if (selected) ({
-                                Icon(RiffetIcons.Check, contentDescription = null, tint = colors.accent,
-                                    modifier = Modifier.size(metrics.smallIconSize))
-                            }) else null,
+                            disabledReason = if (!entry.available) entry.reason.orEmpty() else null,
                             onClick = {
-                                targetId = entry.agent
-                                error = null
+                                if (!busy && !generating) {
+                                    targetId = entry.agent
+                                    error = null
+                                }
                             },
                         )
                     }
@@ -326,22 +330,25 @@ internal fun ForkHandoffSheet(
 
             if (targetEntry != null && targetEntry.models.isNotEmpty()) {
                 Spacer(Modifier.height(metrics.controlInset / 2))
-                Group {
-                    GroupRow(
-                        title = stringResource(Res.string.fork_handoff_model),
-                        value = (model ?: session.model?.takeIf { targetEntry.agent == sourceBackend })?.let { modelLabel(targetEntry.models, it) }
-                            ?.takeIf { it.isNotBlank() }
-                            ?: stringResource(Res.string.fork_handoff_model_default),
-                        chevron = true,
-                        enabled = targetReady && !busy && !generating,
-                        onClick = { modelPickerOpen = true },
-                    )
-                }
+                PickerNavRow(
+                    label = stringResource(Res.string.fork_handoff_model),
+                    value = (model ?: session.model?.takeIf { targetEntry.agent == sourceBackend })?.let { modelLabel(targetEntry.models, it) }
+                        ?.takeIf { it.isNotBlank() }
+                        ?: stringResource(Res.string.fork_handoff_model_default),
+                    enabled = targetReady && !busy && !generating,
+                    onClick = { modelPickerOpen = true },
+                )
             }
 
-            if (mode == ForkHandoffMode.HANDOFF) {
+            if (isHandoff) {
                 Spacer(Modifier.height(metrics.controlInset))
-                Group {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SheetInset)
+                        .clip(fieldShape)
+                        .background(materialContentBackground(surfaces.groupedPage)),
+                ) {
                     riffet.ui.design.GroupField(
                         value = goal,
                         onValueChange = { goal = it },
@@ -356,7 +363,13 @@ internal fun ForkHandoffSheet(
                 val currentDraft = draft
                 if (currentDraft != null) {
                     Spacer(Modifier.height(metrics.controlInset))
-                    Group {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SheetInset)
+                            .clip(fieldShape)
+                            .background(materialContentBackground(surfaces.groupedPage)),
+                    ) {
                         riffet.ui.design.GroupField(
                             value = draftText,
                             onValueChange = { draftText = it },
@@ -457,31 +470,22 @@ private fun ForkHandoffModelSheet(
     onSelect: (String?) -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
     PickerOverlay(title = stringResource(Res.string.fork_handoff_model), onDismiss = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Group {
-                GroupRow(
-                    title = stringResource(Res.string.fork_handoff_model_default),
-                    trailing = if (selected == null) ({
-                        Icon(RiffetIcons.Check, contentDescription = null, tint = colors.accent,
-                            modifier = Modifier.size(metrics.smallIconSize))
-                    }) else null,
-                    onClick = { onSelect(null) },
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
+            OptionRow(
+                label = stringResource(Res.string.fork_handoff_model_default),
+                selected = selected == null,
+                onClick = { onSelect(null) },
+            )
+            entry.models.forEach { info ->
+                val value = info.value
+                OptionRow(
+                    label = info.name.ifBlank { value },
+                    selected = selected == value,
+                    onClick = { onSelect(value) },
                 )
-                entry.models.forEach { info ->
-                    val value = info.value
-                    val on = selected == value
-                    GroupRow(
-                        title = info.name.ifBlank { value },
-                        trailing = if (on) ({
-                            Icon(RiffetIcons.Check, contentDescription = null, tint = colors.accent,
-                                modifier = Modifier.size(metrics.smallIconSize))
-                        }) else null,
-                        onClick = { onSelect(value) },
-                    )
-                }
             }
+            Spacer(Modifier.height(metrics.controlInset / 2))
         }
     }
 }
