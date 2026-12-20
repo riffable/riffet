@@ -6,22 +6,35 @@
 <title>Plugins · Riffet</title>
 <meta name="description" content="Plugins for Riffet.">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<script>
+(() => {
+  try {
+    const q = new URLSearchParams(location.search);
+    const saved = localStorage.getItem('riffet.site.mode');
+    const qt = q.get('theme');
+    const mode = (qt === 'dark' || qt === 'light') ? qt : (saved === 'dark' || saved === 'light') ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = mode;
+  } catch {}
+})();
+</script>
 <style>
-/* Riffet's default theme, as on the homepage: white page, cool grey for what sits apart, blue only for links and focus. */
+/* Riffet's default theme, aligned across homepage, features, and plugins: cool neutral 3-step dark, blue only for brand, links, and focus. */
 :root {
-  --paper: #ffffff; --raised: #f7f8fa; --sunk: #f2f3f5;
-  --ink: #2a2c2e; --ink-2: #50555d; --ink-3: #7d838c;
-  --line: color-mix(in srgb, var(--ink) 12%, transparent); --accent: #3867f0;
+  color-scheme: light;
+  --paper: #ffffff; --raised: #f7f8fa; --sunk: #eff1f4;
+  --ink: #181a1f; --ink-2: #4b5058; --ink-3: #757c86;
+  --line: rgba(15, 23, 42, 0.08); --line-strong: rgba(15, 23, 42, 0.14); --accent: #3867f0;
   --add: #1f9d55; --del: #d43f45;
   --pad: max(clamp(20px, 5vw, 64px), calc((100vw - 1080px) / 2));
   --nav: 64px;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
-  --paper: #141416; --raised: #1a1a1d; --sunk: #1f1f22;
-  --ink: #e4e6e9; --ink-2: #b6bac1; --ink-3: #8a8f97;
-  --line: color-mix(in srgb, var(--ink) 14%, transparent); --accent: #5b8cff;
+  color-scheme: dark;
+  --paper: #111214; --raised: #17181c; --sunk: #1f2126;
+  --ink: #e4e6e9; --ink-2: #a8adb7; --ink-3: #6e7681;
+  --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.14); --accent: #5b8cff;
   --add: #3fb96f; --del: #f0676c;
 }
 * { box-sizing: border-box; }
@@ -36,11 +49,16 @@ code, pre, .mono { font-family: var(--mono); font-size: .82em; }
 [hidden] { display: none !important; }
 mark { background: color-mix(in srgb, var(--accent) 20%, transparent); color: inherit; border-radius: 3px; }
 
-nav { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 26px; height: var(--nav); padding: 0 28px; font-size: 14px; background: color-mix(in srgb, var(--paper) 92%, transparent); backdrop-filter: blur(8px); }
-nav > * { color: var(--ink-2); }
-nav b { margin-right: auto; color: var(--ink); font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
+header.nav { position: sticky; top: 0; z-index: 20; height: var(--nav); background: color-mix(in srgb, var(--paper) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+nav { max-width: 1080px; height: 100%; margin: 0 auto; display: flex; align-items: center; gap: 24px; padding: 0 28px; font-size: 14px; }
+nav > a:not(.brand), nav > button { color: var(--ink-2); transition: color .15s; }
+.brand { margin-right: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; font-size: 15.5px; letter-spacing: -.015em; }
+.brand svg { width: 19px; height: 21px; flex: none; display: block; }
 nav a:hover, nav button:hover, nav a[aria-current] { color: var(--ink); }
-@media (max-width: 640px) { nav { gap: 18px; padding: 0 18px; } nav .wide { display: none; } }
+.icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--ink-2); transition: color .15s, background-color .15s; }
+.icon-btn:hover { color: var(--ink); background: var(--raised); }
+.icon-btn svg { width: 15px; height: 15px; display: block; }
+@media (max-width: 640px) { nav { gap: 16px; padding: 0 18px; } nav .wide { display: none; } }
 
 main { position: relative; padding-bottom: 96px; }
 section { position: relative; padding: clamp(72px, 11vh, 120px) var(--pad) 0; }
@@ -259,14 +277,26 @@ footer span { color: var(--ink-3); }
 </style>
 </head>
 <body>
-<nav>
-  <b><a href="../">Riffet</a></b>
+<header class="nav">
+<nav aria-label="Primary">
+  <a class="brand" href="../" aria-label="Riffet">
+    <svg viewBox="2.6 0.8 19.6 22.4" aria-hidden="true">
+      <path d="M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42Z" fill="var(--accent)" stroke="var(--accent)" stroke-width="0.6" stroke-linejoin="round"/>
+      <path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8ZM11.5 8.2a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z" fill="currentColor" fill-rule="evenodd"/>
+      <path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+    </svg>
+    <span>Riffet</span>
+  </a>
   <a href="../features/" data-t="features">Features</a>
   <a href="./" aria-current="page" data-t="plugins">Plugins</a>
   <a class="wide" href="https://github.com/riffable/riffet/tree/main/docs" data-t="docs">Docs</a>
   <a class="wide" href="https://github.com/riffable/riffet">GitHub</a>
+  <button type="button" class="icon-btn" id="nav-mode" aria-label="Toggle light and dark mode">
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 2.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor"/></svg>
+  </button>
   <button id="lang" type="button">中文</button>
 </nav>
+</header>
 
 <main>
   <div id="index">
@@ -307,7 +337,9 @@ footer span { color: var(--ink-3); }
 const q = new URLSearchParams(location.search);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const root = document.documentElement;
-root.dataset.theme = q.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+let modePref = [q.get('theme'), (() => { try { return localStorage.getItem('riffet.site.mode'); } catch { return null; } })()].find(v => v === 'dark' || v === 'light') || null;
+root.dataset.theme = modePref || (darkMq.matches ? 'dark' : 'light');
 // English by default, like the README; a choice made on one page carries to the others.
 let lang = [q.get('lang'), (() => { try { return localStorage.getItem('riffet.site.lang'); } catch { return null; } })()].find(v => v === 'zh' || v === 'en') || 'en';
 
@@ -671,10 +703,27 @@ function renderDetail(p) {
     face({ family: font.family, url: p.assets[font.id] }).then((family) => { sample.style.fontFamily = `"${family}", ${font.fallback?.join(', ') ?? 'sans-serif'}`; });
   }
 }
+function toggleMode() {
+  modePref = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = modePref;
+  try { localStorage.setItem('riffet.site.mode', modePref); } catch {}
+  if (wearing) wear(wearing);
+  if (current) renderDetail(byId.get(current));
+  else renderList();
+}
+document.getElementById('nav-mode').onclick = toggleMode;
+darkMq.addEventListener('change', () => {
+  if (modePref) return;
+  root.dataset.theme = darkMq.matches ? 'dark' : 'light';
+  if (wearing) wear(wearing);
+  if (current) renderDetail(byId.get(current));
+  else renderList();
+});
+
 const detail = document.getElementById('detail');
 detail.addEventListener('click', (event) => {
   if (event.target.closest('#wear')) { wear(wearing ? null : byId.get(current).look); event.target.closest('#wear').setAttribute('aria-pressed', Boolean(wearing)); }
-  if (event.target.closest('#mode')) { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; if (wearing) wear(wearing); renderDetail(byId.get(current)) }
+  if (event.target.closest('#mode')) toggleMode();
 });
 // Pointing at a contribution shows which slot of the workbench it fills.
 const point = (event, enter) => {
@@ -741,6 +790,7 @@ function setLang(next) {
   document.querySelectorAll('[data-t]').forEach((el) => { el.textContent = t(el.dataset.t); });
   document.querySelectorAll('[data-h]').forEach((el) => { el.innerHTML = t(el.dataset.h); });
   input.placeholder = t('search'); input.setAttribute('aria-label', t('search'));
+  document.getElementById('nav-mode').setAttribute('aria-label', t('mode'));
   langButton.textContent = lang === 'zh' ? 'EN' : '中文';
   route();
 }

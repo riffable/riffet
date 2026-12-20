@@ -7,24 +7,28 @@
 <meta name="description" content="A self-hosted workbench for agent CLIs. Read the work, step in, and pick it up on any screen.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <style>
-:root { --fg: #2a2c2e; --fg2: #50555d; --fg3: #7d838c; --page: #ffffff; --ink: #2a2c2e; --ink2: #50555d; --ink3: #7d838c; --line: #e6e7ea; --raised: #f7f8fa; }
+:root { --fg: #1c1e22; --fg2: #50555d; --fg3: #7d838c; --page: #ffffff; --ink: #1c1e22; --ink2: #50555d; --ink3: #7d838c; --line: #e6e7ea; --raised: #f7f8fa; --accent: #3867f0; --ok: #1f9d55; }
 * { box-sizing: border-box; }
 html { background: var(--page); }
 body { margin: 0; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+[hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-nav { position: fixed; z-index: 3; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 26px; height: 64px; padding: 0 28px; font-size: 14px; }
+nav { position: fixed; z-index: 3; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 24px; height: 64px; padding: 0 28px; font-size: 14px; }
 nav > * { color: var(--fg2); }
-nav b { margin-right: auto; color: var(--fg); font-weight: 620; font-size: 16px; letter-spacing: -.01em; }
+nav .brand { margin-right: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--fg); font-weight: 600; font-size: 15.5px; letter-spacing: -.015em; }
+nav .brand svg { width: 19px; height: 21px; flex: none; display: block; }
 nav a:hover, nav button:hover { color: var(--fg); }
-@media (max-width: 640px) { nav { gap: 18px; padding: 0 18px; } nav .wide { display: none; } }
+nav .icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; }
+nav .icon-btn svg { width: 15px; height: 15px; display: block; }
+@media (max-width: 640px) { nav { gap: 16px; padding: 0 18px; } nav .wide { display: none; } }
 
 .story { position: relative; }
-#act1 { height: 760vh; }
-#act2 { height: 860vh; }
-#act3 { height: 760vh; }
+#act1 { height: 540vh; }
+#act2 { height: 620vh; }
+#act3 { height: 520vh; }
 .stage { position: sticky; top: 0; height: 100vh; overflow: hidden; }
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .ov { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
@@ -33,10 +37,24 @@ nav a:hover, nav button:hover { color: var(--fg); }
 .steps button { font: 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; color: var(--fg3); transition: color .3s; }
 .steps button:hover, .steps button.on { color: var(--fg); }
 
-.end { position: relative; z-index: 1; display: grid; place-items: center; min-height: 86vh; padding: 80px 24px; background: var(--page); color: var(--ink); text-align: center; }
-.end h2 { margin: 0; font: 500 clamp(30px, 3.6vw, 44px)/1.15 -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif; letter-spacing: -.01em; }
-.cmd { display: inline-flex; align-items: center; gap: 10px; margin-top: 36px; padding: 13px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); font: 15px "SF Mono", ui-monospace, Menlo, monospace; }
-.cmd i { font-style: normal; color: var(--ink3); }
+.end { position: relative; z-index: 1; display: grid; place-items: center; min-height: 82vh; padding: 96px 24px 56px; background: var(--page); color: var(--ink); text-align: center; }
+.end-in { width: 100%; max-width: 640px; }
+.end h2 { margin: 0; font: 500 clamp(30px, 3.6vw, 44px)/1.15 -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif; letter-spacing: -.015em; }
+.cmd { display: inline-flex; align-items: center; gap: 12px; margin-top: 32px; padding: 12px 14px 12px 18px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); font: 15px "SF Mono", ui-monospace, Menlo, monospace; color: var(--ink); transition: border-color .15s; }
+.cmd:hover { border-color: var(--ink3); }
+.cmd i { font-style: normal; color: var(--ink3); user-select: none; }
+.cmd .ic { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--ink3); }
+.cmd:hover .ic { color: var(--ink); }
+.cmd.done .ic { color: var(--ok); }
+.cmd svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.clients { margin-top: 34px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; font-size: 14px; color: var(--ink2); }
+.clients a, .clients button { border-bottom: 1px solid var(--line); padding-bottom: 1px; transition: color .15s, border-color .15s; }
+.clients a:hover, .clients button:hover { color: var(--ink); border-color: var(--ink); }
+.clients small { color: var(--ink3); font-size: 12.5px; margin-left: 4px; }
+.qr-pop { margin: 20px auto 0; display: inline-flex; align-items: center; gap: 14px; padding: 12px 16px 12px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--raised); text-align: left; font-size: 13px; color: var(--ink2); }
+.qr-pop img { display: block; width: 112px; height: 112px; padding: 6px; border-radius: 6px; background: #ffffff; flex: none; }
+.end-foot { margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 22px; font-size: 13.5px; color: var(--ink3); }
+.end-foot a:hover { color: var(--ink); }
 
 /* Act III settings: real controls over the canvas, in the canvas's own colours */
 .ctl .pane { position: absolute; opacity: 0; pointer-events: none; font: 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; color: var(--c-fg); }
@@ -61,11 +79,21 @@ nav a:hover, nav button:hover { color: var(--fg); }
 </head>
 <body>
 <nav>
-  <b>Riffet</b>
+  <a class="brand" href="./" aria-label="Riffet">
+    <svg viewBox="2.6 0.8 19.6 22.4" aria-hidden="true">
+      <path d="M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42Z" fill="var(--accent)" stroke="var(--accent)" stroke-width="0.6" stroke-linejoin="round"/>
+      <path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8ZM11.5 8.2a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z" fill="currentColor" fill-rule="evenodd"/>
+      <path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+    </svg>
+    <span>Riffet</span>
+  </a>
   <a href="features/" data-t="n0">Features</a>
   <a href="plugins/" data-t="n1">Plugins</a>
   <a class="wide" href="https://github.com/riffable/riffet/tree/main/docs" data-t="n2">Docs</a>
   <a class="wide" href="https://github.com/riffable/riffet">GitHub</a>
+  <button type="button" class="icon-btn" id="mode" aria-label="Toggle light and dark mode">
+    <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 2.8a6.2 6.2 0 0 1 0 12.4Z" fill="currentColor"/></svg>
+  </button>
   <button type="button" id="lang"></button>
 </nav>
 
@@ -91,17 +119,42 @@ nav a:hover, nav button:hover { color: var(--fg); }
       <h2 class="sr" data-t="h3"></h2>
     </div>
   </section>
-  <section class="end">
-    <div>
+  <section class="end" id="install">
+    <div class="end-in">
       <h2 data-t="endH"></h2>
-      <div class="cmd"><i>$</i>npm install -g riffet</div>
+      <button type="button" class="cmd" id="copy-cmd" data-copy="npm install -g riffet">
+        <i>$</i><span>npm install -g riffet</span>
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.2v-.2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.2"/></svg></span>
+      </button>
+      <div class="clients">
+        <span><a href="https://github.com/riffable/riffet/releases">macOS · Riffet.dmg</a><small data-t="upcoming"></small></span>
+        <span><a href="https://testflight.apple.com/join/36v3hkpB">iPhone &amp; iPad · TestFlight</a> · <button type="button" id="qr-btn" aria-expanded="false" data-t="qr"></button></span>
+        <a href="https://github.com/riffable/riffet/releases">Android · APK</a>
+        <a href="https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md#english" id="wsl-link">Windows · WSL 2</a>
+      </div>
+      <div class="qr-pop" id="qr-pop" hidden>
+        <img src="assets/testflight-qr.svg" width="112" height="112" alt="TestFlight QR code">
+        <span data-t="qrNote"></span>
+      </div>
+      <footer class="end-foot">
+        <a href="features/" data-t="n0">Features</a>
+        <a href="plugins/" data-t="n1">Plugins</a>
+        <a href="https://github.com/riffable/riffet/blob/main/docs/guide/architecture.md" data-t="arch">Architecture</a>
+        <a href="https://github.com/riffable/riffet/tree/main/docs" data-t="n2">Docs</a>
+        <a href="https://github.com/riffable/riffet/releases" data-t="releases">Releases</a>
+        <a href="https://github.com/riffable/riffet/blob/main/CHANGELOG.md" id="cl-link" data-t="cl">Changelog</a>
+        <a href="https://github.com/riffable/riffet">GitHub</a>
+        <span>Apache-2.0</span>
+      </footer>
     </div>
   </section>
 </main>
 
 <script>
 const Q = new URLSearchParams(location.search);
-const dark = Q.get('theme') ? Q.get('theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+let modePref = [Q.get('theme'), (() => { try { return localStorage.getItem('riffet.site.mode'); } catch { return null; } })()].find(v => v === 'dark' || v === 'light') || null;
+let dark = modePref ? modePref === 'dark' : darkMq.matches;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // English by default, like the README; a choice made on one page carries to the others.
 let lang = [Q.get('lang'), (() => { try { return localStorage.getItem('riffet.site.lang'); } catch { return null; } })()].find(v => v === 'zh' || v === 'en') || 'en';
@@ -110,10 +163,12 @@ const COPY = {
   en: {
     endH: 'Install Riffet',
     n0: 'Features', n1: 'Plugins', n2: 'Docs', lang: '中文',
+    upcoming: '(upcoming)', qr: 'QR', qrHide: 'Hide QR', qrNote: 'Scan on iPhone or iPad to open TestFlight.',
+    arch: 'Architecture', releases: 'Releases', cl: 'Changelog',
     /* Act I */
     h1: 'Read agent sessions beyond the terminal',
     subs1: [
-      'Claude Code, Codex and Cursor run in your terminal. Riffet reads the same session.',
+      'Claude Code and Codex run in your terminal. Riffet reads the same session.',
       'Tool calls fold into one line; edits show as diffs.',
       'On the canvas, every turn sits next to the files it changed.',
       'Permission requests reach your phone. The code stays on your computer.',
@@ -205,9 +260,11 @@ const COPY = {
   zh: {
     endH: '安装 Riffet',
     n0: '功能', n1: '插件', n2: '文档', lang: 'EN',
+    upcoming: '（即将发布）', qr: '二维码', qrHide: '收起', qrNote: '使用 iPhone 或 iPad 扫码打开 TestFlight。',
+    arch: '架构', releases: '发布', cl: '变更记录',
     h1: '在终端之外读 Agent 会话',
     subs1: [
-      'Claude Code、Codex、Cursor 在终端里运行，Riffet 读的是同一个会话。',
+      'Claude Code 和 Codex 在终端里运行，Riffet 读的是同一个会话。',
       '工具调用折成一行，改动显示为 diff。',
       '画布上，每一轮和它改过的文件放在一起。',
       '权限请求发到手机上，代码留在你的电脑里。',
@@ -306,24 +363,32 @@ const TERM = ["$ rg -n 'Date.now' apps/server/src", "clock.ts:12:  now: () => Da
 
 /* ── Palettes: A is the terminal, B is Riffet; agents carry their marks' colours ── */
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-// The terminal keeps the reader's own brightness: a pale blue screen in light mode, deep indigo in dark mode.
-// The terminal is Kiln ink in light mode and a warm umber in dark mode, with Kiln's inks picked by brightness.
-const kilnInk = b => (b[0] * .3 + b[1] * .59 + b[2] * .11) < 128
-  ? { ink: hex('#dededa'), ink2: hex('#c2c0b6'), dim: hex('#8a8880'), tool: hex('#6fbf7f'), add: hex('#6fbf7f'), del: hex('#e8807a') }
-  : { ink: hex('#2b2b2a'), ink2: hex('#3d3d3a'), dim: hex('#7a7973'), tool: hex('#2c7a39'), add: hex('#2c7a39'), del: hex('#8a2424') };
-const Ac = (bg => ({ bg, ...kilnInk(bg) }))(hex(dark ? '#19140f' : '#141413'));
-const Bc = dark
-  ? { page: hex('#141416'), desk: hex('#1a1a1d'), card: hex('#1f1f22'), float: hex('#27282c'), sheet: hex('#1f1f22'), bezel: hex('#050506'), term: hex('#0e0e10'), ink: hex('#e4e6e9'), ink2: hex('#b6bac1'), ink3: hex('#8a8f97'), line: hex('#2c2d30'), strong: hex('#3c3e43'), sunk: hex('#27282c'), add: hex('#3fb96f'), del: hex('#f0676c'), accent: hex('#5b8cff'), onAccent: hex('#ffffff'), ok: hex('#3fb96f'), tint: .14 }
-  : { page: hex('#ffffff'), desk: hex('#f7f8fa'), card: hex('#ffffff'), float: hex('#ffffff'), sheet: hex('#ffffff'), bezel: hex('#16181b'), term: hex('#1b1c1f'), ink: hex('#2a2c2e'), ink2: hex('#50555d'), ink3: hex('#7d838c'), line: hex('#e6e7ea'), strong: hex('#d3d5d9'), sunk: hex('#f2f3f5'), add: hex('#1f9d55'), del: hex('#d43f45'), accent: hex('#3867f0'), onAccent: hex('#ffffff'), ok: hex('#1f9d55'), tint: .09 };
-const AG = dark ? { claude: hex('#e8916f'), codex: hex('#7a9dff'), cursor: hex('#c9ced6') } : { claude: hex('#d97757'), codex: hex('#7a9dff'), cursor: hex('#3d4451') };
 const css = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
 const lerp = (a, b, t) => a + (b - a) * t;
 const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const sm = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+let Ac, Bc, AG;
+function syncPalette() {
+  // Pure cool terminal black with Riffet's neutral dark inks — no warm brown cast.
+  Ac = {
+    bg: hex(dark ? '#0e0e10' : '#141518'),
+    ink: hex('#e4e6e9'), ink2: hex('#b6bac1'), dim: hex('#6e7681'),
+    tool: hex('#3fb96f'), add: hex('#3fb96f'), del: hex('#f0676c'),
+  };
+  Bc = dark
+    ? { page: hex('#111214'), desk: hex('#17181c'), card: hex('#1a1b20'), float: hex('#1f2126'), sheet: hex('#1a1b20'), bezel: hex('#050506'), term: hex('#0e0e10'), ink: hex('#e4e6e9'), ink2: hex('#a8adb7'), ink3: hex('#6e7681'), line: hex('#26282e'), strong: hex('#353841'), sunk: hex('#1f2126'), add: hex('#3fb96f'), del: hex('#f0676c'), accent: hex('#5b8cff'), onAccent: hex('#ffffff'), ok: hex('#3fb96f'), tint: .14 }
+    : { page: hex('#ffffff'), desk: hex('#f7f8fa'), card: hex('#ffffff'), float: hex('#ffffff'), sheet: hex('#ffffff'), bezel: hex('#16181b'), term: hex('#141518'), ink: hex('#1c1e22'), ink2: hex('#50555d'), ink3: hex('#7d838c'), line: hex('#e6e7ea'), strong: hex('#d3d5d9'), sunk: hex('#f2f3f5'), add: hex('#1f9d55'), del: hex('#d43f45'), accent: hex('#3867f0'), onAccent: hex('#ffffff'), ok: hex('#1f9d55'), tint: .09 };
+  AG = dark ? { claude: hex('#e8916f'), codex: hex('#7a9dff'), cursor: hex('#c9ced6') } : { claude: hex('#d97757'), codex: hex('#7a9dff'), cursor: hex('#3d4451') };
+  const r = document.documentElement.style;
+  r.colorScheme = dark ? 'dark' : 'light';
+  for (const k of ['page', 'line', 'ink', 'ink2', 'ink3', 'accent', 'ok']) r.setProperty('--' + k, css(Bc[k]));
+  r.setProperty('--raised', css(Bc.desk));
+  r.setProperty('--fg', css(Bc.ink)); r.setProperty('--fg2', css(Bc.ink2)); r.setProperty('--fg3', css(Bc.ink3));
+}
 const wash = (c, k) => mix(Bc.card, c, k);
-{ const r = document.documentElement.style; for (const k of ['page', 'line', 'ink', 'ink2', 'ink3']) r.setProperty('--' + k, css(Bc[k])); r.setProperty('--raised', css(Bc.desk)); r.setProperty('--fg', css(Bc.ink)); r.setProperty('--fg2', css(Bc.ink2)); r.setProperty('--fg3', css(Bc.ink3)); }
+syncPalette();
 
 /* ── Type ── */
 const SANS = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif';
@@ -516,13 +581,14 @@ function makeStage(story, cfg) {
   const batches = Object.fromEntries(Object.keys(FONTS).map(k => [k, []]));
   const st = { Pd: cfg.pinned ?? 0, dirty: true, morph: null, ghostG: [], ghostS: [], lastP: -1, lastBlink: -1, t0: performance.now() };
 
-  // The paper has a grain.
+  // Light paper has a subtle grain; dark surfaces and the terminal stay clean.
   let grainPat = null;
   function atmosphere(P, tone, low = dark) {
+    if (low) return;
     const S = dpr * s;
     ctx.save(); ctx.setTransform(S, 0, 0, S, 0, 0);
     grainPat = grainPat || ctx.createPattern(grainTile, 'repeat');
-    ctx.globalAlpha = low ? .05 : .035; ctx.fillStyle = grainPat; ctx.fillRect(0, 0, vw / s, vh / s);
+    ctx.globalAlpha = .03; ctx.fillStyle = grainPat; ctx.fillRect(0, 0, vw / s, vh / s);
     ctx.restore();
   }
 
@@ -611,7 +677,7 @@ function makeStage(story, cfg) {
       const r = Math.min(lerp(A.r, B.r, se) * z, w / 2, h / 2), shd = lerp(A.sh, B.sh, se);
       ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
       if (fa > .01) {
-        if (shd > .01) { ctx.save(); ctx.shadowColor = `rgba(20,18,14,${(dark ? .5 : .12) * shd})`; ctx.shadowBlur = 44 * S * Math.min(z, 2); ctx.shadowOffsetY = 16 * S * Math.min(z, 2); }
+        if (shd > .01) { ctx.save(); ctx.shadowColor = dark ? `rgba(0,0,0,${.5 * shd})` : `rgba(15,23,42,${.12 * shd})`; ctx.shadowBlur = 44 * S * Math.min(z, 2); ctx.shadowOffsetY = 16 * S * Math.min(z, 2); }
         ctx.globalAlpha = fa;
         if (RES && A.fill === 'frame') {
           // A window canvas may be a gradient of up to three colours.
@@ -773,17 +839,17 @@ function buildAct1({ C, W, DVW, DVH, put, sink, box, ent, caret, subPos, meta, t
   const tools = (list, tag) => {
     const ids = [];
     list.forEach(([call, out], k) => {
-      const b = put(`${tag}b${k}`, 0, ar('⏺ ', 0, Ac.tool)), c = put(`${tag}c${k}`, 0, ar(call, 2 * mx, Ac.ink)); at([b, c], T); T += 260; nl();
+      const b = put(`${tag}b${k}`, 0, ar('● ', 0, Ac.tool)), c = put(`${tag}c${k}`, 0, ar(call, 2 * mx, Ac.ink)); at([b, c], T); T += 260; nl();
       const m = put(`${tag}m${k}`, 0, ar('  ⎿  ', 0, Ac.dim)), o = put(`${tag}o${k}`, 0, ar(out, 5 * mx, Ac.dim)); at([m, o], T); T += 220; nl();
       ids.push([`${tag}b${k}`, b], [`${tag}c${k}`, c], [`${tag}m${k}`, m], [`${tag}o${k}`, o]);
     });
     return ids;
   };
   const T1 = tools(TOOLS1, 't1'); nl();
-  const b1 = put('b1', 0, ar('⏺ ', 0, Ac.ink)); at([b1], T);
+  const b1 = put('b1', 0, ar('● ', 0, Ac.ink)); at([b1], T);
   const p1 = put('prose1', 0, ar(C.prose1, 2 * mx, Ac.ink, true)); p1.pos.forEach(p => { p.rv = T; T += lang === 'zh' ? 22 : 9; });
   ay = p1.y; nl(2); T += 300;
-  const u1 = put('u1', 0, ar('⏺ ', 0, Ac.tool)), u2 = put('u2', 0, ar('Update(', 2 * mx, Ac.ink));
+  const u1 = put('u1', 0, ar('● ', 0, Ac.tool)), u2 = put('u2', 0, ar('Update(', 2 * mx, Ac.ink));
   const uPath = put('path', 0, ar(PATH, u2.endX, Ac.ink)), u3 = put('u3', 0, ar(')', uPath.endX, Ac.ink));
   at([u1, u2, uPath, u3], T); T += 240; nl();
   const um = put('um', 0, ar('  ⎿  ', 0, Ac.dim)), uo = put('uo', 0, ar(`Updated ${PATH} with 1 addition and 1 removal`, 5 * mx, Ac.dim, true));
@@ -797,7 +863,7 @@ function buildAct1({ C, W, DVW, DVH, put, sink, box, ent, caret, subPos, meta, t
   });
   nl(); T += 300;
   const T2 = tools(TOOLS2, 't2'); nl();
-  const b2 = put('b2', 0, ar('⏺ ', 0, Ac.ink)); at([b2], T);
+  const b2 = put('b2', 0, ar('● ', 0, Ac.ink)); at([b2], T);
   const p2 = put('prose2', 0, ar(C.prose2, 2 * mx, Ac.ink, true)); p2.pos.forEach(p => { p.rv = T; T += 14; });
   ay = p2.y; nl(2); T += 200;
   const fMark = put('fMark', 0, ar('> ', 0, Ac.dim)); at([fMark], T);
@@ -1404,7 +1470,7 @@ function oklch(l, c, h) {
 }
 // The visitor's settings. Anything left unset shows each step's example instead.
 const U3 = { seeds: [{ h: 285, r: .78 }, { h: 340, r: .55 }, { h: 45, r: .66 }], toolbar: {}, footer: {} };
-const M3 = dark ? 'dark' : 'light';
+let M3 = dark ? 'dark' : 'light';
 const AUTO3 = THEME_IDS;
 const CHIPS3 = [...THEME_IDS, 'paper'];
 const A3 = { i: 0, q: 0, u: 0, now: 0, auto: 0, autoT: 0, chg: null, s: 1, colX: 0, vw: 1, vh: 1 };
@@ -1805,15 +1871,48 @@ cv1.addEventListener('click', e => { const k = hitBtn(e); if (k) { decision = k;
 function applyCopy() {
   const C = COPY[lang];
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
-  document.querySelectorAll('[data-t]').forEach(el => el.textContent = C[el.dataset.t]);
+  document.querySelectorAll('[data-t]').forEach(el => { if (C[el.dataset.t] !== undefined) el.textContent = C[el.dataset.t]; });
   document.getElementById('lang').textContent = C.lang;
+  document.getElementById('mode').setAttribute('aria-label', lang === 'zh' ? '切换浅色与暗色模式' : 'Toggle light and dark mode');
+  document.getElementById('wsl-link').href = lang === 'zh' ? 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md' : 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md#english';
+  document.getElementById('cl-link').href = lang === 'zh' ? 'https://github.com/riffable/riffet/blob/main/CHANGELOG.zh-CN.md' : 'https://github.com/riffable/riffet/blob/main/CHANGELOG.md';
+  const qrBtn = document.getElementById('qr-btn');
+  qrBtn.textContent = qrBtn.getAttribute('aria-expanded') === 'true' ? C.qrHide : C.qr;
   act1.applyCopy(); act2.applyCopy(); act3.applyCopy(); buildPanes();
 }
 function layout() {
   for (const el of nav.children) { const r = el.getBoundingClientRect(); el._cx = r.left + r.width / 2; }
   act1.layout(); act2.layout(); act3.layout(); layoutPanes(); syncPanes();
 }
+function setMode(nextDark, persist = true) {
+  dark = nextDark;
+  M3 = dark ? 'dark' : 'light';
+  U3.mode = M3;
+  if (persist) { modePref = M3; try { localStorage.setItem('riffet.site.mode', M3); } catch {} }
+  syncPalette();
+  u3v++;
+  layout();
+  if (!chromeOwner) for (const el of nav.children) tintEl(el, 1);
+  act1.st.dirty = act2.st.dirty = act3.st.dirty = true;
+}
+document.getElementById('mode').onclick = () => setMode(!dark, true);
+darkMq.addEventListener('change', () => { if (!modePref) setMode(darkMq.matches, false); });
 document.getElementById('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; try { localStorage.setItem('riffet.site.lang', lang); } catch {} applyCopy(); layout(); };
+document.getElementById('qr-btn').onclick = () => {
+  const pop = document.getElementById('qr-pop'), btn = document.getElementById('qr-btn');
+  const open = pop.hidden; pop.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  btn.textContent = open ? COPY[lang].qrHide : COPY[lang].qr;
+};
+{
+  const ICON_COPY = '<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.2v-.2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.2"/></svg>';
+  const ICON_DONE = '<svg viewBox="0 0 16 16"><path d="m3.2 8.4 3 3 6.6-6.8"/></svg>';
+  document.getElementById('copy-cmd').onclick = function () {
+    navigator.clipboard?.writeText(this.dataset.copy);
+    this.classList.add('done'); this.querySelector('.ic').innerHTML = ICON_DONE;
+    setTimeout(() => { this.classList.remove('done'); this.querySelector('.ic').innerHTML = ICON_COPY; }, 1400);
+  };
+}
 addEventListener('resize', layout);
 applyCopy();
 document.fonts.ready.then(() => {

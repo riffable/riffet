@@ -16,7 +16,7 @@
 // Pages replaces the whole site, so older archives and their index entries are carried forward.
 
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, rm } from 'node:fs/promises';
+import { copyFile, cp, mkdir, rm } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -110,10 +110,22 @@ async function builtin(): Promise<IndexEntry[]> {
   }));
 }
 
+const SITE_ASSETS: Array<[string, string]> = [
+  ['docs/assets/testflight-qr.svg', 'testflight-qr.svg'],
+];
+
+async function copySiteAssets(): Promise<void> {
+  const assetsDir = join(out, 'assets');
+  await mkdir(assetsDir, { recursive: true });
+  await Promise.all(SITE_ASSETS.map(([from, name]) => copyFile(join(root, from), join(assetsDir, name))));
+}
+
 async function main(): Promise<void> {
   await rm(out, { recursive: true, force: true });
   await cp(join(root, 'site'), out, { recursive: true, filter: source => !source.startsWith(registry) && source !== featuresTemplate });
-  console.log(`${out}/features: ${await buildFeatures(root, out)}`);
+  await copySiteAssets();
+  const features = await buildFeatures(root, out);
+  console.log(`${out}/features: ${features.summary}`);
   await mkdir(pluginsDir, { recursive: true });
   const plugins = await buildRegistry({
     registry, out: pluginsDir, published, carryForward: true, strictPublished: true,

@@ -1,8 +1,9 @@
 // The site's features page, built from the Features part of README.md and README.zh-CN.md (from「Features」up to
 // 「Architecture」). The READMEs stay the only source; this reshapes them into site/features/template.html.
-// The README recordings are animated WebP (or GIF); WebP is published as-is while GIFs transcode to MP4 when ffmpeg is available.
+// The README recordings are animated WebP (or GIF); when ffmpeg is available they transcode to compact H.264 MP4s
+// with static WebP poster frames so both /features/ and the homepage load lazily without shipping 60MB+ of WebP.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { copyFile, mkdir, open, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
+import sharp from 'sharp';
 import { unified } from 'unified';
 
 const run = promisify(execFile);
@@ -99,8 +101,91 @@ async function hasFfmpeg(): Promise<boolean> {
   try { await run('ffmpeg', ['-version']); return true; } catch { return false; }
 }
 
-/** Writes <out>/features/index.html and its recordings; returns what it published. */
-export async function buildFeatures(root: string, out: string): Promise<string> {
+export interface PublishedReel {
+  video: boolean;
+  light: string;
+  dark: string;
+  lightPoster?: string;
+  darkPoster?: string;
+  w: number;
+  h: number;
+}
+
+export interface FeaturesBuildResult {
+  summary: string;
+  reels: Record<string, PublishedReel>;
+}
+
+// Animated WebP transcode decodes one raw frame strip (~2.5 GB) at a time so peak memory stays bounded in CI.
+let transcodeQueue: Promise<unknown> = Promise.resolve();
+function serialize<T>(task: () => Promise<T>): Promise<T> {
+  const next = transcodeQueue.then(task, task);
+  transcodeQueue = next.catch(() => {});
+  return next;
+}
+
+async function transcodeWebpToMp4(from: string, toMp4: string, toPoster: string): Promise<{ w: number; h: number } | null> {
+  const meta = await sharp(from, { animated: true, limitInputPixels: false }).metadata();
+  const pages = meta.pages ?? 1;
+  const srcW = meta.width ?? 0;
+  const srcH = meta.pageHeight ?? meta.height ?? 0;
+  if (pages <= 1 || !srcW || !srcH) return null;
+
+  const targetW = Math.max(2, Math.floor(Math.min(1600, srcW) / 2) * 2);
+  const targetH = Math.max(2, Math.floor((targetW * srcH / srcW) / 2) * 2);
+
+  await sharp(from, { page: 0, limitInputPixels: false })
+    .resize(targetW, targetH)
+    .webp({ quality: 82 })
+    .toFile(toPoster);
+
+  const fps = 20;
+  const tickMs = 1000 / fps;
+  const delays = meta.delay ?? [];
+
+  await serialize(async () => {
+    const { data } = await sharp(from, { animated: true, limitInputPixels: false })
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    await new Promise<void>((resolve, reject) => {
+      const ff = spawn('ffmpeg', [
+        '-loglevel', 'error', '-y',
+        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${srcW}x${srcH}`, '-r', String(fps), '-i', 'pipe:0',
+        '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
+        '-vf', `scale=${targetW}:${targetH}:flags=lanczos`,
+        '-c:v', 'libx264', '-crf', '24', '-preset', 'fast', toMp4,
+      ], { stdio: ['pipe', 'ignore', 'pipe'] });
+      let stderr = '';
+      ff.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
+      ff.on('error', reject);
+      ff.on('close', code => code === 0 ? resolve() : reject(new Error(`ffmpeg ${basename(from)} exited ${code}: ${stderr.trim()}`)));
+
+      const frameBytes = srcW * srcH * 3;
+      (async () => {
+        try {
+          for (let i = 0; i < pages; i++) {
+            const slice = data.subarray(i * frameBytes, (i + 1) * frameBytes);
+            const repeat = Math.max(1, Math.round((delays[i] || tickMs) / tickMs));
+            for (let r = 0; r < repeat; r++) {
+              if (!ff.stdin.write(slice)) await new Promise<void>(ok => ff.stdin.once('drain', ok));
+            }
+          }
+          ff.stdin.end();
+        } catch (err) {
+          ff.kill('SIGTERM');
+          reject(err);
+        }
+      })();
+    });
+  });
+
+  return { w: targetW, h: targetH };
+}
+
+/** Writes <out>/features/index.html and its recordings; returns a summary and the published reels manifest. */
+export async function buildFeatures(root: string, out: string): Promise<FeaturesBuildResult> {
   const [en, zh] = await Promise.all(['README.md', 'README.zh-CN.md'].map(f => readFile(join(root, f), 'utf8')));
   const enSecs = read(en, new Map()), zhSecs = read(zh, new Map());
   if (enSecs.length !== zhSecs.length) throw new Error(`README: ${enSecs.length} feature sections in English, ${zhSecs.length} in Chinese`);
@@ -117,24 +202,31 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
   const dir = join(out, 'features'), reels = join(dir, 'reels');
   await mkdir(reels, { recursive: true });
   const video = await hasFfmpeg();
-  const published = new Map<string, Promise<{ src: string; w: number; h: number; video: boolean }>>();
+  const published = new Map<string, Promise<{ src: string; poster?: string; w: number; h: number; video: boolean }>>();
   const publish = (asset: string) => {
     let p = published.get(asset);
     if (!p) published.set(asset, p = (async () => {
       const from = join(root, asset), size = await reelSize(from);
-      if (!video || !asset.endsWith('.gif')) {
-        await copyFile(from, join(reels, basename(asset)));
-        return { src: `reels/${basename(asset)}`, ...size, video: false };
+      if (video && asset.endsWith('.webp')) {
+        const stem = basename(asset, '.webp');
+        const mp4 = `${stem}.mp4`, poster = `${stem}-poster.webp`;
+        const converted = await transcodeWebpToMp4(from, join(reels, mp4), join(reels, poster));
+        if (converted) return { src: `reels/${mp4}`, poster: `reels/${poster}`, ...converted, video: true };
       }
-      const name = basename(asset).replace(/\.gif$/, '.mp4');
-      await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', from, '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-crf', '26', '-preset', 'medium', join(reels, name)]);
-      return { src: `reels/${name}`, ...size, video: true };
+      if (video && asset.endsWith('.gif')) {
+        const name = basename(asset).replace(/\.gif$/, '.mp4');
+        await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', from, '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
+          '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-crf', '26', '-preset', 'medium', join(reels, name)]);
+        return { src: `reels/${name}`, ...size, video: true };
+      }
+      await copyFile(from, join(reels, basename(asset)));
+      return { src: `reels/${basename(asset)}`, ...size, video: false };
     })());
     return p;
   };
 
   const data: Record<string, unknown> = {};
+  const reelManifest: Record<string, PublishedReel> = {};
   let items = 0;
   for (const [lang, src] of [['en', en], ['zh', zh]] as const) {
     const secs = read(src, anchors);
@@ -147,7 +239,24 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
           if (b.kind === 'items') { if (lang === 'en') items += b.items.length; return { ...b, items: b.items.map(it => ({ ...it, id: slug(enItems[j++]?.name ?? it.name) })) }; }
           if (b.kind !== 'reel') return b;
           const [light, dark] = await Promise.all([publish(b.light), publish(b.dark)]);
-          return { kind: 'reel', alt: b.alt, video: light.video, light: light.src, dark: dark.src, w: light.w, h: light.h };
+          const key = basename(b.light).match(/^reel-([a-z0-9-]+)-(light|dark)\./)?.[1] ?? ids[k]!;
+          if (lang === 'en') {
+            reelManifest[key] = {
+              video: light.video,
+              light: `features/${light.src}`,
+              dark: `features/${dark.src}`,
+              ...(light.poster ? { lightPoster: `features/${light.poster}` } : {}),
+              ...(dark.poster ? { darkPoster: `features/${dark.poster}` } : {}),
+              w: light.w,
+              h: light.h,
+            };
+          }
+          return {
+            kind: 'reel', alt: b.alt, video: light.video, light: light.src, dark: dark.src,
+            ...(light.poster ? { lightPoster: light.poster } : {}),
+            ...(dark.poster ? { darkPoster: dark.poster } : {}),
+            w: light.w, h: light.h,
+          };
         })),
       };
     }));
@@ -156,5 +265,8 @@ export async function buildFeatures(root: string, out: string): Promise<string> 
   if (!template.includes('/*DATA*/null')) throw new Error('site/features/template.html: the /*DATA*/null placeholder is missing');
   await writeFile(join(dir, 'index.html'), template.replace('/*DATA*/null', JSON.stringify(data).replace(/</g, '\\u003c')));
   const modes = new Set((await Promise.all(published.values())).map(r => r.video ? 'MP4' : 'WebP/GIF'));
-  return `${enSecs.length} sections, ${items} entries, ${published.size} recordings as ${[...modes].join('+')}`;
+  return {
+    summary: `${enSecs.length} sections, ${items} entries, ${published.size} recordings as ${[...modes].join('+')}`,
+    reels: reelManifest,
+  };
 }
