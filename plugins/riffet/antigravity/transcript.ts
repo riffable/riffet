@@ -314,7 +314,17 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
         input = number(u.inputTokens),
         cache = number(u.cacheReadTokens),
         output = number(u.outputTokens);
-      if (settled(step) && (input !== undefined || output !== undefined))
+      if (settled(step) && (input !== undefined || output !== undefined)) {
+        const endedAtMs = md.finishedGeneratingAt || md.completedAt
+          ? Date.parse(at(md.finishedGeneratingAt ?? md.completedAt))
+          : undefined;
+        const createdAtMs = Date.parse(createdAt);
+        const rawStartedAtMs = Date.parse(at(md.startedAt, createdAt));
+        // agy 1.5.31 sets metadata.startedAt equal to finishedGeneratingAt/completedAt; fall back to createdAt
+        // so settled steps retain their real request duration instead of collapsing to 0 ms.
+        const startedAtMs = endedAtMs !== undefined && rawStartedAtMs >= endedAtMs && Number.isFinite(createdAtMs) && createdAtMs < endedAtMs
+          ? createdAtMs
+          : rawStartedAtMs;
         out.usage.push({
           ...(turnId ? { runId: turnId } : {}),
           usage: {
@@ -323,8 +333,8 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
               ? { model: text(record(md.modelInfo).chatModelName) ?? text(record(md.modelInfo).modelName) }
               : {}),
             nativeMessageId: messageId,
-            startedAt: Date.parse(at(md.startedAt, createdAt)),
-            ...(md.finishedGeneratingAt || md.completedAt ? { endedAt: Date.parse(at(md.finishedGeneratingAt ?? md.completedAt)) } : {}),
+            startedAt: startedAtMs,
+            ...(endedAtMs !== undefined ? { endedAt: endedAtMs } : {}),
             ...(input !== undefined ? { inputTokens: input } : {}),
             ...(cache !== undefined ? { cacheReadTokens: cache } : {}),
             ...(number(u.cacheWriteTokens) !== undefined ? { cacheWriteTokens: number(u.cacheWriteTokens) } : {}),
@@ -334,6 +344,7 @@ export function mapAgySnapshot(snapshot: AgySnapshot, sessionId = '', steerRecei
             window: 'transcript',
           },
         });
+      }
     } else {
       const rawCall = record(md.modifiedToolCall ?? md.toolCall ?? record(step.mcpTool).toolCall),
         id = text(rawCall.id);
@@ -801,6 +812,7 @@ export interface AntigravityTranscriptOptions {
   nativeId: () => string | undefined;
   geminiDir: () => string;
   live: () => AgySnapshot | undefined;
+  liveMetrics?: () => AgyRunMetrics | undefined;
   watch: (wake: () => void) => () => void;
   host?: AgentHost;
   steerReceipts?: AgySteerReceipts;
@@ -905,7 +917,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     if (changed || firstPull) {
       this.lastStatsId = id;
       this.stats(mapped, snapshot.conversationId);
-      if (this.options.host) this.runMetrics.publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, firstPull);
+      if (this.options.host) (this.options.liveMetrics?.() ?? this.runMetrics).publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, firstPull);
     }
     if (this.lastMainId && this.lastMainId !== snapshot.conversationId) {
       this.retireJobs(this.lastMainId);
@@ -928,7 +940,7 @@ export class AntigravityTranscriptSource implements AgentTranscriptSource {
     if (changed) {
       this.lastStatsId = id;
       this.stats(mapped, snapshot.conversationId);
-      if (this.options.host) this.runMetrics.publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, false);
+      if (this.options.host) (this.options.liveMetrics?.() ?? this.runMetrics).publish(this.options.host, this.options.sessionId, snapshot.conversationId, mapped, false);
     }
     this.emitJobs(snapshot.conversationId, mapped);
     return true;

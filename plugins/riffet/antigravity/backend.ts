@@ -389,6 +389,7 @@ export class AntigravityBackend implements AgentBackend {
       nativeId: () => host.view.session(id)?.nativeSessionId,
       geminiDir: () => this.geminiDir(id),
       live: () => hub.runtimes.get(id)?.snapshot,
+      liveMetrics: () => hub.runtimes.get(id)?.runMetrics,
       steerReceipts: steerReceipts(host, id),
       watch: wake => {
         const set = hub.watchers.get(id) ?? new Set();

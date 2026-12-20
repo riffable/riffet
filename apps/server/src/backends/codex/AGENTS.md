@@ -53,5 +53,6 @@ Codex 与 TRAE CLI（共用 App Server 协议，`flavors.ts`）驱动：启动�
 - 正文缺失/不结束：查 `riffet logs --scope codex-history,codex-journal`；归属冲突/恢复失败：查 `--scope codex-recovery`；协议复现用 `pnpm record codex <场景>`。
 - 新建未落盘线程报错：TRAE `-32600 missing current rollout` 在首落盘窗口按待落盘；Codex 0.177+ `thread/turns/list` 报 `... rollout at ... is empty` 经 `errors.ts#isEmptyThreadRolloutError` 判 `pending`。
 - 恢复后上回合 token 变小、耗时暴涨：`thread/resume` 重发旧 `thread/tokenUsage/updated`，`metering.ts#noteTurnUsage` 只计正在计量的回合。
+- TRAE CLI 多轮会话第 2 轮起 TPS 虚高、`stream` 误降级 `observed`：`traex` 在 `turn/started` 后立即带着新 `turnId` 重发上一轮的 `thread/tokenUsage/updated`（`total` 未超过上一次高水位）；`metering.ts#turnUsageOf` 据 `CodexContextMeter.lastTotal` 忽略该陈旧帧并将新回合基线锁定为 `total`。
 - `turn/start` 刚应答即 `turn/interrupt` 报 `-32600 no active turn to interrupt`：具名停止在原窗口内核对回合与租约后重试。
 - 改权限/模型报 `no rollout found` 或权限回读 `custom`：在线更新走 `settings.ts#CodexSettings.applyThreadConfig`（`thread/settings/update`）并清旧 `status.approval`；Codex 0.177+ 须在 `config.ts#permissionOf` 与 `permissionParamsOf` 显式传 `approvalsReviewer: 'user'`。

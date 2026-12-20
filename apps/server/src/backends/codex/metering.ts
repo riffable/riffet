@@ -355,16 +355,32 @@ export function turnUsageOf(
   usageBaselines: Map<string, Record<string, number>>,
   turnId: string | undefined,
   tokenUsage: Record<string, unknown> | undefined,
+  lastTotal?: Record<string, number>,
 ): Record<string, unknown> | undefined {
   const last = asRecord(tokenUsage?.last);
   const total = asRecord(tokenUsage?.total);
   if (!turnId || !total) return last;
   const count = (record: Record<string, unknown> | undefined, field: string) => typeof record?.[field] === 'number' && Number.isFinite(record[field]) ? record[field] as number : 0;
+  const hasPreviousTotal = lastTotal !== undefined && Object.keys(lastTotal).length > 0;
+  const hasProgress = !hasPreviousTotal || USAGE_FIELDS.some(field => typeof total[field] === 'number' && count(total, field) > (lastTotal[field] ?? 0));
   let baseline = usageBaselines.get(turnId);
   if (!baseline) {
+    // TRAE CLI echoes the previous turn's totals under the new turnId right after `turn/started`.
+    // Lock the baseline to that snapshot instead of subtracting `last`, and skip the stale frame.
+    if (hasPreviousTotal && !hasProgress) {
+      baseline = Object.fromEntries(USAGE_FIELDS.map(field => [field, count(total, field)]));
+      usageBaselines.set(turnId, baseline);
+      if (usageBaselines.size > 64) usageBaselines.delete(usageBaselines.keys().next().value!);
+      return undefined;
+    }
     baseline = Object.fromEntries(USAGE_FIELDS.map(field => [field, count(total, field) - count(last, field)]));
     usageBaselines.set(turnId, baseline);
     if (usageBaselines.size > 64) usageBaselines.delete(usageBaselines.keys().next().value!);
+  }
+  if (lastTotal) {
+    for (const field of USAGE_FIELDS) {
+      if (typeof total[field] === 'number') lastTotal[field] = Math.max(lastTotal[field] ?? 0, count(total, field));
+    }
   }
   const turn: Record<string, unknown> = { ...total };
   for (const field of USAGE_FIELDS) if (typeof total[field] === 'number') turn[field] = count(total, field) - baseline[field]!;
@@ -489,6 +505,8 @@ export interface CodexContextMeterContext {
 export class CodexContextMeter {
   /** Each turn's running totals from just before its first model request. */
   private readonly usageBaselines = new Map<string, Record<string, number>>();
+  /** High-water mark of `tokenUsage.total` across the thread, so echoed stale totals are ignored. */
+  private lastTotal: Record<string, number> = {};
   /**
    * Context-window occupancy the meter draws, or undefined while the provider has reported none.
    * `contextWindow` is the model's window, from a live frame or the rollout; `contextWindowLookupAt`
@@ -506,6 +524,8 @@ export class CodexContextMeter {
 
   /** A different thread is a different window: the old numbers must not be repainted under it. */
   reset(): void {
+    this.usageBaselines.clear();
+    this.lastTotal = {};
     this.context = undefined;
     this.contextBreakdown = undefined;
     this.contextBreakdownForUsed = undefined;
@@ -519,7 +539,7 @@ export class CodexContextMeter {
    * since just before its first request.
    */
   turnUsage(turnId: string | undefined, tokenUsage: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-    return turnUsageOf(this.usageBaselines, turnId, tokenUsage);
+    return turnUsageOf(this.usageBaselines, turnId, tokenUsage, this.lastTotal);
   }
 
   /**

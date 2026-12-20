@@ -10,6 +10,7 @@ import { canonicalPathSync, type DeferredSteerInputs, type TerminalSurfaceFrame 
 import type { AgySteerHookServer } from './steer-hooks.js';
 import type { AgyModel } from './models.js';
 import type { AgyRpc } from './rpc.js';
+import { AgyRunMetrics } from './run-metrics.js';
 import { agyStepIdentity, mapLiveSnapshot } from './transcript.js';
 
 export interface Launch extends PreparedAgySession {
@@ -54,6 +55,7 @@ export interface Runtime {
   launch: Launch;
   rpc?: AgyRpc;
   snapshot?: AgySnapshot;
+  runMetrics?: AgyRunMetrics;
   status: NativeStatus;
   /** Last confirmed foreground turn, kept while its executor end is still arriving. */
   lastActiveTurn?: NativeStatus['activeTurn'];

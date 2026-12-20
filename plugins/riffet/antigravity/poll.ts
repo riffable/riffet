@@ -9,6 +9,7 @@ import { launchProfile, nativeModels } from './models.js';
 import { AGY_ID, agyRecord, applyAgyUpdate, type AgyRecord, type AgySnapshot } from './protocol.js';
 import { receipts } from './receipts.js';
 import { AgyRpc } from './rpc.js';
+import { agyStepIdentity } from './transcript.js';
 import { interactionOf } from './interactions.js';
 import { syncSteering } from './steer.js';
 import {
@@ -314,6 +315,12 @@ function readStream(hub: Hub, runtime: Runtime, id: string): void {
         if (controller.signal.aborted || runtime.stream !== controller || runtime.stopped || hub.closed || runtime.cancelling) return;
         runtime.frameAt = Date.now();
         runtime.snapshot = applyAgyUpdate(runtime.snapshot, update);
+        if (runtime.snapshot) {
+          runtime.runMetrics?.observe(runtime.host, runtime.context.session.id, runtime.snapshot, agyStepIdentity, {
+            isBaseline: false,
+            now: runtime.frameAt,
+          });
+        }
         const interaction = runtime.snapshot && interactionOf(runtime.snapshot)?.view;
         const isWaiting = waiting(runtime.snapshot);
         const isRunning = runtime.snapshot?.status === 'CASCADE_RUN_STATUS_RUNNING';
@@ -353,6 +360,10 @@ export async function resync(hub: Hub, runtime: Runtime, id: string) {
   runtime.stream?.abort();
   runtime.snapshot = await runtime.rpc!.snapshot(id);
   runtime.frameAt = Date.now();
+  runtime.runMetrics?.observe(runtime.host, runtime.context.session.id, runtime.snapshot, agyStepIdentity, {
+    isBaseline: true,
+    now: runtime.frameAt,
+  });
   readStream(hub, runtime, id);
   return runtime.snapshot;
 }
@@ -602,7 +613,13 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
   if (id && !backingOff && (streamDown || silent || unconfirmedIdle)) {
     if (unconfirmedIdle) runtime.idleResyncAt = runtime.statusAt;
     await resync(hub, runtime, id);
-  } else if (id && streamDown) runtime.snapshot = await runtime.rpc.snapshot(id);
+  } else if (id && streamDown) {
+    runtime.snapshot = await runtime.rpc.snapshot(id);
+    runtime.runMetrics?.observe(runtime.host, runtime.context.session.id, runtime.snapshot, agyStepIdentity, {
+      isBaseline: true,
+      now: Date.now(),
+    });
+  }
   let interaction = runtime.snapshot && interactionOf(runtime.snapshot)?.view;
   if (!interaction && (status.tool_confirmation_pending || waiting(runtime.snapshot) || !runtime.snapshot)) {
     interaction = (await runtime.host.dialogs.current?.(session.id).catch(() => null)) ?? undefined;

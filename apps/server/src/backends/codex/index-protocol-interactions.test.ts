@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodexAppServer, CodexBackendAdapter, type CodexSessionRuntime, CodexTurnMetering, DatabaseSync, Journal, JournalLaneWriter, type JsonRpcServerRequest, NO_SERVER_RESPONSE, type NativeBackendHost, type NativeControlMessage, type NativeInteractionResponse, type NativeStreamMessage, type RpcTurn, type Run, type RunMetrics, codexConfig, codexFlavor, join, mkdir, mkdtemp, nativeModelEffort, nativeModelFast, parseNativeModelSelection, pullLane, rm, rowsOf, tmpdir, traexFlavor, writeFile, prime, fakeProbe, FakeAppServer, makeHarness, makeBinding, waitFor } from '../../../../../tests/helpers/codex-backend-harness.js';
+import { turnUsageOf } from './metering.js';
 beforeEach(() => { vi.spyOn(codexConfig, 'probeAppServer').mockResolvedValue(fakeProbe); });
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -935,6 +936,37 @@ describe('Codex native protocol controls', () => {
     metering.noteTurnUsage('turn-old', { inputTokens: 1_200, outputTokens: 1_538, reasoningOutputTokens: 478 });
     expect(saved).toEqual([]);
     expect(emitted).toEqual([]);
+  });
+
+  it('ignores stale thread totals echoed under a new turnId after turn/started', () => {
+    const baselines = new Map<string, Record<string, number>>();
+    const lastTotal: Record<string, number> = {};
+    const first = turnUsageOf(baselines, 'turn-1', {
+      total: { inputTokens: 100, outputTokens: 100, reasoningOutputTokens: 0, totalTokens: 200 },
+      last: { inputTokens: 100, outputTokens: 100, reasoningOutputTokens: 0, totalTokens: 200 },
+    }, lastTotal);
+    expect(first).toMatchObject({ outputTokens: 100, reasoningOutputTokens: 0 });
+    // TRAE CLI echoes turn-1's totals under turn-2 before turn-2's first model request completes.
+    const echoed = turnUsageOf(baselines, 'turn-2', {
+      total: { inputTokens: 100, outputTokens: 100, reasoningOutputTokens: 0, totalTokens: 200 },
+      last: { inputTokens: 100, outputTokens: 100, reasoningOutputTokens: 0, totalTokens: 200 },
+    }, lastTotal);
+    expect(echoed).toBeUndefined();
+    const second = turnUsageOf(baselines, 'turn-2', {
+      total: { inputTokens: 200, outputTokens: 220, reasoningOutputTokens: 60, totalTokens: 420 },
+      last: { inputTokens: 100, outputTokens: 120, reasoningOutputTokens: 60, totalTokens: 220 },
+    }, lastTotal);
+    expect(second).toMatchObject({ inputTokens: 100, outputTokens: 120, reasoningOutputTokens: 60, totalTokens: 220 });
+    const echoedThird = turnUsageOf(baselines, 'turn-3', {
+      total: { inputTokens: 200, outputTokens: 220, reasoningOutputTokens: 60, totalTokens: 420 },
+      last: { inputTokens: 100, outputTokens: 120, reasoningOutputTokens: 60, totalTokens: 220 },
+    }, lastTotal);
+    expect(echoedThird).toBeUndefined();
+    const third = turnUsageOf(baselines, 'turn-3', {
+      total: { inputTokens: 300, outputTokens: 270, reasoningOutputTokens: 60, totalTokens: 570 },
+      last: { inputTokens: 100, outputTokens: 50, reasoningOutputTokens: 0, totalTokens: 150 },
+    }, lastTotal);
+    expect(third).toMatchObject({ inputTokens: 100, outputTokens: 50, reasoningOutputTokens: 0, totalTokens: 150 });
   });
 
 });

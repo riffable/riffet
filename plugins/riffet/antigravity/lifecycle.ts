@@ -7,6 +7,7 @@ import { AgySurfaceReader } from './composer.js';
 import { agySessionGeminiDir } from './config.js';
 import { validateMcp } from './mcp-scope.js';
 import { endOpenTurns, refresh, schedule } from './poll.js';
+import { AgyRunMetrics } from './run-metrics.js';
 import { nativeStatus, assertCurrent, detach, epochOf, sessionRoot, type Hub, type Launch, type Runtime } from './runtime.js';
 
 export function attach(hub: Hub, host: AgentHost, context: AgentContext): Promise<Runtime | undefined> {
@@ -73,6 +74,7 @@ async function attachOnce(hub: Hub, host: AgentHost, context: AgentContext): Pro
     host,
     context,
     launch,
+    runMetrics: new AgyRunMetrics(),
     surface: new AgySurfaceReader(host.terminals, launch.terminalId),
     status: { phase: 'starting', connection: { state: 'reconnecting' } },
     stopped: false,

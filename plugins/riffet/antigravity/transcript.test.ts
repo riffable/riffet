@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import type { AgentHost, AgentLaneWriter } from '@riffet/plugin-api/experimental/agent';
 import { agyStepIdentity, AntigravityTranscriptSource, mapAgySnapshot, readAgyHistory } from './transcript.js';
+import { AgyRunMetrics } from './run-metrics.js';
 import type { AgySnapshot } from './protocol.js';
 const cid = '11111111-1111-1111-1111-111111111111',
   tid = '22222222-2222-2222-2222-222222222222';
@@ -588,6 +589,136 @@ it('publishes run metrics once per settled step and not for turns already ended 
   expect(saved.map(x => x[0])).toEqual(['riffet-run-b0']);
   await reader.pull(f.w, signal);
   expect(sent.filter(m => m.type === 'metrics')).toHaveLength(1);
+});
+
+it('measures live stream TPS and falls back to createdAt->finishedGeneratingAt for hidden thinking or tool calls', async () => {
+  const step = (status: string, thinking: string, response: string, opts?: { withUsage?: boolean; toolCalls?: any[]; out?: number; reason?: number; createdAt?: string; endedAt?: string }): any => ({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status,
+    metadata: {
+      ...md('run-live', 1),
+      ...(opts?.createdAt ? { createdAt: opts.createdAt } : {}),
+      ...(opts?.withUsage ? {
+        startedAt: opts.endedAt ?? '2026-12-19T13:30:38.268Z',
+        finishedGeneratingAt: opts.endedAt ?? '2026-12-19T13:30:38.268Z',
+        completedAt: opts.endedAt ?? '2026-12-19T13:30:38.268Z',
+        modelUsage: { inputTokens: 100, outputTokens: opts.out ?? 10, thinkingOutputTokens: opts.reason ?? 0 },
+      } : {}),
+    },
+    plannerResponse: {
+      ...(thinking ? { thinking } : {}),
+      ...(response ? { response } : {}),
+      ...(opts?.toolCalls ? { toolCalls: opts.toolCalls } : {}),
+    },
+  });
+  const base = (planner: any): AgySnapshot => ({
+    conversationId: cid,
+    trajectoryId: tid,
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('run-live', 0), userInput: { userResponse: 'Hi' } },
+      planner,
+    ],
+    executors: [],
+  });
+  const sent: any[] = [];
+  const saved: any[] = [];
+  let boundRunId: string | undefined = 'riffet-run-live';
+  const host = {
+    stats: { observeEvents: () => {}, recordUsage: () => {}, saveRunMetrics: (id: string, m: unknown) => saved.push([id, m]) },
+    emit: (_id: string, m: any) => sent.push(m),
+    view: { runsOfTurn: () => (boundRunId ? [{ id: boundRunId }] : []) },
+  } as unknown as AgentHost;
+  const runMetrics = new AgyRunMetrics();
+  // Frame 0: empty generating step (before TTFT ends) must not anchor firstDeltaAt.
+  runMetrics.observe(host, 'session', base(step('CORTEX_STEP_STATUS_GENERATING', '', '')), agyStepIdentity, { isBaseline: true, now: 1_000 });
+  // Frame 1: first thinking token arrives at 2200ms (after 1200ms TTFT).
+  runMetrics.observe(host, 'session', base(step('CORTEX_STEP_STATUS_GENERATING', 'thought 1 ', '')), agyStepIdentity, { isBaseline: false, now: 2_200 });
+  // Frame 2: response arrives at 3200ms (1000ms stream span) -> emits live estimated stream rate.
+  runMetrics.observe(host, 'session', base(step('CORTEX_STEP_STATUS_GENERATING', 'thought 1 ', 'hello world ')), agyStepIdentity, { isBaseline: false, now: 3_200 });
+  // Frame 3: purely visible step settles with identical metadata timestamps -> uses observed [2200, 3200] stream span.
+  const settled = base(step('CORTEX_STEP_STATUS_DONE', 'thought 1 ', 'hello world ', { withUsage: true, out: 12, reason: 4 }));
+  runMetrics.observe(host, 'session', settled, agyStepIdentity, { isBaseline: false, now: 3_400 });
+  runMetrics.publish(host, 'session', cid, mapAgySnapshot(settled, 'session'), false);
+
+  const metrics = sent.filter(m => m.type === 'metrics');
+  expect(metrics.map(m => [m.metrics.live, m.metrics.tokens, m.metrics.window, m.metrics.durationMs, m.metrics.outputTokens])).toEqual([
+    [true, 'estimated', 'stream', 1_000, expect.any(Number)],
+    [false, 'provider', 'stream', 1_000, 12],
+  ]);
+  expect(saved.map(([id, m]) => [id, m.tokens, m.window, m.outputTokens, m.durationMs])).toEqual([
+    ['riffet-run-live', 'estimated', 'stream', expect.any(Number), 1_000],
+    ['riffet-run-live', 'provider', 'stream', 12, 1_000],
+  ]);
+
+  // Step with tool calls and hidden thinking (like gemini-helium) falls back to createdAt -> finishedGeneratingAt
+  // instead of dividing total provider tokens by the short visible-text span.
+  sent.length = 0;
+  saved.length = 0;
+  const hiddenMetrics = new AgyRunMetrics();
+  const hSnap = (status: string, th: string, withUsage = false): AgySnapshot => ({
+    conversationId: cid,
+    trajectoryId: tid,
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('run-hidden', 0), userInput: { userResponse: 'Hi' } },
+      {
+        type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+        status,
+        metadata: {
+          ...md('run-hidden', 1),
+          createdAt: '2026-12-19T14:37:48.000Z',
+          ...(withUsage ? {
+            startedAt: '2026-12-19T14:38:00.000Z',
+            finishedGeneratingAt: '2026-12-19T14:38:00.000Z',
+            completedAt: '2026-12-19T14:38:00.000Z',
+            modelUsage: { inputTokens: 100, outputTokens: 1260, thinkingOutputTokens: 981 },
+          } : {}),
+        },
+        plannerResponse: {
+          thinking: th,
+          ...(withUsage ? { toolCalls: [{ id: 'tc-1', name: 'run_command', argumentsJson: '{}' }] } : {}),
+        },
+      },
+    ],
+    executors: [],
+  });
+  hiddenMetrics.observe(host, 'session', hSnap('CORTEX_STEP_STATUS_GENERATING', 'short '), agyStepIdentity, { isBaseline: false, now: 8_000 });
+  hiddenMetrics.observe(host, 'session', hSnap('CORTEX_STEP_STATUS_GENERATING', 'short summary'), agyStepIdentity, { isBaseline: false, now: 11_000 });
+  const hiddenSettled = hSnap('CORTEX_STEP_STATUS_DONE', 'short summary', true);
+  hiddenMetrics.observe(host, 'session', hiddenSettled, agyStepIdentity, { isBaseline: false, now: 12_000 });
+  hiddenMetrics.publish(host, 'session', cid, mapAgySnapshot(hiddenSettled, 'session'), false);
+  expect(sent.filter(m => m.type === 'metrics').at(-1)).toMatchObject({
+    metrics: { live: false, tokens: 'provider', window: 'transcript', outputTokens: 1260, durationMs: 12_000 },
+  });
+
+  // Native-terminal turn with no Riffet runId still emits live/settled rate without calling saveRunMetrics.
+  sent.length = 0;
+  saved.length = 0;
+  boundRunId = undefined;
+  const termMetrics = new AgyRunMetrics();
+  const termStep = (status: string, text: string, withUsage = false): AgySnapshot => ({
+    conversationId: cid,
+    trajectoryId: tid,
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', metadata: md('term-turn', 0), userInput: { userResponse: 'Hi' } },
+      {
+        type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+        status,
+        metadata: { ...md('term-turn', 1), ...(withUsage ? { startedAt: '2026-12-19T13:30:38.268Z', finishedGeneratingAt: '2026-12-19T13:30:38.268Z', modelUsage: { inputTokens: 10, outputTokens: 10 } } : {}) },
+        plannerResponse: { response: text },
+      },
+    ],
+    executors: [],
+  });
+  termMetrics.observe(host, 'session', termStep('CORTEX_STEP_STATUS_GENERATING', 'first '), agyStepIdentity, { isBaseline: false, now: 1_000 });
+  termMetrics.observe(host, 'session', termStep('CORTEX_STEP_STATUS_GENERATING', 'first second '), agyStepIdentity, { isBaseline: false, now: 2_000 });
+  const termSettled = termStep('CORTEX_STEP_STATUS_DONE', 'first second ', true);
+  termMetrics.observe(host, 'session', termSettled, agyStepIdentity, { isBaseline: false, now: 2_100 });
+  termMetrics.publish(host, 'session', cid, mapAgySnapshot(termSettled, 'session'), false);
+  expect(sent.filter(m => m.type === 'metrics').map(m => [m.runId, m.metrics.live, m.metrics.tokens, m.metrics.durationMs, m.metrics.outputTokens])).toEqual([
+    [undefined, true, 'estimated', 1_000, expect.any(Number)],
+    [undefined, false, 'provider', 1_000, 10],
+  ]);
+  expect(saved).toEqual([]);
 });
 
 it('settles open drafts atomically before turnEnded via settleTurnEnd and does not falsely reopen on subsequent pull', async () => {
