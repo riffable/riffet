@@ -1,7 +1,7 @@
 import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo, TextParams } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
 import type { SurfaceReading } from './kit/surface.js';
-import type { TerminalSurfaceFrame } from './kit/surface-grid.js';
+import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './kit/surface-grid.js';
 import type { SurfaceWatchOptions } from './kit/surface-session.js';
 export type { RecordedUsageObservation, UsageObservation, UsageObservationTokens } from './kit/stats.js';
 export declare const AGENT_PROTOCOL_VERSION = 1;
@@ -167,6 +167,8 @@ export interface AgentSendRequest {
     input: NativeRunInput;
     /** Original user text, before the host appended session reference context. */
     sourceText?: string;
+    /** An explicit conversation send may replace unsubmitted terminal input. Never implied by delivery. */
+    replaceInput?: boolean;
     config: NativeRunConfig;
     /** Replace the running turn with this message, the Agent's own way; only for backends declaring `sendsNow`. */
     now?: boolean;
@@ -500,8 +502,81 @@ export type AgentControlMessage = Extract<NativeStreamMessage, {
     agentId: string;
     running?: boolean;
 };
+/**
+ * A projection that reshapes a provider-level configuration document into the extension
+ * inventory's view. `claudeMcpServers` projects a global `.claude.json` down to its `mcpServers`
+ * while preserving every sibling top-level value on write.
+ */
+export type AgentExtensionDocumentProjection = 'claudeMcpServers';
 /** A document the extension inventory can create: one skill, rule or command directory, or one fixed file. */
-export type AgentExtensionTarget = Pick<ExtensionCreateTarget, 'id' | 'label' | 'kind' | 'directory' | 'fileName' | 'template'>;
+export interface AgentExtensionTarget extends Pick<ExtensionCreateTarget, 'id' | 'label' | 'kind' | 'directory' | 'fileName' | 'template'> {
+    /** How the created/edited fixed document is projected for the inventory. */
+    projection?: AgentExtensionDocumentProjection;
+}
+/**
+ * One root the inventory reads in addition to the Agent's own user root and the project root.
+ * It models shared skill directories under the home directory (which other Agents also read) and
+ * provider-level global configuration documents such as a global `.claude.json`.
+ */
+export interface AgentExtensionExtraRoot {
+    /** Resolve the root's absolute path. `configDir` is the profile's own expanded config dir when it sets one. */
+    root(config: Record<string, unknown>, configDir: string | undefined): string;
+    /** Markdown document directories relative to this root. */
+    directories?: {
+        skill?: string[];
+        rule?: string[];
+        command?: string[];
+    };
+    /** Configuration documents this root reads, relative to the root. */
+    configFiles?: Array<{
+        relative: string;
+        kind: ExtensionKind;
+        projection?: AgentExtensionDocumentProjection;
+    }>;
+    /** Create targets offered for this root. The host qualifies their ids with the user scope. */
+    create?: AgentExtensionTarget[];
+}
+/** The accepted shape of a skill name declared in its frontmatter. */
+export type AgentSkillNameRule = 'path-like' | 'lowercase-kebab';
+/** How an Agent records whether a named skill is enabled inside JSON settings files. */
+export interface AgentSkillSettingsLayout {
+    /** Minimum CLI version that supports these settings; the host probes `--version` before writing. */
+    minimumCliVersion?: string;
+    /** Settings documents, relative to the user root (`user`) or the project directory (`project`). */
+    files: Array<{
+        scope: 'user' | 'project';
+        relative: string;
+        /** A private/local override file that wins over the shared file of the same scope. */
+        local?: boolean;
+        /** The file a toggle write targets for this scope; the first matching file is used when absent. */
+        writable?: boolean;
+    }>;
+    /** The JSON key holding skill state and the shape of its value. */
+    state: {
+        shape: 'map';
+        key: string;
+        enabledValue: string;
+        disabledValue: string;
+        allowedValues?: readonly string[];
+    } | {
+        shape: 'list';
+        key: string;
+    };
+    /** A skill's own frontmatter `enabled: false` also disables it; otherwise the key is ignored. */
+    frontmatterEnabled?: boolean;
+    /** A skill missing a parseable `name` is rejected instead of falling back to its directory name. */
+    requireName?: boolean;
+    /** Diagnostic shown when `requireName` rejects a skill without a name. */
+    missingNameMessage?: string;
+    /** The rule a frontmatter skill name must satisfy. Defaults to the permissive path-like rule. */
+    nameRule?: AgentSkillNameRule;
+    /** The conflict reported after a write when another scope or the skill's own frontmatter still disables it. */
+    conflict?: {
+        code: string;
+        message: string;
+        statusCode?: number;
+    };
+}
 /**
  * Where an Agent keeps what the extension inventory lists (skills, rules, commands, MCP and hook
  * files, plugins) and how its CLI is run to manage them, so the inventory has no row for the Agent
@@ -531,6 +606,42 @@ export interface AgentExtensionLayout {
             command: string[];
         };
         create: AgentExtensionTarget[];
+    };
+    /** Additional roots (shared skill homes or global configuration documents) this Agent reads. */
+    extraRoots?: AgentExtensionExtraRoot[];
+    /** File basenames the Agent itself maintains, so the inventory marks matching documents managed. */
+    managedFiles?: string[];
+    /** Projects plugin entries from a `package.json` profile manifest: its dependencies plus a declared bundle list. */
+    packagePlugins?: {
+        /** Dot-separated path to a string-array of bundled plugin ids, e.g. `dsh.profile.bundles`. */
+        bundlesPath?: string;
+        /** Include the manifest's `dependencies` keys as plugin entries. */
+        dependencies?: boolean;
+        /** Plugin ids the Agent or Riffet maintains; rendered as managed and read-only. */
+        managedIds?: readonly string[];
+    };
+    /** The CLI lists its installed plugins as JSON (`plugin list --json`). */
+    nativeInstalledPluginList?: boolean;
+    /** Directories holding code-style extensions (single entry files or package directories), per scope. */
+    codeExtensions?: {
+        user: string;
+        project: string;
+    };
+    /** Where a hook event map sits inside a hook configuration document: nested under `hooks` or at the document root. */
+    hookMapLocation?: 'nested' | 'root';
+    /** MCP and hook configuration is kept in TOML that the inventory edits raw without parsing entries. */
+    tomlConfig?: boolean;
+    /** Toggling a skill writes the Agent's shared configuration and may affect other projects. */
+    skillToggleWritesConfig?: boolean;
+    /** Name-based skill enablement in the Agent's settings files; absent means skills toggle by file entry. */
+    skillSettings?: AgentSkillSettingsLayout;
+    /**
+     * The project files an isolated assistant launch reads instead of the Agent's own project layout
+     * (for Agents that share another Agent's project convention). Absent uses the layout's project dirs.
+     */
+    assistantIsolatedProject?: {
+        skill: string;
+        mcp: string;
     };
     /** Its skills have no switch of their own: every one found is on. */
     skillsAlwaysEnabled?: boolean;
@@ -703,6 +814,8 @@ export interface AgentBackend {
     /** Inspect only this session's existing connection, without starting or reloading anything.
      * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
     sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
+    /** Launch-time MCP servers and skills configured for a project (cached by the core). No credentials or command details. */
+    loadedExtensions?(host: AgentHost, project: AgentProjectView, profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
     skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{
         path: string;
         enabled: boolean;
@@ -895,11 +1008,24 @@ export interface AgentTerminalControl {
     }): Promise<TerminalSurfaceFrame | undefined>;
     keys(keys: string[], options?: {
         expectSurfaceEpoch?: number;
+        expectOutputRevision?: number;
     }): Promise<void>;
     paste(text: string, submit: boolean, options?: {
         requireBracketedPaste?: boolean;
         expectSurfaceEpoch?: number;
+        expectOutputRevision?: number;
     }): Promise<void>;
+    /** Sends keys and returns the host's atomic write receipt (`outputRevision`/`surfaceEpoch`) when available. */
+    writeKeys?(keys: string[], options?: {
+        expectSurfaceEpoch?: number;
+        expectOutputRevision?: number;
+    }): Promise<TerminalWriteReceipt | undefined>;
+    /** Pastes text (and optional Enter) and returns the host's atomic write receipt when available. */
+    writePaste?(text: string, submit: boolean, options?: {
+        requireBracketedPaste?: boolean;
+        expectSurfaceEpoch?: number;
+        expectOutputRevision?: number;
+    }): Promise<TerminalWriteReceipt | undefined>;
 }
 /**
  * An unused process started ahead of time for a session that does not exist yet (`AgentBackend.prewarm`).

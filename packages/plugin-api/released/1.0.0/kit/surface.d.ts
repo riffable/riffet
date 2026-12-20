@@ -45,17 +45,29 @@ export interface SurfaceReading {
     readonly foreground: Foreground;
     readonly background: Background;
     readonly draft: DraftKind;
+    /** User draft text in the composer; empty string for `empty` and `placeholder`, omitted for `unknown`. */
     readonly draftText?: string;
     readonly statusDigest?: string;
     readonly overlayTag?: string;
+    /** Semantic disposition of an active overlay; absent defaults fail-closed (never auto-dismissed). */
+    readonly overlayDisposition?: SurfaceOverlayDisposition;
     readonly reason?: SurfaceReason;
     readonly unknownSince?: number;
     readonly escalationReady: boolean;
 }
 export type SurfaceOverlayRegion = 'below_composer' | 'above_composer_card' | 'composer_head' | 'fullscreen_absent';
+/**
+ * Semantic disposition of a matched overlay:
+ * - `dismissible`: zero-side-effect inspection/navigation/settings viewer that `Escape` safely closes back to `main_composer`.
+ * - `actionable`: decision dialog that Riffet lifts into a structured interaction card for explicit user choice.
+ * - `blocking`: terminal-only gate (`setup`, `login`, `trust`, complex wizard, unknown modal) requiring human terminal action.
+ * Omitting `disposition` fails closed (never auto-dismissed).
+ */
+export type SurfaceOverlayDisposition = 'dismissible' | 'actionable' | 'blocking';
 export interface SurfaceOverlayMatch {
     readonly zone: SurfaceZone;
     readonly tag?: string;
+    readonly disposition?: SurfaceOverlayDisposition;
 }
 export interface SurfaceOverlayRule {
     readonly region: SurfaceOverlayRegion;
@@ -107,6 +119,10 @@ export interface TuiSurfaceProfile {
     unstyledPlaceholder?(text: string, grid: CellGrid, zones: SurfaceZones, frame: TerminalSurfaceFrame): boolean;
     /** A UI token such as a collapsed paste chip that may be styled but represents existing input. */
     isOpaqueDraft?(text: string): boolean;
+    /** Default bottom-window row count passed to `watchSurface` when the caller omits `watchRowsFromBottom`. */
+    readonly watchRowsFromBottom?: number;
+    /** Default rows captured above the viewport when `watchResolved` subscribes without an explicit `overscanAbove`. */
+    readonly overscanAbove?: number;
 }
 export declare const UNKNOWN_ESCALATION_MS = 8000;
 /** A full-width zone over rows `[top, bottom)`; undefined when the range is empty. */
@@ -163,6 +179,7 @@ export interface SurfaceStringOptions {
     readonly cursorX?: number;
     readonly cursorY?: number;
     readonly cursorVisible?: boolean;
+    readonly cursorVisualStyle?: TerminalSurfaceFrame['cursorVisualStyle'];
     readonly alternateScreen?: boolean;
     readonly paneInMode?: boolean;
     readonly paneDead?: boolean;

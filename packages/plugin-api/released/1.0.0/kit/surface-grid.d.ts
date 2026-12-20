@@ -54,6 +54,13 @@ export interface CellGrid {
     styledRuns(y: number): readonly CellStyleRun[];
     plainText(): string;
 }
+export interface TerminalWriteReceipt {
+    /** The host finished writing this operation to the PTY. Absent on queue-only hosts. */
+    readonly writeComplete?: boolean;
+    readonly bytesWritten?: number;
+    readonly outputRevision?: number;
+    readonly surfaceEpoch?: number;
+}
 export interface TerminalSurfaceFrame {
     readonly terminalId: string;
     readonly paneId: string;
@@ -85,6 +92,8 @@ export interface TerminalSurfaceFrame {
     readonly overscanBelow?: number;
     /** Captured physical rows above the viewport when overscanAbove > 0 (oldest to newest). */
     readonly overscanAboveRows?: readonly CellGridRow[];
+    /** Captured physical rows below the viewport when overscanBelow > 0 (top to bottom). */
+    readonly overscanBelowRows?: readonly CellGridRow[];
 }
 interface DecodeOptions {
     readonly cols: number;

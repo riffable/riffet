@@ -1,12 +1,16 @@
-import type { AccountUsageSummary, UsageWindow, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams } from '@riffet/contracts';
+import type { AccountUsageSummary, UsageWindow, ActionStep, PluginDescriptor, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, DeviceInfo, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
-import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
+import type { MailProvider } from './mail-provider.js';
+import type { CodeHostingProvider } from './code-hosting-provider.js';
+import type { BranchInfo, CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, GitDiff, GitHead, GitStatus, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
 export type * from './im-channel.js';
+export type * from './mail-provider.js';
+export type * from './code-hosting-provider.js';
 /**
  * The plugin API version this host provides. A manifest's `apiVersion` is accepted when it lies in
  * [`PLUGIN_API_MIN_VERSION`, `PLUGIN_API_VERSION`]. Raising the minimum is the only breaking step and is done
@@ -33,6 +37,8 @@ export interface PluginManifest {
     /** Shown instead of `name` in the client's language; `name` is the fallback. */
     title?: LocalizedText;
     description?: LocalizedText;
+    /** The package's mark in the plugin center, a relative path to a small SVG. */
+    icon?: PluginDescriptor['icon'];
     /** Static declarations, read without running the plugin, so they are listed while it is off. The registry validates them and rejects the plugin if they are invalid. */
     contributes?: PluginDeclarations;
     /** Plugins that must be on first. A missing or off required one keeps this plugin off (`requires <id>`); cycles are rejected. */
@@ -149,6 +155,10 @@ export interface Contributions {
     approvals?: PluginApprovalHandler;
     /** Keyed by declaration id; each is declared in the manifest's `contributes.imChannels`. The channel layer connects its accounts while the plugin is on. In-process packages only. */
     imChannels?: Record<string, ImChannelProvider>;
+    /** Keyed by declaration id; each is declared in the manifest's `contributes.mailProviders`. In-process packages only. */
+    mailProviders?: Record<string, MailProvider>;
+    /** Keyed by declaration id; each is declared in the manifest's `contributes.codeHostingProviders`. In-process packages only. */
+    codeHostingProviders?: Record<string, CodeHostingProvider>;
 }
 /** Whether dictation can start now; `reason` is shown to the user as is, in their language when the plugin can tell. */
 export type SpeechRecognizerStatus = {
@@ -367,7 +377,217 @@ export interface GatewayTextResponse {
     status: number;
     text: string;
 }
+/** One file the phone uploaded for a plugin call, materialized onto this server's disk. */
+export interface PluginDeviceCallFile {
+    fileId: string;
+    /** Absolute path of a durable, named copy the plugin may read or pass on. */
+    path: string;
+    mimeType: string;
+    name: string;
+}
+/** The settled outcome of a `plugin.call` forwarded to a paired phone. */
+export interface PluginDeviceCallResult {
+    ok: boolean;
+    /** The device the call actually went to, even when the request named none. */
+    deviceId: string;
+    /** The plugin's JSON result when the call succeeded. */
+    result?: Record<string, unknown>;
+    /** Machine code for a refused, unreachable or failed call. */
+    code?: string;
+    message?: string;
+    /** Files the device attached; their bytes are already materialized at `path`. */
+    files?: PluginDeviceCallFile[];
+}
+/** Which physical display a virtual-display op targets: the phone's main screen or the background virtual display. */
+export type VirtualDisplayTarget = 'main' | 'virtual';
+/** Quick-settings/shade surface an `action` op can open on the main screen. */
+export type VirtualDisplayActionName = 'notifications' | 'quick_settings';
+/** Live status of an Android phone's R4/T2 hidden background virtual display. */
+export interface PluginVirtualDisplayStatus {
+    deviceId: string;
+    adbState: 'ready' | 'no-adb' | 'absent' | 'unauthorized';
+    dexReady: boolean;
+    running: boolean;
+    displayId?: number;
+    width?: number;
+    height?: number;
+    dpi?: number;
+    trusted?: boolean;
+    ownFocus?: boolean;
+}
+/** One captured frame from an Android phone's hidden background virtual display. */
+export interface PluginVirtualDisplayFrame {
+    deviceId: string;
+    displayId: number;
+    width: number;
+    height: number;
+    jpegBase64: string;
+    timestampMs: number;
+    secure: boolean;
+    /**
+     * True when the display has not rendered a frame newer than the request's `sinceTimestampMs`.
+     * Such a result carries no JPEG (`width`/`height` are 0 and `jpegBase64` is empty).
+     */
+    unchanged?: boolean;
+}
+/** One launchable app the on-device virtual-screen plugin can list. */
+export interface PluginVirtualDisplayApp {
+    packageName: string;
+    label: string;
+}
+/** Lifecycle state of a pushed VS2 stream, mirrored to the plugin channel. */
+export type PluginVstreamState = 'live' | 'lost' | 'unavailable' | 'revoked';
+/** Dimensions/codec of a live VS2 source. */
+export interface PluginVstreamStateMeta {
+    width: number;
+    height: number;
+    fps?: number;
+    codec?: string;
+}
+/** Parameters for attaching to a pushed H.264 stream. */
+export interface PluginVstreamRequest {
+    deviceId?: string;
+    target: VirtualDisplayTarget;
+    maxEdge?: number;
+    fps?: number;
+    bitrate?: number;
+}
+/** Sink for VS2 frames and source state. `bufferedAmount` drives per-viewer backpressure. */
+export interface PluginVstreamCallbacks {
+    onFrame(vs2Bytes: Uint8Array): void;
+    onState(state: PluginVstreamState, meta?: PluginVstreamStateMeta): void;
+    bufferedAmount(): number;
+}
+/** Handle returned by {@link PluginVirtualDisplayHost.stream}; detach stops watching. */
+export interface PluginVstreamHandle {
+    detach(): void;
+    requestIdr(): void;
+}
+/** A real-time pointer event sent over the low-latency input lane. Coordinates are 0..999. */
+export interface PluginVstreamPointerRequest {
+    deviceId?: string;
+    target?: VirtualDisplayTarget;
+    phase: 'down' | 'move' | 'up' | 'cancel';
+    x: number;
+    y: number;
+}
+/** Session-scoped R4/T2 background virtual display controls exposed to in-process plugins. */
+export interface PluginVirtualDisplayHost {
+    status(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayStatus>;
+    launch(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        packageName: string;
+        component?: string;
+        width?: number;
+        height?: number;
+        dpi?: number;
+    }): Promise<{
+        deviceId: string;
+        displayId: number;
+        packageName: string;
+    }>;
+    capture(sessionId: string, req?: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        maxEdge?: number;
+        quality?: number;
+        sinceTimestampMs?: number;
+    }): Promise<PluginVirtualDisplayFrame>;
+    tap(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        x: number;
+        y: number;
+        holdMs?: number;
+    }): Promise<void>;
+    drag(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        points: Array<{
+            x: number;
+            y: number;
+        }>;
+        durationMs?: number;
+    }): Promise<void>;
+    key(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        keyCode: number;
+    }): Promise<void>;
+    /** Type text into the focused field on the target display. */
+    text?(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        text: string;
+    }): Promise<void>;
+    /** Rotate the target display; returns its new dimensions. */
+    rotate?(sessionId: string, req?: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+    }): Promise<{
+        displayId: number;
+        width: number;
+        height: number;
+    }>;
+    /** Open a system surface such as the notification shade or quick settings. */
+    action?(sessionId: string, req: {
+        deviceId?: string;
+        target?: VirtualDisplayTarget;
+        name: VirtualDisplayActionName;
+    }): Promise<void>;
+    /** List launchable apps on the phone (package + display label) via the virtual-screen plugin. */
+    listApps(sessionId: string, deviceId?: string): Promise<PluginVirtualDisplayApp[]>;
+    /**
+     * Attach to the zero-copy VS2 H.264 push fan-out for one target. Optional for backward
+     * compatibility: hosts without a MediaHub leave it undefined and plugins keep the JPEG path.
+     */
+    stream?(sessionId: string, req: PluginVstreamRequest, callbacks: PluginVstreamCallbacks): Promise<PluginVstreamHandle>;
+    /**
+     * Send a real-time pointer event over the device input fast lane. Resolves `true` when the
+     * lane accepted it and `false` when no input socket is connected (caller falls back to RPC).
+     */
+    pointer?(sessionId: string, req: PluginVstreamPointerRequest): Promise<boolean>;
+    stop(sessionId: string, deviceId?: string): Promise<void>;
+}
+/** Read-only Git inspection over a registered Riffet project, exposed to trusted in-process plugins. */
+export interface PluginGitReader {
+    head(projectId: string): Promise<GitHead>;
+    branch(projectId: string): Promise<BranchInfo>;
+    status(projectId: string): Promise<GitStatus>;
+    remotes(projectId: string): Promise<Array<{
+        name: string;
+        url: string;
+    }>>;
+    diff(projectId: string, path: string, options?: {
+        scope?: 'working' | 'staged' | 'base';
+    }): Promise<GitDiff>;
+}
+/** What an in-process plugin may ask of the paired phones bound to a conversation. */
+export interface PluginDevicesHost {
+    /** The snapshot's devices that are still paired; a revoked device is dropped. */
+    listForSession(sessionId: string): DeviceInfo[];
+    /**
+     * Forwards a generic `plugin.call` to a phone the conversation selected and that allows control.
+     * `deviceId` omitted selects the only bound device; with several it is required. The host rejects a
+     * device the session did not bind or one with control off, and materializes attached files through
+     * the same attachment path as every other device tool.
+     */
+    invokePlugin(request: {
+        sessionId: string;
+        deviceId?: string;
+        pluginId: string;
+        op: string;
+        args?: Record<string, unknown>;
+        timeoutSeconds?: number;
+        signal?: AbortSignal;
+    }): Promise<PluginDeviceCallResult>;
+    /** R4/T2 hidden background virtual display controls for paired Android phones bound to the session. */
+    virtualDisplay?: PluginVirtualDisplayHost;
+}
 export interface PluginHost {
+    /** Paired phones bound to the calling conversation; in-process packages only. */
+    devices?: PluginDevicesHost;
     /** Available only to the built-in account plugin explicitly bound to this backend. */
     accountUsage?: {
         targets(): Array<{
@@ -473,6 +693,8 @@ export interface PluginHost {
      * means the symbol does not exist.
      */
     code?: PluginCodeNavigation;
+    /** Read-only Git inspection over registered Riffet projects. In-process packages only; absent on older hosts. */
+    git?: PluginGitReader;
     /** Notifies mounted views of this plugin that cached query data changed (`plugin.data` bridge push). Absent on a host that predates it. */
     views?: {
         invalidate(topic?: string): void;
@@ -528,6 +750,8 @@ export interface PluginHost {
      * and on a host that predates it.
      */
     agents?: PluginAgentHost;
+    /** Owner-authorized local workflows. Trusted in-process plugins only. */
+    workflows?: PluginWorkflowHost;
     /**
      * Peer server links (docs/SERVER-LINKS.md): inspect, join, update, remove, call peer endpoints, and open loopback
      * TCP tunnels to `127.0.0.1:<port>` on an inbound-enabled peer over the encrypted mTLS + HTTP/2 link. In-process
@@ -642,6 +866,31 @@ export interface PluginAgentRunResult {
     /** Resolved model and metering available in the run ledger when the turn ended. */
     model?: string;
     usage?: PluginModelUsage;
+}
+/** The plugin sees only outputs from its own runs, never the plan or the underlying sessions. */
+export interface PluginWorkflowResult {
+    id: string;
+    status: 'running' | 'waiting' | 'paused' | 'completed' | 'failed' | 'cancelled';
+    outputs: Array<{
+        stepId: string;
+        text: string;
+    }>;
+}
+export interface PluginWorkflowHost {
+    list(projectId: string): Array<{
+        id: string;
+        version: number;
+        name: string;
+    }>;
+    /** Pin the version returned by list and keep requestId stable across retries. */
+    start(request: {
+        projectId: string;
+        definitionId: string;
+        version: number;
+        input: string;
+        requestId: string;
+    }): PluginWorkflowResult;
+    get(id: string): PluginWorkflowResult;
 }
 export interface PluginAgentHost {
     listBackends(): Promise<PluginAgentBackendSummary[]>;
