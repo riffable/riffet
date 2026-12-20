@@ -41,7 +41,7 @@ type ConversationRoute =
   | { kind: 'session'; sessionId: string; markId?: string };
 
 type PageRoute =
-  | { kind: 'inbox' | 'automations' | 'extensions' | 'marks' }
+  | { kind: 'inbox' | 'automations' | 'extensions' | 'marks' | 'mail' }
   | { kind: 'collaborations'; projectId?: string; runId?: string; definitionId?: string }
   | { kind: 'council'; discussionId: string | null }
   | { kind: 'tasks'; taskId?: string }
@@ -118,6 +118,7 @@ export interface NavState {
   councilExpandedSpeeches: ReadonlySet<string>;
   extensionsOpen: boolean;
   marksOpen: boolean;
+  mailOpen: boolean;
   /** The design system reference page (`/design`); independent of Settings so opening it keeps the main sidebar. */
   designOpen: boolean;
   /** The platform that the design system section shows; kept while closed, so reopening returns to it. */
@@ -154,7 +155,7 @@ export interface NavState {
 }
 
 /** The pages that cover the conversation. */
-export type NavPage = 'stats' | 'inbox' | 'tasks' | 'collaborations' | 'automations' | 'council' | 'extensions' | 'marks' | 'design' | 'plugins';
+export type NavPage = 'stats' | 'inbox' | 'tasks' | 'collaborations' | 'automations' | 'council' | 'extensions' | 'marks' | 'mail' | 'design' | 'plugins';
 
 /** One way a conversation is shown, by view id: `chat`, `terminal`, or a plugin's `<pluginId>/<name>`. */
 export type SessionView = string;
@@ -220,7 +221,7 @@ function deepLink({ sessionId, projectId, markId }: PageAddress): DeepLink | und
 /** Closes every page that covers the conversation, for a destination that is a conversation or project. */
 export const NO_PAGE = {
   statsOpen: false, inboxOpen: false, tasksOpen: false, collaborationsOpen: false, automationsOpen: false, councilOpen: false,
-  marksOpen: false, designOpen: false, extensionsOpen: false, settingsOpen: false, pluginsOpen: false,
+  marksOpen: false, mailOpen: false, designOpen: false, extensionsOpen: false, settingsOpen: false, pluginsOpen: false,
   mainViewId: '', attemptsGroupId: '', taskId: undefined, collaborationProjectId: undefined, collaborationRunId: undefined, collaborationDefId: undefined, settingsDetail: undefined, pluginSubpage: undefined,
 } as const satisfies Partial<NavState>;
 
@@ -249,6 +250,7 @@ function pageOf(state: NavState): PageRoute | undefined {
   if (state.extensionsOpen) return { kind: 'extensions' };
   if (state.statsOpen) return { kind: 'stats', filters: state.statsState };
   if (state.marksOpen) return { kind: 'marks' };
+  if (state.mailOpen) return { kind: 'mail' };
   if (state.designOpen) return { kind: 'design', platform: state.designPlatform, chapter: state.designChapter };
   if (state.attemptsGroupId) return { kind: 'attempts', groupId: state.attemptsGroupId };
   if (state.inboxOpen) return { kind: 'inbox' };
@@ -276,6 +278,7 @@ function routeFlags(route: WorkbenchRoute): Partial<NavState> {
     case 'collaborations': return { collaborationsOpen: true, collaborationProjectId: route.projectId, collaborationRunId: route.runId, collaborationDefId: route.definitionId };
     case 'automations': return { automationsOpen: true };
     case 'marks': return { marksOpen: true };
+    case 'mail': return { mailOpen: true };
     default: return {};
   }
 }
@@ -335,6 +338,7 @@ function locationFromAddress(address: PageAddress, state: NavState, resumeSelect
     case 'inbox':
     case 'automations':
     case 'marks':
+    case 'mail':
     case 'extensions':
       route = { kind: address.page };
       break;

@@ -14,6 +14,7 @@ import type {
   CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest,
   CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode,
   ChannelAccessDecision, ChannelChat, ChannelChatInput, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
+  MailDraft, MailDraftInput, MailFolder, MailLabel, MailListPage, MailListQuery, MailMessage, MailModifyInput, MailSendResult, MailState, MailThread,
   ExtensionContext, ExtensionInventory, ExtensionDetail, ExtensionDocument, ExtensionManagementCapabilities, ExtensionActionRequest,
   ExtensionActionResult, ExtensionRuntimeReport, NativeBackendUsage, OwnerAvatarGenerateRequest, OwnerAvatarStyle, OwnerAvatarUpload,
   OwnerInfo, OwnerUpdate, NativeRuntimeActionRequest, NativeTurnTarget, SessionOutputDiff, NativeStopRequest, NativeRunStopRequest, NativeRunRecovery, AgentCall,
@@ -714,6 +715,42 @@ export const api = {
   deleteChannelRegistration: (id: string) => request<{ ok: true }>(`/api/channels/registrations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** Forgets the chat and its conversation bindings. */
   deleteChannelChat: (key: string) => request<{ ok: true }>(`/api/channels/chats/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+  mailState: (signal?: AbortSignal) => request<MailState>('/api/mail', { signal }),
+  mailFolders: (accountId: string, signal?: AbortSignal) => request<{ folders: MailFolder[] }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/folders`, { signal }),
+  mailLabels: (accountId: string, signal?: AbortSignal) => request<{ labels: MailLabel[] }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/labels`, { signal }),
+  mailMessages: (accountId: string, query: MailListQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (query.folderId) params.set('folderId', query.folderId);
+    if (query.labelId) params.set('labelId', query.labelId);
+    if (query.query) params.set('query', query.query);
+    if (query.from?.length) params.set('from', query.from.join(','));
+    if (query.unreadOnly) params.set('unreadOnly', '1');
+    if (query.flaggedOnly) params.set('flaggedOnly', '1');
+    if (query.limit) params.set('limit', String(query.limit));
+    if (query.pageToken) params.set('pageToken', query.pageToken);
+    const qs = params.toString();
+    return request<MailListPage>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages${qs ? `?${qs}` : ''}`, { signal });
+  },
+  mailMessage: (accountId: string, messageId: string, html = true, signal?: AbortSignal) =>
+    request<MailMessage>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(messageId)}?html=${html ? '1' : '0'}`, { signal }),
+  mailThread: (accountId: string, threadId: string, html = true, signal?: AbortSignal) =>
+    request<MailThread>(`/api/mail/accounts/${encodeURIComponent(accountId)}/threads/${encodeURIComponent(threadId)}?html=${html ? '1' : '0'}`, { signal }),
+  mailDrafts: (accountId: string, signal?: AbortSignal) =>
+    request<{ drafts: MailDraft[]; nextPageToken?: string; hasMore: boolean }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts`, { signal }),
+  createMailDraft: (accountId: string, input: MailDraftInput) =>
+    request<MailDraft>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts`, json('POST', input)),
+  updateMailDraft: (accountId: string, draftId: string, input: MailDraftInput) =>
+    request<MailDraft>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts/${encodeURIComponent(draftId)}`, json('PATCH', input)),
+  deleteMailDraft: (accountId: string, draftId: string) =>
+    request<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
+  modifyMailMessages: (accountId: string, input: MailModifyInput) =>
+    request<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages/modify`, json('POST', input)),
+  trashMailMessages: (accountId: string, messageIds: string[]) =>
+    request<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages/trash`, json('POST', { messageIds, confirmed: true })),
+  sendMailDraft: (accountId: string, draftId: string, sendTime?: string) =>
+    request<MailSendResult>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts/${encodeURIComponent(draftId)}/send`, json('POST', { confirmed: true, ...(sendTime ? { sendTime } : {}) })),
+  respondMailReceipt: (accountId: string, messageId: string, action: 'send' | 'decline') =>
+    request<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(messageId)}/receipt`, json('POST', { action, confirmed: true })),
   /** Account quota and per-model load, read live; a session pins the profile and project it runs on. */
   backendUsage: (backendId: NativeBackendId, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; refresh?: boolean; wait?: boolean }, signal?: AbortSignal) => {
     const query = new URLSearchParams();

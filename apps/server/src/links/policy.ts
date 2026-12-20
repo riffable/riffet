@@ -123,6 +123,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/workbench', prefix: true, policy: 'deny' },
   { path: '/api/team', prefix: true, policy: 'deny' },
   { path: '/api/channels', prefix: true, policy: 'deny' },
+  // Mail accounts stay on the server that holds their CLI/OAuth credentials (Class B).
+  { path: '/api/mail', prefix: true, policy: 'deny' },
   // An approval is the peer's work object: listed and decided through the link, and the plugin there checks the decision again.
   { path: '/api/plugin-approvals', methods: READ, policy: 'serve' },
   { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], policy: 'serve' },

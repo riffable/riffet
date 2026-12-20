@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconColumns2, IconEllipsis, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconLaptop, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconColumns2, IconEllipsis, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconInbox, IconLaptop, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
 import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -99,6 +99,9 @@ interface Props {
   /** What the 模型协作 row marks, as the 个人助理 row marks its conversation: one running, or one settled since last read. */
   councilState?: CouncilAttention;
   onOpenMarks: () => void;
+  onOpenMail?: () => void;
+  mailLabel?: string;
+  mailActive?: boolean;
   onOpenExtensions: () => void;
   onOpenPlugins: () => void;
   pluginsActive?: boolean;
@@ -887,9 +890,13 @@ export function Sidebar(props: Props) {
   };
   const offeredIds: string[] = [
     ...WEB_SIDEBAR_DESTINATIONS.filter((id) => destinations[id]),
+    ...(props.onOpenMail ? ['mail'] : []),
     ...(props.onOpenMainView ? mainViews.map((view) => view.id) : []),
   ];
   const destinationOf = (id: string) => {
+    if (id === 'mail' && props.onOpenMail) {
+      return { icon: IconInbox, label: props.mailLabel || t`邮箱`, open: props.onOpenMail, active: props.mailActive, trailing: undefined };
+    }
     if (id in SIDEBAR_DESTINATION_META) {
       const meta = SIDEBAR_DESTINATION_META[id as WebSidebarDestination];
       const entry = destinations[id as WebSidebarDestination]!;

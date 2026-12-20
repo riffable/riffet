@@ -90,7 +90,7 @@ const LAYERS = [
     'titles', 'conversation-rules', 'turn-summary', 'context-references', 'chat', 'council', 'room', 'workflows', 'agent-calls', 'session-messages', 'marks.ts', 'work-items', 'assistant', 'owner', 'appearance', 'themes', 'previews', 'push',
     'plugins', 'riffet-mcp', 'dictation', 'monitor.ts', 'system.ts', 'storage', 'session-deletion.ts', 'update',
     'visualization.ts', 'static-assets.ts', 'math-assets.ts', 'diagram-assets.ts']],
-  ['surfaces', ['routes', 'channels']],
+  ['surfaces', ['routes', 'channels', 'mail']],
   ['root', ['app.ts', 'app-wiring.ts', 'index.ts', 'cli.ts', 'cli', 'doctor.ts']],
 ];
 // Drivers and features are one rank: neither is below the other.

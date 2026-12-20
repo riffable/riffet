@@ -77,6 +77,17 @@ export function checkedContributions(ctx: RegistryContext, contributions: Contri
   for (const [channelId, provider] of Object.entries(contributions.imChannels ?? {})) {
     if (!manifest.contributes?.imChannels?.some(declared => declared.id === channelId) || typeof provider?.connect !== 'function' || (provider.links !== undefined && typeof provider.links !== 'function')) throw new Error(`IM channel "${channelId}" is not declared in contributes.imChannels or has no connect()`);
   }
+  for (const [mailId, provider] of Object.entries(contributions.mailProviders ?? {})) {
+    const valid = manifest.contributes?.mailProviders?.some(declared => declared.id === mailId)
+      && typeof provider?.accounts === 'function'
+      && typeof provider?.listFolders === 'function'
+      && typeof provider?.listMessages === 'function'
+      && typeof provider?.getMessage === 'function'
+      && typeof provider?.listDrafts === 'function'
+      && typeof provider?.createDraft === 'function'
+      && typeof provider?.modifyMessages === 'function';
+    if (!valid) throw new Error(`mail provider "${mailId}" is not declared in contributes.mailProviders or is missing required methods`);
+  }
   for (const [name, service] of Object.entries(contributions.services ?? {})) {
     if (!SERVICE_NAME.test(name) || !service || typeof service !== 'object' || typeof service.version !== 'string' || !SERVICE_VERSION.test(service.version)) throw new Error(`service "${name}" needs a name like "scan" and a version like "1.0.0"`);
   }

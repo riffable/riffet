@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
 import type { IconComponent } from '@riffet/plugin-web';
-import { IconBot, IconCircleAlert, IconLaptop, IconListChecks, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSettings2, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
+import { IconInbox, IconBot, IconCircleAlert, IconLaptop, IconListChecks, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSettings2, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
@@ -38,7 +38,7 @@ export const serverGroups = (groups: readonly string[]): ToolGroupId[] => groups
 /** A plugin's agent tools, `<pluginId>/<name>` (docs/BROWSER.md §2). */
 const isPluginGroup = (id: string) => /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*\/[a-z0-9][a-z0-9.-]*$/.test(id);
 /** What a pick may name: phones, explicitly mounted linked servers, plugin tool groups, calling any Agent and messaging any conversation. */
-const pickedGroups = (groups: readonly string[]): ToolGroupId[] => groups.filter((id): id is ToolGroupId => id.startsWith(DEVICE_PREFIX) || id.startsWith(SERVER_PREFIX) || isPluginGroup(id) || id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP);
+const pickedGroups = (groups: readonly string[]): ToolGroupId[] => groups.filter((id): id is ToolGroupId => id.startsWith(DEVICE_PREFIX) || id.startsWith(SERVER_PREFIX) || isPluginGroup(id) || id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP);
 
 /**
  * Linked servers this conversation may mount for remote command execution: online, compatible peers that
@@ -328,7 +328,7 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   const toggle = (group: ToolGroupId, on: boolean) => {
     // A phone, server or plugin group that is gone is dropped with the change.
     const kept = picked.filter((id) => id !== group && (
-      id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP
+      id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP
       || phones.some((device) => phoneGroup(device.id) === id)
       || linkedServers.servers.some((server) => serverGroup(server.id) === id)
       || pluginGroups.rows.some((row) => row.id === id)
@@ -368,7 +368,7 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   const serverPicks = serverGroups(picked);
   const count = (phones.length ? phonePicks.filter((id) => rows.some((row) => row.id === id)).length : phonePicks.length)
     + serverPicks.filter((id) => serverRows.some((row) => row.id === id)).length
-    + picked.filter((id) => pluginGroups.available.includes(id) || (agents && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP))).length;
+    + picked.filter((id) => pluginGroups.available.includes(id) || (agents && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP))).length;
   const n = offCount;
   // With switches and nothing changed, everything installed is on: 默认, not 未开启.
   const summary = [count ? t`${count} 项` : '', offCount ? t`已关 ${n}` : ''].filter(Boolean).join(' · ') || (extensions || ruleRows.length ? t`默认` : t`未开启`);
@@ -386,6 +386,7 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
       key: 'riffet', title: t`协作`, rows: agents ? [
         checkboxRow(AGENT_CALL_TOOL_GROUP, IconBot, picked.includes(AGENT_CALL_TOOL_GROUP), t`调用其他 Agent`, (on) => toggle(AGENT_CALL_TOOL_GROUP, on)),
         checkboxRow(SESSION_MESSAGE_TOOL_GROUP, IconMessagesSquare, picked.includes(SESSION_MESSAGE_TOOL_GROUP), t`给其他会话发消息`, (on) => toggle(SESSION_MESSAGE_TOOL_GROUP, on)),
+        checkboxRow(MAIL_TOOL_GROUP, IconInbox, picked.includes(MAIL_TOOL_GROUP), t`邮箱（读邮件、起草、审批发信）`, (on) => toggle(MAIL_TOOL_GROUP, on)),
       ] : [],
     },
     { key: 'plugins', title: t`插件`, rows: pluginGroups.rows.map((row) => checkboxRow(row.id, row.icon, picked.includes(row.id), row.name, (on) => toggle(row.id, on), row.off && note(t`已停用`))) },

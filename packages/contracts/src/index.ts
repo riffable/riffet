@@ -20,6 +20,7 @@ export { BUILTIN_DIAGRAM_LANGUAGES, DIAGRAM_MAX_SCRIPT_BYTES } from './plugins.j
 export type * from './plugin-packages.js';
 export type * from './tasks.js';
 export type * from './channels.js';
+export * from './mail.js';
 export type * from './appearance.js';
 export {
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS,

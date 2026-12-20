@@ -84,6 +84,8 @@ import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
 import riffet.ui.plugins.mainPage
 import riffet.ui.plugins.mainWebView
+import riffet.ui.mail.MailScreen
+import riffet.ui.mail.hasMailProviders
 import riffet.ui.settings.diagnostics.DiagnosticsPage
 
 private sealed interface SettingsPageRoute {
@@ -106,6 +108,8 @@ private sealed interface SettingsPageRoute {
     data class Plugin(val pluginId: String, val path: String? = null, val depth: Int = 0, val main: Boolean = false) : SettingsPageRoute
     /** A plugin's isolated L3 responsive `main` web view hosted inside native page chrome. */
     data class PluginWeb(val pluginId: String, val viewId: String) : SettingsPageRoute
+    /** A mail provider plugin's native mailbox screen (`/api/mail`). */
+    data class Mail(val pluginId: String) : SettingsPageRoute
     /** One text or list value of a plugin page, edited on its own page. */
     data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
 }
@@ -201,12 +205,17 @@ internal fun SettingsScreen(
     }.toSet()
     LaunchedEffect(pluginControllers, pluginKeys) { pluginControllers.retain(pluginKeys) }
     val openPlugin: (riffet.shared.PluginDescriptor) -> Unit = { plugin ->
-        val webView = plugin.mainWebView.takeIf { plugin.enabled }
-        if (webView != null) {
-            pages.push(SettingsPageRoute.PluginWeb(plugin.id, webView.id))
-        } else {
-            val main = plugin.mainPage.takeIf { plugin.enabled }
-            pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+        when {
+            plugin.enabled && plugin.hasMailProviders -> pages.push(SettingsPageRoute.Mail(plugin.id))
+            else -> {
+                val webView = plugin.mainWebView.takeIf { plugin.enabled }
+                if (webView != null) {
+                    pages.push(SettingsPageRoute.PluginWeb(plugin.id, webView.id))
+                } else {
+                    val main = plugin.mainPage.takeIf { plugin.enabled }
+                    pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+                }
+            }
         }
     }
     LaunchedEffect(ownerRequested) {
@@ -339,6 +348,16 @@ internal fun SettingsScreen(
             SettingsPageRoute.WirelessDebugging -> SettingsPage(stringResource(Res.string.settings_device_wireless_setup), back) { WirelessDebuggingSection() }
             SettingsPageRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
             SettingsPageRoute.EditorCommand -> EditorCommandPage(controller, back)
+            is SettingsPageRoute.Mail -> {
+                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
+                MailScreen(
+                    api = api,
+                    plugin = plugin,
+                    pluginId = route.pluginId,
+                    onBack = back,
+                    onOpenSettings = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
+                )
+            }
             is SettingsPageRoute.Plugin -> {
                 val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
                 riffet.ui.plugins.PluginPageScreen(
@@ -352,6 +371,7 @@ internal fun SettingsScreen(
                             if (webView != null) pages.push(SettingsPageRoute.PluginWeb(route.pluginId, webView.id))
                             else plugin?.mainPage?.let { pages.push(SettingsPageRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) }
                         },
+                        openMail = if (plugin?.enabled == true && plugin.hasMailProviders) ({ pages.push(SettingsPageRoute.Mail(route.pluginId)) }) else null,
                         supportsWebMain = true,
                         mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
                         editValue = { path, key -> pages.push(SettingsPageRoute.PluginValue(route.pluginId, path, key, route.main)) },

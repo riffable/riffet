@@ -14,6 +14,7 @@ import type {
 } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
+import type { MailProvider } from './mail-provider.js';
 import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
@@ -21,6 +22,7 @@ export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
 export type * from './im-channel.js';
+export type * from './mail-provider.js';
 
 /**
  * The plugin API version this host provides. A manifest's `apiVersion` is accepted when it lies in
@@ -157,6 +159,8 @@ export interface Contributions {
   approvals?: PluginApprovalHandler;
   /** Keyed by declaration id; each is declared in the manifest's `contributes.imChannels`. The channel layer connects its accounts while the plugin is on. In-process packages only. */
   imChannels?: Record<string, ImChannelProvider>;
+  /** Keyed by declaration id; each is declared in the manifest's `contributes.mailProviders`. In-process packages only. */
+  mailProviders?: Record<string, MailProvider>;
 }
 
 // ── Speech recognition (docs/VOICE.md §3) ─────────────────────────────────────

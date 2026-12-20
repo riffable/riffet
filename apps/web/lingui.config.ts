@@ -13,6 +13,7 @@ export const areas: Record<string, string[]> = {
   workbench: ['src/app/plugins', 'src/app/onboarding', 'src/app/team', 'src/*.{ts,tsx}', 'src/app/*.{ts,tsx}', 'src/app/state', 'src/app/tabs', 'src/app/workspace', 'src/app/shortcuts', 'src/plugins'],
   extensions: ['src/app/extensions'],
   marks: ['src/app/marks'],
+  mail: ['src/app/mail'],
   panels: ['src/app/panels'],
   session: ['src/app/session', 'src/app/model-chat', 'src/sync', 'src/replay'],
   settings: ['src/app/settings', 'src/app/design'],

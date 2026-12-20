@@ -18,12 +18,13 @@ import type * as Current from './index.js';
 import type * as Released from '../released/1.0.0/index.js';
 
 /**
- * Proposed members are outside the promise. They are available to in-process packages only (built-in, development,
- * trusted installs), may change without an API version bump, and graduate to the promise when a second independent
- * consumer exists. Their types reference the experimental Agent protocol, which is why they are omitted from the
- * assertions below rather than compared.
+ * Proposed members are outside the stability promise. Generic capabilities whose state, UI, permission boundary or
+ * multi-provider aggregation belong in the core may land here first: they are available to in-process packages only
+ * (built-in, development, trusted installs) and may change without an API version bump. Once an interface has held up
+ * across multiple independent implementations and no breaking changes are planned, remove it from these lists to
+ * bring it under the promise.
  */
-export const PROPOSED_CONTRIBUTIONS = ['agentBackends', 'runtimeHooks', 'services', 'channels', 'agentTools', 'speechRecognizer', 'imChannels', 'approvals'] as const;
+export const PROPOSED_CONTRIBUTIONS = ['agentBackends', 'runtimeHooks', 'services', 'channels', 'agentTools', 'speechRecognizer', 'imChannels', 'mailProviders', 'approvals'] as const;
 export const PROPOSED_HOST_MEMBERS = ['agentProfiles', 'services', 'sessions', 'approvals', 'agents', 'devices'] as const;
 
 type Proposed = (typeof PROPOSED_CONTRIBUTIONS)[number];

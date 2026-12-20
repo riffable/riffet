@@ -47,6 +47,7 @@ private val DECLARATION_GROUPS: Map<String, PluginGroup?> = mapOf(
     "assistantPack" to PluginGroup.BACKGROUND,
     "channels" to PluginGroup.BACKGROUND,
     "page" to PluginGroup.BACKGROUND,
+    "mailProviders" to PluginGroup.PAGES,
     "modelUses" to PluginGroup.BACKGROUND,
 )
 

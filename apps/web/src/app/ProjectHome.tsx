@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconGitBranch, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { AGENT_CALL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -237,7 +237,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     || pluginTools.available.includes(id)
     || linkedServerTools.available.includes(id)
     || (Boolean(member) && linkedServerTools.servers.some((server) => `server:${server.id}` === id))
-    || (callsOffered && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP)));
+    || (callsOffered && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP)));
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
   const agentMentions = useMemo<AgentMentionSource | undefined>(

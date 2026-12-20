@@ -1,0 +1,367 @@
+msgid ""
+msgstr ""
+"POT-Creation-Date: 2026-12-19 21:41+0800\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: @lingui/cli\n"
+"Language: en\n"
+
+#: src/app/mail/MailPage.tsx
+msgid "（无主题）"
+msgstr "(No subject)"
+
+#: src/app/mail/MailPage.tsx
+msgid "（无收件人）"
+msgstr "(No recipients)"
+
+#: src/app/mail/MailPage.tsx
+msgid "（无正文）"
+msgstr "(No body)"
+
+#: src/app/mail/MailPage.tsx
+msgctxt "mail-subject"
+msgid "主题"
+msgstr "Subject"
+
+#: src/app/mail/MailPage.tsx
+msgid "保存草稿失败"
+msgstr "Could not save draft"
+
+#: src/app/mail/MailPage.tsx
+msgid "全选当前页邮件"
+msgstr "Select all emails on this page"
+
+#: src/app/mail/MailPage.tsx
+msgid "关闭"
+msgstr "Close"
+
+#: src/app/mail/MailPage.tsx
+msgid "写邮件"
+msgstr "Compose"
+
+#: src/app/mail/MailPage.tsx
+msgid "删除未完成"
+msgstr "Could not move to trash"
+
+#: src/app/mail/MailPage.tsx
+msgid "刷新"
+msgstr "Refresh"
+
+#: src/app/mail/MailPage.tsx
+msgid "前往插件设置"
+msgstr "Open plugin settings"
+
+#: src/app/mail/MailPage.tsx
+msgid "加旗标"
+msgstr "Flag"
+
+#: src/app/mail/MailPage.tsx
+msgid "加载更多"
+msgstr "Load more"
+
+#: src/app/mail/MailPage.tsx
+msgid "发件人请求发送已读回执"
+msgstr "The sender requested a read receipt"
+
+#: src/app/mail/MailPage.tsx
+msgid "发送"
+msgstr "Send"
+
+#: src/app/mail/MailPage.tsx
+msgid "发送回执"
+msgstr "Send receipt"
+
+#: src/app/mail/MailPage.tsx
+msgid "发送失败"
+msgstr "Send failed"
+
+#: src/app/mail/MailPage.tsx
+msgid "发送已读回执"
+msgstr "Send read receipt"
+
+#: src/app/mail/MailPage.tsx
+msgid "取消旗标"
+msgstr "Unflag"
+
+#. placeholder {0}: message.from.email
+#: src/app/mail/MailPage.tsx
+msgid "向 {0} 发送「已阅读」回执？"
+msgstr "Send a read receipt to {0}?"
+
+#: src/app/mail/MailPage.tsx
+msgctxt "mail-reply"
+msgid "回复"
+msgstr "Reply"
+
+#: src/app/mail/MailPage.tsx
+msgid "回复全部"
+msgstr "Reply all"
+
+#: src/app/mail/MailPage.tsx
+msgid "在原邮箱客户端中打开草稿"
+msgstr "Open draft in mail client"
+
+#: src/app/mail/MailPage.tsx
+msgid "在插件中心安装并启用飞书邮箱等提供商插件后即可在此收发邮件。"
+msgstr "Install and enable a mail provider plugin such as Feishu Mail to read and send email here."
+
+#: src/app/mail/MailPage.tsx
+msgid "处理回执失败"
+msgstr "Could not handle read receipt"
+
+#: src/app/mail/MailPage.tsx
+msgid "存草稿"
+msgstr "Save draft"
+
+#. placeholder {0}: ids.length
+#: src/app/mail/MailPage.tsx
+msgid "将 {0} 封邮件移入已删除文件夹？"
+msgstr "Move {0} email(s) to Trash?"
+
+#: src/app/mail/MailPage.tsx
+msgid "尚未启用邮箱插件"
+msgstr "No mail plugin enabled"
+
+#: src/app/mail/MailPage.tsx
+msgid "已保存草稿"
+msgstr "Draft saved"
+
+#: src/app/mail/MailPage.tsx
+msgid "已加旗标"
+msgstr "Flagged"
+
+#: src/app/mail/MailPage.tsx
+msgid "已发送回执"
+msgstr "Read receipt sent"
+
+#: src/app/mail/MailPage.tsx
+msgid "已归档"
+msgstr "Archived"
+
+#: src/app/mail/MailPage.tsx
+msgid "已忽略回执请求"
+msgstr "Read receipt declined"
+
+#: src/app/mail/MailPage.tsx
+msgid "已标为已读"
+msgstr "Marked as read"
+
+#: src/app/mail/MailPage.tsx
+msgid "已移入已删除"
+msgstr "Moved to Trash"
+
+#: src/app/mail/MailPage.tsx
+msgid "已读"
+msgstr "Read"
+
+#. placeholder {0}: selectedIds.size
+#: src/app/mail/MailPage.tsx
+msgid "已选 {0} 项"
+msgstr "{0} selected"
+
+#: src/app/mail/MailPage.tsx
+msgid "归档"
+msgstr "Archive"
+
+#: src/app/mail/MailPage.tsx
+msgid "忽略"
+msgstr "Dismiss"
+
+#: src/app/mail/MailPage.tsx
+msgid "打开插件中心"
+msgstr "Open plugins"
+
+#: src/app/mail/MailPage.tsx
+msgid "抄送"
+msgstr "Cc"
+
+#. placeholder {0}: msg.cc.map((p) => p.email).join(', ')
+#: src/app/mail/MailPage.tsx
+msgid "抄送：{0}"
+msgstr "Cc: {0}"
+
+#: src/app/mail/MailPage.tsx
+msgid "按 j / k 切换邮件，按 c 写新邮件，按 / 搜索。"
+msgstr "Press j / k to navigate, c to compose, / to search."
+
+#: src/app/mail/MailPage.tsx
+msgid "搜索邮件 (/)"
+msgstr "Search mail (/)"
+
+#: src/app/mail/MailPage.tsx
+msgid "操作未完成"
+msgstr "Action not completed"
+
+#: src/app/mail/MailPage.tsx
+msgid "支持纯文本或基础 HTML 排版"
+msgstr "Plain text or basic HTML supported"
+
+#: src/app/mail/MailPage.tsx
+msgid "收件人"
+msgstr "To"
+
+#. placeholder {0}: msg.to.map((p) => p.email).join(', ')
+#: src/app/mail/MailPage.tsx
+msgid "收件人：{0}"
+msgstr "To: {0}"
+
+#. placeholder {0}: to.join(', ')
+#. placeholder {1}: compose.subject || t`（无主题）`
+#: src/app/mail/MailPage.tsx
+msgid "收件人：{0}\n"
+"主题：{1}"
+msgstr "To: {0}\n"
+"Subject: {1}"
+
+#: src/app/mail/MailPage.tsx
+msgid "收件箱"
+msgstr "Inbox"
+
+#: src/app/mail/MailPage.tsx
+msgid "文件夹"
+msgstr "Folders"
+
+#: src/app/mail/MailPage.tsx
+msgid "新邮件"
+msgstr "New email"
+
+#: src/app/mail/MailPage.tsx
+msgid "更新旗标失败"
+msgstr "Could not update flag"
+
+#: src/app/mail/MailPage.tsx
+msgid "未读"
+msgstr "Unread"
+
+#: src/app/mail/MailPage.tsx
+msgid "查看排版"
+msgstr "Show HTML"
+
+#: src/app/mail/MailPage.tsx
+msgid "标为已读"
+msgstr "Mark read"
+
+#: src/app/mail/MailPage.tsx
+msgid "标签"
+msgstr "Labels"
+
+#: src/app/mail/MailPage.tsx
+msgid "正文"
+msgstr "Body text"
+
+#: src/app/mail/MailPage.tsx
+msgid "此邮件存在安全风险，请核实发件人身份。"
+msgstr "This email has security warnings. Verify the sender."
+
+#: src/app/mail/MailPage.tsx
+msgid "没有匹配的邮件"
+msgstr "No matching emails"
+
+#: src/app/mail/MailPage.tsx
+msgid "清除搜索"
+msgstr "Clear search"
+
+#: src/app/mail/MailPage.tsx
+msgid "确认发送邮件"
+msgstr "Send email?"
+
+#: src/app/mail/MailPage.tsx
+msgid "移入已删除"
+msgstr "Move to Trash"
+
+#: src/app/mail/MailPage.tsx
+msgid "管理邮箱插件"
+msgstr "Manage mail plugins"
+
+#: src/app/mail/MailPage.tsx
+msgid "纯文本"
+msgstr "Plain text"
+
+#: src/app/mail/MailPage.tsx
+msgid "草稿箱"
+msgstr "Drafts"
+
+#: src/app/mail/MailPage.tsx
+msgid "草稿箱为空"
+msgstr "No drafts"
+
+#: src/app/mail/MailPage.tsx
+msgid "请先在插件设置中完成登录和授权。"
+msgstr "Sign in and authorize in plugin settings first."
+
+#: src/app/mail/MailPage.tsx
+msgid "请填写至少一个收件人"
+msgstr "Add at least one recipient"
+
+#: src/app/mail/MailPage.tsx
+msgid "请完成授权后再查看邮件。"
+msgstr "Complete authorization before reading emails."
+
+#: src/app/mail/MailPage.tsx
+msgid "读取邮件列表失败"
+msgstr "Could not load emails"
+
+#: src/app/mail/MailPage.tsx
+msgid "读取邮件正文失败"
+msgstr "Could not load email"
+
+#: src/app/mail/MailPage.tsx
+msgid "读取邮箱状态失败"
+msgstr "Could not load mail status"
+
+#: src/app/mail/MailPage.tsx
+msgid "转发"
+msgstr "Forward"
+
+#: src/app/mail/MailPage.tsx
+msgid "返回列表"
+msgstr "Back to list"
+
+#: src/app/mail/MailPage.tsx
+msgid "还没有可用的邮箱账号"
+msgstr "No mail accounts available"
+
+#: src/app/mail/MailPage.tsx
+msgid "这里没有邮件"
+msgstr "No emails here"
+
+#: src/app/mail/MailPage.tsx
+msgid "选择一封邮件开始阅读"
+msgstr "Select an email to read"
+
+#: src/app/mail/MailPage.tsx
+msgid "选择邮件"
+msgstr "Select email"
+
+#: src/app/mail/MailPage.tsx
+msgid "选择邮箱账号"
+msgstr "Select mail account"
+
+#: src/app/mail/MailPage.tsx
+msgid "邮件已发送"
+msgstr "Email sent"
+
+#: src/app/mail/MailPage.tsx
+msgid "邮件正文"
+msgstr "Email body"
+
+#: src/app/mail/MailPage.tsx
+msgid "邮箱"
+msgstr "Mail"
+
+#: src/app/mail/MailPage.tsx
+msgid "邮箱文件夹"
+msgstr "Mail folders"
+
+#: src/app/mail/MailPage.tsx
+msgid "邮箱需要登录"
+msgstr "Mail sign-in required"
+
+#: src/app/mail/MailPage.tsx
+msgid "重新检查"
+msgstr "Check again"
+
+#: src/app/mail/MailPage.tsx
+msgid "重试"
+msgstr "Retry"

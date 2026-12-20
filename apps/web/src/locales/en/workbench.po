@@ -229,6 +229,7 @@ msgid "不兼容"
 msgstr "Incompatible"
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "不可用"
 msgstr "Unavailable"
@@ -1415,6 +1416,7 @@ msgid "已过期"
 msgstr "Expired"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 msgid "已连接"
 msgstr "Connected"
 
@@ -1646,6 +1648,11 @@ msgstr "Open Automations"
 #: src/app/workbenchPalette.tsx
 msgid "打开设置"
 msgstr "Open settings"
+
+#: src/app/plugins/PluginMailBlock.tsx
+#: src/app/workbenchPalette.tsx
+msgid "打开邮箱"
+msgstr "Open mail"
 
 #: src/app/Sidebar.tsx
 msgid "打开项目主页"
@@ -2338,6 +2345,10 @@ msgstr "Could not read memory"
 #: src/app/team/MemberAvatar.tsx
 msgid "无法读取这张图片"
 msgstr "Couldn't read this image"
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "无法读取邮箱账号"
+msgstr "Could not load mail accounts"
 
 #: src/app/use-session-actions.ts
 msgid "无法读取附件"
@@ -3535,6 +3546,10 @@ msgstr "No sessions yet"
 msgid "还没有可用的 Agent"
 msgstr "No Agent is available yet"
 
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "还没有可用的{platform}账号"
+msgstr "No {platform} accounts available yet"
+
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "还没有提供商使用 {pluginName}"
 msgstr "No providers use {pluginName} yet"
@@ -3644,6 +3659,16 @@ msgctxt "plugin-configuration"
 msgid "通用"
 msgstr "General"
 
+#: src/app/Sidebar.tsx
+#: src/app/Workbench.tsx
+msgid "邮箱"
+msgstr "Mail"
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgctxt "plugin-mail-section"
+msgid "邮箱账号"
+msgstr "Mail accounts"
+
 #: src/app/team/MemberConfigDialog.tsx
 msgid "都先问我"
 msgstr "Ask me before every task"
@@ -3710,6 +3735,7 @@ msgstr "Reload"
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
 #: src/app/plugins/PluginFlowDialog.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
@@ -3751,6 +3777,10 @@ msgstr "Get notified when needed"
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
 msgstr "Needs your confirmation"
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "需要授权"
+msgstr "Authorization required"
 
 #: src/app/WorkbenchPanels.tsx
 msgid "面板"

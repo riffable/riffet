@@ -3516,6 +3516,14 @@ msgstr ""
 msgid "逗号分隔"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "邮箱"
+msgstr ""
+
+#: src/app/session/ToolsPicker.tsx
+msgid "邮箱（读邮件、起草、审批发信）"
+msgstr ""
+
 #: src/app/session/speed.ts
 msgid "部分估算的 token 数"
 msgstr ""

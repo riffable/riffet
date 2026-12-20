@@ -20,6 +20,8 @@ import riffet.ui.design.EmptyState
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.mail.MailScreen
+import riffet.ui.mail.hasMailProviders
 import riffet.ui.page.PageHost
 import riffet.ui.page.PageStack
 import riffet.ui.settings.extensions.CenteredSpinner
@@ -156,17 +158,32 @@ internal fun PluginsPage(
     }.toSet()
     LaunchedEffect(controllers, keys) { controllers.retain(keys) }
     val openPlugin: (PluginDescriptor) -> Unit = { plugin ->
-        val webView = plugin.mainWebView.takeIf { plugin.enabled }
-        if (webView != null) {
-            pages.push(PluginsRoute.PluginWeb(plugin.id, webView.id))
-        } else {
-            val main = plugin.mainPage.takeIf { plugin.enabled }
-            pages.push(PluginsRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+        when {
+            plugin.enabled && plugin.hasMailProviders -> pages.push(PluginsRoute.Mail(plugin.id))
+            else -> {
+                val webView = plugin.mainWebView.takeIf { plugin.enabled }
+                if (webView != null) {
+                    pages.push(PluginsRoute.PluginWeb(plugin.id, webView.id))
+                } else {
+                    val main = plugin.mainPage.takeIf { plugin.enabled }
+                    pages.push(PluginsRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
+                }
+            }
         }
     }
     PageHost(pages) { route, back ->
         when (route) {
             PluginsRoute.List -> PluginListPage(onBack = onBack, onOpen = openPlugin)
+            is PluginsRoute.Mail -> {
+                val plugin = directory.plugins.firstOrNull { it.id == route.pluginId }
+                MailScreen(
+                    api = api,
+                    plugin = plugin,
+                    pluginId = route.pluginId,
+                    onBack = back,
+                    onOpenSettings = { pages.push(PluginsRoute.Plugin(route.pluginId)) },
+                )
+            }
             is PluginsRoute.Plugin -> {
                 val plugin = directory.plugins.firstOrNull { it.id == route.pluginId }
                 PluginPageScreen(
@@ -185,6 +202,7 @@ internal fun PluginsPage(
                             if (webView != null) pages.push(PluginsRoute.PluginWeb(route.pluginId, webView.id))
                             else plugin?.mainPage?.let { pages.push(PluginsRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) }
                         },
+                        openMail = if (plugin?.enabled == true && plugin.hasMailProviders) ({ pages.push(PluginsRoute.Mail(route.pluginId)) }) else null,
                         supportsWebMain = true,
                         mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
                         editValue = { path, key -> pages.push(PluginsRoute.PluginValue(route.pluginId, path, key, route.main)) },
@@ -217,6 +235,7 @@ internal fun PluginsPage(
 
 private sealed interface PluginsRoute {
     data object List : PluginsRoute
+    data class Mail(val pluginId: String) : PluginsRoute
     data class Plugin(val pluginId: String, val path: String? = null, val depth: Int = 0, val main: Boolean = false) : PluginsRoute
     data class PluginWeb(val pluginId: String, val viewId: String) : PluginsRoute
     data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean) : PluginsRoute

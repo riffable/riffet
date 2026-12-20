@@ -229,6 +229,7 @@ msgid "不兼容"
 msgstr ""
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "不可用"
 msgstr ""
@@ -1415,6 +1416,7 @@ msgid "已过期"
 msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 msgid "已连接"
 msgstr ""
 
@@ -1645,6 +1647,11 @@ msgstr ""
 
 #: src/app/workbenchPalette.tsx
 msgid "打开设置"
+msgstr ""
+
+#: src/app/plugins/PluginMailBlock.tsx
+#: src/app/workbenchPalette.tsx
+msgid "打开邮箱"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -2337,6 +2344,10 @@ msgstr ""
 
 #: src/app/team/MemberAvatar.tsx
 msgid "无法读取这张图片"
+msgstr ""
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "无法读取邮箱账号"
 msgstr ""
 
 #: src/app/use-session-actions.ts
@@ -3535,6 +3546,10 @@ msgstr ""
 msgid "还没有可用的 Agent"
 msgstr ""
 
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "还没有可用的{platform}账号"
+msgstr ""
+
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "还没有提供商使用 {pluginName}"
 msgstr ""
@@ -3644,6 +3659,16 @@ msgctxt "plugin-configuration"
 msgid "通用"
 msgstr ""
 
+#: src/app/Sidebar.tsx
+#: src/app/Workbench.tsx
+msgid "邮箱"
+msgstr ""
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgctxt "plugin-mail-section"
+msgid "邮箱账号"
+msgstr ""
+
 #: src/app/team/MemberConfigDialog.tsx
 msgid "都先问我"
 msgstr ""
@@ -3710,6 +3735,7 @@ msgstr ""
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
 #: src/app/plugins/PluginFlowDialog.tsx
+#: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
@@ -3750,6 +3776,10 @@ msgstr ""
 
 #: src/app/state/listsStore.ts
 msgid "需要你确认"
+msgstr ""
+
+#: src/app/plugins/PluginMailBlock.tsx
+msgid "需要授权"
 msgstr ""
 
 #: src/app/WorkbenchPanels.tsx

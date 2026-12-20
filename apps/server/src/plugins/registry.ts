@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  type AccountUsageSnapshot, type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider,
+  type AccountUsageSnapshot, type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider, type MailProvider,
   type AvatarStyleProvider, type PluginChannelHandler, type CommandHandler, type ModelSourceProvider, type NativeRuntimeHook, type PluginApprovalHandler, type PluginQueryHandler, type SharePublisher, type SpeechRecognizer, type TaskProvider,
 } from '@riffet/plugin-api';
 import { AGENT_PROTOCOL_VERSION, type AgentBackend } from '@riffet/plugin-api/experimental/agent';
@@ -54,6 +54,7 @@ export interface OwnedTaskProvider { owner: PluginManifest['id']; version?: stri
 /** `signal` is the activation's: it aborts when the plugin is turned off. */
 /** An IM platform of an enabled plugin: `id` is its declaration id, the `ChannelKind` of the accounts it connects. */
 export interface OwnedImChannel { owner: PluginManifest['id']; id: string; title: NonNullable<PluginDeclarations['imChannels']>[number]['title']; provider: ImChannelProvider; signal: AbortSignal }
+export interface OwnedMailProvider { owner: PluginManifest['id']; id: string; title: NonNullable<PluginDeclarations['mailProviders']>[number]['title']; provider: MailProvider; signal: AbortSignal }
 export interface OwnedAgentTools { owner: PluginManifest['id']; declaration: NonNullable<PluginDeclarations['agentTools']>[number]; group: AgentToolGroup; signal: AbortSignal }
 export interface OwnedAvatarStyle { owner: PluginManifest['id']; declaration: NonNullable<PluginDeclarations['avatarStyles']>[number]; provider: AvatarStyleProvider }
 /** A command ready to run: the declaration, the handler, and the signal that aborts with the activation. */
@@ -649,6 +650,17 @@ export class PluginRegistry {
     return [...this.entries.values()].filter(entry => !entry.waiting).flatMap(entry => {
       const providers = entry.active?.contributions?.imChannels;
       return (entry.plugin.manifest.contributes?.imChannels ?? []).flatMap(declaration => {
+        const provider = providers && Object.hasOwn(providers, declaration.id) ? providers[declaration.id] : undefined;
+        return provider && entry.active ? [{ owner: entry.plugin.manifest.id, id: declaration.id, title: declaration.title, provider, signal: entry.active.controller.signal }] : [];
+      });
+    });
+  }
+
+  /** The mail providers of the enabled plugins: declared in the manifest and provided by the committed activation. */
+  mailProviders(): OwnedMailProvider[] {
+    return [...this.entries.values()].filter(entry => !entry.waiting).flatMap(entry => {
+      const providers = entry.active?.contributions?.mailProviders;
+      return (entry.plugin.manifest.contributes?.mailProviders ?? []).flatMap(declaration => {
         const provider = providers && Object.hasOwn(providers, declaration.id) ? providers[declaration.id] : undefined;
         return provider && entry.active ? [{ owner: entry.plugin.manifest.id, id: declaration.id, title: declaration.title, provider, signal: entry.active.controller.signal }] : [];
       });

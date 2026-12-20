@@ -131,6 +131,8 @@ internal class PluginPageLinks(
     val openSubpage: (path: String, depth: Int) -> Unit,
     val openDetail: () -> Unit,
     val openMain: () -> Unit,
+    /** Opens the native mail workbench when the plugin contributes `mailProviders`. */
+    val openMail: (() -> Unit)? = null,
     /** Whether [openMain] can open an isolated L3 web code view in addition to L2 `renderer: page`. */
     val supportsWebMain: Boolean = false,
     /** Where the plugin's full page starts; a link to it from the detail opens the full page (plugins.md §6.5). */
@@ -230,7 +232,8 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
         .map { need -> others.plugins.firstOrNull { it.id == need.id }?.shownTitle ?: need.id }
     val signIns = if (plugin.enabled && showBlocks) plugin.actions.filter { it.kind == "device-flow" } else emptyList()
     val main = (if (links.supportsWebMain) plugin.mainFullView else plugin.mainPage).takeIf { showBlocks && plugin.enabled }
-    if (statusText != null || missing.isNotEmpty() || signIns.isNotEmpty() || main != null) SettingsGroup("") {
+    val openMail = links.openMail.takeIf { showBlocks && plugin.enabled }
+    if (statusText != null || missing.isNotEmpty() || signIns.isNotEmpty() || main != null || openMail != null) SettingsGroup("") {
         if (statusText != null) GroupRow(
             title = statusText, titleLines = 3,
             leading = { StatusDot(tone, metrics.controlInset * 2 / 3) },
@@ -241,6 +244,7 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
         signIns.forEach { action ->
             SettingsActionRow(action.label, onClick = { controller?.runAction(action.id) }, enabled = enabled && controller != null)
         }
+        if (openMail != null) GroupRow(title = stringResource(Res.string.mail_open_mailbox), chevron = true, onClick = openMail)
         if (main != null) GroupRow(title = stringResource(Res.string.plugin_open_view, main.shownTitle), chevron = true, onClick = links.openMain)
     }
     val agents = plugin.declared?.agentBackends.orEmpty()

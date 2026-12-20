@@ -398,6 +398,8 @@ data class PluginDeclarations(
     val agentTools: List<AgentToolsDeclaration>? = null,
     /** The plugin builds a page of its own ([PluginPage]); [PluginPageDeclaration.title] names its tab. */
     val page: PluginPageDeclaration? = null,
+    /** Mail providers exposed by the plugin through `/api/mail`. */
+    val mailProviders: List<MailProviderDeclaration>? = null,
     /** Model uses the plugin asks the user to choose in Settings; see [ModelUseDeclaration]. */
     val modelUses: List<ModelUseDeclaration>? = null,
     // Kinds this client does not draw, kept raw so [pluginGroupOf] places the plugin as the server does.
@@ -410,6 +412,9 @@ data class PluginDeclarations(
     val assistantPack: JsonElement? = null,
     val channels: JsonElement? = null,
 )
+
+@Serializable
+data class MailProviderDeclaration(val id: String, val title: Map<String, String>? = null)
 
 /** A model choice a plugin declares: [id] is `<pluginId>/<name>`; [fallback] `chat` follows the Quick chat model when none is set. */
 @Serializable
