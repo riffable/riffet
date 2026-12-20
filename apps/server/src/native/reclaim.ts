@@ -170,12 +170,14 @@ export class AgentReclaimer {
     const orphans = table?.complete ? await this.deps.sweepOrphans?.(table).catch(() => []) ?? [] : [];
     if (orphans.length) this.deps.log('ended unreachable riffet-mux daemons', { daemons: orphans.map(daemon => ({ pid: daemon.pid, socket: daemon.socket })) });
     // Archiving through the API stops the CLI; any other path (an attempt discarded, say) leaves it to this.
+    // Detached app-servers from before a restart are swept above against the real process table, so only
+    // in-memory/live processes are checked here to avoid re-releasing stale `nativeRuntime.address` rows.
     const stale: string[] = [];
     for (const session of all) {
-      if (archived(session) && (this.liveTerminal(session) || this.deps.nativeBackends.appServerRuntime(session)?.process)
-        && await this.release(session.id)) stale.push(session.id);
+      if (archived(session) && this.hasLiveProcess(session, undefined, { includePersisted: false }) && await this.release(session.id)) stale.push(session.id);
     }
     if (stale.length) this.deps.log('stopped CLIs of archived conversations', { sessions: stale });
+    for (const entry of [...this.restarts.values()]) entry.trigger();
 
     const daemons = new Map(sweep.live.flatMap(server => server.address ? [[server.address, server] as const] : []));
     // A CLI working on its own leaves no trace in the conversation, and its runtime may not even be loaded;
@@ -428,31 +430,62 @@ export class AgentReclaimer {
   }
 
   /**
-   * Stops [sessionId]'s CLI as soon as it rests, watched or not, so its next message starts it again with what
-   * changed in its launch (a pack added to the 助理). One that is working is stopped when that work ends.
+   * Stops [sessionId]'s live runtime (terminal, app-server, or headless CLI) as soon as it rests, watched or not,
+   * so its next message starts it again with what changed in its launch (tool groups, extensions, or a pack added
+   * to the 助理). One that is working is stopped when that work ends.
    */
   restartWhenRested(sessionId: string): void {
-    if (this.restarts.has(sessionId)) return;
+    const existing = this.restarts.get(sessionId);
+    if (existing) { existing.trigger(); return; }
     const attempt = async (): Promise<boolean> => await this.deps.runtime.withDetachedSession(sessionId, async () => {
       let session: Session;
       try { session = this.deps.store.getSession(sessionId); } catch { return true; }
       if (session.archivedAt) return true;
       const terminal = this.liveTerminal(session);
-      if (!terminal) return true;
+      if (!this.hasLiveProcess(session, terminal)) return true;
       if (this.work(session).length || !this.resumable(session)) return false;
       await this.stopAgent(session, terminal);
       return true;
     }).catch(() => false);
+    let running = false;
+    let queued = false;
+    const trigger = () => {
+      if (!this.restarts.has(sessionId)) return;
+      if (running) { queued = true; return; }
+      running = true;
+      void (async () => {
+        try {
+          do {
+            queued = false;
+            if (!this.restarts.has(sessionId)) return;
+            if (await attempt()) { this.finishRestart(sessionId); return; }
+          } while (queued && this.restarts.has(sessionId));
+        } finally {
+          running = false;
+        }
+      })();
+    };
     const off = this.deps.store.onSessionState((session) => {
       if (session.id !== sessionId || !RESTING.has(session.state)) return;
-      setImmediate(() => { void attempt().then(done => { if (done) this.finishRestart(sessionId); }); });
+      setImmediate(trigger);
     });
-    this.restarts.set(sessionId, off);
-    void attempt().then(done => { if (done) this.finishRestart(sessionId); });
+    this.restarts.set(sessionId, { off, trigger });
+    trigger();
   }
 
-  private readonly restarts = new Map<string, () => void>();
-  private finishRestart(sessionId: string): void { this.restarts.get(sessionId)?.(); this.restarts.delete(sessionId); }
+  private readonly restarts = new Map<string, { off: () => void; trigger: () => void }>();
+  private finishRestart(sessionId: string): void { this.restarts.get(sessionId)?.off(); this.restarts.delete(sessionId); }
+
+  private hasLiveProcess(
+    session: Session,
+    terminal: TerminalInfo | undefined = this.liveTerminal(session),
+    options: { includePersisted?: boolean } = {},
+  ): boolean {
+    if (terminal) return true;
+    if (this.deps.nativeBackends.hasLiveRuntime) return this.deps.nativeBackends.hasLiveRuntime(session, options);
+    const runtime = this.deps.nativeBackends.appServerRuntime(session);
+    return Boolean(runtime?.process || runtime?.starting || (options.includePersisted !== false && session.nativeRuntime?.address));
+  }
 
   /** Stops an archived conversation's CLI that is still running; whatever it was doing, nobody can reach it. */
   private async release(sessionId: string): Promise<boolean> {
@@ -513,6 +546,7 @@ export class AgentReclaimer {
     if (this.deps.store.listActiveRuns(session.id).length > 0) reasons.push('turn');
     // A terminal holds it: for Codex that terminal is joined to the very app-server this would stop.
     if (session.terminalHold) reasons.push('terminal-held');
+    if (this.deps.nativeBackends.appServerRuntime(session)?.starting) reasons.push('turn');
     // Only known while the provider runtime is loaded; an unloaded one reports `offline`.
     let status;
     try { status = this.deps.nativeBackends.status(session.id); } catch { reasons.push('turn'); return reasons; }

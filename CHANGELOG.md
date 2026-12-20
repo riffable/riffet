@@ -69,6 +69,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Fixed installing or updating trusted plugins and managing development plugins being blocked when opening a server’s web interface remotely over an encrypted connection (such as a linked-server relay, HTTPS proxy, or Tailscale), and enabled workbench appearance sync on linked-server web relays.
 - Fixed TRAE CLI multi-turn conversations double-counting the previous turn's output and reasoning tokens after `turn/started`, which inflated output speed and could include time to first token.
 - Added live output speed estimates for Antigravity (including native-terminal turns) and fixed missing or inflated settled speeds when `startedAt` matches `finishedGeneratingAt` or steps include tool calls or hidden thinking.
+- Fixed tool and extension changes in running headless conversations (TRAE CLI, Codex, and Droid), Antigravity pending-config restarts, and team-member tool updates not taking effect until a new topic or service restart; web, Mac, iPhone, and Android now also show the idle-restart notice for headless conversations.
 
 ## 0.15.0 - 2026-12-16
 

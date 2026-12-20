@@ -824,7 +824,7 @@ struct SessionToolsPicker: View {
             groups: pendingGroups ?? session.toolGroups ?? [],
             off: pendingOff ?? session.extensionsOff ?? [],
             rules: matchedRules,
-            note: session.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效"),
+            note: session.terminalId != nil || session.nativeSessionId != nil ? String(localized: "Agent 空闲时重启后生效") : nil,
             ruleNote: session.terminalId != nil || session.nativeSessionId != nil ? String(localized: "下条消息生效") : nil,
             onManageRules: local && WebHandoff.isAvailable(workbench) ? { WebHandoff.open(.settings(section: "rules"), in: workbench) } : nil,
             error: saveError,

@@ -430,6 +430,30 @@ describe('team members (docs/TEAM.md)', () => {
     expect((clearedLinkRes.json() as AgentMember).toolGroups).toBeUndefined();
     expect(server.store.getSession(personalSession.id).toolGroups).toBeUndefined();
 
+    // Syncing member toolGroups marks live relaunch-capable sessions pending with a bumped configRevision,
+    // and schedules idle restart for headless app-server private sessions without a terminalId.
+    const liveClaudeTerm = 'member-claude-live-term';
+    server.store.saveTerminal({ id: liveClaudeTerm, projectId: personal.projectId, sessionId: personalSession.id, title: 'claude', kind: 'native', host: 'mux', state: 'running', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date().toISOString() });
+    server.store.updateSession(personalSession.id, { terminalId: liveClaudeTerm, configPending: false });
+    const headlessTraex = server.store.createSession({
+      projectId: personal.projectId, agentMemberId: personal.id, kind: 'native', backendId: 'traex',
+      nativeSessionId: 'member-traex-thread',
+      nativeRuntime: { address: 'unix:///tmp/nonexistent-member-traex.sock', fingerprint: 'fp-member-traex' },
+    });
+    const revBefore = server.store.getSession(personalSession.id).configRevision ?? 0;
+    const disposeSpy = vi.spyOn(server.nativeBackends, 'dispose').mockResolvedValue(undefined);
+    const syncedLiveRes = await server.call('PATCH', `/api/team/members/${personal.id}`, {
+      toolGroups: ['riffet.sessions'],
+    });
+    expect(syncedLiveRes.statusCode, syncedLiveRes.body).toBe(200);
+    expect(server.store.getSession(personalSession.id).configPending).toBe(true);
+    expect(server.store.getSession(personalSession.id).configRevision).toBe(revBefore + 1);
+    await vi.waitFor(() => expect(disposeSpy).toHaveBeenCalledWith(headlessTraex.id));
+    disposeSpy.mockRestore();
+    server.store.updateTerminal(liveClaudeTerm, { state: 'exited' });
+    server.store.updateSession(personalSession.id, { terminalId: undefined, configPending: false });
+    server.store.updateSession(headlessTraex.id, { archivedAt: new Date().toISOString(), state: 'archived' });
+
     // A called member conversation (depth 1) never receives agent_call or agent_read.
     const calledQaSession = server.store.createSession({
       projectId: repoProject.id,

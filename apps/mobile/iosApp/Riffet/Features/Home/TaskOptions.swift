@@ -355,7 +355,7 @@ struct SessionOptionsView: View {
                 agents: callsOffered(catalog),
                 allowServers: local,
                 extensions: extensionsPick(catalog),
-                footnote: current.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效", bundle: .riffet),
+                footnote: current.terminalId != nil || current.nativeSessionId != nil ? String(localized: "Agent 空闲时重启后生效", bundle: .riffet) : nil,
                 error: toolsError,
                 enabled: !pending && current.archivedAt == nil
             )
@@ -418,7 +418,7 @@ struct SessionOptionsView: View {
                             agents: callsOffered(catalog),
                             allowServers: local,
                             extensions: extensionsPick(catalog),
-                            footnote: current.terminalId == nil ? nil : String(localized: "Agent 空闲时重启后生效", bundle: .riffet),
+                            footnote: current.terminalId != nil || current.nativeSessionId != nil ? String(localized: "Agent 空闲时重启后生效", bundle: .riffet) : nil,
                             error: toolsError
                         )
                     }.disabled(pending || current.archivedAt != nil)

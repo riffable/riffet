@@ -597,4 +597,75 @@ describe('agentMemoryBreakdown & agentMemory', () => {
       expect(agentMemory(roots, table).size).toBe(0);
     }
   });
+
+  it('restartWhenRested stops headless app-servers and headless drivers without a terminal, deferring until idle', async () => {
+    const store = new Store(':memory:');
+    const project = store.createProject('/tmp/reclaim-headless-restart', 'Headless restart');
+    const disposed: string[] = [];
+    const liveHeadless = new Set<string>();
+    const appServers = new Map<string, { process?: { address: string; pgid: number; lastUsedAt?: number }; starting: boolean; subscribed: boolean }>();
+
+    const idleAppServer = store.createSession({ projectId: project.id, kind: 'native', backendId: 'traex', nativeSessionId: 'thread-idle' });
+    appServers.set(idleAppServer.id, { process: { address: 'unix:///tmp/idle.sock', pgid: 4001 }, starting: false, subscribed: true });
+
+    const persistedAppServer = store.createSession({
+      projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'thread-persisted',
+      nativeRuntime: { address: 'unix:///tmp/persisted.sock', fingerprint: 'fp-1' },
+    });
+
+    const busyAppServer = store.updateSession(
+      store.createSession({ projectId: project.id, kind: 'native', backendId: 'traex', nativeSessionId: 'thread-busy' }).id,
+      { state: 'running' },
+    );
+    appServers.set(busyAppServer.id, { process: { address: 'unix:///tmp/busy.sock', pgid: 4002 }, starting: false, subscribed: true });
+
+    const droidSession = store.createSession({ projectId: project.id, kind: 'native', backendId: 'droid', nativeSessionId: 'droid-session-1' });
+    liveHeadless.add(droidSession.id);
+
+    const reclaimer = new AgentReclaimer({
+      store,
+      terminal: {
+        hasViewer: () => false,
+        paneActivity: async () => new Map(),
+        paneProcesses: async () => ({ panes: [] }),
+        reapStraySessions: async () => [],
+      } as unknown as AgentReclaimDeps['terminal'],
+      nativeBackends: {
+        catalog: { traits: () => ({ resumesByNativeId: true }) },
+        hasListeners: () => false,
+        appServerRuntime: (session: Session) => appServers.get(session.id),
+        hasLiveRuntime: (session: Session) => Boolean(appServers.get(session.id)?.process || session.nativeRuntime?.address || liveHeadless.has(session.id)),
+        status: () => ({ phase: 'idle' }),
+        dispose: async (id: string) => {
+          disposed.push(id);
+          appServers.delete(id);
+          liveHeadless.delete(id);
+        },
+      } as unknown as AgentReclaimDeps['nativeBackends'],
+      runtime: { withDetachedSession: (_id: string, fn: () => Promise<unknown>) => fn() } as unknown as AgentReclaimDeps['runtime'],
+      settings: () => ({ idleReclaimMinutes: 360, maxAgentMemoryMb: 0 }),
+      log: () => undefined,
+    });
+
+    try {
+      reclaimer.restartWhenRested(idleAppServer.id);
+      reclaimer.restartWhenRested(persistedAppServer.id);
+      reclaimer.restartWhenRested(busyAppServer.id);
+      reclaimer.restartWhenRested(droidSession.id);
+
+      await vi.waitFor(() => {
+        expect(disposed).toContain(idleAppServer.id);
+        expect(disposed).toContain(persistedAppServer.id);
+        expect(disposed).toContain(droidSession.id);
+      });
+      expect(disposed).not.toContain(busyAppServer.id);
+
+      // Once the running headless session finishes its turn, the deferred restart stops it.
+      store.updateSession(busyAppServer.id, { state: 'idle' });
+      await vi.waitFor(() => expect(disposed).toContain(busyAppServer.id));
+    } finally {
+      await reclaimer.stop();
+      store.close();
+    }
+  });
 });

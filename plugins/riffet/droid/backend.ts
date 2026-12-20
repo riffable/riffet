@@ -37,6 +37,7 @@ function defaultProfile(): AgentProfile {
 const DROID_TRAITS = {
   screenDialogs: false,
   offlineMayBeRunning: true,
+  resumesByNativeId: true,
   riffetTools: true,
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
 } as const;
@@ -258,6 +259,10 @@ export class DroidBackend implements AgentBackend {
 
   status(_host: AgentHost, { session }: AgentContext): NativeStatus {
     return this.runtime?.status(session) ?? { phase: 'idle' };
+  }
+
+  hasLiveRuntime(_host: AgentHost, sessionId: string): boolean {
+    return this.runtime?.isRunning(sessionId) ?? false;
   }
 
   observe(host: AgentHost, { session, project, profile }: AgentContext, report: AgentReport): () => void {

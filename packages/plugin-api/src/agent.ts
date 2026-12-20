@@ -716,6 +716,8 @@ export interface AgentBackend {
   dispatchHold?(host: AgentHost, context: AgentContext): AgentDispatchHold;
   /** Read current deferred configuration wait evidence synchronously for the unified session blockage view. */
   configWait?(host: AgentHost, context: AgentContext): AgentConfigWait | undefined;
+  /** Whether the plugin currently owns a live headless process for this session (without a terminal). */
+  hasLiveRuntime?(host: AgentHost, sessionId: string): boolean;
   /** Read-only proof that this exact input cannot still run from the Agent's queue or composer. */
   canReleaseInput?(host: AgentHost, context: AgentContext, run: AgentRunRef): Promise<boolean>;
   /** Withdraw only the still-staged input attributable to this Run. The host separately proves absence before retrying. */

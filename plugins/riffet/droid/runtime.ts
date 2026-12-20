@@ -105,8 +105,8 @@ export class DroidRuntime {
   }
 
   isRunning(sessionId: string): boolean {
-    const proc = this.conversations.get(sessionId)?.proc;
-    return Boolean(proc && !proc.exited);
+    const state = this.conversations.get(sessionId);
+    return Boolean(state?.starting || (state?.proc && !state.proc.exited));
   }
 
   subscribe(session: AgentSessionView, project: AgentProjectView, profile: AgentProfile, listener: (message: AgentControlMessage) => void): () => void {

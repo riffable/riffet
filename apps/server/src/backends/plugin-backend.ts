@@ -229,6 +229,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
   readonly external: NativeBackendDriver['external'];
   readonly stored: NativeBackendDriver['stored'];
   readonly terminateRuntime: NativeBackendDriver['terminateRuntime'];
+  readonly hasLiveRuntime: NativeBackendDriver['hasLiveRuntime'];
   readonly admin: NativeBackendDriver['admin'];
   readonly start: NativeBackendDriver['start'];
 
@@ -289,6 +290,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
       await backend.terminateRuntime!(this.hostFor(host), session.id);
       this.forget(session.id);
     };
+    if (backend.hasLiveRuntime) this.hasLiveRuntime = (host, sessionId) => backend.hasLiveRuntime!(this.hostFor(host), sessionId);
     // Shutdown releases each session with `detach`, never `stop`: a CLI the plugin keeps in tmux outlives the service.
     this.close = async host => {
       await this.detachAll(host);

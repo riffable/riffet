@@ -12,6 +12,8 @@ import type { Store } from '../store.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import type { TerminalBehaviour, TerminalService } from '../terminal/service.js';
+import { isWarmupTerminal } from '../terminal/service.js';
+import { isAgentTerminal } from '../terminal/kinds.js';
 import { prepareSource } from './shared/model-source.js';
 import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import type { TraceRequests } from '../../../../packages/contracts/src/trace.js';
@@ -438,6 +440,41 @@ export class NativeBackendService {
 
   appServerRuntime(session: Session) {
     if (session.kind === 'native') return this.registry.get(this.backendId(session))?.appServerRuntime?.(session.id);
+  }
+
+  /** The conversation's own CLI terminal while it runs; never a shell, a login or an unclaimed warm-up. */
+  liveTerminal(session: Session): TerminalInfo | undefined {
+    if (!session.terminalId) return undefined;
+    try {
+      const terminal = this.options.store.getTerminal(session.terminalId);
+      if (terminal.sessionId !== session.id || !isAgentTerminal(terminal)) return undefined;
+      return terminal.state === 'exited' || isWarmupTerminal(terminal) ? undefined : terminal;
+    } catch { return undefined; }
+  }
+
+  /**
+   * Whether [session] currently has a live provider process: a running agent terminal, a loaded or
+   * starting app-server, a driver-owned headless process (such as Droid), and (when `includePersisted`
+   * is true) a persisted app-server binding from before a service restart.
+   */
+  hasLiveRuntime(session: Session, options: { includePersisted?: boolean } = {}): boolean {
+    if (session.kind !== 'native') return false;
+    if (this.liveTerminal(session)) return true;
+    const driver = this.registry.get(this.backendId(session));
+    const appServer = driver?.appServerRuntime?.(session.id);
+    if (appServer?.process || appServer?.starting) return true;
+    if (driver?.hasLiveRuntime?.(this.host, session.id)) return true;
+    return options.includePersisted !== false && Boolean(session.nativeRuntime?.address);
+  }
+
+  /** Tells the driver and live watchers that launch-time settings are pending on [session]. */
+  notifyPendingConfig(session: Session): void {
+    if (session.kind !== 'native' || session.archivedAt || !session.configPending) return;
+    let driver: NativeBackendDriver;
+    let profile: NativeBackendProfileConfig;
+    try { ({ driver, profile } = this.resolveSync(session)); } catch { return; }
+    try { driver.afterConfigure?.(this.host, session, profile); } catch { /* retried by later session activity */ }
+    this.watches.publishStatus(session.id, driver, profile);
   }
 
   attachIngest(ingest: TranscriptIngest, feed?: JournalFeed): void {

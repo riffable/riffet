@@ -292,8 +292,8 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     if (!remoteSession && servers(next) !== servers(toolGroupsValue)) rememberServerGroups(pickScope, next);
     changeSessionToolGroups(next);
   }, [changeSessionToolGroups, remoteSession, pickScope, toolGroupsValue]);
-  // A running CLI is restarted once it rests to take the change; one not running yet starts with it.
-  const toolsFootnote = session.terminalId ? t`Agent 空闲时重启后生效` : undefined;
+  // A running CLI or app-server is restarted once it rests to take the change; one not started yet launches with it.
+  const toolsFootnote = session.terminalId || session.nativeSessionId ? t`Agent 空闲时重启后生效` : undefined;
   const [extensionsOffValue, changeExtensionsOff] = useSessionPick(session, 'extensionsOff', NO_EXTENSIONS_OFF, onSessionChanged, onError);
   const pluginToolRows = usePluginToolGroups(toolGroupsValue).rows.length;
   const linkableServersOffered = useLinkableServers(toolGroupsValue, !archived && !remoteSession).offered;

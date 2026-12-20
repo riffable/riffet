@@ -549,7 +549,11 @@ export async function createApp(options: AppOptions = {}) {
       if(settings.getSettings().workItems?.supervisor===id)settings.setSettings({workItems:{supervisor:null}});
     },
     isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
-    shouldMarkConfigPending:session=>Boolean(session.terminalId&&backendRegistry.get(session.backendId??'cursor')?.traits?.relaunchesForPendingConfig),
+    shouldMarkConfigPending:session=>Boolean(nativeBackendsRef?.hasLiveRuntime(session)&&backendRegistry.get(backendIdOf(session))?.traits?.relaunchesForPendingConfig),
+    onSessionToolGroupsChanged:(session,markedPending)=>{
+      if(markedPending)nativeBackendsRef?.notifyPendingConfig(session);
+      else if(nativeBackendsRef?.hasLiveRuntime(session))reclaimerRef?.restartWhenRested(session.id);
+    },
     supportsMemberBackend:id=>backendRegistry.get(id)?.traits?.startsNewTopic??isAssistantBackend(id),
     isModelChat:id=>nativeBackends.isModelChat(id),
     renderAvatar:(request,name)=>owner.renderGeneratedAvatar(request,name),

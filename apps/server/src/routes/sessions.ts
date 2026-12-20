@@ -403,19 +403,6 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     const applicable=off.length?applicableExtensionsOff(off,(await nativeBackends.catalog.capabilitiesFor(backendIdOf(target),target.backendProfileId)).extensionToggles):[];
     patch.extensionsOff=applicable.length?applicable:undefined;
   }
-  // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
-  // pending launch change (as for a model switch) is told there is one; a running turn is never interrupted.
-  const launched=store.getSession(id) as unknown as Record<string,unknown>;
-  const launchChanged=['toolGroups','extensionsOff'].some(key=>{
-    const nextValue=key==='extensionsOff'?launchExtensionsOff(patch.extensionsOff as readonly string[]|undefined):patch[key];
-    const prevValue=key==='extensionsOff'?launchExtensionsOff(launched.extensionsOff as readonly string[]|undefined):launched[key];
-    return key in patch&&JSON.stringify(nextValue??[])!==JSON.stringify(prevValue??[]);
-  });
-  const relaunchesItself=Boolean(nativeBackends.registry.require(backendIdOf(store.getSession(id))).traits?.relaunchesForPendingConfig);
-  if(launchChanged&&launched.terminalId&&relaunchesItself)patch.configPending=true;
-  // Any other backend keeps its running CLI, and an app-server keeps the thread loaded with the tools it was
-  // given, so the CLI is stopped once it rests and the next message starts it again with the new pick.
-  const restartAfterPatch=launchChanged&&Boolean(launched.terminalId)&&!relaunchesItself;
   // Fence new submissions and cancel uncommitted inputs before waiting for a startup worker.
   const archived=body.archived?sessionCommands.beginArchive(id):undefined;
   try{
@@ -423,8 +410,8 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     for(const run of store.listActiveRuns(id))if(['queued','preparing'].includes(run.native!.delivery))dispatch.cancel(id,run.id);
   }
   return await sessionLock.withSession(id,async()=>{
+    const current=store.getSession(id);
     if(body.pinned!==undefined){
-      const current=store.getSession(id);
       if(body.pinned&&!current.pinnedAt){
         patch.pinnedAt=new Date().toISOString();
         // The new pin lands before every ranked one; with none ranked it stays unranked and sorts by pin time.
@@ -434,20 +421,35 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     }
     if(body.archived!==undefined){
       if(body.archived){
-        const session=store.getSession(id);
         const activeRuns=store.listActiveRuns(id).some(run=>!['queued','preparing'].includes(run.native!.delivery));
         if(activeRuns)await dispatch.interrupt(id);
         await nativeBackends.dispose(id);
-        if(session.terminalId)await terminal.stop(session.terminalId);
+        if(current.terminalId)await terminal.stop(current.terminalId);
         patch.archivedAt=new Date().toISOString();patch.state='archived';
         // A restored pin is unranked, so it sorts first rather than into a slot that has since been taken.
         patch.pinRank=undefined;
       }else{patch.archivedAt=undefined;patch.state='idle';}
     }
-    const session=store.updateSession(id,patch);store.appendEvent(id,'session',{session});
+    // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
+    // pending launch change (as for a model switch) is told there is one; any other backend keeps its running CLI or
+    // app-server loaded with the old tools, so it is stopped once it rests and the next message starts it again.
+    const launchChanged=['toolGroups','extensionsOff'].some(key=>{
+      const nextValue=key==='extensionsOff'?launchExtensionsOff(patch.extensionsOff as readonly string[]|undefined):patch[key];
+      const prevValue=key==='extensionsOff'?launchExtensionsOff(current.extensionsOff):current[key as 'toolGroups'|'extensionsOff'];
+      return key in patch&&JSON.stringify(nextValue??[])!==JSON.stringify(prevValue??[]);
+    });
+    const willArchive=body.archived===true||Boolean(current.archivedAt&&body.archived!==false);
+    const liveLaunchChange=launchChanged&&!willArchive&&nativeBackends.hasLiveRuntime(current);
+    const relaunchesItself=liveLaunchChange&&Boolean(nativeBackends.registry.require(backendIdOf(current)).traits?.relaunchesForPendingConfig);
+    const markPending=liveLaunchChange&&relaunchesItself;
+    const restartAfterPatch=liveLaunchChange&&!relaunchesItself;
+    if(markPending)patch.configPending=true;
+    const session=markPending?store.bumpConfig(id,patch):store.updateSession(id,patch);
+    store.appendEvent(id,'session',{session});
     // An archived conversation keeps no Riffet MCP credential and no open inbox question.
     if(session.archivedAt){deps.riffetMcp.revoke(id);deps.questions.withdraw(id);}
     if(body.title!==undefined&&!session.archivedAt)renameNative(session);
+    if(markPending&&!session.archivedAt)nativeBackends.notifyPendingConfig(session);
     if(restartAfterPatch&&!session.archivedAt)deps.restartWhenRested?.(id);
     return session;
   });}finally{archived?.();}

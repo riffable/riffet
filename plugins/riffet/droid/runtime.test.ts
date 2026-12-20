@@ -559,4 +559,25 @@ describe('Droid context budget protocol', () => {
       await vi.waitFor(() => expect(h.runtime.status(h.session).activity).toEqual({ compacting: false, background: 1 }));
     } finally { await h.close(); }
   });
+
+  it('reports running state across launch and stop, and resumes with droid.load_session after dispose', async () => {
+    const h = await harness(true, false, []);
+    try {
+      expect(h.runtime.isRunning(h.session.id)).toBe(false);
+      await h.send();
+      await vi.waitFor(async () => expect((await h.calls()).some(call => call.ended)).toBe(true));
+      expect(h.runtime.isRunning(h.session.id)).toBe(true);
+      const nativeSessionId = h.session.nativeSessionId;
+      expect(nativeSessionId).toBeTruthy();
+
+      await h.runtime.dispose(h.session.id);
+      expect(h.runtime.isRunning(h.session.id)).toBe(false);
+
+      await h.send();
+      await vi.waitFor(async () => expect((await h.calls()).filter(call => call.ended)).toHaveLength(2));
+      const loads = (await h.calls()).filter(call => call.method === 'droid.load_session');
+      expect(loads).toHaveLength(1);
+      expect(loads[0]?.params).toMatchObject({ sessionId: nativeSessionId });
+    } finally { await h.close(); }
+  });
 });

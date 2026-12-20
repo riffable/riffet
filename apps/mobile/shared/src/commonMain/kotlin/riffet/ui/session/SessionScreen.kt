@@ -1612,7 +1612,7 @@ fun SessionScreen(
                             controller.setToolGroups(next)
                         },
                         extensions = extensions,
-                        footnote = stringResource(Res.string.pickers_tools_next_launch).takeIf { current.terminalId != null },
+                        footnote = stringResource(Res.string.pickers_tools_next_launch).takeIf { current.terminalId != null || current.nativeSessionId != null },
                         error = detail?.error,
                         enabled = writeBlocked == null,
                         onBack = if (toolsFromSettings) ({ sheet = SessionSheet.Settings }) else null,

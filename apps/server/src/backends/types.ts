@@ -891,6 +891,8 @@ export interface NativeBackendDriver {
   configWait?(session: Session, host?: NativeBackendHost): NativeConfigWait | undefined;
   /** Runtime ownership from the adapter's registry, including read-only history connections. */
   appServerRuntime?(sessionId: string): NativeAppServerRuntime | undefined;
+  /** Whether the driver currently owns a live headless process for this session (without a terminal or app-server). */
+  hasLiveRuntime?(host: NativeBackendHost, sessionId: string): boolean;
   /** Starts an adapter-owned control pump (see `NativeControlMessage`); the core owns its lifetime. */
   subscribe(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, listener: (message: NativeControlMessage) => void): () => void;
   /**

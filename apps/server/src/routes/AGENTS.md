@@ -56,7 +56,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - 反代登录失败查 `../auth.ts#proxiedRequest`、Host 校验及响应 `code`。
 - 手机换地址查 `auth.ts` 的 `/api/devices/prove` 和二维码 `hosts`。有 `linkWebOfRequest` 标记时用服务监听地址，跳过浏览器的 `*.localhost` 转发端口。
 - 文件面板 HTML 预览样式/脚本/链接 401：令牌过期（约 13 小时，导航时自动换新）或签发登录已退出，重开文件即重签（`apps/server/src/auth.ts#issueFileSite`）；404 先看路径是否以 `.` 开头或跳出页面文件夹（`apps/server/src/workspace/index.ts#siteFile`）。
-- 改了「技能与工具」Agent 仍说没有：工具列表只在 CLI 启动时读一次（Riffet MCP 声明 `listChanged: false`）。`sessions.ts#patchSession` 对带 `relaunchesForPendingConfig` 的后端置 `configPending`，其余调 `restartWhenRested` 等空闲停 CLI；查 CLI 是否真重启，Codex 看 rollout 最近 `additional_tools`。
+- 改了「技能与工具」Agent 仍说没有：工具列表只在 CLI 启动时读一次（Riffet MCP 声明 `listChanged: false`）。`sessions.ts#patchSession` 与 `assistant/team.ts#syncMemberToolGroups` 统一按 `nativeBackends.hasLiveRuntime(session)` 判断活跃运行时（含终端、app-server 与无头子进程）：带 `relaunchesForPendingConfig` 的后端经 `store.bumpConfig` 递增 `configRevision`、置 `configPending` 并通知驱动，其余调 `restartWhenRested` 等空闲停运行时；查 CLI 是否真重启，Codex/TRAE 看 rollout 最近 `additional_tools`。
 - 自动化页「最近运行」出现无名记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 的 `listedAutomations` 过滤；已执行唤醒和稍后发送不入列表，其运行记录也不返回。
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：日志 `[riffet] native interaction` / `native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。

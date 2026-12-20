@@ -289,7 +289,7 @@ describe('Riffet MCP tools', () => {
   });
 
   it('gives every conversation the base tools and scopes each credential to its own conversation', async () => {
-    const { app, cookie, csrf, projectDir, store, dispatch, riffetMcp, call } = await boot({ defaultBackendId: 'cursor' }, undefined, undefined, true);
+    const { app, cookie, csrf, projectDir, store, dispatch, nativeBackends, riffetMcp, call } = await boot({ defaultBackendId: 'cursor' }, undefined, undefined, true);
     await dispatch.close();
     const project = store.createProject(projectDir, 'tools');
     const create = (id: string, toolGroups?: string[]) => app.inject({ method: 'POST', url: '/api/sessions', headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
@@ -307,15 +307,27 @@ describe('Riffet MCP tools', () => {
     // Switched-off extensions are a snapshot like the tool groups; Riffet's own server cannot be switched off,
     // and a backend keeps only the kinds it can apply (Claude both, Codex only MCP).
     const claude = store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', terminalId: 'live-terminal' }).id;
+    store.saveTerminal({ id: 'live-terminal', projectId: project.id, sessionId: claude, title: 'claude', kind: 'native', host: 'mux', state: 'running', persistent: true, epoch: 1, cols: 80, rows: 24, createdAt: new Date().toISOString() });
+    const claudeRevisionBefore = store.getSession(claude).configRevision ?? 0;
     expect((await call('PATCH', `/api/sessions/${claude}`, { extensionsOff: ['mcp:docs', 'skill:review', 'mcp:riffet', 'mcp:docs'] })).statusCode).toBe(200);
     expect(store.getSession(claude).extensionsOff).toEqual(['mcp:docs', 'skill:review']);
-    // A live CLI is relaunched for the change once it is idle, like for a model switch.
+    // A live CLI is relaunched for the change once it is idle, and bumps configRevision so drivers detect it.
     expect(store.getSession(claude).configPending).toBe(true);
+    expect(store.getSession(claude).configRevision).toBe(claudeRevisionBefore + 1);
     expect((await call('PATCH', `/api/sessions/${claude}`, { extensionsOff: ['docs'] })).json().error.code).toBe('INVALID_EXTENSIONS_OFF');
     expect((await call('PATCH', `/api/sessions/${claude}`, { extensionsOff: [] })).statusCode).toBe(200);
     expect(store.getSession(claude).extensionsOff).toBeUndefined();
     expect((await call('PATCH', '/api/sessions/plain', { extensionsOff: ['mcp:docs'] })).statusCode).toBe(200);
     expect(store.getSession('plain').extensionsOff).toBeUndefined();
+    // A headless app-server session (e.g. TRAE with no terminalId) stops once idle when its toolGroups change.
+    const traex = store.createSession({
+      projectId: project.id, kind: 'native', backendId: 'traex', nativeSessionId: 'traex-thread-1',
+      nativeRuntime: { address: 'unix:///tmp/nonexistent-traex.sock', fingerprint: 'fp-traex' },
+    }).id;
+    const disposeSpy = vi.spyOn(nativeBackends, 'dispose').mockResolvedValue(undefined);
+    expect((await call('PATCH', `/api/sessions/${traex}`, { toolGroups: ['riffet.agents'] })).statusCode).toBe(200);
+    await vi.waitFor(() => expect(disposeSpy).toHaveBeenCalledWith(traex));
+    disposeSpy.mockRestore();
     const spec = riffetMcp.server('plain')!;
     const file = spec.args[spec.args.indexOf('--credential') + 1]!;
     expect(statSync(file).mode & 0o777).toBe(0o600);

@@ -86,6 +86,8 @@ export interface AgentTeamDeps {
   isDevicePaired?: (deviceId: string) => boolean;
   /** Whether a live standing session needs `configPending` marked when its `toolGroups` change. */
   shouldMarkConfigPending?: (session: Session) => boolean;
+  /** Notified after a member's `toolGroups` change is synced onto a private session, to trigger relaunch or idle restart. */
+  onSessionToolGroupsChanged?: (session: Session, markedPending: boolean) => void;
   /** Renders a plugin-provided generated avatar PNG (same engine as Settings -> Profile). */
   renderAvatar?: (request: OwnerAvatarGenerateRequest, name?: string) => Promise<{ png: Buffer }>;
   /** Whether a backend supports isolated standing team members. Defaults to `isAssistantBackend`. */
@@ -619,11 +621,15 @@ export class AgentTeamService {
         .slice(0, TOOL_GROUP_MAX);
       if (JSON.stringify(merged) === JSON.stringify(currentGroups)) continue;
       const markPending = Boolean(this.deps.shouldMarkConfigPending?.(session));
-      const saved = this.deps.store.updateSession(session.id, {
+      const patch = {
         toolGroups: merged.length ? merged : undefined,
         ...(markPending ? { configPending: true } : {}),
-      });
+      };
+      const saved = markPending
+        ? this.deps.store.bumpConfig(session.id, patch)
+        : this.deps.store.updateSession(session.id, patch);
       this.deps.store.appendEvent(saved.id, 'session', { session: saved });
+      this.deps.onSessionToolGroupsChanged?.(saved, markPending);
     }
   }
 
