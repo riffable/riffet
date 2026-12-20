@@ -8,6 +8,7 @@ export interface FollowUps {
 
 const TOP = /^\s*┌─ follow-ups\b/;
 const BOTTOM = /^\s*└/;
+const TRAY_BOTTOM = /^\s*└─+┘\s*$/;
 const ITEM = /^[○›] /;
 const HIDDEN = /^\+([1-9]\d*) more lines? · /;
 const LEGACY_HINT = /^(?:enter (steer|interrupt and send|send now)\b|↑ to edit|editing · enter done)/;
@@ -54,14 +55,21 @@ const ACTIONS: ReadonlyMap<string, CursorFollowUpAction> = new Map([
 ]);
 
 /** Read the queue next to the composer. Unknown chrome or clipping never establishes an empty tray. */
-export function readCursorFollowUpTray(lines: readonly string[], distanceToPrompt: number): CursorFollowUpTray {
+export function readCursorFollowUpTray(
+  lines: readonly string[],
+  rowYs: readonly number[],
+  promptInputTop: number,
+): CursorFollowUpTray {
   const top = lines.findLastIndex(line => TOP.test(line));
   if (top < 0) {
     // tailRows omits blanks. Preserve ambiguity right beside the prompt, even
     // when the action row is clipped. Beyond the tray area, transcript panels
-    // such as /summarize share the borders but lack queue controls.
-    const bottom = lines.findLastIndex(line => BOTTOM.test(line));
+    // such as /summarize share the borders but lack queue controls, and
+    // markdown tables draw column junctions (┴) on their bottom border.
+    const bottom = lines.findLastIndex(line => TRAY_BOTTOM.test(line));
     if (bottom < 0 || lines.length - bottom > 5) return { kind: 'absent' };
+    const bottomY = rowYs[bottom];
+    const distanceToPrompt = bottomY === undefined ? 0 : promptInputTop - bottomY;
     for (let i = bottom - 1; i >= 0 && /^\s*│/.test(lines[i]!); i--) {
       const label = boxLabel(lines[i]!);
       if (distanceToPrompt <= 5 || ITEM.test(label) || HIDDEN.test(label) || LEGACY_HINT.test(label)) return { kind: 'unknown' };
@@ -70,7 +78,7 @@ export function readCursorFollowUpTray(lines: readonly string[], distanceToPromp
   }
   const bottom = lines.findIndex((line, index) => index > top && BOTTOM.test(line));
   if (bottom < 0 || lines.length - bottom > 5 || !/^\s*┌─ follow-ups ─*┐\s*$/.test(lines[top]!)
-    || !/^\s*└─+┘\s*$/.test(lines[bottom]!)) return { kind: 'unknown' };
+    || !TRAY_BOTTOM.test(lines[bottom]!)) return { kind: 'unknown' };
 
   const boxContent = (line: string) => /^\s*│ (.*) │\s*$/.exec(line)?.[1]?.trimEnd();
   const footer = boxContent(lines[bottom - 1]!);

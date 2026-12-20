@@ -42,6 +42,32 @@ const itemText = (frame: TerminalSurfaceFrame) => {
   return tray.items[0].text;
 };
 
+test('ignores markdown tables and distant single-column boxes above the composer', () => {
+  const record = recording('after-summarize', '2026.10.01-e373342');
+  const table = replay(record, 0, lines => {
+    const prompt = lines.findIndex(line => line.includes('Plan, search, build anything'));
+    const next = [...lines];
+    next[prompt - 4] = '  │ col a │ col b │';
+    next[prompt - 3] = '  └───────┴───────┘';
+    next[prompt - 2] = '  Done.';
+    return next;
+  });
+  expect(read(table).followUpTray).toEqual({ kind: 'absent' });
+
+  const distantBox = replay(record, 0, lines => {
+    const prompt = lines.findIndex(line => line.includes('Plan, search, build anything'));
+    const next = [...lines];
+    next[prompt - 8] = '  │ note │';
+    next[prompt - 7] = '  └──────┘';
+    next[prompt - 5] = '  Line 1';
+    next[prompt - 4] = '  Line 2';
+    next[prompt - 3] = '  Line 3';
+    next[prompt - 2] = '  Line 4';
+    return next;
+  });
+  expect(read(distantBox).followUpTray).toEqual({ kind: 'absent' });
+});
+
 test('submits exactly once below a clipped /summarize result', async () => {
   const record = recording('after-summarize', '2026.10.01-e373342');
   const writes: string[] = [];

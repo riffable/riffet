@@ -632,7 +632,7 @@ export function inspectCursorSurface(
   const abovePrompt = above?.map(row => row.text);
   const queue = atComposer && abovePrompt ? summarizeCursorFollowUps(abovePrompt) : undefined;
   const followUpTray = composer && above && abovePrompt
-    ? readCursorFollowUpTray(abovePrompt, composer.input.top - (above.at(-1)?.y ?? -1))
+    ? readCursorFollowUpTray(abovePrompt, above.map(row => row.y), composer.input.top)
     : { kind: 'unknown' } as const;
   const controls: TurnControls = {
     exitArmed,

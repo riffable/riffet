@@ -56,6 +56,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Dragging a floating panel over the Mac title bar now moves only the panel. Typing a custom answer to an Agent question highlights just the input field.
 - Fixed a Mac crash when hovering over the sidebar button after collapsing the sidebar.
 - Fixed Mac and mobile requests timing out or falsely reporting no available Agents when connected to multiple linked servers. Remote server indicators in the Mac sidebar now take up less room and are hidden when filtered to one server or grouped by project.
+- Fixed Cursor conversations failing with a busy error after 3 minutes when the previous reply ended near a Markdown table or a distant single-column box.
 - Adjacent Agent mentions in the web composer now have separate backgrounds. Flows uses a two-person icon. Branches connect at separate points on the canvas, and selecting a step highlights its connections.
 - Fixed a send failure when continuing a Codex conversation immediately after stopping a turn while the terminal still pointed to an exited backend.
 - Fixed multi-second freezes when switching web side-panel tabs, such as leaving an active terminal or Changes view, by keeping terminal rendering, Changes, and opened plugin views warm while hidden.
