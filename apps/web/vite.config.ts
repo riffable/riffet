@@ -197,6 +197,24 @@ function frameControls(): Plugin {
         entryPoints: [entry], absWorkingDir: repoRoot, tsconfig: join(repoRoot, 'tsconfig.json'),
         bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2023',
         define: { 'process.env.NODE_ENV': '"production"' }, minify: true, metafile: true,
+        plugins: [{
+          // The isolated frame has no workbench stores, API client or Lingui macro transform.
+          // Keep transitive imports from `ModelPickerView` and `lib/utils` from pulling them in.
+          name: 'riffet-frame-controls-isolate',
+          setup(build) {
+            build.onResolve({ filter: /(?:^|\/)AccountUsageSummary(?:\.tsx?)?$/ }, () => ({ path: 'usage', namespace: 'riffet-stub' }));
+            build.onResolve({ filter: /(?:^|\/)errors(?:\.ts)?$/ }, args => (
+              args.importer.replace(/\\/g, '/').endsWith('apps/web/src/lib/utils.ts')
+                ? { path: 'errors', namespace: 'riffet-stub' }
+                : undefined
+            ));
+            build.onLoad({ filter: /.*/, namespace: 'riffet-stub' }, args => ({
+              contents: args.path === 'usage'
+                ? 'export function useAccountUsageSummary() { return undefined; }'
+                : 'export function errorMessage(error) { return error instanceof Error ? error.message : String(error); }',
+            }));
+          },
+        }],
       });
       for (const file of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(repoRoot, file));
       return 'export default ' + JSON.stringify(result.outputFiles[0]!.text);

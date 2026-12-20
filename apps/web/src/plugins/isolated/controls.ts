@@ -1,6 +1,6 @@
 // Bundled as a classic script for the opaque frame. Only UI primitives belong here:
 // the plugin must never receive a workbench context, API client or store.
-import { parseSelection } from '@/lib/models';
+import { parseSelection } from '@contracts';
 import { ModelPicker } from './ModelPicker';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
