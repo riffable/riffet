@@ -26,6 +26,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The built-in Phone Screen plugin in the web side panel lets you view and control a paired Android phone on either its main screen or a hidden background virtual screen, with real-time H.264 streaming, live latency display, direct touch and drag, Chinese and Unicode text paste, a searchable app launcher, and quick hardware controls (back, home, recents, volume, rotation, screenshot, and power). Finance and payment apps remain blocked from background control.
 - Paired Android devices now support on-device plugins bridged to the workbench and Agents, including notification forwarding, automatic ad-skipping and screen-rule automation (with GKD subscription import, presets, and per-app rules), and numbered Set-of-Mark overlays on phone screenshots.
 - When multiple share publisher plugins are enabled, the web and Mac share dialogs let you choose the publishing target per share without changing the global default.
+- Added the Mail workbench (`/mail`) backed by `mailProviders` plugins, with a three-pane view, dynamic single-provider titles, local browser caching with incremental background refresh, safe HTML/plain-text reading, and optional Agent mail tools with inbox approval for sending, trashing, and read receipts.
 
 ### Mac
 
@@ -40,6 +41,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Pair wireless debugging right in the app so background screen control works without USB.
 - Manage notification forwarding and automatic skip rules from a dedicated Plugins page.
 - A floating status capsule shows when background automation or screen control is active and lets you pause it.
+- Opening an enabled mail provider plugin now opens a native mailbox view by default (with a top-right settings button for plugin diagnostics), including folder/label filtering, search, pagination, plain-text/HTML reading, drafts and confirmed sending, local caching, and incremental refresh.
 
 ### Fixes
 
