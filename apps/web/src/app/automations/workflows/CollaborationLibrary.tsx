@@ -87,7 +87,7 @@ function SavedPlan({ item, project, target, edit, reload }: {
   const { t } = useLingui();
   const { id, projectId, plan, version } = item;
   const separate = projectId !== target;
-  const copy = () => edit(target, { plan: { ...plan, scope: 'project', allowedPlugins: undefined } });
+  const copy = () => edit(target, { plan: { ...plan, scope: 'project', allowedPlugins: undefined, deliveryPlugins: undefined } });
   const change = () => edit(projectId, { definition: item, plan });
   const remove = async () => {
     const name = plan.name;

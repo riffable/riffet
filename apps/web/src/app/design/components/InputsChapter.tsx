@@ -95,6 +95,12 @@ export function InputsChapter() {
             ]} />
           </div>
         </Specimen>
+        <Specimen name={t`行内`} prop={'appearance="inline"'}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Select appearance="inline" label="Agent" value={heading} onChange={setHeading} options={AGENTS} />
+            <Select appearance="inline" label="Agent" value={heading} onChange={setHeading} options={AGENTS} disabled />
+          </div>
+        </Specimen>
         <Specimen name={t`标题`} prop={'appearance="heading"'}>
           <div className="flex flex-col items-start gap-3">
             <Select appearance="heading" label="Agent" value={heading} onChange={setHeading} options={AGENTS} />

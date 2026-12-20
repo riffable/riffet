@@ -60,6 +60,7 @@
     <string name="session_sending">Sending</string>
     <string name="session_projectless_task">No project</string>
     <string name="session_outputs">Changed files</string>
+    <string name="session_output_partial">Some edits have no snapshots</string>
     <string name="session_outputs_more">View all %1$d files</string>
     <string name="session_marks">Marks</string>
     <string name="session_context">Context</string>

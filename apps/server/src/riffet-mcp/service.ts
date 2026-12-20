@@ -1,4 +1,4 @@
-import { workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
+import { CHANGES_READ_TOOLS, workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
 import { canSessionAskUser, isPrivateMemberInteractiveSession, isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -67,6 +67,8 @@ export interface PluginToolSource {
 export interface TaskReports {
   submit(sessionId: string, input: Record<string, unknown>): WorkItem;
   ask(sessionId: string, input: Record<string, unknown>): WorkItemQuestion;
+  canReadVerificationVersions?(session: Session): boolean;
+  readVerificationVersion?(session: Session, name: 'changes_list' | 'changes_diff', args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 /** What the 助理's tools do (the work items side, given by `app.ts`). */
@@ -432,7 +434,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const mailTools = this.deps.mail?.()?.allowed(session) === true ? MAIL_TOOLS : [];
     const codeHostingTools = this.deps.codeHosting?.()?.allowed(session) === true ? CODE_HOSTING_TOOLS : [];
     const terminalTools = !project.system && this.deps.terminal?.() ? TERMINAL_TOOLS : [];
-    const core = [...baseTools, ...(this.deps.workflows && (!assistant || session.origin?.kind === 'call') ? workflowTools(session) : []), ...(session.workItemId ? TASK_TOOLS : []),
+    const taskVersions = this.deps.workItems?.()?.canReadVerificationVersions?.(session) ? CHANGES_READ_TOOLS : [];
+    const core = [...baseTools, ...(this.deps.workflows && (!assistant || session.origin?.kind === 'call') ? workflowTools(session) : []), ...taskVersions, ...(session.workItemId ? TASK_TOOLS : []),
       ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...terminalTools, ...chatTools, ...mailTools, ...codeHostingTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
@@ -668,6 +671,15 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
       catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if ((raw.name === 'changes_list' || raw.name === 'changes_diff') && session.origin?.kind === 'call' && !session.origin.groupId) {
+      const workItems = this.deps.workItems?.();
+      if (!workItems?.readVerificationVersion || !workItems.canReadVerificationVersions?.(session)) return errorResult('TOOL_NOT_AVAILABLE', 'No task versions are assigned to this conversation');
+      try { return textResult(await workItems.readVerificationVersion(session, raw.name, args)); }
+      catch (error) {
+        if (error instanceof AppError) return errorResult(error.code, error.message);
         throw error;
       }
     }

@@ -109,9 +109,12 @@ import { registerSessionDeletionRoutes } from './routes/session-deletion.js';
 import { registerNativeRoutes } from './routes/native.js';
 import { registerTerminalRoutes } from './routes/terminals.js';
 import { registerDictationRoutes } from './routes/dictation.js';
+import { registerChangesRoutes } from './routes/changes.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOcrRoutes } from './routes/ocr.js';
 import { closeImageOcr, imageOcrCache } from './previews/image-ocr.js';
+import { changesTransport } from './workspace/index-client.js';
+import { ChangesClient, changesExecutable } from './changes/client.js';
 import { registerGitRoutes } from './routes/git.js';
 import { registerOrchestrationRoutes } from './routes/orchestration.js';
 import { OrchestrationService } from './orchestration/service.js';
@@ -383,6 +386,8 @@ export async function createApp(options: AppOptions = {}) {
     remoteDelivery.onSessionChanged(session.id);
   });
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
+  const changesBin=changesExecutable();
+  const changes=changesBin?new ChangesClient(changesTransport(stateDir,changesBin,isTempStateDir(stateDir)),isTempStateDir(stateDir)):undefined;
   const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
   // Paired devices' calls and leases (docs/DEVICES.md §3); leases follow the scheduler's wake-ups.
@@ -742,6 +747,11 @@ export async function createApp(options: AppOptions = {}) {
   const timeline=new TimelineService({db:store.derivedDb,journal:store.journal,listRuns:id=>store.listRuns(id),hasUnfinishedRuns:id=>store.hasUnfinishedRuns(id),onRunChanged:listener=>store.onRunChanged(listener),
     hotLanes:profileBudget.timelineHotLanes,summaryEntries:profileBudget.timelineSummaryEntries,
     outputDiffCacheEntries:lite?OUTPUT_BUDGET.liteDiffCacheEntries:OUTPUT_BUDGET.diffCacheEntries,
+    ...(changes ? { outputLineDelta: async (before: Buffer, after: Buffer) => {
+      const delta = await changes.request({ op: 'line_delta', beforeBase64: before.toString('base64'), afterBase64: after.toString('base64') });
+      if (typeof delta.added !== 'number' || typeof delta.removed !== 'number') throw new Error('Invalid Changes line counts');
+      return { added: delta.added, removed: delta.removed };
+    } } : {}),
     expandedRowCacheEntries:profileBudget.expandedRowCacheEntries,expandedRowCacheBytes:profileBudget.expandedRowCacheBytes,
     listJobs:id=>nativeBackends.listJobs(id),onJobChanged:listener=>nativeBackends.onJobChanged(listener),
     activity:id=>store.sessionActivity(id),
@@ -797,7 +807,7 @@ export async function createApp(options: AppOptions = {}) {
       const {backendProfileId:_profile,model:_model,...rest}=target;
       return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
-  }), (id) => nativeBackends.isModelChat(id));
+  }), (id) => nativeBackends.isModelChat(id), changes);
   workItemsRef=workItems;
   assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
@@ -822,7 +832,7 @@ export async function createApp(options: AppOptions = {}) {
   // docs/WEBHOOKS.md: an accepted delivery goes to the delegations naming the endpoint; they exist once the assistant does.
   const webhooks=new WebhookEndpoints({db:store.db,stateDir,deliver:(id,delivery)=>{if(!assistantDelegationsRef)throw new AppError('SERVICE_STARTING','The assistant is starting; send the delivery again',503);return assistantDelegationsRef.webhookEvent(id,delivery);}});
   const restartMemberSessions=()=>{for(const member of team.list()){for(const session of team.privateSessions(member.id)){reclaimerRef?.restartWhenRested(session.id);}}};
-  const deps:RouteDeps={profile,webhooks,team:()=>team,workflows:()=>workflowsRef,agentCalls:()=>agentCallsRef,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
+  const deps:RouteDeps={changes,profile,webhooks,team:()=>team,workflows:()=>workflowsRef,agentCalls:()=>agentCallsRef,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
     if(!request.headers['x-riffet-workbench'] && !request.headers.authorization) return;
     if(!isPrivateMemberInteractiveSession(session)) return;
     const project=store.getProject(session.projectId);
@@ -868,12 +878,12 @@ export async function createApp(options: AppOptions = {}) {
     log:(message,fields)=>app.log.warn(fields,message)});
   agentCallsRef=agentCalls;
   const workflows=new WorkflowService({
-    store,resultReady,turnState,
+    store,resultReady,turnState,git,changes,outlineText:(path,text)=>workspace.outlineText(path,text),
     target:(projectId,step,attempt)=>agentCalls.workflowTarget(projectId,step,attempt),
     launch:(input,prompt,origin,ids,beforeLaunch)=>orchestration.start(input,prompt,origin,ids,{beforeLaunch}),
     answer:(sessionId,runId)=>agentCalls.answerOf(sessionId,runId),
     stop:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
-    worktree:projectId=>orchestration.callWorktree(projectId),
+    worktree:projectId=>orchestration.workflowWorktree(projectId),
     workItem:id=>workItems.get(id),pinned:id=>orchestration.workflowVersionsInUse(id),
     log:error=>app.log.warn({err:error},'workflow execution'),
   });
@@ -914,11 +924,12 @@ export async function createApp(options: AppOptions = {}) {
   registerTraceRoutes(app,deps);
   registerTerminalRoutes(app,deps);
   registerWorkspaceRoutes(app,deps);
+  registerChangesRoutes(app,deps,timeline);
   registerOcrRoutes(app);
   registerGitRoutes(app,deps,{
     pullRequest:(project,branch)=>codeHosting.pullRequestForProject(project,branch),
     createPullRequest:(project,branch,options)=>codeHosting.createPullRequestForProject(project,branch,options),
-  });
+  },workflows);
   registerOrchestrationRoutes(app,deps);
   registerSettingsRoutes(app,deps);
   registerSecretRoutes(app,deps);
@@ -1103,7 +1114,7 @@ export async function createApp(options: AppOptions = {}) {
   // 核验 (docs/TASK-BOARD.md §6.1): a submission is checked read-only by the Agent set for it; 跟进 waits for the check.
   const verification=new Verification({store,workItems,
     verifier:()=>settings.getSettings().workItems?.verifier,
-    consult:(caller,target,prompt,text)=>agentCalls.consultFor(caller,target,prompt,text),
+    consult:(caller,target,prompt,text,beforeStart)=>agentCalls.consultFor(caller,target,prompt,text,beforeStart),
     answer:(sessionId,runId)=>agentCalls.answerOf(sessionId,runId),
     checked:workItemId=>supervision?.checked(workItemId),
     log:(message,fields)=>console.warn(`[riffet] ${message}`,fields)});
@@ -1177,7 +1188,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

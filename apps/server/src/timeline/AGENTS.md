@@ -22,7 +22,7 @@ co-change:
 - `fold.ts#LaneFold`：一条车道的折叠窗口，只持有未结束回合的尾部。
 - `tables.ts#TimelineTables`：`timeline_rows`、`timeline_heads`、`timeline_turns` 三张表的读写。
 - `budget.ts#fitRow`：单行预算的截断，截断行带 `truncated.blobRef`；assistant、thought 行不截断。
-- `outputs.ts#aggregateSessionOutputs`：截断前提取工具行与子 Agent 的文件变更并落 `timeline_row_outputs`，按快照连续段算整场会话净产出与净 Diff（docs/SESSION-OUTPUTS.md）。
+- `outputs.ts#aggregateSessionOutputs`：截断前保存工具和子 Agent 的文件变更。列表与 Diff 共用连续快照（docs/SESSION-OUTPUTS.md）。
 - `find.ts#LaneFinder`：车道内查找，按 head 计数。
 
 ## 不变量
@@ -32,7 +32,7 @@ co-change:
 - 车道 seq 只在行摘要变化或行被删除时加一，摘要取自截断之前的行（`tables.ts#RowState`）；改了截断规则不会让 seq 空转，但会让已发出的行与表里不一致，需要升 `FOLD_VERSION`。
 - 没有回显的 Run 按 `NativeRunDetails.inputEntry` 在日志里的 seq 放置，只在它的 generation 与窗口所读日志一致时（`fold.ts#LaneFold` 传入 `TimelineSeed.log`）；不一致或没有的，走 `packages/timeline/src/buildTimeline.ts` 里按时间放置的旧规则。不要给有 `inputEntry` 的 Run 再加时间比较（docs/TURN-LIFECYCLE.md §4.2）。
 - 只折叠窗口尾部。已结束回合里的实体出新版本、工具更新、迟到输出或 Run 变化，要经 `fold.ts#LaneFold` 的 `unfreeze` 退回到那个回合的开头重折叠；新增会改写旧回合的输入时，要确认它走了这条路。
-- 冷会话清理（`service.ts#sweepCold`）删行但保留 head 并换 `epoch`，子 Agent 车道先把行数和文件改动存进 `timeline_heads.summary`，否则父工具行重折叠后摘要会变。内存里的后台任务不在日志里，行上带任务的会话不会被清理。
+- 冷会话清理（`service.ts#sweepCold`）删行但保留 head 并换 `epoch`。父工具行读取子 Agent 的整棵子树摘要。会话文件汇总读取各条冷车道自己的改动，避免重复计入孙车道。内存里的后台任务不在日志里，行上带任务的会话不会被清理。
 - 迟到的旧回合记录不能覆盖子 Agent 当前轮次的状态；回合结束标记被撤销（tombstone）后，错误状态行要同步移除（`fold.ts#LaneFold`）。
 - `journal.rebuild` 产生的空日志通知短暂延迟折叠（`REBUILD_SETTLE_MS`）以等待源重新导入，多步重折叠的 `reset` 推迟到 `caughtUp` 后再发出，避免客户端闪现空时间线或半截历史。
 
@@ -41,6 +41,7 @@ co-change:
 - 读 `journal.db` 的日志与 blob，写 `derived.db` 的 `timeline_*` 表（测试里与 journal 同库）。空闲超过 `SERVER_BUDGET.coldTimelineDays` 且无人打开的会话，行被丢弃，下次打开从 journal 重折叠；预算见 `packages/contracts/src/budgets.ts#SERVER_BUDGET`。
 - 冷清扫分批检查工具行、统计字节和生成子 Agent 汇总。新 epoch 和汇总一同生效，旧大纲与文件输出随即停止对外返回。辅助表分批清完后再删折叠行，每批提交后释放旧截断 blob 引用。重新打开车道会取消清扫，由折叠接手剩余行。
 - 折叠结果的契约是 `packages/contracts/src/sync.ts#SYNC_BUDGET` 与 `TimelineRow`；Kotlin 解码器的共享数据由 `pnpm gen:timeline-fixtures`（`scripts/gen-timeline-fixtures.ts`）生成，Web 转写的回放用 `scripts/replay-transcript.ts`。
+- 产出按大纲回合及子车道取快照，抵消的文件计入 `netZeroFiles`。冷车道查询从 Journal 重建，Sync v3 摘要可先用估算值。
 - 折叠规则的场景测试在 `packages/timeline/src/projectEvents.test.ts`；性能基线 `scripts/bench-timeline.ts`。
 - CLI 只回传附件名称或路径时，已关联的消息按 `Run.native.input.attachmentIds` 的上传顺序显示附件。回执中的名称、类型按上传 ID 匹配；直接在 CLI 发送的附件沿用原生记录。
 - Claude 的历史 `/clear` 转写缺少 `commandId` 时，只有前序原生会话中已完成的 `/new` Run 可以在自己的发送时间内认领该行。切换会话后重读旧文件时，多个 `/clear` 行可能带同一个当前原生会话 ID。独立的终端 `/clear` 保留原文字。

@@ -13,7 +13,7 @@ export function Input({ className, ...props }: React.ComponentProps<'input'>) {
 }
 
 /** A field-sized select using the app's menu surface, including rich option previews. */
-export function Select<T extends string>({ id, name, label, value, options, onChange, disabled, placeholder, appearance = 'field', className }: {
+export function Select<T extends string>({ id, name, label, value, options, onChange, disabled, placeholder, appearance = 'field', triggerLabel, className }: {
   id?: string;
   /** Renders a hidden input so the value is included in a surrounding form's FormData. */
   name?: string;
@@ -28,7 +28,9 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
    * `heading` titles the sections after it and switches what they configure (which Agent, which
    * project): borderless, set at heading size. `field` is a form value.
    */
-  appearance?: 'field' | 'heading';
+  appearance?: 'field' | 'heading' | 'inline';
+  /** Compact summary for the closed control. Menu items keep their full labels. */
+  triggerLabel?: string;
   className?: string;
 }) {
   const valueId = React.useId();
@@ -41,18 +43,22 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
     <DropdownMenuTrigger
       id={id} aria-label={label} aria-describedby={valueId} disabled={disabled}
       className={cn(
-        appearance === 'heading'
+        appearance === 'inline'
+          ? 'inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-small px-1.5 text-left text-xs font-medium text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover data-[state=open]:text-fg max-md:h-11 no-hover:h-11'
+          : appearance === 'heading'
           ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-control px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
           : cn(fieldClass, 'flex h-8 items-center gap-2 text-left max-md:h-11 max-md:px-3 max-md:text-base data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15'),
         className,
       )}
     >
       {selected?.icon}
-      <span id={valueId} className={cn('min-w-0 truncate', appearance === 'field' && 'flex-1', !selected && 'text-fg-4', selected?.tone === 'warning' && 'text-warning')}>{selected ? selected.label : placeholder ?? value}</span>
-      <IconChevronDown aria-hidden className={cn('shrink-0 text-fg-3', appearance === 'heading' ? 'size-4' : 'size-3.5')} />
+      <span id={valueId} className={cn('min-w-0 truncate', appearance === 'field' && 'flex-1', !selected && 'text-fg-4', selected?.tone === 'warning' && 'text-warning')}>{triggerLabel ?? selected?.label ?? placeholder ?? value}</span>
+      <IconChevronDown aria-hidden className={cn('shrink-0 text-fg-3', appearance === 'heading' ? 'size-4' : appearance === 'inline' ? 'size-3' : 'size-3.5')} />
     </DropdownMenuTrigger>
     <DropdownMenuContent align="start" className={cn(
-      appearance === 'heading'
+      appearance === 'inline'
+        ? 'min-w-36 max-w-80'
+        : appearance === 'heading'
         ? 'min-w-52'
         : hasDescription
           ? 'min-w-[max(16rem,var(--radix-dropdown-menu-trigger-width))] max-w-[min(22rem,calc(100vw-16px))]'

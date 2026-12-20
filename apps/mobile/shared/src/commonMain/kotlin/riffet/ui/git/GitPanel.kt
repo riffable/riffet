@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.combine
 import riffet.contracts.BranchInfo
+import riffet.contracts.FileHistoryRevision
 import androidx.compose.foundation.layout.ColumnScope
 import riffet.ui.design.ChipButton
 import riffet.ui.design.ChipItem
@@ -151,6 +152,9 @@ private val GitPanelTab.id: String get() = when (this) {
 /** A page over the tabs: a commit, a file's diff, or the detail and new pages of the checkpoint and worktree lists. */
 internal sealed interface GitPage {
     data object Tabs : GitPage
+    data object FileHistory : GitPage
+    data class RevisionFiles(val revision: FileHistoryRevision, val base: FileHistoryRevision?) : GitPage
+    data class RevisionDiff(val revisionId: String, val baseId: String?, val path: String) : GitPage
     data class Commit(val hash: String) : GitPage
     data class Diff(val target: GitDiffTarget) : GitPage
     data class Checkpoint(val id: String) : GitPage
@@ -235,6 +239,7 @@ fun GitPanel(
     // The controllers say which commit and which file are open; back and the edge swipe pop the
     // pages here, which closes them there.
     val pages = remember(projectId) { PageStack<GitPage>(GitPage.Tabs) }
+    var comparisonBase by remember(controller.projectApi, projectId) { mutableStateOf<FileHistoryRevision?>(null) }
     LaunchedEffect(controller, history, pages) {
         combine(
             controller.state.map { it.diffTarget }.distinctUntilChanged(),
@@ -289,6 +294,9 @@ fun GitPanel(
             val title = when (page) {
                 is GitPage.Commit -> page.hash.take(8)
                 is GitPage.Diff -> fileBasename(page.target.path).ifEmpty { page.target.title ?: stringResource(Res.string.git_diff_title) }
+                GitPage.FileHistory -> stringResource(Res.string.git_file_history)
+                is GitPage.RevisionFiles -> stringResource(Res.string.git_file_history_version, page.revision.sequence)
+                is GitPage.RevisionDiff -> fileBasename(page.path)
                 // The selected tab already names the view; the bar names the tool.
                 else -> "Git"
             }
@@ -301,6 +309,8 @@ fun GitPanel(
                         page.target.title,
                         page.target.path.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }?.let(::tildePath),
                     ).joinToString(" · ").ifEmpty { null }
+                    is GitPage.RevisionFiles -> page.base?.let { stringResource(Res.string.git_file_history_from, it.sequence) }
+                    is GitPage.RevisionDiff -> page.path.substringBeforeLast('/', "").ifEmpty { null }
                     else -> null
                 },
             ) {
@@ -314,6 +324,7 @@ fun GitPanel(
                         onPrompt = { prompt = it },
                         onNewWorktree = { pages.push(GitPage.NewWorktree) },
                         onOpenPullRequest = { pages.push(GitPage.PullRequest) },
+                        onOpenFileHistory = { pages.push(GitPage.FileHistory) },
                     )
 
                     is GitPage.Commit -> {
@@ -376,6 +387,15 @@ fun GitPanel(
                         state = historyState,
                         onOpenDiff = { path -> controller.openCommitDiff(page.hash, path) },
                     )
+                    GitPage.FileHistory -> GitFileHistory(
+                        controller.projectApi, projectId, comparisonBase,
+                        onBaseChange = { comparisonBase = it },
+                        onOpen = { version -> pages.push(GitPage.RevisionFiles(version, comparisonBase)) },
+                    )
+                    is GitPage.RevisionFiles -> GitRevisionFiles(controller.projectApi, projectId, page.revision.id, page.base?.id) {
+                        pages.push(GitPage.RevisionDiff(page.revision.id, page.base?.id, it))
+                    }
+                    is GitPage.RevisionDiff -> GitRevisionDiff(controller.projectApi, projectId, page.revisionId, page.baseId, page.path)
 
                     // The tabs are pages of one swipe container: tapping a segment and swiping
                     // sideways change the same `tab`. The strip and the banners stay above the
@@ -485,6 +505,7 @@ private fun RowScope.GitTabActions(
     onPrompt: (GitPrompt) -> Unit,
     onNewWorktree: () -> Unit,
     onOpenPullRequest: () -> Unit,
+    onOpenFileHistory: () -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val publish = gitPublish(state.branch)
@@ -518,6 +539,7 @@ private fun RowScope.GitTabActions(
     }
     if (busy) riffet.ui.page.PageBarProgress()
     riffet.ui.page.PageMoreAction { close ->
+        RiffetMenuItem(text = stringResource(Res.string.git_file_history), onClick = { close(); onOpenFileHistory() })
         if (tab == GitPanelTab.CHANGES) {
             RiffetMenuItem(text = stringResource(Res.string.git_stage_all), enabled = canStage, onClick = { close(); controller.stage(allPaths) })
             RiffetMenuItem(text = stringResource(Res.string.git_unstage_all), enabled = canUnstage, onClick = { close(); controller.unstage(allPaths) })

@@ -146,6 +146,10 @@ fingerprint() {
     echo "bundle-mux=$BUNDLE_MUX"
     [[ -n "$MUX_BIN" ]] && echo "mux=$MUX_VERSION" && stat -L -f '%m %z' "$MUX_BIN" 2>/dev/null
     echo "bundle-index=$BUNDLE_INDEX"
+    echo "bundle-changes=${RIFFET_BUNDLE_CHANGES:-auto}"
+    for f in "$REPO"/crates/riffet-index/dist/riffet-changes-darwin-"$ARCH" "$REPO"/bin/changes/riffet-changes-darwin-"$ARCH"; do
+      if [[ -f "$f" ]]; then stat -L -f '%m %z %N' "$f"; fi
+    done
     if [[ -n "$INDEX_BIN" ]]; then
       echo "index=$INDEX_VERSION"
       stat -L -f '%m %z' "$INDEX_BIN" 2>/dev/null || true
@@ -176,7 +180,7 @@ fingerprint() {
     echo "excluded-vendors=${RIFFET_EXCLUDED_VENDORS:-}"
     cat "$RIFFET_BUILD_INFO_FILE"
     shasum "$HERE/build-server-payload.sh"
-    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index crates/riffet-prose 2>/dev/null \
+    (cd "$REPO" && git ls-files -co --exclude-standard -z -- package.json pnpm-lock.yaml tsconfig.json scripts plugins apps/server apps/web packages crates/riffet-mux crates/riffet-process crates/riffet-proc-core crates/riffet-index crates/riffet-changes crates/riffet-prose 2>/dev/null \
       | xargs -0 stat -f '%m %z %N' 2>/dev/null)
   } | shasum | awk '{print $1}'
 }
@@ -411,6 +415,23 @@ if [[ -n "$MUX_BIN" ]]; then
   codesign --force --sign - "$OUT/bin/riffet-mux" >/dev/null
   "$OUT/bin/riffet-mux" version >/dev/null 2>&1 || "$OUT/bin/riffet-mux" --version >/dev/null
   write_mux_licenses "$OUT/bin/MUX-LICENSES"
+fi
+
+for changes in "$REPO"/crates/riffet-index/dist/riffet-changes-darwin-"$ARCH" "$REPO"/bin/changes/riffet-changes-darwin-"$ARCH"; do
+  [[ "${RIFFET_BUNDLE_CHANGES:-auto}" != "0" && -f "$changes" ]] || continue
+  cp -L "$changes" "$OUT/bin/riffet-changes"
+  chmod 755 "$OUT/bin/riffet-changes"
+  if ! lipo -archs "$OUT/bin/riffet-changes" | grep -qw "$ARCH" || [[ -n "$(list_non_system_deps "$OUT/bin/riffet-changes")" ]]; then
+    echo "error: riffet-changes must be self-contained and include $ARCH" >&2
+    exit 1
+  fi
+  codesign --force --sign - "$OUT/bin/riffet-changes" >/dev/null
+  "$OUT/bin/riffet-changes" version >/dev/null
+  break
+done
+if [[ "${RIFFET_BUNDLE_CHANGES:-auto}" == "1" && ! -x "$OUT/bin/riffet-changes" ]]; then
+  echo "error: a native riffet-changes binary is required" >&2
+  exit 1
 fi
 
 if [[ -n "$INDEX_BIN" ]]; then

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  CHANGES_BUDGET,
   WORKFLOW_BUDGET as limits,
+  type GitDeliveryPreviewFileRequest,
   type WorkflowPlan,
   type WorkflowWorktreeCleanupItem,
   type WorkflowWorktreeCleanupResult,
@@ -9,11 +11,15 @@ import {
 import type { RouteDeps } from './deps.js';
 import { projectVisibleToClient } from '../native/client-features.js';
 import { AppError } from '../errors.js';
+import { current } from '../workflows/plan.js';
 import type { WorkflowService } from '../workflows/service.js';
 import { validateAction, validatePlan, validateSave, validateStart } from '../workflows/validation.js';
 
 type ProjectParams = { id: string };
 type RunParams = ProjectParams & { runId: string };
+type AttemptParams = RunParams & { attemptId: string };
+type DeliveryParams = AttemptParams & { versionId: string };
+type DeliveryQuery = { baseVersionId?: string; path?: string; offset?: string; limit?: string };
 type DefinitionParams = ProjectParams & { definitionId: string };
 
 function scope<T extends { projectId: string }>(item: T, projectId: string): T {
@@ -30,6 +36,16 @@ export function checkLocal(linked: unknown, plan: WorkflowPlan): void {
 export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowService, deps: Pick<RouteDeps, 'store' | 'clientAccess' | 'git' | 'workspace' | 'contextReferences'>): void {
   const base = '/api/projects/:id/workflows';
   const detail = base + '/runs/:runId';
+  const worktree = detail + '/worktrees/:attemptId';
+  const version = worktree + '/deliveries/:versionId';
+  const authorizeDelivery = (request: FastifyRequest<{ Params: AttemptParams }>) => {
+    const { id, runId, attemptId } = request.params;
+    const run = scope(service.get(runId), id);
+    checkLocal(request.headers['x-riffet-link'], run.plan);
+    const projectId = run.attempts.find(item => item.id === attemptId)?.worktreeProjectId;
+    const project = projectId ? deps.store.findProject(projectId) : undefined;
+    if (!project || !projectVisibleToClient(request.headers, project)) throw new AppError('NOT_FOUND', 'Workflow delivery not found', 404);
+  };
   const canManagePlugins = (request: FastifyRequest) => deps.clientAccess(request).capabilities.includes('admin');
   const visible = (request: FastifyRequest) => deps.store.listProjects().filter(p =>
     !p.archivedAt && !p.system && projectVisibleToClient(request.headers, p)).map(p => p.id);
@@ -113,18 +129,19 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
     const run = scope(service.get(runId), id);
     checkLocal(request.headers['x-riffet-link'], run.plan);
     const worktrees: WorkflowWorktreeEntry[] = [];
+    const active = current(run);
     for (const attempt of run.attempts) {
       if (!attempt.worktreeProjectId) continue;
       const wt = deps.store.findProject(attempt.worktreeProjectId);
-      if (!wt || wt.archivedAt) continue;
+      if (!wt || !projectVisibleToClient(request.headers, wt) || (wt.archivedAt && !attempt.delivery)) continue;
       const branch = attempt.worktreeBranch ?? wt.worktree?.branch;
       let dirty: boolean | undefined;
       let commits: number | undefined;
       let error: string | undefined;
-      try {
+      if (!wt.archivedAt) try {
         const [status, comparison] = await Promise.all([
           deps.git.status(wt).catch(() => undefined),
-          deps.git.compare(wt).catch(() => undefined),
+          attempt.worktreeBase ? deps.git.compare(wt, attempt.worktreeBase).catch(() => undefined) : undefined,
         ]);
         if (status) dirty = status.entries.length > 0;
         if (comparison) commits = comparison.commits;
@@ -138,12 +155,56 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
         ...(branch ? { branch } : {}),
         path: wt.cwd,
         status: attempt.status,
+        worktreeBase: attempt.worktreeBase,
+        delivery: attempt.delivery,
+        deliveries: attempt.deliveries,
+        deliveryError: attempt.deliveryError,
+        active: !attempt.reusedFrom && active.get(attempt.stepId)?.id === attempt.id && run.status !== 'cancelled',
+        archived: Boolean(wt.archivedAt),
         ...(dirty !== undefined ? { dirty } : {}),
         ...(commits !== undefined ? { commits } : {}),
         ...(error ? { error } : {}),
       });
     }
     return { worktrees };
+  });
+  app.post<{ Params: AttemptParams }>(worktree + '/delivery', request => {
+    authorizeDelivery(request);
+    const { id, runId, attemptId } = request.params;
+    return service.refreshDelivery(id, runId, attemptId);
+  });
+  app.get<{ Params: DeliveryParams; Querystring: DeliveryQuery }>(version, request => {
+    authorizeDelivery(request);
+    const { id, runId, attemptId, versionId } = request.params;
+    const { baseVersionId } = request.query;
+    const limit = Number(request.query.limit ?? CHANGES_BUDGET.pageSize);
+    const offset = Number(request.query.offset ?? 0);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > CHANGES_BUDGET.maxPageSize || !Number.isSafeInteger(offset) || offset < 0) {
+      throw new AppError('INVALID_INPUT', 'Invalid delivery page');
+    }
+    return service.deliveries.diff(id, runId, attemptId, versionId, { baseVersionId, offset, limit });
+  });
+  app.get<{ Params: DeliveryParams; Querystring: DeliveryQuery }>(version + '/diff', request => {
+    authorizeDelivery(request);
+    const { id, runId, attemptId, versionId } = request.params;
+    const { baseVersionId, path } = request.query;
+    if (typeof path !== 'string' || !path.length || path.length > 8192) throw new AppError('INVALID_INPUT', 'Choose a version file path');
+    return service.deliveries.diff(id, runId, attemptId, versionId, { baseVersionId, path });
+  });
+  app.post<{ Params: DeliveryParams; Body: { strategy?: 'merge' | 'squash'; commitPending?: boolean; file?: GitDeliveryPreviewFileRequest } }>(version + '/merge-preview', request => {
+    authorizeDelivery(request);
+    const { id, runId, attemptId, versionId } = request.params;
+    const strategy = request.body?.strategy ?? 'merge';
+    if (strategy !== 'merge' && strategy !== 'squash') throw new AppError('INVALID_MERGE_STRATEGY', 'Choose merge or squash');
+    const file = request.body?.file;
+    const objectId = /^[a-f0-9]{40,64}$/;
+    if (file !== undefined && (!file || typeof file.path !== 'string' || !file.path.length || file.path.length > 8192 || file.path.includes('\0')
+      || typeof file.targetBranch !== 'string' || !file.targetBranch.length || file.targetBranch.length > 255
+      || typeof file.targetHead !== 'string' || !objectId.test(file.targetHead)
+      || typeof file.resultTree !== 'string' || !objectId.test(file.resultTree))) {
+      throw new AppError('INVALID_INPUT', 'Choose a file from the current merge preview');
+    }
+    return service.deliveries.preview(id, runId, attemptId, versionId, strategy, request.body?.commitPending === true, file);
   });
   app.post<{ Params: RunParams }>(detail + '/worktrees/cleanup', async request => {
     const { id, runId } = request.params;
@@ -159,7 +220,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
     }
     const seen = new Set<string>();
     for (const attempt of run.attempts) {
-      if (!attempt.worktreeProjectId || seen.has(attempt.worktreeProjectId)) continue;
+      if (attempt.reusedFrom || !attempt.worktreeProjectId || seen.has(attempt.worktreeProjectId)) continue;
       seen.add(attempt.worktreeProjectId);
       const wt = deps.store.findProject(attempt.worktreeProjectId);
       if (!wt || wt.archivedAt) continue;

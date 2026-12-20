@@ -142,17 +142,53 @@ export interface WorkItemCommand {
   at: string;
 }
 
-/**
- * What the server collected when work was submitted: the files the conversations changed through
- * their edit tools (edits made by shell commands are not seen) and the commands they ran since the
- * previous submission, latest last.
- */
+/** Journal position fixed when the task was submitted. */
+export interface WorkItemEvidenceCursor {
+  sessionId: string;
+  lane: string;
+  generation: string;
+  seq: number;
+}
+
+/** File evidence belongs to the project or worktree that a source session ran in. */
+export interface WorkItemFileEvidence {
+  projectId: string;
+  files: Array<{ path: string; observed?: boolean }>;
+}
+
+/** Journal snapshot reference captured while publishing a submission. */
+export interface WorkItemOutputSnapshot {
+  projectId: string;
+  sessionId: string;
+  lane: string;
+  generation: string;
+  seq: number;
+  toolCallId: string;
+  path: string;
+  preHash: string | null;
+  postHash: string | null;
+  observed?: boolean;
+}
+
+export interface WorkItemVersionRef {
+  id: string;
+  projectId: string;
+  sourceSessionIds: string[];
+  requestId: string;
+}
+
+/** Effective file changes and commands recorded since the previous submission. */
 export interface WorkItemEvidence {
   files: string[];
   commands: WorkItemCommand[];
+  fileGroups?: WorkItemFileEvidence[];
+  cursors?: WorkItemEvidenceCursor[];
+  incomplete?: boolean;
+  snapshotRefs?: WorkItemOutputSnapshot[];
 }
 
 export interface WorkItemSubmission {
+  id?: string;
   sessionId: string;
   at: string;
   /** The agent's own account. */
@@ -162,6 +198,8 @@ export interface WorkItemSubmission {
   evidence: WorkItemEvidence;
   /** Completed workflows linked since the previous submission. */
   workflowRunIds?: string[];
+  versions?: WorkItemVersionRef[];
+  snapshotState?: 'pending' | 'complete' | 'partial';
 }
 
 /**
@@ -173,6 +211,8 @@ export interface WorkItemVerification {
   sessionId?: string;
   /** The submission it checks (`WorkItemSubmission.at`). */
   submittedAt: string;
+  submissionId?: string;
+  reviewedVersionIds?: string[];
   backendId: NativeBackendId;
   model?: string;
   state: 'running' | 'done' | 'failed';

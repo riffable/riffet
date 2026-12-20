@@ -71,7 +71,7 @@ describe('session outputs & snapshot ledger', () => {
       path: r3![0]!.path, added: r3![0]!.added, removed: r3![0]!.removed, created: false,
       status: r3![0]!.status, accuracy: 'exact', preHash: r3![0]!.preHash, postHash: r3![0]!.postHash,
     }];
-    expect(aggregateSessionOutputs(allRecords, { root: project, readBlob }).items).toEqual([]);
+    expect(aggregateSessionOutputs(allRecords, { root: project, readBlob })).toEqual({ items: [], total: 0, netZeroFiles: 1 });
   });
 
   it('separates intervening external edits so user changes are not counted as agent output', async () => {
@@ -108,6 +108,10 @@ describe('session outputs & snapshot ledger', () => {
     expect(summary.items[0]).toMatchObject({ path: 'app.ts', status: 'modified', added: 2, removed: 0 });
     const diff = readSessionOutputDiff(records, 'app.ts', { root: project, readBlob });
     expect(diff?.externalEdits).toBe(true);
+    expect(diff?.segments).toMatchObject([
+      { before: 'a\nb\n', after: 'a\nb\nc\n', added: 1, removed: 0 },
+      { before: expect.stringContaining('user-19\n'), after: expect.stringContaining('user-19\nagent-tail\n'), added: 1, removed: 0 },
+    ]);
   });
 
   it('normalizes path aliases and flags outside-project paths', async () => {
@@ -196,6 +200,15 @@ describe('session outputs & snapshot ledger', () => {
       expect(summary.items.find(item => item.path === 'big.ts')).toMatchObject({ status: 'created', added: 900, removed: 0 });
       // Nested grandchild subagent B's edit surfaces in main session outputs.
       expect(summary.items.find(item => item.path === 'deep.ts')).toMatchObject({ status: 'modified', added: 2, removed: 1 });
+      const turn = timeline.outline('s1', 'main').turns[0]?.turn;
+      expect(turn).toBeDefined();
+      const scoped = await timeline.queryOutputs('s1', '/repo', { turn });
+      expect(scoped.items.map(item => item.path)).toEqual(['deep.ts', 'big.ts']);
+      const absent = await timeline.queryOutputs('s1', '/repo', { turn: 'missing' });
+      expect(absent.items).toEqual([]);
+      const closing = timeline.queryOutputs('s1', '/repo');
+      timeline.close();
+      await expect(closing).resolves.toEqual({ items: [], total: 0 });
     } finally {
       timeline.close();
     }

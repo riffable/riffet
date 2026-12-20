@@ -712,7 +712,7 @@ export class AgentCallService {
    * It is listed among that conversation's calls like any other, but its answer is never handed back to it: the turn is
    * marked delivered as it is recorded. The owner's mentions and 调用其他 Agent do not apply; the server chose the Agent.
    */
-  async consultFor(callerSessionId: string, target: { backendId: NativeBackendId; profileId?: string; model?: string }, prompt: string, text: string): Promise<{ sessionId: string; runId: string }> {
+  async consultFor(callerSessionId: string, target: { backendId: NativeBackendId; profileId?: string; model?: string }, prompt: string, text: string, beforeStart?: (sessionId: string) => void): Promise<{ sessionId: string; runId: string }> {
     const caller = this.deps.store.getSession(callerSessionId);
     const entry = (await this.deps.agents()).find(item => item.backendId === target.backendId);
     if (!entry) throw new AppError('AGENT_UNAVAILABLE', `${target.backendId} is not available`, 409);
@@ -722,6 +722,7 @@ export class AgentCallService {
     if (!approval) throw new AppError('CONSULT_UNAVAILABLE', `${entry.label} cannot be consulted read-only`, 409);
     const model = profile.id === target.profileId || !target.profileId ? target.model : undefined;
     const sessionId = randomUUID(), commandId = randomUUID();
+    beforeStart?.(sessionId);
     const session = await this.deps.orchestration.start({
       projectId: caller.projectId, title: titleFromMessage(prompt) || entry.label, backendId: entry.backendId, backendProfileId: profile.id,
       ...(model ? { model } : {}), approval,

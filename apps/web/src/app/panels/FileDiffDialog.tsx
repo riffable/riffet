@@ -1,16 +1,19 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { GitDiff } from '@contracts';
+import type { GitDiff, SessionOutputDiffSegment, SessionOutputScope, TurnOutlineV3 } from '@contracts';
 import { IconArrowUpRight, IconFileCode2, IconMessageSquareText, IconSend } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, EmptyState, Input, Segmented, Spinner } from '@/components/ui/controls';
+import { Badge, EmptyState, Input, Segmented, Select, Spinner } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
-import { api } from '@/lib/api';
+import { api, request, sessionOutlineUrl } from '@/lib/api';
 import { descendantWorktreeFile } from '@/lib/project-family';
 import { cn, errorMessage } from '@/lib/utils';
 import { useLists } from '../state/stores';
 import { OpenFileBesideButton } from '../workspace/OpenFileBesideButton';
+import { FileHistoryButton } from './FileHistoryDialog';
+import { OutputTurnMenu } from '../session/OutputTurnMenu';
+import { UndoGroup } from './UndoGroup';
 import { useOverlappingSessions, useSessionLiveOutputs } from '../workspace/sessionLiveOutputs';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { FileIcon, splitPath } from './fileVisuals';
@@ -32,6 +35,7 @@ export interface FileDiffViewProps {
   preferSession?: boolean;
   outsideProject?: boolean;
   scope?: DiffScope;
+  sessionScope?: SessionOutputScope;
   onScopeChange?: (scope: DiffScope) => void;
   onModeChange?: (mode: 'pinned' | 'follow', resolved: { projectId?: string; sessionId?: string; path?: string }) => void;
   onSelectPath?: (path: string, sessionId?: string) => void;
@@ -57,8 +61,8 @@ export interface FileDiffCurrent {
   staged: boolean;
   bothSides?: boolean;
   externalEdits?: boolean;
-  /** True when the session has a stored net snapshot for this file (so 本会话 / 工作区 toggle is meaningful). */
-  snapshotAvailable: boolean;
+  segments?: SessionOutputDiffSegment[];
+  incomplete?: boolean;
   diff?: GitDiff;
   error?: string;
 }
@@ -78,9 +82,7 @@ export interface FileDiffLoadResult {
 }
 
 /**
- * Deterministic diff loader for a single file path. Every settled result carries the exact
- * `requestKey` it answered, so a 404 session-snapshot fallback to Git diff always resolves cleanly
- * to `current` instead of stalling on a spinner.
+ * Every settled result carries the comparison scope and file request it answered.
  */
 export function useFileDiffLoad({
   projectId,
@@ -89,6 +91,7 @@ export function useFileDiffLoad({
   preferSession = false,
   outsideProject = false,
   scope,
+  sessionScope,
 }: {
   projectId: string;
   sessionId?: string;
@@ -96,6 +99,7 @@ export function useFileDiffLoad({
   preferSession?: boolean;
   outsideProject?: boolean;
   scope?: DiffScope;
+  sessionScope?: SessionOutputScope;
 }): FileDiffLoadResult {
   const { t } = useLingui();
   const [scopeChoice, setScopeChoice] = useState<{ path: string; scope: DiffScope }>();
@@ -113,8 +117,10 @@ export function useFileDiffLoad({
     ?? (scopeChoice && scopeChoice.path === path ? scopeChoice.scope : undefined)
     ?? (canUseSession ? 'session' : 'git');
   const requestedSide = side && side.path === path ? side.staged : undefined;
+  const lane = sessionScope?.lane;
+  const turn = sessionScope?.turn;
   const requestKey = path && projectId
-    ? `${projectId}\0${path}\0${sessionId ?? ''}\0${requestedScope}\0${requestedSide ?? ''}\0${statusProjectId}\0${outsideProject ? '1' : '0'}\0${revision}`
+    ? `${projectId}\0${path}\0${sessionId ?? ''}\0${lane ?? ''}\0${turn ?? ''}\0${requestedScope}\0${requestedSide ?? ''}\0${statusProjectId}\0${outsideProject ? '1' : '0'}\0${revision}`
     : '';
 
   useEffect(() => {
@@ -122,10 +128,10 @@ export function useFileDiffLoad({
     let cancelled = false;
     const controller = new AbortController();
     void (async () => {
-      let snapshotAvailable = canUseSession;
       if (requestedScope === 'session' && sessionId) {
         try {
-          const snapshot = await api.sessionOutputDiff(sessionId, path, controller.signal);
+          const snapshot = await api.sessionOutputDiff(sessionId, path, controller.signal, { lane, turn });
+          if (turn && (snapshot.scope?.turn !== turn || (lane && snapshot.scope.lane !== lane))) throw new Error(t`Preview unavailable`);
           if (cancelled) return;
           const diff: GitDiff = {
             path: snapshot.path,
@@ -142,7 +148,8 @@ export function useFileDiffLoad({
             scope: 'session',
             staged: false,
             externalEdits: snapshot.externalEdits,
-            snapshotAvailable: true,
+            segments: snapshot.segments,
+            incomplete: snapshot.incomplete,
             diff,
           });
           return;
@@ -150,20 +157,15 @@ export function useFileDiffLoad({
           if (cancelled || controller.signal.aborted) return;
           const code = (error as { code?: string; status?: number } | undefined)?.code;
           const status = (error as { status?: number } | undefined)?.status;
-          if (!canCompareWorkingTree || (code !== 'OUTPUT_SNAPSHOT_UNAVAILABLE' && status !== 404)) {
-            setResult({
-              key: requestKey,
-              projectId,
-              path,
-              scope: 'session',
-              staged: false,
-              snapshotAvailable: false,
-              error: errorMessage(error, t`Couldn't load the diff`),
-            });
-            return;
-          }
-          // Confirmed no stored session snapshot for this file; fall back cleanly to working-tree Git diff.
-          snapshotAvailable = false;
+          setResult({
+            key: requestKey,
+            projectId,
+            path,
+            scope: 'session',
+            staged: false,
+            error: code === 'OUTPUT_SNAPSHOT_UNAVAILABLE' || status === 404 ? t`Preview unavailable` : errorMessage(error, t`Couldn't load the diff`),
+          });
+          return;
         }
       }
       try {
@@ -182,7 +184,6 @@ export function useFileDiffLoad({
             scope: 'git',
             staged,
             bothSides: hasStaged && hasUnstaged,
-            snapshotAvailable,
             diff,
           });
         }
@@ -194,7 +195,6 @@ export function useFileDiffLoad({
             path,
             scope: 'git',
             staged: requestedSide ?? false,
-            snapshotAvailable,
             error: errorMessage(error, t`Couldn't load the diff`),
           });
         }
@@ -204,7 +204,7 @@ export function useFileDiffLoad({
       cancelled = true;
       controller.abort();
     };
-  }, [requestKey, projectId, sessionId, path, requestedScope, requestedSide, statusProjectId, statusPath, canUseSession, canCompareWorkingTree, t]);
+  }, [requestKey, projectId, sessionId, path, lane, turn, requestedScope, requestedSide, statusProjectId, statusPath, canUseSession, canCompareWorkingTree, t]);
 
   const current = requestKey && result?.key === requestKey ? result : undefined;
 
@@ -230,6 +230,7 @@ export function FileDiffView({
   preferSession = false,
   outsideProject = false,
   scope,
+  sessionScope,
   onScopeChange,
   onSelectPath,
   onOpenFile,
@@ -258,10 +259,23 @@ export function FileDiffView({
     preferSession: effectivePreferSession,
     outsideProject,
     scope,
+    sessionScope,
   });
   const diffLoad = injectedLoad ?? internalLoad;
   const { current, requestedScope, setScopeChoice, setSide, setRevision } = diffLoad;
-  const diff = current?.diff;
+  const [segmentChoice, setSegmentChoice] = useState<{ key: string; index: number }>();
+  const segmentIndex = segmentChoice?.key === current?.key ? segmentChoice?.index ?? 0 : 0;
+  const segments = current?.segments;
+  const selectedSegment = segments?.[segmentIndex];
+  const diff = useMemo<GitDiff | undefined>(() => {
+    if (!selectedSegment || !current?.diff) return current?.diff;
+    if (!selectedSegment.binary && (selectedSegment.before === undefined || selectedSegment.after === undefined)) return undefined;
+    return {
+      path: current.diff.path, patch: '',
+      before: selectedSegment.before ?? '', after: selectedSegment.after ?? '',
+      binary: selectedSegment.binary === true,
+    };
+  }, [current?.diff, selectedSegment]);
 
   const pathKnown = useMemo(() => (
     effectivePath !== undefined
@@ -292,7 +306,7 @@ export function FileDiffView({
 
   const followEmpty = resolvedMode === 'follow' && !effectivePath && filePicker.length === 0 && editingPaths.length === 0;
   const loading = <div className="grid min-h-32 flex-1 place-items-center"><Spinner /></div>;
-  const showScopeToggle = Boolean(effectivePath && diffLoad.canCompareWorkingTree && current?.snapshotAvailable);
+  const showScopeToggle = Boolean(effectivePath && diffLoad.canCompareWorkingTree && diffLoad.canUseSession);
   const showSideToggle = Boolean(effectivePath && current?.scope === 'git' && current.bothSides);
 
   const sendComment = () => {
@@ -313,7 +327,9 @@ export function FileDiffView({
         )}
       </div>
     </div>
-  ) : diff && !diff.binary && !diff.truncated && diff.before === diff.after
+  ) : selectedSegment && !diff
+    ? <EmptyState title={t`Preview unavailable`} />
+    : diff && !diff.binary && !diff.truncated && diff.before === diff.after
     ? <EmptyState title={t`No file differences`} />
     : (
       <div
@@ -322,7 +338,7 @@ export function FileDiffView({
           embeddedInDialog && 'mx-5 mb-5 rounded-card border border-line max-md:mx-3 max-md:mb-3',
         )}
       >
-        <Suspense fallback={loading}>{diff && <MergeDiff diff={diff} />}</Suspense>
+        <Suspense fallback={loading}>{diff && <MergeDiff key={segmentIndex} diff={diff} />}</Suspense>
       </div>
     );
 
@@ -347,15 +363,15 @@ export function FileDiffView({
         />
       )}
       {showSideToggle && effectivePath && (
-        <Segmented<'unstaged' | 'staged'>
-          size="xs"
+        <Select<'unstaged' | 'staged'>
+          appearance="inline"
           value={current?.staged ? 'staged' : 'unstaged'}
           onChange={(value) => setSide({ path: effectivePath, staged: value === 'staged' })}
-          ariaLabel={t`Side`}
+          label={t`Side`}
           options={[{ value: 'unstaged', label: t`Unstaged` }, { value: 'staged', label: t`Staged` }]}
         />
       )}
-      {current?.externalEdits && (
+      {current?.externalEdits && !segments && (
         <Badge tone="warning"><Trans>期间含外部改动</Trans></Badge>
       )}
       {overlapping.length > 0 && (
@@ -375,13 +391,13 @@ export function FileDiffView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {showEmbeddedSecondary && (
-        <div className="flex h-8 shrink-0 items-center gap-2 edge-b px-3">
+        <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2 edge-b px-3">
           {scopeSideControls}
         </div>
       )}
 
       {showFollowToolbar && (
-        <div className="flex h-10 shrink-0 items-center gap-2 edge-b px-3">
+        <div className="flex min-h-10 shrink-0 items-center gap-2 edge-b px-3">
           {followSessionTitle && (
             <span className="flex min-w-0 max-w-60 items-center gap-1.5 text-xs text-fg-3">
               <span className="shrink-0"><Trans>跟随</Trans></span>
@@ -480,6 +496,18 @@ export function FileDiffView({
         </div>
       )}
 
+      {current && segments && (segments.length > 1 || current.incomplete) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5">
+          {segments.length > 1 && (
+            <>
+              <Button variant="ghost" size="xs" disabled={segmentIndex === 0} onClick={() => setSegmentChoice({ key: current.key, index: segmentIndex - 1 })}>{t`Previous`}</Button>
+              <span className="text-xs text-fg-3 tabular-nums" aria-live="polite">{segmentIndex + 1} / {segments.length}</span>
+              <Button variant="ghost" size="xs" disabled={segmentIndex + 1 >= segments.length} onClick={() => setSegmentChoice({ key: current.key, index: segmentIndex + 1 })}>{t`Next`}</Button>
+            </>
+          )}
+          {current.incomplete && <Badge tone="warning"><Trans>Preview incomplete</Trans></Badge>}
+        </div>
+      )}
       {diffBody}
     </div>
   );
@@ -495,6 +523,7 @@ export function FileDiffDialog({
   path,
   preferSession = false,
   outsideProject = false,
+  sessionScope,
   onClose,
   onOpenPath,
 }: {
@@ -503,21 +532,41 @@ export function FileDiffDialog({
   path?: string;
   preferSession?: boolean;
   outsideProject?: boolean;
+  sessionScope?: SessionOutputScope;
   onClose: () => void;
   onOpenPath?: (path: string) => void;
 }) {
   const { t } = useLingui();
-  const diffLoad = useFileDiffLoad({ projectId, sessionId, path, preferSession, outsideProject });
+  const [outline, setOutline] = useState<{ sessionId: string; turns: TurnOutlineV3[] }>();
+  const [selectedTurn, setSelectedTurn] = useState('');
+  const lane = sessionScope?.lane ?? 'main';
+  const historyProject = useLists(state => state.projects.find(project => project.id === projectId));
+  const showTurnPicker = Boolean(path && sessionId && preferSession && !sessionScope?.turn);
+  useEffect(() => {
+    if (!showTurnPicker || !sessionId) return;
+    const abort = new AbortController();
+    void request<{ turns: TurnOutlineV3[] }>(sessionOutlineUrl(sessionId, lane), { signal: abort.signal })
+      .then(value => { if (!abort.signal.aborted) setOutline({ sessionId, turns: value.turns }); })
+      .catch(() => { if (!abort.signal.aborted) setOutline(undefined); });
+    return () => abort.abort();
+  }, [showTurnPicker, sessionId, lane]);
+  const turns = outline?.sessionId === sessionId ? outline?.turns : undefined;
+  const effectiveTurn = sessionScope?.turn ?? (selectedTurn || undefined);
+  const activeScope = effectiveTurn ? { lane, turn: effectiveTurn } : sessionScope;
+  const diffLoad = useFileDiffLoad({ projectId, sessionId, path, preferSession, outsideProject, sessionScope: activeScope });
   const { current, requestedScope, setScopeChoice, setSide, reset } = diffLoad;
   const diff = current?.diff;
 
   const close = () => {
     reset();
+    setSelectedTurn('');
     onClose();
   };
 
-  const showScopeToggle = Boolean(path && diffLoad.canCompareWorkingTree && current?.snapshotAvailable);
-  const description = diff?.binary
+  const showScopeToggle = Boolean(path && diffLoad.canCompareWorkingTree && diffLoad.canUseSession);
+  const description = current?.segments
+    ? t`本会话`
+    : diff?.binary
     ? t`Binary file`
     : diff?.truncated
       ? t`Preview truncated`
@@ -525,7 +574,7 @@ export function FileDiffDialog({
         ? current.externalEdits ? t`期间含外部改动` : t`本会话`
         : current?.staged ? t`Staged` : t`Working tree changes`;
 
-  const scopeInHeader = (showScopeToggle || (current?.scope === 'git' && current.bothSides)) && path ? (
+  const scopeInHeader = (effectiveTurn || showScopeToggle || (current?.scope === 'git' && current.bothSides) || turns?.length) && path ? (
     <div className="flex flex-wrap items-center gap-2">
       {showScopeToggle && (
         <Segmented
@@ -537,14 +586,18 @@ export function FileDiffDialog({
         />
       )}
       {current?.scope === 'git' && current.bothSides && (
-        <Segmented
-          size="xs"
+        <Select
+          appearance="inline"
           value={current.staged ? 'staged' : 'unstaged'}
           onChange={(value) => setSide({ path, staged: value === 'staged' })}
-          ariaLabel={t`Side`}
+          label={t`Side`}
           options={[{ value: 'unstaged', label: t`Unstaged` }, { value: 'staged', label: t`Staged` }]}
         />
       )}
+      {showTurnPicker && requestedScope === 'session' && turns && turns.length > 0 &&
+        <OutputTurnMenu turns={turns} value={selectedTurn} onChange={setSelectedTurn} />}
+      {effectiveTurn && sessionId && current?.scope === 'session' && diff && !current.incomplete && !current.externalEdits && !current.segments && !diff.binary && !diff.truncated && !outsideProject &&
+        <UndoGroup projectId={projectId} source={{ kind: 'turn', sessionId, turn: effectiveTurn, lane }} onChanged={close} />}
     </div>
   ) : null;
 
@@ -567,7 +620,9 @@ export function FileDiffDialog({
                 </Button>
               </Tip>
             )}
-            {path && (
+            {path && historyProject && !outsideProject && <FileHistoryButton key={projectId + path} project={historyProject} path={path}
+              onChanged={() => diffLoad.setRevision(n => n + 1)} />}
+            {path && !activeScope && (
               <OpenFileBesideButton
                 file={{ projectId, sessionId, path, view: 'diff', preferSession, outsideProject, diffScope: current?.scope ?? requestedScope }}
                 onOpened={close}

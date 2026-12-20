@@ -9,6 +9,8 @@ on:
     branches: ['**']
     paths: &index-paths
       - 'crates/riffet-index/**'
+      - 'crates/riffet-changes/**'
+      - 'scripts/build-changes.mjs'
       - 'scripts/native-build-lib.mjs'
       - 'scripts/build-index.mjs'
       - '.github/workflows/build-index.yml'
@@ -102,6 +104,28 @@ jobs:
           cp "target/${{ matrix.rust_target }}/release/riffet-index" "$out"
           chmod 755 "$out"
 
+      - name: Build and check riffet-changes
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          export RIFFET_CHANGES_HASH="$(node scripts/build-changes.mjs --hash)"
+          export RUSTFLAGS="--remap-path-prefix=${GITHUB_WORKSPACE}=/riffet"
+          if [[ "${{ matrix.platform }}" == linux-* ]]; then
+            export CC_x86_64_unknown_linux_musl=musl-gcc CC_aarch64_unknown_linux_musl=musl-gcc
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
+          cd crates/riffet-changes
+          cargo build --locked --release --target "${{ matrix.rust_target }}"
+          bin="$RUNNER_TEMP/out/riffet-changes-${{ matrix.platform }}"
+          cp "target/${{ matrix.rust_target }}/release/riffet-changes" "$bin"
+          if [[ "${{ matrix.platform }}" == darwin-* ]]; then codesign --force --sign - "$bin"; fi
+          if [[ "${{ matrix.platform }}" != darwin-x64 ]]; then
+            test "$("$bin" version | jq -r .buildHash)" = "$RIFFET_CHANGES_HASH"
+            cargo test --locked --target "${{ matrix.rust_target }}"
+          fi
+
       - name: Run riffet-index Rust tests on native runner targets
         if: matrix.platform != 'darwin-x64'
         shell: bash
@@ -176,7 +200,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: riffet-index-${{ matrix.platform }}
-          path: ${{ runner.temp }}/out/riffet-index-${{ matrix.platform }}
+          path: ${{ runner.temp }}/out/*
           if-no-files-found: error
 
   aggregate:
@@ -203,9 +227,10 @@ jobs:
             riffet-index-linux-x64 \
             riffet-index-linux-arm64; do
             test -s "$target" || { echo "::error::Missing artifact $target"; exit 1; }
-            chmod 755 "$target"
+            test -s "${target/index/changes}"
+            chmod 755 "$target" "${target/index/changes}"
           done
-          sha256sum riffet-index-* > SHA256SUMS
+          sha256sum riffet-index-* riffet-changes-* > SHA256SUMS
           cat SHA256SUMS
           ls -lh riffet-index-*
 

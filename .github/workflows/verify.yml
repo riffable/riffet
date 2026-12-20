@@ -166,6 +166,10 @@ jobs:
         run: |
           pnpm build:index
           cargo test --locked --manifest-path crates/riffet-index/Cargo.toml
+      - name: Native file history and Rust tests
+        run: |
+          pnpm build:changes
+          cargo test --locked --all-targets --manifest-path crates/riffet-changes/Cargo.toml
       - name: Ensure ripgrep for the legacy search reference
         run: |
           # The workspace parity tests compare the native index against the ripgrep-backed

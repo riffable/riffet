@@ -94,3 +94,8 @@ apps/mobile/shared/src/androidMain/jniLibs/
 crates/riffet-wg/target/
 apps/mobile/features/netcap-api/src/androidMain/jniLibs/
 
+
+# Riffet Changes native history
+/crates/riffet-changes/target/
+/crates/riffet-changes/dist/
+/bin/changes/

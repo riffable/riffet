@@ -22,6 +22,13 @@ import { clientSupportsFeature, sessionReferenceRowsForClient } from '../native/
  */
 
 type LaneQuery = { lane?: string; generation?: string };
+type OutputQuery = { lane?: string; turn?: string };
+function outputScope(query: OutputQuery) {
+  if (query.turn !== undefined && (typeof query.turn !== 'string' || !query.turn || query.turn.length > 300)) {
+    throw new AppError('INVALID_TURN', 'Invalid turn');
+  }
+  return { ...(query.lane !== undefined ? { lane: laneOf(query.lane) } : {}), ...(query.turn ? { turn: query.turn } : {}) };
+}
 type BudgetQuery = { budget?: string; rows?: string };
 
 /** `main`, or `sub:<toolCallId>` with the id a v2 subagent page accepted. */
@@ -131,8 +138,17 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     return timeline.outline(id, lane);
   });
 
+  app.get<{ Params: { id: string }; Querystring: OutputQuery }>('/api/v3/sessions/:id/outputs', async request => {
+    const session = store.getSession(request.params.id);
+    const project = store.getProject(session.projectId);
+    if (project.system === 'assistant' || project.system === 'quick-chat') throw new AppError('OUTPUT_SNAPSHOT_UNAVAILABLE', 'No session outputs', 404);
+    const scope = outputScope(request.query);
+    const result = await timeline.queryOutputs(session.id, project.cwd, scope);
+    return scope.turn ? { ...result, scope } : result;
+  });
+
   /** Net diff for one output file reconstructed from the conversation's own CAS snapshots (docs/SESSION-OUTPUTS.md). */
-  app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/v3/sessions/:id/outputs/diff', async request => {
+  app.get<{ Params: { id: string }; Querystring: OutputQuery & { path?: string } }>('/api/v3/sessions/:id/outputs/diff', async request => {
     const session = store.getSession(request.params.id);
     const project = store.getProject(session.projectId);
     // Assistant/quick-chat workspaces live under the state directory and do not expose output diffs (docs/ASSISTANT.md).
@@ -141,8 +157,7 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     }
     const path = typeof request.query.path === 'string' ? request.query.path.trim() : '';
     if (!path || path.length > 8192) throw new AppError('INVALID_OUTPUT_PATH', 'path is required');
-    await timeline.ready(session.id, 'main');
-    const diff = timeline.outputDiff(session.id, path, project.cwd);
+    const diff = await timeline.queryOutputDiff(session.id, path, project.cwd, outputScope(request.query));
     if (!diff) throw new AppError('OUTPUT_SNAPSHOT_UNAVAILABLE', 'No session snapshot is available for this file', 404);
     return diff;
   });

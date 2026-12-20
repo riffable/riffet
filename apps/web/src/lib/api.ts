@@ -2,7 +2,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { withShownTitle } from './shown-title';
 import type {
-  WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction, WorkflowEvent, WorkflowWorktreeEntry, WorkflowWorktreeCleanupResult,
+  SessionOutputsSummary, FileHistorySettings, SyncLane, GitDeliveryMerge, WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction, WorkflowEvent, WorkflowWorktreeEntry, WorkflowWorktreeCleanupResult,
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
@@ -44,6 +44,7 @@ import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
@@ -245,7 +246,16 @@ export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchC
   return entry.mode === 'interrupt' ? api.nativeInterruptAndSend(entry.sessionId, entry.body, streamedStop) : api.nativeSend(entry.sessionId, entry.body, workbenchConnectionId);
 }
 
-export interface MergeOptions { strategy?: 'merge' | 'squash'; message?: string; commitPending?: string; removeWorktree?: boolean; cleanup?: 'keep' | 'archive' | 'remove' }
+type OutputScope = { lane?: SyncLane; turn?: string };
+function outputQuery(scope?: OutputScope, path?: string) {
+  const params = new URLSearchParams();
+  if (path) params.set('path', path);
+  if (scope?.lane) params.set('lane', scope.lane);
+  if (scope?.turn) params.set('turn', scope.turn);
+  return params.size ? '?' + params.toString() : '';
+}
+
+export interface MergeOptions { delivery?: GitDeliveryMerge; strategy?: 'merge' | 'squash'; message?: string; commitPending?: string; removeWorktree?: boolean; cleanup?: 'keep' | 'archive' | 'remove' }
 export interface LaunchIds { clientSessionId: string; commandId: string }
 /** What a new automation is made of; the server fills the rest (delivery `new`, catch-up `latest`, enabled). */
 export type AutomationInput = {
@@ -501,7 +511,8 @@ export const api = {
   gitStatus: (projectId: string, fresh = false) => request<GitStatus>(`/api/projects/${encodeURIComponent(projectId)}/git/status${fresh ? '?fresh=true' : ''}`),
   /** `base` compares the working tree with `checkpoint:<id>` or a commit instead of what is staged. */
   gitDiff: (projectId: string, path: string, options: { staged?: boolean; base?: string; commit?: string; from?: string } = {}) => request<GitDiff>(`/api/projects/${encodeURIComponent(projectId)}/git/diff?path=${encodeURIComponent(path)}${options.staged === undefined ? '' : `&staged=${options.staged}`}${options.base ? `&base=${encodeURIComponent(options.base)}` : ''}${options.commit ? `&commit=${encodeURIComponent(options.commit)}` : ''}${options.from ? `&from=${encodeURIComponent(options.from)}` : ''}`),
-  sessionOutputDiff: (sessionId: string, path: string, signal?: AbortSignal) => request<SessionOutputDiff>(`/api/v3/sessions/${encodeURIComponent(sessionId)}/outputs/diff?path=${encodeURIComponent(path)}`, { signal }),
+  sessionOutputs: (sessionId: string, scope?: OutputScope, signal?: AbortSignal) => request<SessionOutputsSummary & { scope?: OutputScope }>(`/api/v3/sessions/${encodeURIComponent(sessionId)}/outputs${outputQuery(scope)}`, { signal }),
+  sessionOutputDiff: (sessionId: string, path: string, signal?: AbortSignal, scope?: OutputScope) => request<SessionOutputDiff>(`/api/v3/sessions/${encodeURIComponent(sessionId)}/outputs/diff${outputQuery(scope, path)}`, { signal }),
   /** A page of history, newest first; `all` walks every branch and tag. */
   gitLog: (projectId: string, options: { all?: boolean; skip?: number } = {}) => request<GitLog>(`/api/projects/${encodeURIComponent(projectId)}/git/log?all=${options.all === true}&skip=${options.skip ?? 0}`),
   gitCommit: (projectId: string, hash: string) => request<GitCommitDetail>(`/api/projects/${encodeURIComponent(projectId)}/git/commits/${encodeURIComponent(hash)}`),
@@ -560,6 +571,7 @@ export const api = {
   deleteWorkflow: (projectId: string, id: string) => request<{ ok: true }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   startWorkflow: (body: WorkflowStart) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(body.projectId)}/workflows/runs`, json('POST', body)),
   workflowRun: (projectId: string, id: string, signal?: AbortSignal) => request<{ run: WorkflowRun; messages: WorkflowMessage[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}`, { signal }),
+  ...changesApi(projectId => `/api/projects/${encodeURIComponent(projectId)}`),
   workflowWorktrees: (projectId: string, runId: string, signal?: AbortSignal) => request<{ worktrees: WorkflowWorktreeEntry[] }>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(runId)}/worktrees`, { signal }),
   cleanupWorkflowWorktrees: (projectId: string, runId: string) => request<WorkflowWorktreeCleanupResult>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(runId)}/worktrees/cleanup`, json('POST', {})),
   workflowAction: (projectId: string, id: string, action: WorkflowAction) => request<WorkflowRun>(`/api/projects/${encodeURIComponent(projectId)}/workflows/runs/${encodeURIComponent(id)}/actions`, json('POST', action)),
@@ -799,6 +811,10 @@ export const api = {
   restoreOwnerAvatar: (sha256: string) => request<OwnerInfo>('/api/owner/avatar/restore', json('POST', { sha256 })),
   deleteOwnerAvatarHistory: (sha256: string) => request<OwnerInfo>(`/api/owner/avatar/history/${encodeURIComponent(sha256)}`, { method: 'DELETE' }),
   settings: () => request<AppSettings>('/api/settings'),
+  fileHistorySettings: (signal?: AbortSignal) =>
+    request<FileHistorySettings>('/api/settings/file-history', { signal }),
+  updateFileHistorySettings: (value: FileHistorySettings) =>
+    request<FileHistorySettings>('/api/settings/file-history', json('PATCH', value)),
   updateSettings: (body: AppSettingsUpdate) => request<AppSettings>('/api/settings', json('PATCH', body)),
   revealSecret: (ref: SecretRef) => request<SecretRevealResponse>('/api/settings/secrets/reveal', json('POST', ref)),
   /** Inbound webhooks (docs/WEBHOOKS.md); configuration of this server, so never through a link. */

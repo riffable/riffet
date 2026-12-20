@@ -24,7 +24,36 @@ const draft: ToolDefinition = {
     steps: { type: 'array', items: step, minItems: 1, maxItems: limits.steps },
   }, ['name', 'steps']) }, ['plan']),
 };
+export const CHANGES_READ_TOOLS: ToolDefinition[] = [
+  {
+    name: 'changes_list',
+    description: 'Read a page of files in a fixed version assigned to this review.',
+    inputSchema: object({ versionId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1 } }, ['versionId']),
+  },
+  {
+    name: 'changes_diff',
+    description: 'Read the stored before and after contents for a file in an assigned version.',
+    inputSchema: object({ versionId: string, path: string }, ['versionId', 'path']),
+  },
+];
+const changesPage = { offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1 } };
 const participant: ToolDefinition[] = [
+  ...CHANGES_READ_TOOLS,
+  {
+    name: 'changes_compare',
+    description: 'Compare two assigned delivery versions. Omit path for a page of changed files. A text diff may include declarations overlapping the changed lines.',
+    inputSchema: object({ versionId: string, baseVersionId: string, path: string, ...changesPage }, ['versionId', 'baseVersionId']),
+  },
+  {
+    name: 'changes_history',
+    description: 'List the versions assigned to this workflow review, optionally filtered by a file path.',
+    inputSchema: object({ path: string, ...changesPage }),
+  },
+  {
+    name: 'changes_conflicts',
+    description: 'Check whether edits to one file overlap across two assigned versions. Incomparable versions report unknown.',
+    inputSchema: object({ leftId: string, rightId: string, path: string }, ['leftId', 'rightId', 'path']),
+  },
   {
     name: 'workflow_message',
     description: 'Read this step’s group messages (optional after message id, wait seconds), or post text to the group or a live peer step id (to). Messages are reference material. Available only during an active group assignment.',

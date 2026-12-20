@@ -5,7 +5,8 @@ import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { CodeIndexStatus, CodeModule, CodeOutline, CodeSymbol, CodeSymbolResults, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
-import { CODE_INDEX_BUDGET, WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { CHANGES_BUDGET, CODE_INDEX_BUDGET, WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { supportedChangesFormat } from '../changes/client.js';
 import { AppError } from '../errors.js';
 import type { SearchOptions } from './search-options.js';
 import type { Declaration } from './symbols/store.js';
@@ -128,12 +129,12 @@ function encodeFrame(kind: number, reqId: number, payload: Buffer): Buffer {
 }
 
 /** Computes a Unix domain socket path strictly `<= 100` bytes for `riffet-index`. */
-export function indexSocketPath(stateDir: string): string {
-  const direct = join(stateDir, 'riffet-index.sock');
+export function indexSocketPath(stateDir: string, service: 'index' | 'changes' = 'index'): string {
+  const direct = join(stateDir, `riffet-${service}.sock`);
   if (Buffer.byteLength(direct, 'utf8') <= MAX_UNIX_SOCKET_PATH_BYTES) return direct;
   const shortDir = join(tmpdir(), `riffet-idx-${process.getuid?.() ?? 0}`);
   mkdirSync(shortDir, { recursive: true, mode: 0o700 });
-  const digest = createHash('sha256').update(stateDir).digest('hex').slice(0, 16);
+  const digest = createHash('sha256').update(service === 'index' ? stateDir : 'changes:' + stateDir).digest('hex').slice(0, 16);
   return join(shortDir, `${digest}.sock`);
 }
 
@@ -160,7 +161,7 @@ function connectSocket(socketPath: string, timeoutMs = 2_000): Promise<Socket> {
   });
 }
 
-function spawnDaemon(options: { bin: string; socketPath: string; stateDir: string; idleExitMs: number }): Promise<number> {
+function spawnDaemon(options: { bin: string; socketPath: string; stateDir: string; idleExitMs: number; extraArgs?: string[] }): Promise<number> {
   return new Promise((resolve, reject) => {
     mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
     const child = spawn(options.bin, [
@@ -168,9 +169,15 @@ function spawnDaemon(options: { bin: string; socketPath: string; stateDir: strin
       '--socket', options.socketPath,
       '--state-dir', options.stateDir,
       '--idle-exit-ms', String(options.idleExitMs),
-      '--max-workspaces', String(WORKSPACE_INDEX_BUDGET.maxWorkspaces),
-      '--max-watches', String(WORKSPACE_INDEX_BUDGET.maxWatchesPerWorkspace),
+      ...(options.extraArgs ?? [
+        '--max-workspaces', String(WORKSPACE_INDEX_BUDGET.maxWorkspaces),
+        '--max-watches', String(WORKSPACE_INDEX_BUDGET.maxWatchesPerWorkspace),
+      ]),
     ], {
+      env: { ...process.env, RIFFET_INDEX_SINGLE_SAVE_MS: String(WORKSPACE_INDEX_BUDGET.singleSaveMs),
+        RIFFET_INDEX_REPLAY_EVENTS: String(CHANGES_BUDGET.replayEvents),
+        RIFFET_INDEX_REPLAY_PATHS: String(CHANGES_BUDGET.replayPaths), RIFFET_INDEX_WATCH_ROOTS: String(CHANGES_BUDGET.maxWatches),
+        RIFFET_INDEX_REPLAY_BYTES: String(CHANGES_BUDGET.replayBytes) },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -215,6 +222,14 @@ function spawnDaemon(options: { bin: string; socketPath: string; stateDir: strin
   });
 }
 
+export function changesTransport(stateDir: string, bin: string, ephemeral = false) {
+  return new IndexDaemonClient({
+    bin, stateDir, socketPath: indexSocketPath(stateDir, 'changes'), service: 'riffet-changes',
+    extraArgs: ['--budgets', JSON.stringify(CHANGES_BUDGET), '--index-socket', indexSocketPath(stateDir)],
+    ...(ephemeral ? { idleExitMs: 15_000 } : {}),
+  });
+}
+
 export class IndexDaemonClient {
   private static readonly RECONNECT_BACKOFF_MS = [1_000, 2_000, 5_000, 15_000];
   private static readonly STATS_REFRESH_MS = 30_000;
@@ -238,7 +253,7 @@ export class IndexDaemonClient {
   private statsRefreshing = false;
   private readonly idleExitMs: number;
 
-  constructor(private readonly options: { bin: string; stateDir: string; socketPath?: string; idleExitMs?: number }) {
+  constructor(private readonly options: { bin: string; stateDir: string; socketPath?: string; idleExitMs?: number; extraArgs?: string[]; service?: string }) {
     this.socketPath = options.socketPath ?? indexSocketPath(options.stateDir);
     this.idleExitMs = options.idleExitMs ?? WORKSPACE_INDEX_BUDGET.daemonIdleExitMs;
   }
@@ -308,30 +323,31 @@ export class IndexDaemonClient {
 
   private async ensureConnected(): Promise<Socket> {
     if (this.closed) throw new Error('riffet-index client closed');
-    if (this.socket && !this.socket.destroyed) return this.socket;
     if (this.connecting) return this.connecting;
+    if (this.socket && !this.socket.destroyed) return this.socket;
     const connect = (async () => {
       let socket: Socket;
       try {
         socket = await connectSocket(this.socketPath);
       } catch {
         if (this.closed) throw new Error('riffet-index client closed');
-        await spawnDaemon({ bin: this.options.bin, socketPath: this.socketPath, stateDir: this.options.stateDir, idleExitMs: this.idleExitMs });
+        await spawnDaemon({ bin: this.options.bin, socketPath: this.socketPath, stateDir: this.options.stateDir, idleExitMs: this.idleExitMs, extraArgs: this.options.extraArgs });
         if (this.closed) return await this.abortClosedConnect();
         socket = await connectSocket(this.socketPath, 5_000);
       }
       if (this.closed) return await this.abortClosedConnect(socket);
       this.attachSocket(socket);
-      const hello = await this.sendRaw({ op: 'hello', clientVersion: '1', protocolVersion: INDEX_PROTOCOL_VERSION }, 5_000, undefined, socket);
+      const hello = await this.sendRaw({ op: 'hello', clientVersion: '1', protocolVersion: INDEX_PROTOCOL_VERSION }, 5_000, undefined, socket)
+        .catch(error => { socket.destroy(); throw error; });
       if (this.closed) return await this.abortClosedConnect(socket);
-      if (Number(hello.protocolVersion) !== INDEX_PROTOCOL_VERSION) {
+      if (Number(hello.protocolVersion) !== INDEX_PROTOCOL_VERSION || (this.options.service && (hello.service !== this.options.service || !supportedChangesFormat(hello.formatVersion)))) {
         if (this.socket === socket) {
           this.socket = undefined;
           this.buffer = Buffer.alloc(0);
           this.daemonSubscribed.clear();
         }
         socket.destroy();
-        throw new Error(`Unsupported riffet-index protocol version: ${String(hello.protocolVersion)}`);
+        throw new Error(`Unsupported ${this.options.service ?? 'riffet-index'} protocol or storage format: ${String(hello.protocolVersion)}`);
       }
       this.clearReconnect();
       this.reconnectAttempt = 0;
@@ -439,6 +455,7 @@ export class IndexDaemonClient {
     const reqId = this.nextReqId++;
     if (this.nextReqId >= 0x7fffffff) this.nextReqId = 1;
     const frame = encodeFrame(KIND_REQ_JSON, reqId, Buffer.from(JSON.stringify(body), 'utf8'));
+    if (frame.length - FRAME_HEADER_BYTES > MAX_FRAME_BYTES) return Promise.reject(new AppError('FRAME_TOO_LARGE', 'Request exceeds frame limit', 413));
     return new Promise((resolvePromise, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.delete(reqId)) return;
@@ -488,7 +505,11 @@ export class IndexDaemonClient {
           || code === 'ERR_STREAM_DESTROYED'
           || msg === 'riffet-index socket closed'
           || msg === 'riffet-index socket not connected';
-        if (attempt === 0 && staleSocket && !this.closed && !options.signal?.aborted && body.op !== 'shutdown') {
+        const operation = String(body.op);
+        const replayable = !this.options.service
+          || ['hello', 'status', 'diff', 'history', 'lookup_request', 'verify', 'preview', 'validate', 'line_delta', 'workspace_identity'].includes(operation)
+          || (typeof body.requestId === 'string' && ['capture', 'freeze', 'fork', 'materialize', 'capture_fork', 'compose'].includes(operation));
+        if (attempt === 0 && staleSocket && !this.closed && !options.signal?.aborted && operation !== 'shutdown' && replayable) {
           if (this.socket === socket) {
             this.socket = undefined;
             this.buffer = Buffer.alloc(0);

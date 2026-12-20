@@ -54,19 +54,20 @@ export function logicalLines(text: string): string[] {
 }
 
 /** Exact net added/removed line counts between two whole-file UTF-8 texts, aligned with `git diff --numstat`. */
-export function textLineDelta(before: string, after: string): { added: number; removed: number } {
+export function textLineDelta(before: string, after: string): { added: number; removed: number; estimated?: true } {
   if (before === after) return { added: 0, removed: 0 };
   const a = logicalLines(before);
   const b = logicalLines(after);
   if (!a.length) return { added: b.length, removed: 0 };
   if (!b.length) return { added: 0, removed: a.length };
-  const aligned = computeAlignment(a.join('\n'), b.join('\n'));
+  // The shared sentinel keeps a logical empty line distinct from the zero-line document.
+  const aligned = computeAlignment(`${a.join('\n')}\n`, `${b.join('\n')}\n`);
   if (aligned) return { added: aligned.added, removed: aligned.removed };
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
-  return { added: b.length - head - tail, removed: a.length - head - tail };
+  return { added: b.length - head - tail, removed: a.length - head - tail, estimated: true };
 }
 
 /**
@@ -216,8 +217,8 @@ export function linesBetweenHunks(previous: FileDiffHunk, next: FileDiffHunk): n
  */
 export function toolFileChanges(data: Record<string, unknown>): ToolFileChange[] {
   const rawStatus = typeof data.status === 'string' ? data.status : typeof data.state === 'string' ? data.state : 'completed';
+  if (UNSETTLED_TOOL_STATUSES.has(rawStatus)) return [];
   const failed = rawStatus === 'failed';
-  const unsettled = UNSETTLED_TOOL_STATUSES.has(rawStatus);
 
   const snapshots = Array.isArray(data.fileSnapshots) ? data.fileSnapshots : [];
   if (snapshots.length) {
@@ -227,7 +228,7 @@ export function toolFileChanges(data: Record<string, unknown>): ToolFileChange[]
       const snap = item as Record<string, unknown>;
       if (typeof snap.path !== 'string' || !snap.path) continue;
       const observed = snap.observed === true;
-      if ((failed || unsettled) && !observed) continue;
+      if (failed && !observed) continue;
       const status = asChangeStatus(snap.status) ?? 'modified';
       const added = typeof snap.added === 'number' && Number.isFinite(snap.added) ? Math.max(0, Math.floor(snap.added)) : 0;
       const removed = typeof snap.removed === 'number' && Number.isFinite(snap.removed) ? Math.max(0, Math.floor(snap.removed)) : 0;
@@ -255,7 +256,7 @@ export function toolFileChanges(data: Record<string, unknown>): ToolFileChange[]
     const block = item as Record<string, unknown>;
     if (block.type !== 'diff' || typeof block.path !== 'string' || !block.path) return [];
     const observed = block.observed === true;
-    if ((failed || unsettled) && !observed) return [];
+    if (failed && !observed) return [];
     const binary = block.binary === true;
     const stats = binary ? { added: 0, removed: 0 } : contentDiffStats([block]) ?? { added: 0, removed: 0 };
     const status = diffStatus(block);

@@ -99,6 +99,7 @@ msgstr "Cron expression"
 msgid "Riffet 未运行"
 msgstr "Riffet was not running"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "Worktree 交付"
 msgstr "Worktree delivery"
@@ -112,9 +113,17 @@ msgstr "Once"
 msgid "上一轮仍在运行"
 msgstr "Previous run still in progress"
 
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "上一页"
+msgstr "Previous page"
+
 #: src/app/automations/SendLater.tsx
 msgid "上个月"
 msgstr "Previous month"
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "下一页"
+msgstr "Next page"
 
 #: src/app/automations/SendLater.tsx
 msgid "下个月"
@@ -138,9 +147,21 @@ msgstr "Fail"
 msgid "不重复"
 msgstr "Never repeat"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "与上一版比较"
+msgstr "Compare with previous"
+
 #: src/app/automations/workflows/AiEditPanel.tsx
 msgid "两位 Agent 独立调研，最后对比分歧"
 msgstr "Have two agents research independently and compare findings"
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "二进制文件"
+msgstr "Binary file"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "交付版本"
+msgstr "Delivery version"
 
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "仅删除"
@@ -157,6 +178,10 @@ msgstr "Today"
 #: src/app/automations/automation.ts
 msgid "今天 {time}"
 msgstr "Today {time}"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "从起点"
+msgstr "From start"
 
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "从这一步开始新运行？"
@@ -210,6 +235,10 @@ msgstr "Save"
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "保存为协作方式"
 msgstr "Save as flow"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "保存交付版本"
+msgstr "Save delivery"
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "保存范围"
@@ -279,6 +308,10 @@ msgstr "Allow messages between steps"
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "允许启动的插件 ID"
 msgstr "Plugin IDs allowed to start runs"
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "允许读取交付文件"
+msgstr "Read delivery files"
 
 #: src/app/automations/workflows/StepForm.tsx
 msgid "允许追加只读步骤"
@@ -378,6 +411,10 @@ msgstr "Delete connection"
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "删除连线？"
 msgstr "Delete connection?"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "加载更多"
+msgstr "Load more"
 
 #: src/app/automations/workflows/ProposalChanges.tsx
 #: src/app/automations/workflows/WorkflowEditor.tsx
@@ -510,6 +547,12 @@ msgstr "Alternatives"
 msgid "合并"
 msgstr "Merge"
 
+#. placeholder {0}: preview.files.length
+#. placeholder {1}: preview.filesTotal
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "合并预览包含前 {0} 个文件，共 {1} 个。"
+msgstr "The merge preview shows the first {0} of {1} files."
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "名称"
 msgstr "Name"
@@ -591,10 +634,6 @@ msgstr "Stopped"
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已写入的改动会保留。"
 msgstr "Existing changes will be kept."
-
-#: src/app/automations/workflows/RunDetails.tsx
-msgid "已合并"
-msgstr "Merged"
 
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
@@ -825,6 +864,10 @@ msgstr "Recipient no longer active"
 msgid "描述要完成的任务和分工…"
 msgstr "Describe the task and who should do what…"
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "插件可读取自己发起的工作流中自动保存的文件原文和修改结果。"
+msgstr "Plugins can read automatically saved before and after contents in workflows they start."
+
 #: src/app/automations/workflows/FlowParts.tsx
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "插入步骤"
@@ -866,6 +909,16 @@ msgstr "Discard changes"
 msgid "放弃未保存的修改？"
 msgstr "Discard unsaved changes?"
 
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "文件太大，无法预览内容"
+msgstr "File too large to preview"
+
+#. placeholder {0}: diff.beforeMode
+#. placeholder {1}: diff.afterMode
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "文件模式 {0} → {1}"
+msgstr "File mode {0} → {1}"
+
 #: src/app/automations/workflows/FlowParts.tsx
 #: src/app/automations/workflows/ProposalChanges.tsx
 msgid "新增"
@@ -900,6 +953,10 @@ msgstr "No assignees available"
 #: src/app/automations/workflows/StepForm.tsx
 msgid "无条件"
 msgstr "Always"
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法保存交付版本"
+msgstr "Could not save the delivery"
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "无法保存协作方式"
@@ -982,10 +1039,18 @@ msgstr "Couldn't read this time expression"
 msgid "无法读取 Worktree"
 msgstr "Couldn't load worktrees"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "无法读取交付版本"
+msgstr "Could not load the delivery"
+
 #: src/app/automations/workflows/shared.tsx
 #: src/app/automations/workflows/useFlowChat.ts
 msgid "无法读取协作"
 msgstr "Could not load the flow"
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "无法读取合并结果"
+msgstr "Could not load the merge result"
 
 #: src/app/automations/AutomationsPage.tsx
 msgid "无法运行自动化"
@@ -1023,6 +1088,10 @@ msgstr "Pause"
 #: src/app/automations/workflows/useFlowChat.ts
 msgid "暂时无法确认是否已发送，请先检查状态"
 msgstr "Can't confirm whether it was sent yet. Check the status first."
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "更多"
+msgstr "More"
 
 #: src/app/automations/workflows/CollaborationLibrary.tsx
 #: src/app/automations/workflows/RunDetails.tsx
@@ -1228,6 +1297,14 @@ msgstr "New conversation each time"
 msgid "每次新建 Worktree"
 msgstr "New worktree each run"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "比较范围"
+msgstr "Compare with"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "比较范围内有文件缺少快照"
+msgstr "Some file snapshots are missing from this comparison"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "汇合 {selectedCount} 个步骤"
 msgstr "Join {selectedCount} steps"
@@ -1247,6 +1324,11 @@ msgstr "No matching flows"
 #: src/app/automations/workflows/StepPalette.tsx
 msgid "没有匹配的执行者"
 msgstr "No matching assignees"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "没有文件改动"
+msgstr "No file changes"
 
 #: src/app/automations/workflows/CollaborationLibrary.tsx
 msgid "没有正在运行的协作"

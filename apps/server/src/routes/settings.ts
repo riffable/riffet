@@ -240,7 +240,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: RouteDeps): v
     try{return {title:await titles.preview(ref,message)};}
     catch(error){const message=error instanceof Error?error.message:'The title model returned no title';throw new AppError('TITLE_MODEL_FAILED',message,400,undefined,{message});}
   });
-  app.post('/api/system/backup',async()=>createBackup(store,stateDir));
+  app.post('/api/system/backup',async()=>createBackup(store,stateDir,deps.changes));
   // The storage page: a breakdown that comes from a background scan, online maintenance, and a full rebuild at next start.
   const storage=new StorageInspector({stateDir,store,sweepColdTimeline:deps.sweepColdTimeline});
   app.addHook('onClose',async()=>storage.close());

@@ -22,7 +22,7 @@ export interface VerificationDeps {
   /** `AppSettings.workItems.verifier`; unset, nothing is checked. */
   verifier(): VerifierChoice | undefined;
   /** Opens the read-only call on behalf of [callerSessionId] (`AgentCallService.consultFor`). */
-  consult(callerSessionId: string, target: VerifierChoice, prompt: string, text: string): Promise<{ sessionId: string; runId: string }>;
+  consult(callerSessionId: string, target: VerifierChoice, prompt: string, text: string, beforeStart: (sessionId: string) => void): Promise<{ sessionId: string; runId: string }>;
   answer(sessionId: string, runId: string): Promise<string>;
   /** A check ended, or could not start: 跟进 may look at the task now. */
   checked?(workItemId: string): void;
@@ -61,7 +61,16 @@ export class Verification {
     });
     const offRun = this.deps.store.onRunChanged(run => { if (endedRun(run, 'work-items/verification.onRunChanged')) void this.settle(run.sessionId); });
     // Checks whose conversation ended while the server was stopped.
-    for (const item of this.deps.workItems.list()) if (item.verification?.state === 'running' && item.verification.sessionId) this.running.set(item.verification.sessionId, item.id);
+    for (const item of this.deps.workItems.list()) {
+      const check = item.verification;
+      if (check?.state !== 'running' || !check.sessionId || check.submittedAt !== item.submission?.at || check.submissionId !== item.submission?.id) continue;
+      try {
+        this.deps.store.getSession(check.sessionId);
+        this.running.set(check.sessionId, item.id);
+      } catch {
+        this.deps.workItems.finishVerification(item.id, check.sessionId, { state: 'failed', text: '核验会话不可用' });
+      }
+    }
     const first = setTimeout(() => { for (const sessionId of [...this.running.keys()]) void this.settle(sessionId); }, STARTUP_LOOK_MS);
     first.unref?.();
     return () => { offSubmit(); offState(); offRun(); clearTimeout(first); };
@@ -72,8 +81,9 @@ export class Verification {
     if (this.opening.has(id)) return true;
     let item: WorkItem;
     try { item = this.deps.workItems.get(id); } catch { return false; }
+    if (item.status === 'review' && item.submission?.snapshotState === 'pending' && this.deps.verifier()) return true;
     const check = item.verification;
-    if (check?.state !== 'running' || check.submittedAt !== item.submission?.at) return false;
+    if (check?.state !== 'running' || check.submittedAt !== item.submission?.at || check.submissionId !== item.submission?.id) return false;
     try { return !check.sessionId || this.deps.store.getSession(check.sessionId).state !== 'waiting'; } catch { return false; }
   }
 
@@ -87,11 +97,14 @@ export class Verification {
     if (!submission || item.status !== 'review') return;
     this.opening.add(id);
     const at = new Date().toISOString();
-    const base = { submittedAt: submission.at, backendId: target.backendId, ...(target.model ? { model: target.model } : {}), at };
+    const base = { submittedAt: submission.at, submissionId: submission.id, backendId: target.backendId, ...(target.model ? { model: target.model } : {}), at };
     try {
-      const { sessionId } = await this.deps.consult(submission.sessionId, target, `核验任务 #${item.number}：${item.title}`, this.brief(item));
+      const { sessionId } = await this.deps.consult(submission.sessionId, target, `核验任务 #${item.number}：${item.title}`, this.brief(item), sessionId => {
+        if (!this.deps.workItems.beginVerification(id, { ...base, sessionId, state: 'running' })) {
+          throw new Error('The submission changed before verification started');
+        }
+      });
       this.running.set(sessionId, id);
-      this.deps.workItems.beginVerification(id, { ...base, sessionId, state: 'running' });
       // A turn that ended while this was being recorded.
       void this.settle(sessionId);
     } catch (error) {
@@ -104,7 +117,7 @@ export class Verification {
       if (this.again.delete(id)) {
         let latest: WorkItem | undefined;
         try { latest = this.deps.workItems.get(id); } catch { /* removed */ }
-        if (latest?.submission && latest.submission.at !== submission.at) void this.begin(id);
+        if (latest?.submission && (latest.submission.id !== submission.id || latest.submission.at !== submission.at)) void this.begin(id);
       }
     }
   }
@@ -149,7 +162,11 @@ export class Verification {
       claims: submission.criteria.length
         ? submission.criteria.map((entry, index) => `${index + 1}. ${entry.met === true ? '达成' : entry.met === false ? '未达成' : '未说明'}${entry.note ? `：${entry.note}` : ''}`).join('\n')
         : '（没有逐条说明）',
-      files: submission.evidence.files.length ? submission.evidence.files.slice(0, LISTED).map(file => `- ${file}`).join('\n') : '（没有记录到）',
+      files: submission.evidence.fileGroups?.length
+        ? submission.evidence.fileGroups.flatMap(group => group.files.map(file => `- ${group.projectId}/${file.path}${file.observed ? '（命令窗口观测）' : ''}`)).slice(0, LISTED).join('\n')
+        : submission.evidence.files.length ? submission.evidence.files.slice(0, LISTED).map(file => `- ${file}`).join('\n') : '（没有记录到）',
+      versions: this.deps.workItems.verificationVersions(item).map(version => `- ${version.id}（项目 ${version.projectId}）`).slice(0, LISTED).join('\n') || '（无可读版本）',
+      coverage: submission.snapshotState === 'complete' ? '已固定有记录的快照。' : '部分改动缺少固定快照。缺少验收所需证据时，写「无法判断」。',
       commands: submission.evidence.commands.length
         ? submission.evidence.commands.slice(-LISTED).map(command => `- ${command.command} → ${command.exitCode !== undefined ? `退出码 ${command.exitCode}` : command.result}`).join('\n')
         : '（没有记录到）',

@@ -33,7 +33,7 @@ export class WorkflowBoard {
   draft(session: Session, args: Record<string, unknown>) {
     if (isPublicSession(session) || (session.origin && session.origin.kind !== 'flow-edit') || session.agentMemberId || session.archivedAt) throw denied();
     const plan = validatePlan(args.plan);
-    if (plan.allowedPlugins?.length) throw denied();
+    if (plan.allowedPlugins?.length || plan.deliveryPlugins?.length) throw denied();
     const input = parseInput(z.string().max(limits.promptChars), args.input ?? '', 'INVALID_INPUT');
     const createdAt = new Date().toISOString();
     this.store.transaction(() => {

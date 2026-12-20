@@ -1,12 +1,15 @@
-import { memo, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { AssistantRunSummary, NativeActivity, NativeJob, Session, SessionGoal, SessionOutputsSummary } from '@contracts';
+import type { AssistantRunSummary, NativeActivity, NativeJob, Session, SessionGoal, SessionOutputsSummary, TurnOutlineV3 } from '@contracts';
 import { IconCheck, IconInfo } from '@/components/icons';
+import { api } from '@/lib/api';
+import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { isActiveSession, sessionActivityAt } from '@/lib/session-order';
 import { cn, relativeTime } from '@/lib/utils';
+import { OutputTurnMenu } from './OutputTurnMenu';
 import { FileDiffDialog } from '../panels/FileDiffDialog';
 import { FileIcon } from '../panels/fileVisuals';
 import { useLists } from '../state/stores';
@@ -247,10 +250,11 @@ const Work = memo(function Work({ subagentStore, jobStore, tasks, reportedBackgr
 
 const OUTPUT_LIMIT = 8;
 
-function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff }: {
+function Outputs({ projectId, sessionId, syncOutputs, outputTurns, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff }: {
   projectId: string;
   sessionId?: string;
   syncOutputs?: SessionOutputsSummary;
+  outputTurns?: readonly TurnOutlineV3[];
   timeline: readonly TimelineItem[];
   timelineVersion: number;
   root?: string;
@@ -259,21 +263,47 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
 }) {
   const { t } = useLingui();
   const cache = useRef(new WeakMap<object, EditCacheEntry>());
-  const outputs = useMemo<readonly SessionOutput[]>(() => (
+  const all = useMemo<readonly SessionOutput[]>(() => (
     syncOutputs !== undefined ? syncOutputs.items : sessionOutputs(timeline, root, cache.current)
   ), [syncOutputs, timeline, timelineVersion, root]);
-  const totalCount = syncOutputs !== undefined ? syncOutputs.total : outputs.length;
-  const labels = useMemo(() => shortFileLabels(outputs.map((item) => item.path)), [outputs]);
+  const [turnKey, setTurnKey] = useState('');
+  const turn = outputTurns?.find(item => item.turn === turnKey);
+  const [scoped, setScoped] = useState<Awaited<ReturnType<typeof api.sessionOutputs>>>();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<SessionOutput>();
-  if (!outputs.length) return null;
+  const turnId = turn?.turn;
+  useEffect(() => {
+    if (!turnId || !sessionId) return;
+    const controller = new AbortController();
+    setScoped(undefined);
+    setFailed(false);
+    void api.sessionOutputs(sessionId, { lane: 'main', turn: turnId }, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      if (data.scope?.turn === turnId && data.scope.lane === 'main') setScoped(data);
+      else setFailed(true);
+    }, () => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [sessionId, turnId, turn?.status, retry]);
+  const current = turnId && scoped?.scope?.turn === turnId ? scoped : undefined;
+  const outputs = turnId ? current?.items ?? [] : all;
+  const totalCount = turnId ? current?.total ?? 0 : syncOutputs?.total ?? all.length;
+  const labels = useMemo(() => shortFileLabels(outputs.map(item => item.path)), [outputs]);
+  const canSelect = sessionId && outputTurns && outputTurns.length > 1;
+  if (!all.length && !turnId && !(canSelect && syncOutputs?.netZeroFiles)) return null;
   const shown = expanded ? outputs : outputs.slice(0, OUTPUT_LIMIT);
   return (
     <Section
       title={t`产出`}
       hint={t`按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。`}
-      meta={totalCount > 1 ? t`${totalCount} 个文件` : undefined}
+      meta={canSelect
+        ? <OutputTurnMenu turns={outputTurns} value={turnId ?? ''} count={turnId && !current ? null : totalCount}
+            onChange={value => { setTurnKey(value); setFailed(false); setExpanded(false); setSelected(undefined); }} />
+        : totalCount > 1 ? t`${totalCount} 个文件` : undefined}
     >
+      {turnId && !current ? (failed ? <Button size="xs" variant="ghost" onClick={() => setRetry(n => n + 1)}>{t`重试`}</Button> : <Spinner />)
+        : !outputs.length && <p className="px-2 text-xs text-fg-3">{t`没有净改动`}</p>}
       <ul className="flex flex-col">
         {shown.map((output, index) => {
           const name = output.path.split('/').at(-1) ?? output.path;
@@ -282,7 +312,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
           return (
             <li key={output.path}>
               <Tip label={output.path}>
-                <button type="button" onClick={() => { if (onOpenOutputDiff) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-control px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                <button type="button" onClick={() => { if (onOpenOutputDiff && !turnId) onOpenOutputDiff(output); else setSelected(output); }} className="flex h-7 w-full min-w-0 items-center gap-2 rounded-control px-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
                   <span className="grid w-4 shrink-0 place-items-center"><FileIcon entry={{ kind: 'file', name }} className="size-3.5 text-fg-4" /></span>
                   <span className={cn('min-w-0 flex-1 truncate font-mono text-xs text-fg-2', status === 'deleted' && 'line-through text-fg-4')}>{label}</span>
                   <span className="flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
@@ -299,12 +329,13 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
         })}
       </ul>
       {outputs.length > OUTPUT_LIMIT && <button type="button" onClick={() => setExpanded((value) => !value)} className={cn(foldButton, 'pl-8')}>{expanded ? <Trans>收起</Trans> : <Trans>还有 {outputs.length - OUTPUT_LIMIT} 个文件</Trans>}</button>}
-      {!onOpenOutputDiff && (
+      {selected && (!onOpenOutputDiff || turnId) && (
         <FileDiffDialog
           projectId={projectId}
           sessionId={sessionId}
           path={selected?.path}
-          preferSession={selected?.hasSnapshotDiff === true}
+          sessionScope={turnId ? { lane: 'main', turn: turnId } : undefined}
+          preferSession={!!turnId || selected?.hasSnapshotDiff === true}
           outsideProject={selected?.outsideProject === true}
           onClose={() => setSelected(undefined)}
           onOpenPath={onOpenPath}
@@ -321,7 +352,7 @@ function Outputs({ projectId, sessionId, syncOutputs, timeline, timelineVersion,
  * on screen is `useSessionLayout`'s call, never its contents': an empty column stays a column.
  */
 /** Streamed frames only reach `Outputs`: the plan and the work list keep their memo while the timeline moves. */
-export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calls, calledSessions, activeCallId, memberRuns, onOpenSession, onOpenCall, onInspectRun, syncOutputs, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
+export const SessionAside = memo(function SessionAside({ projectId, sessionId, outlineRef, goal, todos, subagentStore, jobStore, backgroundTasks, reportedBackground, subagentBriefs, calls, calledSessions, activeCallId, memberRuns, onOpenSession, onOpenCall, onInspectRun, syncOutputs, outputTurns, timeline, timelineVersion, root, onOpenPath, onOpenOutputDiff, outputs = true }: {
   projectId: string;
   sessionId?: string;
   outlineRef: Ref<HTMLDivElement>;
@@ -341,6 +372,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
   onOpenCall?: (sessionId: string) => void;
   onInspectRun?: (run: AssistantRunSummary) => void;
   syncOutputs?: SessionOutputsSummary;
+  outputTurns?: readonly TurnOutlineV3[];
   timeline: readonly TimelineItem[];
   timelineVersion: number;
   root?: string;
@@ -361,7 +393,7 @@ export const SessionAside = memo(function SessionAside({ projectId, sessionId, o
       {calledSessions && calledSessions.length > 0 && <Calls calls={calledSessions} activeCallId={activeCallId} onOpenSession={onOpenCall ?? onOpenSession} />}
       {memberRuns && memberRuns.length > 0 && <AsideMemberRuns runs={memberRuns} onOpenSession={onOpenSession} onInspectRun={onInspectRun} />}
       <Work subagentStore={subagentStore} jobStore={jobStore} tasks={backgroundTasks} reportedBackground={reportedBackground} briefs={subagentBriefs} calls={calls} root={root} />
-      {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}
+      {outputs && <Outputs key={sessionId ?? projectId} projectId={projectId} sessionId={sessionId} syncOutputs={syncOutputs} outputTurns={outputTurns} timeline={timeline} timelineVersion={timelineVersion} root={root} onOpenPath={onOpenPath} onOpenOutputDiff={onOpenOutputDiff} />}
     </aside>
   );
 });

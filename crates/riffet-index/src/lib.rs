@@ -5,6 +5,7 @@
 //! scope and frame semantics here are faithful Rust ports of the TypeScript
 //! implementations under `apps/server/src/workspace/`.
 
+mod change_log;
 pub mod cli;
 pub mod paths;
 pub mod protocol;

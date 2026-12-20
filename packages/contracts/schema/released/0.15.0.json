@@ -8044,6 +8044,9 @@
               "outputs": {
                 "type": "object",
                 "properties": {
+                  "netZeroFiles": {
+                    "type": "number"
+                  },
                   "items": {
                     "type": "array",
                     "items": {
@@ -8081,6 +8084,9 @@
                             "exact",
                             "estimated"
                           ]
+                        },
+                        "observed": {
+                          "type": "boolean"
                         },
                         "hasSnapshotDiff": {
                           "type": "boolean"
@@ -8214,6 +8220,9 @@
                                   "exact",
                                   "estimated"
                                 ]
+                              },
+                              "observed": {
+                                "type": "boolean"
                               },
                               "hasSnapshotDiff": {
                                 "type": "boolean"
@@ -11160,6 +11169,9 @@
                                       "estimated"
                                     ]
                                   },
+                                  "observed": {
+                                    "type": "boolean"
+                                  },
                                   "hasSnapshotDiff": {
                                     "type": "boolean"
                                   },
@@ -13351,6 +13363,9 @@
                                       "exact",
                                       "estimated"
                                     ]
+                                  },
+                                  "observed": {
+                                    "type": "boolean"
                                   },
                                   "hasSnapshotDiff": {
                                     "type": "boolean"
@@ -18420,6 +18435,9 @@
               "outputs": {
                 "type": "object",
                 "properties": {
+                  "netZeroFiles": {
+                    "type": "number"
+                  },
                   "items": {
                     "type": "array",
                     "items": {
@@ -18457,6 +18475,9 @@
                             "exact",
                             "estimated"
                           ]
+                        },
+                        "observed": {
+                          "type": "boolean"
                         },
                         "hasSnapshotDiff": {
                           "type": "boolean"
@@ -18603,6 +18624,9 @@
                                   "exact",
                                   "estimated"
                                 ]
+                              },
+                              "observed": {
+                                "type": "boolean"
                               },
                               "hasSnapshotDiff": {
                                 "type": "boolean"
@@ -22215,6 +22239,9 @@
                             "estimated"
                           ]
                         },
+                        "observed": {
+                          "type": "boolean"
+                        },
                         "hasSnapshotDiff": {
                           "type": "boolean"
                         },
@@ -24385,6 +24412,9 @@
                                   "exact",
                                   "estimated"
                                 ]
+                              },
+                              "observed": {
+                                "type": "boolean"
                               },
                               "hasSnapshotDiff": {
                                 "type": "boolean"
@@ -26588,6 +26618,9 @@
                                   "exact",
                                   "estimated"
                                 ]
+                              },
+                              "observed": {
+                                "type": "boolean"
                               },
                               "hasSnapshotDiff": {
                                 "type": "boolean"

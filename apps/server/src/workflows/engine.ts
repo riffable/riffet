@@ -11,7 +11,7 @@ import { WorkflowStore } from './store.js';
 import { validateAction, validatePlan, validateSave, validateStart } from './validation.js';
 
 type EngineStore = Pick<Store, 'db' | 'transaction'>;
-type AttemptResult = Pick<WorkflowAttempt, 'output' | 'error' | 'tokens' | 'verdict' | 'timedOut'> & { status: 'completed' | 'failed' | 'cancelled' };
+type AttemptResult = Pick<WorkflowAttempt, 'output' | 'error' | 'tokens' | 'verdict' | 'timedOut' | 'delivery' | 'deliveryError'> & { status: 'completed' | 'failed' | 'cancelled' };
 
 const now = () => new Date().toISOString();
 const active = (run: WorkflowRun) => run.status === 'running' || run.status === 'paused' || run.status === 'waiting';
@@ -25,7 +25,7 @@ function findStep(plan: WorkflowPlan, id: string): WorkflowStep {
 
 /** All decisions are synchronous over one SQLite transaction. No model call is made until claim has committed. */
 export class WorkflowEngine {
-  private readonly rows: WorkflowStore;
+  readonly rows: WorkflowStore;
   readonly execution: DurableExecution<WorkflowRun>;
 
   constructor(private readonly store: EngineStore, private readonly pinnedVersions: (id: string) => number[] = () => []) {
@@ -78,6 +78,11 @@ export class WorkflowEngine {
       for (const run of this.rows.usingSessions(sessionIds)) {
         if (run.sessionId && deleted.has(run.sessionId)) delete run.sessionId;
         for (const a of run.attempts) {
+          const revoked = a.inputDeliveries?.filter(item => deleted.has(item.sessionId)).map(item => item.delivery.versionId);
+          if (revoked?.length) {
+            a.inputDeliveries = a.inputDeliveries?.filter(item => !deleted.has(item.sessionId));
+            a.reviewedVersionIds = a.reviewedVersionIds?.filter(id => !revoked.includes(id));
+          }
           if (!deleted.has(a.sourceSessionId ?? a.sessionId)) continue;
           delete a.output;
           delete a.error;
@@ -85,6 +90,11 @@ export class WorkflowEngine {
           delete a.reportedSummary;
           delete a.reportedVerdict;
           delete a.outputTruncated;
+          delete a.delivery;
+          delete a.deliveries;
+          delete a.capturingDelivery;
+          delete a.deliveryCapture;
+          delete a.deliveryError;
           if (!a.supersededAt && active(run)) {
             a.status = 'failed';
             a.finishedAt ??= now();
@@ -130,6 +140,9 @@ export class WorkflowEngine {
           id: randomUUID(), stepId: a.stepId, reusedFrom: source.id, status: a.status, output: a.output, verdict: a.verdict,
           sourceSessionId: a.sourceSessionId ?? (a.sessionId || undefined), outputTruncated: a.outputTruncated,
           agent: a.agent, model: a.model, sessionId: '', commandId: '', createdAt: at, finishedAt: at,
+          worktreeProjectId: a.worktreeProjectId, worktreeBranch: a.worktreeBranch, worktreeBase: a.worktreeBase,
+          delivery: a.delivery, deliveries: a.deliveries, deliveryError: a.deliveryError,
+          inputDeliveries: a.inputDeliveries, reviewedVersionIds: a.reviewedVersionIds,
         });
       }
       return {
@@ -279,6 +292,10 @@ export class WorkflowEngine {
       a.error = result.error?.slice(0, limits.answerChars);
       a.tokens = result.tokens;
       a.verdict = result.verdict;
+      a.delivery = result.delivery;
+      a.deliveryError = result.deliveryError;
+      delete a.capturingDelivery;
+      delete a.deliveryCapture;
       if (result.timedOut) a.timedOut = true;
       a.finishedAt = now();
       applyRepeat(run, a, a.finishedAt);

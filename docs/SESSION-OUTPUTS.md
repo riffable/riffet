@@ -1,34 +1,31 @@
 # 会话产出（Session Outputs）
 
-右侧栏「产出」汇总整场会话最终对文件系统造成的**净变更**，并保证列表统计与点击打开的 Diff 视图口径一致。
+「产出」汇总会话记录到的文件变更。列表与详情使用同一组连续快照。中间有其它写入或先后无法确认时，详情可逐段查看。
 
-> Mac：W 类（工作路径，会话中用到），原生消费 Sync v3 下发的 `outputs` 帧，移除客户端本地扫时间线的重复实现。
+> Mac：W 类，原生读取 Sync v3 的 `outputs` 与会话快照 Diff。iOS 和 Android 通过同一套 Kotlin 客户端读取。
 
 ## 1. 口径定义
 
 「产出」回答的问题是：这场会话整体上最终改变了哪些文件、净增删多少行、具体改动是什么。
 
-- 覆盖范围：本会话主车道 + 任意层级子 Agent 车道（递归聚合）+ 观测到的 Shell 命令改动；覆盖整场会话，不受 Sync v3 首屏快照（300 行）或客户端内存窗口截断影响。
-- 终态过滤：只计入终态生效的工具调用（`completed` 或已落盘的 `observed: true`）；`in_progress`、`pending`、`running`、`queued`、`cancelled`、`rejected` 与非 `observed` 的 `failed` 不计入。
+- 会话范围覆盖主车道和可读的子 Agent 车道。按回合查询时，返回该回合与它启动的子车道。Shell 修改依据命令期间观测到的写入。
+- 生效的工具结果提供文件证据。失败命令有落盘观测时，保留文件变化与失败结果。
 - 状态分类：
   - `created`：会话首次触碰前文件不存在，末次触碰后存在。
   - `modified`：前后均存在且内容发生变化。
   - `deleted`：首次触碰前存在，末次触碰后不存在。
   - `binary: true`：二进制文件，不报告虚假行数。
-- 净变更抵消：同一文件反复修改只计净增删；先新建后删除、或先改后完全改回原样（净变更为 0）不出现在产出列表。
-- 外部编辑防串味：基于连续段检测（§3.1），用户或其他进程在两次 Agent 编辑之间手工修改同一文件时，不会把外部改动的行数误算成 Agent 产出。
-- 点击一致：点击产出项默认展示本会话的净 Diff（`GET /api/v3/sessions/:id/outputs/diff`），即使会话内已经 `git commit` 或工作区混有其他会话改动，仍与列表统计完全一致；Web 端弹窗顶栏同时支持切换「当前工作区 Git 改动」。
+- 净变更按段内抵消。文件在同一段内新建后删除，或还原到该段起点时，移除该段。所有段都抵消的文件计入 `netZeroFiles`，方便客户端区分没有编辑和编辑后还原。
+- 详情按段展示快照，即使会话内已提交。需要核对磁盘时可切换到当前工作区 Git 改动。
 
 ## 2. 两级口径与平滑降级
 
 | 等级 | `accuracy` | 数据来源 | 行为 |
 | --- | --- | --- | --- |
-| 精确态（主路径） | `exact` | 工具前后单文件快照 / `WorkspaceObserver` shadow repo OID，正文存于 `journal` CAS `session_blobs` | 净增删精确抵消；`created`/`modified`/`deleted`/`binary` 精确判定；点击默认直出本会话净 Diff |
-| 兼容兜底 | `estimated` | 服务端 `TimelineService` 在 `fitRow` 16KB/64KB 截断前从完整 `RowContent` diff 块提取（历史旧会话、导入会话、超大文件超配额、未接快照的插件） | 不受分页与 `fitRow` 截断影响；遵循显式 `status`/`created`/`binary`；点击时无快照则自动退回工作区 Git Diff |
+| 快照统计 | `exact` | 工具前后单文件快照，含 `WorkspaceObserver` 观测，正文存于 Journal CAS | 每段按起止快照统计。命令窗口观测另标 `observed` |
+| 估算统计 | `estimated` | 旧记录、超出正文预算的结果和冷清理留下的汇总 | 缺少可还原的正文时保留统计。详情可另选当前 Git 改动 |
 
 ## 3. 服务端架构与数据流
-
-严格遵守服务端分层（`scripts/check-layers.mjs`），不引入新存储引擎：
 
 ```text
 drivers (claude / codex / cursor / dsh / plugin)
@@ -45,6 +42,7 @@ kernel-engine (timeline/outputs.ts, timeline/fold.ts, timeline/tables.ts, timeli
   │  LaneFold.write 在 fitRow 截断前提取未截断变更写入 derived.db.timeline_row_outputs
   │  递归汇总子 Agent 产出（冷清理时随 timeline_heads.summary 持久化）
   │  按项目 root 统一规范化路径，按连续段合并净变更
+  │  显式查询可通过 riffet-changes 计算快照的行数
   ▼
 surfaces (Sync v3 hello.outputs + outputs 帧；GET /api/v3/sessions/:id/outputs/diff)
   ▼
@@ -56,11 +54,9 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 - 内存按 `(sessionId, canonicalPath)` 维护 `{ lastPostHash: string | null | undefined }` 与该会话已消耗的快照字节计数。
 - 工具前（`captureBefore`）：读取目标路径（异步 `fs/promises`），超过 `OUTPUT_BUDGET.snapshotMaxFileBytes` 不读全文。若 `preHash === lastPostHash`，直接复用哈希、零重复落盘；否则写入 `session_blobs`。
 - 工具后（`captureAfter`）：读取最新文件算 `postHash`（被删为 `null`），落 `session_blobs`；若被拒绝或失败（非 `observed`），丢弃未生效的待决快照。
-- 连续段合并（`timeline/outputs.ts`）：
-  - 同一路径按时间顺序处理快照 `(preHash, postHash)`：
-  - 若 `preHash === 上一段.postHash`，直接将上一段延伸为 `(上一段.preHash, postHash)`（同一连续编辑段内多次修改自然抵消）。
-  - 若 `preHash !== 上一段.postHash`，说明期间发生外部编辑，开启新段，防止把外部修改计入本会话行数。
-  - 若仅有单段且 `preHash === postHash`（净无变更），该路径从产出列表移除。
+- 同一路径只在先后可确认、两端哈希已知且相等时延伸当前段。确定不存在用 `null` 表示。未知快照会截断连续段。
+- Agent 增加一行，用户增加一行，Agent 再增加一行。列表显示 +2，详情给出两段各 +1。用户的一行只出现在第二段的上下文。
+- 不同段可以恰好回到同一份内容。每个有实际差异的段都保留。
 
 ### 3.2 `WorkspaceObserver` 解耦统计与 Patch
 
@@ -81,10 +77,16 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 - `SyncFrame`:
   - `hello` 新增可选字段 `outputs?: SessionOutputsSummary`（主车道下发）。
   - 新增控制帧 `{ type: 'outputs'; outputs: SessionOutputsSummary }`，仅在产出集合或计数真实变化时推送。
-- `GET /api/v3/sessions/:id/outputs/diff?path=<规范路径>`:
-  - 返回 `SessionOutputDiff`（`path`、`before`、`after`、`binary`、`truncated`、`status`、`source: 'session'`、`externalEdits?`）。
-  - 无快照时返回 404（`OUTPUT_SNAPSHOT_UNAVAILABLE`），前端平滑退回工作区 Git Diff。
-- 向后兼容：新字段与新帧均为可选新增；旧客户端忽略未知帧，旧服务端下客户端回退至本地计算（同时修复了 Web 缓存缺 `root` 与 Mac 传 `root = null` 的问题）。
+- `GET /api/v3/sessions/:id/outputs` 可用 `lane` 与大纲的 `turn` 键限定范围。指定回合时返回对应的 `scope`。Web 会话侧栏允许先选回合再选文件，即使两轮修改互相抵消也能单独查看。
+- `GET /api/v3/sessions/:id/outputs/diff?path=<规范路径>` 接受同样的范围参数。多段返回 `segments`。每段保留状态、行数、可读的起止正文和命令观测来源。
+- `incomplete` 表示返回内容有缺口。缺少可读快照时返回 404（`OUTPUT_SNAPSHOT_UNAVAILABLE`）。
+- 旧客户端继续使用顶层 `before` 和 `after`。顶层 `externalEdits` 表明这些端点之间隔着多段或证据缺口。
+
+### 3.5 看板交付
+
+`task_submit` 和时间线从相同的生效工具结果取证。看板按来源项目和工作树分组，并保留命令结果。每次提交固定 Journal 车道的代次和序号，范围从上一次提交的下一个位置开始。旧任务缺少游标或日志重建时，界面收到证据缺口。
+
+正文可读取时，Changes 按交付事件保存版本引用。提交先写入 `pending`，随后保存版本或标记缺少的内容，再启动核验。核验可通过 `changes_list` 与 `changes_diff` 读到分配给自己的版本，来源会话删除或交付被替换时访问失效。
 
 ## 4. 性能与资源预算
 
@@ -124,9 +126,6 @@ Web / Mac / Mobile 客户端（O(1) 渲染，不再扫时间线跑 LCS）
 10. 旧版本对端兼容：`hello.outputs` 与 `outputs` 帧均为可选；对端为旧版本时不带该字段，客户端平滑回退到本地计算，点开 Diff 回退到项目 Git Diff。
 11. 对端控制权：只读会话产出，不触碰任何配置、令牌或链接管理，无越权风险。
 
-## 6. 演进路线
+## 6. 工作树交付
 
-- Phase 1 & 2（本次落地）：服务端未截断全量聚合、递归子 Agent 汇总、Sync v3 `outputs` 帧、后端采集补齐（Claude/Codex/Cursor/`WorkspaceObserver`）、单文件快照记录与连续段防串味、`GET /api/v3/sessions/:id/outputs/diff`、Web 与 Mac 原生对接。
-- Phase 3（后续按需）：
-  - 独立 Git Worktree 会话直通 `baseCommit..worktree` 净产出（免除逐命令 shadow snapshot 开销，覆盖后台任务与 MCP 写入）。
-  - 同工作区大仓借助 OS 文件事件（FSEvents / inotify）缩小 `WorkspaceObserver` 脏路径集，消除大仓 1500ms 超时熔断。
+会话记录说明哪些编辑已观测到。独立工作树的固定交付另行覆盖创建提交到交付文件树的净变化，见 [Riffet Changes](RIFFET-CHANGES.md)。

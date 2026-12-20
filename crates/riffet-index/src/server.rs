@@ -1,5 +1,6 @@
 //! Unix-socket daemon: workspace LRU, RPC dispatch and connection handling.
 
+use crate::change_log::WatchChanges;
 use crate::paths::{scan_workspace_paths, CodeModule, PathTable};
 use crate::protocol::{self, Frame};
 use crate::scope::{is_regular_file_within, normalize_rel};
@@ -8,16 +9,16 @@ use crate::symbols::{self, SymbolIndex};
 use crate::trigram::{self, TrigramIndex};
 use crate::watcher::{self, WatchMsg, WatcherHandle};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 const LOCK_NB: libc::c_int = libc::LOCK_EX | libc::LOCK_NB;
@@ -31,7 +32,7 @@ pub struct Workspace {
     pub table: RwLock<Arc<PathTable>>,
     pub index: TrigramIndex,
     pub symbols: SymbolIndex,
-    watcher: Mutex<Option<WatcherHandle>>,
+    watcher: Mutex<Option<Arc<RootWatch>>>,
     last_used: Mutex<Instant>,
     last_degraded_sync: Mutex<Option<Instant>>,
     /// Elapsed ms of the last degraded reconciliation, used to adapt the TTL
@@ -294,20 +295,10 @@ impl WorkspaceRegistry {
     /// Remove workspaces exceeding `max_workspaces` and return the evicted
     /// `Arc<Workspace>` values so the caller drops them AFTER unlocking
     /// (preventing `WatcherHandle::drop` thread-join under the registry lock).
-    fn evict_excess(
-        &mut self,
-        max_workspaces: usize,
-        keep_root: &Path,
-        subscribed: &HashSet<PathBuf>,
-    ) -> Vec<Arc<Workspace>> {
+    fn evict_excess(&mut self, max_workspaces: usize, keep_root: &Path) -> Vec<Arc<Workspace>> {
         let mut evicted = Vec::new();
         while self.map.len() > max_workspaces {
-            // Prefer evicting the oldest unsubscribed workspace first.
-            let candidate_pos = self
-                .lru
-                .iter()
-                .position(|p| p != keep_root && !subscribed.contains(p))
-                .or_else(|| self.lru.iter().position(|p| p != keep_root));
+            let candidate_pos = self.lru.iter().position(|p| p != keep_root);
             let Some(pos) = candidate_pos else {
                 break;
             };
@@ -319,6 +310,59 @@ impl WorkspaceRegistry {
         }
         evicted
     }
+}
+
+type Writer = SyncSender<(u8, u32, Vec<u8>)>;
+type WatchState = Arc<Mutex<WatchChanges>>;
+type WatchWake = (PathBuf, WatchState);
+
+struct RootWatch {
+    root_identity: (u64, u64),
+    changes: WatchState,
+    handle: Option<WatcherHandle>,
+}
+
+fn workspace_identity(root: &Path) -> Option<(u64, u64)> {
+    fs::metadata(root)
+        .ok()
+        .filter(|info| info.is_dir())
+        .map(|info| (info.dev(), info.ino()))
+}
+
+impl RootWatch {
+    fn is_degraded(&self) -> bool {
+        self.handle.as_ref().is_none_or(WatcherHandle::is_degraded)
+    }
+
+    fn reason(&self) -> Option<String> {
+        self.handle.as_ref().map_or_else(
+            || Some("filesystem watcher unavailable".into()),
+            WatcherHandle::reason,
+        )
+    }
+
+    fn describe(&self, root: &Path, value: &mut Value) {
+        if workspace_identity(root) != Some(self.root_identity) {
+            value["watchDegraded"] = json!(true);
+            value["watchReason"] = json!("workspace directory generation changed");
+            return;
+        }
+        value["watchDegraded"] = json!(self.is_degraded());
+        if let Some(reason) = self.reason() {
+            value["watchReason"] = json!(reason);
+        }
+    }
+}
+
+#[derive(Default)]
+struct WatchRegistry {
+    active: HashMap<PathBuf, Weak<RootWatch>>,
+    initializing: HashMap<PathBuf, Arc<Mutex<()>>>,
+}
+
+struct RootSubscribers {
+    watch: Arc<RootWatch>,
+    writers: HashMap<u64, Writer>,
 }
 
 pub struct ManagerInner {
@@ -336,12 +380,14 @@ pub struct ManagerInner {
     /// Tokens keyed by `(connection id, client-supplied cancelId)`.
     client_cancel: Mutex<HashMap<(u64, u64), Arc<CancelToken>>>,
     next_conn: AtomicU64,
-    watch_tx: Mutex<Option<Sender<(PathBuf, WatchMsg)>>>,
+    watch_tx: Sender<WatchWake>,
+    watch_roots: Mutex<WatchRegistry>,
+    max_watch_roots: usize,
     /// Change-event subscribers keyed by canonical workspace root, then
     /// `conn_id`. Each value is the bounded writer sender of that connection;
     /// events are `try_send`-ed so a stalled subscriber drops excess events
     /// instead of blocking the reconciler or an RPC handler.
-    change_subs: Mutex<HashMap<PathBuf, HashMap<u64, SyncSender<(u8, u32, Vec<u8>)>>>>,
+    change_subs: Mutex<HashMap<PathBuf, RootSubscribers>>,
     socket_path: Mutex<Option<PathBuf>>,
     pub active_requests: AtomicUsize,
     pending_replies: AtomicUsize,
@@ -360,7 +406,7 @@ impl ManagerInner {
         max_watches: usize,
         idle_exit_ms: u64,
     ) -> Manager {
-        let (tx, rx) = channel::<(PathBuf, WatchMsg)>();
+        let (tx, rx) = channel::<WatchWake>();
         let now = Instant::now();
         let mgr = Arc::new(Self {
             state_dir,
@@ -371,7 +417,14 @@ impl ManagerInner {
             cancel: Mutex::new(HashMap::new()),
             client_cancel: Mutex::new(HashMap::new()),
             next_conn: AtomicU64::new(1),
-            watch_tx: Mutex::new(Some(tx)),
+            watch_tx: tx,
+            watch_roots: Mutex::new(WatchRegistry::default()),
+            max_watch_roots: max_workspaces.max(1)
+                + std::env::var("RIFFET_INDEX_WATCH_ROOTS")
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(16)
+                    .clamp(1, 64),
             change_subs: Mutex::new(HashMap::new()),
             socket_path: Mutex::new(None),
             active_requests: AtomicUsize::new(0),
@@ -381,7 +434,7 @@ impl ManagerInner {
             started: now,
             shutdown: AtomicBool::new(false),
         });
-        let reconciler = Arc::clone(&mgr);
+        let reconciler = Arc::downgrade(&mgr);
         std::thread::Builder::new()
             .name("riffet-index-reconcile".into())
             .spawn(move || reconcile_loop(reconciler, rx))
@@ -403,10 +456,6 @@ impl ManagerInner {
         if let Some(p) = self.socket_path.lock().unwrap().as_ref() {
             let _ = fs::remove_file(p);
         }
-    }
-
-    fn subscribed_roots(&self) -> HashSet<PathBuf> {
-        self.change_subs.lock().unwrap().keys().cloned().collect()
     }
 
     pub fn has_change_subscribers(&self) -> bool {
@@ -455,6 +504,10 @@ impl ManagerInner {
             }
         }
 
+        let watch = self.root_watch(&root).ok();
+        let before_scan = watch
+            .as_ref()
+            .map(|watch| watch.changes.lock().unwrap().log.sequence());
         let scan_res = scan_workspace_paths(&root, Some(&self.state_dir));
         let table = match scan_res {
             Ok(t) => t,
@@ -470,7 +523,6 @@ impl ManagerInner {
                 return Err(crate::AppError::io(e));
             }
         };
-        let dirs = table.directories_vec();
         let index = TrigramIndex::new(&root, &self.state_dir);
         let symbols = SymbolIndex::new(&root, &self.state_dir);
         let ws = Arc::new(Workspace {
@@ -479,7 +531,7 @@ impl ManagerInner {
             table: RwLock::new(Arc::new(table)),
             index,
             symbols,
-            watcher: Mutex::new(None),
+            watcher: Mutex::new(watch.clone()),
             last_used: Mutex::new(Instant::now()),
             last_degraded_sync: Mutex::new(None),
             last_degraded_sync_ms: AtomicU64::new(0),
@@ -487,32 +539,6 @@ impl ManagerInner {
             bg_refresh_in_flight: AtomicBool::new(false),
         });
 
-        // Start the filesystem watcher, forwarding messages to the reconciler.
-        let tx = self.watch_tx.lock().unwrap().clone();
-        if let Some(tx) = tx {
-            let root_for_cb = root.clone();
-            let callback: watcher::WatchCallback = Arc::new(move |msg| {
-                let _ = tx.send((root_for_cb.clone(), msg));
-            });
-            match watcher::spawn_with_state_dir(
-                &root,
-                &dirs,
-                Some(&self.state_dir),
-                self.max_watches,
-                callback,
-            ) {
-                Ok(handle) => *ws.watcher.lock().unwrap() = Some(handle),
-                Err(e) => {
-                    let _ = writeln!(
-                        io::stderr(),
-                        "riffet-index: watcher unavailable for {}: {e}",
-                        root.display()
-                    );
-                }
-            }
-        }
-
-        let subscribed = self.subscribed_roots();
         let evicted = {
             let mut reg = self.registry.lock().unwrap();
             reg.map.insert(root.clone(), Arc::clone(&ws));
@@ -524,9 +550,15 @@ impl ManagerInner {
             {
                 reg.initializing.remove(&root);
             }
-            reg.evict_excess(self.max_workspaces, &root, &subscribed)
+            reg.evict_excess(self.max_workspaces, &root)
         };
         drop(_init_guard);
+        if let Some(watch) = watch {
+            let mut changes = watch.changes.lock().unwrap();
+            if before_scan != Some(changes.log.sequence()) && changes.enqueue(WatchMsg::Rescan) {
+                let _ = self.watch_tx.send((root, Arc::clone(&watch.changes)));
+            }
+        }
         // Drop evicted workspaces (joining their watcher threads) OUTSIDE all locks.
         drop(evicted);
         Ok(ws)
@@ -549,114 +581,192 @@ impl ManagerInner {
         self.next_conn.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Register a connection's writer for change events on one canonical root.
-    /// Checks `conn_closed` under the `change_subs` lock so a disconnecting
-    /// connection can never leak a dead subscriber after its reader exits.
-    pub fn add_change_subscription(
+    fn existing_watch(&self, root: &Path) -> Option<Arc<RootWatch>> {
+        self.watch_roots
+            .lock()
+            .unwrap()
+            .active
+            .get(root)
+            .and_then(Weak::upgrade)
+    }
+
+    fn root_watch(&self, root: &Path) -> Result<Arc<RootWatch>, crate::AppError> {
+        let root_identity = workspace_identity(root)
+            .ok_or_else(|| crate::AppError::not_found("workspace root is not a directory"))?;
+        let same_generation = |watch: Arc<RootWatch>| {
+            if watch.root_identity == root_identity {
+                Ok(watch)
+            } else {
+                Err(crate::AppError::new(
+                    "WORKSPACE_CHANGED",
+                    "workspace directory generation changed",
+                ))
+            }
+        };
+        let initialization = {
+            let mut registry = self.watch_roots.lock().unwrap();
+            if let Some(watch) = registry.active.get(root).and_then(Weak::upgrade) {
+                return same_generation(watch);
+            }
+            registry.active.retain(|_, watch| watch.strong_count() != 0);
+            registry
+                .initializing
+                .retain(|_, gate| Arc::strong_count(gate) > 1);
+            let occupied = registry.active.len()
+                + registry
+                    .initializing
+                    .keys()
+                    .filter(|root| !registry.active.contains_key(*root))
+                    .count();
+            if occupied >= self.max_watch_roots && !registry.initializing.contains_key(root) {
+                return Err(crate::AppError::new(
+                    "WATCH_ROOT_LIMIT",
+                    "Index is already watching its maximum number of roots",
+                ));
+            }
+            Arc::clone(registry.initializing.entry(root.to_owned()).or_default())
+        };
+        let _guard = initialization.lock().unwrap();
+        if let Some(watch) = self.existing_watch(root) {
+            return same_generation(watch);
+        }
+        let changes = Arc::new(Mutex::new(WatchChanges::new()));
+        let notify = Arc::clone(&changes);
+        let tx = self.watch_tx.clone();
+        let watched_root = root.to_owned();
+        let callback: watcher::WatchCallback = Arc::new(move |event| {
+            if notify.lock().unwrap().push(event) {
+                let _ = tx.send((watched_root.clone(), Arc::clone(&notify)));
+            }
+        });
+        let handle =
+            watcher::spawn_recursive(root, Some(&self.state_dir), self.max_watches, callback)
+                .map_err(|error| {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "riffet-index: watcher unavailable for {}: {error}",
+                        root.display()
+                    );
+                })
+                .ok();
+        if workspace_identity(root) != Some(root_identity) {
+            return Err(crate::AppError::new(
+                "WORKSPACE_CHANGED",
+                "workspace directory generation changed during watch setup",
+            ));
+        }
+        let watch = Arc::new(RootWatch {
+            root_identity,
+            changes,
+            handle,
+        });
+        let mut registry = self.watch_roots.lock().unwrap();
+        registry
+            .active
+            .insert(root.to_owned(), Arc::downgrade(&watch));
+        drop(registry);
+        // A first wakeup can have arrived before this watch was published.
+        let _ = self
+            .watch_tx
+            .send((root.to_owned(), Arc::clone(&watch.changes)));
+        Ok(watch)
+    }
+
+    fn add_change_subscription(
         &self,
         root: &Path,
+        watch: Arc<RootWatch>,
         conn_id: u64,
-        tx: SyncSender<(u8, u32, Vec<u8>)>,
+        tx: Writer,
         conn_closed: &AtomicBool,
     ) -> bool {
         let mut subs = self.change_subs.lock().unwrap();
         if conn_closed.load(Ordering::SeqCst) {
             return false;
         }
-        subs.entry(root.to_path_buf())
-            .or_default()
+        subs.entry(root.to_owned())
+            .or_insert_with(|| RootSubscribers {
+                watch,
+                writers: HashMap::new(),
+            })
+            .writers
             .insert(conn_id, tx);
         true
     }
 
-    /// Remove one connection from a single root's subscriber set, pruning the
-    /// root map once empty.
     pub fn remove_change_subscription(&self, root: &Path, conn_id: u64) {
         let mut subs = self.change_subs.lock().unwrap();
-        let prune_empty = match subs.get_mut(root) {
-            Some(map) => {
-                map.remove(&conn_id);
-                map.is_empty()
-            }
-            None => false,
-        };
-        if prune_empty {
-            subs.remove(root);
-        }
+        let empty = subs.get_mut(root).is_some_and(|entry| {
+            entry.writers.remove(&conn_id);
+            entry.writers.is_empty()
+        });
+        let removed = empty.then(|| subs.remove(root));
+        drop(subs);
+        drop(removed);
     }
 
-    /// Mark `conn_closed = true` and remove `conn_id` from every root atomically
-    /// under `change_subs` so in-flight `subscribe_changes` workers cannot
-    /// insert a zombie subscription after disconnect.
+    /// Close subscriptions atomically with respect to in-flight subscribe calls.
+    /// Stop the final root watcher outside `change_subs`.
     pub fn close_connection_subscriptions(&self, conn_id: u64, conn_closed: &AtomicBool) {
         let mut subs = self.change_subs.lock().unwrap();
         conn_closed.store(true, Ordering::SeqCst);
-        let mut empty_roots = Vec::new();
-        for (root, map) in subs.iter_mut() {
-            map.remove(&conn_id);
-            if map.is_empty() {
-                empty_roots.push(root.clone());
-            }
-        }
-        for root in empty_roots {
-            subs.remove(&root);
-        }
+        let empty: Vec<_> = subs
+            .iter_mut()
+            .filter_map(|(root, entry)| {
+                entry.writers.remove(&conn_id);
+                entry.writers.is_empty().then(|| root.clone())
+            })
+            .collect();
+        let removed: Vec<_> = empty.iter().filter_map(|root| subs.remove(root)).collect();
+        drop(subs);
+        drop(removed);
     }
 
-    /// Remove a connection from every root.
     pub fn remove_all_change_subscriptions(&self, conn_id: u64) {
-        let dummy = AtomicBool::new(false);
-        self.close_connection_subscriptions(conn_id, &dummy);
+        self.close_connection_subscriptions(conn_id, &AtomicBool::new(false));
     }
 
-    /// Emit a `workspace_changed` event to every subscriber of `root`.
-    ///
-    /// Sends are non-blocking (`try_send`): a slow/stalled subscriber's queue
-    /// being full drops that event rather than stalling `reconcile_loop` or
-    /// `notify_dirty`. Senders whose writer has gone away are pruned.
-    pub fn emit_workspace_changed(&self, root: &Path, kind: &str, paths: Option<&[String]>) {
-        let mut payload = json!({
-            "event": "workspace_changed",
-            "root": root.display().to_string(),
-            "kind": kind,
-        });
-        if let Some(paths) = paths {
-            // Bound the wire payload; the full list is already reflected in
-            // the updated table/index that clients re-query.
-            let capped: Vec<&String> = paths.iter().take(256).collect();
-            if let Some(obj) = payload.as_object_mut() {
-                obj.insert("paths".to_string(), json!(capped));
-                obj.insert("truncated".to_string(), json!(paths.len() > 256));
+    fn emit_workspace_changed(
+        &self,
+        root: &Path,
+        watch: &RootWatch,
+        kind: &str,
+        paths: Option<&[String]>,
+        already_recorded: bool,
+    ) {
+        let mut payload = json!({"event":"workspace_changed","root":root,"kind":kind});
+        {
+            let mut changes = watch.changes.lock().unwrap();
+            if already_recorded {
+                changes.log.stamp(&mut payload);
+            } else {
+                changes.log.append(paths, &mut payload);
             }
+        }
+        if let Some(paths) = paths {
+            payload["paths"] = json!(paths.iter().take(256).collect::<Vec<_>>());
+            payload["truncated"] = json!(paths.len() > 256);
         }
         let payload = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
         if payload.len() > protocol::MAX_FRAME_PAYLOAD {
             return;
         }
-
         let mut subs = self.change_subs.lock().unwrap();
-        let mut empty_roots = Vec::new();
-        if let Some(map) = subs.get_mut(root) {
-            let mut disconnected = Vec::new();
-            for (conn_id, tx) in map.iter() {
-                match tx.try_send((protocol::KIND_EVT_JSON, 0, payload.clone())) {
-                    Ok(()) => {}
-                    // Receiver gone (writer thread exited): prune. A full
-                    // queue only drops this event; the subscriber stays.
-                    Err(TrySendError::Disconnected(_)) => disconnected.push(*conn_id),
-                    Err(TrySendError::Full(_)) => {}
-                }
+        let empty = subs.get_mut(root).is_some_and(|entry| {
+            if !std::ptr::eq(entry.watch.as_ref(), watch) {
+                return false;
             }
-            for conn_id in disconnected {
-                map.remove(&conn_id);
-            }
-            if map.is_empty() {
-                empty_roots.push(root.to_path_buf());
-            }
-        }
-        for root in empty_roots {
-            subs.remove(&root);
-        }
+            entry.writers.retain(|_, writer| {
+                !matches!(
+                    writer.try_send((protocol::KIND_EVT_JSON, 0, payload.clone())),
+                    Err(TrySendError::Disconnected(_))
+                )
+            });
+            entry.writers.is_empty()
+        });
+        let removed = empty.then(|| subs.remove(root));
+        drop(subs);
+        drop(removed);
     }
 
     /// Register the token for a frame on a specific connection.
@@ -725,41 +835,20 @@ impl ManagerInner {
         }
     }
 
-    /// Evict every unsubscribed warm workspace (idle trim): drops tables, mmaps
-    /// and watchers outside the registry lock, while preserving workspaces with
-    /// active `subscribe_changes` listeners.
+    /// Evict search tables and their share of each root watch. Subscribers keep their own share.
     pub fn evict_all(&self) -> usize {
-        let subscribed = self.subscribed_roots();
-        let evicted: Vec<Arc<Workspace>> = {
-            let mut reg = self.registry.lock().unwrap();
-            let to_remove: Vec<PathBuf> = reg
-                .map
-                .keys()
-                .filter(|k| !subscribed.contains(*k))
-                .cloned()
-                .collect();
-            let mut out = Vec::with_capacity(to_remove.len());
-            for root in to_remove {
-                if let Some(ws) = reg.map.remove(&root) {
-                    out.push(ws);
-                }
-                reg.lru.retain(|p| p != &root);
-            }
-            out
-        };
-        let n = evicted.len();
-        drop(evicted);
-        n
-    }
-
-    /// Unconditionally evict every workspace (used during daemon shutdown).
-    fn evict_all_force(&self) {
-        let evicted: Vec<Arc<Workspace>> = {
+        let evicted: Vec<_> = {
             let mut reg = self.registry.lock().unwrap();
             reg.lru.clear();
             reg.map.drain().map(|(_, ws)| ws).collect()
         };
-        drop(evicted);
+        evicted.len()
+    }
+
+    fn evict_all_force(&self) {
+        let subscribers = std::mem::take(&mut *self.change_subs.lock().unwrap());
+        self.evict_all();
+        drop(subscribers);
     }
 
     /// Pressure trim: keep only the most-recently-used workspace (dropping
@@ -771,12 +860,8 @@ impl ManagerInner {
             let mut out = Vec::new();
             match keep {
                 Some(root) => {
-                    let to_remove: Vec<PathBuf> = reg
-                        .map
-                        .keys()
-                        .filter(|k| *k != &root)
-                        .cloned()
-                        .collect();
+                    let to_remove: Vec<PathBuf> =
+                        reg.map.keys().filter(|k| *k != &root).cloned().collect();
                     for k in to_remove {
                         if let Some(ws) = reg.map.remove(&k) {
                             out.push(ws);
@@ -826,16 +911,20 @@ impl ManagerInner {
                 .map(|(k, v)| (k.clone(), Arc::clone(v)))
                 .collect()
         };
-        let mut watch_count = 0usize;
+        let watch_count = self
+            .watch_roots
+            .lock()
+            .unwrap()
+            .active
+            .values()
+            .filter(|watch| watch.strong_count() != 0)
+            .count();
         let details: Vec<Value> = workspaces
             .iter()
             .map(|(root, ws)| {
                 let table = ws.table_snapshot();
                 let watcher = ws.watcher.lock().unwrap();
-                if watcher.is_some() {
-                    watch_count += 1;
-                }
-                let degraded = watcher.as_ref().map(|w| w.is_degraded()).unwrap_or(false);
+                let degraded = watcher.as_ref().is_none_or(|w| w.is_degraded());
                 let reason = watcher.as_ref().and_then(|w| w.reason());
                 drop(watcher);
                 let mut item = json!({
@@ -914,7 +1003,7 @@ fn native_index_status(ws: &Workspace) -> Value {
     let (watch_degraded, watch_reason) = {
         let watcher = ws.watcher.lock().unwrap();
         (
-            watcher.as_ref().map(|w| w.is_degraded()).unwrap_or(false),
+            watcher.as_ref().is_none_or(|w| w.is_degraded()),
             watcher.as_ref().and_then(|w| w.reason()),
         )
     };
@@ -958,79 +1047,62 @@ fn native_index_status(ws: &Workspace) -> Value {
     value
 }
 
-fn reconcile_loop(mgr: Manager, rx: std::sync::mpsc::Receiver<(PathBuf, WatchMsg)>) {
-    let mut deferred: VecDeque<(PathBuf, WatchMsg)> = VecDeque::new();
-    loop {
-        let (root, msg) = match deferred.pop_front() {
-            Some(item) => item,
-            None => match rx.recv() {
-                Ok(item) => item,
-                Err(_) => break,
-            },
-        };
+fn reconcile_loop(manager: Weak<ManagerInner>, rx: std::sync::mpsc::Receiver<WatchWake>) {
+    while let Ok((root, changes)) = rx.recv() {
+        let Some(mgr) = manager.upgrade() else { break };
         if mgr.shutdown.load(Ordering::SeqCst) {
             break;
         }
-        if !root.exists() {
-            mgr.evict(&root);
+        let Some(watch) = mgr
+            .existing_watch(&root)
+            .filter(|watch| Arc::ptr_eq(&watch.changes, &changes))
+        else {
+            // A watcher can enqueue initial events before registration publishes its handle.
             continue;
-        }
-        let ws = match mgr.registry.lock().unwrap().map.get(&root).cloned() {
-            Some(ws) => ws,
-            None => continue,
         };
-        match msg {
+        let Some(event) = changes.lock().unwrap().take() else {
+            continue;
+        };
+        let ws = mgr.registry.lock().unwrap().map.get(&root).cloned();
+        match event {
             WatchMsg::Dirty(paths) => {
-                let mut safe_paths = Vec::with_capacity(paths.len());
-                let mut upserts = Vec::new();
-                let mut removes = Vec::new();
-                for raw in &paths {
-                    let cleaned = raw.replace('\\', "/");
-                    let Some(norm) = normalize_rel(&cleaned) else {
-                        continue;
-                    };
-                    let owned = norm.to_string();
-                    if is_regular_file_within(&root, &owned) {
-                        upserts.push(owned.clone());
-                    } else {
-                        removes.push(owned.clone());
+                if let Some(ws) = ws {
+                    let mut upserts = Vec::new();
+                    let mut removes = Vec::new();
+                    for path in &paths {
+                        if is_regular_file_within(&root, path) {
+                            upserts.push(path.clone());
+                        } else {
+                            removes.push(path.clone());
+                        }
                     }
-                    safe_paths.push(owned);
+                    ws.update_table_changes(&upserts, &removes);
+                    if ws.index.is_ready() {
+                        ws.index.apply_dirty_files(&root, &paths);
+                    }
+                    if ws.symbols.is_ready() {
+                        ws.symbols.apply_dirty_files(&root, &paths);
+                    }
                 }
-                if safe_paths.is_empty() {
-                    continue;
-                }
-                ws.update_table_changes(&upserts, &removes);
-                if ws.index.is_ready() {
-                    ws.index.apply_dirty_files(&root, &safe_paths);
-                }
-                if ws.symbols.is_ready() {
-                    ws.symbols.apply_dirty_files(&root, &safe_paths);
-                }
-                mgr.emit_workspace_changed(&root, "dirty", Some(&safe_paths));
+                mgr.emit_workspace_changed(&root, &watch, "dirty", Some(&paths), true);
             }
             WatchMsg::Rescan => {
-                // Coalesce any back-to-back queued Rescan/Dirty events for the
-                // same root while preserving events for other workspaces.
-                while let Ok((next_root, next_msg)) = rx.try_recv() {
-                    if next_root != root {
-                        deferred.push_back((next_root, next_msg));
+                if workspace_identity(&root) != Some(watch.root_identity) {
+                    mgr.evict(&root);
+                } else if let Some(ws) = ws {
+                    if let Ok(scanned) = scan_workspace_paths(&root, Some(&mgr.state_dir)) {
+                        let table = Arc::new(scanned);
+                        *ws.table.write().unwrap() = Arc::clone(&table);
+                        if ws.index.is_ready() && !ws.index.refresh_git_overlay(&table) {
+                            let _ = ws.index.rebuild(&table);
+                        }
+                        if ws.symbols.is_ready() && !ws.symbols.refresh_git_overlay(&table) {
+                            let _ = ws.symbols.rebuild_for_rescan(&table);
+                        }
+                        *ws.last_degraded_sync.lock().unwrap() = Some(Instant::now());
                     }
                 }
-                deferred.retain(|(r, _)| r != &root);
-
-                if let Ok(scanned) = scan_workspace_paths(&root, Some(&mgr.state_dir)) {
-                    let table = Arc::new(scanned);
-                    *ws.table.write().unwrap() = Arc::clone(&table);
-                    if ws.index.is_ready() && !ws.index.refresh_git_overlay(&table) {
-                        let _ = ws.index.rebuild(&table);
-                    }
-                    if ws.symbols.is_ready() && !ws.symbols.refresh_git_overlay(&table) {
-                        let _ = ws.symbols.rebuild_for_rescan(&table);
-                    }
-                    *ws.last_degraded_sync.lock().unwrap() = Some(Instant::now());
-                    mgr.emit_workspace_changed(&root, "rescan", None);
-                }
+                mgr.emit_workspace_changed(&root, &watch, "rescan", None, true);
             }
         }
     }
@@ -1279,7 +1351,10 @@ fn dispatch_request(
                 index_fresh = ws.ensure_fresh_for_index();
             }
             let candidates = if use_index && index_fresh {
-                match ws.index.candidate_set(&sr.query, sr.regex, sr.case_sensitive) {
+                match ws
+                    .index
+                    .candidate_set(&sr.query, sr.regex, sr.case_sensitive)
+                {
                     Ok(c) => c,
                     Err(SearchError::InvalidQuery(m)) => return err("INVALID_QUERY", m),
                     Err(SearchError::Io(m)) => return err("IO_ERROR", m),
@@ -1331,8 +1406,12 @@ fn dispatch_request(
             };
             drop(table);
 
-            let trigram_err = trigram_result.as_ref().and_then(|r| r.as_ref().err().cloned());
-            let symbol_err = symbol_result.as_ref().and_then(|r| r.as_ref().err().cloned());
+            let trigram_err = trigram_result
+                .as_ref()
+                .and_then(|r| r.as_ref().err().cloned());
+            let symbol_err = symbol_result
+                .as_ref()
+                .and_then(|r| r.as_ref().err().cloned());
             if let Some(e) = trigram_err.clone().or_else(|| symbol_err.clone()) {
                 let mut value = native_index_status(&ws);
                 if let Some(obj) = value.as_object_mut() {
@@ -1455,7 +1534,9 @@ fn dispatch_request(
                 ws.symbols.apply_dirty_files(&ws.root, &all_safe);
             }
             if !all_safe.is_empty() {
-                mgr.emit_workspace_changed(&ws.root, "dirty", Some(&all_safe));
+                if let Some(watch) = mgr.existing_watch(&ws.root) {
+                    mgr.emit_workspace_changed(&ws.root, &watch, "dirty", Some(&all_safe), false);
+                }
             }
             let status = ws.index.status();
             json!({
@@ -1468,38 +1549,49 @@ fn dispatch_request(
             })
         }
 
-        "subscribe_changes" => {
-            let root = match s(req, &["root"]) {
-                Some(r) => r,
-                None => return err("INVALID_REQUEST", "missing root"),
+        "changes_since" => {
+            let Some(root) = s(req, &["root"]) else {
+                return err("INVALID_REQUEST", "missing root");
             };
-            // Ensures the workspace exists (and its watcher is started) before
-            // registering the subscription against the canonical root.
-            let ws = match mgr.workspace(root) {
-                Ok(ws) => ws,
+            let canonical = crate::paths::absolute_normalize(Path::new(root));
+            let Some(watch) = mgr.existing_watch(&canonical) else {
+                return json!({"ok":true,"rescan":true,"watchDegraded":true,"watchReason":"workspace watcher is not active"});
+            };
+            let mut response = watch.changes.lock().unwrap().log.since(req);
+            watch.describe(&canonical, &mut response);
+            if response["watchDegraded"] == true {
+                response["rescan"] = json!(true);
+                response
+                    .as_object_mut()
+                    .expect("object response")
+                    .remove("paths");
+            }
+            response
+        }
+
+        "subscribe_changes" => {
+            let Some(root) = s(req, &["root"]) else {
+                return err("INVALID_REQUEST", "missing root");
+            };
+            let root = crate::paths::absolute_normalize(Path::new(root));
+            if !root.is_dir() {
+                return err("NOT_FOUND", "workspace root is not a directory");
+            }
+            let watch = match mgr.root_watch(&root) {
+                Ok(watch) => watch,
                 Err(e) => return err(&e.code, e.message),
             };
-            let subscribed =
-                mgr.add_change_subscription(&ws.root, conn_id, writer.clone(), conn_closed);
-            let (watch_degraded, watch_reason) = {
-                let watcher = ws.watcher.lock().unwrap();
-                (
-                    watcher.as_ref().map(|w| w.is_degraded()).unwrap_or(false),
-                    watcher.as_ref().and_then(|w| w.reason()),
-                )
-            };
-            let mut out = json!({
-                "ok": true,
-                "subscribed": subscribed,
-                "root": ws.root.display().to_string(),
-                "watchDegraded": watch_degraded,
-            });
-            if let Some(reason) = watch_reason {
-                if let Some(obj) = out.as_object_mut() {
-                    obj.insert("watchReason".to_string(), json!(reason));
-                }
-            }
-            out
+            let subscribed = mgr.add_change_subscription(
+                &root,
+                Arc::clone(&watch),
+                conn_id,
+                writer.clone(),
+                conn_closed,
+            );
+            let mut response = json!({"ok":true,"subscribed":subscribed,"root":root});
+            watch.changes.lock().unwrap().log.stamp(&mut response);
+            watch.describe(&root, &mut response);
+            response
         }
 
         "unsubscribe_changes" => {
@@ -1512,25 +1604,30 @@ fn dispatch_request(
             json!({ "ok": true, "unsubscribed": true })
         }
 
-        "outline" => {
-            let root = match s(req, &["root"]) {
-                Some(r) => r,
-                None => return err("INVALID_REQUEST", "missing root"),
+        "outline" | "outline_text" => {
+            let Some(path) = s(req, &["path", "file"]) else {
+                return err("INVALID_REQUEST", "missing path");
             };
-            let path = match s(req, &["path", "file"]) {
-                Some(p) => p,
-                None => return err("INVALID_REQUEST", "missing path"),
+            let outline = if op == "outline_text" {
+                let Some(text) = s(req, &["text"]) else {
+                    return err("INVALID_REQUEST", "missing text");
+                };
+                symbols::outline_text(path, text)
+            } else {
+                let Some(root) = s(req, &["root"]) else {
+                    return err("INVALID_REQUEST", "missing root");
+                };
+                mgr.workspace(root)
+                    .map(|workspace| symbols::outline_file(&workspace.root, path))
             };
-            let ws = match mgr.workspace(root) {
-                Ok(ws) => ws,
-                Err(e) => return err(&e.code, e.message),
-            };
-            let outline = symbols::outline_file(&ws.root, path);
-            let mut value = serde_json::to_value(&outline).unwrap_or_else(|_| json!({}));
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert("ok".to_string(), json!(true));
+            match outline {
+                Ok(outline) => {
+                    let mut response = serde_json::to_value(outline).unwrap_or_else(|_| json!({}));
+                    response["ok"] = json!(true);
+                    response
+                }
+                Err(error) => err(&error.code, error.message),
             }
-            value
         }
 
         "symbol_search" => {
@@ -1670,7 +1767,7 @@ fn dispatch_request(
         "trim" => {
             let reason = s(req, &["reason"]).unwrap_or("");
             match reason {
-                // Idle: release unsubscribed warm workspaces (tables/mmaps/watchers).
+                // Idle: release search tables and unshared root watchers.
                 "idle" => {
                     let evicted = mgr.evict_all();
                     crate::trigram::release_allocator_memory();
@@ -2129,3 +2226,183 @@ pub fn build_index_for_cli(root: &Path, state_dir: &Path) -> crate::Result<()> {
 // Silence unused import warning for CodeModule in some build configs.
 #[allow(dead_code)]
 fn _use_module_type(_m: CodeModule) {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod watch_tests {
+    use super::*;
+
+    struct WatchFixture(PathBuf);
+
+    impl Drop for WatchFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn recursive_watch_resumes_after_ignore_changes_and_directory_moves() {
+        let fixture = WatchFixture(std::env::temp_dir().join(format!(
+            "riffet-index-watch-rebuild-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        )));
+        let root = &fixture.0;
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join(".ignore"), "nested/\n").unwrap();
+        let (send, events) = std::sync::mpsc::channel();
+        let watch = watcher::spawn_recursive(
+            root,
+            None,
+            1024,
+            Arc::new(move |event| {
+                let _ = send.send(event);
+            }),
+        )
+        .unwrap();
+        assert!(!watch.is_degraded(), "{:?}", watch.reason());
+        let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        fs::remove_file(root.join(".ignore")).unwrap();
+        assert!(matches!(next(), WatchMsg::Rescan));
+        assert!(!watch.is_degraded(), "{:?}", watch.reason());
+        fs::write(root.join("nested/f.txt"), "first").unwrap();
+        assert!(matches!(next(), WatchMsg::Dirty(paths) if paths == ["nested/f.txt"]));
+
+        fs::rename(root.join("nested"), root.join("renamed")).unwrap();
+        assert!(matches!(next(), WatchMsg::Rescan));
+        assert!(!watch.is_degraded(), "{:?}", watch.reason());
+        fs::write(root.join("renamed/f.txt"), "second").unwrap();
+        assert!(matches!(next(), WatchMsg::Dirty(paths) if paths == ["renamed/f.txt"]));
+    }
+
+    #[test]
+    fn subscribed_roots_survive_search_cache_pressure_and_release_after_disconnect() {
+        let fixture = WatchFixture(std::env::temp_dir().join(format!(
+            "riffet-index-watch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        )));
+        fs::create_dir(&fixture.0).unwrap();
+        let state_dir = fixture.0.join("state");
+        fs::create_dir(&state_dir).unwrap();
+        let mgr = ManagerInner::new(state_dir, 4, 1024, 0);
+        let (writer, events) = sync_channel(1);
+        let closed = AtomicBool::new(false);
+        let roots: Vec<_> = (0..5)
+            .map(|id| fixture.0.join(format!("root-{id}")))
+            .collect();
+        let mut start = HashMap::new();
+        for root in &roots {
+            fs::create_dir_all(root.join("nested")).unwrap();
+            let watch = mgr.root_watch(root).unwrap();
+            assert!(!watch.is_degraded(), "{:?}", watch.reason());
+            assert!(mgr.add_change_subscription(
+                root,
+                Arc::clone(&watch),
+                1,
+                writer.clone(),
+                &closed
+            ));
+            let mut stamp = json!({});
+            watch.changes.lock().unwrap().log.stamp(&mut stamp);
+            start.insert(root.clone(), stamp);
+            let warm = mgr.workspace(root.to_str().unwrap()).unwrap();
+            let search_watch = warm.watcher.lock().unwrap();
+            assert!(Arc::ptr_eq(&watch, search_watch.as_ref().unwrap()));
+        }
+        assert!(mgr.registry.lock().unwrap().map.len() <= 4);
+        assert_eq!(mgr.snapshot_status()["watchCount"], 5);
+        assert_eq!(mgr.evict_all(), 4);
+        assert_eq!(mgr.snapshot_status()["watchCount"], 5);
+        for root in &roots {
+            let count = if root == &roots[0] { 257 } else { 1 };
+            for index in 0..count {
+                fs::write(root.join(format!("nested/blob-{index}.bin")), [0, 1, 2]).unwrap();
+            }
+        }
+        // Keep the event queue full to exercise replay independently of notification delivery.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let counts: Vec<_> = roots
+                .iter()
+                .map(|root| {
+                    let watch = mgr.existing_watch(root).unwrap();
+                    let cursor = &start[root];
+                    let response =
+                        watch.changes.lock().unwrap().log.since(
+                            &json!({"generation":cursor["generation"],"after":cursor["seq"]}),
+                        );
+                    assert_eq!(response["rescan"], false);
+                    response["paths"].as_array().unwrap().len()
+                })
+                .collect();
+            if counts == [257, 1, 1, 1, 1] {
+                break;
+            }
+            assert!(Instant::now() < deadline, "replay counts: {counts:?}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(events.recv_timeout(Duration::from_secs(1)).is_ok());
+        let moved = fixture.0.join("replaced-root");
+        fs::rename(&roots[0], moved).unwrap();
+        fs::create_dir(&roots[0]).unwrap();
+        let mut status = json!({});
+        let watch = mgr.existing_watch(&roots[0]).unwrap();
+        watch.describe(&roots[0], &mut status);
+        assert_eq!(status["watchDegraded"], true);
+        assert_eq!(
+            mgr.root_watch(&roots[0]).err().unwrap().code,
+            "WORKSPACE_CHANGED"
+        );
+        drop(watch);
+        mgr.close_connection_subscriptions(1, &closed);
+        assert!(closed.load(Ordering::SeqCst));
+        assert!(!mgr.has_change_subscribers());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while mgr.snapshot_status()["watchCount"] != 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+#[cfg(test)]
+mod outline_text_tests {
+    use super::*;
+
+    #[test]
+    fn outlines_historical_text_without_a_workspace() {
+        let manager = ManagerInner::new(PathBuf::from("/unused"), 4, 1024, 0);
+        let (writer, _events) = sync_channel(1);
+        let call = |path: &str, text: &str| {
+            handle_request(
+                &manager,
+                &json!({"op":"outline_text","path":path,"text":text}),
+                1,
+                &CancelToken::new(),
+                &writer,
+            )
+        };
+        let outline = call(
+            "missing/history.ts",
+            "export function historical() {\n  return 1;\n}\nconst value = 2;\n",
+        );
+        assert_eq!(outline["ok"], true, "{outline}");
+        assert_eq!(outline["path"], "missing/history.ts");
+        assert_eq!(outline["items"][0]["name"], "historical");
+        assert_eq!(outline["items"][0]["line"], 1);
+        assert_eq!(outline["items"][0]["endLine"], 3);
+        assert_eq!(outline["items"][1]["line"], 4);
+        assert!(outline["items"][1].get("endLine").is_none());
+        assert_eq!(call("../history.ts", "const x = 1;")["code"], "PATH_DENIED");
+        assert_eq!(
+            call(
+                "history.ts",
+                &"a".repeat(symbols::MAX_SYMBOL_FILE_BYTES as usize + 1)
+            )["code"],
+            "OUTLINE_LIMIT"
+        );
+        assert_eq!(manager.snapshot_status()["workspaces"], 0);
+        assert_eq!(manager.snapshot_status()["watchCount"], 0);
+    }
+}

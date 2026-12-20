@@ -102,6 +102,9 @@ if [[ "${RIFFET_BUNDLE_SERVER:-NO}" == "YES" ]]; then
   if [[ -x "$DEST/bin/riffet-mux" ]]; then
     sign "$DEST/bin/riffet-mux"
   fi
+  if [[ -x "$DEST/bin/riffet-changes" ]]; then
+    sign "$DEST/bin/riffet-changes"
+  fi
   if [[ -x "$DEST/bin/riffet-index" ]]; then
     sign "$DEST/bin/riffet-index"
   fi

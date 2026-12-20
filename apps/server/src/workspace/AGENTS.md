@@ -31,6 +31,10 @@ verify:
 
 ## 外部行为
 
+- `recording.ts` 按项目范围和活跃程度分配文件历史记录。项目归档时停止，恢复时沿用排除设置。嵌套项目的范围改变时要同时更新父项目的采集范围。
+
+- 文件历史直接订阅 Index 的变更区间。用 `index-engine.ts#WorkspaceIndexEngine` 握手即可启动宿主，订阅不占搜索缓存。历史符号只解析指定版本的正文。
+
 - 项目成员的 memory 和 files 目录只在文件路由核对项目绑定后按项目外设置只读放行。经服务器链接不授予成员访问权。
 
 - 普通文件分块写入由 `attachment-uploads.ts#AttachmentUploads` 管理。大文件只通过 `readAttachmentMetadata` 取得已校验路径，下载按范围读取，交付给 CLI 时复制到带原文件名的路径。`readAttachment` 只给需要完整字节的操作，保留 24 MiB 上限。

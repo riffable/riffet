@@ -373,6 +373,26 @@ msgid "error.CAPABILITY_REQUIRED"
 msgstr "这台设备没有权限做这项操作"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_BUSY"
+msgstr "文件历史已达到并发上限"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_IDENTICAL"
+msgstr "两个版本中的文件相同"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_INVALID_RECEIPT"
+msgstr "无法确认保存的文件版本"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_UNAVAILABLE"
+msgstr "文件版本服务不可用"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
 msgstr "找不到这个机器人账号"
@@ -788,6 +808,21 @@ msgid "error.DELETE_UNRECOVERABLE"
 msgstr "它太大，删除后无法撤销"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_BASE_CHANGED"
+msgstr "两次交付的起点不同"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_NO_BASE"
+msgstr "缺少工作树创建时的提交"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_STALE"
+msgstr "源版本或目标已变化，请重新核对改动"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CALL_CLOSED"
 msgstr "这个设备调用已结束，无法再提交结果"
@@ -1088,6 +1123,11 @@ msgid "error.FILE_EXISTS"
 msgstr "已有同名的文件或文件夹"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FILE_HISTORY_CHANGED"
+msgstr "文件历史设置已更改，请重新加载"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.FILE_NOT_EDITABLE"
 msgstr "只能编辑 UTF-8 文本文件"
@@ -1126,6 +1166,11 @@ msgstr "这条稍后发送不能编辑或手动运行，请取消后重新设置
 #: ../../i18n/errors/sessions.json
 msgid "error.FOLLOW_UP_SETTLED"
 msgstr "这条稍后发送已经执行或已取消"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FRAME_TOO_LARGE"
+msgstr "内容超过单次传输上限"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
@@ -1291,6 +1336,11 @@ msgstr "请在 Grok Build 终端中运行这条命令。"
 #: ../../i18n/errors/settings.json
 msgid "error.ICON_NOT_PORTABLE"
 msgstr "该图标无法转换为矢量路径，当前端不能绘制"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.INCOMPLETE_DELIVERY"
+msgstr "交付版本不完整，无法合并"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2531,6 +2581,11 @@ msgstr "这个仓库已有工作树合并正在进行，请完成后再试"
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_RECOVERY_FAILED"
 msgstr "合并失败且 Git 无法恢复目标工作树，请先处理该工作树后重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.MERGE_RECOVERY_REQUIRED"
+msgstr "上次合并中断，请先检查仓库状态"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
@@ -4818,6 +4873,26 @@ msgid "error.UNAUTHENTICATED"
 msgstr "请先登录后再操作"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_GIT_CONFLICT"
+msgstr "文件已暂存或存在冲突，无法撤销"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_INCOMPLETE"
+msgstr "部分文件缺少可撤销的连续文本记录"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_PARTIAL"
+msgstr "部分文件有新改动，原文保留在检查点中"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_RECOVERY_REQUIRED"
+msgstr "请先在文件历史中处理上次中断的撤销"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_ACTION"
 msgstr "未知操作"
@@ -4851,6 +4926,11 @@ msgstr "目录路径不安全，已停止操作"
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr "回复还在生成，结束后再收藏"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNSUPPORTED_DELIVERY_PATH"
+msgstr "交付包含无法保存的路径"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json

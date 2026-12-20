@@ -6,9 +6,29 @@ import kotlinx.serialization.Serializable
 import riffet.cache.SyncWindow
 import riffet.contracts.SyncLane
 import riffet.contracts.LaneFind
+import riffet.contracts.SessionOutputDiff
+import riffet.contracts.SessionOutputsSummary
 import riffet.contracts.SyncOutline
 import riffet.contracts.TimelineChanges
 import riffet.contracts.TimelinePage
+
+@Throws(Exception::class)
+suspend fun RiffetApi.sessionOutputs(id: String, lane: String? = null, turn: String? = null): SessionOutputsSummary =
+    get(
+        "/api/v3/sessions/${id.enc()}/outputs",
+        listOfNotNull(lane?.let { "lane" to it }, turn?.let { "turn" to it }),
+    ).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.sessionOutputDiff(id: String, path: String, lane: String? = null, turn: String? = null): SessionOutputDiff? =
+    try {
+        get(
+            "/api/v3/sessions/${id.enc()}/outputs/diff",
+            listOfNotNull("path" to path, lane?.let { "lane" to it }, turn?.let { "turn" to it }),
+        ).decode<SessionOutputDiff>()
+    } catch (error: RiffetHttpException) {
+        if (error.status == 404) null else throw error
+    }
 
 /*
  * Sync protocol v3 (docs/SYNC-V3.md, 传输): the lane stream, and the pages, changes and outline the

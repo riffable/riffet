@@ -19,6 +19,9 @@
 
 | 功能 | Web | Mac | iOS | Android | 参考位置 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- |
+| 按文件路径查历史、选择部分文件或一段修改撤销、从产出列表按回合筛选 | done | todo | todo | todo | `docs/RIFFET-CHANGES.md` | 2026-12-21 |
+| 按版本新建项目、回合与交付的多文件撤销和中断恢复 | done | todo | todo | todo | `docs/RIFFET-CHANGES.md` | 2026-12-21 |
+| Agent 协作的工作树版本审阅、返工比较和合并前核对 | done | todo | todo | todo | `docs/WORKFLOW-EXECUTION.md` | 2026-12-21 |
 | Agent 协作的会话入口、进度、参与者会话和人工决定 | done | todo | todo | todo | `docs/AGENT-WORKFLOW.md` | 2026-12-18 |
 | 多参与者聊天室与 `<room_*>` 上下文折叠 | done | done | todo | todo | `apps/web/src/app/session/roomTimeline.ts` | 2026-12-18 |
 | 已有会话跨提供商切换模型家族与跨提供商搜索 | done | done | todo | todo | `apps/web/src/app/session/ModelPicker.tsx` | 2026-12-18 |

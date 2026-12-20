@@ -29,6 +29,7 @@ import riffet.ui.timeline.activityElapsedMs
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -63,6 +64,7 @@ import riffet.contracts.NativeActivity
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.Session
+import riffet.contracts.SessionOutputDiff
 import riffet.contracts.SessionState
 import riffet.core.SubagentEntry
 import riffet.core.SubagentState
@@ -70,6 +72,7 @@ import riffet.core.subagentEntries
 import riffet.shared.isAssistant
 import riffet.shared.nativeSetModel
 import riffet.shared.RiffetApi
+import riffet.shared.sessionOutputDiff
 import riffet.shared.SessionLane
 import riffet.shared.SessionUpdate
 import riffet.ui.page.LocalRiffetSnackbar
@@ -115,6 +118,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.localizedAppearanceTitle
 import riffet.ui.timeline.StatusDot
+import riffet.ui.timeline.DiffBlock
 import riffet.ui.timeline.activityDock
 import riffet.ui.timeline.activityView
 import riffet.ui.timeline.platformNowMillis
@@ -181,6 +185,7 @@ internal fun SessionDetailsPane(
     val connection by store.connection.collectAsState()
     val blockage by store.blockage.collectAsState()
     val outputs by store.outputs.collectAsState()
+    var outputPath by remember(api, session.id) { mutableStateOf<String?>(null) }
     val context by store.context.collectAsState()
     val sessionMarks = marks?.bySession?.collectAsState()?.value?.get(current.id).orEmpty()
     var contextOpen by remember(current.id) { mutableStateOf(false) }
@@ -388,7 +393,8 @@ internal fun SessionDetailsPane(
                                     Text(stats, style = diffStyle, maxLines = 1, softWrap = false)
                                 }) else null,
                                 onClick = {
-                                    if (onOpenFile != null) onOpenFile(file.path, null)
+                                    if (api != null && file.hasSnapshotDiff == true) outputPath = file.path
+                                    else if (onOpenFile != null) onOpenFile(file.path, null)
                                     else onOpenGit?.invoke()
                                 },
                             )
@@ -665,6 +671,71 @@ internal fun SessionDetailsPane(
                     onOpenCall(launched)
                 },
             )
+        }
+    }
+
+    outputPath?.let { path ->
+        if (api != null) SessionOutputSheet(
+            api = api, sessionId = session.id, path = path,
+            onDismiss = { outputPath = null },
+            onOpenGit = onOpenGit,
+            onOpenFile = onOpenFile,
+        )
+    }
+}
+
+@Composable
+private fun SessionOutputSheet(
+    api: RiffetApi,
+    sessionId: String,
+    path: String,
+    onDismiss: () -> Unit,
+    onOpenGit: (() -> Unit)?,
+    onOpenFile: ((String, Int?) -> Unit)?,
+) {
+    val response by produceState<Result<SessionOutputDiff?>?>(null, api, sessionId, path) {
+        value = try {
+            Result.success(api.sessionOutputDiff(sessionId, path))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
+    }
+    val diff = response?.getOrNull()
+    val segments = diff?.displaySegments.orEmpty()
+    var index by remember(api, sessionId, path) { mutableStateOf(0) }
+    val segment = segments.getOrNull(index)
+    PaneMoreSheet(
+        title = path.substringAfterLast('/'),
+        meta = path.substringBeforeLast('/', "").ifBlank { null },
+        mark = { PaneIcon(RiffetIcons.FileText) },
+        onDismiss = onDismiss,
+    ) { act ->
+        if (segments.size > 1) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RiffetTextButton(onClick = { index-- }, enabled = index > 0) { Text(stringResource(Res.string.session_find_previous)) }
+                Text("${index + 1} / ${segments.size}", style = LocalRiffetTypography.current.caption)
+                RiffetTextButton(onClick = { index++ }, enabled = index + 1 < segments.size) { Text(stringResource(Res.string.session_find_next)) }
+            }
+        }
+        val before = segment?.before
+        val after = segment?.after
+        when {
+            response == null -> Spinner()
+            segment?.binary == true -> PaneRow(title = stringResource(Res.string.git_binary))
+            before != null && after != null -> DiffBlock(path, before, after, 0, 0) { selectedPath, line ->
+                onOpenFile?.let { act { it(selectedPath, line) } }
+            }
+            else -> PaneRow(title = stringResource(Res.string.git_diff_failed))
+        }
+        if (diff?.incomplete == true && before != null) {
+            PaneRow(title = stringResource(Res.string.session_output_partial))
+        }
+        if (onOpenGit != null) {
+            PaneRow(title = stringResource(Res.string.session_changes), chevron = true, onClick = { act(onOpenGit) })
+        } else if (onOpenFile != null && segment == null && response != null) {
+            PaneRow(title = stringResource(Res.string.session_files), chevron = true, onClick = { act { onOpenFile(path, null) } })
         }
     }
 }

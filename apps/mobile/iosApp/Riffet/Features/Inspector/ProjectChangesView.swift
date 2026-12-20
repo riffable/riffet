@@ -3,11 +3,12 @@ import RiffetKit
 
 /// The Git page's views; a caller may open the page on one of them.
 enum GitTab: CaseIterable {
-    case changes, history, checkpoints, worktrees
+    case changes, history, fileHistory, checkpoints, worktrees
     var title: String {
         switch self {
         case .changes: "Changes"
         case .history: "History"
+        case .fileHistory: "File History"
         case .checkpoints: "Checkpoints"
         case .worktrees: "Worktrees"
         }
@@ -35,6 +36,7 @@ struct ProjectChangesView: View {
         VStack(spacing: 0) {
             switch tab {
             case .history: ProjectHistoryView(model: model, refresh: refresh)
+            case .fileHistory: ProjectFileHistoryView(model: model)
             case .checkpoints: ProjectCheckpoints(model: model, refresh: refresh)
             case .worktrees: ProjectWorktrees(workbench: workbench, project: project, refresh: refresh)
             case .changes: ProjectChangesList(model: model, refresh: refresh)
@@ -268,6 +270,7 @@ private struct ProjectChangesList: View {
 struct UnifiedDiffView: View {
     let before: String
     let after: String
+    var onReady: ((Bool) -> Void)? = nil
     @State private var lines: [DiffLine]?
     @State private var fallback = false
     @Environment(\.palette) private var palette
@@ -306,6 +309,7 @@ struct UnifiedDiffView: View {
             }.value
             guard !Task.isCancelled else { return }
             if let result { lines = result.lines } else { fallback = true }
+            onReady?(result != nil)
         }
     }
 }

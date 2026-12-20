@@ -24,7 +24,7 @@ export function createAppHarness() {
     // Tests pass a nonexistent CLI path to isolate from the host; keep the plugin agent backends enabled unless overridden.
     if (!plugins) await writeFile(join(stateDir, 'plugins.json'), JSON.stringify({ version: 1, items: { 'riffet.cursor': { enablement: 'on' }, 'riffet.antigravity': { enablement: 'on' } } }), { mode: 0o600 });
     if (webHtml !== undefined) await writeFile(join(projectDir, 'index.html'), webHtml);
-    const { app, settings, orchestration, store, terminal, nativeBackends, plugins: pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
+    const { app, settings, orchestration, store, workItems, terminal, nativeBackends, plugins: pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest } = await createApp({ stateDir, auth: authenticated, cliPath: '/nonexistent/cursor-agent', ...(webHtml !== undefined ? { webRoot: projectDir } : {}), ...(plugins ? { plugins } : {}) });
     cleanups.push(async () => {
       if (previousClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = previousClaudeDir;
       if (previousCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousCodexHome;
@@ -41,7 +41,7 @@ export function createAppHarness() {
       method, url, headers: { host: '127.0.0.1:4317', cookie, 'x-csrf-token': csrf },
       ...(payload === undefined ? {} : { payload: payload as object }),
     });
-    return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, terminal, nativeBackends, pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
+    return { app, cookie, csrf, projectDir, stateDir, settings, orchestration, store, workItems, terminal, nativeBackends, pluginRegistry, dispatch, git, quickChats, riffetMcp, notices, contextReferences, timeline, ingest, call: (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) => call(app, method, url, payload) };
   }
 
   async function cleanup() {

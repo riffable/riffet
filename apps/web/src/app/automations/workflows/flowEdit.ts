@@ -53,7 +53,7 @@ export function mergeFlowEdit({ base, original, selection }: EditScope, draft: W
   if (selection?.some(id => !updates.has(id))) return;
   const steps = selection ? base.steps.map(step => selection.includes(step.id) ? updates.get(step.id)! : step) : draft.steps;
   return {
-    ...(selection ? base : draft), scope: original.scope, allowedPlugins: original.allowedPlugins,
+    ...(selection ? base : draft), scope: original.scope, allowedPlugins: original.allowedPlugins, deliveryPlugins: original.deliveryPlugins,
     steps: steps.map(step => ({ ...step, position: base.steps.find(old => old.id === step.id)?.position })),
   };
 }

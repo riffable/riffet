@@ -1,17 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import {
-  WORK_ITEM_LIMITS, WORK_ITEM_STATUSES,
-  type NativeBackendId, type WorkItem, type WorkItemAssignee, type WorkItemCreate, type WorkItemEvent, type WorkItemPatch, type WorkItemQuestion,
-  type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch, type WorkflowRun,
+  CHANGES_BUDGET, WORK_ITEM_LIMITS, WORK_ITEM_STATUSES,
+  type NativeBackendId, type Session, type WorkItem, type WorkItemAssignee, type WorkItemCreate, type WorkItemEvent, type WorkItemPatch, type WorkItemQuestion,
+  type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemVersionRef, type WorkItemWatch, type WorkflowRun,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import type { ChangesPort } from '../changes/client.js';
 import { taskPart, type BriefLanguage } from '../prompts/index.js';
+import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import { AttentionLog } from './attention.js';
-import { collectEvidence } from './evidence.js';
+import { collectEvidence, freezeEvidence, workItemVersionWorkspace } from './evidence.js';
 import { WorkItemStore } from './store.js';
 
 type LinkedWorkflow = Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'sessionId' | 'status' | 'updatedAt'> & { name?: string; plan?: WorkflowRun['plan'] };
+type SubmissionEvent = Extract<WorkItemEvent, { kind: 'submit' }>;
+type VersionRelease = { workItemId: string; submissionId: string; version: Pick<WorkItemVersionRef, 'projectId' | 'requestId'> & { id?: string } };
+const VERSION_RELEASE_PREFIX = 'work-item-version-release:';
+const versionReleaseKey = (version: VersionRelease['version']): string => `${VERSION_RELEASE_PREFIX}${version.projectId}:${version.requestId}`;
+const sameSubmission = (current: WorkItemSubmission | undefined, expected: WorkItemSubmission): boolean =>
+  expected.id ? current?.id === expected.id : current?.at === expected.at && current.sessionId === expected.sessionId;
 
 const invalid = (message: string) => new AppError('INVALID_WORK_ITEM', message);
 const notFound = () => new AppError('WORK_ITEM_NOT_FOUND', 'This task does not exist', 404);
@@ -140,17 +148,37 @@ export class WorkItemService {
   private readonly items: WorkItemStore;
   private readonly statusListeners = new Set<(workItemId: string) => void>();
   private readonly submitListeners = new Set<(workItemId: string) => void>();
+  private evidenceQueue = Promise.resolve();
+  private closed = false;
+  private readonly evidenceSessions = new Map<string, { off: () => void; eventIds: Set<string> }>();
 
   private offWorkflows?: () => void;
   private readonly attention: AttentionLog;
   readonly close: () => void;
 
-  constructor(private readonly store: Store, private readonly messenger?: () => WorkItemMessenger, isModelChat?: (backendId: NativeBackendId | undefined) => boolean) {
+  constructor(
+    private readonly store: Store,
+    private readonly messenger?: () => WorkItemMessenger,
+    isModelChat?: (backendId: NativeBackendId | undefined) => boolean,
+    private readonly changes?: Pick<ChangesPort, 'freeze' | 'lookupRequest' | 'retain' | 'release'> & Partial<Pick<ChangesPort, 'diff'>>,
+  ) {
     this.items = new WorkItemStore(store.db);
     this.attention = new AttentionLog(store, isModelChat);
     const stopAttention = this.attention.start();
     const offRelease = this.onStatusChange(id => { void this.releaseDependents(id); });
-    this.close = () => { this.offWorkflows?.(); offRelease(); stopAttention(); };
+    this.close = () => {
+      this.closed = true;
+      for (const source of this.evidenceSessions.values()) source.off();
+      this.evidenceSessions.clear();
+      this.offWorkflows?.(); offRelease(); stopAttention();
+    };
+    for (const pending of this.items.pendingSubmissions()) this.queueEvidence(pending.id);
+    if (changes) this.enqueueEvidence(async () => {
+      this.revokeSources(this.items.versionedSubmissions());
+      for (const event of this.items.versionedSubmissions()) await this.confirmVersions(event);
+      const releases = store.db.prepare("SELECT key FROM settings WHERE key GLOB ?").all(`${VERSION_RELEASE_PREFIX}*`) as Array<{ key: string }>;
+      for (const { key } of releases) await this.releaseVersion(key);
+    });
   }
 
   /** The board owns a reference to the result. Completion neither submits nor accepts the task. */
@@ -379,6 +407,11 @@ export class WorkItemService {
       for (const row of this.store.db.prepare("SELECT id FROM sessions WHERE json_extract(json,'$.workItemId')=?").all(id) as { id: string }[]) {
         this.store.updateSession(row.id, { workItemId: undefined });
       }
+      for (const event of this.items.events(id)) {
+        if (event.kind !== 'submit') continue;
+        this.scheduleVersionReleases(event, event.submission.versions ?? []);
+        this.store.afterTransaction(committed => { if (committed) this.forgetEvidenceSources(event); });
+      }
       this.items.remove(id);
       this.notifyStatusChange(id);
     });
@@ -554,28 +587,189 @@ export class WorkItemService {
         const note = entry.note === undefined || entry.note === '' ? undefined : text(entry.note, 'note', WORK_ITEM_LIMITS.note);
         return { text: criterion, ...(typeof entry.met === 'boolean' ? { met: entry.met } : {}), ...(note ? { note } : {}) };
       });
-      const session = this.store.getSession(sessionId);
-      let cwd: string | undefined;
-      try { cwd = this.store.getProject(session.projectId).cwd; } catch { /* a removed project leaves paths absolute */ }
       const stamp = now();
+      const submissionId = randomUUID();
       const workflowRunIds = item.projectId ? this.items.workflowRunsSinceSubmit(item.id, item.projectId) : [];
+      const sessions = this.sessionsOf(item.id).map(id => {
+        const session = this.store.getSession(id);
+        let cwd: string | undefined;
+        try { cwd = this.store.getProject(session.projectId).cwd; } catch { /* a removed project leaves paths absolute */ }
+        return { id, projectId: session.projectId, cwd };
+      });
+      const evidence = collectEvidence(this.store.journal, sessions, item.submission?.at ?? item.createdAt, item.submission?.evidence, Boolean(this.changes));
       const submission: WorkItemSubmission = {
         ...(workflowRunIds.length ? { workflowRunIds } : {}),
-        sessionId, at: stamp, summary, criteria,
-        evidence: collectEvidence(this.store.journal.db, this.sessionsOf(item.id), item.submission?.at ?? item.createdAt, cwd),
+        id: submissionId, sessionId, at: stamp, summary, criteria,
+        evidence,
+        ...(evidence.snapshotRefs?.length ? { snapshotState: 'pending' } : evidence.incomplete ? { snapshotState: 'partial' } : {}),
       };
       const next: WorkItem = { ...item, submission, updatedAt: stamp };
-      this.record(item.id, { kind: 'submit', submission });
-      if (this.submitListeners.size) {
-        this.store.afterTransaction(committed => {
-          if (!committed) return;
-          for (const listener of this.submitListeners) { try { listener(item.id); } catch { /* the submission is already committed */ } }
-        });
-      }
+      const event = this.record(item.id, { kind: 'submit', submission }, submissionId);
+      this.store.afterTransaction(committed => {
+        if (!committed) return;
+        if (submission.snapshotState === 'pending') this.queueEvidence(event.id);
+        else this.notifySubmitted(item.id);
+      });
       if (item.status === 'todo' || item.status === 'doing' || item.status === 'watching') this.changeStatus(next, 'review', stamp);
       this.items.update(next);
       return next;
     });
+  }
+
+  private notifySubmitted(id: string): void {
+    for (const listener of this.submitListeners) {
+      try { listener(id); } catch { /* the submission is already committed */ }
+    }
+  }
+
+  private queueEvidence(eventId: string): void {
+    this.enqueueEvidence(async () => {
+      const event = this.items.event(eventId);
+      if (event?.kind !== 'submit' || event.submission.snapshotState !== 'pending') return;
+      const requests = new Set<string>();
+      const result = this.changes ? await freezeEvidence(
+        this.changes, this.store.journal, event.workItemId, event.id, event.submission.evidence,
+        source => {
+          if (this.closed) return false;
+          try {
+            const session = this.store.getSession(source.sessionId);
+            this.store.getProject(source.projectId);
+            return session.workItemId === event.workItemId && session.projectId === source.projectId && !isPublicSession(session);
+          } catch { return false; }
+        },
+        (projectId, requestId) => {
+          const version = { projectId, requestId };
+          const key = versionReleaseKey(version);
+          this.store.setSetting(key, { workItemId: event.workItemId, submissionId: event.id, version } satisfies VersionRelease);
+          requests.add(key);
+        },
+      ) : { versions: [], incomplete: true };
+      if (this.closed) return;
+      if (!this.items.event(eventId)) {
+        this.store.transaction(() => this.scheduleVersionReleases(event, result.versions));
+        for (const key of requests) await this.releaseVersion(key);
+        return;
+      }
+      const versions = result.versions.filter(version => !version.sourceSessionIds.some(id => this.store.isSessionDeleted(id)));
+      const { snapshotRefs: _references, ...evidence } = event.submission.evidence;
+      const submission: WorkItemSubmission = {
+        ...event.submission, evidence, versions,
+        snapshotState: result.incomplete || versions.length !== result.versions.length ? 'partial' : 'complete',
+      };
+      this.write(() => {
+        this.items.updateSubmission({ ...event, submission });
+        for (const version of versions) this.store.deleteSetting(versionReleaseKey(version));
+        this.scheduleVersionReleases(event, result.versions.filter(version => !versions.includes(version)));
+        const item = this.items.get(event.workItemId);
+        if (!item || !sameSubmission(item.submission, event.submission)) return;
+        this.items.update({ ...item, submission });
+        this.store.afterTransaction(committed => { if (committed) this.notifySubmitted(item.id); });
+      });
+      for (const key of requests) await this.releaseVersion(key);
+      await this.confirmVersions({ ...event, submission });
+    });
+  }
+
+  private enqueueEvidence(action: () => Promise<void>): void {
+    this.evidenceQueue = this.evidenceQueue.then(async () => {
+      if (!this.closed) await action();
+    }).catch(error => { console.warn('[riffet] task snapshots could not be saved', error); });
+  }
+
+  private async confirmVersions(event: SubmissionEvent): Promise<void> {
+    for (const version of event.submission.versions ?? []) {
+      if (this.closed) return;
+      const current = this.items.event(event.id);
+      if (current?.kind !== 'submit' || !current.submission.versions?.some(ref => ref.id === version.id)) continue;
+      if (version.sourceSessionIds.some(id => this.store.isSessionDeleted(id))) {
+        this.dropVersions(event.id, [version.id]);
+        continue;
+      }
+      for (const id of version.sourceSessionIds) {
+        const existing = this.evidenceSessions.get(id);
+        if (existing) { existing.eventIds.add(event.id); continue; }
+        const eventIds = new Set([event.id]);
+        const off = this.store.onSessionDeleted(id, () => {
+          const submissions = [...eventIds].map(key => this.items.event(key)).filter((entry): entry is SubmissionEvent => entry?.kind === 'submit');
+          this.revokeSources(submissions);
+        });
+        this.evidenceSessions.set(id, { off, eventIds });
+      }
+      try {
+        await this.changes?.retain?.(workItemVersionWorkspace(event.workItemId, version.projectId), version.id, event.id, version.requestId);
+      } catch (error) {
+        if (!this.closed && versionGone(error)) this.dropVersions(event.id, [version.id]);
+        // The native pending reference protects other failed confirmations until startup recovery.
+      }
+    }
+  }
+
+  private forgetEvidenceSources(event: SubmissionEvent): void {
+    for (const version of event.submission.versions ?? []) {
+      for (const id of version.sourceSessionIds) {
+        const watched = this.evidenceSessions.get(id);
+        watched?.eventIds.delete(event.id);
+        if (watched && !watched.eventIds.size) { watched.off(); this.evidenceSessions.delete(id); }
+      }
+    }
+  }
+
+  private revokeSources(events: readonly SubmissionEvent[]): void {
+    for (const event of events) {
+      const removed = (event.submission.versions ?? []).filter(version => version.sourceSessionIds.some(id => this.store.isSessionDeleted(id)));
+      if (removed.length) this.dropVersions(event.id, removed.map(version => version.id));
+    }
+  }
+
+  private dropVersions(eventId: string, versionIds: readonly string[]): void {
+    const event = this.items.event(eventId);
+    if (event?.kind !== 'submit') return;
+    const removed = (event.submission.versions ?? []).filter(version => versionIds.includes(version.id));
+    if (!removed.length) return;
+    const versions = event.submission.versions?.filter(version => !removed.includes(version));
+    const evidence = event.submission.evidence;
+    const submission: WorkItemSubmission = {
+      ...event.submission, versions, snapshotState: 'partial',
+      evidence: {
+        ...evidence, incomplete: true,
+        commands: evidence.commands.filter(command => !this.store.isSessionDeleted(command.sessionId)),
+        cursors: evidence.cursors?.filter(cursor => !this.store.isSessionDeleted(cursor.sessionId)),
+      },
+    };
+    this.write(() => {
+      this.items.updateSubmission({ ...event, submission });
+      this.scheduleVersionReleases(event, removed);
+      const item = this.items.get(event.workItemId);
+      if (item && sameSubmission(item.submission, submission)) this.items.update({ ...item, submission });
+    });
+    this.forgetEvidenceSources(event);
+    this.enqueueEvidence(() => this.confirmVersions({ ...event, submission }));
+  }
+
+  private scheduleVersionReleases(event: SubmissionEvent, versions: readonly WorkItemVersionRef[]): void {
+    for (const version of versions) {
+      const key = versionReleaseKey(version);
+      this.store.setSetting(key, { workItemId: event.workItemId, submissionId: event.id, version } satisfies VersionRelease);
+      this.store.afterTransaction(committed => {
+        if (committed) this.enqueueEvidence(() => this.releaseVersion(key));
+      });
+    }
+  }
+
+  private async releaseVersion(key: string): Promise<void> {
+    if (this.closed || !this.changes?.release) return;
+    const release = this.store.getSetting<VersionRelease | undefined>(key, undefined);
+    if (!release) return;
+    const { workItemId, submissionId, version } = release;
+    try {
+      const workspaceId = workItemVersionWorkspace(workItemId, version.projectId);
+      if (!version.id && !this.changes.lookupRequest) return;
+      const id = version.id ?? (await this.changes.lookupRequest?.(workspaceId, version.requestId))?.id;
+      if (id && !this.closed) await this.changes.release(workspaceId, id, submissionId, version.requestId);
+    } catch (error) {
+      if (!versionGone(error)) return; // keep the release request for startup recovery
+    }
+    if (!this.closed) this.store.deleteSetting(key);
   }
 
   /** `task_ask`: a question for the owner, kept on the item until answered. */
@@ -747,12 +941,79 @@ export class WorkItemService {
   // ---- 核验 (docs/TASK-BOARD.md §6.1) -----------------------------------------------------------
 
   /** A check of the latest submission began; a later one replaces an earlier. */
-  beginVerification(id: string, verification: WorkItemVerification): void {
-    this.write(() => {
+  beginVerification(id: string, verification: WorkItemVerification): boolean {
+    return this.write(() => {
       const current = this.items.get(id);
-      if (!current) return;
+      if (!current || current.status !== 'review' || current.submission?.at !== verification.submittedAt
+        || (verification.submissionId !== undefined && current.submission.id !== verification.submissionId)) return false;
       this.items.update({ ...current, verification, updatedAt: now() });
+      return true;
     });
+  }
+
+  /** Source check used both before opening a verifier and before serving its read-only tools. */
+  verificationVersions(item: WorkItem): WorkItemVersionRef[] {
+    const submitter = item.submission?.sessionId;
+    if (!submitter) return [];
+    try {
+      const caller = this.store.getSession(submitter);
+      const project = this.store.getProject(caller.projectId);
+      const root = project.worktree?.originProjectId ?? project.id;
+      if (project.system || isPublicSession(caller)) return [];
+      return (item.submission?.versions ?? []).filter(version => {
+        try {
+          const sourceProject = this.store.getProject(version.projectId);
+          return !sourceProject.system && (sourceProject.worktree?.originProjectId ?? sourceProject.id) === root
+            && version.sourceSessionIds.every(id => {
+              const source = this.store.getSession(id);
+              return source.projectId === version.projectId && !isPublicSession(source);
+            });
+        } catch { return false; }
+      });
+    } catch { return []; }
+  }
+
+  private verificationItem(session: Session): WorkItem | undefined {
+    if (!this.changes?.diff || session.origin?.kind !== 'call' || session.origin.groupId || session.archivedAt) return undefined;
+    const item = this.items.checking(session.id);
+    if (item?.status !== 'review' || !item.submission || item.submission.sessionId !== session.origin.sessionId) return undefined;
+    try { if (this.store.getSession(item.submission.sessionId).projectId !== session.projectId) return undefined; }
+    catch { return undefined; }
+    return item.submission.at === item.verification?.submittedAt
+      && item.submission?.id === item.verification?.submissionId ? item : undefined;
+  }
+
+  canReadVerificationVersions(session: Session): boolean {
+    const item = this.verificationItem(session);
+    return Boolean(item && this.verificationVersions(item).length);
+  }
+
+  async readVerificationVersion(session: Session, tool: 'changes_list' | 'changes_diff', args: Record<string, unknown>) {
+    const item = this.verificationItem(session);
+    const version = item && this.verificationVersions(item).find(entry => entry.id === args.versionId);
+    if (!item || !version || !this.changes?.diff) {
+      throw new AppError('AGENT_NOT_ALLOWED', 'This version was not assigned to this task verifier', 403);
+    }
+    const path = args.path;
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? CHANGES_BUDGET.pageSize;
+    if (tool === 'changes_diff' ? typeof path !== 'string' || !path || path.length > 8192 : (
+      typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > CHANGES_BUDGET.maxPageSize
+    )) throw invalid('Invalid version path or page');
+    const result = await this.changes.diff(workItemVersionWorkspace(item.id, version.projectId), version.id,
+      tool === 'changes_diff' ? { path: path as string } : { offset: offset as number, limit: limit as number });
+    const latest = this.verificationItem(this.store.getSession(session.id));
+    if (!latest?.verification || !this.verificationVersions(latest).some(entry => entry.id === version.id)) {
+      throw new AppError('AGENT_NOT_ALLOWED', 'This version was revoked from this task verifier', 403);
+    }
+    const verification = latest.verification;
+    if (!verification.reviewedVersionIds?.includes(version.id)) this.write(() => {
+      this.items.update({ ...latest, verification: {
+        ...verification, reviewedVersionIds: [...verification.reviewedVersionIds ?? [], version.id],
+      } });
+    });
+    return { ...result };
   }
 
   /** The check in [sessionId] ended. One already replaced by a newer check is dropped. */
@@ -760,6 +1021,7 @@ export class WorkItemService {
     return this.write(() => {
       const current = this.items.get(id);
       if (!current?.verification || current.verification.sessionId !== sessionId || current.verification.state !== 'running') return undefined;
+      if (current.submission?.at !== current.verification.submittedAt || current.submission?.id !== current.verification.submissionId) return undefined;
       const stamp = now();
       const verification: WorkItemVerification = { ...current.verification, state: result.state, ...(result.verdict ? { verdict: result.verdict } : {}), ...(result.text ? { text: result.text.slice(0, WORK_ITEM_LIMITS.summary) } : {}), endedAt: stamp };
       this.record(id, { kind: 'verify', verification });
@@ -852,4 +1114,8 @@ export class WorkItemService {
       }, { source: 'composer', titleSessionId: sessionId, originSessionId: sessionId });
     });
   }
+}
+
+function versionGone(error: unknown): boolean {
+  return error instanceof AppError && (error.code === 'REVISION_NOT_FOUND' || error.code === 'REVISION_EXPIRED');
 }

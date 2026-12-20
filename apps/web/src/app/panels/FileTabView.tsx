@@ -37,6 +37,7 @@ import { useLists } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import type { DiffScope, FileTabMode } from '../workspace/types';
 import type { CodeTarget } from './CodeView';
+import { FileHistoryButton } from './FileHistoryDialog';
 import { FileDiffView } from './FileDiffDialog';
 import { useDraftsGuard } from './fileDrafts';
 import { useFileEditing } from './useFileEditing';
@@ -406,6 +407,9 @@ export function FileTabView({
           </Tip>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {visible && active && !outsideProject && !edit.editing && currentSource && <FileHistoryButton
+            key={sourceKey + previewPath} project={project} path={view === 'diff' ? path : previewPath} disabled={server.offline}
+            onChanged={() => setRefreshToken(value => value + 1)} />}
           {view === 'code' ? (
             <>
               {edit.dirty && <span className="size-2 shrink-0 rounded-full bg-fg-3" aria-hidden />}
@@ -522,7 +526,7 @@ export function FileTabView({
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {view === 'code' ? codeBody : (
-          <FileDiffView
+          <FileDiffView key={refreshToken}
             mode="pinned"
             embeddedInFileTab
             projectId={project.id}

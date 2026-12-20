@@ -373,6 +373,26 @@ msgid "error.CAPABILITY_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_IDENTICAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_INVALID_RECEIPT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
 msgstr ""
@@ -788,6 +808,21 @@ msgid "error.DELETE_UNRECOVERABLE"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_BASE_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_NO_BASE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CALL_CLOSED"
 msgstr ""
@@ -1088,6 +1123,11 @@ msgid "error.FILE_EXISTS"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FILE_HISTORY_CHANGED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.FILE_NOT_EDITABLE"
 msgstr ""
@@ -1125,6 +1165,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.FOLLOW_UP_SETTLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FRAME_TOO_LARGE"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -1290,6 +1335,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
 msgid "error.ICON_NOT_PORTABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.INCOMPLETE_DELIVERY"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -2530,6 +2580,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_RECOVERY_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.MERGE_RECOVERY_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -4818,6 +4873,26 @@ msgid "error.UNAUTHENTICATED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_GIT_CONFLICT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_INCOMPLETE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_PARTIAL"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_RECOVERY_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_ACTION"
 msgstr ""
@@ -4850,6 +4925,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNSUPPORTED_DELIVERY_PATH"
 msgstr ""
 
 #. js-lingui-explicit-id

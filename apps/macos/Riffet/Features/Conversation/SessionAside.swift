@@ -46,6 +46,7 @@ struct SessionAside: View {
     @Environment(\.palette) private var palette
     @State private var planExpanded = false
     @State private var outputsExpanded = false
+    @State private var outputTarget: OutputTarget?
 
     var body: some View {
         let goal = workbench.goal
@@ -67,6 +68,11 @@ struct SessionAside: View {
         }
         .scrollIndicators(.hidden)
         .padding(.top, Space.sm)
+        .sheet(item: $outputTarget) { target in
+            SessionOutputSheet(workbench: workbench, sessionId: session.id, path: target.path) {
+                FileOpener.activate(path: target.route.openPath, line: nil, projectId: target.route.projectId, workbench: workbench)
+            }
+        }
     }
 
     // MARK: Plan
@@ -158,7 +164,8 @@ struct SessionAside: View {
                 let label = labels[index]
                 let status = output.status ?? (output.created ? "created" : "modified")
                 Button {
-                    FileOpener.activate(path: route.openPath, line: nil, projectId: route.projectId, workbench: workbench)
+                    if output.hasSnapshotDiff { outputTarget = OutputTarget(path: output.path, route: route) }
+                    else { FileOpener.activate(path: route.openPath, line: nil, projectId: route.projectId, workbench: workbench) }
                 } label: {
                     HStack(spacing: Space.sm) {
                         Image(icon: FileSymbols.symbol(name))
@@ -203,6 +210,12 @@ struct SessionAside: View {
         let projectId: String
     }
 
+    private struct OutputTarget: Identifiable {
+        let path: String
+        let route: OutputRoute
+        var id: String { path }
+    }
+
     private func route(_ output: SessionOutput) -> OutputRoute {
         let raw = output.path
         if raw.hasPrefix("/"), let owner = workbench.project(owningPath: raw) {
@@ -239,5 +252,76 @@ struct SessionAside: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverRowStyle(radius: 8))
+    }
+}
+
+private struct SessionOutputSheet: View {
+    let workbench: Workbench
+    let sessionId: String
+    let path: String
+    let openFile: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
+    @State private var index = 0
+    @State private var diff: SessionOutputDiff?
+    @State private var error: String?
+
+    var body: some View {
+        let segments = diff?.displaySegments ?? []
+        let segment = segments.indices.contains(index) ? segments[index] : nil
+        SheetScaffold(
+            Text(verbatim: (path as NSString).lastPathComponent),
+            detail: Text(verbatim: (path as NSString).deletingLastPathComponent),
+            width: .content,
+            surface: .flush,
+            primary: SheetAction("完成") { dismiss() },
+            cancelTitle: nil,
+            content: {
+                VStack(spacing: Space.sm) {
+                    if let segment {
+                        if segment.binary {
+                            ContentUnavailableView(GitCopy.binaryFile, icon: "doc")
+                        } else if let before = segment.before, let after = segment.after {
+                            FullDiffView(before: before, after: after).id(index)
+                        } else {
+                            ContentUnavailableView(String(localized: "无法预览"), icon: "doc")
+                        }
+                    } else if let error {
+                        GitInlineError(message: error)
+                    } else { Spinner(size: .regular) }
+                    if diff?.incomplete == true {
+                        Text("部分改动缺少快照").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                    }
+                }
+                // Same content height as the read-only visualization preview.
+                .frame(maxWidth: .infinity, minHeight: 300, idealHeight: 560, maxHeight: .infinity)
+                .background(palette.bg)
+            },
+            leading: {
+                if segments.count > 1 {
+                    Button { index -= 1 } label: { Image(icon: "chevron.left") }
+                        .buttonStyle(IconButtonStyle()).tip("上一个").disabled(index == 0)
+                    Text(verbatim: "\(index + 1) / \(segments.count)").font(RiffetFont.caption.monospacedDigit())
+                    Button { index += 1 } label: { Image(icon: "chevron.right") }
+                        .buttonStyle(IconButtonStyle()).tip("下一个").disabled(index + 1 >= segments.count)
+                }
+                Button("查看文件") { dismiss(); openFile() }.buttonStyle(ChipButtonStyle())
+            }
+        )
+        .task(id: path) {
+            guard let api = workbench.host.api else {
+                error = String(localized: "无法预览")
+                return
+            }
+            do {
+                let loaded = try await api.sessionOutputDiff(id: sessionId, path: path, lane: nil, turn: nil)
+                guard !Task.isCancelled else { return }
+                diff = loaded
+                if loaded == nil { error = String(localized: "无法预览") }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = gitMessage(error)
+            }
+        }
     }
 }

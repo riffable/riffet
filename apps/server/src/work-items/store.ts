@@ -3,6 +3,7 @@ import { WORKFLOW_BUDGET, type WorkItem, type WorkItemEvent } from '../../../../
 
 interface Row { json: string }
 type StatusEvent = Extract<WorkItemEvent, { kind: 'status' }>;
+type SubmissionEvent = Extract<WorkItemEvent, { kind: 'submit' }>;
 
 /**
  * Work items (任务) and their activity in the workbench database, beside the other additive tables:
@@ -19,6 +20,8 @@ export class WorkItemStore {
       CREATE INDEX IF NOT EXISTS work_items_attention ON work_items(id) WHERE status NOT IN ('done','cancelled')
         AND (status='review' OR json_array_length(json,'$.questions')>0 OR json_extract(json,'$.stuck.at') IS NOT NULL);
       CREATE INDEX IF NOT EXISTS work_items_parent ON work_items(parent_id) WHERE parent_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS work_items_verifier ON work_items(json_extract(json,'$.verification.sessionId'))
+        WHERE json_extract(json,'$.verification.state')='running';
       CREATE INDEX IF NOT EXISTS work_items_origin ON work_items(origin_session_id) WHERE origin_session_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS work_items_project ON work_items(project_id) WHERE project_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS work_item_events (
@@ -78,6 +81,22 @@ export class WorkItemStore {
   event(id: string): WorkItemEvent | undefined {
     const row = this.sql('SELECT json FROM work_item_events WHERE id=?').get(id) as Row | undefined;
     return row ? JSON.parse(row.json) as WorkItemEvent : undefined;
+  }
+  pendingSubmissions(): SubmissionEvent[] {
+    return (this.sql("SELECT json FROM work_item_events WHERE json_extract(json,'$.submission.snapshotState')='pending' ORDER BY rowid").all() as unknown as Row[])
+      .map(row => JSON.parse(row.json) as SubmissionEvent);
+  }
+  versionedSubmissions(): SubmissionEvent[] {
+    return (this.sql("SELECT json FROM work_item_events WHERE json_array_length(json, '$.submission.versions')>0").all() as unknown as Row[])
+      .map(row => JSON.parse(row.json) as SubmissionEvent);
+  }
+  checking(sessionId: string): WorkItem | undefined {
+    const row = this.sql(`SELECT json FROM work_items WHERE json_extract(json,'$.verification.sessionId')=?
+      AND json_extract(json,'$.verification.state')='running'`).get(sessionId) as Row | undefined;
+    return row ? JSON.parse(row.json) as WorkItem : undefined;
+  }
+  updateSubmission(event: SubmissionEvent): void {
+    this.sql('UPDATE work_item_events SET json=? WHERE id=? AND work_item_id=?').run(JSON.stringify(event), event.id, event.workItemId);
   }
   events(workItemId: string): WorkItemEvent[] {
     return (this.sql('SELECT json FROM work_item_events WHERE work_item_id=? ORDER BY at, rowid').all(workItemId) as unknown as Row[]).map(row => JSON.parse(row.json) as WorkItemEvent);

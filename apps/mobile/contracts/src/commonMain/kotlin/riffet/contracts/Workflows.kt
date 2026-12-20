@@ -160,6 +160,7 @@ data class WorkflowParticipant(val agent: String, val model: String? = null)
 data class WorkflowPlan(
     val scope: String? = null,
     val allowedPlugins: List<String>? = null,
+    val deliveryPlugins: List<String>? = null,
     val name: String = "",
     val steps: List<@Serializable(with = WorkflowStepDirectSerializer::class) WorkflowStep> = emptyList(),
     val parallel: Int? = null,

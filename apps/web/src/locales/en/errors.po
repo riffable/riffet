@@ -373,6 +373,26 @@ msgid "error.CAPABILITY_REQUIRED"
 msgstr "This device isn't allowed to do this"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_BUSY"
+msgstr "File history has reached its concurrency limit"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_IDENTICAL"
+msgstr "This file is identical in both versions"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_INVALID_RECEIPT"
+msgstr "Could not confirm the saved file version"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.CHANGES_UNAVAILABLE"
+msgstr "File version service unavailable"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.CHANNEL_ACCOUNT_NOT_FOUND"
 msgstr "No such channel account"
@@ -788,6 +808,21 @@ msgid "error.DELETE_UNRECOVERABLE"
 msgstr "It is too large to keep for undo"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_BASE_CHANGED"
+msgstr "The deliveries have different starting points"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_NO_BASE"
+msgstr "The worktree’s starting commit is unavailable"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.DELIVERY_STALE"
+msgstr "The source or target has changed. Review the changes again"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.DEVICE_CALL_CLOSED"
 msgstr "This device call is already closed and can't accept another result"
@@ -1088,6 +1123,11 @@ msgid "error.FILE_EXISTS"
 msgstr "Something with this name already exists"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FILE_HISTORY_CHANGED"
+msgstr "File history settings changed. Reload to continue"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/files.json
 msgid "error.FILE_NOT_EDITABLE"
 msgstr "Only UTF-8 text files can be edited"
@@ -1126,6 +1166,11 @@ msgstr "A scheduled follow-up can't be edited or run manually; cancel it and set
 #: ../../i18n/errors/sessions.json
 msgid "error.FOLLOW_UP_SETTLED"
 msgstr "This follow-up has already run or was cancelled"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.FRAME_TOO_LARGE"
+msgstr "The content exceeds the transfer limit"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
@@ -1291,6 +1336,11 @@ msgstr "Run this command in the Grok Build terminal."
 #: ../../i18n/errors/settings.json
 msgid "error.ICON_NOT_PORTABLE"
 msgstr "The icon can't be converted to drawable paths on this client"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.INCOMPLETE_DELIVERY"
+msgstr "This delivery is incomplete and cannot be merged"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -2531,6 +2581,11 @@ msgstr "Another worktree merge is already running in this repository"
 #: ../../i18n/errors/git.json
 msgid "error.MERGE_RECOVERY_FAILED"
 msgstr "The merge failed and Git could not restore the target; resolve the worktree before retrying"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.MERGE_RECOVERY_REQUIRED"
+msgstr "The previous merge was interrupted. Check the repository before continuing"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/git.json
@@ -4818,6 +4873,26 @@ msgid "error.UNAUTHENTICATED"
 msgstr "Sign in to continue"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_GIT_CONFLICT"
+msgstr "Cannot undo a staged or conflicted file"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_INCOMPLETE"
+msgstr "Some files lack continuous text snapshots for undo"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_PARTIAL"
+msgstr "Some files changed. The originals are in the checkpoint"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNDO_RECOVERY_REQUIRED"
+msgstr "Resolve the interrupted undo in File history first"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.UNKNOWN_ACTION"
 msgstr "Unknown action"
@@ -4851,6 +4926,11 @@ msgstr "The directory path is unsafe; the operation was stopped"
 #: ../../i18n/errors/marks.json
 msgid "error.UNSTABLE_MARK_ANCHOR"
 msgstr "The reply is still being written; save it once it finishes"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/changes.json
+msgid "error.UNSUPPORTED_DELIVERY_PATH"
+msgstr "The delivery contains a path that cannot be saved"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/previews.json

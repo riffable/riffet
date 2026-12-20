@@ -1,6 +1,9 @@
 import { watch as watchFiles, type FSWatcher } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { GitDeliveryPreview, GitDeliveryPreviewFileRequest, Project, WorkflowDelivery, WorkflowDeliveryCapture, WorkflowDeliveryIdentity } from '../../../../packages/contracts/src/index.js';
+import { deliveryCheckout, sameDelivery, withDeliveryCapture } from './deliveries.js';
+import { mergeDelivery, previewDelivery } from './delivery-merge.js';
 import type { BranchInfo, Checkpoint, CheckpointChange, GitBlame, GitCommitDetail, GitDiff, GitEntry, GitFileAtRev, GitHead, GitLineChange, GitLog, GitRefs, GitStatus, MergeResult, PullRequestStatus, PushResult, WorktreeComparison, WorktreeInfo } from '../../../../packages/contracts/src/index.js';
 import { FILE_BUDGET, GIT_READ_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { AppError, requireString } from '../errors.js';
@@ -16,6 +19,13 @@ import {
   runRepoGit, type GitHost, type LineStat, type ParsedStatus, type Repo,
 } from './shared.js';
 import * as worktreesApi from './worktrees.js';
+
+export interface UndoGitGuard {
+  check: (path?: string, restoring?: boolean) => Promise<void>;
+  backup: () => Promise<string>;
+  original: (checkpointId: string, path: string, hash: string) => Promise<string>;
+  head: string | null;
+}
 
 export { generatedBranch } from './branches.js';
 
@@ -422,6 +432,43 @@ export class GitService implements GitHost {
   applyLines(project: ProjectRef, input: { path: string; action: 'stage' | 'unstage' | 'discard'; changes: GitLineChange[]; version: string; base?: string }): Promise<{ status: GitStatus; backup?: Checkpoint }> {
     return diffApi.applyLines(this, project, input);
   }
+  async withUndoBackup<T>(project: ProjectRef, paths: string[], run: (guard: UndoGitGuard) => Promise<T>): Promise<T> {
+    const repo = await this.repo(project);
+    return this.mutate(repo, async () => {
+      const files = await Promise.all(paths.map(p => resolveGitPath(repo, p)));
+      if (files.some((file, i) => file.projectRelative !== paths[i])) throw new AppError('INVALID_PATH', 'Expected a project-relative file');
+      const head = await headCommit(this, repo) ?? null;
+      const check = async (path?: string, restoring = false) => {
+        const selected = path ? files.filter(f => f.projectRelative === path) : files;
+        const fail = () => new AppError('UNDO_GIT_CONFLICT', 'Undo requires an uncommitted file with no staged changes', 409);
+        if (!selected.length || (await headCommit(this, repo) ?? null) !== head) throw fail();
+        const status = await this.git(repo, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--',
+          ...selected.map(file => literalPath(file.gitRelative))]);
+        if (status.code !== 0 || status.truncated) throw gitError(status, 'status');
+        const entries = new Map(parseStatus(status.stdout).paths.map(item => [item.path, item.status]));
+        for (const file of selected) {
+          const state = entries.get(file.gitRelative);
+          if (state !== ' M' && state !== '??' && !(restoring && !state)) throw fail();
+        }
+      };
+      return run({
+        check, head,
+        backup: async () => {
+          const saved = await checkpointsApi.discardBackup(this, repo, paths);
+          if (!saved || saved.files !== paths.length) throw new AppError('DISCARD_UNRECOVERABLE', 'Incomplete undo checkpoint', 409);
+          return saved.id;
+        },
+        original: async (id, path, hash) => {
+          const manifest = await checkpointsApi.readManifest(this, repo, id);
+          const image = manifest.files.find(file => file.path === path)?.worktree;
+          if (!image || image.kind !== 'file' || image.hash !== hash || (manifest.head ?? null) !== head) {
+            throw new AppError('CHECKPOINT_CONFLICT', 'Cannot restore this file from the undo checkpoint', 409);
+          }
+          return (await checkpointsApi.imageData(checkpointsApi.checkpointPath(this, repo, id), image)).toString('utf8');
+        },
+      });
+    });
+  }
   createCheckpoint(project: ProjectRef, options: { sessionId?: string; runId?: string; title?: string } = {}): Promise<Checkpoint> {
     return checkpointsApi.createCheckpoint(this, project, options);
   }
@@ -478,6 +525,23 @@ export class GitService implements GitHost {
   }
   compare(project: ProjectRef, base?: string): Promise<WorktreeComparison> {
     return worktreesApi.compare(this, project, base);
+  }
+  async captureWorkflowDelivery<T>(origin: Project, worktree: Project, base: string, publish: (
+    capture: WorkflowDeliveryCapture, matches: (previous: WorkflowDeliveryIdentity) => boolean,
+  ) => Promise<T>): Promise<T> {
+    const checkout = await deliveryCheckout(this, origin, worktree);
+    return await withDeliveryCapture(this, checkout, base, true, capture => publish({
+      identity: capture.identity, count: capture.entries.length, complete: capture.complete, files: capture.files,
+    }, previous => sameDelivery(capture.identity, previous)));
+  }
+  previewWorkflowDelivery(origin: Project, worktree: Project, version: WorkflowDelivery, strategy: MergeResult['strategy'], commitPending: boolean, file?: GitDeliveryPreviewFileRequest) {
+    return previewDelivery(this, origin, worktree, version, strategy, commitPending, file);
+  }
+  mergeWorkflowDelivery(
+    origin: Project, worktree: Project, version: WorkflowDelivery, preview: GitDeliveryPreview, requestId: string,
+    options: { strategy?: MergeResult['strategy']; commitPending?: string; message?: string; removeWorktree?: boolean }, guard: () => void,
+  ) {
+    return mergeDelivery(this, origin, worktree, version, preview, requestId, options, guard);
   }
   mergeWorktree(origin: ProjectRef, worktree: ProjectRef, options: { strategy?: 'merge' | 'squash'; message?: string; commitPending?: string; removeWorktree?: boolean; shadow?: boolean } = {}): Promise<MergeResult> {
     return worktreesApi.mergeWorktree(this, origin, worktree, options);

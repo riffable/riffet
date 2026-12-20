@@ -104,7 +104,7 @@ export function useFlowChat(projectId: string, editorId: string, plan: WorkflowP
       if (source.context) submitted.current = { ...source, context: { ...source.context, canvas: flowCanvas(draft.plan) } };
       const merged = mergeFlowEdit(source, draft.plan);
       if (!merged) throw new Error(t`选中的步骤发生了增删，请改用整张画布编辑。`);
-      if (source.selection) await api.validateWorkflow(projectId, { ...merged, allowedPlugins: undefined }, signal);
+      if (source.selection) await api.validateWorkflow(projectId, { ...merged, allowedPlugins: undefined, deliveryPlugins: undefined }, signal);
       if (signal.aborted) return;
       seen.current = draft.createdAt;
       setOffered(restoring.current);

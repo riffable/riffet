@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconCopy, IconCornerUpRight, IconDownload, IconEllipsis, IconExternalLink, IconEye, IconFile, IconFileCode2, IconFilePlus, IconFolder, IconFolderOpen, IconFolderPlus, IconImage, IconPencilLine, IconPlus, IconRefreshCw, IconSearch, IconSquareArrowOutUpRight, IconStar, IconTarget, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconCopy, IconCornerUpRight, IconDownload, IconEllipsis, IconExternalLink, IconEye, IconFile, IconFileCode2, IconFilePlus, IconFolder, IconFolderOpen, IconFolderPlus, IconHistory, IconImage, IconPencilLine, IconPlus, IconRefreshCw, IconSearch, IconSquareArrowOutUpRight, IconStar, IconTarget, IconTrash2, IconX } from '@/components/icons';
 import { WORKSPACE_PANE_BUDGET, type CodeLocation, type FileEntry, type FilePreview, type SearchHit } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
@@ -14,6 +14,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, projectImageUrl, type ProjectRecord, type PromptContextReference } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
 import { registerBounded } from '@/lib/cache-registry';
+import { FileHistoryDialog } from './FileHistoryDialog';
 import { isAssistantProject } from '@/lib/project-family';
 import { isApplePlatform, shortcutLabel } from '@/lib/platform';
 import { matches, useShortcutHint } from '../shortcuts';
@@ -147,6 +148,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const { ui } = useStores();
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const panelOpen = useUi((state) => state.panelOpen);
+  const [historyFor, setHistoryFor] = useState<{ projectId: string; path: string }>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [path, setPath] = useState(() => panelViewStates.get(project.id)?.path ?? '');
   const outsideDirectory = isExplicitFilePath(path);
@@ -178,6 +180,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   const [preview, setPreview] = useState<FilePreview>();
   // The server normalizes project-local absolute paths; use that result for file actions.
   const previewFilePath = preview?.path ?? previewPath;
+  useEffect(() => { setHistoryFor(undefined); }, [project.id, previewFilePath, panelOpen]);
   const previewFilePathRef = useRef(previewFilePath);
   previewFilePathRef.current = previewFilePath;
   const [rendered, setRendered] = useState(true);
@@ -937,6 +940,9 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => { if (modifier(event) && event.key === '[' && history.length) { event.preventDefault(); back(); } }}
     >
+      {historyFor?.projectId === project.id && historyFor.path === previewFilePath &&
+        <FileHistoryDialog key={project.id + previewFilePath} projectId={project.id} path={previewFilePath}
+          close={() => setHistoryFor(undefined)} onChanged={() => void openPreview(previewFilePath)} />}
       <div className="flex h-9 shrink-0 items-center gap-1 edge-b px-2 max-md:h-12 no-hover:h-12">
         {(!wide || history.length > 0) && <Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={history.length || usages ? t`返回` : searchOpen ? t`返回搜索结果` : t`返回文件列表`} onClick={wide ? back : goBack}><IconArrowLeft /></Button>}
         {/* Cut at its start, so the file's name stays. */}
@@ -973,6 +979,10 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" className="max-md:size-10" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-48">
+              {!outsideFile && !project.system && !edit.editing && <DropdownMenuItem disabled={server.offline}
+                onSelect={() => setHistoryFor({ projectId: project.id, path: previewFilePath })}>
+                <IconHistory /><Trans>文件历史</Trans>
+              </DropdownMenuItem>}
               {preview && <>
                 <DropdownMenuItem onSelect={() => openInEditor(previewFilePath)}><IconSquareArrowOutUpRight /><Trans>在编辑器中打开</Trans></DropdownMenuItem>
                 {revealInFinder && <DropdownMenuItem onSelect={() => revealInFinder(previewFilePath)}><IconFolder /><Trans>在 Finder 中显示</Trans></DropdownMenuItem>}

@@ -211,6 +211,7 @@ msgstr "{count} 条"
 msgid "{date} 重置"
 msgstr "{date} 重置"
 
+#: src/app/settings/FileHistorySettings.tsx
 #: src/app/settings/QuickChatSection.tsx
 msgid "{days} 天"
 msgstr "{days} 天"
@@ -813,6 +814,10 @@ msgstr "上 / 下外距"
 msgid "上一章"
 msgstr "上一章"
 
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "上一页"
+msgstr "上一页"
+
 #: src/app/settings/channels/CardSettings.tsx
 msgid "上下文占用"
 msgstr "上下文占用"
@@ -873,6 +878,10 @@ msgstr "上移"
 #: src/app/design/DesignPage.tsx
 msgid "下一章"
 msgstr "下一章"
+
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "下一页"
+msgstr "下一页"
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "下划线"
@@ -1439,6 +1448,10 @@ msgstr "任务"
 msgid "任务看板"
 msgstr "任务看板"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "优先记录最近使用的项目。"
+msgstr "优先记录最近使用的项目。"
+
 #: src/app/design/patterns/ConfirmChapter.tsx
 msgid "会丢失输入"
 msgstr "会丢失输入"
@@ -1749,7 +1762,6 @@ msgstr "保存"
 msgid "保存中"
 msgstr "保存中"
 
-#: src/app/settings/PreferencesSections.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "保存中…"
 msgstr "保存中…"
@@ -1757,6 +1769,10 @@ msgstr "保存中…"
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "保存凭据"
 msgstr "保存凭据"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "保存后，部分旧版本可能会提前清理。"
+msgstr "保存后，部分旧版本可能会提前清理。"
 
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "保存后清除已存 Key"
@@ -1783,6 +1799,10 @@ msgstr "保存在服务器；每个浏览器需单独允许通知。页面打开
 msgid "保存在服务器；每台设备各自选择。"
 msgstr "保存在服务器；每台设备各自选择。"
 
+#: src/app/settings/PreferencesSections.tsx
+msgid "保存文件历史设置"
+msgstr "保存文件历史设置"
+
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "保存的地址和 API Key 会一并删除。"
 msgstr "保存的地址和 API Key 会一并删除。"
@@ -1794,6 +1814,14 @@ msgstr "保持可聚焦，不触发第二次操作。"
 #: src/app/design/patterns/FeedbackChapter.tsx
 msgid "保持尺寸"
 msgstr "保持尺寸"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "保留时间"
+msgstr "保留时间"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "保留时间和存储上限也适用于手动保存的版本。"
+msgstr "保留时间和存储上限也适用于手动保存的版本。"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "保留英文"
@@ -2094,6 +2122,10 @@ msgstr "全部群聊"
 #: src/app/design/foundations/ColorChapter.tsx
 msgid "全部角色"
 msgstr "全部角色"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "全部项目"
+msgstr "全部项目"
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "共享实现"
@@ -2498,6 +2530,10 @@ msgstr "列表与展示"
 msgid "列表或页面没有内容"
 msgstr "列表或页面没有内容"
 
+#: src/app/design/patterns/SelectionChapter.tsx
+msgid "列表标题或工具栏"
+msgstr "列表标题或工具栏"
+
 #: src/app/design/android/StylesChapter.tsx
 #: src/app/design/foundations/StatesChapter.tsx
 msgid "列表行"
@@ -2700,6 +2736,10 @@ msgstr "动词开头，写出会发生的事。"
 #: src/app/settings/SupportSections.tsx
 msgid "包含运行环境与设置，API Key 不包含在内。"
 msgstr "包含运行环境与设置，API Key 不包含在内。"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "包括以后新建的项目。"
+msgstr "包括以后新建的项目。"
 
 #. placeholder {0}: preview.count
 #: src/app/settings/TitleRulesSection.tsx
@@ -3984,6 +4024,10 @@ msgstr "字重只用常规和中等，半粗只给品牌名"
 msgid "字阶"
 msgstr "字阶"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "存储上限"
+msgstr "存储上限"
+
 #: src/app/design/patterns/FormsChapter.tsx
 msgid "存储位置、是否需重启、是否跨设备、计费与权限。"
 msgstr "存储位置、是否需重启、是否跨设备、计费与权限。"
@@ -4685,6 +4729,11 @@ msgstr "已选"
 #: src/app/settings/ProviderModelList.tsx
 msgid "已选 {0} / {1} 个"
 msgstr "已选 {0} / {1} 个"
+
+#. placeholder {0}: selected.length
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "已选 {0} 个"
+msgstr "已选 {0} 个"
 
 #. placeholder {0}: draft.profiles.length
 #: src/app/settings/ConversationRulesSection.tsx
@@ -5499,6 +5548,10 @@ msgstr "持续存在的状态，留在内容里，随状态解除。"
 msgid "持续的状态：留在内容里，状态解除才消失"
 msgstr "持续的状态：留在内容里，状态解除才消失"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "指定项目"
+msgstr "指定项目"
+
 #: src/app/design/foundations/AccessibilityChapter.tsx
 msgid "指针"
 msgstr "指针"
@@ -5660,6 +5713,10 @@ msgstr "排版"
 msgctxt "settings-composer-queue"
 msgid "排队"
 msgstr "排队"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "排除项目"
+msgstr "排除项目"
 
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
@@ -5876,6 +5933,10 @@ msgstr "搜索索引"
 msgid "搜索设置"
 msgstr "搜索设置"
 
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "搜索项目"
+msgstr "搜索项目"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "摘要"
 msgstr "摘要"
@@ -6084,6 +6145,14 @@ msgstr "文件"
 #: src/app/settings/settingsSections.ts
 msgid "文件与编辑器"
 msgstr "文件与编辑器"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "文件历史"
+msgstr "文件历史"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "文件历史设置已在别处修改，重新加载会丢弃这组未保存的改动。"
+msgstr "文件历史设置已在别处修改，重新加载会丢弃这组未保存的改动。"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "文件的其他看法"
@@ -6331,6 +6400,10 @@ msgstr "无法保存对话规则"
 #: src/app/settings/PushKeySection.tsx
 msgid "无法保存推送密钥"
 msgstr "无法保存推送密钥"
+
+#: src/app/settings/PreferencesSections.tsx
+msgid "无法保存文件历史设置"
+msgstr "无法保存文件历史设置"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "无法保存文件访问设置"
@@ -6582,6 +6655,10 @@ msgstr "无法读取推送设置"
 #: src/app/settings/BackendProfilesSection.tsx
 msgid "无法读取插件"
 msgstr "无法读取插件"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "无法读取文件历史设置"
+msgstr "无法读取文件历史设置"
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "无法读取无项目会话的目录"
@@ -7640,6 +7717,10 @@ msgstr "正文排版"
 msgid "正文行高"
 msgstr "正文行高"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "此服务器目前无法保存新版本。"
+msgstr "此服务器目前无法保存新版本。"
+
 #: src/app/settings/notifications.ts
 msgid "此浏览器不支持通知。"
 msgstr "此浏览器不支持通知。"
@@ -7781,6 +7862,10 @@ msgstr "没有匹配的模型。"
 #: src/app/settings/SettingsSidebar.tsx
 msgid "没有匹配的设置"
 msgstr "没有匹配的设置"
+
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "没有匹配的项目"
+msgstr "没有匹配的项目"
 
 #: src/app/design/mac/TypeChapter.tsx
 msgid "没有半档字号：11.5 并入 12，12.5 并入 13"
@@ -9337,6 +9422,10 @@ msgstr "自动消失，时长 2.8 · 3.5 · 6.5 秒；带操作的至少 6 秒�
 msgid "自动编辑"
 msgstr "自动编辑"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "自动记录"
+msgstr "自动记录"
+
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "自动选择"
@@ -9361,6 +9450,10 @@ msgstr "自定义字体…"
 msgid "自定义字体名"
 msgstr "自定义字体名"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "至少选择一个项目。"
+msgstr "至少选择一个项目。"
+
 #: src/app/design/android/StylesChapter.tsx
 msgid "色块"
 msgstr "色块"
@@ -9368,6 +9461,10 @@ msgstr "色块"
 #: src/app/settings/ThemeCanvas.tsx
 msgid "苔原"
 msgstr "苔原"
+
+#: src/app/design/patterns/SelectionChapter.tsx
+msgid "范围"
+msgstr "范围"
 
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "草稿无法保存到浏览器"
@@ -9464,6 +9561,7 @@ msgstr "行为跟 Material 3 与 Android 系统，外观跟风格配方；数值
 msgid "行之间的分隔线"
 msgstr "行之间的分隔线"
 
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/IconChapter.tsx
 msgid "行内"
 msgstr "行内"
@@ -9623,6 +9721,14 @@ msgstr "记录浏览器交互"
 #: src/app/settings/SupportSections.tsx
 msgid "记录浏览器版本、页面加载和历史记录操作，不包含聊天内容、输入内容或令牌。"
 msgstr "记录浏览器版本、页面加载和历史记录操作，不包含聊天内容、输入内容或令牌。"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "记录的项目"
+msgstr "记录的项目"
+
+#: src/app/settings/FileHistorySettings.tsx
+msgid "记录范围"
+msgstr "记录范围"
 
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ModelProbeDialog.tsx
@@ -10367,6 +10473,10 @@ msgstr "还没有辅助模型调用记录"
 msgid "还没有选择要用的模型"
 msgstr "还没有选择要用的模型"
 
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "还没有项目"
+msgstr "还没有项目"
+
 #: src/app/settings/ProviderModelList.tsx
 msgid "这个地址没有返回任何模型，可以在下方手动填写模型 ID。"
 msgstr "这个地址没有返回任何模型，可以在下方手动填写模型 ID。"
@@ -10607,6 +10717,10 @@ msgstr "选择文件…"
 msgid "选择模型"
 msgstr "选择模型"
 
+#: src/app/settings/FileHistoryProjectPicker.tsx
+msgid "选择项目…"
+msgstr "选择项目…"
+
 #: src/app/design/patterns/NavigationChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -10775,6 +10889,10 @@ msgstr "重命名会话的弹窗"
 msgid "重复投递"
 msgstr "重复投递"
 
+#: src/app/settings/FileHistorySettings.tsx
+msgid "重新加载"
+msgstr "重新加载"
+
 #: src/app/settings/ThemeEditor.tsx
 msgid "重新加载最新版"
 msgstr "重新加载最新版"
@@ -10815,6 +10933,7 @@ msgstr "重新统计"
 #: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/DefaultApprovalSetting.tsx
 #: src/app/settings/DevicesSection.tsx
+#: src/app/settings/FileHistorySettings.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/PairingDialogs.tsx
 #: src/app/settings/ProviderUsage.tsx

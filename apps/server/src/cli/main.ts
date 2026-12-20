@@ -1,3 +1,4 @@
+import { registerChangesCommands } from './changes.js';
 import { Command, CommanderError, Option } from 'commander';
 import { applyProcessEnvironment } from '../environment.js';
 import { unsupportedNodeMessage } from '../doctor.js';
@@ -213,6 +214,7 @@ export function buildProgram(relaunchArgs?: string[]): Command {
 
   // ---- Maintenance
   program.commandsGroup('Maintenance:');
+  registerChangesCommands(program);
   program.command('doctor').description('check Node and native components, agent CLIs, port, state directory and databases')
     .option('--json', 'the full environment and capability report')
     .option('--compact', 'compact databases and deduplicate checkpoints; Riffet must be stopped')

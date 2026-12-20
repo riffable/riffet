@@ -347,6 +347,14 @@ export class WorkspaceService {
     }
   }
 
+  outlineText(path: string, text: string): Promise<CodeOutline | undefined> {
+    return this.nativeIndex.outlineText(path, text);
+  }
+
+  prepareHistoryWatch(): Promise<boolean> {
+    return this.nativeIndex.prepareHistoryWatch();
+  }
+
   /** True when the native `riffet-index` daemon is enabled to push live workspace change events. */
   hasNativeWatch(): boolean {
     return this.nativeIndex.isNativeWatchingEnabled();

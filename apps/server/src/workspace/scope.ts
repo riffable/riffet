@@ -68,6 +68,18 @@ async function resolveExternalPath(real: string | undefined, deniedRoots: readon
 const SECRET_HOME_DIRECTORIES = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gcloud', '.config/gh', '.riffet', '.local/share/riffet', '.trae'];
 const SECRET_HOME_FILES = ['.netrc', '.git-credentials', '.npmrc', '.pypirc', '.claude.json', '.codex/auth.json', '.claude/.credentials.json', '.config/cursor/auth.json', '.factory/auth.json', '.claude/settings.json', '.cursor/cli-config.json', '.traecli.toml', '.gemini/oauth_creds.json', '.gemini/google_accounts.json', '.gemini/antigravity-cli/settings.json'];
 const SECRET_NAME = /^(?:\.env(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
+const SECRET_PROJECT_PATHS = [...SECRET_HOME_DIRECTORIES, ...SECRET_HOME_FILES];
+
+/** History accepts portable relative paths and excludes credential names even outside the user's home. */
+export function isProtectedProjectPath(relative: string): boolean {
+  const parts = relative.split('/');
+  if (Buffer.byteLength(relative) > 4096 || parts.length > 128 || relative.includes('\\') || relative.includes('\0')) return true;
+  return parts.some((part, index) => {
+    if (!part || part === '.' || part === '..' || isGitMetadataPath(part) || SECRET_NAME.test(part)) return true;
+    const suffix = parts.slice(index).join('/');
+    return SECRET_PROJECT_PATHS.some(secret => suffix === secret || suffix.startsWith(secret + '/'));
+  });
+}
 /** Filter before pagination. External listings skip symlinks, so only immediate children of
  * an already checked physical directory need comparing with protected roots and file names. */
 export async function externalEntryFilter(directory: string, stateDir: string): Promise<(name: string) => boolean> {

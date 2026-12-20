@@ -1,16 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { OUTPUT_BUDGET, SERVER_BUDGET, STORAGE_BUDGET, type NativeActivity, type NativeJob, type Run } from '../../../../packages/contracts/src/index.js';
-import { SYNC_BUDGET, type FileChange, type LaneFind, type LaneToolBrief, type LaneToolSummary, type SessionOutputDiff, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
+import { SYNC_BUDGET, type FileChange, type LaneFind, type LaneToolBrief, type LaneToolSummary, type SessionOutputDiff, type SessionOutputScope, type SessionOutputsSummary, type SyncLane, type TimelineChanges, type TimelinePage, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import { toolTitleOf } from '../../../../packages/timeline/src/toolTitle.js';
 import { isLiveActivity } from '../journal/activity.js';
-import { laneKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
+import { laneKey, laneOfKey, type Journal, type JournalAppend, type SessionBlobResult } from '../journal/journal.js';
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
 import type { BlobWriter } from './budget.js';
 import { ColdTimelineSweeper } from './cold-sweep.js';
 import { TruncatedRowExpander } from './expand.js';
 import { generationOf, LaneFold, rowFrames, type FoldChat, type FoldContext, type FoldInputs, type ResetReason, type RowEntry, type TimelineChange } from './fold.js';
 import { LaneFinder } from './find.js';
-import { aggregateColdOutputs, aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, summaryChangesToOutputs, type StoredRowOutput } from './outputs.js';
+import { aggregateColdOutputs, aggregateSessionOutputs, OutputDiffCache, readSessionOutputDiff, resolveOutputLineDeltas, summaryChangesToOutputs, type OutputLineDelta, type StoredRowOutput } from './outputs.js';
 import { rowOf, TimelineTables, type StoredSubagentSummary } from './tables.js';
 
 export { FOLD_VERSION, type ResetReason, type TimelineChange } from './fold.js';
@@ -54,6 +54,8 @@ export interface TimelineDeps {
   projectRoot?(sessionId: string): string | undefined;
   /** Bounded LRU cap for `(preHash, postHash)` net line-diff calculations; defaults to `OUTPUT_BUDGET.diffCacheEntries`. */
   outputDiffCacheEntries?: number;
+  /** Computes snapshot line counts off the Node event loop for explicit output queries. */
+  outputLineDelta?: OutputLineDelta;
   /** Bounded LRU cap for subagent summaries and file-change digests; defaults to `SERVER_BUDGET.timelineSummaryEntries`. */
   summaryEntries?: number;
   /** Bounded LRU cap for expanded truncated row payloads; defaults to `STORAGE_BUDGET`. */
@@ -170,6 +172,7 @@ export class TimelineService {
 
   /** Resolves once the lane's rows hold everything its log, runs and jobs say now. */
   ready(sessionId: string, lane: SyncLane): Promise<TimelineHead> {
+    if (this.closed || this.deps.deleted?.(sessionId)) return Promise.resolve({ generation: generationOf(undefined), headSeq: 0 });
     return new Promise(resolve => {
       const work = this.workOf(sessionId, lane);
       work.journal = true;
@@ -306,7 +309,7 @@ export class TimelineService {
     const records = this.collectSessionOutputs(sessionId);
     const summary = aggregateSessionOutputs(records, {
       root: resolvedRoot,
-      readBlob: hash => this.deps.journal.sessionBlob(sessionId, hash)?.bytes(),
+      readBlob: hash => this.readOutputBlob(sessionId, hash),
       diffCache: this.outputDiffCache,
     });
     const cap = this.deps.summaryEntries ?? SERVER_BUDGET.timelineSummaryEntries;
@@ -326,38 +329,131 @@ export class TimelineService {
     const records = this.collectSessionOutputs(sessionId);
     return readSessionOutputDiff(records, path, {
       root: resolvedRoot,
-      readBlob: hash => this.deps.journal.sessionBlob(sessionId, hash)?.bytes(),
+      readBlob: hash => this.readOutputBlob(sessionId, hash),
+      diffCache: this.outputDiffCache,
     });
+  }
+
+  /** Reads an up-to-date scope with its subagent outputs. */
+  async queryOutputs(sessionId: string, root?: string, scope?: SessionOutputScope): Promise<SessionOutputsSummary> {
+    const scopes = await this.readyOutputScopes(sessionId, scope);
+    if (this.closed || this.deps.deleted?.(sessionId)) return { items: [], total: 0 };
+    const records = this.collectSessionOutputs(sessionId, scopes);
+    const generation = this.outputJournalGeneration(sessionId);
+    const options = {
+      root: root ?? this.deps.projectRoot?.(sessionId),
+      readBlob: (hash: string) => this.readOutputBlob(sessionId, hash),
+      diffCache: this.outputDiffCache,
+    };
+    if (this.deps.outputLineDelta) await resolveOutputLineDeltas(records, options, this.deps.outputLineDelta);
+    if (this.closed || this.deps.deleted?.(sessionId) || generation !== this.outputJournalGeneration(sessionId)) return { items: [], total: 0 };
+    return aggregateSessionOutputs(records, options);
+  }
+
+  /** Rehydrates cold subagent rows so their snapshots can be queried alongside the main lane. */
+  async queryOutputDiff(sessionId: string, path: string, root?: string, scope?: SessionOutputScope): Promise<SessionOutputDiff | undefined> {
+    const scopes = await this.readyOutputScopes(sessionId, scope);
+    if (this.closed || this.deps.deleted?.(sessionId)) return undefined;
+    const records = this.collectSessionOutputs(sessionId, scopes);
+    const generation = this.outputJournalGeneration(sessionId);
+    const options = {
+      root: root ?? this.deps.projectRoot?.(sessionId),
+      readBlob: (hash: string) => this.readOutputBlob(sessionId, hash),
+      diffCache: this.outputDiffCache,
+    };
+    if (this.deps.outputLineDelta) await resolveOutputLineDeltas(records, options, this.deps.outputLineDelta, path);
+    if (this.closed || this.deps.deleted?.(sessionId) || generation !== this.outputJournalGeneration(sessionId)) return undefined;
+    const diff = readSessionOutputDiff(records, path, options);
+    return diff && scope ? { ...diff, scope } : diff;
+  }
+
+  private readOutputBlob(sessionId: string, hash: string): Buffer | undefined {
+    const blob = this.deps.journal.sessionBlob(sessionId, hash);
+    const bytes = blob?.bytes();
+    return bytes?.length === blob?.size ? bytes : undefined;
+  }
+
+  private outputJournalGeneration(sessionId: string): string {
+    const { journal } = this.deps;
+    return JSON.stringify(journal.keysOf(sessionId).map(key => [key, journal.peek(key)?.generation]));
+  }
+
+  private async readyOutputScopes(sessionId: string, scope?: SessionOutputScope): Promise<SessionOutputScope[] | undefined> {
+    if (this.closed || this.deps.deleted?.(sessionId)) return undefined;
+    if (scope?.lane === undefined && scope?.turn === undefined) {
+      const lanes = new Set<SyncLane>(['main']);
+      for (const key of this.deps.journal.keysOf(sessionId)) {
+        const source = laneOfKey(key);
+        if (source) lanes.add(source.lane);
+      }
+      for (const lane of lanes) {
+        await this.ready(sessionId, lane);
+        if (this.closed || this.deps.deleted?.(sessionId)) break;
+      }
+      return undefined;
+    }
+    const lanes = [{ lane: scope.lane ?? 'main', turn: scope.turn }];
+    const seen = new Set<SyncLane>([lanes[0]!.lane]);
+    for (const current of lanes) {
+      await this.ready(sessionId, current.lane);
+      if (this.closed || this.deps.deleted?.(sessionId)) break;
+      for (const child of this.tables.laneSubagentLanes(sessionId, current.lane, current.turn)) {
+        if (!seen.has(child)) { seen.add(child); lanes.push({ lane: child, turn: undefined }); }
+      }
+    }
+    return lanes;
   }
 
   /**
    * Collects pre-truncation file outputs across every lane of a session in chronological order so
    * alternating main/subagent edits to the same file chain seamlessly into net segments.
    */
-  private collectSessionOutputs(sessionId: string): StoredRowOutput[] {
-    const rows = this.tables.sessionRowOutputs(sessionId);
+  private collectSessionOutputs(sessionId: string, scopes?: SessionOutputScope[]): StoredRowOutput[] {
+    const rows = scopes ? scopes.flatMap(scope => this.tables.sessionRowOutputs(sessionId, scope)) : this.tables.sessionRowOutputs(sessionId);
+    const heads = this.tables.lanesOf(sessionId).filter(head => {
+      const { key, scratch } = servingKey(this.deps.journal, sessionId, head.lane);
+      return head.journalGeneration === (this.deps.journal.peek(key)?.generation ?? null) && head.scratch === scratch;
+    });
+    const live = new Set(heads.map(head => head.lane));
+    const summaryOwns = new Set<SyncLane>();
+    if (!scopes) {
+      for (const head of heads) {
+        if (head.headSeq !== 0 || head.epoch <= 0 || !head.summary || head.summary.directChanges) continue;
+        // Older summaries include the whole subtree, so count their descendants only once.
+        const pending = [head.lane];
+        while (pending.length) {
+          const parent = pending.pop()!;
+          const { key } = servingKey(this.deps.journal, sessionId, parent);
+          for (const entry of this.deps.journal.subagentEntities(key)) {
+            const lane = (entry.payload as { lane?: string })?.lane as SyncLane | undefined;
+            if (!lane?.startsWith('sub:') || lane === head.lane || summaryOwns.has(lane)) continue;
+            summaryOwns.add(lane);
+            pending.push(lane);
+          }
+        }
+      }
+    }
     const entries: Array<{ order: number; lane: SyncLane; at: string; laneRank: number; pos: number; key: string; output: StoredRowOutput }> = [];
     let order = 0;
     for (const row of rows) {
+      if (!live.has(row.lane) || summaryOwns.has(row.lane)) continue;
       const laneRank = row.lane === 'main' ? 0 : 1;
       for (const output of row.outputs) {
         entries.push({ order: order++, lane: row.lane, at: output.updatedAt ?? '', laneRank, pos: row.pos, key: row.key, output });
       }
     }
     // Include cold-dropped subagent lanes whose rows were evicted into `timeline_heads.summary`.
-    for (const head of this.tables.lanesOf(sessionId)) {
-      if (head.lane === 'main' || head.headSeq !== 0 || head.epoch <= 0 || !head.summary?.changes.length) continue;
-      for (const output of summaryChangesToOutputs(head.summary.changes)) {
+    for (const head of scopes ? [] : heads) {
+      if (head.lane === 'main' || head.headSeq !== 0 || head.epoch <= 0 || !head.summary || summaryOwns.has(head.lane)) continue;
+      for (const output of summaryChangesToOutputs(head.summary.directChanges ?? head.summary.changes)) {
         entries.push({ order: order++, lane: head.lane, at: output.updatedAt ?? head.updatedAt ?? '', laneRank: 1, pos: 0, key: head.lane, output });
       }
     }
     entries.sort((a, b) => {
-      // Preserve folded `pos` order strictly within the same lane; interleave across lanes by timestamp.
-      if (a.lane === b.lane) return a.pos - b.pos || (a.key < b.key ? -1 : a.key > b.key ? 1 : a.order - b.order);
-      if (a.at && b.at && a.at !== b.at) return a.at < b.at ? -1 : 1;
+      if (a.at !== b.at) return a.at < b.at ? -1 : 1;
       return a.laneRank - b.laneRank || a.pos - b.pos || (a.key < b.key ? -1 : a.key > b.key ? 1 : a.order - b.order);
     });
-    return entries.map(entry => entry.output);
+    return entries.map(entry => ({ ...entry.output, lane: entry.lane }));
   }
 
   /**
@@ -580,6 +676,7 @@ export class TimelineService {
   // ---- scheduling --------------------------------------------------------------------------
 
   private noteAppend(change: JournalAppend): void {
+    if (change.reset) this.outputsCache.delete(change.sessionId);
     if (change.lane !== 'main' && this.summaries.has(laneId(change.sessionId, change.lane))) this.staleSummaries.add(laneId(change.sessionId, change.lane));
     if (!this.wanted(change.sessionId, change.lane)) return;
     if (change.reset === 'rebuilt' && change.toSeq === 0) {
@@ -824,7 +921,7 @@ export class TimelineService {
     const start = { pos: Number.MIN_SAFE_INTEGER, key: '' };
     let count = 0;
     let stopped = false;
-    async function* batches(): AsyncGenerator<StoredRowOutput[]> {
+    async function* batches(): AsyncGenerator<{ outputs: StoredRowOutput[]; direct: boolean }> {
       const seen = new Set<SyncLane>();
       const pending = [lane];
       while (pending.length) {
@@ -833,13 +930,13 @@ export class TimelineService {
         seen.add(current);
         const head = tables.head(sessionId, current);
         if (head && head.headSeq === 0 && head.journalSeq === 0 && head.epoch > 0) {
-          if (head.summary) yield summaryChangesToOutputs(head.summary.changes);
+          if (head.summary) yield { outputs: summaryChangesToOutputs(head.summary.changes), direct: current === lane };
           continue;
         }
         for (let after: typeof start | undefined = start; after;) {
           if (!await nextSlice()) { stopped = true; return; }
           const page = tables.laneOutputPage(sessionId, current, after);
-          yield page.outputs;
+          yield { outputs: page.outputs, direct: current === lane };
           after = page.next;
         }
         const children: SyncLane[] = [];
@@ -853,12 +950,12 @@ export class TimelineService {
         for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]!);
       }
     }
-    const changes = await aggregateColdOutputs(batches(), {
+    const summary = await aggregateColdOutputs(batches(), {
       readBlob: hash => this.deps.journal.sessionBlob(sessionId, hash)?.bytes(),
       diffCache: this.outputDiffCache,
       maxOutputs: MAX_SUBAGENT_CHANGES,
     }, () => stopped ? Promise.resolve(false) : nextSlice());
-    return changes ? { rows: count, changes } : undefined;
+    return summary ? { rows: count, ...summary } : undefined;
   }
 
   private evict(): void {

@@ -80,6 +80,10 @@ describe('timeline service', () => {
     const after = await env.ready();
     expect(after.generation).not.toBe(before.generation);
     expect(parent()).toEqual(summary);
+    expect(env.service.outputs(S).items).toMatchObject([
+      { path: '/repo/b.ts', added: 1, removed: 1 },
+      { path: '/repo/a.ts', added: 1, removed: 1 },
+    ]);
     env.close();
   });
 

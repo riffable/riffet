@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import type { RouteDeps } from '../routes/deps.js';
 import { registerGitRoutes } from '../routes/git.js';
 import { Store } from '../store.js';
 import { GitService } from './index.js';
-import type { WorktreeInfo } from '../../../../packages/contracts/src/index.js';
+import type { WorkflowDelivery, WorktreeInfo } from '../../../../packages/contracts/src/index.js';
 import { seedNativeRun } from '../store/testing.js';
 
 const exec = promisify(execFile);
@@ -48,6 +49,182 @@ async function change(root: string, text: string) {
   await git(root, 'commit', '-m', text.trim());
 }
 afterEach(async () => { await Promise.all(temporary.splice(0).map(folder => rm(folder, { recursive: true, force: true }))); });
+
+it('freezes from the actual feature start, rejects a late edit and applies only the confirmed tree', async () => {
+  const { folder, root, source, service } = await repository();
+  const store = new Store(':memory:');
+  try {
+    const origin = store.createProject(root, 'main');
+    const worktree = store.createProject(source, 'attempt', { originProjectId: origin.id, branch: 'attempt' });
+    await change(source, 'existing feature commit\n');
+    const base = await git(source, 'rev-parse', 'HEAD');
+    const capture = (versionId: string) => service.captureWorkflowDelivery(origin, worktree, base, async snapshot => ({
+      version: { ...snapshot.identity, versionId, createdAt: new Date().toISOString(), complete: snapshot.complete, files: snapshot.count } satisfies WorkflowDelivery,
+      files: snapshot.files,
+    }));
+    expect((await capture('start')).files).toEqual([]);
+    await writeFile(path.join(source, 'new.txt'), 'A\n');
+    await mkdir(path.join(source, '.ssh'));
+    await writeFile(path.join(source, '.ssh', 'private-settings'), 'excluded\n');
+    const partial = await capture('partial');
+    expect(partial.version.complete).toBe(false);
+    expect(partial.files.map(file => file.path)).toEqual(['new.txt']);
+    await rm(path.join(source, '.ssh'), { recursive: true });
+    const a = await capture('A');
+    expect(a.files[0]).toMatchObject({ path: 'new.txt', before: null, after: 'A\n' });
+    const preview = await service.previewWorkflowDelivery(origin, worktree, a.version, 'merge', true);
+    const targetHead = await git(root, 'rev-parse', 'HEAD');
+    expect(preview.resultTree).toBeTruthy();
+    await writeFile(path.join(source, 'new.txt'), 'B\n');
+    await expect(service.mergeWorkflowDelivery(origin, worktree, a.version, preview, 'stale', { commitPending: 'Delivery A' }, () => {}))
+      .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+    expect(await git(source, 'rev-parse', 'HEAD')).toBe(base);
+    expect(await git(root, 'rev-parse', 'HEAD')).toBe(targetHead);
+    await writeFile(path.join(source, 'new.txt'), 'staged before B\n');
+    await git(source, 'add', 'new.txt');
+    await writeFile(path.join(source, 'new.txt'), 'B\n');
+    const b = await capture('B');
+    expect(b.files[0]).toMatchObject({ after: 'B\n' });
+    expect(await git(source, 'show', ':new.txt')).toBe('staged before B');
+    const confirmed = await service.previewWorkflowDelivery(origin, worktree, b.version, 'merge', true);
+    await writeFile(path.join(root, 'target.txt'), 'target advanced\n');
+    await git(root, 'add', 'target.txt');
+    await git(root, 'commit', '-m', 'target advanced');
+    await expect(service.mergeWorkflowDelivery(origin, worktree, b.version, confirmed, 'old-target', { commitPending: 'Delivery B' }, () => {}))
+      .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+    expect(await git(source, 'rev-parse', 'HEAD')).toBe(base);
+    const ready = await service.previewWorkflowDelivery(origin, worktree, b.version, 'merge', true);
+    const merged = await service.mergeWorkflowDelivery(origin, worktree, b.version, ready, 'confirmed', { commitPending: 'Delivery B' }, () => {});
+    expect(merged.merged).toBe(true);
+    expect(await git(root, 'rev-parse', 'HEAD^{tree}')).toBe(ready.resultTree);
+    expect(await readFile(path.join(root, 'new.txt'), 'utf8')).toBe('B\n');
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+    expect(await git(source, 'status', '--porcelain')).toBe('');
+    const restarted = new GitService({ stateDir: path.join(folder, 'state') });
+    expect(await restarted.mergeWorkflowDelivery(origin, worktree, b.version, ready, 'confirmed', { commitPending: 'Delivery B' }, () => {})).toEqual(merged);
+  } finally { store.close(); }
+});
+
+it.each(['before-ref', 'after-ref'] as const)('recovers an interrupted delivery merge at %s', async (phase) => {
+  const { folder, root, source, service } = await repository();
+  const store = new Store(':memory:');
+  try {
+    const origin = store.createProject(root, 'main');
+    const worktree = store.createProject(source, 'attempt', { originProjectId: origin.id, branch: 'attempt' });
+    const base = await git(root, 'rev-parse', 'HEAD');
+    const indexPath = path.join(root, '.git', 'index');
+    const originalIndex = await readFile(indexPath);
+    if (phase === 'before-ref') await rm(path.join(source, 'file.txt'));
+    else await writeFile(path.join(source, 'file.txt'), 'reviewed\n');
+    const version = await service.captureWorkflowDelivery(origin, worktree, base, async snapshot => ({
+      ...snapshot.identity, versionId: 'reviewed', createdAt: new Date().toISOString(), complete: snapshot.complete, files: snapshot.count,
+    }));
+    const preview = await service.previewWorkflowDelivery(origin, worktree, version, 'merge', true);
+    const requestId = 'interrupted';
+    const options = { commitPending: 'Delivery' };
+    const complete = await service.mergeWorkflowDelivery(origin, worktree, version, preview, requestId, options, () => {});
+    if (!complete.head) throw new Error('Expected the completed merge to have a target commit');
+    const sourceHead = await git(source, 'rev-parse', 'HEAD');
+    const key = createHash('sha256').update(JSON.stringify([origin.id, requestId])).digest('hex');
+    const receipt = path.join(folder, 'state', 'git-delivery-merges', key + '.json');
+    const pending = JSON.parse(await readFile(receipt, 'utf8'));
+    delete pending.result;
+    pending.targetRefStarted = phase === 'after-ref';
+    await writeFile(receipt, JSON.stringify(pending));
+    if (phase === 'before-ref') await git(root, 'update-ref', 'refs/heads/main', base, complete.head);
+    await writeFile(indexPath, originalIndex);
+
+    const restarted = new GitService({ stateDir: path.join(folder, 'state') });
+    const replay = () => restarted.mergeWorkflowDelivery(origin, worktree, version, preview, requestId, options, () => {});
+    if (phase === 'before-ref') {
+      await writeFile(receipt, JSON.stringify({ ...pending, targetRefStarted: true }));
+      await expect(replay()).rejects.toMatchObject({ code: 'MERGE_RECOVERY_REQUIRED' });
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(base);
+      expect(await readFile(indexPath)).toEqual(originalIndex);
+      await writeFile(receipt, JSON.stringify(pending));
+      // A deleted file is absent from the candidate index, so refreshing it cannot see an incomplete checkout.
+      await writeFile(path.join(root, 'file.txt'), 'base\n');
+      await expect(replay()).rejects.toMatchObject({ code: 'MERGE_RECOVERY_REQUIRED' });
+      expect(await git(root, 'rev-parse', 'HEAD')).toBe(base);
+      expect(await readFile(indexPath)).toEqual(originalIndex);
+      await rm(path.join(root, 'file.txt'));
+    } else {
+      await writeFile(path.join(root, 'file.txt'), 'later edit\n');
+      await expect(replay()).rejects.toMatchObject({ code: 'MERGE_RECOVERY_REQUIRED' });
+      expect(await readFile(path.join(root, 'file.txt'), 'utf8')).toBe('later edit\n');
+      expect(await readFile(indexPath)).toEqual(originalIndex);
+      await writeFile(path.join(root, 'file.txt'), 'reviewed\n');
+    }
+    await expect(replay()).resolves.toEqual(complete);
+    expect(await git(root, 'rev-parse', 'HEAD')).toBe(complete.head);
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+    expect(await git(source, 'rev-parse', 'HEAD')).toBe(sourceHead);
+    await expect(replay()).resolves.toEqual(complete);
+  } finally { store.close(); }
+});
+
+it('reads the exact target and result of a delivery preview without changing either checkout', async () => {
+  const { root, source, service } = await repository();
+  const store = new Store(':memory:');
+  try {
+    const origin = store.createProject(root, 'main');
+    const worktree = store.createProject(source, 'attempt', { originProjectId: origin.id, branch: 'attempt' });
+    const unchanged = '\none\ntwo\nthree\nfour\nfive\nsix\n';
+    await change(root, 'start' + unchanged + 'end\n');
+    await git(source, 'merge', '--ff-only', 'main');
+    const base = await git(root, 'rev-parse', 'HEAD');
+    const before = 'target' + unchanged + 'end\n';
+    const sourceContent = 'start' + unchanged + 'source\n';
+    await writeFile(path.join(root, '.env'), 'PRIVATE=target\n');
+    await git(root, 'add', '-f', '.env');
+    await change(root, before);
+    await writeFile(path.join(source, 'file.txt'), sourceContent);
+    const version = await service.captureWorkflowDelivery(origin, worktree, base, async snapshot => ({
+      ...snapshot.identity, versionId: 'result', createdAt: new Date().toISOString(), complete: snapshot.complete, files: snapshot.count,
+    }));
+    const preview = await service.previewWorkflowDelivery(origin, worktree, version, 'squash', true);
+    const file = { path: 'file.txt', targetBranch: preview.targetBranch, targetHead: preview.targetHead, resultTree: preview.resultTree! };
+    const inspected = await service.previewWorkflowDelivery(origin, worktree, version, 'squash', true, file);
+    expect(inspected.fileDiff).toMatchObject({ kind: 'text', before, after: 'target' + unchanged + 'source\n' });
+    expect(await readFile(path.join(root, 'file.txt'), 'utf8')).toBe(before);
+    expect(await readFile(path.join(source, 'file.txt'), 'utf8')).toBe(sourceContent);
+    expect(await git(root, 'rev-parse', 'HEAD')).toBe(preview.targetHead);
+    expect(await git(source, 'rev-parse', 'HEAD')).toBe(base);
+    await expect(service.previewWorkflowDelivery(origin, worktree, version, 'squash', true, { ...file, path: '.env' }))
+      .rejects.toMatchObject({ code: 'NOT_FOUND' });
+    const differentTree = await git(root, 'rev-parse', 'HEAD^{tree}');
+    await expect(service.previewWorkflowDelivery(origin, worktree, version, 'squash', true, { ...file, resultTree: differentTree }))
+      .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+    await git(root, 'commit', '--allow-empty', '-m', 'advance target');
+    await expect(service.previewWorkflowDelivery(origin, worktree, version, 'squash', true, file))
+      .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+  } finally { store.close(); }
+});
+
+it('stops versioned merge if a Git hook rewrites the source commit', async () => {
+  if (process.platform === 'win32') return;
+  const { folder, root, source, service } = await repository();
+  const store = new Store(':memory:');
+  try {
+    const origin = store.createProject(root, 'main');
+    const worktree = store.createProject(source, 'attempt', { originProjectId: origin.id, branch: 'attempt' });
+    const base = await git(source, 'rev-parse', 'HEAD');
+    await writeFile(path.join(source, 'file.txt'), 'reviewed\n');
+    const version = await service.captureWorkflowDelivery(origin, worktree, base, async snapshot => ({
+      ...snapshot.identity, versionId: 'reviewed', createdAt: new Date().toISOString(), complete: snapshot.complete, files: snapshot.count,
+    }));
+    const preview = await service.previewWorkflowDelivery(origin, worktree, version, 'squash', true);
+    const hooks = path.join(folder, 'hooks');
+    await mkdir(hooks);
+    await writeFile(path.join(hooks, 'pre-commit'), "#!/bin/sh\nprintf 'rewrite\\n' > file.txt\ngit add file.txt\n", { mode: 0o700 });
+    await git(root, 'config', 'core.hooksPath', hooks);
+    await expect(service.mergeWorkflowDelivery(origin, worktree, version, preview, 'rewritten', { strategy: 'squash', commitPending: 'Delivery' }, () => {}))
+      .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+    expect(await git(source, 'show', 'HEAD:file.txt')).toBe('rewrite');
+    expect(await git(root, 'rev-parse', 'HEAD')).toBe(base);
+    expect(await git(root, 'status', '--porcelain')).toBe('');
+  } finally { store.close(); }
+});
 
 it('lists real checkouts with Riffet provenance and notifies other clients when worktrees change', async () => {
   const { folder, root, source, service } = await repository();

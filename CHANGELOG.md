@@ -7,6 +7,11 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - The Mac plugin center groups installed and available plugins by purpose. Switch plugins on or off without dimming the page. Both detail views now render Markdown tables and code blocks. Mac Markdown tables use row separators and skip empty headers.
+- Review file history, compare versions, and preview and undo changes to a text file on Web, Mac, iPhone, and Android.
+- In Settings → Files & Editor on the web, choose which projects to record automatically, how long to keep versions, and how much storage to use.
+- On the web, open a file’s history from its preview or diff, select files to undo, or start a new collaboration project from a saved version. Use the file count beside Outputs to filter by turn. Undo eligible edits across a turn or task submission.
+- On the web, review a saved worktree delivery, compare revisions, and inspect the changes to each file on the target branch before merging.
+- Run tests on an isolated version with `riffet changes test` and compare against the last verified pass with `riffet changes since-pass`. Workflow owners can separately grant plugins read access to automatic deliveries from their own runs.
 - Agent collaboration (Flows, Agent Calls, and Rooms) now pushes live status updates over the workbench stream instead of polling. In Web Flows, step details embed the live participant conversation for streaming output, tool activity, inline approvals, and steering, add a worktree merge and cleanup panel, support deep links, allow attachments and references when starting a flow, and highlight active edges, step states, and upstream dependencies on the canvas. Steps also support configurable timeouts and structured verdict reporting, while Mac, Android, and iPhone gain inline call cards, call delivery parsing, mobile stage-grouped flow tracking with in-place decisions, and iPhone `@Agent` mention chips with per-mention model selection.
 - Team members no longer split into continuous and fresh modes or a single main conversation. Every member can run multiple parallel conversations with independent titles and shared memory, and Android and iPhone let you view, switch, and start new conversations for any member.
 - Flow step conversations appear in the web sidebar while open. Add one to the conversation list or pin it to keep it there.

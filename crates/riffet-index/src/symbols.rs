@@ -241,9 +241,8 @@ pub fn is_source_file(rel: &str) -> bool {
 /// `res/<dir>/<file>`: deeper paths are not resources (port of RESOURCE_PATH).
 pub fn resource_path_match(rel: &str) -> Option<(&str, &str)> {
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?:^|/)res/([^/]+)/([^/.][^/]*)$").expect("resource regex")
-    });
+    let re =
+        RE.get_or_init(|| Regex::new(r"(?:^|/)res/([^/]+)/([^/.][^/]*)$").expect("resource regex"));
     let caps = re.captures(rel)?;
     let dir = caps.get(1)?.as_str();
     let file = caps.get(2)?.as_str();
@@ -432,7 +431,9 @@ fn kotlin_body(node: Node, depth: u32, container: Option<&str>, out: &mut Vec<Ra
     for member in named_children(node) {
         match member.kind() {
             "class_declaration" => {
-                let Some(name) = name_of(member, src) else { continue };
+                let Some(name) = name_of(member, src) else {
+                    continue;
+                };
                 let kind = kotlin_kind(member, src);
                 out.push(make_entry(
                     name,
@@ -600,7 +601,9 @@ fn java_body(node: Node, depth: u32, container: Option<&str>, out: &mut Vec<RawS
     for member in named_children(node) {
         let kind = member.kind();
         if let Some(sym_kind) = java_type_kind(kind) {
-            let Some(name) = field_name(member, src) else { continue };
+            let Some(name) = field_name(member, src) else {
+                continue;
+            };
             out.push(make_entry(
                 name,
                 sym_kind,
@@ -714,15 +717,12 @@ fn ts_parameter_properties(
         return;
     };
     for param in named_children(params) {
-        if !matches!(
-            param.kind(),
-            "required_parameter" | "optional_parameter"
-        ) {
+        if !matches!(param.kind(), "required_parameter" | "optional_parameter") {
             continue;
         }
-        let has_access = keyword_kinds(param).iter().any(|k| {
-            matches!(k.as_str(), "public" | "private" | "protected" | "readonly")
-        });
+        let has_access = keyword_kinds(param)
+            .iter()
+            .any(|k| matches!(k.as_str(), "public" | "private" | "protected" | "readonly"));
         // The `readonly` keyword alone also marks a parameter property; check
         // modifier nodes too (keywords may be named/anonymous depending on
         // grammar).
@@ -841,13 +841,15 @@ fn ts_top_level_declarations(root: Node, out: &mut Vec<RawSym>, src: &[u8]) {
             "export_statement" => {
                 for child in named_children(node) {
                     match child.kind() {
-                        "class_declaration" | "abstract_class_declaration"
-                        | "interface_declaration" | "type_alias_declaration"
-                        | "enum_declaration" | "function_declaration"
+                        "class_declaration"
+                        | "abstract_class_declaration"
+                        | "interface_declaration"
+                        | "type_alias_declaration"
+                        | "enum_declaration"
+                        | "function_declaration"
                         | "generator_function_declaration"
-                        | "lexical_declaration" | "variable_declaration" => {
-                            ts_declaration(child, out, src)
-                        }
+                        | "lexical_declaration"
+                        | "variable_declaration" => ts_declaration(child, out, src),
                         // `export { foo }` / `export * from` carry no declaration.
                         _ => {}
                     }
@@ -872,50 +874,97 @@ fn ts_top_level_declarations(root: Node, out: &mut Vec<RawSym>, src: &[u8]) {
 
 fn ts_declaration(node: Node, out: &mut Vec<RawSym>, src: &[u8]) {
     match node.kind() {
-            "class_declaration" | "abstract_class_declaration" => {
-                if let Some(n) = field_name(node, src) {
-                    out.push(make_entry(
-                        n,
-                        SymbolKind::Class,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                    ts_class_body(node, 1, text(n, src), out, src);
+        "class_declaration" | "abstract_class_declaration" => {
+            if let Some(n) = field_name(node, src) {
+                out.push(make_entry(
+                    n,
+                    SymbolKind::Class,
+                    None,
+                    0,
+                    None,
+                    Some(node),
+                    src,
+                ));
+                ts_class_body(node, 1, text(n, src), out, src);
+            }
+        }
+        "interface_declaration" => {
+            if let Some(n) = field_name(node, src) {
+                out.push(make_entry(
+                    n,
+                    SymbolKind::Interface,
+                    None,
+                    0,
+                    None,
+                    Some(node),
+                    src,
+                ));
+                // Interface property and method signatures are outline members.
+                if let Some(body) = named_children(node).find(|c| c.kind() == "interface_body") {
+                    for member in named_children(body) {
+                        let member_kind = match member.kind() {
+                            "property_signature" => SymbolKind::Property,
+                            "method_signature" => SymbolKind::Function,
+                            _ => continue,
+                        };
+                        if let Some(pn) = field_name(member, src).or_else(|| name_of(member, src)) {
+                            out.push(make_entry(
+                                pn,
+                                member_kind,
+                                Some(text(n, src)),
+                                1,
+                                None,
+                                Some(member),
+                                src,
+                            ));
+                        }
+                    }
                 }
             }
-            "interface_declaration" => {
-                if let Some(n) = field_name(node, src) {
-                    out.push(make_entry(
-                        n,
-                        SymbolKind::Interface,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                    // Interface property and method signatures are outline members.
-                    if let Some(body) = named_children(node).find(|c| c.kind() == "interface_body")
-                    {
-                        for member in named_children(body) {
-                            let member_kind = match member.kind() {
-                                "property_signature" => SymbolKind::Property,
-                                "method_signature" => SymbolKind::Function,
-                                _ => continue,
-                            };
-                            if let Some(pn) =
-                                field_name(member, src).or_else(|| name_of(member, src))
-                            {
+        }
+        "type_alias_declaration" => {
+            if let Some(n) = field_name(node, src) {
+                out.push(make_entry(
+                    n,
+                    SymbolKind::Typealias,
+                    None,
+                    0,
+                    None,
+                    Some(node),
+                    src,
+                ));
+            }
+        }
+        "enum_declaration" => {
+            if let Some(n) = field_name(node, src) {
+                out.push(make_entry(
+                    n,
+                    SymbolKind::Enum,
+                    None,
+                    0,
+                    None,
+                    Some(node),
+                    src,
+                ));
+                if let Some(body) = named_children(node).find(|c| c.kind() == "enum_body") {
+                    for member in named_children(body) {
+                        let en = if member.kind() == "property_identifier" {
+                            Some(member)
+                        } else if member.kind() == "enum_assignment" || member.kind() == "property"
+                        {
+                            field_name(member, src).or_else(|| name_of(member, src))
+                        } else {
+                            None
+                        };
+                        if let Some(en) = en {
+                            if !text(en, src).is_empty() {
                                 out.push(make_entry(
-                                    pn,
-                                    member_kind,
+                                    en,
+                                    SymbolKind::Property,
                                     Some(text(n, src)),
                                     1,
                                     None,
-                                    Some(member),
+                                    None,
                                     src,
                                 ));
                             }
@@ -923,101 +972,42 @@ fn ts_declaration(node: Node, out: &mut Vec<RawSym>, src: &[u8]) {
                     }
                 }
             }
-            "type_alias_declaration" => {
-                if let Some(n) = field_name(node, src) {
-                    out.push(make_entry(
-                        n,
-                        SymbolKind::Typealias,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                }
-            }
-            "enum_declaration" => {
-                if let Some(n) = field_name(node, src) {
-                    out.push(make_entry(
-                        n,
-                        SymbolKind::Enum,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                    if let Some(body) =
-                        named_children(node).find(|c| c.kind() == "enum_body")
-                    {
-                        for member in named_children(body) {
-                            let en = if member.kind() == "property_identifier" {
-                                Some(member)
-                            } else if member.kind() == "enum_assignment"
-                                || member.kind() == "property"
-                            {
-                                field_name(member, src).or_else(|| name_of(member, src))
-                            } else {
-                                None
-                            };
-                            if let Some(en) = en {
-                                if !text(en, src).is_empty() {
-                                    out.push(make_entry(
-                                        en,
-                                        SymbolKind::Property,
-                                        Some(text(n, src)),
-                                        1,
-                                        None,
-                                        None,
-                                        src,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "function_declaration" | "generator_function_declaration" => {
-                if let Some(n) = field_name(node, src) {
-                    out.push(make_entry(
-                        n,
-                        SymbolKind::Function,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                }
-            }
-            "lexical_declaration" | "variable_declaration" => {
-                // Only top-level declarations reach here.
-                for decl in named_children(node) {
-                    if decl.kind() != "variable_declarator" {
-                        continue;
-                    }
-                    let Some(n) = decl.child_by_field_name("name") else { continue };
-                    if !matches!(n.kind(), "identifier" | "property_identifier") {
-                        continue;
-                    }
-                    let kind = if declarator_is_function(decl) {
-                        SymbolKind::Function
-                    } else {
-                        SymbolKind::Property
-                    };
-                    out.push(make_entry(
-                        n,
-                        kind,
-                        None,
-                        0,
-                        None,
-                        Some(node),
-                        src,
-                    ));
-                }
-            }
-            _ => {}
         }
+        "function_declaration" | "generator_function_declaration" => {
+            if let Some(n) = field_name(node, src) {
+                out.push(make_entry(
+                    n,
+                    SymbolKind::Function,
+                    None,
+                    0,
+                    None,
+                    Some(node),
+                    src,
+                ));
+            }
+        }
+        "lexical_declaration" | "variable_declaration" => {
+            // Only top-level declarations reach here.
+            for decl in named_children(node) {
+                if decl.kind() != "variable_declarator" {
+                    continue;
+                }
+                let Some(n) = decl.child_by_field_name("name") else {
+                    continue;
+                };
+                if !matches!(n.kind(), "identifier" | "property_identifier") {
+                    continue;
+                }
+                let kind = if declarator_is_function(decl) {
+                    SymbolKind::Function
+                } else {
+                    SymbolKind::Property
+                };
+                out.push(make_entry(n, kind, None, 0, None, Some(node), src));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn extract_ts(root: Node, src: &[u8]) -> (String, Vec<RawSym>) {
@@ -1055,7 +1045,8 @@ fn rust_items(node: Node, depth: u32, container: Option<&str>, out: &mut Vec<Raw
                         Some(item),
                         src,
                     ));
-                    if let Some(body) = named_children(item).find(|c| c.kind() == "enum_variant_list")
+                    if let Some(body) =
+                        named_children(item).find(|c| c.kind() == "enum_variant_list")
                     {
                         for variant in named_children(body) {
                             if variant.kind() == "enum_variant" {
@@ -1118,7 +1109,8 @@ fn rust_items(node: Node, depth: u32, container: Option<&str>, out: &mut Vec<Raw
                         Some(item),
                         src,
                     ));
-                    if let Some(body) = named_children(item).find(|c| c.kind() == "declaration_list")
+                    if let Some(body) =
+                        named_children(item).find(|c| c.kind() == "declaration_list")
                     {
                         rust_items(body, depth + 1, Some(text(n, src)), out, src);
                     }
@@ -1251,22 +1243,20 @@ fn python_item(item: Node, depth: u32, container: Option<&str>, out: &mut Vec<Ra
                 } else {
                     SymbolKind::Function
                 };
-                out.push(make_entry(
-                    n,
-                    kind,
-                    container,
-                    depth,
-                    None,
-                    Some(item),
-                    src,
-                ));
+                out.push(make_entry(n, kind, container, depth, None, Some(item), src));
             }
         }
         _ => {}
     }
 }
 
-fn python_block(node: Node, depth: u32, container: Option<&str>, out: &mut Vec<RawSym>, src: &[u8]) {
+fn python_block(
+    node: Node,
+    depth: u32,
+    container: Option<&str>,
+    out: &mut Vec<RawSym>,
+    src: &[u8],
+) {
     let body = named_children(node)
         .find(|c| c.kind() == "block")
         .unwrap_or(node);
@@ -1284,7 +1274,9 @@ fn extract_python(root: Node, src: &[u8]) -> (String, Vec<RawSym>) {
 // ── Go ────────────────────────────────────────────────────────────────────────
 
 fn go_type_spec(spec: Node, depth: u32, out: &mut Vec<RawSym>, src: &[u8]) {
-    let Some(n) = field_name(spec, src) else { return };
+    let Some(n) = field_name(spec, src) else {
+        return;
+    };
     let type_node = spec.child_by_field_name("type");
     let kind = if spec.kind() == "type_alias" {
         SymbolKind::Typealias
@@ -1480,7 +1472,12 @@ pub(crate) fn outline_tree(symbols: &[RawSym]) -> Vec<OutlineItem> {
     fn build(arena: &[OutlineItem], children: &[Vec<usize>], i: usize) -> OutlineItem {
         let mut item = arena[i].clone();
         if !children[i].is_empty() {
-            item.children = Some(children[i].iter().map(|&c| build(arena, children, c)).collect());
+            item.children = Some(
+                children[i]
+                    .iter()
+                    .map(|&c| build(arena, children, c))
+                    .collect(),
+            );
         }
         item
     }
@@ -1490,33 +1487,56 @@ pub(crate) fn outline_tree(symbols: &[RawSym]) -> Vec<OutlineItem> {
         .collect()
 }
 
-/// On-demand single-file outline (no index needed).
-pub fn outline_file(root: &Path, rel: &str) -> CodeOutline {
-    let empty = CodeOutline {
-        path: rel.to_string(),
+fn empty_outline(path: &str) -> CodeOutline {
+    CodeOutline {
+        path: path.to_owned(),
         package: None,
         items: Vec::new(),
-    };
-    let Some(norm) = normalize_rel(rel) else {
-        return empty;
-    };
-    if !is_source_file(norm) {
-        return empty;
     }
-    let Ok(Some((bytes, _meta))) = read_regular_within(root, norm, MAX_SYMBOL_FILE_BYTES) else {
-        return empty;
-    };
+}
+
+fn outline_source(path: &str, bytes: &[u8]) -> Option<CodeOutline> {
     if memchr::memchr(0, &bytes[..bytes.len().min(8192)]).is_some() {
-        return empty;
+        return None;
     }
-    let Some((pkg, syms)) = parse_source(norm, &bytes) else {
-        return empty;
+    let (package, symbols) = parse_source(path, bytes)?;
+    Some(CodeOutline {
+        path: path.to_owned(),
+        package: (!package.is_empty()).then_some(package),
+        items: outline_tree(&symbols),
+    })
+}
+
+/// Outline supplied historical text without accessing the filesystem or search index.
+pub(crate) fn outline_text(rel: &str, text: &str) -> Result<CodeOutline, crate::AppError> {
+    let norm = normalize_rel(rel)
+        .filter(|_| rel.len() <= 4096 && !rel.contains('\\'))
+        .ok_or_else(|| {
+            crate::AppError::new("PATH_DENIED", "Outline path must be workspace-relative")
+        })?;
+    if text.len() as u64 > MAX_SYMBOL_FILE_BYTES {
+        return Err(crate::AppError::new(
+            "OUTLINE_LIMIT",
+            "Source text exceeds the outline byte limit",
+        ));
+    }
+    if text.contains('\0') {
+        return Err(crate::AppError::invalid_request(
+            "Outline source must be UTF-8 text without NUL bytes",
+        ));
+    }
+    Ok(outline_source(norm, text.as_bytes()).unwrap_or_else(|| empty_outline(rel)))
+}
+
+/// On-demand single-file outline (no index needed).
+pub fn outline_file(root: &Path, rel: &str) -> CodeOutline {
+    let Some(norm) = normalize_rel(rel).filter(|path| is_source_file(path)) else {
+        return empty_outline(rel);
     };
-    CodeOutline {
-        path: norm.to_string(),
-        package: if pkg.is_empty() { None } else { Some(pkg) },
-        items: outline_tree(&syms),
-    }
+    let Ok(Some((bytes, _meta))) = read_regular_within(root, norm, MAX_SYMBOL_FILE_BYTES) else {
+        return empty_outline(rel);
+    };
+    outline_source(norm, &bytes).unwrap_or_else(|| empty_outline(rel))
 }
 
 // ── Naming / ranking derivations (port of parse-worker initials/laterWords) ──
@@ -1670,8 +1690,11 @@ fn xml_resources(text: &str, values: bool, add: &mut ResourceCollector) {
     // pending multi-line tag: (tag, attrs, line)
     let mut pending: Option<(String, String, u32)> = None;
 
-    let finish = |tag: &str, attrs: &str, line: u32,
-                  container: &mut Option<String>, styleable: &mut String,
+    let finish = |tag: &str,
+                  attrs: &str,
+                  line: u32,
+                  container: &mut Option<String>,
+                  styleable: &mut String,
                   add: &mut ResourceCollector| {
         let self_closing = attrs.trim_end().ends_with('/');
         let name = name_attr(attrs);
@@ -1694,9 +1717,7 @@ fn xml_resources(text: &str, values: bool, add: &mut ResourceCollector) {
         }
         let name = name.unwrap();
         let rtype = if tag == "item" {
-            rx.item_type
-                .captures(attrs)
-                .map(|c| c[1].to_string())
+            rx.item_type.captures(attrs).map(|c| c[1].to_string())
         } else {
             Some(value_types[tag].to_string())
         };
@@ -2179,12 +2200,7 @@ struct SymbolState {
     shared_base: bool,
 }
 
-type FailedSymbolLoadStamp = (
-    Option<(u64, u64)>,
-    Option<(u64, u64)>,
-    Option<String>,
-    u64,
-);
+type FailedSymbolLoadStamp = (Option<(u64, u64)>, Option<(u64, u64)>, Option<String>, u64);
 
 fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     let md = fs::metadata(path).ok()?;
@@ -2244,10 +2260,7 @@ fn load_shared_symbol_base(path: &Path) -> Result<Arc<SymbolBase>, SymbolLoadErr
     }
     let base = SymbolBase::load(path)?;
     let arc = Arc::new(base);
-    cache
-        .lock()
-        .unwrap()
-        .insert(key, Arc::downgrade(&arc));
+    cache.lock().unwrap().insert(key, Arc::downgrade(&arc));
     Ok(arc)
 }
 
@@ -2467,13 +2480,7 @@ impl SymbolIndex {
 
     /// Snapshot of relative paths currently in the symbol overlay.
     pub fn overlay_paths(&self) -> Vec<String> {
-        self.state
-            .read()
-            .unwrap()
-            .overlay
-            .keys()
-            .cloned()
-            .collect()
+        self.state.read().unwrap().overlay.keys().cloned().collect()
     }
 
     /// Base commit OID of the mounted symbol base, if any.
@@ -3111,7 +3118,9 @@ impl SymbolIndex {
 
         // Tier 4: exact `lower == ql`.
         let exact_lo = base.by_lower.partition_point(|&i| base.lower_bytes(i) < qb);
-        let exact_hi = base.by_lower.partition_point(|&i| base.lower_bytes(i) <= qb);
+        let exact_hi = base
+            .by_lower
+            .partition_point(|&i| base.lower_bytes(i) <= qb);
         let mut scanned = 0usize;
         for &idx in &base.by_lower[exact_lo..exact_hi] {
             let e = &base.entries[idx as usize];
@@ -3289,7 +3298,9 @@ impl SymbolIndex {
 
         let mut rows: Vec<Cand<'_>> = Vec::new();
         let lo = base.by_lower.partition_point(|&i| base.lower_bytes(i) < lb);
-        let hi = base.by_lower.partition_point(|&i| base.lower_bytes(i) <= lb);
+        let hi = base
+            .by_lower
+            .partition_point(|&i| base.lower_bytes(i) <= lb);
         for &idx in &base.by_lower[lo..hi] {
             let e = &base.entries[idx as usize];
             if base.name(e) != name || base.kind_of(e) == SymbolKind::Constructor {
@@ -3547,9 +3558,7 @@ impl<'a> Reader<'a> {
         match self.u8()? {
             1 => Ok(Some(self.str()?)),
             0 => Ok(None),
-            other => Err(SymbolLoadError::Corrupt(format!(
-                "bad opt_str tag {other}"
-            ))),
+            other => Err(SymbolLoadError::Corrupt(format!("bad opt_str tag {other}"))),
         }
     }
 }
@@ -3558,8 +3567,7 @@ impl SymbolBase {
     fn serialize(&self) -> Vec<u8> {
         let mut body = Writer::new();
         self.write_body(&mut body);
-        let compressed =
-            miniz_oxide::deflate::compress_to_vec(&body.buf, SIDX_COMPRESS_LEVEL);
+        let compressed = miniz_oxide::deflate::compress_to_vec(&body.buf, SIDX_COMPRESS_LEVEL);
         let mut out = Vec::with_capacity(9 + compressed.len() + 32);
         out.extend_from_slice(SIDX_MAGIC);
         out.extend_from_slice(&SIDX_VERSION.to_le_bytes());
@@ -3810,12 +3818,9 @@ impl SymbolBase {
             let path = match r.u8()? {
                 0 => {
                     let file_id = r.u32()? as usize;
-                    files
-                        .get(file_id)
-                        .map(|f| f.path.clone())
-                        .ok_or_else(|| {
-                            SymbolLoadError::Corrupt("resource file_id out of range".into())
-                        })?
+                    files.get(file_id).map(|f| f.path.clone()).ok_or_else(|| {
+                        SymbolLoadError::Corrupt("resource file_id out of range".into())
+                    })?
                 }
                 1 => r.str()?,
                 other => {

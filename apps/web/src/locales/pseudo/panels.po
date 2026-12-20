@@ -152,6 +152,7 @@ msgstr ""
 
 #: src/app/panels/GitPanel.tsx
 #: src/app/panels/PublishSection.tsx
+#: src/app/panels/UndoGroup.tsx
 msgid "Cancel"
 msgstr ""
 
@@ -169,7 +170,7 @@ msgid "Changes since {0}"
 msgstr ""
 
 #: src/app/panels/GitPanel.tsx
-msgid "Changes this turn"
+msgid "Changes since the turn started"
 msgstr ""
 
 #: src/app/panels/HistorySection.tsx
@@ -436,6 +437,11 @@ msgstr ""
 msgid "File changed, reloaded"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/GitPanel.tsx
+msgid "File History"
+msgstr ""
+
 #. placeholder {0}: branch.branch
 #: src/app/panels/PublishSection.tsx
 msgid "From {0}."
@@ -559,12 +565,16 @@ msgstr ""
 msgid "New Worktree"
 msgstr ""
 
+#: src/app/panels/FileDiffDialog.tsx
+msgid "Next"
+msgstr ""
+
 #: src/app/panels/PublishSection.tsx
 msgid "No changes"
 msgstr ""
 
 #: src/app/panels/GitPanel.tsx
-msgid "No changes this turn"
+msgid "No changes since the turn started"
 msgstr ""
 
 #: src/app/panels/GitPanel.tsx
@@ -633,8 +643,20 @@ msgid "Path copied"
 msgstr ""
 
 #: src/app/panels/FileDiffDialog.tsx
+msgid "Preview incomplete"
+msgstr ""
+
+#: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/GitPanel.tsx
 msgid "Preview truncated"
+msgstr ""
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "Preview unavailable"
+msgstr ""
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "Previous"
 msgstr ""
 
 #: src/app/panels/PublishSection.tsx
@@ -786,6 +808,10 @@ msgstr ""
 msgid "Sign in to your code hosting provider, or add a supported git remote"
 msgstr ""
 
+#: src/app/panels/GitPanel.tsx
+msgid "Since Turn Start"
+msgstr ""
+
 #: src/app/panels/PublishSection.tsx
 msgid "Squash into One Commit"
 msgstr ""
@@ -840,12 +866,12 @@ msgstr ""
 msgid "This file can't be backed up first, so this can't be undone."
 msgstr ""
 
-#: src/app/panels/GitPanel.tsx
-msgid "This Turn"
-msgstr ""
-
 #: src/app/panels/PublishSection.tsx
 msgid "Title"
+msgstr ""
+
+#: src/app/panels/GitPanel.tsx
+msgid "Uncommitted"
 msgstr ""
 
 #: src/app/panels/PublishSection.tsx
@@ -902,6 +928,14 @@ msgstr ""
 msgid "Worktrees"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "上一页"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "下一页"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "下载"
@@ -927,13 +961,35 @@ msgstr ""
 msgid "不存在"
 msgstr ""
 
+#. placeholder {0}: v.label
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "与 {0} 比较"
+msgstr ""
+
 #: src/app/panels/FileDiffDialog.tsx
 msgid "与另一会话重叠"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
+#: src/app/panels/RevisionFile.tsx
 msgid "二进制文件"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "仅此文件"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "从此版本协作"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "从此版本新建协作项目？"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "以下文件保留了当前内容，原文在检查点中。"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -941,9 +997,17 @@ msgstr ""
 msgid "以十六进制查看"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "任务目录不可用"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "保存"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "保存版本"
 msgstr ""
 
 #: src/app/panels/CodeView.tsx
@@ -1009,9 +1073,14 @@ msgstr ""
 msgid "删除「{name}」？"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "刷新"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "副本保存在项目所在的服务器，只包含已记录的文件。"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1038,6 +1107,22 @@ msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 msgid "取消收藏此文件夹"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "只恢复上次撤销时写入且之后没有变化的文件。"
+msgstr ""
+
+#: src/app/panels/UndoGroup.tsx
+msgid "只撤销以下文件的改动，执行前会创建检查点。命令产生的其他影响仍会保留。"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "可在项目所在服务器的「文件与编辑器」设置中开启自动记录。"
+msgstr ""
+
+#: src/app/panels/PublishSection.tsx
+msgid "合并冲突"
 msgstr ""
 
 #: src/app/panels/FileDiffDialog.tsx
@@ -1125,6 +1210,10 @@ msgstr ""
 msgid "工作区"
 msgstr ""
 
+#: src/app/panels/RevisionFile.tsx
+msgid "已删除"
+msgstr ""
+
 #. placeholder {0}: nameOf(path)
 #: src/app/panels/useFileOperations.ts
 msgid "已删除「{0}」"
@@ -1154,6 +1243,11 @@ msgstr ""
 msgid "已提交操作"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/UndoGroup.tsx
+msgid "已撤销，但未能保存新版本。"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 msgid "引用到对话"
 msgstr ""
@@ -1174,6 +1268,18 @@ msgstr ""
 
 #: src/app/panels/ContextPanel.tsx
 msgid "录制中"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "恢复"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "恢复中断的撤销"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "恢复中断的撤销？"
 msgstr ""
 
 #: src/app/panels/PanelChrome.tsx
@@ -1246,6 +1352,41 @@ msgstr ""
 msgid "撤销"
 msgstr ""
 
+#: src/app/panels/UndoGroup.tsx
+msgid "撤销交付修改"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/UndoGroup.tsx
+msgid "撤销修改"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "撤销前会创建检查点。文件已变化或已暂存时会停止。"
+msgstr ""
+
+#. placeholder {0}: source.paths.length
+#: src/app/panels/UndoGroup.tsx
+msgid "撤销所选修改（{0}）"
+msgstr ""
+
+#: src/app/panels/UndoGroup.tsx
+msgid "撤销本轮修改"
+msgstr ""
+
+#: src/app/panels/UndoGroup.tsx
+msgid "撤销此版本"
+msgstr ""
+
+#. placeholder {0}: file.path
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "撤销此版本对 {0} 的修改？"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "撤销范围"
+msgstr ""
+
 #: src/app/panels/PublishSection.tsx
 msgid "操作未完成"
 msgstr ""
@@ -1275,8 +1416,21 @@ msgstr ""
 msgid "放弃未保存的修改？"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "整个文件"
+msgstr ""
+
 #: src/app/panels/FileTree.tsx
 msgid "文件"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "文件与编辑器设置"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/FilesPanel.tsx
+msgid "文件历史"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1289,8 +1443,16 @@ msgstr ""
 msgid "文件名"
 msgstr ""
 
+#: src/app/panels/RevisionFile.tsx
+msgid "文件太大，无法预览内容"
+msgstr ""
+
 #: src/app/panels/FileTabView.tsx
 msgid "文件视图"
+msgstr ""
+
+#: src/app/panels/RevisionFile.tsx
+msgid "文件过大"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1301,6 +1463,10 @@ msgstr ""
 #: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/FilesPanel.tsx
 msgid "文件预览"
+msgstr ""
+
+#: src/app/panels/RevisionFile.tsx
+msgid "新增"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1318,12 +1484,20 @@ msgstr ""
 msgid "新建文件夹"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "新建项目"
+msgstr ""
+
 #: src/app/panels/ContextPanel.tsx
 msgid "新标签页"
 msgstr ""
 
 #: src/app/panels/useFileEditing.ts
 msgid "无法保存文件"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "无法保存版本"
 msgstr ""
 
 #: src/app/panels/useFileOperations.ts
@@ -1348,12 +1522,21 @@ msgstr ""
 msgid "无法打开文件"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/UndoGroup.tsx
+msgid "无法撤销修改"
+msgstr ""
+
 #: src/app/panels/useFileOperations.ts
 msgid "无法撤销删除"
 msgstr ""
 
 #: src/app/panels/useFileOperations.ts
 msgid "无法新建"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "无法新建项目"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1363,6 +1546,10 @@ msgstr ""
 #: src/app/panels/ByteViews.tsx
 #: src/app/panels/useFileEditing.ts
 msgid "无法读取文件"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "无法读取文件历史"
 msgstr ""
 
 #: src/app/panels/FileTree.tsx
@@ -1386,8 +1573,20 @@ msgstr ""
 msgid "暂无产出"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "更多"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 msgid "更多操作"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "更早版本"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "期间可能缺少中间版本"
 msgstr ""
 
 #: src/app/panels/FileDiffDialog.tsx
@@ -1412,6 +1611,10 @@ msgstr ""
 msgid "本会话"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "本次修改"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 msgid "查找用法"
 msgstr ""
@@ -1428,6 +1631,14 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "比较"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "比较范围"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "比较范围内有文件缺少快照"
 msgstr ""
 
 #: src/app/panels/useFileOperations.ts
@@ -1456,8 +1667,20 @@ msgstr ""
 msgid "没有找到用法"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "没有文件改动"
+msgstr ""
+
 #: src/app/panels/PanelStart.tsx
 msgid "没有显示的视图"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "没有这个文件的历史记录"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "清空选择"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1468,6 +1691,10 @@ msgstr ""
 
 #: src/app/panels/FileTabView.tsx
 msgid "源码"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "版本"
 msgstr ""
 
 #: src/app/panels/CodeView.tsx
@@ -1504,6 +1731,14 @@ msgstr ""
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "编辑"
+msgstr ""
+
+#: src/app/panels/RevisionFile.tsx
+msgid "缺少快照"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "自动记录可能不完整，可手动保存版本。"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1549,6 +1784,10 @@ msgstr ""
 msgid "返回预览"
 msgstr ""
 
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "还没有保存的版本"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "这个文件在你编辑时被改过"
@@ -1567,11 +1806,27 @@ msgstr ""
 msgid "退出码 {0}"
 msgstr ""
 
+#. placeholder {0}: file.path
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "选择 {0}"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+#: src/app/panels/RevisionFile.tsx
+msgid "部分文件缺少快照"
+msgstr ""
+
 #: src/app/panels/FilesPanel.tsx
+#: src/app/panels/RevisionFile.tsx
 #: src/app/panels/useFileOperations.ts
 msgid "重命名"
 msgstr ""
 
+#: src/app/panels/PublishSection.tsx
+msgid "重新预览"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "重试"
@@ -1587,4 +1842,12 @@ msgstr ""
 
 #: src/app/panels/ContextPanel.tsx
 msgid "项目上下文"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "项目历史"
+msgstr ""
+
+#: src/app/panels/FileHistoryDialog.tsx
+msgid "预览撤销"
 msgstr ""

@@ -1,3 +1,4 @@
+import type { RevisionSymbols } from './changes.js';
 import type { SessionReferenceInput } from './session.js';
 
 /** A definition describes reusable rules. A run owns a snapshot, never the grants of a previous run. */
@@ -20,6 +21,67 @@ export interface WorkflowWorktreeEntry {
   dirty?: boolean;
   commits?: number;
   error?: string;
+  worktreeBase?: string;
+  delivery?: WorkflowDelivery;
+  deliveries?: WorkflowDelivery[];
+  deliveryError?: string;
+  active?: boolean;
+  archived?: boolean;
+}
+export interface WorkflowDeliveryIdentity {
+  base: string;
+  branch: string;
+  head: string;
+  indexTree: string;
+  indexHash: string;
+  tree: string;
+  pending: boolean;
+}
+export interface WorkflowDelivery extends WorkflowDeliveryIdentity {
+  versionId: string;
+  createdAt: string;
+  captureRequestId?: string;
+  automatic?: boolean;
+  files: number;
+  complete: boolean;
+}
+export interface WorkflowDeliveryImage {
+  path: string;
+  before: string | null;
+  after: string | null;
+  beforeBase64?: string;
+  afterBase64?: string;
+  mode?: string;
+}
+export interface WorkflowDeliveryCapture {
+  identity: WorkflowDeliveryIdentity;
+  files: WorkflowDeliveryImage[];
+  count: number;
+  complete: boolean;
+}
+export interface WorkflowDeliveryFile {
+  reason?: string | null;
+  path: string;
+  status: 'created' | 'modified' | 'deleted';
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  renamedFrom?: string;
+  complete?: boolean;
+}
+export interface WorkflowDeliveryList {
+  complete?: boolean;
+  delivery: WorkflowDelivery;
+  files: WorkflowDeliveryFile[];
+  total: number;
+}
+export interface WorkflowDeliveryDiff {
+  symbols?: RevisionSymbols;
+  path: string;
+  before: string | null;
+  after: string | null;
+  binary: boolean;
+  complete?: boolean;
 }
 export interface WorkflowWorktreeCleanupItem {
   attemptId: string;
@@ -61,6 +123,8 @@ export interface WorkflowPlan {
   /** Global definitions are reusable on this server. Each execution still belongs to one project. */
   scope?: 'project' | 'global';
   allowedPlugins?: string[];
+  /** Subset of allowedPlugins explicitly authorized to read automatic worktree deliveries. */
+  deliveryPlugins?: string[];
   name: string;
   steps: WorkflowStep[];
   parallel?: number;
@@ -118,7 +182,17 @@ export interface WorkflowAttempt {
   worktreeProjectId?: string;
   /** Git branch created for this step's worktree, if any. */
   worktreeBranch?: string;
+  /** The commit actually checked out when this attempt's worktree was created. */
+  worktreeBase?: string;
   preparingWorktree?: boolean;
+  capturingDelivery?: boolean;
+  deliveryCapture?: Omit<WorkflowDelivery, 'versionId'>;
+  delivery?: WorkflowDelivery;
+  deliveries?: WorkflowDelivery[];
+  deliveryError?: string;
+  inputDeliveries?: Array<{ attemptId: string; workspaceId: string; sessionId: string; delivery: WorkflowDelivery }>;
+  /** The input versions actually read by this attempt. */
+  reviewedVersionIds?: string[];
 }
 export interface WorkflowRun extends Omit<WorkflowStart, 'plan'> {
   id: string;

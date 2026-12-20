@@ -119,6 +119,7 @@ internal fun DiffBlock(
     path: String?,
     file: FileDiff,
     onOpenFile: (String, Int?) -> Unit,
+    onDiffReady: (() -> Unit)? = null,
 ) {
     val before = file.before
     val after = file.after
@@ -139,6 +140,7 @@ internal fun DiffBlock(
     }
     val prepared = inFrame ?: worked
     val diff = prepared?.diff
+    if (diff != null && onDiffReady != null) LaunchedEffect(diff) { onDiffReady() }
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
     Column(
         Modifier

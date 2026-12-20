@@ -1,0 +1,18 @@
+{
+  "UNDO_INCOMPLETE": { "zh": "部分文件缺少可撤销的连续文本记录", "en": "Some files lack continuous text snapshots for undo" },
+  "UNDO_RECOVERY_REQUIRED": { "zh": "请先在文件历史中处理上次中断的撤销", "en": "Resolve the interrupted undo in File history first" },
+  "UNDO_PARTIAL": { "zh": "部分文件有新改动，原文保留在检查点中", "en": "Some files changed. The originals are in the checkpoint" },
+  "CHANGES_IDENTICAL": { "zh": "两个版本中的文件相同", "en": "This file is identical in both versions" },
+  "FILE_HISTORY_CHANGED": { "zh": "文件历史设置已更改，请重新加载", "en": "File history settings changed. Reload to continue" },
+  "CHANGES_BUSY": { "zh": "文件历史已达到并发上限", "en": "File history has reached its concurrency limit" },
+  "CHANGES_INVALID_RECEIPT": { "zh": "无法确认保存的文件版本", "en": "Could not confirm the saved file version" },
+  "CHANGES_UNAVAILABLE": { "zh": "文件版本服务不可用", "en": "File version service unavailable" },
+  "DELIVERY_BASE_CHANGED": { "zh": "两次交付的起点不同", "en": "The deliveries have different starting points" },
+  "DELIVERY_NO_BASE": { "zh": "缺少工作树创建时的提交", "en": "The worktree’s starting commit is unavailable" },
+  "DELIVERY_STALE": { "zh": "源版本或目标已变化，请重新核对改动", "en": "The source or target has changed. Review the changes again" },
+  "FRAME_TOO_LARGE": { "zh": "内容超过单次传输上限", "en": "The content exceeds the transfer limit" },
+  "INCOMPLETE_DELIVERY": { "zh": "交付版本不完整，无法合并", "en": "This delivery is incomplete and cannot be merged" },
+  "MERGE_RECOVERY_REQUIRED": { "zh": "上次合并中断，请先检查仓库状态", "en": "The previous merge was interrupted. Check the repository before continuing" },
+  "UNDO_GIT_CONFLICT": { "zh": "文件已暂存或存在冲突，无法撤销", "en": "Cannot undo a staged or conflicted file" },
+  "UNSUPPORTED_DELIVERY_PATH": { "zh": "交付包含无法保存的路径", "en": "The delivery contains a path that cannot be saved" }
+}

@@ -146,6 +146,12 @@ export class WorkspaceIndexEngine {
     catch (error) { this.handleFailure(error); return null; }
   }
 
+  async prepareHistoryWatch(): Promise<boolean> {
+    if (!this.active || !this.client) return false;
+    try { return (await this.client.rpc({ op: 'hello' })).ok === true; }
+    catch (error) { this.handleFailure(error); return false; }
+  }
+
   async ensureIndex(root: string, options?: { trigram?: boolean; symbols?: boolean; watch?: boolean; signal?: AbortSignal }): Promise<NativeIndexStatus | undefined> {
     if (!this.active || !this.client) return undefined;
     try { return await this.client.ensureIndex(root, options); }
@@ -162,6 +168,15 @@ export class WorkspaceIndexEngine {
     if (!this.active || !this.client) return undefined;
     try { return await this.client.indexStatus(root); }
     catch (error) { return this.handleFailure(error); }
+  }
+
+  async outlineText(path: string, text: string): Promise<CodeOutline | undefined> {
+    if (!this.active || !this.client) return undefined;
+    try {
+      const response = await this.client.rpc({ op: 'outline_text', path, text }, { timeoutMs: 10_000 });
+      if (response.path === path && Array.isArray(response.items)) return { path, items: response.items };
+    } catch { /* older Index, unsupported language, or over budget */ }
+    return undefined;
   }
 
   async outline(root: string, relPath: string): Promise<CodeOutline | undefined> {

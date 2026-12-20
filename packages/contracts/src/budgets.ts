@@ -1384,6 +1384,8 @@ export const WORKSPACE_INDEX_BUDGET = {
   daemonIdleExitMs: 15 * 60_000,
   /** Maximum Linux inotify directory watches registered per workspace before gracefully degrading. */
   maxWatchesPerWorkspace: 65_536,
+  /** Linux settle time for a single closed file, separate from multi-file bursts. */
+  singleSaveMs: 4,
   /** Maximum file size (bytes) read by full-text search and trigram indexing. */
   maxFileBytes: 2 * MIB,
   /** MaxBuffer for one git/ripgrep file listing (`workspace/file-index.ts`). */
@@ -1458,7 +1460,24 @@ export const MODEL_CHAT_BUDGET = {
   streamHeartbeatMs: 15_000,
 } as const;
 
-/** Session outputs aggregation & per-file snapshot ledger limits (docs/SESSION-OUTPUTS.md). */
+/** Native revision history, capture and local IPC (docs/RIFFET-CHANGES.md). */
+export const CHANGES_BUDGET = {
+  maxFiles: 1_000_000, fileBytes: 16 * MIB, captureBytes: 256 * MIB, diffTextBytes: MIB,
+  pageSize: 100, maxPageSize: 256, retentionDays: 30, storageBytes: 1024 * MIB,
+  objectSyncWorkers: 4,
+  maxClients: 16, maxPending: 64, maxWatches: 16, replayEvents: 512, replayPaths: 8192, replayBytes: 4 * MIB,
+  gcIntervalMs: 6 * 60 * 60_000,
+  undoFiles: 100, undoBytes: 4 * MIB, undoReceipts: 64,
+  backupHoldMs: 300_000, leaseMs: 120_000, requestMs: 120_000, maxFrameBytes: WORKSPACE_INDEX_BUDGET.maxFrameBytes,
+} as const;
+
+/** Server-wide retention choices for the shared revision store. */
+export const FILE_HISTORY_OPTIONS = {
+  retentionDays: [7, CHANGES_BUDGET.retentionDays, 90],
+  storageBytes: [512 * MIB, CHANGES_BUDGET.storageBytes, 5 * 1024 * MIB],
+} as const;
+
+/** Session outputs aggregation and per-file snapshots. */
 export const OUTPUT_BUDGET = {
   /** Largest single file body persisted into session_blobs for exact net-diff & snapshot viewing. */
   snapshotMaxFileBytes: 2 * MIB,

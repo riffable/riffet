@@ -47,6 +47,7 @@ export type NativeMessageBody = { commandId?: string; text: string; attachments?
 
 /** What `createApp` hands every route group: its services and the request helpers they share. */
 export interface RouteDeps {
+  changes?: import('../changes/client.js').ChangesClient;
   /** Active server memory profile (`full` hub vs `lite` low-footprint node). */
   profile?: 'full' | 'lite';
   /** Team & members (docs/TEAM.md): evolves the singleton personal assistant into configurable members. */

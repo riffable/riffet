@@ -5957,6 +5957,7 @@
       ]
     },
     "outputs": {
+      "netZeroFiles": 1,
       "items": [
         {
           "path": "text",
@@ -5967,6 +5968,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text"
         }
@@ -6001,6 +6003,7 @@
               "binary": true,
               "outsideProject": true,
               "accuracy": "exact",
+              "observed": true,
               "hasSnapshotDiff": true,
               "updatedAt": "text"
             }
@@ -7259,6 +7262,7 @@
   "SyncFrame#$=branch11": {
     "type": "outputs",
     "outputs": {
+      "netZeroFiles": 1,
       "items": [
         {
           "path": "text",
@@ -7269,6 +7273,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text"
         }
@@ -7306,6 +7311,7 @@
               "binary": true,
               "outsideProject": true,
               "accuracy": "exact",
+              "observed": true,
               "hasSnapshotDiff": true,
               "updatedAt": "text"
             }
@@ -8194,6 +8200,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text"
         }

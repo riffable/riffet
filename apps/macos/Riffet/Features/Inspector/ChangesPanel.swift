@@ -4,7 +4,7 @@ import RiffetKit
 // MARK: Changes
 
 enum GitSection: String, CaseIterable, Identifiable {
-    case changes, history, checkpoints, worktrees
+    case changes, history, fileHistory, checkpoints, worktrees
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum GitSection: String, CaseIterable, Identifiable {
         switch self {
         case .changes: GitCopy.changes
         case .history: GitCopy.history
+        case .fileHistory: "File History"
         case .checkpoints: GitCopy.checkpoints
         case .worktrees: GitCopy.worktrees
         }
@@ -179,6 +180,12 @@ struct ChangesPanel: View {
             changesPage
         case .history:
             GitHistoryView(workbench: workbench, project: project, refreshToken: refreshToken, revision: git.revision, onOpen: { openedCommit = $0 }, onSwitched: switched)
+        case .fileHistory:
+            ProjectFileHistory(api: workbench.host.api, projectId: project.id, visible: panelVisible && section == .fileHistory, revision: refreshToken) { recorded in
+                notice = GitNotice(text: recorded ? "Change undone" : "Undone. History could not be updated.")
+                switched()
+            }
+            .id(project.id)
         case .checkpoints:
             GitCheckpointsList(workbench: workbench, project: project, sessionId: checkpointSessionId, refreshToken: refreshToken) { openedCheckpoint = $0 }
         case .worktrees:
@@ -469,7 +476,7 @@ struct ChangesPanel: View {
             actionError = nil
             await git.load(workbench.host.api, force: true)
             refreshToken += 1
-        case .history, .checkpoints, .worktrees:
+        case .history, .fileHistory, .checkpoints, .worktrees:
             refreshToken += 1
         }
     }
@@ -836,6 +843,7 @@ struct FullDiffView: View {
     var chunkKinds: [ChunkActionKind] = []
     var onChunk: ((Int, ChunkActionKind) -> Void)?
     var chunksDisabled = false
+    var onReady: (() -> Void)?
     @State private var spec: DiffSpec?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -843,6 +851,7 @@ struct FullDiffView: View {
         Group {
             if let spec {
                 DiffDocument(spec: spec, dark: colorScheme == .dark, marks: marks, onPick: onPick, chunks: chunks, chunkKinds: chunkKinds, onChunk: onChunk, disabled: chunksDisabled)
+                    .onAppear(perform: onReady)
             } else {
                 Spinner(size: .regular).frame(maxWidth: .infinity, maxHeight: .infinity)
             }

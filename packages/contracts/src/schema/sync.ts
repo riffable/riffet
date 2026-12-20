@@ -312,10 +312,12 @@ export const FileChangeSchema = z.object({
   binary: z.boolean().optional(),
   outsideProject: z.boolean().optional(),
   accuracy: OutputAccuracySchema.optional(),
+  observed: z.boolean().optional(),
   hasSnapshotDiff: z.boolean().optional(),
   updatedAt: z.string().optional(),
 });
 export const SessionOutputsSummarySchema = z.object({
+  netZeroFiles: z.number().optional(),
   items: z.array(FileChangeSchema),
   total: z.number(),
 });

@@ -1,6 +1,79 @@
 import SwiftUI
 import RiffetKit
 
+struct SessionOutputDiffPage: View {
+    let workbench: Workbench
+    let session: Session
+    let path: String
+    let project: Project?
+    @State private var diff: SessionOutputDiff?
+    @State private var error: String?
+    @State private var index = 0
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let segments = diff?.displaySegments ?? []
+        let segment = segments.indices.contains(index) ? segments[index] : nil
+        Group {
+            if let segment {
+                if segment.binary {
+                    ContentUnavailableView(gitText("Binary file"), systemImage: "doc")
+                } else if let before = segment.before, let after = segment.after {
+                    UnifiedDiffView(before: before, after: after).id(index)
+                } else {
+                    ContentUnavailableView(gitText("Couldn't load the diff"), systemImage: "doc")
+                }
+            } else if let error {
+                ContentUnavailableView(gitText("Couldn't load the diff"), systemImage: "exclamationmark.triangle", description: Text(verbatim: error))
+            } else { ProgressView() }
+        }
+        .navigationTitle((path as NSString).lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top) {
+            if segments.count > 1 {
+                Picker(String(localized: "产出", bundle: .riffet), selection: $index) {
+                    ForEach(segments.indices, id: \.self) { position in
+                        Text(verbatim: "\(position + 1) / \(segments.count)").tag(position)
+                    }
+                }
+                .frame(maxWidth: .infinity).background(.bar)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if diff?.incomplete == true {
+                Text(String(localized: "部分改动缺少快照", bundle: .riffet))
+                    .riffetFont(.caption).foregroundStyle(palette.fg3).padding().frame(maxWidth: .infinity).background(.bar)
+            }
+        }
+        .toolbar {
+            if let project {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        ProjectChangesView(workbench: workbench, project: project)
+                    } label: {
+                        Text(gitText("Changes"))
+                    }
+                }
+            }
+        }
+        .task(id: path) {
+            guard let api = workbench.apiForServer(workbench.serverOf(session.id)) else {
+                error = gitText("Couldn't load the diff")
+                return
+            }
+            do {
+                let loaded = try await api.sessionOutputDiff(id: session.id, path: path, lane: nil, turn: nil)
+                guard !Task.isCancelled else { return }
+                diff = loaded
+                if loaded == nil { error = gitText("Couldn't load the diff") }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = gitMessage(error)
+            }
+        }
+    }
+}
+
 /// Where a diff comes from; only the working tree's can be changed line by line.
 enum GitDiffSource {
     case worktree(staged: Bool)

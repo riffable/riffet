@@ -1,14 +1,14 @@
 import { constants } from 'node:fs';
-import { access, mkdir, realpath, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, realpath, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { NativeRunInput, NativeSessionInput, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
+import { CHANGES_BUDGET, type NativeRunInput, type NativeSessionInput, type Project, type Run, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { requestedNativeSessionId } from '../session-identity.js';
 import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
-import { canonicalPath, isSecretPath } from '../workspace/scope.js';
+import { canonicalPath, isSecretPath, isWithin } from '../workspace/scope.js';
 import type { ModelChatPredicate } from '../backends/types.js';
 import { matchesTaskWorkspaceIdentity as matches, writeTaskWorkspaceIdentity, type TaskWorkspaceIdentity } from './identity.js';
 export { TASK_WORKSPACE_MARKER, assertTaskWorkspaceAvailable } from './identity.js';
@@ -19,6 +19,7 @@ interface Reservation {
   state: 'reserved' | 'ready';
 }
 export type TaskWorkspaceResult = { project: Project; session: Session; run: Run };
+interface HistoryProjectReceipt { revisionId: string; projectId?: string }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 /** Sort object keys so JSON transport order does not change a creation receipt. */
 function stable(value: unknown): unknown {
@@ -36,6 +37,7 @@ function calendarDate(now: Date): string {
 }
 export class TaskWorkspaceService {
   private readonly pending = new Map<string, Promise<unknown>>();
+  private readonly historyProjects = new Map<string, Promise<Project>>();
   constructor(private readonly options: { store: Store; settings: SettingsService; stateDir: string; defaultRoot?: string; deniedRoots?: () => readonly string[]; now?: () => Date; isModelChat: ModelChatPredicate }) {}
   private root(): { path: string; source: 'custom' | 'default' } {
     const custom = this.options.settings.getSettings().taskWorkspaceRoot;
@@ -92,6 +94,82 @@ export class TaskWorkspaceService {
     }
     return root;
   }
+  /** Copy a fixed revision into a new directory and publish an ordinary project after export. */
+  async createFromHistory(sourceId: string, revisionId: string, requestId: string, exportDirectory: (destination: string) => Promise<void>): Promise<Project> {
+    const source = this.historySource(sourceId);
+    const { store } = this.options;
+    const key = `history-project-creation:${taskWorkspaceRequestDigest([sourceId, requestId])}`;
+    const readReceipt = () => {
+      const receipt = store.getSetting<HistoryProjectReceipt | undefined>(key, undefined);
+      if (receipt && receipt.revisionId !== revisionId) {
+        throw new AppError('TASK_WORKSPACE_CONFLICT', 'This request ID belongs to another history version', 409);
+      }
+      return receipt;
+    };
+    const receipt = readReceipt();
+    if (receipt?.projectId) return store.getProject(receipt.projectId);
+    const active = this.historyProjects.get(key);
+    if (active) return active;
+    if (this.historyProjects.size >= CHANGES_BUDGET.maxPending) throw new AppError('CHANGES_BUSY', 'Too many history requests', 429);
+    store.transaction(() => {
+      if (!readReceipt()) store.setSetting(key, { revisionId });
+    });
+    const pending = (async () => {
+      const alreadyPublished = readReceipt()?.projectId;
+      if (alreadyPublished) return store.getProject(alreadyPublished);
+      const location = await this.location();
+      if (!location.available) throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is unavailable', 409);
+      const root = location.path;
+      const origin = await canonicalPath(source.cwd, { strict: true });
+      if (isWithin(origin, root)) {
+        throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The task workspace location is inside the source project', 409);
+      }
+      if (await this.canonicalRoot(root) !== root) {
+        throw new AppError('TASK_WORKSPACE_CONFLICT', 'The task workspace location changed', 409);
+      }
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const getRoot = async () => {
+        const current = await this.location();
+        const stat = await lstat(root, { bigint: true });
+        if (!current.available || current.path !== root || !stat.isDirectory() || await realpath(root) !== root) {
+          throw new AppError('TASK_WORKSPACE_CONFLICT', 'The task workspace location changed', 409);
+        }
+        return stat;
+      };
+      const before = await getRoot();
+      const destination = join(root, `project-${randomUUID()}`);
+      if (isWithin(destination, origin)) {
+        throw new AppError('INVALID_TASK_WORKSPACE_ROOT', 'The project export overlaps the source project', 409);
+      }
+      await exportDirectory(destination);
+      const after = await getRoot();
+      const exported = await lstat(destination);
+      if (before.dev !== after.dev || before.ino !== after.ino || !exported.isDirectory() || await realpath(destination) !== destination) {
+        throw new AppError('TASK_WORKSPACE_CONFLICT', 'The exported project directory changed', 409);
+      }
+      return store.transaction(() => {
+        const existing = readReceipt()?.projectId;
+        if (existing) return store.getProject(existing);
+        const current = this.historySource(sourceId);
+        if (current.cwd !== source.cwd || store.listProjects().some(project => project.cwd === destination)) {
+          throw new AppError('TASK_WORKSPACE_CONFLICT', 'The project changed during history export', 409);
+        }
+        const project = store.createProject(destination, `${current.name.slice(0, 180)} · ${revisionId.slice(0, 8)}`);
+        store.setSetting(key, { revisionId, projectId: project.id });
+        return project;
+      });
+    })();
+    this.historyProjects.set(key, pending);
+    try { return await pending; }
+    finally { this.historyProjects.delete(key); }
+  }
+
+  private historySource(id: string): Project {
+    const source = this.options.store.getProject(id);
+    if (source.system || source.archivedAt) throw new AppError('PROJECT_NOT_FOUND', 'Project does not exist', 404);
+    return source;
+  }
+
   async create(request: { clientSessionId: string; commandId: string; requestDigest: string; text: string }, resolveInput: (project: Project) => Promise<NativeSessionInput>, readInput: () => Promise<NativeRunInput>, validateReservedInput: (input: NativeSessionInput) => Promise<void> = async () => undefined, accept?: (project: Project, sessionInput: NativeSessionInput, input: NativeRunInput) => TaskWorkspaceResult): Promise<TaskWorkspaceResult> {
     const previous = this.pending.get(request.clientSessionId) ?? Promise.resolve();
     const operation = previous.catch(() => undefined).then(() => this.createReserved(request, resolveInput, readInput, validateReservedInput, accept));

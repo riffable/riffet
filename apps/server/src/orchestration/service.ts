@@ -232,6 +232,10 @@ export class OrchestrationService {
 
   /** [shadow]: an attempt, which a directory outside Git can also start (see `GitService.worktreeBase`). */
   private async worktreeProject(origin: Project, base: string, label?: string, shadow = false, checkpointId?: string): Promise<Project> {
+    return (await this.createWorktreeProject(origin, base, label, shadow, checkpointId)).project;
+  }
+
+  private async createWorktreeProject(origin: Project, base: string, label?: string, shadow = false, checkpointId?: string): Promise<{ project: Project; head: string }> {
     const namingOrigin = this.deps.store.getProject(this.deps.store.originChain(origin.id).at(-1) ?? origin.id);
     if (origin.system === 'task-workspace') throw new AppError('TASK_WORKSPACE_SAVE_REQUIRED', 'Save this task as a project before creating worktrees', 409);
     const branchName = generatedBranch(namingOrigin.name, { suffix: label });
@@ -240,12 +244,17 @@ export class OrchestrationService {
       : undefined)
       ?? await this.deps.git.createWorktree(origin, { branch: branchName, base }, { shadow });
     const branch = created.branch ?? created.head.slice(0, 8);
-    return this.deps.store.createProject(await realpath(created.path), `${origin.name} · ${branch}`, { originProjectId: origin.id, branch });
+    const project = this.deps.store.createProject(await realpath(created.path), `${origin.name} · ${branch}`, { originProjectId: origin.id, branch });
+    return { project, head: created.head };
   }
 
   /** A worktree cut from the project's `HEAD` for another Agent called to work (docs/AGENT-CALLS.md §5), as an isolated fork gets. */
   async callWorktree(projectId: string): Promise<Project> {
-    return await this.worktreeProject(this.deps.store.getProject(projectId), 'HEAD', 'call');
+    return (await this.workflowWorktree(projectId)).project;
+  }
+
+  workflowWorktree(projectId: string): Promise<{ project: Project; head: string }> {
+    return this.withOperation('worktree:' + projectId, () => this.createWorktreeProject(this.deps.store.getProject(projectId), 'HEAD', 'call'));
   }
 
   // ---- Review feedback -------------------------------------------------------------------------

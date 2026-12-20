@@ -1,15 +1,30 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { AppError, requireString } from '../errors.js';
+import { z } from 'zod/v4';
+import { AppError, parseInput, requireString } from '../errors.js';
 import { generatedBranch } from '../git/index.js';
 import { validatePullRequestBase, type PullRequestRouter } from '../git/branches.js';
 import { isWithin } from '../workspace/scope.js';
 import { paths } from './params.js';
 import type { RouteDeps } from './deps.js';
-import type { GitLineChange } from '../../../../packages/contracts/src/index.js';
+import type { GitDeliveryMerge, GitLineChange } from '../../../../packages/contracts/src/index.js';
+import type { WorkflowService } from '../workflows/service.js';
+import { checkLocal } from './workflows.js';
+import { projectVisibleToClient } from '../native/client-features.js';
 
-export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps, hosting?: PullRequestRouter): void {
+const deliveryId = z.string().uuid();
+const deliveryMerge = z.object({
+  runId: deliveryId, attemptId: deliveryId, requestId: z.string().min(1).max(255),
+  preview: z.object({
+    versionId: deliveryId, targetProjectId: z.string().min(1).max(255),
+    targetBranch: z.string().min(1).max(255), targetHead: z.string().regex(/^[0-9a-f]{40,64}$/),
+    strategy: z.enum(['merge', 'squash']), commitPending: z.boolean(),
+    resultTree: z.string().regex(/^[0-9a-f]{40,64}$/),
+  }),
+});
+
+export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps, hosting?: PullRequestRouter, workflows?: WorkflowService): void {
   const {store,git,workspace}=deps;
   const projectFile=(id:string,filePath:unknown)=>workspace.worktreeFile(store.getProject(id),requireString(filePath,'path',8192));
   const untilGone=(reply:FastifyReply)=>{const controller=new AbortController();reply.raw.once('close',()=>{if(!reply.raw.writableFinished)controller.abort();});return controller.signal;};
@@ -173,15 +188,26 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps, hosting
     return git.createPullRequest(project,opts);
   });
   /** Brings a worktree project's branch back into the branch its origin project has checked out. */
-  app.post<{Params:{id:string};Body:{strategy?:'merge'|'squash';message?:string;commitPending?:string;removeWorktree?:boolean}}>('/api/projects/:id/worktree/merge',async(request)=>{
+  app.post<{Params:{id:string};Body:{strategy?:'merge'|'squash';message?:string;commitPending?:string;removeWorktree?:boolean;delivery?:GitDeliveryMerge}}>('/api/projects/:id/worktree/merge',async(request)=>{
     const worktree=store.getProject(request.params.id),body=request.body??{};
     if(!worktree.worktree)throw new AppError('NOT_A_WORKTREE_PROJECT','This project is not a worktree of another project',409);
-    const release=deps.dispatch.reserveWorkspace([worktree.id,worktree.worktree.originProjectId]);
+    const origin=store.getProject(worktree.worktree.originProjectId);
+    let delivery: GitDeliveryMerge | undefined;
+    if(body.delivery!==undefined){
+      if(!workflows)throw new AppError('CHANGES_UNAVAILABLE','The file version service is unavailable',503);
+      const parsed=parseInput(deliveryMerge,body.delivery,'INVALID_INPUT');
+      delivery={...parsed,preview:{...parsed.preview,files:[],filesTotal:0,conflicts:[]}};
+      const run=workflows.get(delivery.runId);
+      if(origin.id!==run.projectId||!projectVisibleToClient(request.headers,origin))throw new AppError('NOT_FOUND','Workflow delivery not found',404);
+      checkLocal(request.headers['x-riffet-link'],run.plan);
+    }
+    const release=deps.dispatch.reserveWorkspace([worktree.id,origin.id]);
     try{
-      const result=await git.mergeWorktree(store.getProject(worktree.worktree.originProjectId),worktree,{
+      const options={
         ...(body.strategy!==undefined?{strategy:body.strategy}:{}),...(body.message!==undefined?{message:requireString(body.message,'message',5_000)}:{}),
         ...(body.commitPending!==undefined?{commitPending:requireString(body.commitPending,'commitPending',5_000)}:{}),removeWorktree:body.removeWorktree===true,
-      });
+      };
+      const result=delivery?await workflows!.deliveries.merge(worktree.id,delivery,options):await git.mergeWorktree(origin,worktree,options);
       // Its directory is gone, so the project is archived rather than left pointing at nothing.
       if(result.removedWorktree){
         store.updateProject(worktree.id,{archivedAt:new Date().toISOString()});

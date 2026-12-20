@@ -1,7 +1,7 @@
 import { rememberRun } from './sessionRuns';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { WORKFLOW_BUDGET as limits, type WorkflowAction, type WorkflowAttempt, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep, type WorkflowWorktreeEntry } from '@contracts';
+import { WORKFLOW_BUDGET as limits, type GitDeliveryPreview, type GitDeliveryPreviewFileRequest, type WorkflowAction, type WorkflowAttempt, type WorkflowMessage, type WorkflowPlan, type WorkflowRun, type WorkflowStep, type WorkflowWorktreeEntry } from '@contracts';
 import { IconArrowUp, IconDownload, IconEllipsis, IconGitBranch, IconGitMerge, IconMessageSquareText, IconPause, IconPlay, IconPlus, IconRotateCcw, IconSquare, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Badge, Segmented, Select, Textarea } from '@/components/ui/controls';
@@ -17,6 +17,8 @@ import { formatDuration } from '@/lib/format-duration';
 import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { errorMessage, formatDateTime, newId } from '@/lib/utils';
+import { DeliveryDialog } from './DeliveryDialog';
+import { MergePreviewFiles } from './MergePreviewFiles';
 import { MergeDialog } from '../../panels/PublishSection';
 import { EmbeddedConversation } from '../../session/EmbeddedConversation';
 import { useLists, useSettings, useStores } from '../../state/stores';
@@ -101,7 +103,7 @@ export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, bus
         {run.sessionId && <Button size="sm" variant="ghost" onClick={() => onOpenSession(run.sessionId!)}>{t`发起会话`}</Button>}
         {run.forkedFrom && <Button size="sm" variant="ghost" onClick={() => onRun(run.forkedFrom!)}>{t`来源运行`}</Button>}
         {onSave && <Button size="sm" variant="secondary" disabled={busy}
-          onClick={() => onSave({ plan: { ...run.plan, allowedPlugins: undefined, scope: 'project' }, input: run.input })}>{t`保存为协作方式`}</Button>}
+          onClick={() => onSave({ plan: { ...run.plan, allowedPlugins: undefined, deliveryPlugins: undefined, scope: 'project' }, input: run.input })}>{t`保存为协作方式`}</Button>}
         <Button size="sm" variant="ghost" onClick={() => exportPlan(run.plan)}><IconDownload />{t`导出`}</Button>
         {active(run) && <>
           <Button size="sm" disabled={busy || run.plan.steps.length >= limits.steps} onClick={() => { setError(''); setAdding(true); }}><IconPlus />{t`追加步骤`}</Button>
@@ -118,7 +120,7 @@ export function RunDetails({ projectId, runId, onRun, onOpenSession, onSave, bus
         </div>
         <div className="min-w-0 space-y-5">
           <StepDetails key={current(run, focused)?.id ?? focused.id} run={run} step={focused} act={act} busy={busy} open={onOpenSession} replies={replies.current} />
-          {hasWorktrees && <WorktreePanel projectId={projectId} runId={runId} run={run} onOpenSession={onOpenSession} />}
+          {hasWorktrees && <WorktreePanel key={runId} projectId={projectId} runId={runId} run={run} onOpenSession={onOpenSession} />}
           <StepMetricsBreakdown run={run} selectedId={focused.id} onSelect={setSelected} />
           {canMessage && <Mailbox run={run} messages={messages} busy={busy}
             send={(text, to) => mutate(async () => { await api.workflowMessage(projectId, runId, { text, to }); })} />}
@@ -313,6 +315,26 @@ function WorktreePanel({ projectId, runId, run, onOpenSession }: {
   const [error, setError] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<WorkflowWorktreeEntry>();
+  const [review, setReview] = useState<WorkflowWorktreeEntry>();
+  const [saving, setSaving] = useState('');
+  const delivery = useMemo(() => {
+    const version = mergeTarget?.delivery;
+    if (!version || !mergeTarget) return undefined;
+    const { attemptId } = mergeTarget;
+    const preview = (strategy: GitDeliveryPreview['strategy'], signal: AbortSignal, file?: GitDeliveryPreviewFileRequest) =>
+      api.workflowMergePreview(projectId, runId, attemptId, version.versionId, strategy, version.pending, signal, file);
+    return { runId, attemptId, versionId: version.versionId, preview,
+      files: (checked: GitDeliveryPreview, invalidate: (message: string, retry?: boolean) => void) => <MergePreviewFiles preview={checked} read={preview} invalidate={invalidate} />,
+    };
+  }, [projectId, runId, mergeTarget]);
+  async function capture(entry: WorkflowWorktreeEntry) {
+    setSaving(entry.attemptId);
+    try {
+      await api.freezeWorkflowDelivery(projectId, runId, entry.attemptId);
+      setRevision(n => n + 1);
+    } catch (cause) { toast.error(errorMessage(cause, t`无法保存交付版本`)); }
+    finally { setSaving(''); }
+  }
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -351,29 +373,45 @@ function WorktreePanel({ projectId, runId, run, onOpenSession }: {
     <div className="divide-y divide-line">
       {entries.map(entry => {
         const attempt = run.attempts.find(a => a.id === entry.attemptId);
-        return <div key={entry.attemptId} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+        const canSave = entry.active && entry.worktreeBase && !entry.archived && ['completed', 'failed'].includes(entry.status);
+        return <div key={entry.attemptId} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-xs">
           <span className="min-w-0 truncate font-mono text-fg">{entry.branch || entry.path}</span>
           {entry.dirty && <Badge tone="warning">{t`未提交改动`}</Badge>}
-          {typeof entry.commits === 'number' && entry.commits > 0 && <Badge>{t`${entry.commits} 个提交`}</Badge>}
+          {typeof entry.commits === 'number' && entry.commits > 0 && <span className="text-fg-3">{t`${entry.commits} 个提交`}</span>}
+          {entry.deliveryError && <span className="text-danger">{entry.deliveryError}</span>}
           {entry.error && <span className="text-danger">{entry.error}</span>}
           <span className="ml-auto flex shrink-0 items-center gap-1">
-            {attempt?.sessionId && <Button size="xs" variant="ghost" onClick={() => {
-              if (!workspace.openSession(attempt.sessionId, { split: true, keep: true })) onOpenSession(attempt.sessionId);
-            }}>{t`查看改动`}</Button>}
-            <Button size="xs" variant="secondary" onClick={() => setMergeTarget(entry)}><IconGitMerge />{t`合并`}</Button>
+            {entry.delivery && <Button size="xs" variant="ghost" onClick={() => setReview(entry)}>{t`查看改动`}</Button>}
+            {!entry.archived && entry.active && entry.status === 'completed' && entry.worktreeBase && entry.delivery?.complete &&
+              <Button size="xs" variant="secondary" onClick={() => setMergeTarget(entry)}><IconGitMerge />{t`合并`}</Button>}
+            {(attempt?.sessionId || canSave) && <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon-xs" variant="quiet" className="no-hover:size-11" busy={saving === entry.attemptId} aria-label={t`更多`}><IconEllipsis /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {attempt?.sessionId && <DropdownMenuItem onSelect={() => {
+                  if (!workspace.openSession(attempt.sessionId, { split: true, keep: true })) onOpenSession(attempt.sessionId);
+                }}>{t`打开会话`}</DropdownMenuItem>}
+                {canSave && <DropdownMenuItem disabled={!!saving} onSelect={() => void capture(entry)}>{t`保存交付版本`}</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>}
           </span>
         </div>;
       })}
     </div>
-    {mergeTarget && (
+    {review && <DeliveryDialog projectId={projectId} runId={runId} entry={review}
+      prior={entries.slice(0, entries.findIndex(row => row.attemptId === review.attemptId)).findLast(row => row.stepId === review.stepId && row.delivery)?.delivery}
+      close={() => setReview(undefined)} />}
+    {mergeTarget && delivery && (
       <MergeDialog
         open
         onOpenChange={open => { if (!open) setMergeTarget(undefined); }}
         branch={mergeTarget.branch ?? mergeTarget.path}
-        into="HEAD"
-        dirty={Boolean(mergeTarget.dirty)}
+        delivery={delivery}
+        description={`${mergeTarget.branch} · ${delivery.versionId.slice(0, 8)}`}
+        dirty={mergeTarget.delivery?.pending ?? Boolean(mergeTarget.dirty)}
         merge={options => apiFor(serverOfObject(projectId)).mergeWorktree(mergeTarget.worktreeProjectId, options)}
-        onMerged={() => { setMergeTarget(undefined); setRevision(v => v + 1); toast.success(t`已合并`); }}
+        onMerged={() => { setMergeTarget(undefined); setRevision(v => v + 1); }}
         onError={message => toast.error(message)}
       />
     )}

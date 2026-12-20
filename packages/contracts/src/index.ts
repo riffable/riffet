@@ -7,6 +7,7 @@ export * from './code-theme.js';
 export * from './vscode-code-theme.js';
 export * from './share.js';
 export * from './sync.js';
+export type * from './changes.js';
 export type * from './control.js';
 export { SESSION_BLOCKAGE_REASON } from './control.js';
 export * from './model-selection.js';

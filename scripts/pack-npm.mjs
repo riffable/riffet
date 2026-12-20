@@ -141,6 +141,18 @@ if (packagedIndex.length) {
   console.warn('pack-npm: no prebuilt riffet-index binaries found in crates/riffet-index/dist/ or bin/index/; packaging without bin/index/ (set RIFFET_REQUIRE_INDEX_BINS=1 for release builds).');
 }
 
+const changesDest = join(out, 'bin/changes');
+for (const target of INDEX_TARGETS.map(name => name.replace('riffet-index-', 'riffet-changes-'))) {
+  const src = [...indexSearchDirs, join(root, 'bin/changes')].map(dir => join(dir, target)).find(file => existsSync(file));
+  if (!src) {
+    if (process.env.RIFFET_REQUIRE_CHANGES_BINS === '1') fail('missing ' + target);
+    continue;
+  }
+  mkdirSync(changesDest, { recursive: true });
+  copyFileSync(src, join(changesDest, target));
+  chmodSync(join(changesDest, target), 0o755);
+}
+
 // Bundle prebuilt riffet-prose native addons (and WASM) into bin/prose/ when present (docs/RIFFET-PROSE.md).
 const proseTargets = ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'linux-x64-musl', 'linux-arm64-musl'];
 const proseRoot = process.env.RIFFET_PROSE_PREBUILT || join(root, 'bin/prose');
@@ -181,6 +193,7 @@ const manifest = {
   files: [
     'dist/',
     'bin/process/',
+    ...(existsSync(changesDest) ? ['bin/changes/'] : []),
     ...(packagedMux.length ? ['bin/mux/'] : []),
     ...(packagedIndex.length ? ['bin/index/'] : []),
     ...(packagedProse.length ? ['bin/prose/'] : []),

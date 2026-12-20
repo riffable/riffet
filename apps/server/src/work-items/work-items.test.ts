@@ -155,8 +155,11 @@ describe('work items', () => {
       { kind: 'tool_call_update', nativeId: `${callId}:end`, at: iso(offset + 1), payload: { type: 'tool_call_update', data: { toolCallId: callId, ...end } } },
     ]);
     tool('s1', 't1', 0, { kind: 'execute', command: 'pnpm test' }, { status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'Exit code 1\nfail' } }] });
-    tool('s1#sub:agent-1', 't2', 2, { kind: 'edit', locations: [{ path: join(projectDir, 'src/login.ts') }] }, { status: 'completed' });
-    tool('s1', 't3', 4, { kind: 'execute', command: 'pnpm test' }, { status: 'completed', exitCode: 0 });
+    tool('s1#sub:agent-1', 't2', 2, { kind: 'edit', locations: [{ path: join(projectDir, 'src/rejected.ts') }] }, { status: 'rejected' });
+    tool('s1', 't3', 4, { kind: 'execute', command: 'pnpm test' }, {
+      status: 'completed', exitCode: 0,
+      fileSnapshots: [{ path: join(projectDir, 'src/login.ts'), status: 'created', preHash: null, postHash: 'body', added: 1, removed: 0, observed: true }],
+    });
 
     // The agent's word is recorded beside the evidence, not instead of it.
     const submitted = workItems.submit('s1', { summary: 'Fixed it; all green', criteria: [{ met: true, note: 'pnpm test' }] });
@@ -164,7 +167,11 @@ describe('work items', () => {
     expect(submitted.submission).toMatchObject({
       summary: 'Fixed it; all green',
       criteria: [{ text: 'Tests pass', met: true, note: 'pnpm test' }, { text: 'Lint is clean' }],
-      evidence: { files: ['src/login.ts'], commands: [{ command: 'pnpm test', result: 'ok', exitCode: 0, sessionId: 's1' }] },
+      evidence: {
+        files: ['src/login.ts'],
+        fileGroups: [{ files: [{ path: 'src/login.ts', observed: true }] }],
+        commands: [{ command: 'pnpm test', result: 'ok', exitCode: 0, sessionId: 's1' }],
+      },
     });
 
     // An answer reaches the conversation once, however often it is retried.
@@ -189,6 +196,110 @@ describe('work items', () => {
 
     workItems.ask('s1', { question: 'Leftover before done?' });
     expect((await call('PATCH', `/api/work-items/${id}`, { status: 'done' })).json().questions).toBeUndefined();
+  });
+
+  it('retains task snapshots and only serves them to the active verifier of the submission', async () => {
+    const { store, project, projectDir } = await boot();
+    const changes = {
+      freeze: vi.fn(async () => ({ id: 'version-1', workspaceId: 'workspace', rootHash: 'root', complete: true })),
+      retain: vi.fn(async () => {}),
+      release: vi.fn(async () => {}),
+      diff: vi.fn(async () => ({ path: 'output.ts', before: null, after: 'answer\n' })),
+    };
+    const workItems = new WorkItemService(store, undefined, undefined, changes);
+    cleanups.unshift(async () => workItems.close());
+    const item = workItems.create({ title: 'Freeze delivery', projectId: project.id });
+    const source = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', title: 'Source' });
+    workItems.attachSession(source.id, item.id);
+    const at = new Date().toISOString();
+    const hash = store.journal.putSessionBlob(source.id, Buffer.from('answer\n'));
+    store.journal.append(source.id, [{ kind: 'tool_call', nativeId: 'write', at, payload: {
+      type: 'tool_call',
+      data: { kind: 'edit', toolCallId: 'write', status: 'completed', fileSnapshots: [
+        { path: join(projectDir, 'output.ts'), status: 'created', preHash: null, postHash: hash, added: 1, removed: 0 },
+      ] },
+    } }]);
+    const pending = workItems.submit(source.id, { summary: 'Generated output.ts' });
+    expect(pending.submission?.snapshotState).toBe('pending');
+    await vi.waitFor(() => expect(changes.retain).toHaveBeenCalledOnce());
+    const submission = workItems.get(item.id).submission!;
+    expect(submission).toMatchObject({ snapshotState: 'complete', versions: [{ id: 'version-1', projectId: project.id }] });
+    const makeCall = () => store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', origin: { kind: 'call', sessionId: source.id } });
+    const reviewer = makeCall();
+    const other = makeCall();
+    const grant = { at, submittedAt: submission.at, submissionId: submission.id, backendId: 'cursor', state: 'running', sessionId: reviewer.id } as const;
+    const args = { versionId: 'version-1', path: 'output.ts' };
+    expect(workItems.beginVerification(item.id, grant)).toBe(true);
+    expect(workItems.canReadVerificationVersions(reviewer)).toBe(true);
+    expect(workItems.canReadVerificationVersions(other)).toBe(false);
+    await expect(workItems.readVerificationVersion(other, 'changes_diff', args)).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+    await expect(workItems.readVerificationVersion(reviewer, 'changes_diff', { ...args, versionId: 'unknown' })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+    await expect(workItems.readVerificationVersion(reviewer, 'changes_diff', args)).resolves.toMatchObject({ after: 'answer\n' });
+
+    // A superseded or deleted source revokes reads, including one waiting on the native daemon.
+    let resolve!: (value: { path: string; before: null; after: string }) => void;
+    const waiting = new Promise<{ path: string; before: null; after: string }>(done => { resolve = done; });
+    changes.diff.mockImplementationOnce(() => waiting);
+    const read = workItems.readVerificationVersion(reviewer, 'changes_diff', args);
+    store.deleteSessions(source.id, [source.id]);
+    resolve({ path: 'output.ts', before: null, after: 'answer\n' });
+    await expect(read).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+    expect(workItems.get(item.id).submission?.versions).toEqual([]);
+    await vi.waitFor(() => expect(changes.release).toHaveBeenCalledOnce());
+  });
+
+  it('recovers a pending submission without restoring a deleted source from its old freeze receipt', async () => {
+    const { store, project, projectDir } = await boot();
+    const receipts = new Map<string, { id: string; workspaceId: string; rootHash: string; complete: boolean }>();
+    const changes = {
+      freeze: vi.fn(async (input: { requestId: string; workspaceId: string }) => {
+        const receipt = { id: `version-${receipts.size + 1}`, workspaceId: input.workspaceId, rootHash: 'root', complete: true };
+        receipts.set(input.requestId, receipt);
+        return receipt;
+      }),
+      lookupRequest: vi.fn(async (_workspace: string, id: string) => receipts.get(id)),
+      retain: vi.fn(async () => {}),
+      release: vi.fn(async () => {}),
+    };
+    let acknowledge!: () => void;
+    const waiting = new Promise<void>(resolve => { acknowledge = resolve; });
+    changes.freeze.mockImplementationOnce(async input => {
+      const receipt = { id: 'stopped-version', workspaceId: input.workspaceId, rootHash: 'root', complete: true };
+      receipts.set(input.requestId, receipt);
+      await waiting;
+      return receipt;
+    });
+    const beforeRestart = new WorkItemService(store, undefined, undefined, changes);
+    cleanups.unshift(async () => beforeRestart.close());
+    const item = beforeRestart.create({ title: 'Keep only surviving sources', projectId: project.id });
+    const source = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', title: 'Source' });
+    const removed = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', title: 'Removed' });
+    for (const [session, name] of [[source, 'own.txt'], [removed, 'gone.txt']] as const) {
+      beforeRestart.attachSession(session.id, item.id);
+      const hash = store.journal.putSessionBlob(session.id, Buffer.from(name));
+      store.journal.append(session.id, [{ kind: 'tool_call', nativeId: 'write', payload: {
+        type: 'tool_call',
+        data: { kind: 'edit', toolCallId: 'write', status: 'completed', fileSnapshots: [
+          { path: join(projectDir, name), status: 'created', preHash: null, postHash: hash, added: 1, removed: 0 },
+        ] },
+      } }]);
+    }
+    beforeRestart.submit(source.id, { summary: 'Saved both files' });
+    await vi.waitFor(() => expect(changes.freeze).toHaveBeenCalledOnce());
+    beforeRestart.close();
+    store.deleteSessions(removed.id, [removed.id]);
+    acknowledge();
+
+    const restored = new WorkItemService(store, undefined, undefined, changes);
+    cleanups.unshift(async () => restored.close());
+    await vi.waitFor(() => expect(changes.release).toHaveBeenCalledOnce());
+    expect(changes.freeze).toHaveBeenCalledTimes(2);
+    expect(changes.freeze.mock.calls[0]![0].requestId).not.toBe(changes.freeze.mock.calls[1]![0].requestId);
+    expect(changes.release.mock.calls[0]).toContain('stopped-version');
+    expect(restored.get(item.id).submission).toMatchObject({
+      snapshotState: 'partial',
+      versions: [{ id: 'version-2', sourceSessionIds: [source.id] }],
+    });
   });
 
   it('records what held the owner up, from the conversations\' own state changes', async () => {

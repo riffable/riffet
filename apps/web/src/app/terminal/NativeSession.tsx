@@ -1138,6 +1138,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
             onOpenCall={onOpenCall}
             onInspectRun={setInspectedMemberRun}
             syncOutputs={native.outputs}
+            outputTurns={native.outlineTurns}
             timeline={visibleTimeline}
             timelineVersion={native.timelineVersion}
             root={root}

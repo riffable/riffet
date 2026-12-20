@@ -1,7 +1,10 @@
-import { relative, isAbsolute } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
-import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
-import type { WorkItemCommand, WorkItemEvidence } from '../../../../packages/contracts/src/index.js';
+import { CHANGES_BUDGET, OUTPUT_BUDGET, SESSION_REFERENCE_BUDGET, type WorkbenchEvent, type WorkItemCommand, type WorkItemEvidence, type WorkItemEvidenceCursor, type WorkItemFileEvidence, type WorkItemOutputSnapshot, type WorkItemVersionRef } from '../../../../packages/contracts/src/index.js';
+import { toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
+import { projectEvents } from '../../../../packages/timeline/src/projectEvents.js';
+import type { ChangesFile, ChangesPort } from '../changes/client.js';
+import { laneOfKey, type Journal } from '../journal/journal.js';
+import { fingerprint } from '../store/shared.js';
+import { normalizeOutputPath } from '../timeline/outputs.js';
 
 const MAX_COMMANDS = 30;
 const MAX_FILES = 200;
@@ -68,63 +71,210 @@ export function onlyLooks(command: string): boolean {
   });
 }
 
-function editedPaths(data: ToolData): string[] {
-  const paths = new Set<string>();
-  if (Array.isArray(data.locations)) for (const location of data.locations) { const path = record(location)?.path; if (typeof path === 'string') paths.add(path); }
-  const input = record(data.rawInput);
-  for (const key of ['file_path', 'path', 'filePath']) if (typeof input?.[key] === 'string') paths.add(input[key] as string);
-  const changes = record(input?.changes);
-  if (changes) for (const path of Object.keys(changes)) paths.add(path);
-  return [...paths];
+export interface EvidenceSession {
+  id: string;
+  projectId: string;
+  cwd?: string;
 }
 
 /**
- * The evidence of a submission (docs/TASK-BOARD.md §6), read from the conversations' own journals: each
- * tool call's start says what it was, its updates how it ended. Subagent lanes count as the conversation's
- * own work. Paths inside `cwd` are shown relative to it. An oversized event is kept as a preview, which
- * still has the scalar fields (status, exit code, command) this reads.
+ * The tool calls touched within a submission's fixed Journal range. Read their earlier start and
+ * latest revisions so an update arriving after a submission can still carry the right command.
  */
-export function collectEvidence(db: DatabaseSync, sessionIds: readonly string[], since: string, cwd?: string): WorkItemEvidence {
-  const select = db.prepare(`SELECT session_id, at, payload FROM journal_events
-      WHERE (session_id=? OR (session_id>? AND session_id<?)) AND kind IN ('tool_call','tool_call_update') AND at>=? ORDER BY session_id, seq`);
-  const calls = new Map<string, { sessionId: string; at: string; data: ToolData }>();
-  for (const sessionId of sessionIds) {
-    const rows = select.all(sessionId, `${sessionId}#sub:`, `${sessionId}#sub;`, since) as Array<{ session_id: string; at: string; payload: string }>;
-    for (const row of rows) {
-      if (row.session_id.endsWith('#tail')) continue;
-      let data: Record<string, unknown> | undefined;
-      try { data = record(record(JSON.parse(row.payload))?.data); } catch { continue; }
-      const id = typeof data?.toolCallId === 'string' ? `${row.session_id}\u0000${data.toolCallId}` : undefined;
-      if (!data || !id) continue;
-      const known = calls.get(id);
-      // Updates carry only what changed: a field they leave out keeps what the start said.
-      const fields = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined && value !== null));
-      if (known) Object.assign(known.data, fields);
-      else calls.set(id, { sessionId, at: row.at, data: fields as ToolData });
-    }
-  }
-  const files = new Set<string>();
-  const latest = new Map<string, WorkItemCommand>();
-  const canonicalCwd = cwd ? canonicalPathSync(cwd) : undefined;
-  for (const call of [...calls.values()].sort((a, b) => a.at.localeCompare(b.at))) {
-    const { data } = call;
-    if (data.kind === 'edit') {
-      for (const filePath of editedPaths(data)) {
-        let shown = filePath;
-        if (canonicalCwd && isAbsolute(filePath)) {
-          const canonicalFile = canonicalPathSync(filePath);
-          if (isWithinPath(canonicalCwd, canonicalFile)) shown = relative(canonicalCwd, canonicalFile);
+export function collectEvidence(
+  journal: Journal, sessions: readonly EvidenceSession[], since: string, previous?: WorkItemEvidence, retainSnapshots = false,
+): WorkItemEvidence {
+  const cursors: WorkItemEvidenceCursor[] = [];
+  const groups = new Map<string, Map<string, WorkItemFileEvidence['files'][number]>>();
+  const commands = new Map<string, WorkItemCommand>();
+  const snapshotRefs: WorkItemOutputSnapshot[] = [];
+  let filesCollected = 0;
+  let remainingBytes = SESSION_REFERENCE_BUDGET.toolScanBytes as number;
+  let remainingRows = SESSION_REFERENCE_BUDGET.scanRows as number;
+  let incomplete = Boolean(previous && !previous.cursors);
+  const previousCursors = new Map(previous?.cursors?.map(cursor => [cursorKey(cursor.sessionId, cursor.lane), cursor]));
+  const select = journal.db.prepare(`WITH touched AS (
+      SELECT DISTINCT json_extract(payload,'$.data.toolCallId') AS id FROM journal_events
+      WHERE session_id=?1 AND seq>?2 AND seq<=?3 AND (?4 IS NULL OR at>=?4)
+        AND kind IN ('tool_call','tool_call_update')
+    )
+    SELECT latest.seq, latest.kind, latest.at, latest.turn_id, latest.payload, latest.blob_ref, b.size AS blob_size
+    FROM journal_events first JOIN journal_events latest ON latest.session_id=first.session_id AND latest.seq=(
+      SELECT seq FROM journal_events e WHERE e.session_id=first.session_id AND e.native_id=first.native_id AND e.seq<=?5 ORDER BY rev DESC LIMIT 1
+    )
+    LEFT JOIN blobs b ON b.hash=latest.blob_ref
+    WHERE first.session_id=?1 AND first.rev=1 AND first.seq>?6 AND first.seq<=?5 AND latest.kind IN ('tool_call','tool_call_update')
+      AND json_extract(latest.payload,'$.data.toolCallId') IN (SELECT id FROM touched)
+    ORDER BY first.seq`);
+  for (const session of sessions) {
+    for (const key of journal.keysOf(session.id)) {
+      const lane = laneOfKey(key);
+      const head = journal.peek(key);
+      if (!lane || !head) continue;
+      if (lane.scratch) { incomplete = true; continue; }
+      const cursor = { sessionId: session.id, lane: lane.lane, generation: head.generation, seq: head.lastSeq };
+      const known = previousCursors.get(cursorKey(session.id, lane.lane));
+      previousCursors.delete(cursorKey(session.id, lane.lane));
+      const sameGeneration = known?.generation === head.generation;
+      if (known && !sameGeneration) incomplete = true;
+      cursors.push(cursor);
+      const after = sameGeneration ? known.seq : 0;
+      if (after === cursor.seq) continue;
+      if (!remainingRows || !remainingBytes) { incomplete = true; continue; }
+      const lookback = Math.max(0, cursor.seq - SESSION_REFERENCE_BUDGET.scanRows);
+      if (lookback > 0) incomplete = true;
+
+      const offset = sameGeneration ? null : since;
+      const read = (through: number) => {
+        const events: WorkbenchEvent[] = [];
+        const rows = select.iterate(key, Math.max(after, lookback), cursor.seq, offset, through, lookback) as Iterable<{
+          seq: number; kind: string; at: string; turn_id: string | null; payload: string; blob_ref: string | null; blob_size: number | null;
+        }>;
+        for (const row of rows) {
+          const previewBytes = Buffer.byteLength(row.payload);
+          if (!remainingRows || previewBytes > remainingBytes) { incomplete = true; break; }
+          remainingRows--;
+          const canLoad = row.blob_size !== null && row.blob_size <= SESSION_REFERENCE_BUDGET.toolEventBytes && row.blob_size <= remainingBytes;
+          const stored = row.blob_ref && canLoad ? journal.storedRow(key, row.seq) : undefined;
+          if (row.blob_ref && (!stored || stored.blobMissing)) incomplete = true;
+          remainingBytes -= stored ? Buffer.byteLength(stored.text) : previewBytes;
+          let payload: Record<string, unknown> | undefined;
+          try { payload = record(JSON.parse(stored?.text ?? row.payload)); } catch { incomplete = true; continue; }
+          const data = record(payload?.data);
+          if (!data) continue;
+          const runId = typeof payload?.runId === 'string' ? payload.runId : row.turn_id;
+          events.push({ sequence: row.seq, type: row.kind, createdAt: row.at, sessionId: session.id, data, ...(runId ? { runId } : {}) });
         }
-        if (files.size < MAX_FILES) files.add(shown);
+        return projectEvents(events).map(projected => {
+          const latest = projected.sourceEvents.reduce((current, event) => event.sequence > current.sequence ? event : current, projected);
+          return { ...projected, latestSeq: latest.sequence, lastAt: latest.createdAt };
+        });
+      };
+      const prior = new Map((after > 0 ? read(after) : []).map(call => [call.projectionKey, call.data]));
+      for (const call of read(cursor.seq)) {
+        if (call.latestSeq <= after || (offset && call.lastAt < offset)) continue;
+        const previousData = prior.get(call.projectionKey);
+        const before = previousData ? toolFileChanges(previousData) : [];
+        const changes = toolFileChanges(call.data).filter(change => !before.some(known => JSON.stringify(known) === JSON.stringify(change)));
+        for (const change of changes) {
+          const { path, outsideProject } = normalizeOutputPath(change.path, session.cwd);
+          if (!path || outsideProject) continue;
+          let files = groups.get(session.projectId);
+          if (!files) { files = new Map(); groups.set(session.projectId, files); }
+          const existing = files.get(path);
+          if (!existing && filesCollected >= MAX_FILES) { incomplete = true; continue; }
+          if (!existing) filesCollected++;
+          files.set(path, { path, ...(change.observed || existing?.observed ? { observed: true } : {}) });
+          if (retainSnapshots) {
+            if (change.preHash === undefined || change.postHash === undefined || snapshotRefs.length >= OUTPUT_BUDGET.maxOutputs) {
+              incomplete = true;
+            } else if (change.preHash !== change.postHash) {
+              snapshotRefs.push({
+                projectId: session.projectId, sessionId: session.id, lane: lane.lane,
+                generation: head.generation, seq: call.latestSeq, toolCallId: String(call.data.toolCallId),
+                path, preHash: change.preHash, postHash: change.postHash,
+                ...(change.observed ? { observed: true } : {}),
+              });
+            }
+          }
+        }
+        if (call.data.kind !== 'execute') continue;
+        const command = commandText(call.data);
+        const result = commandResult(call.data);
+        if (!command || !result || (!changes.length && onlyLooks(command))) continue;
+        const previousResult = previousData && commandResult(previousData);
+        if (!changes.length && previousResult && previousResult.result === result.result && previousResult.exitCode === result.exitCode && commandText(previousData) === command) continue;
+        const known = commands.get(command);
+        if (known && known.at > call.lastAt) continue;
+        commands.set(command, { command, ...result, sessionId: session.id, at: call.lastAt });
+        if (commands.size > MAX_COMMANDS) {
+          const oldest = [...commands.values()].sort((a, b) => a.at.localeCompare(b.at))[0]!;
+          commands.delete(oldest.command);
+        }
       }
-    } else if (data.kind === 'execute') {
-      const command = commandText(data);
-      const result = commandResult(data);
-      if (!command || !result || onlyLooks(command)) continue;
-      // A command run again replaces its earlier result: the latest one is what counts.
-      latest.delete(command);
-      latest.set(command, { command, ...result, sessionId: call.sessionId, at: call.at });
     }
   }
-  return { files: [...files].sort(), commands: [...latest.values()].slice(-MAX_COMMANDS) };
+  if (previousCursors.size) incomplete = true;
+  const fileGroups = Array.from(groups, ([projectId, files]) => ({ projectId, files: [...files.values()].sort((a, b) => a.path.localeCompare(b.path)) }));
+  return {
+    files: [...new Set(fileGroups.flatMap(group => group.files.map(file => file.path)))].sort(),
+    commands: [...commands.values()].sort((a, b) => a.at.localeCompare(b.at)),
+    fileGroups, cursors, ...(incomplete ? { incomplete: true } : {}),
+    ...(snapshotRefs.length ? { snapshotRefs } : {}),
+  };
 }
+
+function cursorKey(sessionId: string, lane: string): string { return `${sessionId}\u0000${lane}`; }
+
+export async function freezeEvidence(
+  changes: Pick<ChangesPort, 'freeze' | 'lookupRequest'>,
+  journal: Journal,
+  workItemId: string,
+  submissionId: string,
+  evidence: WorkItemEvidence,
+  allowed: (source: WorkItemOutputSnapshot) => boolean,
+  prepare: (projectId: string, requestId: string) => void,
+): Promise<{ versions: WorkItemVersionRef[]; incomplete: boolean }> {
+  const versions: WorkItemVersionRef[] = [];
+  let incomplete = Boolean(evidence.incomplete);
+  const groups = new Map<string, WorkItemOutputSnapshot[]>();
+  for (const source of evidence.snapshotRefs ?? []) {
+    const group = groups.get(source.projectId);
+    if (group) group.push(source);
+    else groups.set(source.projectId, [source]);
+  }
+  for (const [projectId, group] of groups) {
+    let files = new Map<string, ChangesFile>();
+    let references: WorkItemOutputSnapshot[] = [];
+    let bytes = 0;
+    let start = 0;
+    const flush = async () => {
+      if (!files.size) return;
+      const requestId = `${submissionId}:${start}:${fingerprint(references)}`;
+      const workspaceId = workItemVersionWorkspace(workItemId, projectId);
+      try {
+        prepare(projectId, requestId);
+        const result = await changes.freeze({
+          workspaceId, requestId,
+          files: [...files.values()],
+          meta: { workItemId, projectId, submissionId, sources: references },
+        }).catch(() => changes.lookupRequest?.(workspaceId, requestId));
+        if (result) versions.push({ id: result.id, projectId, requestId, sourceSessionIds: [...new Set(references.map(source => source.sessionId))] });
+        incomplete ||= !result?.complete;
+      } catch {
+        incomplete = true;
+      }
+      files = new Map();
+      references = [];
+      bytes = 0;
+    };
+    for (const [index, source] of group.entries()) {
+      if (!allowed(source)) { incomplete = true; continue; }
+      const snapshot = (hash: string | null): Buffer | null | undefined => {
+        if (hash === null) return null;
+        const result = journal.sessionBlob(source.sessionId, hash);
+        const content = result?.bytes();
+        return content?.length === result?.size ? content : undefined;
+      };
+      const before = snapshot(source.preHash);
+      const after = snapshot(source.postHash);
+      if (before === undefined || after === undefined) { incomplete = true; continue; }
+      const file: ChangesFile = {
+        path: source.path, before: null, after: null,
+        ...(before !== null ? { beforeBase64: before.toString('base64') } : {}),
+        ...(after !== null ? { afterBase64: after.toString('base64') } : {}),
+      };
+      // Reserve space for the request envelope, provenance and framing alongside the file bodies.
+      const size = Buffer.byteLength(JSON.stringify(file)) + Buffer.byteLength(JSON.stringify(source));
+      if (files.has(source.path) || bytes + size > CHANGES_BUDGET.maxFrameBytes / 2) await flush();
+      if (!files.size) start = index;
+      files.set(source.path, file);
+      references.push(source);
+      bytes += size;
+    }
+    await flush();
+  }
+  return { versions, incomplete };
+}
+
+export function workItemVersionWorkspace(workItemId: string, projectId: string): string { return `task:${workItemId}:${projectId}`; }

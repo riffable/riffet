@@ -20,6 +20,7 @@ import { useLists } from '../state/stores';
 import { ConnectServerDialog, PairDeviceDialog } from './PairingDialogs';
 import { PairingQrScanner } from '@/components/PairingQrScanner';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
+import { FileHistorySettingsGroup, useFileHistorySettings } from './FileHistorySettings';
 import { UpdateSection } from './UpdateSection';
 
 // Appearance and terminal sections live in their own files; re-exported so callers keep one entry.
@@ -174,8 +175,11 @@ export function FilesSettingsSection({ settings, onSaved, onError, onDirtyChange
   }, [settings.taskWorkspaceRoot, projectlessTasks, onError, t]);
   const [editor, setEditor] = useState(settings.editorCommand ?? '');
   const baseline = useRef(settings.editorCommand ?? '');
-  const [busy, setBusy] = useState(false);
-  const dirty = editor !== (settings.editorCommand ?? '') || root !== (settings.taskWorkspaceRoot ?? '');
+  const [saving, setSaving] = useState<'history' | 'editor' | 'outside'>();
+  const busy = saving !== undefined;
+  const fileHistory = useFileHistorySettings();
+  const editorDirty = editor !== (settings.editorCommand ?? '') || root !== (settings.taskWorkspaceRoot ?? '');
+  const dirty = editorDirty || fileHistory.dirty;
   useEffect(() => {
     const saved = settings.editorCommand ?? '';
     const previous = baseline.current;
@@ -184,25 +188,32 @@ export function FilesSettingsSection({ settings, onSaved, onError, onDirtyChange
   }, [settings.editorCommand]);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   useEffect(() => { onBusyChange(busy); return () => onBusyChange(false); }, [busy, onBusyChange]);
-  const save = async () => {
-    if (busy || !dirty) return;
-    setBusy(true);
-    const patch = { editorCommand: editor, ...(projectlessTasks ? { taskWorkspaceRoot: root.trim() } : {}) };
+  const saveHistory = async () => {
+    if (busy || !fileHistory.dirty || fileHistory.blocked) return;
+    setSaving('history');
+    try { await fileHistory.save(); }
+    catch (error) { onError(errorMessage(error, t`无法保存文件历史设置`)); }
+    finally { setSaving(undefined); }
+  };
+  const saveEditor = async () => {
+    if (busy || !editorDirty) return;
+    setSaving('editor');
     try {
+      const patch = { editorCommand: editor, ...(projectlessTasks ? { taskWorkspaceRoot: root.trim() } : {}) };
       const saved = await api.updateSettings(patch);
       onSaved(saved, patch);
       setEditor(saved.editorCommand ?? '');
       setRoot(saved.taskWorkspaceRoot ?? '');
     } catch (error) { onError(errorMessage(error, t`无法保存编辑器设置`)); }
-    finally { setBusy(false); }
+    finally { setSaving(undefined); }
   };
   const outside = async (enabled: boolean) => {
     if (busy) return;
-    setBusy(true);
+    setSaving('outside');
     const patch = { allowOutsideRead: enabled };
     try { onSaved(await api.updateSettings(patch), patch); }
     catch (error) { onError(errorMessage(error, t`无法保存文件访问设置`)); }
-    finally { setBusy(false); }
+    finally { setSaving(undefined); }
   };
   return <div className="flex flex-col gap-6">
     <p className="text-xs text-fg-3"><Trans>保存在服务器，所有设备生效。</Trans></p>
@@ -228,8 +239,14 @@ export function FilesSettingsSection({ settings, onSaved, onError, onDirtyChange
         <Input aria-label={t`编辑器命令`} disabled={busy} className="h-8 w-56 max-md:h-11 max-md:w-full" value={editor} placeholder="code" onChange={(event) => setEditor(event.target.value)} />
       </Row>
     </Group>
-    {dirty && <div className="flex justify-end py-3">
-      <Button size="sm" variant="primary" className="max-md:h-11" disabled={busy} onClick={() => void save()}><IconSave />{busy ? <Trans>保存中…</Trans> : <Trans>保存</Trans>}</Button>
+    {editorDirty && <div className="flex justify-end">
+      <Button size="sm" variant="primary" className="max-md:h-11" busy={saving === 'editor'} disabled={busy && saving !== 'editor'}
+        onClick={() => void saveEditor()}><IconSave /><Trans>保存</Trans></Button>
+    </div>}
+    <FileHistorySettingsGroup history={fileHistory} busy={busy} />
+    {fileHistory.dirty && <div className="flex justify-end">
+      <Button size="sm" variant="primary" className="max-md:h-11" busy={saving === 'history'} disabled={saving !== 'history' && (busy || fileHistory.blocked)}
+        onClick={() => void saveHistory()}><IconSave /><Trans>保存文件历史设置</Trans></Button>
     </div>}
   </div>;
 }

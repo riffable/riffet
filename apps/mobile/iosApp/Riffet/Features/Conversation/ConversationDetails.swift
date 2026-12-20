@@ -59,7 +59,7 @@ struct ConversationDetails: View {
     @State private var taskStatusBusy = false
     @Environment(\.teamNavigator) private var navigator
 
-    private enum Destination: Hashable { case files, file(String), changes, options, subagents, tasks, calls }
+    private enum Destination: Hashable { case files, file(String), output(String), changes, options, subagents, tasks, calls }
     private struct SubagentTarget: Hashable { let id: String; let name: String }
     private struct MarksWatch: Hashable { let sessionID: String; let source: ObjectIdentifier? }
 
@@ -554,6 +554,7 @@ struct ConversationDetails: View {
         switch target {
         case .files: if let project { ProjectFilesView(workbench: workbench, project: project) }
         case .file(let path): ConversationFilePage(workbench: workbench, projectID: current.projectId, path: path)
+        case .output(let path): SessionOutputDiffPage(workbench: workbench, session: session, path: path, project: project)
         case .changes: if let project { ProjectChangesView(workbench: workbench, project: project) }
         case .options: SessionOptionsView(workbench: workbench, session: current)
         case .subagents: allItems(subagents, title: String(localized: "子 Agent", bundle: .riffet))
@@ -780,8 +781,9 @@ struct ConversationDetails: View {
                         first: file.path == preview.first?.path,
                         last: !hasMore && file.path == preview.last?.path,
                         action: {
-                            destination = project != nil && (file.status == "deleted" || file.outsideProject?.boolValue == true)
-                                ? .changes : .file(file.path)
+                            destination = file.hasSnapshotDiff?.boolValue == true ? .output(file.path)
+                                : project != nil && (file.status == "deleted" || file.outsideProject?.boolValue == true)
+                                    ? .changes : .file(file.path)
                         }
                     ) {
                         RiffetPaneIcon(symbol: "doc.text")

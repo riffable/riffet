@@ -89,6 +89,8 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### 3.7 持久化数据有保留策略
 
+[Riffet Changes](../RIFFET-CHANGES.md) 的版本索引和不可变对象保存在 `changes/`。`CHANGES_BUDGET` 规定默认空间、订阅数与采集量。文件历史设置可在 `FILE_HISTORY_OPTIONS` 范围内修改保留期和空间上限。自动记录优先选择运行中和最近使用的项目。常规回收保护当前版本、分叉和交付引用。备份期间暂停对象清理。最后一份租约到期后释放 Index 监听，宿主空闲后退出。
+
 - **三库物理隔离 + Tier-2 对象池 + 引擎参数调优**（`sqlite-storage.ts`、`journal/storage-migration.ts`）：状态目录下拆分为三个独立锁的 SQLite 数据库与一个外部大对象池，按角色配置 `PRAGMA cache_size`、`mmap_size`、`temp_store=MEMORY`、`auto_vacuum=INCREMENTAL`，并在后台维护与关闭前执行 `PRAGMA optimize`：
   - `workbench.db`（L0 权威控制库）：会话、项目、Run、任务、设置与统计事实，控制面写锁不受历史导入或索引触发器阻塞；`events` 表每个会话只保留最近 `STORAGE_BUDGET.sessionSnapshotsKept`（5）份完整快照；
   - `journal.db` + `blobs/`（L1 事实日志与 CAS 对象层）：`journal_events` 单行内联上限 `STORAGE_BUDGET.journalInlineBytes`（2 KiB，定长列前置、零溢出页）；超限载荷在锁外透明压缩，`hash`/`size` 保持明文语义——`<= STORAGE_BUDGET.blobDictMaxBytes`（16 KiB）的 JSON 对象使用内置静态共享字典（`zstd-d1`），更大对象使用标准 Zstd（`zstd`，level 3）；压缩后 `< STORAGE_BUDGET.blobExternalBytes`（128 KiB）存 `blobs` 表，更大的不可变对象分片落盘至 `blobs/<前2位>/<hash>.<codec>`；

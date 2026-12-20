@@ -77,6 +77,7 @@
 | `appearance` | 画法 | 用于 |
 |---|---|---|
 | `field`（默认） | 字段外观，右侧 `IconChevronDown` | 表单值 |
+| `inline` | 无边框、`text-xs`、`fg-3`，24 高，触屏 44。悬停和打开时显示底色 | 列表标题或工具栏里切换范围。可用 `triggerLabel` 缩短当前值，菜单保留完整选项 |
 | `heading` | 无边框、`text-base font-medium`，`-mx-2` 抵消内边距 | 标题位置的对象切换（见 patterns） |
 
 选项可带 `icon`、`detail`（右侧弱化短值）、`description`（选项名下方的多行说明，此时选项行自动转为顶对齐多行布局）、`tone="warning"`（警示色标签，用于高风险档位）、`disabled`；`placeholder` 在值不匹配任何选项时显示；`name` 渲染隐藏的 `<input>` 以进入 `FormData`。

@@ -175,7 +175,7 @@ const DIFF_ROW: Record<'same' | 'add' | 'del', { row: string; gutter: string; si
  */
 const DIFF_PREVIEW_LINES = 300;
 
-type DiffCardProps = { /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string };
+type DiffCardProps = { snapshot?: boolean; /** The row above already spells the path out; the card names the file alone. */ nameOnly?: boolean; onOpenPath?: (path: string) => void; onRevealPath?: (path: string) => void; outside?: boolean; remember?: string };
 
 /** One edit as a diff card; a file with no old text is shown as made by it. */
 export function DiffView({ path, before, after, lineOffset, newLineOffset, trailingLines, ...card }: DiffCardProps & { path?: string; before: string; after: string; lineOffset?: number; newLineOffset?: number; trailingLines?: number }) {
@@ -187,7 +187,7 @@ export function DiffView({ path, before, after, lineOffset, newLineOffset, trail
 }
 
 /** One file's changes in a tool call: its hunks in one card, the unchanged lines between them folded. */
-export function FileDiffView({ file, nameOnly, onOpenPath, onRevealPath, outside, remember = 'diff' }: DiffCardProps & { file: FileDiff }) {
+export function FileDiffView({ file, snapshot, nameOnly, onOpenPath, onRevealPath, outside, remember = 'diff' }: DiffCardProps & { file: FileDiff }) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
   const { path } = file;
@@ -218,7 +218,7 @@ export function FileDiffView({ file, nameOnly, onOpenPath, onRevealPath, outside
             <PathLink path={path} canOpen={canOpen} onOpenPath={onOpenPath} className="flex min-h-8 min-w-0 items-center font-mono text-fg-2 max-md:w-full max-md:text-left no-hover:min-h-11" title={canOpen ? outside ? t`项目目录之外，只读预览 ${path}` : t`在右侧预览 ${path}` : path}><PathText path={nameOnly ? path.slice(path.lastIndexOf('/') + 1) : path} /></PathLink>
             {stats}
             <CopyButton text={path} label={t`复制路径`} className={cn(pathActionClass, 'opacity-0 group-hover/diffpath:opacity-100')} />
-            <FileDownloadButton path={path} className="opacity-0 group-hover/diffpath:opacity-100" />
+            {!snapshot && <FileDownloadButton path={path} className="opacity-0 group-hover/diffpath:opacity-100" />}
             {onRevealPath && <PathRevealButton onClick={() => onRevealPath(path)} className="opacity-0 group-hover/diffpath:opacity-100 focus-visible:opacity-100" />}
           </span>
         ) : <span className="flex items-center gap-1 text-fg-3"><Trans>文件变更</Trans>{stats}</span>}

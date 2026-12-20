@@ -155,6 +155,7 @@ data class TimelineRow(
         val binary: Boolean? = null,
         val outsideProject: Boolean? = null,
         val accuracy: String? = null,
+        val observed: Boolean? = null,
         val hasSnapshotDiff: Boolean? = null,
         val updatedAt: String? = null,
     )
@@ -223,7 +224,40 @@ data class SyncOutline(val turnCount: Long, val turns: List<TurnOutlineV3>)
 
 /** Server-aggregated net file outputs for the whole conversation, newest first. */
 @Serializable
-data class SessionOutputsSummary(val items: List<TimelineRow.FileChange>, val total: Long)
+data class SessionOutputsSummary(val items: List<TimelineRow.FileChange>, val total: Long, val netZeroFiles: Long? = null)
+
+@Serializable
+data class SessionOutputDiffSegment(
+    val before: String? = null,
+    val after: String? = null,
+    val status: String,
+    val added: Long = 0,
+    val removed: Long = 0,
+    val binary: Boolean = false,
+    val observed: Boolean = false,
+)
+
+@Serializable
+data class SessionOutputDiff(
+    val path: String,
+    val before: String,
+    val after: String,
+    val status: String,
+    val source: String,
+    val binary: Boolean = false,
+    val truncated: Boolean = false,
+    val externalEdits: Boolean = false,
+    val segments: List<SessionOutputDiffSegment>? = null,
+    val incomplete: Boolean = false,
+) {
+    val displaySegments: List<SessionOutputDiffSegment>
+        get() = segments ?: listOf(SessionOutputDiffSegment(
+            before = before.takeUnless { truncated },
+            after = after.takeUnless { truncated },
+            status = status,
+            binary = binary,
+        ))
+}
 
 @Serializable
 data class LaneToolBrief(val title: String, val detail: String? = null)

@@ -18,8 +18,10 @@ function Choices() {
     { what: t`开或关`, options: '—', use: 'Switch' },
     { what: t`视图`, options: t`页面的一级视图，2–5 个`, use: 'UnderlineTabs' },
     { what: t`视图`, options: t`一级视图内部的子视图，2–4 个`, use: 'Segmented' },
+    { what: t`范围`, options: t`列表标题或工具栏`, use: 'Select appearance="inline"' },
     { what: t`所属对象`, options: t`切换下方内容配置的对象`, use: 'Select appearance="heading"' },
     { what: t`Agent 配置对象`, options: t`Agent 与模型提供商`, use: 'UnderlineTabs scrollable' },
+    { what: t`范围`, options: t`列表标题或工具栏`, use: 'Select appearance="inline"' },
     { what: t`所属对象`, options: t`需要并排比较各对象的状态`, use: t`对象列表，每行进入二级页` },
   ];
   const grid = 'grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)_minmax(0,1.4fr)] gap-x-6';

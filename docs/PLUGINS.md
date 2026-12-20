@@ -230,6 +230,20 @@ if (workflows && selected) {
 
 插件只传本次输入与稳定的请求 ID。工作流引擎按插件区分请求，保留期内相同请求返回同一次运行。查询仅限本插件发起的运行。整组完成、定义版本仍一致且没有追加或替换步骤时，才返回 Agent 产出。其他情况只返回状态。
 
+读取文件需额外授权。协作编辑页的「允许读取交付文件」只列已经获准启动的插件。保存时 `deliveryPlugins` 必须是 `allowedPlugins` 的子集。只有完整的自动交付会在步骤输出上提供 `deliveryVersionId`，人工另存的版本不会自动授权。
+
+```ts
+const output = workflows?.get(runId).outputs.find(step => step.deliveryVersionId);
+if (output?.deliveryVersionId && workflows?.deliveryFiles && workflows.deliveryDiff) {
+  const version = output.deliveryVersionId;
+  const page = await workflows.deliveryFiles(current.id, version, 0);
+  const file = page.files[0];
+  if (file) await workflows.deliveryDiff(current.id, version, file.path);
+}
+```
+
+文件列表按偏移量分页。读取前和返回前都会核对原运行、当前定义、版本授权与来源。定义更新、返工、来源删除或停用插件后，等待中的读取也会失效。
+
 宿主沿用插件激活周期的 `AbortSignal`，停用插件会收回旧句柄。授权与运行状态分别由工作流定义、运行记录提供，插件没有额外的授权副本。验证覆盖跨插件查询、重复请求、收回授权和停用后的访问。
 
 ## 运行 Agent（`host.agents`）

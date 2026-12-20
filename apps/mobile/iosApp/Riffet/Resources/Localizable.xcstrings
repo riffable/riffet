@@ -1073,6 +1073,16 @@
         }
       }
     },
+    "部分改动缺少快照" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some edits have no snapshots"
+          }
+        }
+      }
+    },
     "部分进程或端口不可见" : {
       "localizations" : {
         "en" : {

@@ -88,6 +88,7 @@ function runBuild() {
     verifyRecord(record);
     execFileSync(process.execPath, [resolve(root, 'scripts/build-process.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
     execFileSync(process.execPath, [resolve(root, 'scripts/build-mux.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
+    execFileSync(process.execPath, [resolve(root, 'scripts/build-changes.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
     execFileSync(process.execPath, [resolve(root, 'scripts/build-index.mjs'), '--from-build'], { cwd: root, env: buildEnv, stdio: 'inherit' });
     verifyRecord(record);
   } finally {

@@ -1,17 +1,21 @@
 //! Filesystem change watching.
 //!
 //! Linux: a dedicated thread running `inotify` with non-blocking reads and
-//! `poll`, debouncing bursts (~120 ms). Watch exhaustion (`ENOSPC`/`EMFILE`)
-//! and queue overflow mark the watcher degraded instead of panicking or
-//! rescan-looping.
+//! `poll`, coalescing single saves separately from multi-file bursts. Watch
+//! exhaustion marks coverage as degraded. Directory moves, ignore rule
+//! changes, and queue overflow rebuild watches and trigger a rescan.
 //!
-//! Other Unix (macOS): a compile-safe fallback that watches the mtimes of
-//! `.git/index` and `.git/HEAD` and requests a rescan when they change.
+//! macOS: Core Services FSEvents reports file changes, dropped event ranges,
+//! and root replacements. The Git-mtime fallback also supports other Unix hosts.
 
 #[cfg(target_os = "linux")]
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::sync::mpsc::sync_channel;
+#[cfg(target_os = "linux")]
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -29,6 +33,9 @@ pub enum WatchMsg {
 
 pub type WatchCallback = Arc<dyn Fn(WatchMsg) + Send + Sync + 'static>;
 
+#[cfg(any(target_os = "macos", test))]
+mod macos;
+
 pub struct WatcherHandle {
     stop: Arc<AtomicBool>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -39,6 +46,9 @@ pub struct WatcherHandle {
 impl WatcherHandle {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.lock().unwrap().as_ref() {
+            thread.thread().unpark();
+        }
     }
 
     pub fn is_degraded(&self) -> bool {
@@ -52,11 +62,9 @@ impl WatcherHandle {
 
 impl Drop for WatcherHandle {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Ok(mut guard) = self.thread.lock() {
-            if let Some(handle) = guard.take() {
-                let _ = handle.join();
-            }
+        self.stop();
+        if let Ok(Some(handle)) = self.thread.get_mut().map(Option::take) {
+            let _ = handle.join();
         }
     }
 }
@@ -91,33 +99,71 @@ pub fn spawn_with_state_dir(
     max_watches: usize,
     callback: WatchCallback,
 ) -> std::io::Result<WatcherHandle> {
+    spawn_inner(root, Some(dirs), state_dir, max_watches, callback)
+}
+
+/// Register a lightweight recursive watch without building a search path table.
+/// Linux attaches the root first and acknowledges after enumerating subdirectories.
+pub(crate) fn spawn_recursive(
+    root: &Path,
+    state_dir: Option<&Path>,
+    max_watches: usize,
+    callback: WatchCallback,
+) -> std::io::Result<WatcherHandle> {
+    spawn_inner(root, None, state_dir, max_watches, callback)
+}
+
+fn spawn_inner(
+    root: &Path,
+    dirs: Option<&[String]>,
+    state_dir: Option<&Path>,
+    max_watches: usize,
+    callback: WatchCallback,
+) -> std::io::Result<WatcherHandle> {
     let stop = Arc::new(AtomicBool::new(false));
     let degraded = Arc::new(AtomicBool::new(false));
     let reason = Arc::new(Mutex::new(None::<String>));
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         let stop_t = Arc::clone(&stop);
         let degraded_t = Arc::clone(&degraded);
         let reason_t = Arc::clone(&reason);
         let root_t = root.to_path_buf();
-        let dirs_t = dirs.to_vec();
+        #[cfg(target_os = "linux")]
+        let dirs_t = dirs.map(<[String]>::to_vec);
+        #[cfg(target_os = "macos")]
+        let _ = (dirs, max_watches);
+        let (ready, ready_rx) = sync_channel(1);
         let state_t = state_dir.map(Path::to_path_buf);
         let cb = callback;
         let handle = thread::Builder::new()
             .name("riffet-index-watch".into())
             .spawn(move || {
+                #[cfg(target_os = "linux")]
                 run_linux(
                     &root_t,
-                    &dirs_t,
+                    dirs_t.as_deref(),
                     state_t.as_deref(),
                     max_watches,
                     stop_t,
                     degraded_t,
                     reason_t,
                     cb,
+                    ready,
+                );
+                #[cfg(target_os = "macos")]
+                macos::run(
+                    &root_t,
+                    state_t.as_deref(),
+                    stop_t,
+                    degraded_t,
+                    reason_t,
+                    cb,
+                    ready,
                 );
             })?;
+        ready_rx.recv().map_err(std::io::Error::other)?;
         Ok(WatcherHandle {
             stop,
             thread: Mutex::new(Some(handle)),
@@ -126,11 +172,10 @@ pub fn spawn_with_state_dir(
         })
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (dirs, state_dir, max_watches);
-        // Non-Linux uses the git-mtime fallback only; mark degraded immediately
-        // before returning so callers run freshness checks right away.
+        // Hosts without a native watcher use the same Git-mtime fallback.
         mark_degraded(
             &degraded,
             &reason,
@@ -164,26 +209,39 @@ struct InotifyEventHeader {
     len: u32,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn build_root_gitignore(
     root: &Path,
     common_dir: Option<&str>,
 ) -> Option<ignore::gitignore::Gitignore> {
     let mut gb = ignore::gitignore::GitignoreBuilder::new(root);
-    let root_gi = root.join(".gitignore");
-    if root_gi.is_file() {
-        let _ = gb.add(root_gi);
-    }
     if let Some(cd) = common_dir {
         let exclude = Path::new(cd).join("info").join("exclude");
-        if exclude.is_file() {
+        if crate::scope::is_regular_file_no_follow(&exclude) {
             let _ = gb.add(exclude);
         }
     }
+    add_workspace_ignore_files(&mut gb, root);
     gb.build().ok()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn add_workspace_ignore_files(
+    builder: &mut ignore::gitignore::GitignoreBuilder,
+    directory: &Path,
+) -> bool {
+    let mut added = false;
+    for name in [".gitignore", ".ignore"] {
+        let path = directory.join(name);
+        if crate::scope::is_regular_file_no_follow(&path) {
+            let _ = builder.add(path);
+            added = true;
+        }
+    }
+    added
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn is_path_gitignored(
     root: &Path,
     local: Option<&ignore::gitignore::Gitignore>,
@@ -197,10 +255,8 @@ fn is_path_gitignored(
         if dir == root || !dir.starts_with(root) {
             break;
         }
-        let nested = dir.join(".gitignore");
-        if nested.is_file() {
-            let mut nb = ignore::gitignore::GitignoreBuilder::new(dir);
-            let _ = nb.add(&nested);
+        let mut nb = ignore::gitignore::GitignoreBuilder::new(dir);
+        if add_workspace_ignore_files(&mut nb, dir) {
             if let Ok(ngi) = nb.build() {
                 let m = ngi.matched_path_or_any_parents(full, is_dir);
                 if m.is_ignore() {
@@ -239,27 +295,87 @@ fn path_in_prefix(rel: &str, prefix: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn run_linux(
     root: &Path,
-    dirs: &[String],
+    dirs: Option<&[String]>,
     state_dir: Option<&Path>,
     max_watches: usize,
     stop: Arc<AtomicBool>,
     degraded: Arc<AtomicBool>,
     reason: Arc<Mutex<Option<String>>>,
     callback: WatchCallback,
+    ready: SyncSender<()>,
 ) {
-    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
 
-    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-    if fd < 0 {
-        mark_degraded(
+    let identity = || {
+        std::fs::metadata(root)
+            .ok()
+            .map(|info| (info.dev(), info.ino()))
+    };
+    let root_identity = identity();
+    let mut ready = Some(ready);
+    let mut dirs = dirs;
+    while !stop.load(Ordering::SeqCst) {
+        let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        if fd < 0 {
+            mark_degraded(
+                &degraded,
+                &reason,
+                format!("inotify_init1 failed: {}", std::io::Error::last_os_error()),
+            );
+            if let Some(ready) = ready.take() {
+                let _ = ready.send(());
+            } else {
+                callback(WatchMsg::Rescan);
+            }
+            // Git-mtime fallback keeps observing checkout and commit changes.
+            run_fallback(root, stop, degraded, reason, callback);
+            return;
+        }
+        let rewatch = watch_linux(
+            fd,
+            root,
+            dirs.take(),
+            state_dir,
+            max_watches,
+            || root_identity.is_some() && identity() == root_identity,
+            &stop,
             &degraded,
             &reason,
-            format!("inotify_init1 failed: {}", std::io::Error::last_os_error()),
+            &callback,
+            &mut ready,
         );
-        // Fall back to `.git/index` and `.git/HEAD` mtime reconciliation so git
-        // checkouts and commits still refresh even on EMFILE-saturated hosts.
-        run_fallback(root, stop, degraded, reason, callback);
-        return;
+        unsafe { libc::close(fd) };
+        if !rewatch {
+            return;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+fn watch_linux(
+    fd: i32,
+    root: &Path,
+    dirs: Option<&[String]>,
+    state_dir: Option<&Path>,
+    max_watches: usize,
+    same_root: impl Fn() -> bool,
+    stop: &AtomicBool,
+    degraded: &AtomicBool,
+    reason: &Mutex<Option<String>>,
+    callback: &WatchCallback,
+    ready: &mut Option<SyncSender<()>>,
+) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    if !same_root() {
+        mark_degraded(degraded, reason, "workspace root changed while listening");
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(());
+        } else {
+            callback(WatchMsg::Rescan);
+        }
+        return false;
     }
 
     let root_canon = crate::paths::canonicalize_best_effort(root);
@@ -281,30 +397,30 @@ fn run_linux(
     let mut git_wds: HashSet<i32> = HashSet::new();
     let mut watch_count = 0usize;
     let mut watch_exhausted = false;
+    let mut coverage_error = None;
 
     let mask = libc::IN_CREATE
         | libc::IN_DELETE
         | libc::IN_MODIFY
+        | libc::IN_ATTRIB
         | libc::IN_MOVED_FROM
         | libc::IN_MOVED_TO
         | libc::IN_CLOSE_WRITE
         | libc::IN_DELETE_SELF
         | libc::IN_MOVE_SELF
-        | libc::IN_DONT_FOLLOW;
+        | libc::IN_DONT_FOLLOW
+        | libc::IN_ONLYDIR;
 
     let add_watch = |path: &Path,
                      wd_map: &mut HashMap<i32, PathBuf>,
                      count: &mut usize,
-                     exhausted: &mut bool|
+                     exhausted: &mut bool,
+                     coverage_error: &mut Option<String>|
      -> Option<i32> {
         if *count >= max_watches {
             if !*exhausted {
                 *exhausted = true;
-                mark_degraded(
-                    &degraded,
-                    &reason,
-                    format!("inotify watch cap reached ({max_watches})"),
-                );
+                *coverage_error = Some(format!("inotify watch cap reached ({max_watches})"));
             }
             return None;
         }
@@ -320,12 +436,8 @@ fn run_linux(
             let err = std::io::Error::last_os_error();
             if matches!(err.raw_os_error(), Some(libc::ENOSPC) | Some(libc::EMFILE)) {
                 *exhausted = true;
-                mark_degraded(
-                    &degraded,
-                    &reason,
-                    format!("inotify watch limit reached: {err}"),
-                );
             }
+            *coverage_error = Some(format!("could not watch a workspace directory: {err}"));
             return None;
         }
         if wd_map.insert(wd, path.to_path_buf()).is_none() {
@@ -359,6 +471,7 @@ fn run_linux(
             &mut wd_map,
             &mut watch_count,
             &mut watch_exhausted,
+            &mut coverage_error,
         ) {
             git_wds.insert(wd);
         }
@@ -373,65 +486,150 @@ fn run_linux(
         &mut wd_map,
         &mut watch_count,
         &mut watch_exhausted,
+        &mut coverage_error,
     ) {
         wd_map.insert(wd, root.to_path_buf());
     }
-    for dir in dirs {
-        if dir.is_empty() {
-            continue;
-        }
-        if let Some(sr) = &state_rel {
-            if path_in_prefix(dir, sr) {
+    if let Some(dirs) = dirs {
+        for dir in dirs {
+            if watch_exhausted || stop.load(Ordering::SeqCst) {
+                break;
+            }
+            if dir.is_empty()
+                || state_rel
+                    .as_deref()
+                    .is_some_and(|state| path_in_prefix(dir, state))
+                || !crate::scope::is_safe_relative(dir)
+            {
                 continue;
             }
+            add_watch(
+                &root.join(dir),
+                &mut wd_map,
+                &mut watch_count,
+                &mut watch_exhausted,
+                &mut coverage_error,
+            );
         }
-        if crate::scope::is_git_metadata_path(dir) || crate::scope::is_secret_path(dir) {
-            continue;
+    } else {
+        let watch_root = root.to_path_buf();
+        let excluded_state = state_rel.clone();
+        let mut walk = ignore::WalkBuilder::new(root);
+        walk.hidden(false)
+            .follow_links(false)
+            .require_git(false)
+            .filter_entry(move |entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                let Ok(rel) = entry.path().strip_prefix(&watch_root) else {
+                    return false;
+                };
+                let Some(rel) = rel.to_str() else { return true };
+                crate::scope::is_safe_relative(rel)
+                    && !excluded_state
+                        .as_deref()
+                        .is_some_and(|state| path_in_prefix(rel, state))
+            });
+        for entry in walk.build() {
+            if watch_exhausted || stop.load(Ordering::SeqCst) {
+                break;
+            }
+            match entry {
+                Ok(entry)
+                    if entry.depth() > 0 && entry.file_type().is_some_and(|kind| kind.is_dir()) =>
+                {
+                    if entry.path().to_str().is_none() {
+                        coverage_error =
+                            Some("workspace contains a directory whose name is not UTF-8".into());
+                        continue;
+                    }
+                    add_watch(
+                        entry.path(),
+                        &mut wd_map,
+                        &mut watch_count,
+                        &mut watch_exhausted,
+                        &mut coverage_error,
+                    );
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    coverage_error = Some("could not enumerate all workspace directories".into());
+                }
+            }
         }
-        add_watch(
-            &root.join(dir),
-            &mut wd_map,
-            &mut watch_count,
-            &mut watch_exhausted,
-        );
+    }
+    if !same_root() {
+        coverage_error = Some("workspace root changed while listening".into());
+    }
+    if let Some(error) = coverage_error.take() {
+        mark_degraded(degraded, reason, error);
+    } else {
+        *reason.lock().unwrap() = None;
+        degraded.store(false, Ordering::SeqCst);
+    }
+    if let Some(ready) = ready.take() {
+        let _ = ready.send(());
+    } else {
+        // The old descriptor is closed, and changes after this point arrive on
+        // the new descriptor. Recover any interval between them with one scan.
+        callback(WatchMsg::Rescan);
     }
 
     let mut local_gi = build_root_gitignore(root, git_info.common_dir.as_deref());
     let (global_gi, _) = ignore::gitignore::Gitignore::global();
 
     const DEBOUNCE_MS: u64 = 120;
+    let single_save_ms = std::env::var("RIFFET_INDEX_SINGLE_SAVE_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(4)
+        .clamp(1, DEBOUNCE_MS);
+    let mut finished_write = false;
     const MAX_WAIT_MS: u64 = 600;
+    let max_pending = crate::change_log::replay_path_limit();
 
     let mut pending: HashSet<String> = HashSet::new();
     let mut git_changed = false;
+    let mut rewatch = false;
     let mut first_event: Option<Instant> = None;
     let mut last_event: Option<Instant> = None;
     let mut buf = [0u8; 64 * 1024];
 
-    while !stop.load(Ordering::SeqCst) {
-        if !root.exists() {
+    'watch: while !stop.load(Ordering::SeqCst) {
+        if !same_root() {
+            mark_degraded(degraded, reason, "workspace root changed while listening");
+            git_changed = true;
             break;
         }
-        // Debounce: flush 120 ms after the last burst event, or at most
-        // 600 ms after the first un-flushed event so continuous writes cannot
-        // starve flushes.
+        // A completed single save need not wait for a full build burst. A later modify
+        // reopens the window. Unfinished writes and multi-path changes keep the usual delay.
+        let debounce_ms = if finished_write && !git_changed && pending.len() == 1 {
+            single_save_ms
+        } else {
+            DEBOUNCE_MS
+        };
         let should_flush = match (last_event, first_event) {
             (Some(last), Some(first)) => {
-                last.elapsed() >= Duration::from_millis(DEBOUNCE_MS)
+                last.elapsed() >= Duration::from_millis(debounce_ms)
                     || first.elapsed() >= Duration::from_millis(MAX_WAIT_MS)
             }
             _ => false,
         };
         if should_flush {
-            flush(&callback, &mut pending, &mut git_changed);
+            if rewatch {
+                return true;
+            }
+            flush(callback, &mut pending, &mut git_changed);
             last_event = None;
             first_event = None;
+            finished_write = false;
             continue;
         }
 
         let timeout_ms = match (last_event, first_event) {
             (Some(last), Some(first)) => {
-                let rem_debounce = DEBOUNCE_MS.saturating_sub(last.elapsed().as_millis() as u64);
+                let rem_debounce = debounce_ms.saturating_sub(last.elapsed().as_millis() as u64);
                 let rem_max = MAX_WAIT_MS.saturating_sub(first.elapsed().as_millis() as u64);
                 rem_debounce.min(rem_max).max(1) as i32
             }
@@ -448,7 +646,17 @@ fn run_linux(
             if err.raw_os_error() == Some(libc::EINTR) {
                 continue;
             }
-            mark_degraded(&degraded, &reason, format!("poll failed: {err}"));
+            mark_degraded(degraded, reason, format!("poll failed: {err}"));
+            git_changed = true;
+            break;
+        }
+        if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            mark_degraded(
+                degraded,
+                reason,
+                "inotify descriptor stopped accepting events",
+            );
+            git_changed = true;
             break;
         }
         if pr == 0 || pfd.revents & libc::POLLIN == 0 {
@@ -459,8 +667,20 @@ fn run_linux(
         loop {
             let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if n < 0 {
-                // Non-blocking read: EAGAIN means the buffer is drained.
-                break;
+                let error = std::io::Error::last_os_error();
+                match error.kind() {
+                    std::io::ErrorKind::Interrupted => continue,
+                    std::io::ErrorKind::WouldBlock => break,
+                    _ => {
+                        mark_degraded(
+                            degraded,
+                            reason,
+                            format!("could not read inotify events: {error}"),
+                        );
+                        git_changed = true;
+                        break 'watch;
+                    }
+                }
             }
             if n == 0 {
                 break;
@@ -476,24 +696,41 @@ fn run_linux(
                 let name_len = header.len as usize;
                 let name_end = (name_start + name_len).min(n);
                 let name_bytes = &buf[name_start..name_end];
-                let name =
-                    String::from_utf8_lossy(name_bytes.split(|b| *b == 0).next().unwrap_or(b""))
-                        .to_string();
+                let name = match std::str::from_utf8(
+                    name_bytes.split(|b| *b == 0).next().unwrap_or(b""),
+                ) {
+                    Ok(name) if !name.contains('\\') => name,
+                    _ => {
+                        git_changed = true;
+                        off = name_start + name_len;
+                        continue;
+                    }
+                };
 
                 if header.mask & libc::IN_Q_OVERFLOW != 0 {
                     mark_degraded(
-                        &degraded,
-                        &reason,
+                        degraded,
+                        reason,
                         "inotify event queue overflow (IN_Q_OVERFLOW)",
                     );
+                    rewatch = true;
                     git_changed = true;
                     off = name_start + name_len;
                     continue;
                 }
 
                 if header.mask & libc::IN_IGNORED != 0 {
-                    if wd_map.remove(&header.wd).is_some() {
+                    if let Some(path) = wd_map.remove(&header.wd) {
                         watch_count = watch_count.saturating_sub(1);
+                        if path == root {
+                            mark_degraded(
+                                degraded,
+                                reason,
+                                "inotify stopped watching the workspace root",
+                            );
+                            git_changed = true;
+                            break 'watch;
+                        }
                     }
                     git_wds.remove(&header.wd);
                     off = name_start + name_len;
@@ -507,7 +744,7 @@ fn run_linux(
                 if git_wds.contains(&header.wd) {
                     let transient_git_admin = name.ends_with(".lock")
                         || matches!(
-                            name.as_str(),
+                            name,
                             "FETCH_HEAD" | "ORIG_HEAD" | "COMMIT_EDITMSG" | "gc.pid"
                         );
                     if !transient_git_admin {
@@ -527,6 +764,7 @@ fn run_linux(
                             libc::inotify_rm_watch(fd, header.wd);
                         }
                     }
+                    rewatch = true;
                     git_changed = true;
                     off = name_start + name_len;
                     continue;
@@ -574,7 +812,9 @@ fn run_linux(
 
                 // Editing a `.gitignore` changes ignore rules: rebuild root
                 // matcher and request a rescan.
-                if rel == ".gitignore" || rel.ends_with("/.gitignore") {
+                if matches!(rel.rsplit('/').next(), Some(".gitignore" | ".ignore")) {
+                    // Previously excluded subdirectories may now be visible.
+                    rewatch = true;
                     local_gi = build_root_gitignore(root, git_info.common_dir.as_deref());
                     git_changed = true;
                     pending.insert(rel);
@@ -592,11 +832,18 @@ fn run_linux(
                     continue;
                 }
 
+                if is_dir && header.mask & (libc::IN_DELETE | libc::IN_MOVED_FROM) != 0 {
+                    git_changed = true;
+                }
+
                 // New directory: watch it (real directory only, no symlink) and
                 // walk any already-created children inside it.
                 if header.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 && !name.is_empty() {
                     if let Ok(md) = std::fs::symlink_metadata(&full) {
                         if md.file_type().is_dir() {
+                            // A scoped snapshot can include files populated before
+                            // inotify attached, including links and unsupported types.
+                            pending.insert(rel.clone());
                             let mut stack = vec![full.clone()];
                             while let Some(dir_path) = stack.pop() {
                                 let Ok(drel_os) = dir_path.strip_prefix(root) else {
@@ -624,7 +871,11 @@ fn run_linux(
                                     &mut wd_map,
                                     &mut watch_count,
                                     &mut watch_exhausted,
+                                    &mut coverage_error,
                                 );
+                                if watch_exhausted {
+                                    break;
+                                }
                                 if let Ok(rd) = std::fs::read_dir(&dir_path) {
                                     for entry in rd.flatten() {
                                         let ep = entry.path();
@@ -652,7 +903,11 @@ fn run_linux(
                                                         false,
                                                     )
                                                 {
-                                                    pending.insert(frel);
+                                                    if pending.len() < max_pending {
+                                                        pending.insert(frel);
+                                                    } else {
+                                                        git_changed = true;
+                                                    }
                                                 }
                                             }
                                         }
@@ -666,11 +921,19 @@ fn run_linux(
                 }
 
                 if !is_dir && crate::scope::is_safe_relative(&rel) {
+                    finished_write = header.mask & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0;
                     pending.insert(rel);
+                }
+                if pending.len() > max_pending {
+                    pending.clear();
+                    git_changed = true;
                 }
 
                 off = name_start + name_len;
             }
+        }
+        if let Some(error) = coverage_error.take() {
+            mark_degraded(degraded, reason, error);
         }
         if got {
             let now = Instant::now();
@@ -682,8 +945,8 @@ fn run_linux(
     }
 
     // Best-effort final flush.
-    flush(&callback, &mut pending, &mut git_changed);
-    unsafe { libc::close(fd) };
+    flush(callback, &mut pending, &mut git_changed);
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -691,6 +954,7 @@ fn flush(callback: &WatchCallback, pending: &mut HashSet<String>, git_changed: &
     if *git_changed {
         callback(WatchMsg::Rescan);
         *git_changed = false;
+        pending.clear();
     }
     if !pending.is_empty() {
         let mut paths: Vec<String> = pending.drain().collect();
@@ -699,7 +963,7 @@ fn flush(callback: &WatchCallback, pending: &mut HashSet<String>, git_changed: &
     }
 }
 
-// ── Portable git-mtime fallback (macOS and Linux EMFILE fallback) ───────────
+// ── Portable fallback when a native stream is unavailable ───────────────────
 
 fn run_fallback(
     root: &Path,

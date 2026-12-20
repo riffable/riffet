@@ -55,6 +55,36 @@ export interface GitBranchRef {
  */
 export interface GitRefs { head?: string; branches: GitBranchRef[]; remotes: Array<{ name: string; hash: string }>; remoteCount: number; tags: Array<{ name: string; hash: string }>; }
 export interface MergeResult { merged: boolean; strategy: 'merge' | 'squash'; branch: string; into: string; head?: string; commits: number; removedWorktree?: boolean; }
+/** Read one changed file from an existing merge preview, while its target and result still match. */
+export interface GitDeliveryPreviewFileRequest {
+  path: string;
+  targetBranch: string;
+  targetHead: string;
+  resultTree: string;
+}
+export type GitDeliveryPreviewFile = { path: string; beforeMode: string; afterMode: string } & (
+  | { kind: 'text'; before: string | null; after: string | null }
+  | { kind: 'binary' | 'too-large' }
+);
+export interface GitDeliveryPreview {
+  versionId: string;
+  targetProjectId: string;
+  targetBranch: string;
+  targetHead: string;
+  strategy: MergeResult['strategy'];
+  commitPending: boolean;
+  resultTree?: string;
+  files: GitCommitDetail['files'];
+  filesTotal: number;
+  conflicts: string[];
+  fileDiff?: GitDeliveryPreviewFile;
+}
+export interface GitDeliveryMerge {
+  runId: string;
+  attemptId: string;
+  requestId: string;
+  preview: GitDeliveryPreview;
+}
 export type CheckState = 'pending' | 'success' | 'failure' | 'neutral' | 'skipped';
 export interface PullRequestCheck {
   id?: string;

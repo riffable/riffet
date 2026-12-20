@@ -120,6 +120,7 @@
 - `riffet serve` 默认绑定 `127.0.0.1`，主端口通过首字节嗅探同时承接明文 HTTP/1.1 与自签名 TLS（`apps/server/src/access/tls.ts#acceptTlsOnSamePort`，用于原生端证书钉扎与 mTLS）；公网远程访问也可由反向代理终结 TLS，见 [remote-access.md](remote-access.md)。
 - 每个驱动的写通道与读通道画成一对箭头；`riffet-mcp.mjs` 与 `hook-cli.mjs` 由 CLI 启动并回连服务端。
 - 进程观测与实例控制由 `apps/server/src/process` 加载原生 N-API 模块 `riffet-process`，后台任务由独立宿主 `riffet-task` 托管，见 [RIFFET-PROCESS.md](../RIFFET-PROCESS.md) 与 [TASKS.md](../TASKS.md)。
+- [Riffet Changes](../RIFFET-CHANGES.md) 通过本机套接字连接独立 Rust 进程。它向 Index 订阅目录变化，独占版本库写入。项目、会话和工作流的授权与最终文件写入归服务端。
 - 部署与运维见 [operations.md](operations.md)。
 
 ## 代码结构

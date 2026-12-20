@@ -3,7 +3,7 @@ import { useLingui } from '@lingui/react/macro';
 import { WORKFLOW_BUDGET as limits, workflowDependencies, type Session, type WorkflowParticipant, type WorkflowDefinition, type WorkflowPlan, type WorkflowSave, type WorkflowStep } from '@contracts';
 import { IconArrowLeft, IconCheck, IconCopy, IconDownload, IconEllipsis, IconExternalLink, IconGitMerge, IconHistory, IconMessageCirclePlus, IconPlay, IconPlus, IconRedo2, IconSettings, IconSparkles, IconTrash2, IconUndo2, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Field, Input, Select } from '@/components/ui/controls';
+import { Field, Input, Select, Switch } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Notice } from '@/components/ui/notice';
 import { Tip } from '@/components/ui/tooltip';
@@ -366,7 +366,7 @@ export function WorkflowEditor({ projectId, projectName, session, draft, busy, s
                 : <fieldset disabled={busy} className="min-w-0 space-y-4">
                   {panel === 'settings' ? <>
                     {definition && <Field label={t`版本`}><Versions definition={definition} onPick={switchVersion} /></Field>}
-                    <PlanOptions projectId={projectId} plan={plan} setPlan={next => commit(next, next.allowedPlugins !== plan.allowedPlugins ? 'plugins' : undefined)} />
+                    <PlanOptions projectId={projectId} plan={plan} setPlan={next => commit(next, next.allowedPlugins !== plan.allowedPlugins || next.deliveryPlugins !== plan.deliveryPlugins ? 'plugins' : undefined)} />
                   </> : step ? <>
                     <StepForm projectId={projectId} step={step} steps={plan.steps} onChange={update} roles />
                     <Button variant="secondary" className="w-full" onClick={() => {
@@ -416,8 +416,21 @@ function PlanOptions({ projectId, plan, setPlan }: {
         <Input value={plugins} onChange={e => {
           setPlugins(e.target.value);
           const ids = idsOf(e.target.value);
-          setPlan({ ...plan, allowedPlugins: ids.length ? ids : undefined });
+          const readers = plan.deliveryPlugins?.filter(id => ids.includes(id));
+          setPlan({ ...plan, allowedPlugins: ids.length ? ids : undefined, deliveryPlugins: readers?.length ? readers : undefined });
         }} />
       </Field>}
+      {!serverOfObject(projectId) && !global && granted && plan.steps.some(step => step.worktree) &&
+        <Field label={t`允许读取交付文件`} hint={t`插件可读取自己发起的工作流中自动保存的文件原文和修改结果。`}>
+          {plan.allowedPlugins?.map(id => <label key={id} className="flex items-center justify-between gap-2 text-sm">
+            <span className="truncate">{id}</span>
+            <Switch checked={!!plan.deliveryPlugins?.includes(id)} onCheckedChange={enabled => {
+              const readers = new Set(plan.deliveryPlugins);
+              if (enabled) readers.add(id);
+              else readers.delete(id);
+              setPlan({ ...plan, deliveryPlugins: readers.size ? [...readers] : undefined });
+            }} />
+          </label>)}
+        </Field>}
   </div>;
 }

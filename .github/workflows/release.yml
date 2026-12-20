@@ -102,11 +102,13 @@ jobs:
           RIFFET_PUBLIC_BUILD: '1'
           RIFFET_MUX_BUILD: 'skip'
           RIFFET_INDEX_BUILD: 'skip'
+          RIFFET_CHANGES_BUILD: 'skip'
           RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
       - run: pnpm pack:npm
         env:
           RIFFET_REQUIRE_MUX_BINS: '1'
           RIFFET_REQUIRE_INDEX_BINS: '1'
+          RIFFET_REQUIRE_CHANGES_BINS: '1'
           RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
       - name: Build distributable plugin SDK archives
         run: pnpm build:plugin-sdk --out build/plugin-sdk
@@ -189,7 +191,7 @@ jobs:
         with:
           name: riffet-index-darwin-arm64
           path: crates/riffet-index/dist
-      - run: chmod 755 crates/riffet-index/dist/riffet-index-darwin-arm64
+      - run: chmod 755 crates/riffet-index/dist/riffet-index-darwin-arm64 crates/riffet-index/dist/riffet-changes-darwin-arm64
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10
@@ -234,6 +236,8 @@ jobs:
           RIFFET_BUNDLE_MUX: '1'
           RIFFET_MUX_BUILD: 'skip'
           RIFFET_BUNDLE_INDEX: '1'
+          RIFFET_BUNDLE_CHANGES: '1'
+          RIFFET_CHANGES_BUILD: 'skip'
           RIFFET_INDEX_BUILD: 'skip'
           RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
           RIFFET_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
@@ -291,7 +295,7 @@ jobs:
           name: riffet-index-dist
           path: ${{ runner.temp }}/riffet-index-dist
       - name: Stage riffet-index release assets
-        run: cp "$RUNNER_TEMP"/riffet-index-dist/riffet-index-* assets/
+        run: cp "$RUNNER_TEMP"/riffet-index-dist/riffet-index-* "$RUNNER_TEMP"/riffet-index-dist/riffet-changes-* assets/
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: notes
@@ -371,10 +375,10 @@ jobs:
           kill "$server" || true
           [ -n "${health:-}" ] || { cat "$RUNNER_TEMP/server.log"; echo "::error::the server did not answer /health"; exit 1; }
           node -e 'const h = JSON.parse(process.argv[1]); if (h.version !== process.env.VERSION || h.build?.version !== process.env.VERSION) { console.error(h); process.exit(1); }' "$health"
-      - name: Native process, mux and index checks pass in doctor
+      - name: Native process, mux, index and changes checks pass in doctor
         run: |
           doctor="$(riffet-server doctor --state-dir "$RUNNER_TEMP/state" --json || true)"
-          node -e 'const d = JSON.parse(process.argv[1]); for (const id of ["riffet-process", "mux", "riffet-index"]) { const c = d.checks?.find(x => x.id === id); if (!c || c.status !== "ok") { console.error(id, c ?? d); process.exit(1); } }' "$doctor"
+          node -e 'const d = JSON.parse(process.argv[1]); for (const id of ["riffet-process", "mux", "riffet-index", "riffet-changes"]) { const c = d.checks?.find(x => x.id === id); if (!c || c.status !== "ok") { console.error(id, c ?? d); process.exit(1); } }' "$doctor"
 
   publish:
     if: ${{ !cancelled() && needs.smoke.result == 'success' }}

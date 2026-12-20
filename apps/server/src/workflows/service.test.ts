@@ -1,42 +1,57 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { setImmediate as dispatched } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NativeRunInput, SessionOrigin, WorkflowStep } from '../../../../packages/contracts/src/index.js';
 import { resultReady, turnState } from '../agent-calls/state.js';
+import { ChangesClient, changesExecutable } from '../changes/client.js';
+import { GitService } from '../git/index.js';
 import { ensureStatsSchema } from '../stats/schema.js';
 import { Store } from '../store.js';
 import { seedNativeRun, seedRun } from '../store/testing.js';
+import { changesTransport, indexSocketPath } from '../workspace/index-client.js';
 import { verdictOf } from './context.js';
 import { WorkflowEngine } from './engine.js';
 import { WorkflowService } from './service.js';
+import { workflowHost } from '../plugins/workflows.js';
 
 const step = (id: string, fields: Partial<WorkflowStep> = {}): WorkflowStep => ({ id, title: id, prompt: id, agent: 'test', ...fields });
 
 /** Use the real native submission and lifecycle. Only the external backend launch, answer and interrupt are simulated. */
-function harness() {
+function harness(workspace?: { cwd: string; git: GitService; changes: ChangesClient }) {
   const store = new Store(':memory:');
   ensureStatsSchema(store.db);
-  const project = store.createProject('/tmp/workflow', 'Workflow');
+  const project = store.createProject(workspace?.cwd ?? '/tmp/workflow', 'Workflow');
   const spec = (steps: WorkflowStep[]) => ({ requestId: 'request', projectId: project.id, input: 'topic', plan: { name: 'Review', steps } });
   const answers = new Map<string, string>();
   const errors: unknown[] = [];
   const stop = vi.fn();
   const submitted: Array<{ id: string; sessionId: string; prompt: string; input: NativeRunInput }> = [];
-  function submit(ids: { sessionId: string; commandId: string }, origin: SessionOrigin, prompt: string | NativeRunInput) {
+  let worktreeCount = 0;
+  function submit(ids: { sessionId: string; commandId: string }, origin: SessionOrigin, prompt: string | NativeRunInput, projectId = project.id) {
     const nativeInput: NativeRunInput = typeof prompt === 'string' ? { text: prompt, attachmentIds: [], context: [] } : prompt;
     const { run } = store.createNativeSubmission(ids.sessionId, {
-      projectId: project.id, backendId: 'codex', origin,
+      projectId, backendId: 'codex', origin,
     }, ids.commandId, nativeInput);
     submitted.push({ id: run.id, sessionId: run.sessionId, prompt: nativeInput.text, input: nativeInput });
     return run;
   }
   function open() {
     return new WorkflowService({
-      store, resultReady, turnState,
+      store, resultReady, turnState, git: workspace?.git, changes: workspace?.changes,
       target: async projectId => ({ projectId }),
-      launch: async (_input, prompt, origin, ids, guard) => { guard(); return submit(ids, origin, prompt); },
+      launch: async (input, prompt, origin, ids, guard) => { guard(); return submit(ids, origin, prompt, input.projectId); },
       answer: async (_sessionId, runId) => answers.get(runId) ?? '',
       stop, workItem: () => ({ projectId: project.id }), pinned: () => [],
-      worktree: async () => { throw new Error('Unexpected worktree'); },
+      worktree: async () => {
+        if (!workspace) throw new Error('Unexpected worktree');
+        const branch = 'workflow-delivery-' + ++worktreeCount;
+        const created = await workspace.git.createWorktree(project, { branch });
+        return { project: store.createProject(created.path, branch, { originProjectId: project.id, branch }), head: created.head };
+      },
       log: error => errors.push(error),
     });
   }
@@ -60,6 +75,116 @@ describe('WorkflowService', () => {
     h.store.close();
     expect(h.errors).toEqual([]);
   });
+
+  const bin = changesExecutable();
+  it.runIf(Boolean(bin))('binds reviewers to what they actually read and compares real frozen Git deliveries after restart', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'riffet-workflow-delivery-'));
+    const cwd = path.join(root, 'repo');
+    await mkdir(cwd);
+    const stateDir = path.join(root, 'state');
+    await mkdir(stateDir);
+    const client = () => new ChangesClient(changesTransport(stateDir, bin!, true), true);
+    let changes = client();
+    const git = new GitService({ stateDir });
+    const command = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString('utf8').trim();
+    try {
+      command('init', '-b', 'main');
+      command('config', 'user.email', 'test@example.invalid');
+      command('config', 'user.name', 'Riffet Test');
+      command('config', 'commit.gpgSign', 'false');
+      await writeFile(path.join(cwd, 'file.txt'), 'start\n');
+      await writeFile(path.join(cwd, 'rename-from.txt'), 'unchanged file bytes\n');
+      command('add', '.');
+      command('commit', '-m', 'start');
+      const start = command('rev-parse', 'HEAD');
+      await service.close();
+      h.store.close();
+      h = harness({ cwd, changes, git });
+      service = h.open();
+      const { projectId, plan } = h.spec([
+        step('write', { mode: 'work', worktree: true }),
+        step('peer', { mode: 'work', worktree: true, dependsOn: ['write'] }),
+        step('review', { dependsOn: ['write', 'peer'] }),
+      ]);
+      const plugin = workflowHost(() => service, 'acme.review', new AbortController().signal);
+      const saved = service.save({ projectId, plan: { ...plan, allowedPlugins: ['acme.review'], deliveryPlugins: ['acme.review'] } });
+      const { id } = plugin.start({ projectId, definitionId: saved.id, version: saved.version, requestId: 'request', input: 'topic' });
+      await vi.waitFor(() => expect(h.submitted).toHaveLength(1));
+      const original = service.get(id).attempts[0];
+      const workspace = h.store.getProject(original.worktreeProjectId!);
+      expect(original.worktreeBase).toBe(start);
+      await writeFile(path.join(workspace.cwd, 'file.txt'), 'A\n');
+      h.finish(0, 'first delivery');
+      await vi.waitFor(() => expect(h.submitted).toHaveLength(2));
+      const a = service.get(id).attempts[0].delivery!;
+      const peer = h.store.getProject(service.get(id).attempts[1].worktreeProjectId!);
+      await writeFile(path.join(peer.cwd, 'file.txt'), 'P\n');
+      h.finish(1, 'peer delivery');
+      await vi.waitFor(() => expect(h.submitted).toHaveLength(3));
+      const p = service.get(id).attempts[1].delivery!;
+      const reviewer = h.session(2);
+      expect(h.submitted[2].prompt).toContain(a.versionId);
+      await expect(service.tool(reviewer, 'changes_diff', { versionId: a.versionId, path: 'file.txt' }))
+        .resolves.toMatchObject({ before: 'start\n', after: 'A\n' });
+      await expect(service.tool(reviewer, 'changes_history', { path: 'file.txt' }))
+        .resolves.toMatchObject({ versions: [{ delivery: { versionId: a.versionId }, known: true }, { delivery: { versionId: p.versionId }, known: true }], total: 2 });
+      await expect(service.tool(reviewer, 'changes_compare', { versionId: a.versionId, baseVersionId: p.versionId, path: 'file.txt' }))
+        .resolves.toMatchObject({ before: 'P\n', after: 'A\n' });
+      await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: p.versionId, path: 'file.txt' }))
+        .resolves.toMatchObject({ path: 'file.txt', status: 'overlap', leftRanges: [{ beforeStart: 0, beforeEnd: 1 }], rightRanges: [{ beforeStart: 0, beforeEnd: 1 }] });
+
+      await writeFile(path.join(workspace.cwd, 'file.txt'), 'start\n');
+      const { delivery: b } = await service.refreshDelivery(projectId, id, original.id);
+      expect(b.files).toBe(0);
+      await expect(service.tool(reviewer, 'changes_list', { versionId: b.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+      await expect(service.tool(reviewer, 'changes_compare', { versionId: b.versionId, baseVersionId: a.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+      await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: b.versionId, path: 'file.txt' })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+      expect(service.get(id).attempts[2].reviewedVersionIds).toEqual([a.versionId, p.versionId]);
+      await expect(service.deliveries.diff(projectId, id, original.id, b.versionId, { baseVersionId: a.versionId, path: 'file.txt' }))
+        .resolves.toMatchObject({ before: 'A\n', after: 'start\n' });
+      const lateRead = service.tool(reviewer, 'changes_diff', { versionId: a.versionId, path: 'file.txt' });
+      h.finish(2, 'completed');
+      await expect(lateRead).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
+      await vi.waitFor(() => expect(service.get(id).status).toBe('completed'));
+      expect(plugin.get(id).outputs.find(item => item.stepId === 'peer')?.deliveryVersionId).toBe(p.versionId);
+      await expect(plugin.deliveryFiles!(id, p.versionId)).resolves.toMatchObject({ files: [{ path: 'file.txt' }], total: 1 });
+      await expect(plugin.deliveryDiff!(id, p.versionId, 'file.txt')).resolves.toMatchObject({ after: 'P\n' });
+      await expect(plugin.deliveryFiles!(id, b.versionId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      const reading = plugin.deliveryDiff!(id, p.versionId, 'file.txt');
+      service.save({ projectId, id: saved.id, plan: { ...plan, allowedPlugins: ['acme.review'] } });
+      await expect(reading).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      service.act(id, { kind: 'retry', stepId: 'write', attemptId: original.id });
+      await vi.waitFor(() => expect(h.submitted).toHaveLength(4));
+      const repeated = service.get(id).attempts[3];
+      const second = h.store.getProject(repeated.worktreeProjectId!);
+      await writeFile(path.join(second.cwd, 'file.txt'), 'C\n');
+      await rename(path.join(second.cwd, 'rename-from.txt'), path.join(second.cwd, 'rename-to.txt'));
+      h.finish(3, 'new delivery');
+      await vi.waitFor(() => expect(h.submitted).toHaveLength(5));
+      const c = service.get(id).attempts[3].delivery!;
+      await expect(service.deliveries.diff(projectId, id, repeated.id, c.versionId, {}))
+        .resolves.toMatchObject({ files: expect.arrayContaining([expect.objectContaining({ path: 'rename-to.txt', renamedFrom: 'rename-from.txt' })]) });
+      await expect(service.deliveries.diff(projectId, id, repeated.id, c.versionId, { baseVersionId: a.versionId, path: 'file.txt' }))
+        .resolves.toMatchObject({ before: 'A\n', after: 'C\n' });
+      await expect(service.deliveries.preview(projectId, id, original.id, b.versionId, 'merge', false))
+        .rejects.toMatchObject({ code: 'DELIVERY_STALE' });
+
+      const preview = await service.deliveries.preview(projectId, id, repeated.id, c.versionId, 'merge', true);
+      const result = await service.deliveries.merge(second.id, { runId: id, attemptId: repeated.id, requestId: 'confirmed', preview },
+        { commitPending: 'Delivery C', removeWorktree: true });
+      expect(result.removedWorktree).toBe(true);
+      h.store.updateProject(second.id, { archivedAt: new Date().toISOString() });
+      await service.close();
+      await changes.close();
+      await vi.waitFor(() => expect(existsSync(indexSocketPath(stateDir, 'changes'))).toBe(false));
+      changes = client();
+      await expect(changes.diff(second.id, c.versionId, { path: 'file.txt' })).resolves.toMatchObject({ before: 'start\n', after: 'C\n' });
+    } finally {
+      await service.close();
+      await changes.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   it('reconnects a submission accepted before bind and waits for an uncertain receipt rather than dispatching it again', async () => {
     const engine = new WorkflowEngine(h.store);

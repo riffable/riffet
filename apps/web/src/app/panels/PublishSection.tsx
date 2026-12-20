@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { i18n } from '@lingui/core';
 import { msg, plural } from '@lingui/core/macro';
 import { Plural, Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowDown, IconArrowUp, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconGitBranch, IconGitMerge, IconGitPullRequest, IconRefreshCw, IconSparkles, IconUpload, IconX } from '@/components/icons';
-import type { BranchInfo, CheckState, GitStatus, MergeResult, PullRequestInfo, PullRequestStatus } from '@contracts';
+import type { GitDeliveryPreview, BranchInfo, CheckState, GitStatus, MergeResult, PullRequestInfo, PullRequestStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Badge, Field, Input, Segmented, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type MergeOptions, type ProjectRecord } from '@/lib/api';
@@ -412,7 +413,7 @@ function PullRequestDialog({ open, onOpenChange, projectId, branch, provider, on
 }
 
 /** Merging a worktree back, whether from its changes panel or by adopting one of several attempts. */
-export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory, merge, title, description, defaultMessage, onMerged, onError, extra }: {
+export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory, merge, title, description, defaultMessage, onMerged, onError, extra, delivery }: {
   open: boolean; onOpenChange: (open: boolean) => void; branch: string; into?: string; dirty: boolean;
   /**
    * The origin is a plain directory with a private history of Riffet's own snapshots, so commits,
@@ -420,6 +421,10 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
    */
   directory?: boolean;
   merge: (options: MergeOptions) => Promise<MergeResult>;
+  delivery?: { runId: string; attemptId: string; versionId: string;
+    preview: (strategy: 'merge' | 'squash', signal: AbortSignal) => Promise<GitDeliveryPreview>;
+    files: (preview: GitDeliveryPreview, invalidate: (message: string, retry?: boolean) => void) => ReactNode;
+  };
   title?: string; description?: ReactNode;
   /** What the server writes when the message is left empty, shown as the placeholder. */
   defaultMessage?: string;
@@ -435,20 +440,51 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
   const [busy, setBusy] = useState(false);
   const [conflicts, setConflicts] = useState<string[]>();
   useEffect(() => { if (open) { setMessage(''); setPending(''); setRemove(false); setConflicts(undefined); } }, [open]);
-  const target = into || (directory ? t`the original folder` : t`the original project's branch`);
+  const [checked, setChecked] = useState<{ preview: GitDeliveryPreview; requestId: string }>();
+  const [previewError, setPreviewError] = useState<{ message: string; retry?: boolean }>();
+  const [previewAttempt, setPreviewAttempt] = useState(0);
+  const invalidatePreview = useCallback((message: string, retry = true) => {
+    setChecked(undefined);
+    setPreviewError({ message, retry });
+  }, []);
+  const check = delivery?.preview;
+  useEffect(() => {
+    setChecked(undefined);
+    setPreviewError(undefined);
+    if (!check || !open) return;
+    const controller = new AbortController();
+    void check(strategy, controller.signal).then(preview => {
+      if (!controller.signal.aborted) setChecked({ preview, requestId: newId() });
+    }, error => {
+      if (!controller.signal.aborted) setPreviewError({
+        message: errorMessage(error, t`Merge failed`),
+        retry: error instanceof HttpError && ['DELIVERY_STALE', 'MERGE_TARGET_DIRTY'].includes(error.code ?? ''),
+      });
+    });
+    return () => controller.abort();
+  }, [open, strategy, check, previewAttempt, t]);
+  const valid = delivery && checked?.preview.strategy === strategy && checked.preview.versionId === delivery.versionId ? checked : undefined;
+  const blocked = Boolean(delivery && (!valid?.preview.resultTree || valid.preview.conflicts.length));
+  const target = valid?.preview.targetBranch || into || (directory ? t`the original folder` : t`the original project's branch`);
   const submit = async () => {
-    if (busy) return;
+    if (busy || blocked) return;
     setBusy(true);
     setConflicts(undefined);
     try {
-      const result = await merge({ strategy, ...(message.trim() ? { message: message.trim() } : {}), ...(dirty ? { commitPending: pending.trim() || `WIP on ${branch}` } : {}), removeWorktree: remove });
+      const result = await merge({ strategy, ...(delivery && valid ? { delivery: {
+        runId: delivery.runId, attemptId: delivery.attemptId, requestId: valid.requestId, preview: valid.preview,
+      } } : {}), ...(message.trim() ? { message: message.trim() } : {}), ...(dirty ? { commitPending: pending.trim() || `WIP on ${branch}` } : {}), removeWorktree: remove });
       onOpenChange(false);
       
       toast.success(directory ? (result.merged ? t`Merged into the original folder` : t`The original folder already has these changes`)
         : result.merged ? result.strategy === 'squash' ? t`Squashed into ${result.into}` : t`Merged into ${result.into}` : t`${result.into} already has every commit of this branch`);
       onMerged(Boolean(result.removedWorktree));
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'MERGE_CONFLICT') {
+      if (delivery && error instanceof HttpError && ['DELIVERY_STALE', 'MERGE_TARGET_DIRTY', 'MERGE_CONFLICT'].includes(error.code ?? '')) {
+        invalidatePreview(errorMessage(error, t`Merge failed`));
+      } else if (delivery && error instanceof HttpError && [401, 403, 404].includes(error.status)) {
+        invalidatePreview(errorMessage(error, t`Merge failed`), false);
+      } else if (error instanceof HttpError && error.code === 'MERGE_CONFLICT') {
         const paths = (error.details as { paths?: string[] } | undefined)?.paths ?? [];
         setConflicts(paths);
       } else if (error instanceof HttpError && error.code === 'MERGE_TARGET_DIRTY') {
@@ -458,14 +494,14 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
   };
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
-      <DialogContent>
+      <DialogContent size={delivery ? 'content' : 'form'} mobileFullscreen={Boolean(delivery)}>
         <DialogHeader>
           <DialogTitle>{title ?? t`Merge into ${target}`}</DialogTitle>
           <DialogDescription>{description ?? <Trans>Merges <span className="font-mono text-fg-2">{branch}</span> into the original project.</Trans>}{' '}<Trans>A conflict abandons the whole merge, leaving no half-merged files.</Trans></DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
           {!directory && <>
-            <Segmented value={strategy} onChange={setStrategy} ariaLabel={t`Merge strategy`} options={[{ value: 'squash', label: t`Squash into One Commit` }, { value: 'merge', label: t`Keep All Commits` }]} />
+            <Segmented value={strategy} onChange={next => { if (!busy) setStrategy(next); }} ariaLabel={t`Merge strategy`} options={[{ value: 'squash', label: t`Squash into One Commit` }, { value: 'merge', label: t`Keep All Commits` }]} />
             <Field label={t`Commit message`}><Input value={message} onChange={(event) => setMessage(event.target.value)} placeholder={defaultMessage ?? (strategy === 'squash' ? `Squash ${branch}` : `Merge ${branch} into ${into || '…'}`)} /></Field>
           </>}
           {dirty && !directory && <Field label={t`Uncommitted changes`} hint={t`They're committed first with this message.`}><Input value={pending} onChange={(event) => setPending(event.target.value)} placeholder={`WIP on ${branch}`} /></Field>}
@@ -474,6 +510,18 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
             <Switch checked={remove} onCheckedChange={setRemove} aria-label={t`Remove Worktree After Merging`} />
           </label>
           {extra}
+          {delivery && (previewError ? <Notice tone="danger" action={previewError.retry &&
+            <Button size="sm" variant="ghost" onClick={() => setPreviewAttempt(attempt => attempt + 1)}>{t`重新预览`}</Button>
+          }>{previewError.message}</Notice> : !valid ? <Spinner /> : (
+            <Fragment key={valid.requestId}>
+              <div className="truncate font-mono text-xs text-fg-3">{valid.preview.targetBranch} · {valid.preview.targetHead.slice(0, 10)}</div>
+              {valid.preview.resultTree ? delivery.files(valid.preview, invalidatePreview) : (
+                <Notice tone="danger" action={<Button size="sm" variant="ghost" onClick={() => setPreviewAttempt(attempt => attempt + 1)}>{t`重新预览`}</Button>}>
+                  {t`合并冲突`}{valid.preview.conflicts.length > 0 && ` · ${valid.preview.conflicts.join(', ')}`}
+                </Notice>
+              )}
+            </Fragment>
+          ))}
           {conflicts && (
             <div className="rounded-container bg-danger/10 px-3.5 py-2.5 text-sm text-fg-2">
               <p className="font-medium text-danger"><Trans>Conflicts; merge abandoned</Trans></p>
@@ -484,7 +532,7 @@ export function MergeDialog({ open, onOpenChange, branch, into, dirty, directory
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}><Trans>Cancel</Trans></Button>
-          <Button variant="primary" onClick={() => void submit()} busy={busy}><IconGitMerge /><Trans>Merge</Trans></Button>
+          <Button variant="primary" onClick={() => void submit()} busy={busy} disabled={blocked}><IconGitMerge /><Trans>Merge</Trans></Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

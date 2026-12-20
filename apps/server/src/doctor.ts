@@ -1,3 +1,4 @@
+import { changesExecutable, supportedChangesFormat } from './changes/client.js';
 import { listRiffetTaskHosts, probe, probeTaskHostVersion, processBinaryInfo, snapshot, type ProcessBinaryInfo, type ProcessSnapshot } from './process/index.js';
 import { proseBinaryInfo, type ProseBinaryInfo } from './prose/index.js';
 import { constants as fsConstants, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -616,6 +617,17 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const terminalChecks = runtimeTerminalChecks({
     machine: input.machine,
   });
+  const changesCheck: DoctorCheck = { id: 'riffet-changes', label: 'riffet-changes', status: 'warn', detail: 'Native file history unavailable' };
+  const bin = changesExecutable();
+  if (bin) {
+    try {
+      const info = JSON.parse(execFileSync(bin, ['version'], { encoding: 'utf8', timeout: 3000 }));
+      if (info.service === changesCheck.id && info.protocolVersion === 1 && supportedChangesFormat(info.formatVersion)) {
+        changesCheck.status = 'ok';
+        changesCheck.detail = info.version;
+      }
+    } catch { changesCheck.detail = 'Failed to probe native file history'; }
+  }
   const indexCheck = runtimeIndexCheck({ info: await probeIndex({ fresh: true }) });
   const processTable = await snapshot();
   const [daemonChecks, taskHostChecks] = processTable
@@ -627,7 +639,7 @@ export async function doctorChecks(input: { stateDir: string; host: string; port
   const installed = [...agents, ...core, ...others].some(check => check.installed);
   const strip = (checks: DoctorCheck[]) => checks.map(({ installed: _installed, requiresTmux: _requiresTmux, ...check }) => check);
   return [
-    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, proseCheck, indexCheck, ...terminalChecks, ...daemonChecks] },
+    { title: 'Runtime' as const, checks: [nodeCheck(), ...wslChecks(), processCheck, ...taskHostChecks, proseCheck, indexCheck, changesCheck, ...terminalChecks, ...daemonChecks] },
     { title: 'Agents' as const, checks: strip([
       ...agents, ...core, ...compatSignalChecks(input.stateDir),
       ...installed ? [] : [{ id: 'backend:any', label: 'Agent CLIs', status: 'fail' as const, detail: 'none of the supported agent CLIs could be found', fix: inWsl() ? 'Install and sign in to an Agent CLI inside this WSL distribution.' : 'Install and sign in to at least one of the CLIs above.' }],

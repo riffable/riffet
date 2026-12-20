@@ -55,6 +55,12 @@
 | `cancel` | 取消在途查询 | 按 `(conn_id, targetReqId)` 置位 `AtomicBool`，完成后自动清理防泄漏 |
 | `trim` / `evict` / `shutdown` | 内存治理与退出 | 对接 `ServerCacheRegistry`（`idle` 全释放 / `pressure` 仅保 MRU）与临时测试实例回收 |
 
+### 2.3 目录订阅与历史正文
+
+[Changes](RIFFET-CHANGES.md) 与搜索共用 Index 的监听。Linux 使用 inotify，macOS 使用 FSEvents。Linux 上忽略规则变化、目录移动或事件队列溢出时，原监听线程重新注册可见目录，再通知订阅者全量核对，后续继续发送增量。系统流启动失败时报告降级。目录订阅独立于搜索热缓存，最后一个订阅者离开后释放监听。
+
+`subscribe_changes` 给出代次和序号。推送唤醒后，`changes_since` 补取有界区间。代次变化、队列溢出或监听覆盖不完整时返回 `rescan`。历史符号查询用 `outline_text`，只解析请求中的正文。
+
 ## 3. 安全不变量（与 `scope.ts` 对拍）
 
 `riffet-index` 只执行只读遍历与索引，且必须维持与 `apps/server/src/workspace/scope.ts` 同等边界：

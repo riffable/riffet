@@ -34,6 +34,7 @@ export const planSchema = z.strictObject({
   scope: z.enum(['project', 'global']).optional(),
   name: id, steps, parallel: z.int().min(1).max(limits.parallel).optional(),
   allowedPlugins: z.array(id).max(limits.definitions).optional(),
+  deliveryPlugins: z.array(id).max(limits.definitions).optional(),
 });
 const saveSchema = z.strictObject({
   id: id.optional(), version: version.optional(), projectId: id, plan: planSchema,
@@ -66,6 +67,9 @@ const graphErrors = {
   repeatJoin: 'Join parallel work before repeating a step',
 };
 function checkPlan(plan: WorkflowPlan): WorkflowPlan {
+  if (plan.deliveryPlugins?.some(id => !plan.allowedPlugins?.includes(id))) {
+    throw new AppError('INVALID_INPUT', 'Delivery access requires permission to start the workflow');
+  }
   if (plan.scope === 'global' && plan.allowedPlugins?.length) {
     throw new AppError('INVALID_INPUT', 'Grant plugins access to a project-specific copy');
   }

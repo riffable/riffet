@@ -5,6 +5,8 @@ import {
   type WorkflowAction, type WorkflowAttempt, type WorkflowEvent, type WorkflowRun, type WorkflowSave,
   type WorkflowStart, type WorkflowStep,
 } from '../../../../packages/contracts/src/index.js';
+import type { OutlineText } from '../changes/symbols.js';
+import type { ChangesPort } from '../changes/client.js';
 import { AppError, parseInput } from '../errors.js';
 import { settleTurnAnswer } from '../native/run-settlement.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
@@ -13,6 +15,7 @@ import type { Store } from '../store.js';
 import { WorkflowBoard } from './collaboration.js';
 import { needsVerdict, stepPrompt, verdictOf } from './context.js';
 import { WorkflowEngine } from './engine.js';
+import { WorkflowDeliveries, upstreamDeliveries, type WorkflowDeliveryGit } from './deliveries.js';
 import { current, dependencies, writing } from './plan.js';
 import { validatePlan, validateStart } from './validation.js';
 
@@ -24,7 +27,10 @@ interface WorkflowDeps {
   launch(input: NativeSessionRequest, prompt: string | NativeRunInput, origin: SessionOrigin, ids: { sessionId: string; commandId: string }, guard: () => void): Promise<unknown>;
   answer(sessionId: string, runId: string): Promise<string>;
   stop(sessionId: string, runId: string): void;
-  worktree(projectId: string): Promise<Project>;
+  worktree(projectId: string): Promise<Project | { project: Project; head: string }>;
+  git?: WorkflowDeliveryGit;
+  changes?: ChangesPort;
+  outlineText?: OutlineText;
   workItem(id: string): { projectId?: string };
   pinned(id: string): number[];
   log(error: unknown): void;
@@ -40,6 +46,7 @@ const reportSchema = z.strictObject({
 export class WorkflowService {
   private readonly engine: WorkflowEngine;
   readonly board: WorkflowBoard;
+  readonly deliveries: WorkflowDeliveries;
   private readonly listeners = new Set<(run: WorkflowRun) => void>();
   private readonly eventListeners = new Set<(event: WorkflowEvent) => void>();
   private readonly inFlight = new Map<string, Promise<void>>();
@@ -53,6 +60,7 @@ export class WorkflowService {
   constructor(private readonly deps: WorkflowDeps) {
     this.engine = new WorkflowEngine(deps.store, deps.pinned);
     this.board = new WorkflowBoard(deps.store, event => this.emitEvent(event));
+    this.deliveries = new WorkflowDeliveries(deps.store, this.engine.execution, this.engine.rows, deps.log, deps.git, deps.changes, deps.outlineText);
     this.unsubscribe = deps.store.onRunChanged(r => {
       if (r.commandId.startsWith('workflow-') && this.deps.resultReady(r)) this.schedule();
     });
@@ -61,10 +69,17 @@ export class WorkflowService {
   forget(ids: readonly string[]): void {
     this.engine.forgetSessions([...ids]);
     this.board.forget(ids);
-    this.deps.store.afterTransaction(ok => { if (ok) this.schedule(); });
+    this.deps.store.afterTransaction(ok => {
+      if (!ok) return;
+      this.deliveries.reconcileRefs();
+      this.schedule();
+    });
   }
 
-  recover(): void { this.schedule(); }
+  recover(): void {
+    this.deliveries.reconcileRefs(true);
+    this.schedule();
+  }
   async close(): Promise<void> {
     this.closed = true;
     this.unsubscribe();
@@ -74,6 +89,7 @@ export class WorkflowService {
     this.eventListeners.clear();
     this.board.close();
     await Promise.allSettled(this.inFlight.values());
+    await this.deliveries.close();
   }
   onChange(listener: (run: WorkflowRun) => void): () => void {
     this.listeners.add(listener);
@@ -89,6 +105,7 @@ export class WorkflowService {
     }
   }
   private changed(run: WorkflowRun): void {
+    this.deps.store.afterTransaction(ok => { if (ok) this.deliveries.reconcileRefs(); });
     this.board.wake(run);
     for (const listen of this.listeners) {
       try { listen(run); } catch (e) { this.deps.log(e); }
@@ -140,6 +157,12 @@ export class WorkflowService {
     this.emitEvent({ projectId: def.projectId, kind: 'definition' });
   }
   list(projectId: string) { return this.engine.list(projectId); }
+
+  async refreshDelivery(projectId: string, runId: string, attemptId: string) {
+    const { run, delivery } = await this.deliveries.refresh(projectId, runId, attemptId);
+    this.changed(run);
+    return { delivery };
+  }
 
   *getWorkItemRuns(): Iterable<Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'status' | 'sessionId' | 'updatedAt'> & { name: string }> {
     for (const row of this.deps.store.db.prepare(`SELECT json FROM workflow_runs WHERE json_extract(json,'$.workItemId') IS NOT NULL ORDER BY updated_at`).iterate()) {
@@ -236,6 +259,11 @@ export class WorkflowService {
     if (name === 'workflow_message') return this.board.exchange(() => this.engine.get(id), session, args, signal);
     const run = this.engine.get(id);
     const parent = this.board.participant(run, session);
+    if (name === 'changes_list' || name === 'changes_diff' || name === 'changes_compare' || name === 'changes_history' || name === 'changes_conflicts') {
+      return { ...await this.deliveries.tool(run, session, name, args, latest => {
+        this.board.participant(latest, this.deps.store.getSession(session.id));
+      }, signal) };
+    }
     if (name === 'workflow_report') {
       const { verdict, summary } = parseInput(reportSchema, args, 'INVALID_INPUT');
       const attempt = [...current(run).values()].find(a => a.sessionId === session.id && a.status === 'running');
@@ -348,7 +376,7 @@ export class WorkflowService {
         continue;
       }
       const step = run.plan.steps.find(s => s.id === a.stepId);
-      if (step) this.ensureTimeoutTimer(run, a, step);
+      if (step && !a.capturingDelivery) this.ensureTimeoutTimer(run, a, step);
       if (this.inFlight.has(a.id)) continue;
       if (a.runId && native && !this.deps.resultReady(native)) continue;
       const job = this.drive(run, a, native).catch(error => {
@@ -405,22 +433,30 @@ export class WorkflowService {
         if (a.preparingWorktree) throw invalid('Worktree creation was interrupted. Check the project before retrying.');
         if (!a.worktreeProjectId) {
           this.engine.execution.receive(run.id, a.id, attempt => { attempt.preparingWorktree = true; });
-          const project = await this.deps.worktree(run.projectId);
+          const created = await this.deps.worktree(run.projectId);
+          const { project, head } = 'project' in created ? created : { project: created, head: undefined };
           if (this.closed) return;
           const worktreeBranch = project.worktree?.branch;
           this.engine.execution.update(run.id, r => {
             const attempt = r.attempts.find(item => item.id === a.id)!;
             attempt.worktreeProjectId = project.id;
             if (worktreeBranch) attempt.worktreeBranch = worktreeBranch;
+            if (head) attempt.worktreeBase = head;
             delete attempt.preparingWorktree;
           });
           a.worktreeProjectId = project.id;
           if (worktreeBranch) a.worktreeBranch = worktreeBranch;
+          if (head) a.worktreeBase = head;
         }
         body.projectId = a.worktreeProjectId;
       }
       guard();
-      await this.deps.launch(body, this.launchInput(run, step, stepPrompt(run, step)), {
+      const prepared = this.engine.execution.receive(run.id, a.id, (attempt, row) => {
+        if (attempt.inputDeliveries) return false;
+        attempt.inputDeliveries = upstreamDeliveries(row, step);
+      });
+      const inputs = prepared.attempts.find(item => item.id === a.id)?.inputDeliveries;
+      await this.deps.launch(body, this.launchInput(prepared, step, stepPrompt(prepared, step, inputs)), {
         kind: 'call', sessionId: run.sessionId, groupId: run.id, workflowProjectId: run.projectId,
       }, { sessionId: a.sessionId, commandId: a.commandId }, guard);
       if (this.closed) return;
@@ -447,10 +483,25 @@ export class WorkflowService {
     const verdict = latestAttempt.reportedVerdict ?? verdictOf(rawOutput);
     const missing = status === 'completed' && (!output.trim() || (needsVerdict(run, step) && !verdict));
     this.clearTimeoutTimer(a.id);
-    this.changed(this.engine.settle(run.id, a.id, {
+    let delivery: WorkflowAttempt['delivery'];
+    let deliveryError: string | undefined;
+    if (latestAttempt.worktreeProjectId && status !== 'cancelled') {
+      const capturing = this.engine.execution.receive(run.id, a.id, attempt => {
+        if (attempt.capturingDelivery) return false;
+        attempt.capturingDelivery = true;
+      });
+      this.changed(capturing);
+      try { delivery = await this.deliveries.capture(capturing, a.id, true); }
+      catch (error) { deliveryError = (error instanceof Error ? error.message : String(error)).slice(0, limits.historyPreviewChars); }
+      if (this.closed) return;
+    }
+    const settled = this.engine.settle(run.id, a.id, {
       status: missing ? 'failed' : status, output, tokens: this.tokens(native.id), verdict,
       error: missing ? 'Missing required workflow answer or verdict' : native.error,
-    }));
+      delivery, deliveryError,
+    });
+    this.changed(settled);
+    if (delivery && latestAttempt.worktreeProjectId) await this.deliveries.publishRef(latestAttempt.worktreeProjectId, delivery);
   }
 
   private isCurrentConsult(native: Run): boolean {

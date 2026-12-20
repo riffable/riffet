@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { i18n } from '@lingui/core';
 import { msg, plural } from '@lingui/core/macro';
 import { Plural, Trans, useLingui } from '@lingui/react/macro';
-import { IconChevronRight, IconGitCommitHorizontal, IconMessageSquareText, IconMinus, IconPlus, IconRefreshCw, IconRotateCcw, IconSave, IconSend, IconUndo2, IconX } from '@/components/icons';
+import { IconChevronRight, IconGitCommitHorizontal, IconHistory, IconMessageSquareText, IconMinus, IconPlus, IconRefreshCw, IconRotateCcw, IconSave, IconSend, IconUndo2, IconX } from '@/components/icons';
 import type { Checkpoint, CheckpointChange, GitDiff, GitEntry, GitLineChange, ReviewComment } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
-import { EmptyState, Input, Segmented, Spinner, Textarea } from '@/components/ui/controls';
+import { EmptyState, Input, Segmented, Select, Spinner, Textarea } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
@@ -17,6 +17,7 @@ import { toast } from '@/lib/toast';
 import { basename, cn, errorMessage, newId, readSession, writeSession } from '@/lib/utils';
 import { gitDateTime } from './gitFormat';
 import MergeDiff, { type ChunkControls, type LineRange, type Marks } from './MergeDiff';
+import { FileHistoryButton, FileHistoryDialog } from './FileHistoryDialog';
 import { HistorySection } from './HistorySection';
 import { PublishSection } from './PublishSection';
 import { WorktreeSection } from './WorktreeSection';
@@ -156,9 +157,10 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
   const [turn, setTurn] = useState<Checkpoint>();
   // Whether there is a main line to compare with comes with the status; the comparison itself is read only when asked for.
   const comparable = Boolean(status?.base);
-  const [scoped, setScoped] = useState<{ scope: Scope; files?: ScopedFile[]; total?: number; base?: string; ref?: string; error?: string }>();
+  const [scoped, setScoped] = useState<{ scope: Scope; turnId?: string; files?: ScopedFile[]; total?: number; base?: string; ref?: string; error?: string }>();
   /** Rows drawn at once: a refactor across thousands of files should not cost the panel its frame rate. */
   const [shownRows, setShownRows] = useState(ROWS_SHOWN);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>();
   const [changes, setChanges] = useState<Record<string, CheckpointChange[]>>({});
   const [checkpointTitle, setCheckpointTitle] = useState('');
@@ -173,7 +175,7 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
   const refreshStatus = useCallback(() => refreshGitStatus(projectId, true), [projectId]);
   const refreshCheckpoints = useCallback(async () => setCheckpoints(await api.checkpoints(projectId)), [projectId]);
 
-  useEffect(() => { setCheckpoints(undefined); setChanges({}); }, [projectId]);
+  useEffect(() => { setCheckpoints(undefined); setChanges({}); setHistoryOpen(false); }, [projectId]);
   useEffect(() => { setScope('working'); setTurn(undefined); setScoped(undefined); }, [projectId, sessionId]);
   useEffect(() => { setShownRows(ROWS_SHOWN); }, [projectId, scope]);
   const reading = active && tab === 'changes';
@@ -193,12 +195,12 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
       ? api.checkpointChanges(projectId, turnId!).then((list) => ({ files: list.map((change) => ({ path: change.path, code: KIND_CODE[change.kind] })) }))
       : api.gitCompare(projectId).then((result) => ({ base: result.base, ...(result.filesTotal ? { total: result.filesTotal } : {}), ...(result.ref ? { ref: result.ref } : {}), files: result.files.map((file) => ({ path: file.path, code: file.status, ...(file.added ? { added: file.added } : {}), ...(file.removed ? { removed: file.removed } : {}) })) }));
     void read.then(
-      (value) => { if (!stale) setScoped({ scope: shownScope, ...value }); },
-      (error) => { if (!stale) setScoped({ scope: shownScope, error: errorMessage(error, t`Couldn't load changes`) }); },
+      (value) => { if (!stale) setScoped({ scope: shownScope, turnId, ...value }); },
+      (error) => { if (!stale) setScoped({ scope: shownScope, turnId, error: errorMessage(error, t`Couldn't load changes`) }); },
     );
     return () => { stale = true; };
   }, [reading, shownScope, turnId, projectId, status]);
-  const scopedList = scoped?.scope === shownScope ? scoped : undefined;
+  const scopedList = scoped?.scope === shownScope && (shownScope !== 'turn' || scoped.turnId === turnId) ? scoped : undefined;
   useEffect(() => { setDraft(undefined); }, [diff]);
   useEffect(() => (active && (tab === 'changes' || tab === 'history') ? watchGitStatus(projectId) : undefined), [active, tab, projectId]);
   useEffect(() => {
@@ -330,17 +332,35 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
     }
   };
 
+  const views = useMemo(() => [
+    { value: 'changes' as const, label: t`Changes` },
+    ...(status ? [{ value: 'history' as const, label: t`History` }] : []),
+    { value: 'checkpoints' as const, label: t`Checkpoints` },
+    ...(!project.system ? [{ value: 'worktrees' as const, label: t`Worktrees` }] : []),
+  ], [!!status, project.system, t]);
+  const comparisons = useMemo(() => [
+    { value: 'working' as const, label: t`Uncommitted` },
+    ...(turn ? [{ value: 'turn' as const, label: t`Since Turn Start` }] : []),
+    ...(comparable ? [{ value: 'branch' as const, label: t`Branch` }] : []),
+  ], [turn, comparable, t]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/git flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 px-3 py-2">
-        <Segmented size="xs" className="max-md:[&_button]:h-8 max-md:[&_button]:px-3 max-md:[&_button]:text-sm" value={tab} onChange={setTab} ariaLabel={t`Git view`} options={[{ value: 'changes', label: t`Changes` }, ...(status ? [{ value: 'history' as const, label: t`History` }] : []), { value: 'checkpoints', label: t`Checkpoints` }, ...(!project.system ? [{ value: 'worktrees' as const, label: t`Worktrees` }] : [])]} />
-        {(tab === 'changes' || tab === 'history') && (
-          <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto">
-            <Tip label={t`Refresh`} disabled={server.offline}>
-              <Button size="icon-xs" variant="quiet" className={cn(!server.offline && 'ml-auto', 'max-md:size-10')} aria-label={t`Refresh`} disabled={server.offline} onClick={() => void refreshStatus()}><IconRefreshCw /></Button>
-            </Tip>
-          </OfflineActionTip>
-        )}
+        <Segmented size="xs" className="hidden @md/git:inline-flex" value={tab} onChange={setTab} ariaLabel={t`Git view`} options={views} />
+        <Select appearance="inline" className="-ml-1.5 text-sm text-fg-2 @md/git:hidden" value={tab} onChange={setTab} label={t`Git view`} options={views} />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {!project.system && <Tip label={t`File History`}>
+            <Button variant="quiet" size="icon-xs" className="max-md:size-11 no-hover:size-11" disabled={server.offline}
+              aria-label={t`File History`} onClick={() => setHistoryOpen(true)}><IconHistory /></Button>
+          </Tip>}
+          {(tab === 'changes' || tab === 'history') && (
+            <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+              <Tip label={t`Refresh`} disabled={server.offline}>
+                <Button size="icon-xs" variant="quiet" className="max-md:size-11 no-hover:size-11" aria-label={t`Refresh`} disabled={server.offline} onClick={() => void refreshStatus()}><IconRefreshCw /></Button>
+              </Tip>
+            </OfflineActionTip>
+          )}
+        </div>
       </div>
 
       {tab === 'changes' && (
@@ -351,16 +371,17 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             {statusError && <EmptyState title={t`Not a Git repository`} description={statusError} />}
             {status && (turn || comparable || status.entries.length > 0) && (
               <div className="flex flex-wrap items-center gap-1 px-2 pb-1">
-                {(turn || comparable) && <Segmented size="xs" className="shrink-0" value={shownScope} onChange={setScope} ariaLabel={t`Compare with`} options={[{ value: 'working', label: 'Uncommitted' }, ...(turn ? [{ value: 'turn' as const, label: t`This Turn` }] : []), ...(comparable ? [{ value: 'branch' as const, label: t`Branch` }] : [])]} />}
+                {comparisons.length > 1 && <Select appearance="inline" className="-ml-1.5" value={shownScope}
+                  onChange={setScope} label={t`Compare with`} options={comparisons} />}
                 {shownScope === 'working' && status.entries.length > 0 && (
-                  <>
-                    <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="ml-auto shrink-0">
-                      <Button size="xs" variant="ghost" className={cn('shrink-0', !server.offline && 'ml-auto')} disabled={!unstagedCount || actionBusy} onClick={() => void run(async () => { await api.stage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't stage`)}><Trans>Stage All</Trans></Button>
-                    </OfflineActionTip>
-                    <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="shrink-0">
-                      <Button size="xs" variant="ghost" className="shrink-0" disabled={!stagedCount || actionBusy} onClick={() => void run(async () => { await api.unstage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't unstage`)}><Trans>Unstage All</Trans></Button>
-                    </OfflineActionTip>
-                  </>
+                  <div className="ml-auto flex items-center gap-1">
+                    {unstagedCount > 0 && <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
+                      <Button size="xs" variant="quiet" className="no-hover:h-11" disabled={actionBusy} onClick={() => void run(async () => { await api.stage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't stage`)}><Trans>Stage All</Trans></Button>
+                    </OfflineActionTip>}
+                    {stagedCount > 0 && <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason} className="shrink-0">
+                      <Button size="xs" variant="quiet" className="no-hover:h-11" disabled={actionBusy} onClick={() => void run(async () => { await api.unstage(projectId, status.entries.map((entry) => entry.path)); await refreshStatus(); }, t`Couldn't unstage`)}><Trans>Unstage All</Trans></Button>
+                    </OfflineActionTip>}
+                  </div>
                 )}
               </div>
             )}
@@ -401,12 +422,12 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
             })()}
             {status && shownScope !== 'working' && !scopedList && <div className="flex justify-center py-10"><Spinner /></div>}
             {status && scopedList?.error && <EmptyState title={scopedList.error} />}
-            {status && scopedList?.files && !scopedList.files.length && <EmptyState title={shownScope === 'turn' ? t`No changes this turn` : t`No differences from ${scopedList.ref ?? ''}`} />}
+            {status && scopedList?.files && !scopedList.files.length && <EmptyState title={shownScope === 'turn' ? t`No changes since the turn started` : t`No differences from ${scopedList.ref ?? ''}`} />}
             {status && scopedList?.files?.slice(0, shownRows).map((file) => {
               const letter = codeLetter(file.code);
               const directory = file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
               return (
-                <Tip key={file.path} label={file.path}><button type="button" onClick={() => void showDiff(shownScope === 'turn' ? { path: file.path, base: `checkpoint:${turnId}` } : { path: file.path, base: scopedList.base, ...(scopedList.ref ? { ref: scopedList.ref } : {}) })} className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
+                <Tip key={file.path} label={file.path}><button type="button" onClick={() => void showDiff(shownScope === 'turn' ? { path: file.path, base: `checkpoint:${scopedList.turnId}` } : { path: file.path, base: scopedList.base, ...(scopedList.ref ? { ref: scopedList.ref } : {}) })} className="flex h-8 w-full items-center gap-2 rounded-control px-2 text-left text-sm hover:bg-hover max-md:h-11 max-md:px-1 no-hover:h-11">
                   <span className="min-w-0 shrink truncate text-fg">{basename(file.path)}</span>
                   <span className="min-w-0 flex-1 truncate text-xs text-fg-3">{directory}</span>
                   {(file.added || file.removed) ? <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">{file.added ? <span className="text-success">+{file.added}</span> : null}{file.removed ? <span className="text-danger">−{file.removed}</span> : null}</span> : null}
@@ -458,6 +479,8 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
         </>
       )}
 
+      {historyOpen && !project.system && <FileHistoryDialog key={projectId} projectId={projectId} close={() => setHistoryOpen(false)}
+        onChanged={() => { void refreshStatus(); void refreshCheckpoints(); }} />}
       {tab === 'checkpoints' && (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex shrink-0 gap-2 px-3 pb-2">
@@ -507,9 +530,13 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
       <Dialog open={diffOpen} onOpenChange={setDiffOpen}>
         <DialogContent mobileFullscreen className="h-[min(820px,calc(100dvh-32px))] max-w-5xl">
           <DialogHeader>
-            <DialogTitle className="truncate font-mono text-base">{diff?.path}</DialogTitle>
+            <div className="flex min-w-0 items-center gap-2">
+              <DialogTitle className="truncate font-mono text-base">{diff?.path}</DialogTitle>
+              {diffOpen && diff && <FileHistoryButton key={projectId + diff.path} git project={project} path={diff.path} disabled={server.offline}
+                onChanged={() => { setDiffOpen(false); void refreshStatus(); void refreshCheckpoints(); }} />}
+            </div>
             {/* The switch below already says which side is on show. */}
-            <DialogDescription className={bothSides && diff && !diff.binary && !diff.truncated ? 'sr-only' : undefined}>{diff?.binary ? t`Binary file` : diff?.truncated ? t`Preview truncated` : target?.commit ? target.commit.slice(0, 8) : target?.base ? (target.base.startsWith('checkpoint:') ? t`Changes this turn` : t`Changes since ${target.ref ?? target.base.slice(0, 8)}`) : target?.staged ? t`Staged` : t`Working tree changes`}</DialogDescription>
+            <DialogDescription className={bothSides && diff && !diff.binary && !diff.truncated ? 'sr-only' : undefined}>{diff?.binary ? t`Binary file` : diff?.truncated ? t`Preview truncated` : target?.commit ? target.commit.slice(0, 8) : target?.base ? (target.base.startsWith('checkpoint:') ? t`Changes since the turn started` : t`Changes since ${target.ref ?? target.base.slice(0, 8)}`) : target?.staged ? t`Staged` : t`Working tree changes`}</DialogDescription>
             {bothSides && target && <Segmented size="xs" value={target.staged ? 'staged' : 'unstaged'} onChange={(value) => void showDiff({ path: target.path, staged: value === 'staged' })} ariaLabel={t`Side`} options={[{ value: 'unstaged', label: t`Unstaged` }, { value: 'staged', label: t`Staged` }]} />}
           </DialogHeader>
           {/* A truncated preview would number lines that are not the file's, so remarks need the whole text. */}

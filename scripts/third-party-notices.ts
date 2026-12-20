@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 // The notices for every npm package dist/ ships: the runtime dependencies installed next to it, with
 // their production dependency trees, and the packages bundled into its browser outputs. `pnpm build`
-// collects the bundled files into a directory, one JSON array of file paths per output. Only npm
-// packages are covered here; Swift and Kotlin packages and vendored assets are listed in NOTICE and
-// in apps/macos/Riffet/Resources/Acknowledgements.md.
+// collects the bundled files into a directory, one JSON array of file paths per output. Native
+// binary dependencies are listed below. Swift and Kotlin packages and vendored assets are listed
+// in NOTICE and in apps/macos/Riffet/Resources/Acknowledgements.md.
 //
 //   tsx scripts/third-party-notices.ts <runtime-package.json> <bundled-files-dir> <output.md>
 
@@ -292,7 +292,66 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING FROM, OUT OF OR IN ANY WAY
 OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.`;
 
-/** Native libraries statically linked into the bundled Rust binaries (docs/RIFFET-MUX.md §3, docs/RIFFET-INDEX.md §5). */
+const CHANGES_BINARY = 'bin/changes (riffet-changes)';
+
+// Native normal dependencies from crates/riffet-changes/Cargo.lock for Linux and macOS.
+// Cargo build tools and procedural macros run at compile time.
+const CHANGES_CRATE_NOTICES: ReadonlyArray<readonly [name: string, version: string, license: string, source: string, copyright?: string]> = [
+  ["aho-corasick", "1.1.5", "Unlicense OR MIT", "https://github.com/BurntSushi/aho-corasick", "Copyright (c) 2015 Andrew Gallant"],
+  ["base64", "0.22.1", "MIT OR Apache-2.0", "https://github.com/marshallpierce/rust-base64", "Copyright (c) 2015 Alice Maz"],
+  ["bitflags", "2.13.2", "MIT OR Apache-2.0", "https://github.com/bitflags/bitflags", "Copyright (c) 2014 The Rust Project Developers"],
+  ["block-buffer", "0.10.4", "MIT OR Apache-2.0", "https://github.com/RustCrypto/utils", "Copyright (c) 2018-2019 The RustCrypto Project Developers"],
+  ["bstr", "1.14.0", "MIT OR Apache-2.0", "https://github.com/BurntSushi/bstr", "Copyright (c) 2018-2019 Andrew Gallant"],
+  ["cfg-if", "1.0.5", "MIT OR Apache-2.0", "https://github.com/rust-lang/cfg-if", "Copyright (c) 2014 Alex Crichton"],
+  ["cpufeatures", "0.2.17", "MIT OR Apache-2.0", "https://github.com/RustCrypto/utils", "Copyright (c) 2020-2025 The RustCrypto Project Developers"],
+  ["crossbeam-deque", "0.8.8", "MIT OR Apache-2.0", "https://github.com/crossbeam-rs/crossbeam", "Copyright (c) 2019 The Crossbeam Project Developers"],
+  ["crossbeam-epoch", "0.9.21", "MIT OR Apache-2.0", "https://github.com/crossbeam-rs/crossbeam", "Copyright (c) 2019 The Crossbeam Project Developers"],
+  ["crossbeam-utils", "0.8.23", "MIT OR Apache-2.0", "https://github.com/crossbeam-rs/crossbeam", "Copyright (c) 2019 The Crossbeam Project Developers"],
+  ["crypto-common", "0.1.7", "MIT OR Apache-2.0", "https://github.com/RustCrypto/traits", "Copyright (c) 2021 RustCrypto Developers"],
+  ["digest", "0.10.7", "MIT OR Apache-2.0", "https://github.com/RustCrypto/traits", "Copyright (c) 2017 Artyom Pavlov"],
+  ["fallible-iterator", "0.3.0", "MIT OR Apache-2.0", "https://github.com/sfackler/rust-fallible-iterator", "Copyright (c) 2015 The rust-openssl-verify Developers"],
+  ["fallible-streaming-iterator", "0.1.9", "MIT OR Apache-2.0", "https://github.com/sfackler/fallible-streaming-iterator", "Copyright (c) 2016 The fallible-streaming-iterator Developers"],
+  ["generic-array", "0.14.7", "MIT", "https://github.com/fizyk20/generic-array.git", "Copyright (c) 2015 Bartłomiej Kamiński"],
+  ["getrandom", "0.4.4", "MIT OR Apache-2.0", "https://github.com/rust-random/getrandom", "Copyright (c) 2018-2026 The rust-random Project Developers\nCopyright (c) 2014 The Rust Project Developers"],
+  ["globset", "0.4.22", "Unlicense OR MIT", "https://github.com/BurntSushi/ripgrep/tree/master/crates/globset", "Copyright (c) 2015 Andrew Gallant"],
+  ["hashbrown", "0.15.5", "MIT OR Apache-2.0", "https://github.com/rust-lang/hashbrown", "Copyright (c) 2016 Amanieu d'Antras"],
+  ["hashlink", "0.10.0", "MIT OR Apache-2.0", "https://github.com/kyren/hashlink", "This work is derived in part from the `linked-hash-map` crate, Copyright (c) 2015 The Rust Project Developers"],
+  ["itoa", "1.0.19", "MIT OR Apache-2.0", "https://github.com/dtolnay/itoa"],
+  ["libsqlite3-sys", "0.35.0", "MIT", "https://github.com/rusqlite/rusqlite", "Copyright (c) 2014 The rusqlite developers"],
+  ["log", "0.4.35", "MIT OR Apache-2.0", "https://github.com/rust-lang/log", "Copyright (c) 2014 The Rust Project Developers"],
+  ["memchr", "2.8.4", "Unlicense OR MIT", "https://github.com/BurntSushi/memchr", "Copyright (c) 2015 Andrew Gallant"],
+  ["regex-automata", "0.4.19", "MIT OR Apache-2.0", "https://github.com/rust-lang/regex", "Copyright (c) 2014 The Rust Project Developers"],
+  ["rusqlite", "0.37.0", "MIT", "https://github.com/rusqlite/rusqlite", "Copyright (c) 2014 The rusqlite developers"],
+  ["same-file", "1.0.6", "Unlicense OR MIT", "https://github.com/BurntSushi/same-file", "Copyright (c) 2017 Andrew Gallant"],
+  ["serde_core", "1.0.230", "MIT OR Apache-2.0", "https://github.com/serde-rs/serde"],
+  ["smallvec", "1.16.7", "MIT OR Apache-2.0", "https://github.com/smallvec/smallvec", "Copyright (c) 2018 The Servo Project Developers"],
+  ["typenum", "1.20.1", "MIT OR Apache-2.0", "https://github.com/paholg/typenum", "Copyright (c) 2014 Paho Lurie-Gregg"],
+  ["uuid", "1.29.3", "Apache-2.0 OR MIT", "https://github.com/uuid-rs/uuid", "Copyright (c) 2014 The Rust Project Developers\nCopyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon"],
+  ["walkdir", "2.5.1", "Unlicense OR MIT", "https://github.com/BurntSushi/walkdir", "Copyright (c) 2015 Andrew Gallant"],
+  ["zmij", "1.0.23", "MIT", "https://github.com/dtolnay/zmij"],
+];
+
+const FOLDHASH_ZLIB_TEXT = `Copyright (c) 2024 Orson Peters
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+    that you wrote the original software. If you use this software in a product,
+    an acknowledgment in the product documentation would be appreciated but is
+    not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.`;
+
+/** Native libraries statically linked into the bundled Rust binaries. */
 const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
   {
     name: 'libghostty-vt',
@@ -315,9 +374,9 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
   },
   {
     name: 'libc',
-    version: '0.2.191',
+    version: '0.2.191, 0.2.192',
     license: 'MIT OR Apache-2.0',
-    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index)',
+    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/rust-lang/libc',
     licenseTexts: [['LICENSE (MIT)', LIBC_MIT_TEXT]],
   },
@@ -325,7 +384,7 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     name: 'serde',
     version: '1.0.230',
     license: 'MIT OR Apache-2.0',
-    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index); bin/prose (riffet-prose)',
+    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index); bin/prose (riffet-prose)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/serde-rs/serde',
     licenseTexts: [['LICENSE (MIT)', SERDE_MIT_TEXT]],
   },
@@ -333,7 +392,7 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     name: 'serde_json',
     version: '1.0.157',
     license: 'MIT OR Apache-2.0',
-    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index); bin/prose (riffet-prose)',
+    shippedIn: 'bin/mux (riffet-mux); bin/process (riffet-process, riffet-task); bin/index (riffet-index); bin/prose (riffet-prose)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/serde-rs/json',
     licenseTexts: [['LICENSE (MIT)', SERDE_MIT_TEXT]],
   },
@@ -424,7 +483,7 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     name: 'ignore',
     version: '0.4.35',
     license: 'Unlicense OR MIT',
-    shippedIn: 'bin/index (riffet-index)',
+    shippedIn: 'bin/index (riffet-index)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore',
     licenseTexts: [['LICENSE-MIT (MIT)', mitLicense('Copyright (c) 2015 Andrew Gallant')]],
   },
@@ -464,7 +523,7 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     name: 'regex-syntax',
     version: '0.8.12',
     license: 'MIT OR Apache-2.0',
-    shippedIn: 'bin/index (riffet-index)',
+    shippedIn: 'bin/index (riffet-index)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/rust-lang/regex',
     licenseTexts: [['LICENSE-MIT (MIT)', mitLicense('Copyright (c) 2014 The Rust Project Developers')]],
   },
@@ -496,7 +555,7 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     name: 'sha2',
     version: '0.10.9',
     license: 'MIT OR Apache-2.0',
-    shippedIn: 'bin/index (riffet-index)',
+    shippedIn: 'bin/index (riffet-index)' + `; ${CHANGES_BINARY}`,
     source: 'https://github.com/RustCrypto/hashes',
     licenseTexts: [['LICENSE-MIT (MIT)', mitLicense('Copyright (c) 2006-2009 Graydon Hoare\nCopyright (c) 2009-2013 Mozilla Foundation\nCopyright (c) 2016 Artyom Pavlov')]],
   },
@@ -507,6 +566,24 @@ const NATIVE_BUNDLED_LIBRARIES: readonly NativeBundledLibrary[] = [
     shippedIn: 'bin/index (riffet-index)',
     source: 'https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide',
     licenseTexts: [['LICENSE-MIT (MIT)', mitLicense('Copyright 2013-2014 RAD Game Tools and Valve Software\nCopyright 2010-2014 Rich Geldreich and Tenacious Software LLC\nCopyright (c) 2017 Frommi\nCopyright (c) 2017-2024 oyvindln')]],
+  },
+  ...CHANGES_CRATE_NOTICES.map(([name, version, license, source, copyright]): NativeBundledLibrary => ({
+    name, version, license, source, shippedIn: CHANGES_BINARY,
+    licenseTexts: [['LICENSE (MIT)', copyright ? mitLicense(copyright) : SERDE_MIT_TEXT]],
+  })),
+  {
+    name: 'foldhash', version: '0.1.5', license: 'Zlib', shippedIn: CHANGES_BINARY,
+    source: 'https://github.com/orlp/foldhash', licenseTexts: [['LICENSE (Zlib)', FOLDHASH_ZLIB_TEXT]],
+  },
+  {
+    name: 'similar', version: '2.7.0', license: 'Apache-2.0', shippedIn: CHANGES_BINARY,
+    source: 'https://github.com/mitsuhiko/similar',
+    licenseTexts: [['LICENSE (Apache-2.0)', readFileSync(join(LICENSE_DIRECTORY, '..', '..', 'LICENSE'), 'utf8')]],
+  },
+  {
+    name: 'SQLite', version: '3.50.2', license: 'Public Domain', shippedIn: CHANGES_BINARY,
+    source: 'https://sqlite.org/copyright.html',
+    licenseTexts: [['Public domain', 'SQLite is in the public domain. This copy is bundled by libsqlite3-sys 0.35.0.']],
   },
 ];
 
@@ -662,7 +739,7 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
   );
   return [
     '# Third-party notices',
-    `Riffet ${runtime.version} includes the npm packages and statically linked native libraries below. "Shipped in" names the directory under dist/ a package is bundled into, ${RUNTIME} for the runtime dependencies installed next to dist/, bin/mux for libraries statically linked into riffet-mux, bin/process for the Rust crates shared with the riffet-process/riffet-task native binaries, and bin/index for libraries statically linked into riffet-index. Generated by scripts/third-party-notices.ts.`,
+    `Riffet ${runtime.version} includes the npm packages and statically linked native libraries below. "Shipped in" names the directory under dist/ a package is bundled into, ${RUNTIME} for the runtime dependencies installed next to dist/, bin/mux for libraries statically linked into riffet-mux, bin/process for the Rust crates shared with the riffet-process/riffet-task native binaries, bin/index for libraries statically linked into riffet-index, and bin/changes for libraries statically linked into riffet-changes. Generated by scripts/third-party-notices.ts.`,
     ['| Package | Version | License | Shipped in |', '| --- | --- | --- | --- |', ...shipped.map(({ manifest, outputs }) => `| ${manifest.name} | ${manifest.version} | ${(licenseName(manifest) ?? 'Not declared; see its text').replace(/\|/g, '\\|')} | ${[...outputs].sort().join(', ')} |`), ...nativeRows].join('\n'),
     '## License texts',
     ...nativeLicenseSections,

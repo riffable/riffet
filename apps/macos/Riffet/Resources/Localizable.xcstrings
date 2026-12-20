@@ -20446,6 +20446,16 @@
         }
       }
     },
+    "部分改动缺少快照": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some edits have no snapshots"
+          }
+        }
+      }
+    },
     "部分扩展未能读取": {
       "localizations": {
         "en": {

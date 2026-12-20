@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Re
 import { Trans, useLingui } from '@lingui/react/macro';
 import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
+import { UndoGroup } from '../panels/UndoGroup';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Button } from '@/components/ui/button';
 import { Badge, Input, Select, Spinner } from '@/components/ui/controls';
@@ -237,7 +238,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             onRework={() => void rework()}
           />
 
-          {item.submission && <Delivery submission={item.submission} projectId={item.projectId} />}
+          {item.submission && <Delivery projects={projects} workItemId={item.id} submission={item.submission} projectId={item.projectId} />}
 
           {(() => { const verification = currentVerification(item); return verification && <Verification verification={verification} onOpenSession={onOpenSession} />; })()}
 
@@ -602,11 +603,12 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
 const SHOWN_FILES = 8;
 
 /** The latest submission: the agent's account, and what the server saw the conversations run and change. */
-function Delivery({ submission, projectId }: { submission: WorkItemSubmission; projectId?: string }) {
+function Delivery({ projects, workItemId, submission, projectId }: { projects: ProjectRecord[]; workItemId: string; submission: WorkItemSubmission; projectId?: string }) {
   const open = useCollaborationNavigation();
   const { t } = useLingui();
   const [allFiles, setAllFiles] = useState(false);
   const { files, commands } = submission.evidence;
+  const groups = submission.id && submission.snapshotState === 'complete' ? submission.evidence.fileGroups : undefined;
   const shown = allFiles ? files : files.slice(0, SHOWN_FILES);
   return (
     <section className="mb-5">
@@ -623,7 +625,15 @@ function Delivery({ submission, projectId }: { submission: WorkItemSubmission; p
       )}
       {files.length > 0 && (
         <div>
-          <h3 className="px-1 pb-1 text-xs text-fg-3"><Trans>改动的文件</Trans> <span className="tabular-nums text-fg-4">{files.length}</span></h3>
+          <div className="flex flex-wrap items-center justify-between gap-x-2 pb-1">
+            <h3 className="px-1 text-xs text-fg-3"><Trans>改动的文件</Trans> <span className="tabular-nums text-fg-4">{files.length}</span></h3>
+            {groups?.map(group => (
+              <div key={group.projectId} className="flex min-w-0 items-center justify-between gap-2">
+                {(groups.length > 1 || group.projectId !== projectId) && <span className="truncate text-xs text-fg-3">{projects.find(p => p.id === group.projectId)?.name ?? group.files[0]?.path}</span>}
+                <UndoGroup projectId={group.projectId} source={{ kind: 'submission', workItemId, submissionId: submission.id! }} />
+              </div>
+            ))}
+          </div>
           {shown.map((file) => <div key={file} className="truncate px-1 py-0.5 text-left font-mono text-xs text-fg-2 select-text" dir="rtl"><bdi>{file}</bdi></div>)}
           {files.length > SHOWN_FILES && !allFiles && (
             <button type="button" className="px-1 py-0.5 text-xs text-fg-3 hover:text-fg" onClick={() => setAllFiles(true)}>{t`还有 ${files.length - SHOWN_FILES} 个`}</button>

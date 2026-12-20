@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join, resolve, relative, sep, dirname } from 'node:path';
 import { AppError } from './errors.js';
 import { externalBlobPath, type BlobCodec } from './journal/blob-store.js';
+import type { ChangesClient } from './changes/client.js';
 import type { Store } from './store.js';
 import { detectTailscale } from '../../../packages/plugin-api/src/kit/machine.js';
 import { canonicalPath, isWithinPath } from '../../../packages/plugin-api/src/kit/paths.js';
@@ -15,7 +16,7 @@ const included = ['access-token','cookie-secret','settings.json','cursor-cli.jso
 /** Directories older backups may carry; accepted on restore, never written by a new backup. */
 const legacyIncluded = new Set(['space-assets']);
 /** What a restore may copy: the databases plus the state a backup writes, and legacy dead state it ignores. */
-const allowedTopLevel = new Set(['workbench.db', 'journal.db', 'blobs', ...included, ...legacyIncluded]);
+const allowedTopLevel = new Set(['workbench.db', 'journal.db', 'blobs', 'changes', ...included, ...legacyIncluded]);
 /**
  * Paired-device, owner and push state arrived after backups shipped; old backups omit it and must still restore.
  * The push key is restored 0600 like every file; `server-id` keeps the id devices match pushes by.
@@ -84,7 +85,7 @@ export { detectTailscale };
  * via hard links both within a backup (checkpoints) and against the previous completed backup (verifying
  * SHA-256 after linking and falling back to a fresh copy from `stateDir` if a prior backup file is corrupt).
  */
-export async function createBackup(store:Store, stateDir:string) {
+export async function createBackup(store:Store, stateDir:string, changes?:ChangesClient) {
   const backupsDir=join(stateDir,'backups');
   const destination=join(backupsDir,`workbench-${Date.now()}-${randomUUID().slice(0,8)}`);
   const staging=destination+'.tmp';
@@ -166,7 +167,19 @@ export async function createBackup(store:Store, stateDir:string) {
     }
   };
   const releaseBlobGc=store.journal.holdBlobGc();
-  try {
+  let holdToken:string|undefined;
+  const historyStage=join(staging,'.history');
+  try{
+    const history=await lstat(join(stateDir,'changes','history.sqlite')).catch((error:NodeJS.ErrnoException)=>{
+      if(error.code!=='ENOENT')throw error;
+      return undefined;
+    });
+    if(history&&!changes)throw new AppError('CHANGES_UNAVAILABLE','File history is unavailable for backup',503);
+    if(changes){
+      const hold=await changes.request({op:'hold_gc',workspaceId:'backup'});
+      if(typeof hold.token!=='string')throw new AppError('CHANGES_UNAVAILABLE','Unable to protect file history during backup',503);
+      holdToken=hold.token;
+    }
     const controlTarget=join(staging,'workbench.db');
     await store.backup(controlTarget);
     await recordStaged(controlTarget);
@@ -204,11 +217,19 @@ export async function createBackup(store:Store, stateDir:string) {
       await stageAndRecord(src,dst,relPath,srcInfo.size);
     }
 
+    if(changes && holdToken){
+      await changes.request({op:'backup',workspaceId:'backup',destination:historyStage,holdToken});
+      await capture(join(historyStage,'changes'),join(staging,'changes'),'changes');
+      await rm(historyStage,{recursive:true,force:true});
+    }
     for(const name of included)await capture(join(stateDir,name),join(staging,name),name);
     await writeFile(join(staging,'manifest.json'),JSON.stringify(manifest,null,2),{mode:0o600});
     await rename(staging,destination);return {path:destination,files:manifest.files.length,createdAt:manifest.createdAt};
   }catch(error){await rm(staging,{recursive:true,force:true});throw error;}
-  finally{releaseBlobGc();}
+  finally{
+    releaseBlobGc();
+    if(holdToken)await changes?.request({op:'release_gc',workspaceId:'backup',token:holdToken}).catch(()=>undefined);
+  }
 }
 
 /** `onProgress` hears each file as it is verified and copied, out of the manifest's count. */

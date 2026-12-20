@@ -97,6 +97,10 @@ msgstr ""
 msgid "{background} 进行中"
 msgstr ""
 
+#: src/app/session/OutputTurnMenu.tsx
+msgid "{count} 个文件"
+msgstr ""
+
 #: src/app/session/ToolsPicker.tsx
 msgid "{count} 项"
 msgstr ""
@@ -778,6 +782,10 @@ msgstr ""
 
 #: src/app/session/Activities.tsx
 msgid "全文加载失败"
+msgstr ""
+
+#: src/app/session/OutputTurnMenu.tsx
+msgid "全部回合"
 msgstr ""
 
 #: src/app/session/Attempts.tsx
@@ -2654,6 +2662,10 @@ msgstr ""
 msgid "汇总"
 msgstr ""
 
+#: src/app/session/SessionAside.tsx
+msgid "没有净改动"
+msgstr ""
+
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的会话"
 msgstr ""
@@ -2884,6 +2896,10 @@ msgstr ""
 #. placeholder {0}: doc.name
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "移除材料 {0}"
+msgstr ""
+
+#: src/app/session/OutputTurnMenu.tsx
+msgid "第 {number} 回合"
 msgstr ""
 
 #: src/app/session/agentCalls.tsx
@@ -3595,6 +3611,7 @@ msgstr ""
 #: src/app/session/messageCommands.tsx
 #: src/app/session/ModelPicker.tsx
 #: src/app/session/NativeInteractionCard.tsx
+#: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/TimelineBlocks.tsx
 #: src/app/session/ToolsPicker.tsx

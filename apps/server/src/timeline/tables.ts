@@ -21,6 +21,7 @@ import type { StoredRowOutput } from './outputs.js';
 export interface StoredSubagentSummary {
   rows: number;
   changes: FileChange[];
+  directChanges?: FileChange[];
 }
 
 export interface TimelineHead {
@@ -60,9 +61,9 @@ const rowStateOf = (row: RowRecord): RowState => ({
 function parseSummary(text: string | null | undefined): StoredSubagentSummary | undefined {
   if (!text) return undefined;
   try {
-    const parsed = JSON.parse(text) as { rows?: unknown; changes?: unknown };
+    const parsed = JSON.parse(text) as { rows?: unknown; changes?: unknown; directChanges?: unknown };
     if (typeof parsed.rows !== 'number' || !Array.isArray(parsed.changes)) return undefined;
-    return { rows: parsed.rows, changes: parsed.changes as FileChange[] };
+    return { rows: parsed.rows, changes: parsed.changes as FileChange[], ...(Array.isArray(parsed.directChanges) ? { directChanges: parsed.directChanges as FileChange[] } : {}) };
   } catch { return undefined; }
 }
 
@@ -524,11 +525,15 @@ export class TimelineTables {
   }
 
   /** Pre-truncation file outputs across every lane of a session (main + all subagent depths). */
-  sessionRowOutputs(sessionId: string): Array<{ lane: SyncLane; pos: number; key: string; outputs: StoredRowOutput[] }> {
+  sessionRowOutputs(sessionId: string, scope?: { lane?: SyncLane; turn?: string }): Array<{ lane: SyncLane; pos: number; key: string; outputs: StoredRowOutput[] }> {
+    const scoped = scope?.lane !== undefined || scope?.turn !== undefined;
+    const byTurn = scope?.turn !== undefined;
     const rows = this.sql(`SELECT o.lane,o.pos,o.key,o.payload FROM timeline_row_outputs o
       LEFT JOIN timeline_heads h ON h.session_id=o.session_id AND h.lane=o.lane
+      ${byTurn ? 'JOIN timeline_rows r ON r.session_id=o.session_id AND r.lane=o.lane AND r.key=o.key' : ''}
       WHERE o.session_id=? AND (h.epoch IS NULL OR h.epoch=0 OR h.head_seq>0 OR h.journal_seq>0)
-      ORDER BY o.pos,o.lane,o.key`).all(sessionId) as Array<{ lane: string; pos: number; key: string; payload: string }>;
+      ${scoped ? 'AND o.lane=?' : ''} ${byTurn ? 'AND r.turn=? AND r.deleted=0' : ''}
+      ORDER BY o.pos,o.lane,o.key`).all(sessionId, ...(scoped ? [scope?.lane ?? 'main'] : []), ...(byTurn ? [scope!.turn!] : [])) as Array<{ lane: string; pos: number; key: string; payload: string }>;
     const out: Array<{ lane: SyncLane; pos: number; key: string; outputs: StoredRowOutput[] }> = [];
     for (const row of rows) {
       try {
@@ -540,8 +545,10 @@ export class TimelineTables {
   }
 
   /** Direct child subagent lanes spawned by live tool rows in `lane`. */
-  laneSubagentLanes(sessionId: string, lane: SyncLane): SyncLane[] {
-    const rows = this.sql(`SELECT json_extract(payload, '$.subagent.lane') AS child FROM timeline_rows WHERE session_id=? AND lane=? AND kind='tool' AND deleted=0 AND instr(payload,'"subagent":{')>0 ORDER BY pos, key`).all(sessionId, lane) as Array<{ child: unknown }>;
+  laneSubagentLanes(sessionId: string, lane: SyncLane, turn?: string): SyncLane[] {
+    const rows = this.sql(`SELECT json_extract(payload, '$.subagent.lane') AS child FROM timeline_rows
+      WHERE session_id=? AND lane=? AND kind='tool' AND deleted=0 AND instr(payload,'"subagent":{')>0
+      ${turn === undefined ? '' : 'AND turn=?'} ORDER BY pos, key`).all(sessionId, lane, ...(turn === undefined ? [] : [turn])) as Array<{ child: unknown }>;
     return rows.flatMap(row => typeof row.child === 'string' && row.child.startsWith('sub:') ? [row.child as SyncLane] : []);
   }
 

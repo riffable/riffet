@@ -99,6 +99,7 @@ msgstr ""
 msgid "Riffet 未运行"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "Worktree 交付"
 msgstr ""
@@ -112,8 +113,16 @@ msgstr ""
 msgid "上一轮仍在运行"
 msgstr ""
 
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "上一页"
+msgstr ""
+
 #: src/app/automations/SendLater.tsx
 msgid "上个月"
+msgstr ""
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "下一页"
 msgstr ""
 
 #: src/app/automations/SendLater.tsx
@@ -138,8 +147,20 @@ msgstr ""
 msgid "不重复"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "与上一版比较"
+msgstr ""
+
 #: src/app/automations/workflows/AiEditPanel.tsx
 msgid "两位 Agent 独立调研，最后对比分歧"
+msgstr ""
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "二进制文件"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "交付版本"
 msgstr ""
 
 #: src/app/automations/workflows/GraphInspectors.tsx
@@ -156,6 +177,10 @@ msgstr ""
 
 #: src/app/automations/automation.ts
 msgid "今天 {time}"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "从起点"
 msgstr ""
 
 #: src/app/automations/workflows/RunDetails.tsx
@@ -209,6 +234,10 @@ msgstr ""
 
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "保存为协作方式"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "保存交付版本"
 msgstr ""
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
@@ -278,6 +307,10 @@ msgstr ""
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "允许启动的插件 ID"
+msgstr ""
+
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "允许读取交付文件"
 msgstr ""
 
 #: src/app/automations/workflows/StepForm.tsx
@@ -377,6 +410,10 @@ msgstr ""
 
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "删除连线？"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "加载更多"
 msgstr ""
 
 #: src/app/automations/workflows/ProposalChanges.tsx
@@ -510,6 +547,12 @@ msgstr ""
 msgid "合并"
 msgstr ""
 
+#. placeholder {0}: preview.files.length
+#. placeholder {1}: preview.filesTotal
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "合并预览包含前 {0} 个文件，共 {1} 个。"
+msgstr ""
+
 #: src/app/automations/AutomationEditor.tsx
 msgid "名称"
 msgstr ""
@@ -590,10 +633,6 @@ msgstr ""
 
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已写入的改动会保留。"
-msgstr ""
-
-#: src/app/automations/workflows/RunDetails.tsx
-msgid "已合并"
 msgstr ""
 
 #: src/app/automations/workflows/RunDetails.tsx
@@ -825,6 +864,10 @@ msgstr ""
 msgid "描述要完成的任务和分工…"
 msgstr ""
 
+#: src/app/automations/workflows/WorkflowEditor.tsx
+msgid "插件可读取自己发起的工作流中自动保存的文件原文和修改结果。"
+msgstr ""
+
 #: src/app/automations/workflows/FlowParts.tsx
 #: src/app/automations/workflows/GraphInspectors.tsx
 msgid "插入步骤"
@@ -866,6 +909,16 @@ msgstr ""
 msgid "放弃未保存的修改？"
 msgstr ""
 
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "文件太大，无法预览内容"
+msgstr ""
+
+#. placeholder {0}: diff.beforeMode
+#. placeholder {1}: diff.afterMode
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "文件模式 {0} → {1}"
+msgstr ""
+
 #: src/app/automations/workflows/FlowParts.tsx
 #: src/app/automations/workflows/ProposalChanges.tsx
 msgid "新增"
@@ -899,6 +952,10 @@ msgstr ""
 #: src/app/automations/workflows/GraphInspectors.tsx
 #: src/app/automations/workflows/StepForm.tsx
 msgid "无条件"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "无法保存交付版本"
 msgstr ""
 
 #: src/app/automations/workflows/WorkflowEditor.tsx
@@ -982,9 +1039,17 @@ msgstr ""
 msgid "无法读取 Worktree"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "无法读取交付版本"
+msgstr ""
+
 #: src/app/automations/workflows/shared.tsx
 #: src/app/automations/workflows/useFlowChat.ts
 msgid "无法读取协作"
+msgstr ""
+
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "无法读取合并结果"
 msgstr ""
 
 #: src/app/automations/AutomationsPage.tsx
@@ -1022,6 +1087,10 @@ msgstr ""
 
 #: src/app/automations/workflows/useFlowChat.ts
 msgid "暂时无法确认是否已发送，请先检查状态"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "更多"
 msgstr ""
 
 #: src/app/automations/workflows/CollaborationLibrary.tsx
@@ -1228,6 +1297,14 @@ msgstr ""
 msgid "每次新建 Worktree"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "比较范围"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "比较范围内有文件缺少快照"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "汇合 {selectedCount} 个步骤"
 msgstr ""
@@ -1246,6 +1323,11 @@ msgstr ""
 
 #: src/app/automations/workflows/StepPalette.tsx
 msgid "没有匹配的执行者"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/MergePreviewFiles.tsx
+msgid "没有文件改动"
 msgstr ""
 
 #: src/app/automations/workflows/CollaborationLibrary.tsx

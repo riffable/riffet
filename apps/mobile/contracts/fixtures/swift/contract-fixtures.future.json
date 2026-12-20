@@ -6651,6 +6651,7 @@
       "futureField": 4
     },
     "outputs": {
+      "netZeroFiles": 1,
       "items": [
         {
           "path": "text",
@@ -6661,6 +6662,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text",
           "futureField": 4
@@ -6697,6 +6699,7 @@
               "binary": true,
               "outsideProject": true,
               "accuracy": "exact",
+              "observed": true,
               "hasSnapshotDiff": true,
               "updatedAt": "text",
               "futureField": 4
@@ -8118,6 +8121,7 @@
   "SyncFrame#$=branch11": {
     "type": "outputs",
     "outputs": {
+      "netZeroFiles": 1,
       "items": [
         {
           "path": "text",
@@ -8128,6 +8132,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text",
           "futureField": 4
@@ -8168,6 +8173,7 @@
               "binary": true,
               "outsideProject": true,
               "accuracy": "exact",
+              "observed": true,
               "hasSnapshotDiff": true,
               "updatedAt": "text",
               "futureField": 4
@@ -9167,6 +9173,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text",
           "futureField": 4
@@ -12833,6 +12840,7 @@
       ]
     },
     "outputs": {
+      "netZeroFiles": 1,
       "items": [
         {
           "path": "text",
@@ -12843,6 +12851,7 @@
           "binary": true,
           "outsideProject": true,
           "accuracy": "exact",
+          "observed": true,
           "hasSnapshotDiff": true,
           "updatedAt": "text"
         }
@@ -12877,6 +12886,7 @@
               "binary": true,
               "outsideProject": true,
               "accuracy": "exact",
+              "observed": true,
               "hasSnapshotDiff": true,
               "updatedAt": "text"
             }

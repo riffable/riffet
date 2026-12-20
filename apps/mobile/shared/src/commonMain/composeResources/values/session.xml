@@ -60,6 +60,7 @@
     <string name="session_sending">正在发送</string>
     <string name="session_projectless_task">无项目任务</string>
     <string name="session_outputs">本次变更</string>
+    <string name="session_output_partial">部分改动缺少快照</string>
     <string name="session_outputs_more">查看全部 %1$d 个文件</string>
     <string name="session_marks">收藏</string>
     <string name="session_context">上下文</string>

@@ -804,7 +804,7 @@ export interface PluginAgentRunResult {
 export interface PluginWorkflowResult {
   id: string;
   status: 'running' | 'waiting' | 'paused' | 'completed' | 'failed' | 'cancelled';
-  outputs: Array<{ stepId: string; text: string }>;
+  outputs: Array<{ stepId: string; text: string; deliveryVersionId?: string }>;
 }
 
 export interface PluginWorkflowHost {
@@ -812,6 +812,14 @@ export interface PluginWorkflowHost {
   /** Pin the version returned by list and keep requestId stable across retries. */
   start(request: { projectId: string; definitionId: string; version: number; input: string; requestId: string }): PluginWorkflowResult;
   get(id: string): PluginWorkflowResult;
+  /** Read only an automatic delivery explicitly granted for a completed run started by this plugin. */
+  deliveryFiles?(runId: string, versionId: string, offset?: number): Promise<{
+    files: Array<{ path: string; status: 'created' | 'modified' | 'deleted'; added?: number; removed?: number; binary?: boolean }>;
+    total: number;
+  }>;
+  deliveryDiff?(runId: string, versionId: string, path: string): Promise<{
+    path: string; before: string | null; after: string | null; binary: boolean; complete?: boolean;
+  }>;
 }
 
 export interface PluginAgentHost {

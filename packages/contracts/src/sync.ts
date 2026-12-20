@@ -69,15 +69,34 @@ export interface FileChange {
   binary?: boolean;
   outsideProject?: boolean;
   accuracy?: OutputAccuracy;
+  /** At least one change was observed on disk around a command. */
+  observed?: boolean;
   hasSnapshotDiff?: boolean;
   updatedAt?: string;
 }
 /** Server-aggregated outputs for the whole conversation, newest first. */
 export interface SessionOutputsSummary {
+  /** Files omitted because each continuous chain returned to its starting content. */
+  netZeroFiles?: number;
   items: FileChange[];
   total: number;
 }
-/** Net diff for one output file reconstructed from the conversation's own snapshots (`GET /api/v3/sessions/:id/outputs/diff`). */
+export interface SessionOutputScope {
+  lane?: SyncLane;
+  /** Turn key returned by the lane outline. */
+  turn?: string;
+}
+/** Difference between the endpoints of one continuous chain of edits. */
+export interface SessionOutputDiffSegment {
+  before?: string;
+  after?: string;
+  status: FileChangeStatus;
+  added: number;
+  removed: number;
+  binary?: boolean;
+  observed?: boolean;
+}
+/** Snapshot differences for one output file (`GET /api/v3/sessions/:id/outputs/diff`). */
 export interface SessionOutputDiff {
   path: string;
   before: string;
@@ -86,8 +105,13 @@ export interface SessionOutputDiff {
   truncated?: boolean;
   status: FileChangeStatus;
   source: 'session';
-  /** True when another writer edited the file between this conversation's own edits. */
+  scope?: SessionOutputScope;
+  /** Legacy flag for endpoints separated by a gap or by uncertain ordering. */
   externalEdits?: boolean;
+  /** Present when the legacy endpoints cannot represent the edits as a single patch. */
+  segments?: SessionOutputDiffSegment[];
+  /** Some evidence has no readable before/after snapshots. */
+  incomplete?: boolean;
 }
 export interface TurnOutlineV3 { turn: string; turnId: string; startPos: number; endPos?: number; status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'outcome_unknown'; at: string; endedAt?: string; preview?: string; hasUserMessage?: boolean; hasAttachments?: boolean; rows: number; runId?: string }
 export interface LaneToolBrief { title: string; detail?: string }

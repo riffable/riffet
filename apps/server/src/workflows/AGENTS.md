@@ -15,6 +15,7 @@ verify:
 - `engine.ts#WorkflowEngine` 复用 `Store.transaction`，在一个事务内读取、推进和保存运行。
 - `store.ts#WorkflowStore` 读写定义版本和有界的运行记录。
 - `plan.ts` 只根据已持久化的依赖和尝试结果计算可执行步骤，外部执行留给服务层。
+- `deliveries.ts#WorkflowDeliveries` 保存工作树起点、固定交付、审核读取记录，并在 Git 写锁内复核合并授权。
 
 ## 不变量
 
@@ -35,6 +36,14 @@ verify:
 编辑讨论由原生会话保存，按项目和 `origin.workflowEditorId` 区分。首次保存只迁移同项目、同一草稿下的讨论，重命名和新版本不改变归属。
 
 步骤会话以步骤名和任务首行命名，空任务用协作名称。每个步骤的 `origin.groupId` 指向所属运行，从协作页直接发起时可没有 `origin.sessionId`。
+
+合并中断时用原项目和请求 ID 查回执。目标索引和文件无法核对时保留现场。
+
+工作树交付随原回合结果结算。内容保存中断时，先按原请求找宿主回执。重试后的旧版本仍可审阅，只有当前完成尝试的最新交付可预览和合并（`deliveries.ts#WorkflowDeliveries`）。
+
+插件只能读取自身启动且另获文件授权的自动交付，异步读取完成后还要核对当前授权。
+
+审核工具只读取派发时固定的上游版本。比较区间用共同起点上的原生 Diff，历史列表只包含已授予的版本。一次版本更新不会更改先前审核，删除来源会话会清除关联并排队释放原生引用（`deliveries.ts#WorkflowDeliveries`、`engine.ts#WorkflowEngine`、`store.ts#WorkflowStore`）。
 
 ## 排障
 

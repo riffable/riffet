@@ -33,6 +33,14 @@ export function editableText(data: Buffer): string | undefined {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body); } catch { return undefined; }
 }
 
+interface SaveInput { path: string; content: string; expectedHash: string; expectedMode?: string }
+const gitMode = (mode: number) => mode & 0o111 ? '100755' : '100644';
+
+export interface UndoFiles {
+  inspect: (path: string) => Promise<{ hash: string; mode: string }>;
+  save: (input: SaveInput & { expectedMode: string }) => Promise<FileVersion>;
+}
+
 interface TrashRecord { root: string; path: string; at: number; bytes: number }
 
 /**
@@ -50,30 +58,61 @@ export class FileWrites {
     this.trashDir = path.join(options.stateDir, 'file-trash');
   }
 
-  async save(project: ProjectRef, input: { path: string; content: string; expectedHash: string }): Promise<FileVersion> {
+  async save(project: ProjectRef, input: SaveInput): Promise<FileVersion> {
+    const root = await projectRoot(project);
+    return this.locked(root, () => this.saveLocked(root, input));
+  }
+
+  /** Keep all files under the editor's project lock from preflight through rollback. */
+  async withUndoLock<T>(project: ProjectRef, run: (files: UndoFiles) => Promise<T>): Promise<T> {
+    const root = await projectRoot(project);
+    return this.locked(root, () => run({
+      inspect: async path => {
+        const { current, info } = await this.readForSave(root, path, true);
+        return { hash: hash(current), mode: gitMode(info.mode) };
+      },
+      save: input => this.saveLocked(root, input),
+    }));
+  }
+
+  private async readForSave(root: string, file: string, direct: boolean) {
+    const { target, relative } = await this.writable(root, file);
+    const real = await realpath(target).catch(() => { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); });
+    if (direct && real !== path.join(await realpath(root), relative)) throw new AppError('PATH_DENIED', 'Cannot restore through a symbolic link', 403);
+    const info = await stat(real);
+    if (!info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
+    if (info.size > FILE_BUDGET.previewReadBytes) throw new AppError('FILE_TOO_LARGE', 'The file is too large to edit here', 413);
+    const current = await readFile(real);
+    return { real, info, current, relative };
+  }
+
+  private async saveLocked(root: string, input: SaveInput): Promise<FileVersion> {
     if (typeof input?.content !== 'string') throw new AppError('INVALID_CONTENT', 'content must be a string');
     if (typeof input.expectedHash !== 'string' || !input.expectedHash) throw new AppError('INVALID_HASH', 'expectedHash is required');
     if (Buffer.byteLength(input.content) > FILE_BUDGET.saveBytes) throw new AppError('FILE_TOO_LARGE', 'The text is too large to save here', 413);
-    const root = await projectRoot(project);
-    return this.locked(root, async () => {
-      const { target, relative } = await this.writable(root, input.path);
-      const real = await realpath(target).catch(() => { throw new AppError('FILE_NOT_FOUND', 'File does not exist', 404); });
-      const info = await stat(real);
-      if (!info.isFile()) throw new AppError('NOT_A_FILE', 'Path is not a regular file');
-      if (info.size > FILE_BUDGET.previewReadBytes) throw new AppError('FILE_TOO_LARGE', 'The file is too large to edit here', 413);
-      const current = await readFile(real);
-      if (hash(current) !== input.expectedHash) throw new AppError('FILE_CHANGED', 'The file changed since it was opened', 409);
-      const text = editableText(current);
-      if (text === undefined) throw new AppError('FILE_NOT_EDITABLE', 'Only UTF-8 text files can be edited here', 415);
-      // The editor works in `\n`; a file written with `\r\n` throughout keeps it, and a BOM stays.
-      const crlf = text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
-      const body = crlf ? input.content.replace(/\r?\n/g, '\r\n') : input.content;
-      const data = Buffer.concat([current.subarray(0, 3).equals(UTF8_BOM) ? UTF8_BOM : Buffer.alloc(0), Buffer.from(body)]);
-      if (!data.equals(current)) await atomicWrite(real, data, info.mode & 0o7777);
-      // The file written, which for a link is where it points.
-      this.options.noteWrite?.(real);
-      return { path: relative, hash: hash(data), size: data.byteLength };
-    });
+    const read = async () => {
+      const state = await this.readForSave(root, input.path, !!input.expectedMode);
+      if (hash(state.current) !== input.expectedHash || (input.expectedMode && gitMode(state.info.mode) !== input.expectedMode)) {
+        throw new AppError('FILE_CHANGED', 'The file changed since it was opened', 409);
+      }
+      return state;
+    };
+    const { real, info, current, relative } = await read();
+    const text = editableText(current);
+    if (text === undefined) throw new AppError('FILE_NOT_EDITABLE', 'Only UTF-8 text files can be edited here', 415);
+    // The editor works in `\n`; a file written with `\r\n` throughout keeps it, and a BOM stays.
+    const crlf = text.includes('\r\n') && !/(^|[^\r])\n/.test(text);
+    const body = crlf ? input.content.replace(/\r?\n/g, '\r\n') : input.content;
+    const data = Buffer.concat([current.subarray(0, 3).equals(UTF8_BOM) ? UTF8_BOM : Buffer.alloc(0), Buffer.from(body)]);
+    if (!data.equals(current)) await atomicWrite(real, data, info.mode & 0o7777, input.expectedMode ? async () => {
+      const latest = await read();
+      if (latest.real !== real || latest.info.ino !== info.ino || latest.info.dev !== info.dev || latest.info.mode !== info.mode) {
+        throw new AppError('FILE_CHANGED', 'The file changed during the write', 409);
+      }
+    } : undefined);
+    // The file written, which for a link is where it points.
+    this.options.noteWrite?.(real);
+    return { path: relative, hash: hash(data), size: data.byteLength };
   }
 
   async create(project: ProjectRef, input: { path: string; kind: 'file' | 'directory' }): Promise<FileVersion> {
@@ -193,7 +232,7 @@ export class FileWrites {
   }
 }
 
-async function atomicWrite(target: string, data: Buffer, mode: number): Promise<void> {
+async function atomicWrite(target: string, data: Buffer, mode: number, recheck?: () => Promise<void>): Promise<void> {
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.riffet-${randomUUID().slice(0, 8)}.tmp`);
   const handle = await open(temporary, 'wx', mode);
   try {
@@ -206,7 +245,7 @@ async function atomicWrite(target: string, data: Buffer, mode: number): Promise<
     throw error;
   }
   await handle.close();
-  try { await rename(temporary, target); }
+  try { await recheck?.(); await rename(temporary, target); }
   catch (error) { await unlink(temporary).catch(() => undefined); throw error; }
 }
 
