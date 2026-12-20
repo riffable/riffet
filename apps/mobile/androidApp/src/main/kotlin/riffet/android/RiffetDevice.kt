@@ -49,6 +49,7 @@ import riffet.shared.reportDevice
 import riffet.shared.tokenFor
 import riffet.ui.plugins.PluginApprovalIntentExtras
 import riffet.ui.plugins.PluginHub
+import riffet.ui.state.ExecutionTier
 import riffet.ui.state.ListsFeed
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
@@ -147,19 +148,28 @@ internal object RiffetDevice {
     }
 
     /**
-     * For one installed store, until it is replaced: the lists stream always, the device stream
-     * while the switch is on. [viewing] tells whether the reader is looking at that conversation;
-     * [reading] whether list changes may be read now (the app is in front or kept alive).
+     * For one installed store, until it is replaced: the lists stream runs while [executionTier]
+     * allows the control plane, and the device stream runs while the switch is on. [viewing] tells
+     * whether the reader is looking at that conversation; [reading] whether list changes may be
+     * read now (the app is in front or kept alive).
      */
     suspend fun watch(
         store: SessionStore,
         api: RiffetApi,
         origin: String,
         marks: SessionMarks?,
+        executionTier: StateFlow<ExecutionTier>,
         reading: () -> Boolean,
         viewing: (String) -> Boolean,
     ): Unit = coroutineScope {
-        launch { showNotices(store, api, origin, marks, reading, viewing) }
+        // Keep shown notice IDs across dormant/foreground transitions so returning to the app
+        // does not re-fire notifications that were already posted for this store.
+        val shown = ArrayDeque<String>()
+        launch {
+            executionTier.map { it.allowControlPlane }.distinctUntilChanged().collectLatest { active ->
+                if (active) showNotices(store, api, origin, marks, reading, viewing, shown)
+            }
+        }
         RiffetHost.plugins?.let { hub -> launch { showApprovalNotifications(hub, store, origin) } }
         val binding = try {
             createDeviceTokenStore().activeDeviceBinding(origin)
@@ -251,8 +261,8 @@ internal object RiffetDevice {
         marks: SessionMarks?,
         reading: () -> Boolean,
         viewing: (String) -> Boolean,
+        shown: ArrayDeque<String>,
     ) = coroutineScope {
-        val shown = ArrayDeque<String>()
         val lists = ListsFeed(
             api, store, this, active = reading,
             onMarks = { marks?.poll() },

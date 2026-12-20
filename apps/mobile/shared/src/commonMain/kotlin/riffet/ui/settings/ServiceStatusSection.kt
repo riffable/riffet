@@ -106,8 +106,8 @@ internal fun ServiceStatusPage(
         }
     }
     LaunchedEffect(controller) { if (controller.state.value.settings == null) controller.load() }
-    LaunchedEffect(active) {
-        while (active) {
+    riffet.ui.theme.InteractiveWorkEffect(enabled = active) {
+        while (true) {
             read()
             delay(POLL_MS)
         }

@@ -147,7 +147,7 @@ internal fun rememberSteppedTurn(
     val step = stepMillis.coerceAtLeast(ANDROID_INDICATOR_STEP_MS.toLong())
     LaunchedEffect(animated, periodMillis, step) {
         if (!animated || periodMillis <= 0L) return@LaunchedEffect
-        while (true) {
+        while (true) { // compose-pitfalls: allow stepped frame clock gated by caller visualWorkActive()
             val now = withFrameMillis { it } // compose-pitfalls: allow stepped turn clock throttled by ANDROID_INDICATOR_STEP_MS
             turn.floatValue = (now / step * step % periodMillis).toFloat() / periodMillis
             delay(step - now % step)

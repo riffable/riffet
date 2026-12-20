@@ -261,25 +261,29 @@ class RiffetActivity : RiffetLocalizedActivity() {
                         }
                     }
                     // RiffetApp owns the workbench theme and its system bars.
-                    RiffetApp(
-                        installed = installed,
-                        modifier = Modifier.tempoFrames(installed?.tempo, ready, navigation, load),
-                        load = load,
-                        connection = RiffetHost.connection,
-                        connectionScope = RiffetHost.connectionScope,
-                        // A successful pairing lands exactly where a successful restore does:
-                        // a fresh SessionStore over the newly issued device token.
-                        onPaired = RiffetHost::install,
-                        onDisconnected = RiffetHost::uninstall,
-                        navigation = navigation,
-                        drafts = RiffetHost.drafts,
-                        hasSavedPairing = RiffetHost.hasSavedPairing,
-                        deviceAppearance = RiffetDevice.appearance,
-                        requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
-                            notificationAnswered = answered
-                            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else null,
-                    )
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        riffet.ui.theme.LocalExecutionTier provides RiffetHost.executionTier,
+                    ) {
+                        RiffetApp(
+                            installed = installed,
+                            modifier = Modifier.tempoFrames(installed?.tempo, ready, navigation, load),
+                            load = load,
+                            connection = RiffetHost.connection,
+                            connectionScope = RiffetHost.connectionScope,
+                            // A successful pairing lands exactly where a successful restore does:
+                            // a fresh SessionStore over the newly issued device token.
+                            onPaired = RiffetHost::install,
+                            onDisconnected = RiffetHost::uninstall,
+                            navigation = navigation,
+                            drafts = RiffetHost.drafts,
+                            hasSavedPairing = RiffetHost.hasSavedPairing,
+                            deviceAppearance = RiffetDevice.appearance,
+                            requestNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { answered ->
+                                notificationAnswered = answered
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else null,
+                        )
+                    }
                 }
             }
         }

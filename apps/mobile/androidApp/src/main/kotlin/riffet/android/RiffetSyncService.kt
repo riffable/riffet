@@ -59,7 +59,9 @@ class RiffetSyncService : Service() {
         scope.launch {
             while (true) {
                 delay(BACKGROUND_REFRESH_MILLIS)
-                if (RiffetHost.networkAvailable) RiffetHost.currentStore?.refresh()
+                if (RiffetHost.networkAvailable && RiffetHost.executionTier.value.allowControlPlane) {
+                    RiffetHost.currentStore?.refresh()
+                }
             }
         }
     }

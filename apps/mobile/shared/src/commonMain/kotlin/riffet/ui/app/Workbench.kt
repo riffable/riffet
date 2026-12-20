@@ -445,7 +445,7 @@ internal fun Workbench(
         snapshotFlow { tabPager.isScrollInProgress }.collectLatest { scrolling ->
             if (scrolling) {
                 wasScrolling = true
-                while (true) {
+                while (true) { // compose-pitfalls: allow bounded to active pager scroll gesture
                     load.tabSwitching(this)
                     delay(120L)
                 }

@@ -185,12 +185,10 @@ internal fun SessionShareSheet(
     }
     // The server finishes publishing/removing asynchronously; follow the operation until it settles.
     val operation = state.share?.operation
-    LaunchedEffect(controller, operation) {
-        if (operation != null && operation != "uncertain") {
-            while (true) {
-                delay(2_000)
-                controller.refreshStatus().join()
-            }
+    riffet.ui.theme.InteractiveWorkEffect(controller, operation, enabled = operation != null && operation != "uncertain") {
+        while (true) {
+            delay(2_000)
+            controller.refreshStatus().join()
         }
     }
 

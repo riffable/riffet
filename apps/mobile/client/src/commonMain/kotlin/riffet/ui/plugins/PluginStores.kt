@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -444,10 +445,15 @@ class PluginHub(private val api: RiffetApi, private val scope: CoroutineScope) {
     private val _openApprovalCount = MutableStateFlow(0)
 
     init {
+        // Only tick the expiry sweep while at least one approval is open; an idle or dormant process
+        // with no open approvals must not wake every 30s.
         scope.launch {
-            while (true) {
-                delay(APPROVAL_EXPIRY_SWEEP_MS)
-                recomputeApprovals()
+            _allApprovals.map { it.isNotEmpty() }.distinctUntilChanged().collectLatest { hasOpen ->
+                if (!hasOpen) return@collectLatest
+                while (true) {
+                    delay(APPROVAL_EXPIRY_SWEEP_MS)
+                    recomputeApprovals()
+                }
             }
         }
     }

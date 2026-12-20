@@ -25,12 +25,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import riffet.contracts.ANDROID_HIDDEN_LIST_REFRESH_MS
+import riffet.ui.state.ExecutionTier
 
 // Flips on every push and pop: only its readers recompose, not the whole covered page.
 internal val LocalPageActive = compositionLocalOf { true }
@@ -223,3 +228,47 @@ internal fun <T> StateFlow<T>.collectAsStateWhileStarted(shown: () -> Boolean): 
 // Lifecycle events must stop the collector directly. A stopped window may have no next Compose frame.
 @Composable
 internal expect fun WindowStartedEffect(source: Any, shown: Boolean, block: suspend () -> Unit)
+
+/** Process execution tier supplied by the host; defaults to [ExecutionTier.FOREGROUND] in previews/tests. */
+val LocalExecutionTier = compositionLocalOf<StateFlow<ExecutionTier>> { MutableStateFlow(ExecutionTier.FOREGROUND) }
+
+/**
+ * Runs [block] only while [enabled] is true and the host is in [ExecutionTier.FOREGROUND].
+ * Cancels immediately on [ExecutionTier.BG_GRACE] or deeper, and restarts on returning to front.
+ */
+@Composable
+internal fun InteractiveWorkEffect(
+    vararg keys: Any?,
+    enabled: Boolean = true,
+    block: suspend CoroutineScope.() -> Unit,
+) {
+    val tierFlow = LocalExecutionTier.current
+    val latestBlock = rememberUpdatedState(block)
+    LaunchedEffect(tierFlow, enabled, *keys) {
+        if (!enabled) return@LaunchedEffect
+        tierFlow.map { it.allowInteractiveWork }.distinctUntilChanged().collectLatest { allowed ->
+            if (allowed) coroutineScope { latestBlock.value.invoke(this) }
+        }
+    }
+}
+
+/**
+ * Runs [block] while [enabled] is true and [ExecutionTier.allowSessionData] holds
+ * ([ExecutionTier.FOREGROUND] or [ExecutionTier.BG_GRACE]). Cancels cleanly on [ExecutionTier.BG_WATCH]
+ * or [ExecutionTier.BG_DORMANT].
+ */
+@Composable
+internal fun SessionDataEffect(
+    vararg keys: Any?,
+    enabled: Boolean = true,
+    block: suspend CoroutineScope.() -> Unit,
+) {
+    val tierFlow = LocalExecutionTier.current
+    val latestBlock = rememberUpdatedState(block)
+    LaunchedEffect(tierFlow, enabled, *keys) {
+        if (!enabled) return@LaunchedEffect
+        tierFlow.map { it.allowSessionData }.distinctUntilChanged().collectLatest { allowed ->
+            if (allowed) coroutineScope { latestBlock.value.invoke(this) }
+        }
+    }
+}

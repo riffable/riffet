@@ -5,6 +5,8 @@ import riffet.contracts.PROSE_BUDGET_BLOCK_CACHE_BYTES
 import riffet.contracts.PROSE_BUDGET_BLOCK_CACHE_ENTRIES
 import riffet.contracts.PROSE_BUDGET_EXCERPT_RAW_CHARS
 import riffet.contracts.PROSE_BUDGET_EXCERPT_VISIBLE_CHARS
+import riffet.ui.platform.CacheRegistry
+import riffet.ui.platform.RegisteredCache
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -95,6 +97,10 @@ object ProseEngine {
         maxEntries = PROSE_BUDGET_BLOCK_CACHE_ENTRIES,
         maxBytes = PROSE_BUDGET_BLOCK_CACHE_BYTES,
     )
+
+    init {
+        CacheRegistry.register(RegisteredCache("prose", PROSE_BUDGET_BLOCK_CACHE_BYTES, { docCache.totalBytes }) { docCache.clear() })
+    }
 
     val isAvailable: Boolean
         get() = runCatching { ProseNativeBridge.isAvailable }.getOrDefault(false)

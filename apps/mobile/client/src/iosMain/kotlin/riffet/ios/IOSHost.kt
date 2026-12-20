@@ -47,6 +47,8 @@ import riffet.ui.composer.DictationController
 import riffet.ui.composer.DictationMicrophone
 import riffet.ui.composer.createIosOutboxStore
 import riffet.ui.plugins.PluginHub
+import riffet.ui.state.ExecutionTier
+import riffet.ui.state.ExecutionTierController
 import riffet.ui.state.InboxStore
 import riffet.ui.state.SessionStore
 import riffet.ui.state.ListPolling
@@ -62,6 +64,8 @@ class IOSHost {
         AppLog.log("app", "background failure ${error::class.simpleName}: ${error.message}")
     }
     private val scope = MainScope() + failures
+    private val tierController = ExecutionTierController(scope, immediateDormantWhenNoWatch = true)
+    val executionTier: StateFlow<ExecutionTier> = tierController.tier
     internal val tokens = createDeviceTokenStore()
     internal val appearance = ForegroundAppearance(scope, "ios")
     internal val clientConfig = RiffetClientConfig(
@@ -124,6 +128,7 @@ class IOSHost {
         set(value) {
             if (field == value) return
             field = value
+            tierController.setForeground(value)
             if (value) {
                 _store.value?.reachability?.resumed()
                 _store.value?.wake()

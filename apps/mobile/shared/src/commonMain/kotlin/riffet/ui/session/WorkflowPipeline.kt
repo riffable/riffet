@@ -152,11 +152,11 @@ internal fun rememberWorkflowSessionState(
     val state = remember(api, sessionId) {
         if (api != null) WorkflowSessionState(api, sessionId, scope) else null
     }
-    LaunchedEffect(state, connected) {
-        if (state == null || !connected) return@LaunchedEffect
+    riffet.ui.theme.InteractiveWorkEffect(state, enabled = state != null && connected) {
+        val currentState = state ?: return@InteractiveWorkEffect
         while (true) {
-            if (!state.refresh()) break
-            val hasActive = state.runs.any { it.status.isActive }
+            if (!currentState.refresh()) break
+            val hasActive = currentState.runs.any { it.status.isActive }
             delay(if (hasActive) 3_000L else 15_000L)
         }
     }

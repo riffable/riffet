@@ -247,10 +247,17 @@ internal fun TerminalScreen(
     DisposableEffect(connection) {
         replies.sink = connection::sendReply
         replies.clipboardSink = connection::receiveEmulatorClipboardWrite
-        connection.start()
         onDispose {
             connection.close()
             clipboardWrites.cancel()
+        }
+    }
+    riffet.ui.theme.SessionDataEffect(connection) {
+        connection.start()
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            connection.close()
         }
     }
     val link by connection.link.collectAsState()

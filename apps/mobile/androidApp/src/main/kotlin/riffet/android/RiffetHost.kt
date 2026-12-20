@@ -23,11 +23,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,6 +60,8 @@ import riffet.ui.app.RiffetNavigation
 import riffet.ui.app.InstalledWorkbench
 import riffet.ui.app.Tempo
 import riffet.ui.state.BackgroundWork
+import riffet.ui.state.ExecutionTier
+import riffet.ui.state.ExecutionTierController
 import riffet.ui.state.ListPolling
 import riffet.ui.state.SessionStore
 import riffet.ui.state.RiffetConnectionState
@@ -133,8 +137,11 @@ object RiffetHost {
     private var restoreStarted = false
     private var keepAlive = false
     private var foreground = false
-    /** [foreground] as a flow: an idle stream keeps the service only while the app is in front. */
+    /** [foreground] as a flow for host metrics and poll wake-ups. */
     private val inFront = MutableStateFlow(false)
+    private val tierController = ExecutionTierController(scope, graceMillis = STOP_GRACE_MILLIS, initialForeground = false)
+    val executionTier: StateFlow<ExecutionTier> = tierController.tier
+    private var serviceRequested = false
     private var pendingStop: Job? = null
 
     private val discovery by lazy { createServerDiscovery() }
@@ -157,10 +164,10 @@ object RiffetHost {
 
     internal val networkAvailable: Boolean get() = !networkLost && !networkBlocked
 
-    /** Idle background streams keep their normal retries. Only address probes and discovery pause. */
+    /** Address probes and discovery pause when dormant, network-blocked, or backgrounded without keep-alive. */
     private fun updateProbes(store: SessionStore? = currentStore, returning: Boolean = false) {
         if (store == null) return
-        val pause = networkBlocked || (!foreground && !keepAlive)
+        val pause = networkBlocked || !executionTier.value.allowControlPlane || (!foreground && !keepAlive)
         // Repeated resumed() calls would restart the offline settle window.
         if (pause == probesPaused && !returning) return
         probesPaused = pause
@@ -220,11 +227,11 @@ object RiffetHost {
                         flowOf(null to false)
                     } else {
                         // A rejected token ends the keep-alive: nothing it could receive would be authorised.
-                        // A device that agents may call stays reachable (docs/DEVICES.md §3). An open but
-                        // idle stream counts only in front: in the background it would hold the ongoing
-                        // notification, and the status-bar island with it, after every turn has ended.
-                        combine(store.connection, activeSessions(store), store.unauthenticated, DeviceControl.allowed, inFront) { connection, active, signedOut, device, front ->
-                            store to (!signedOut && ((front && connection != RiffetConnectionState.Idle) || active.isNotEmpty() || device))
+                        // Keep-alive runs only while a conversation is mid-turn (with 后台跟进 enabled) or
+                        // agents may call this device (docs/DEVICES.md §3); an idle foreground stream does
+                        // not hold an ongoing foreground service.
+                        combine(activeSessions(store), store.unauthenticated, DeviceControl.allowed) { active, signedOut, device ->
+                            store to (!signedOut && (active.isNotEmpty() || device))
                         }
                     }
                 }
@@ -233,9 +240,26 @@ object RiffetHost {
                     if (currentStore !== owner) return@collect
                     AppLog.log("app", "keepAlive=$active")
                     keepAlive = active
+                    tierController.setBackgroundWatch(active)
                     updateProbes()
                     syncKeepAlive()
                 }
+        }
+        scope.launch {
+            executionTier.drop(1).distinctUntilChanged().collect { tier ->
+                AppLog.log("app", "tier=$tier")
+                when (tier) {
+                    ExecutionTier.BG_WATCH, ExecutionTier.BG_DORMANT -> {
+                        // Control-plane / data-plane split: pause full session streams in both BG_WATCH
+                        // and BG_DORMANT, trim rebuildable caches, and evict idle HTTP sockets.
+                        currentStore?.pause()
+                        riffet.ui.platform.CacheRegistry.clear()
+                        riffet.shared.RiffetNetworkProxy.evictIdleConnections()
+                        updateProbes()
+                    }
+                    ExecutionTier.FOREGROUND, ExecutionTier.BG_GRACE -> updateProbes()
+                }
+            }
         }
         scope.launch {
             // There is no file cache, poller or metrics destination before the first
@@ -283,8 +307,10 @@ object RiffetHost {
                     currentStore?.reachability?.network(available = true)
                     if (foreground) currentStore?.wake(networkChanged = true)
                     else networkChangedWhileAway = true
-                    pokes.trySend(Unit)
-                    RiffetDevice.kick()
+                    if (executionTier.value.allowControlPlane) {
+                        pokes.trySend(Unit)
+                        RiffetDevice.kick()
+                    }
                 }
             }
 
@@ -303,8 +329,10 @@ object RiffetHost {
                         networkBlocked = false
                         updateProbes()
                         if (foreground) currentStore?.wake()
-                        pokes.trySend(Unit)
-                        RiffetDevice.kick()
+                        if (executionTier.value.allowControlPlane) {
+                            pokes.trySend(Unit)
+                            RiffetDevice.kick()
+                        }
                     }
                 }
             }
@@ -339,7 +367,16 @@ object RiffetHost {
         // The approvals on screen (a detail, or the list that holds them) are not announced again.
         RiffetDevice.viewingApprovals = { foreground && navigation.viewingApprovals }
         installed.api.let { api ->
-            launch { RiffetDevice.watch(store, api, origin, marks, { foreground || keepAlive && RiffetSyncService.active.value }) { id -> isReading(store, id) } }
+            launch {
+                RiffetDevice.watch(
+                    store,
+                    api,
+                    origin,
+                    marks,
+                    executionTier,
+                    { foreground || keepAlive && RiffetSyncService.active.value },
+                ) { id -> isReading(store, id) }
+            }
         }
         launch {
             store.activity.collect { activity ->
@@ -372,30 +409,40 @@ object RiffetHost {
         var failures = 0
         while (isCurrentStore(store) && !store.unauthenticated.value) {
             val visible = foreground
-            if (visible || keepAlive && RiffetSyncService.active.value) {
-                failures = try {
-                    // A failure is reported to the store's reachability, which looks for the server's address.
-                    store.pollSessions()
-                    if (!isCurrentStore(store)) return@coroutineScope
-                    if (visible && cutOffPending) reportCutOff("reads failed in background")
-                    0
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Throwable) {
-                    if (!isCurrentStore(store)) return@coroutineScope
-                    // Unreachable for now; the next read tries again, later each time it fails.
-                    AppLog.log("app", "poll failed ${error::class.simpleName}: ${error.message}")
-                    if (!visible && keepAlive && !networkLost) backgroundFailures++
-                    if (visible) cutOffPending = false
-                    failures + 1
-                }
-                try {
-                    marks.poll()
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Throwable) {
-                    AppLog.log("app", "marks poll failed ${error::class.simpleName}: ${error.message}")
-                }
+            val activeWatch = keepAlive && RiffetSyncService.active.value
+            if (!visible && !activeWatch) {
+                // Dormant or background without an active keep-alive FGS: suspend with zero timer
+                // wakeups until foregrounding, keep-alive FGS activation, or sign-out.
+                merge(
+                    inFront.filter { it },
+                    executionTier.filter { it == ExecutionTier.FOREGROUND || (it == ExecutionTier.BG_WATCH && RiffetSyncService.active.value) },
+                    RiffetSyncService.active.filter { it && keepAlive },
+                    store.unauthenticated.filter { it },
+                ).first()
+                continue
+            }
+            failures = try {
+                // A failure is reported to the store's reachability, which looks for the server's address.
+                store.pollSessions()
+                if (!isCurrentStore(store)) return@coroutineScope
+                if (visible && cutOffPending) reportCutOff("reads failed in background")
+                0
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                if (!isCurrentStore(store)) return@coroutineScope
+                // Unreachable for now; the next read tries again, later each time it fails.
+                AppLog.log("app", "poll failed ${error::class.simpleName}: ${error.message}")
+                if (!visible && keepAlive && !networkLost) backgroundFailures++
+                if (visible) cutOffPending = false
+                failures + 1
+            }
+            try {
+                marks.poll()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                AppLog.log("app", "marks poll failed ${error::class.simpleName}: ${error.message}")
             }
             val busy = features.isOn(NativeFeature.BACKGROUND_WATCH) &&
                 store.listPresentation.value.activeSessions.isNotEmpty()
@@ -630,6 +677,7 @@ object RiffetHost {
     fun onForeground() {
         AppLog.log("app", "foreground")
         foreground = true
+        tierController.setForeground(true)
         updateProbes(returning = true)
         inFront.value = true
         // The first installation will see inFront and launch its own polling pass.
@@ -660,6 +708,7 @@ object RiffetHost {
     fun onBackground() {
         AppLog.log("app", "background")
         foreground = false
+        tierController.setForeground(false)
         inFront.value = false
         updateProbes()
         installed.value?.tempo?.work?.foreground = false
@@ -667,8 +716,8 @@ object RiffetHost {
     }
 
     /**
-     * Runs [RiffetSyncService] while a conversation is mid-turn, agents may call this device, or a
-     * session stream is open with the app in front.
+     * Runs [RiffetSyncService] while a conversation is mid-turn (with 后台跟进 enabled) or agents
+     * may call this device.
      * Starting it is only allowed while the app is in front, so a refusal is ignored here and
      * retried by the next [onForeground].
      */
@@ -678,14 +727,18 @@ object RiffetHost {
         if (keepAlive) {
             pendingStop?.cancel()
             pendingStop = null
+            serviceRequested = true
             RiffetSyncService.requestStart(appContext)
-        } else if (pendingStop == null) {
+        } else if (pendingStop == null && (serviceRequested || RiffetSyncService.active.value)) {
             // A turn that just ended still posts its alert, which reads the reply first; a frozen
             // process would lose it, so the service outlives the last active turn briefly.
             pendingStop = scope.launch {
                 delay(STOP_GRACE_MILLIS)
                 pendingStop = null
-                if (!keepAlive) appContext.stopService(intent)
+                if (!keepAlive) {
+                    serviceRequested = false
+                    appContext.stopService(intent)
+                }
             }
         }
     }

@@ -72,18 +72,18 @@ internal fun rememberSessionAgentCalls(
     connected: Boolean,
 ): List<AgentCall> {
     var calls by remember(api, sessionId) { mutableStateOf<List<AgentCall>>(emptyList()) }
-    LaunchedEffect(api, sessionId, connected) {
-        if (api == null || !connected) return@LaunchedEffect
+    riffet.ui.theme.InteractiveWorkEffect(api, sessionId, enabled = api != null && connected) {
+        val currentApi = api ?: return@InteractiveWorkEffect
         var etag: String? = null
         while (true) {
             try {
-                val result = api.agentCalls(sessionId, etag)
+                val result = currentApi.agentCalls(sessionId, etag)
                 etag = result.etag
                 result.calls?.let { next -> if (next != calls) calls = next }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (http: RiffetHttpException) {
-                if (http.status == 404) return@LaunchedEffect
+                if (http.status == 404) return@InteractiveWorkEffect
                 AppLog.log("calls", "agentCalls failed: ${http.message}")
             } catch (failure: Throwable) {
                 AppLog.log("calls", "agentCalls failed: ${failure.message}")

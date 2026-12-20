@@ -1245,13 +1245,16 @@ private fun HomeComposerActiveEffects(
         model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
         agentId = config.agent.takeIf { config.backendId == null },
     ) else null
-    LaunchedEffect(api, prewarmBody) {
-        if (prewarmBody != null) {
-            prewarmHeld[0] = true
-            prewarm.hold(api, prewarmBody)
-        } else if (prewarmHeld[0]) {
-            prewarmHeld[0] = false
-            prewarm.close()
+    val executionTier = riffet.ui.theme.LocalExecutionTier.current
+    LaunchedEffect(api, prewarmBody, executionTier) {
+        executionTier.collect { tier ->
+            if (tier.allowInteractiveWork && prewarmBody != null) {
+                prewarmHeld[0] = true
+                prewarm.hold(api, prewarmBody)
+            } else if (prewarmHeld[0]) {
+                prewarmHeld[0] = false
+                prewarm.close()
+            }
         }
     }
     DisposableEffect(prewarm) {

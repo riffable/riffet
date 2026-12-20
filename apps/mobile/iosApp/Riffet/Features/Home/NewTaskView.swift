@@ -48,6 +48,7 @@ struct NewTaskView: View {
     @State private var extensionsOff: [String] = []
     /// A warm CLI held for this page's choice while it is open; a send hands it to the new conversation.
     @State private var prewarm = PrewarmLease()
+    @State private var pageVisible = false
     @FocusState private var writing: Bool
     @State private var voice = ComposerVoice()
     /// The new-session page's fold (mobile.md §9.13): the keyboard's travel.
@@ -246,15 +247,25 @@ struct NewTaskView: View {
             if !pickedServerID.isEmpty, let id, !id.isEmpty, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
         }
         // Conversation options can update the remembered servers while this page is away.
-        .onAppear { prewarm.hold(api: workbench.api, body: prewarmBody); draft.dropBlankText(); toolsCache = RememberedToolsCache() }
-        .onChange(of: prewarmBody) { _, body in prewarm.hold(api: workbench.api, body: body) }
-        .onDisappear { projectlessUpload?.cancel(); draft.cancelUploads(); prewarm.close(); voice.teardown() }
+        .onAppear {
+            pageVisible = true
+            if scenePhase == .active { prewarm.hold(api: workbench.api, body: prewarmBody) }
+            draft.dropBlankText()
+            toolsCache = RememberedToolsCache()
+        }
+        .onChange(of: prewarmBody) { _, body in
+            if pageVisible && scenePhase == .active { prewarm.hold(api: workbench.api, body: body) } else { prewarm.close() }
+        }
+        .onDisappear { pageVisible = false; projectlessUpload?.cancel(); draft.cancelUploads(); prewarm.close(); voice.teardown() }
         .onChange(of: writing) { _, now in
             if now, voice.mode { voice.setMode(false) }
             if !now { draft.dropBlankText() }
         }
         .onChange(of: voice.mode) { _, on in if on { writing = false } }
-        .onChange(of: scenePhase) { _, phase in voice.scenePhaseChanged(phase) }
+        .onChange(of: scenePhase) { _, phase in
+            voice.scenePhaseChanged(phase)
+            if pageVisible && phase == .active { prewarm.hold(api: workbench.api, body: prewarmBody) } else { prewarm.close() }
+        }
         .onChange(of: project?.id, initial: true) { previous, id in
             if previous != id { draft.cancelUploads() }
             if assistant != nil, let id, draft.projectID != id { draft.projectID = id }

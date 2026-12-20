@@ -192,6 +192,20 @@ const rules = [
     test: line => /\bstore\.(?:list|listPresentation)\.collectAsState\s*\(/.test(line),
     hint: 'use store.listPresentation.collectAsStateWhileShown() so hidden tabs stop recomposing',
   },
+  {
+    // Feature screens stay composed while the Activity is stopped; a bare `LaunchedEffect` polling
+    // loop keeps waking up and issuing HTTP/stream traffic in the background.
+    name: 'ungated polling loop in LaunchedEffect',
+    files: /\/apps\/mobile\/shared\/src\/\w+Main\/kotlin\/riffet\/ui\/(?!theme\/)/,
+    test: (line, lines, index) => {
+      if (!/\bwhile\s*\(\s*(?:true|active|connected|running)\s*\)/.test(line)) return false;
+      const before = lines.slice(Math.max(0, index - 8), index).join('\n');
+      const after = lines.slice(index, Math.min(lines.length, index + 15)).join('\n');
+      return /\bLaunchedEffect\s*\(/.test(before) && /\bdelay\s*\(/.test(after)
+        && !/\b(?:InteractiveWorkEffect|SessionDataEffect|WindowStartedEffect|visualWorkActive)\b/.test(before);
+    },
+    hint: 'use InteractiveWorkEffect or SessionDataEffect so backgrounded screens stop polling (or add compose-pitfalls: allow <reason> for UI-only loops)',
+  },
 ];
 
 function* kotlinFiles(directory) {

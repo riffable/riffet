@@ -22,6 +22,7 @@ import java.security.PrivateKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.security.cert.CertificateException
 import javax.net.ssl.X509KeyManager
 import javax.security.auth.x500.X500Principal
@@ -34,15 +35,23 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Dns
 
+// Process-wide pool shared by normal verified clients (RiffetConnection, Coil images, file sites)
+// so HTTP/1.1 keep-alive sockets are reused instead of multiplying 5-minute idle pools per client.
+// Unverified QR pairing probes (pin != null) stay on a short-lived isolated pool.
+private val sharedConnectionPool: ConnectionPool by lazy {
+    ConnectionPool(3, 45L, TimeUnit.SECONDS).also { RiffetNetworkProxy.trackPool(it) }
+}
+
 internal actual fun platformHttpClient(
     pairingFingerprint: String?,
     block: HttpClientConfig<*>.() -> Unit,
 ): HttpClient {
     val pin = pairingFingerprint?.let(::normalFingerprint)
-    // Ktor derives its OkHttp clients from a shared prototype. Track every pool so an in-app
-    // network channel toggle can evict idle sockets immediately without restarting the client.
-    val pool = ConnectionPool()
-    RiffetNetworkProxy.trackPool(pool)
+    val pool = if (pin == null) {
+        sharedConnectionPool
+    } else {
+        ConnectionPool(1, 15L, TimeUnit.SECONDS).also { RiffetNetworkProxy.trackPool(it) }
+    }
     return HttpClient(OkHttp) {
         engine {
             config {

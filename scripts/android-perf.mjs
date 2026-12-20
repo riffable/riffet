@@ -20,6 +20,9 @@
 //   node scripts/android-perf.mjs profile <seconds> [filter]
 //       Samples the main thread with simpleperf while you drive the app, then prints the app's
 //       frames by inclusive share. The benchmark build keeps real names for exactly this.
+//   node scripts/android-perf.mjs bg-soak [seconds=60] [--grace 20] [--json]
+//       Presses Home, waits out the background grace window, then measures dormant CPU ticks,
+//       thread delta, and RSS/Swap via /proc (avoiding dumpsys meminfo IPC during the window).
 //
 // RIFFET_PACKAGE overrides the package (default io.github.riffable.android.benchmark).
 import { readFileSync } from 'node:fs';
@@ -33,12 +36,13 @@ const [command, ...rest] = process.argv.slice(2);
 if (command === 'frames') frames(rest[0], rest[1]?.startsWith('--') ? '' : rest[1]);
 else if (command === 'startup' || command === 'resume') measureLaunch(command === 'resume');
 else if (command === 'profile') profile(Number(rest[0] ?? 8), rest[1]);
+else if (command === 'bg-soak') bgSoak();
 else if (command === 'seed') {
   const option = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
   await seed(rest[0], option('--server', 'http://127.0.0.1:4399'), { shortSessions: Number(option('--sessions', 1500)) });
 }
 else {
-  console.error('usage: android-perf.mjs seed <dir> | startup [runs] [--json] | resume [runs] [--json] | frames reset|report [label] [--stdin] [--json] | profile <seconds> [filter]');
+  console.error('usage: android-perf.mjs seed <dir> | startup [runs] [--json] | resume [runs] [--json] | frames reset|report [label] [--stdin] [--json] | profile <seconds> [filter] | bg-soak [seconds] [--grace 20] [--json]');
   process.exit(2);
 }
 
@@ -140,4 +144,62 @@ function profile(seconds, filter = 'riffet\\.') {
   const report = adb('shell', 'simpleperf report -i /data/local/tmp/riffet-perf.data --children --sort symbol --percent-limit 1');
   const pattern = new RegExp(`${filter}|Choreographer\\.doFrame`);
   for (const line of report.split('\n')) if (/^\s*[\d.]+%/.test(line) && pattern.test(line)) console.log(line.slice(0, 180));
+}
+
+function bgSoak() {
+  const option = (name, fallback) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : fallback);
+  const positional = rest.filter((arg, i) => !arg.startsWith('--') && rest[i - 1] !== '--grace');
+  const seconds = Number(positional[0] ?? 60);
+  const grace = Number(option('--grace', 20));
+  if (!Number.isFinite(seconds) || seconds < 5 || !Number.isFinite(grace) || grace < 0) {
+    throw new Error('Expected positive seconds (>=5) and non-negative --grace');
+  }
+  const pid = adb('shell', 'pidof', app).trim();
+  if (!/^[1-9]\d*$/.test(pid)) throw new Error(`Open ${app} before measuring bg-soak`);
+  const readProc = () => {
+    const out = adb('shell', `cat /proc/${pid}/stat && echo "---" && grep -E '^(Threads|VmRSS|VmSwap):' /proc/${pid}/status && echo "---" && cat /proc/${pid}/oom_score_adj`);
+    const [statPart, statusPart, oomPart] = out.split('---');
+    const fields = statPart.slice(statPart.lastIndexOf(') ') + 2).trim().split(/\s+/);
+    const utime = Number(fields[11]);
+    const stime = Number(fields[12]);
+    const parseKb = (key) => Number(statusPart.match(new RegExp(`^${key}:\\s*(\\d+)`, 'm'))?.[1] ?? 0);
+    return {
+      cpuTicks: utime + stime,
+      threads: Number(statusPart.match(/^Threads:\s*(\d+)/m)?.[1] ?? 0),
+      rssKb: parseKb('VmRSS'),
+      swapKb: parseKb('VmSwap'),
+      oomAdj: Number(oomPart.trim()),
+    };
+  };
+  adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+  if (grace > 0) execFileSync('sleep', [String(grace)]);
+  const start = readProc();
+  execFileSync('sleep', [String(seconds)]);
+  const pidEnd = adb('shell', 'pidof', app).trim();
+  if (pidEnd !== pid) throw new Error(`Process ${pid} changed or exited during bg-soak (now ${pidEnd || 'stopped'})`);
+  const end = readProc();
+  const fgs = adb('shell', 'dumpsys', 'activity', 'services', app).includes('isForeground=true');
+  const summary = {
+    package: app,
+    pid: Number(pid),
+    graceSeconds: grace,
+    soakSeconds: seconds,
+    cpuTicksDelta: end.cpuTicks - start.cpuTicks,
+    cpuMsApprox: (end.cpuTicks - start.cpuTicks) * 10,
+    threadsStart: start.threads,
+    threadsEnd: end.threads,
+    threadsDelta: end.threads - start.threads,
+    rssDeltaKb: end.rssKb - start.rssKb,
+    swapDeltaKb: end.swapKb - start.swapKb,
+    oomAdjEnd: end.oomAdj,
+    foregroundServiceActive: fgs,
+  };
+  if (rest.includes('--json')) console.log(JSON.stringify(summary));
+  else {
+    console.log(
+      `bg-soak (${seconds}s after ${grace}s grace) | cpu ~${summary.cpuMsApprox} ms (${summary.cpuTicksDelta} ticks) · ` +
+      `threads ${summary.threadsStart}->${summary.threadsEnd} (${summary.threadsDelta >= 0 ? '+' : ''}${summary.threadsDelta}) · ` +
+      `rssDelta ${summary.rssDeltaKb} kB · swapDelta ${summary.swapDeltaKb} kB · oom_adj ${summary.oomAdjEnd} · fgs ${summary.foregroundServiceActive}`,
+    );
+  }
 }
