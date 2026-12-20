@@ -330,7 +330,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .allowsHitTesting(false)
         )
         .animation(reduceMotion ? nil : Motion.fast, value: isFocused)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(cardHeight - $0) > 0.5 { cardHeight = $0 } }
         .overlay(alignment: .topLeading) {
             if menuOpen, let trigger {
                 ComposerMenuView(
@@ -346,7 +346,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 )
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { menuHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(menuHeight - $0) > 0.5 { menuHeight = $0 } }
                 .offset(y: features.menuBelow ? cardHeight + 8 : -(menuHeight + 8))
                 .transition(.opacity)
             }
@@ -428,7 +428,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         bar
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                barSpace = width
+                if abs((barSpace ?? 0) - width) > 0.5 { barSpace = width }
                 ComposerBarWidths.space[barKind] = width
             }
     }
@@ -459,7 +459,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             HStack(spacing: Space.xxs) { controls }
                 .fixedSize(horizontal: !compact, vertical: false)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    guard !compactBar else { return }
+                    guard !compactBar, abs((controlsWidth ?? 0) - width) > 0.5 else { return }
                     controlsWidth = width
                 }
             Spacer(minLength: Space.sm)
@@ -469,7 +469,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             HStack(spacing: Space.xxs) { trailing }
                 .fixedSize(horizontal: !compact, vertical: false)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    guard !compactBar else { return }
+                    guard !compactBar, abs((trailingWidth ?? 0) - width) > 0.5 else { return }
                     trailingWidth = width
                 }
         }

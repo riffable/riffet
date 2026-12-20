@@ -265,12 +265,14 @@ struct CustomSidebar: View {
                 if workbench.sidebar.serverFiltered {
                     let filter = workbench.sidebar.serverFilter
                     let symbol = filter == "all" ? "link" : filter == "local" ? "laptopcomputer" : "server.rack"
+                    let peer = workbench.sidebar.peerServers.first(where: { $0.id == filter })
+                    let peerOffline = peer.map { !$0.online || workbench.linkedStatus[$0.id] == .offline } ?? false
                     let title: String = {
                         if filter == "all" { return String(localized: "全部服务器") }
                         if filter == "local" { return String(localized: "仅本机") }
-                        return workbench.sidebar.peerServers.first(where: { $0.id == filter })?.name ?? filter
+                        return peer?.name ?? filter
                     }()
-                    filterChip(symbol: symbol, title: title, clearHelp: String(localized: "恢复默认服务器范围"), style: style) {
+                    filterChip(symbol: symbol, title: title, warning: peerOffline, clearHelp: String(localized: "恢复默认服务器范围"), style: style) {
                         workbench.sidebar.serverFilter = "relevant"
                     }
                 }
@@ -300,7 +302,7 @@ struct CustomSidebar: View {
         }
     }
 
-    private func filterChip(symbol: String? = nil, title: String, clearHelp: String, style: StyleSpec, clear: @escaping () -> Void) -> some View {
+    private func filterChip(symbol: String? = nil, title: String, warning: Bool = false, clearHelp: String, style: StyleSpec, clear: @escaping () -> Void) -> some View {
         HStack(spacing: Space.xs) {
             if let symbol {
                 Image(icon: symbol).font(.riffet(size: S(style.text.label - 2)))
@@ -315,10 +317,10 @@ struct CustomSidebar: View {
             .tip(clearHelp)
             .accessibilityLabel(clearHelp)
         }
-        .foregroundStyle(palette.accent)
+        .foregroundStyle(warning ? palette.warning : palette.accent)
         .padding(.horizontal, Space.sm)
         .frame(height: 22)
-        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .background(warning ? palette.warning.opacity(0.14) : palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
     }
 
     @ViewBuilder private func contentSearchLink(_ style: StyleSpec) -> some View {
@@ -471,7 +473,8 @@ struct CustomSidebar: View {
                 .padding(.leading, Space.sm + 16 + Space.sm)
                 .frame(height: style.layout.sidebarRow)
         case let .session(session, showProject):
-            sessionRow(session, showProject: showProject, style: style)
+            // In project layout (`!showProject`), the parent project row already labels its server.
+            sessionRow(session, showProject: showProject, showServerBadge: showProject, style: style)
         }
     }
 
@@ -487,7 +490,7 @@ struct CustomSidebar: View {
         return current
     }
 
-    private func sessionRow(_ session: Session, showProject: Bool, style: StyleSpec, title: String? = nil, quiet: Bool = false) -> some View {
+    private func sessionRow(_ session: Session, showProject: Bool, showServerBadge: Bool = true, style: StyleSpec, title: String? = nil, quiet: Bool = false) -> some View {
         let project = workbench.project(session.projectId)
         let displayProject = originProject(for: project)
         let projectName: String? = showProject
@@ -495,6 +498,10 @@ struct CustomSidebar: View {
             : nil
         let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
         let serverBadge = workbench.sidebar.serverBadges[session.id]
+        // Hide the row mark when the list is already scoped to this exact peer or nested under its project header.
+        let rowServerBadge: ServerBadgeInfo? = showServerBadge && serverBadge?.id != workbench.sidebar.serverFilter
+            ? serverBadge
+            : nil
         return CustomSessionRow(
             session: session,
             title: title,
@@ -503,7 +510,7 @@ struct CustomSidebar: View {
             selected: workbench.sidebarRowSelected(session),
             taskStatus: session.workItemId.flatMap { workbench.sidebar.taskStatuses[$0] },
             projectName: projectName,
-            serverBadge: serverBadge,
+            serverBadge: rowServerBadge,
             activity: relativeLabel(value: activityAt(session: session), now: now),
             style: style,
             menu: workbench.sidebarRowMenu(for: session, rename: { renameText = session.title; renaming = session }, editTags: { taggingSession = session }),

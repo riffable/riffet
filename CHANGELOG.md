@@ -45,6 +45,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed macOS and mobile requests timing out or falsely reporting no available Agents when connected to multiple linked servers, made remote server indicators in the Mac sidebar compact and hidden when already filtered or grouped by project, and avoided a macOS constraint-update crash when peeking a collapsed sidebar.
 - Adjacent Agent mentions in the web composer now have separate backgrounds. Flows uses a two-person icon. Branches connect at separate points on the canvas, and selecting a step highlights its connections.
 - Fixed a send failure when continuing a Codex conversation immediately after stopping a turn while the terminal still pointed to an exited backend.
 - Fixed multi-second freezes when switching web side-panel tabs, such as leaving an active terminal or Changes view, by keeping terminal rendering, Changes, and opened plugin views warm while hidden.

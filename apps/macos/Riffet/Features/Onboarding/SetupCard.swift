@@ -200,7 +200,7 @@ struct SetupCard: View {
             line("没有找到可用的 Agent") {
                 Button("重新检测") {
                     rechecking = true
-                    Task { await workbench.loadBackends(); rechecking = false }
+                    Task { await workbench.loadBackends(recheckMissing: true); rechecking = false }
                 }
                 .buttonStyle(SolidButtonStyle(kind: .secondary))
                 .disabled(rechecking)

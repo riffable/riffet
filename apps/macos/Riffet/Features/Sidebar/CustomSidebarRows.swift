@@ -218,9 +218,13 @@ struct CustomSessionRow: View, Equatable {
                         if let place { placeLabel(place).opacity(isHovered ? 1 : 0) }
                     }
                 if let serverBadge {
-                    serverBadgeView(serverBadge)
+                    HStack(spacing: Space.xs) {
+                        serverBadgeView(serverBadge)
+                        trailing
+                    }
+                } else {
+                    trailing
                 }
-                trailing
             }
             .padding(.horizontal, rowInset)
             .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
@@ -251,28 +255,14 @@ struct CustomSessionRow: View, Equatable {
         .padding(.leading, Space.xs)
     }
 
-    /// Quiet link icon when 1 peer exists, or short alias pill when 2+ peers exist (`docs/SERVER-LINKS.md §10`).
-    /// Full server name and offline status live in `SessionHoverCard`, so the row never pops two overlays.
-    @ViewBuilder private func serverBadgeView(_ badge: ServerBadgeInfo) -> some View {
+    /// Quiet link mark for remote conversations in mixed lists (`docs/SERVER-LINKS.md §10`).
+    /// Full server name and offline status live in `SessionHoverCard`, keeping narrow sidebars readable.
+    private func serverBadgeView(_ badge: ServerBadgeInfo) -> some View {
         let tint = badge.offline ? palette.warning : palette.fg4
-        if badge.multiPeer {
-            MaxWidth(limit: Space.xxl * 2) {
-                Text(badge.alias)
-                    .font(.riffet(size: S(style.text.label), design: .monospaced))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .padding(.horizontal, Space.xs)
-            .padding(.vertical, Space.xxs)
-            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        return Image(icon: "link")
+            .font(.riffet(size: S(style.text.label)))
+            .foregroundStyle(tint)
             .accessibilityLabel(badge.label)
-        } else {
-            Image(icon: "link")
-                .font(.riffet(size: S(style.text.label)))
-                .foregroundStyle(tint)
-                .accessibilityLabel(badge.label)
-        }
     }
 
     /// The time, or 待确认 while the agent waits for the reader.
@@ -337,7 +327,8 @@ struct CustomProjectRow: View {
                             .foregroundStyle(palette.fg4)
                             .accessibilityLabel("已置顶")
                     }
-                    if let serverBadge = workbench.sidebar.serverBadges[project.id] {
+                    if let serverBadge = workbench.sidebar.serverBadges[project.id],
+                       serverBadge.offline || serverBadge.id != workbench.sidebar.serverFilter {
                         MaxWidth(limit: style.layout.sidebarWidth * 0.4) {
                             Text(serverBadge.label)
                                 .font(.riffet(size: S(style.text.label)))

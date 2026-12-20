@@ -1677,12 +1677,18 @@ final class Workbench {
             serverFeaturesLoaded = true
         }
         // Written only when they changed: settings re-read them often, and every page follows them.
-        let read = try? await api.backends(recheckMissing: recheckMissing)
-        if read != nil, !backendsLoaded { backendsLoaded = true }
-        if (read == nil) != backendsReadFailed { backendsReadFailed = read == nil }
-        let backends = read ?? []
-        if backends != self.backends { self.backends = backends }
-        AgentDirectory.shared.update(backends: backends)
+        // Keep previously loaded backends on a transient read failure so a timeout never empties the
+        // list and falsely drops the home page into the missing-Agent setup card.
+        do {
+            let backends = try await api.backends(recheckMissing: recheckMissing)
+            if !backendsLoaded { backendsLoaded = true }
+            if backendsReadFailed { backendsReadFailed = false }
+            if backends != self.backends { self.backends = backends }
+            AgentDirectory.shared.update(backends: backends)
+        } catch {
+            AppLog.shared.log(tag: "app", message: "backends read failed \(error.localizedDescription)")
+            if !backendsReadFailed { backendsReadFailed = true }
+        }
     }
 
     /// The Agents have been read from the server at least once.

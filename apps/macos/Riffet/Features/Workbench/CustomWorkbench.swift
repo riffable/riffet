@@ -131,10 +131,10 @@ struct CustomWorkbench<Content: View>: View {
                     .onHover { peek.edge($0) { peeking = true } onClose: { peeking = false } }
             }
             sidebar(style, width: draggedWidth ?? width)
+                .environment(\.customSidebarPeeking, peeking && !sidebarShown)
         }
         .modifier(SlideHitTesting(sidebar: sidebar))
         .environment(\.customSidebarShown, sidebarShown)
-        .environment(\.customSidebarPeeking, peeking && !sidebarShown)
         .onChange(of: sidebarShown) { peek.cancel(); peeking = false }
         .onChange(of: peeking) { _, on in
             if on { peek.listenForEscape { peeking = false } } else { peek.stopListening() }

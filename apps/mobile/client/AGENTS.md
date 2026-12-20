@@ -66,3 +66,4 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 - 换网络后 `reach` 一直报 `no address answered`，`[reach] discovered` 里却有 Mac 的地址：Mac 在 mDNS 上通告所有网卡的地址（VPN、代理的虚拟网卡），本网络往往只能连通其中一个，所以发现结果要带上 `DiscoveredServer.hosts` 的每个地址，不能只取第一个。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
 - 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。
+- 接入多台互联服务器后 REST 请求频繁 `Socket timeout has expired`：多条长连接 SSE（入口及各对端 `lists/stream`、`device/stream`、会话 `sync`）共用同一入口主机，Apple `NSURLSession` 默认每主机仅 6 连接（iOS 4 连接）、OkHttp 默认 `maxRequestsPerHost` 为 5；在 `src/appleMain/kotlin/riffet/shared/TransportPins.apple.kt` 与 `src/androidMain/kotlin/riffet/shared/TransportPins.android.kt` 中显式调高每主机并发上限（64）。

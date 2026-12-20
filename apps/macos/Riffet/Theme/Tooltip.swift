@@ -122,7 +122,9 @@ private struct TipModifier: ViewModifier {
             view
         } else {
             view
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    if abs(size.width - $0.width) > 0.5 || abs(size.height - $0.height) > 0.5 { size = $0 }
+                }
                 .onContinuousHover(coordinateSpace: .local) { phase in
                     switch phase {
                     case .active(let location):

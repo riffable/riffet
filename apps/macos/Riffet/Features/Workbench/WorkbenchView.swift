@@ -162,11 +162,12 @@ struct WorkbenchView: View {
             drawn: drawn
         ))
         .onGeometryChange(for: CGSize.self) { $0.size } action: {
-            width = $0.width
-            windowHeight = $0.height
+            if abs(width - $0.width) > 0.5 { width = $0.width }
+            if abs(windowHeight - $0.height) > 0.5 { windowHeight = $0.height }
             let sidebarW = !isWindow && sidebarState.shown ? sidebarColumnWidth : 0
             let panelW = panelReserved ? panelRoom : 0
-            workbench.canOpenCallSplit = ($0.width - sidebarW - panelW) >= CallSplitPane.minCombinedWidth
+            let canSplit = ($0.width - sidebarW - panelW) >= CallSplitPane.minCombinedWidth
+            if workbench.canOpenCallSplit != canSplit { workbench.canOpenCallSplit = canSplit }
         }
         // A running benchmark labels its own pages.
         .onChange(of: perfPage, initial: true) { _, page in if !isWindow, !PerfBenchmark.shared.running { PerfMonitor.shared.page = page } }

@@ -182,7 +182,7 @@ final class OnboardingFlow {
 
     func recheck(_ workbench: Workbench, model: AppModel) async {
         rechecking = true
-        await workbench.loadBackends()
+        await workbench.loadBackends(recheckMissing: true)
         rechecking = false
         readAgents(workbench)
         await adoptOnlyAgent(workbench)

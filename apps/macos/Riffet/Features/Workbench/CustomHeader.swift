@@ -260,7 +260,9 @@ private struct SessionTabsBar: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                if abs(available - $0) > 0.5 { available = $0 }
+            }
         }
         .onChange(of: current, initial: true) { _, _ in model.sync() }
         .onChange(of: ObjectIdentifier(workbench.list), initial: true) { _, _ in model.sync() }

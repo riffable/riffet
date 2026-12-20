@@ -119,6 +119,7 @@ struct WindowTitleBarBinder: NSViewRepresentable {
         var drop: CGFloat = 0
         var drawn = false
         private var observers: [NSObjectProtocol] = []
+        private var pendingApply = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -128,11 +129,25 @@ struct WindowTitleBarBinder: NSViewRepresentable {
                 // The toolbar's height changes with full screen and a resize can relayout the title bar.
                 for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
                     observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.apply() }
+                        MainActor.assumeIsolated { self?.scheduleApply() }
                     })
                 }
             }
-            apply()
+            scheduleApply()
+        }
+
+        /// Defers safe-area and traffic-light adjustments out of SwiftUI's `updateGraph()` and AppKit's
+        /// `NSDisplayCycleFlush` pass, preventing re-entrant `_postWindowNeedsUpdateConstraints` loops on macOS 26.
+        func scheduleApply() {
+            guard !pendingApply else { return }
+            pendingApply = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pendingApply = false
+                    self.apply()
+                }
+            }
         }
 
         func apply() {
@@ -142,12 +157,18 @@ struct WindowTitleBarBinder: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
-
-    func updateNSView(_ anchor: Anchor, context: Context) {
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
         anchor.drop = lightsDrop
         anchor.drawn = drawn
-        anchor.apply()
+        return anchor
+    }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {
+        let changed = abs(anchor.drop - lightsDrop) > 0.5 || anchor.drawn != drawn
+        anchor.drop = lightsDrop
+        anchor.drawn = drawn
+        if changed { anchor.scheduleApply() }
     }
 }
 
@@ -241,9 +262,7 @@ private final class TrafficLights {
         button.postsFrameChangedNotifications = true
         return NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: button, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.placing else { return }
-                self.place()
-                guard !self.pending else { return }
+                guard let self, !self.placing, !self.pending else { return }
                 self.pending = true
                 DispatchQueue.main.async { [weak self] in
                     self?.pending = false

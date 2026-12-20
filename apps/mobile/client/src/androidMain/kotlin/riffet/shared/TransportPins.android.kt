@@ -31,6 +31,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 
 internal actual fun platformHttpClient(
@@ -48,6 +49,11 @@ internal actual fun platformHttpClient(
                 dns(RiffetAndroidDns)
                 proxySelector(RiffetProxySelector)
                 connectionPool(pool)
+                // OkHttp's default maxRequestsPerHost is 5; multi-peer lists SSE + sync SSE starve REST calls.
+                dispatcher(Dispatcher().apply {
+                    maxRequests = 128
+                    maxRequestsPerHost = 64
+                })
                 val trust = PinnedTrustManager(systemTrustManager(), pin)
                 // The device's own key, which never leaves the Keystore, answers a server that asks for a certificate.
                 val context = SSLContext.getInstance("TLS").apply { init(arrayOf(DeviceKeyManager), arrayOf(trust), null) }

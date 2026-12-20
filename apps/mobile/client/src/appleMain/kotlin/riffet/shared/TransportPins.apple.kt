@@ -45,8 +45,11 @@ internal actual fun platformHttpClient(
     val pin = pairingFingerprint?.let(::normalFingerprint)
     return HttpClient(Darwin) {
         engine {
-            if (pin != null) {
-                configureSession {
+            configureSession {
+                // Default per-host limit is 6 on macOS and 4 on iOS; entry + peer lists SSE,
+                // device SSE and session sync SSE easily exhaust it and starve REST requests.
+                setHTTPMaximumConnectionsPerHost(64)
+                if (pin != null) {
                     setURLCache(null)
                     setURLCredentialStorage(null)
                 }
