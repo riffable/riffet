@@ -184,6 +184,20 @@ object RiffetHost {
     fun initialize(context: Context) {
         appContext = context.applicationContext
         traced("riffet.start.device") { RiffetDevice.initialize(appContext) }
+        traced("riffet.start.netcap") {
+            riffet.netcap.NetworkChannels.install(appContext)
+            riffet.shared.RiffetNetworkProxy.install { host ->
+                riffet.netcap.NetworkChannels.proxyFor(host)?.let { cfg ->
+                    java.net.Proxy(
+                        java.net.Proxy.Type.HTTP,
+                        java.net.InetSocketAddress(cfg.host, cfg.port),
+                    )
+                }
+            }
+            riffet.netcap.NetworkChannels.onProxyChanged {
+                riffet.shared.RiffetNetworkProxy.evictIdleConnections()
+            }
+        }
         scope.launch(Dispatchers.IO) {
             AppLog.log("app", "start version=${BuildConfig.VERSION_NAME} android=${android.os.Build.VERSION.SDK_INT} device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
             watchNetwork()

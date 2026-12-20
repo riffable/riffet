@@ -47,6 +47,8 @@ kotlin {
             api(project(":core"))
             // `api`: TerminalCanvas takes the engine's TerminalEmulator.
             api(project(":terminal"))
+            // `api`: optional client-side network channel SPI (empty in default public builds).
+            api(project(":features:netcap-api"))
             // RiffetColors exposes Compose Color/TextUnit types.
             api(libs.compose.runtime)
             api(libs.compose.ui)

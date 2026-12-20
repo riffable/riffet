@@ -90,3 +90,7 @@ crates/riffet-prose/dist/
 apps/web/src/lib/generated/riffet_prose.wasm
 apps/mobile/shared/src/androidMain/jniLibs/
 
+# Native userspace WireGuard proxy engine build artifacts
+crates/riffet-wg/target/
+apps/mobile/features/netcap-api/src/androidMain/jniLibs/
+

@@ -339,6 +339,7 @@
     <string name="settings_model_settings">模型设置</string>
     <string name="settings_auxiliary_models">辅助模型</string>
     <string name="settings_connection_access">服务器与设备</string>
+    <string name="settings_network_capability">网络通道</string>
     <string name="settings_extensions">扩展</string>
     <string name="settings_theme_summary">%1$s · %2$s</string>
     <string name="settings_auxiliary_default">默认模型</string>

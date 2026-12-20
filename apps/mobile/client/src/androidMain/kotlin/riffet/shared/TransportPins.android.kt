@@ -5,9 +5,15 @@ import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.Socket
+import java.net.SocketAddress
+import java.net.URI
 import java.net.UnknownHostException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -15,6 +21,7 @@ import java.security.Principal
 import java.security.PrivateKey
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.security.cert.CertificateException
 import javax.net.ssl.X509KeyManager
 import javax.security.auth.x500.X500Principal
@@ -31,13 +38,16 @@ internal actual fun platformHttpClient(
     block: HttpClientConfig<*>.() -> Unit,
 ): HttpClient {
     val pin = pairingFingerprint?.let(::normalFingerprint)
-    // Ktor derives its OkHttp clients from a shared prototype. A scan gets its own pool.
-    val pairingPool = pin?.let { ConnectionPool() }
+    // Ktor derives its OkHttp clients from a shared prototype. Track every pool so an in-app
+    // network channel toggle can evict idle sockets immediately without restarting the client.
+    val pool = ConnectionPool()
+    RiffetNetworkProxy.trackPool(pool)
     return HttpClient(OkHttp) {
         engine {
             config {
                 dns(RiffetAndroidDns)
-                pairingPool?.let { connectionPool(it) }
+                proxySelector(RiffetProxySelector)
+                connectionPool(pool)
                 val trust = PinnedTrustManager(systemTrustManager(), pin)
                 // The device's own key, which never leaves the Keystore, answers a server that asks for a certificate.
                 val context = SSLContext.getInstance("TLS").apply { init(arrayOf(DeviceKeyManager), arrayOf(trust), null) }
@@ -52,6 +62,51 @@ internal actual fun platformHttpClient(
         }
         block()
     }
+}
+
+/**
+ * Neutral app-internal proxy hook for optional Android network channels (e.g. userspace tunnels).
+ * Default open-source builds never register a resolver, so OkHttp connects directly with zero overhead.
+ */
+object RiffetNetworkProxy {
+    @Volatile
+    private var resolver: ((host: String) -> Proxy?)? = null
+    private val pools = CopyOnWriteArrayList<WeakReference<ConnectionPool>>()
+
+    fun install(proxyForHost: (host: String) -> Proxy?) {
+        resolver = proxyForHost
+        evictIdleConnections()
+    }
+
+    fun evictIdleConnections() {
+        pools.removeIf { ref ->
+            val pool = ref.get()
+            if (pool == null) {
+                true
+            } else {
+                runCatching { pool.evictAll() }
+                false
+            }
+        }
+    }
+
+    internal fun trackPool(pool: ConnectionPool) {
+        pools.add(WeakReference(pool))
+    }
+
+    internal fun select(uri: URI?): List<Proxy> {
+        val host = uri?.host ?: return listOf(Proxy.NO_PROXY)
+        if (host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "::1") {
+            return listOf(Proxy.NO_PROXY)
+        }
+        val proxy = resolver?.invoke(host) ?: return listOf(Proxy.NO_PROXY)
+        return listOf(proxy)
+    }
+}
+
+private object RiffetProxySelector : ProxySelector() {
+    override fun select(uri: URI?): List<Proxy> = RiffetNetworkProxy.select(uri)
+    override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
 }
 
 /** Clears cached `.local` IPv4 resolutions when the device changes or loses its default network. */

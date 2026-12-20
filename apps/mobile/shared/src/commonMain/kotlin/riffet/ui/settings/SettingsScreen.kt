@@ -112,6 +112,8 @@ private sealed interface SettingsPageRoute {
     data class Mail(val pluginId: String) : SettingsPageRoute
     /** One text or list value of a plugin page, edited on its own page. */
     data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
+    /** An optional client-side network channel (registered via `:features:netcap-api`). */
+    data class NetworkChannel(val channelId: String) : SettingsPageRoute
 }
 
 private val LocalSettingsCategoryRoot = compositionLocalOf { false }
@@ -322,6 +324,7 @@ internal fun SettingsScreen(
                         SettingsSection.PLUGINS -> Unit
                         SettingsSection.DEVICES -> DevicesSection(api) { pages.push(SettingsPageRoute.WirelessDebugging) }
                         SettingsSection.CONNECTION -> {
+                            NetworkChannelsSection { channel -> pages.push(SettingsPageRoute.NetworkChannel(channel.id)) }
                             PairedServersSection(
                                 connection = connection,
                                 onPaired = onPaired,
@@ -403,6 +406,16 @@ internal fun SettingsScreen(
                 onEdit = { id -> pages.push(SettingsPageRoute.Profile(route.backend, id, launchOnly = route.agentSettings)) },
                 onAdd = { pages.push(SettingsPageRoute.Add(route.backend)) },
             )
+            is SettingsPageRoute.NetworkChannel -> {
+                val channel = riffet.netcap.NetworkChannels.find(route.channelId)
+                if (channel != null) {
+                    SettingsPage(channel.title, back) {
+                        channel.Content(onBack = back)
+                    }
+                } else {
+                    LaunchedEffect(route.channelId) { back() }
+                }
+            }
         }
         }
     }

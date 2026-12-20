@@ -12,6 +12,15 @@ fun buildSetting(property: String, environment: String): String? =
     providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orNull
         ?.takeIf { it.isNotBlank() }
 
+// Optional external extension modules discovered in settings.gradle.kts (`riffet.extensions`).
+// Attached to debug builds by default so local development stays effortless without ever risking an
+// accidental leak into local release/benchmark builds; opt into release explicitly with
+// `-Priffet.extensions.release=true` / `RIFFET_EXTENSIONS_RELEASE=1`.
+@Suppress("UNCHECKED_CAST")
+val externalExtensions = (gradle.extensions.extraProperties.properties["riffet.androidExtensions"] as? List<String>).orEmpty()
+val includeExtensionsInRelease = buildSetting("riffet.extensions.release", "RIFFET_EXTENSIONS_RELEASE")
+    ?.trim()?.lowercase() in setOf("1", "true", "yes", "on")
+
 // The shared debug key is intentionally versioned so builds on every machine can update each other.
 val debugStoreFile = buildSetting("riffet.debugSigning.storeFile", "RIFFET_DEBUG_SIGNING_STORE_FILE")
     ?: "signing/debug.keystore"
@@ -152,10 +161,14 @@ dependencies {
     implementation(project(":client"))
     implementation(project(":contracts"))
     implementation(project(":mobile-plugin-api"))
+    implementation(project(":features:netcap-api"))
     implementation(project(":t2-wireless"))
     implementation(project(":plugins:reflex"))
     implementation(project(":plugins:notifications"))
     implementation(project(":plugins:screen-agent"))
+    externalExtensions.forEach { path ->
+        if (includeExtensionsInRelease) implementation(project(path)) else debugImplementation(project(path))
+    }
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.activity.compose)

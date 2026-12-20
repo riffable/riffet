@@ -339,6 +339,7 @@
     <string name="settings_model_settings">Model settings</string>
     <string name="settings_auxiliary_models">Auxiliary models</string>
     <string name="settings_connection_access">Servers and devices</string>
+    <string name="settings_network_capability">Network channel</string>
     <string name="settings_extensions">Extensions</string>
     <string name="settings_theme_summary">%1$s · %2$s</string>
     <string name="settings_auxiliary_default">Default model</string>

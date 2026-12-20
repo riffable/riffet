@@ -36,3 +36,10 @@
     public static final riffet.prose.RiffetProseJni INSTANCE;
     native <methods>;
 }
+
+# riffet-wg JNI bridge: generic userspace WireGuard + smoltcp proxy (`libriffet_wg.so`).
+-keep class riffet.netcap.WgNative {
+    public static final riffet.netcap.WgNative INSTANCE;
+    native <methods>;
+    public static void onNativeDown(long, java.lang.String);
+}
