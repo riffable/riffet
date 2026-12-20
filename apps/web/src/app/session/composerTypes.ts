@@ -170,6 +170,10 @@ export interface ComposerProps {
   onQuoteConsumed?: (quote: NonNullable<ComposerProps['quote']>) => void;
   /** Dock cards rendered directly above the input card (todos, outgoing queue). */
   dock?: ReactNode;
+  /** Floating overlay cards anchored above the composer + dock stack without changing transcript height. */
+  aboveOverlay?: ReactNode;
+  /** Callback ref for the floating above-composer overlay container so hosts can offset transcript pills. */
+  aboveOverlayRef?: (element: HTMLDivElement | null) => void;
   /** A new deferred selection dismisses the mobile settings sheet to reveal its feedback. */
   settingsDismissRevision?: number;
   /** Delivery and other blocking feedback must remain reachable in fullscreen editing. */

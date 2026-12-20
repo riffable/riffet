@@ -52,6 +52,7 @@
     <string name="session_jump_messages">Jump to messages</string>
     <string name="session_jump_latest_unread">New content, jump to latest</string>
     <string name="session_jump_latest">Jump to latest</string>
+    <string name="session_pending_confirmation_pill">Confirmation needed · View</string>
     <string name="session_history_sync_failed">History sync failed</string>
     <string name="session_older_failed">Failed to load older messages</string>
     <string name="session_working">Working</string>

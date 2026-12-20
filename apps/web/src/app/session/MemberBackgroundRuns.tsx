@@ -282,7 +282,7 @@ export const MemberRunReportsDock = memo(function MemberRunReportsDock({ runs, o
   });
 
   return (
-    <ul className="flex flex-col divide-y divide-line rounded-floating bg-elevated px-3 py-1.5 max-md:border max-md:border-line-strong md:shadow-composer" aria-label={t`后台任务汇报`}>
+    <ul className="pointer-events-auto flex max-h-[min(40dvh,320px)] flex-col divide-y divide-line overflow-y-auto overscroll-contain rounded-floating border border-line-strong bg-elevated px-3 py-1.5 shadow-pop" aria-label={t`后台任务汇报`}>
       {reports.map((run) => (
         <li key={run.id} className="flex flex-col gap-1.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2">

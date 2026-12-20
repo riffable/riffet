@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent as ReactPointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 import { cn } from '@/lib/utils';
@@ -163,7 +163,48 @@ export function useSessionLayout(asideAllowed: boolean, splitWanted = false) {
 
   // A subagent beside the conversation takes the aside's place, so the outline and the plan go to the column's edge.
   const split = splitWanted && splitFits;
-  return { containerRef, columnRef, layout: asideAllowed && !split ? fits : WITHOUT_ASIDE, split, splitFits };
+  return { containerRef, columnRef, columnElement: column, layout: asideAllowed && !split ? fits : WITHOUT_ASIDE, split, splitFits };
+}
+
+/**
+ * Measures the floating above-composer overlay and publishes its height + bottom gap as
+ * `--composer-overlay-h` on the reading column via pure DOM updates (zero React re-renders).
+ */
+export function useComposerOverlayHeight(target: HTMLElement | null) {
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const targetRef = useRef<HTMLElement | null>(target);
+  const nodeRef = useRef<HTMLDivElement | null>(null);
+  const update = useCallback((element: HTMLDivElement | null, host: HTMLElement | null) => {
+    if (!host) return;
+    const height = element?.offsetHeight ?? 0;
+    if (height <= 0 || !element) {
+      host.style.setProperty('--composer-overlay-h', '0px');
+      return;
+    }
+    const gap = parseFloat(getComputedStyle(element).marginBottom) || 0;
+    host.style.setProperty('--composer-overlay-h', `${Math.ceil(height + gap)}px`);
+  }, []);
+
+  useEffect(() => {
+    const previous = targetRef.current;
+    targetRef.current = target;
+    if (previous && previous !== target) previous.style.removeProperty('--composer-overlay-h');
+    update(nodeRef.current, target);
+    return () => { target?.style.removeProperty('--composer-overlay-h'); };
+  }, [target, update]);
+
+  useEffect(() => () => { observerRef.current?.disconnect(); observerRef.current = null; }, []);
+
+  return useCallback((node: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    nodeRef.current = node;
+    update(node, targetRef.current);
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => update(node, targetRef.current));
+    observer.observe(node);
+    observerRef.current = observer;
+  }, [update]);
 }
 
 /** Shared horizontal padding for transcript and composer columns: tighter in portrait/split panes (< 896px), full 48px on wide panes. */

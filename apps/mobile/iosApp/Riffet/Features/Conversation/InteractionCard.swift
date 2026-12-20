@@ -303,11 +303,9 @@ struct InteractionCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             if inline {
                 if isQuestion || selectsOptions {
-                    ViewThatFits(in: .vertical) {
+                    DockScroll(maxHeight: RiffetMetrics.codeOutputMaxHeight) {
                         options(quickAction: inlineOptionAction)
-                        ScrollView { options(quickAction: inlineOptionAction) }
                     }
-                    .frame(maxHeight: RiffetMetrics.codeOutputMaxHeight)
                     otherAnswer
                 }
                 actionButtons(omitting: inlineOptionAction)

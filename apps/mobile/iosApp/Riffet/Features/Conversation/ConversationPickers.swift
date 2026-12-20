@@ -166,9 +166,8 @@ struct ComposerMenuDock: View {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget).dockSurface()
                 }
             } else {
-                ViewThatFits(in: .vertical) {
+                DockScroll(maxHeight: RiffetMetrics.hitTarget * 5) {
                     list(rows)
-                    ScrollView { list(rows) }.frame(maxHeight: RiffetMetrics.hitTarget * 5)
                 }.dockSurface()
             }
         }

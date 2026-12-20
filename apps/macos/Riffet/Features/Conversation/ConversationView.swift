@@ -27,8 +27,18 @@ struct ConversationView: View {
     @State private var asideFits = false
     @State private var asideLink = TranscriptScrollLink()
     @State private var composerDockHeight: CGFloat = 0
+    @State private var aboveOverlayHeight: CGFloat = 0
+    @State private var expandedDockPanel: ExpandedDockPanel?
+    @State private var dockOverlayBoundary = DockOverlayBoundary()
     @State private var roomSession = RoomSessionController()
     @State private var workflowSession = WorkflowSessionController()
+
+    private enum ExpandedDockPanel: Equatable {
+        case workflow
+        case room
+    }
+
+    private static let topNoticeTransition = AnyTransition.opacity.combined(with: .offset(y: -8))
 
     /// Read from the workbench's cache, so a switch never shows another conversation's catalog
     /// or an empty one while the new one loads.
@@ -172,9 +182,25 @@ struct ConversationView: View {
             let slash = workbench.catalogs.cachedSlashCatalog(for: session)
             if slash !== self.slash { self.slash = slash }
             if fullscreen { fullscreen = false }
+            if expandedDockPanel != nil { expandedDockPanel = nil }
         }
         .onChange(of: workbench.showsCanvas) { _, shows in
             if shows, fullscreen { fullscreen = false }
+            if shows, expandedDockPanel != nil { expandedDockPanel = nil }
+        }
+        .onChange(of: fullscreen) { _, isFullscreen in
+            if isFullscreen, expandedDockPanel != nil { expandedDockPanel = nil }
+        }
+        .onChange(of: workflowSession.activeRun?.waitingHumanSteps.isEmpty == false) { _, waiting in
+            if waiting, !fullscreen, !workbench.showsCanvas {
+                withAnimation(reduceMotion ? nil : Motion.fast) { expandedDockPanel = .workflow }
+            }
+        }
+        .onChange(of: workflowSession.activeRun == nil) { _, empty in
+            if empty, expandedDockPanel == .workflow { expandedDockPanel = nil }
+        }
+        .onChange(of: roomSession.turns.isEmpty) { _, empty in
+            if empty, expandedDockPanel == .room { expandedDockPanel = nil }
         }
         .onChange(of: feedbackScope) { _, _ in
             if nativeNoticeDetail != nil { nativeNoticeDetail = nil }
@@ -213,6 +239,7 @@ struct ConversationView: View {
         let asideAllowed = DisplayPreferences.shared.sessionOverview && !quickChat && !fullscreen && !workbench.showsCanvas && !subagentOpen
         let asideShown = asideAllowed && asideFits
         let floatingDock = !fullscreen && !workbench.showsCanvas
+        let pendingInteraction = activeInteraction(state)
         return ZStack(alignment: .trailing) {
             HStack(spacing: 0) {
                 ChatMotion(workbench: workbench, composer: composer, sessionId: session.id, layout: layout) {
@@ -224,24 +251,38 @@ struct ConversationView: View {
                                     .frame(maxWidth: Column.width)
                                     .padding(.horizontal, Column.gutter)
                                     .frame(maxWidth: .infinity)
-                                // Persistent notices take their room from the transcript (it keeps the rows being read in place).
-                                persistentNoticeBars(notices)
-                                    .frame(maxWidth: Column.width)
-                                    .padding(.horizontal, Column.gutter)
-                                    .frame(maxWidth: .infinity)
                                 if workbench.showsCanvas {
                                     CanvasPage(workbench: workbench, session: session, composer: session.terminalHold != nil ? (workbench.control?.blockage == nil ? AnyView(TerminalHoldBar(workbench: workbench, session: session)) : AnyView(EmptyView())) : AnyView(composerView(state, fullscreen: nil)), blockage: state.blockage != nil && !state.archived && !messageOwnsBlockageCheck ? AnyView(blockageNotice(state)) : nil, showTranscript: { workbench.showsCanvasPage = false })
                                 } else {
                                     // One list per conversation: another one's rows, scroll offset and row sizes never carry over.
-                                    TranscriptView(workbench: workbench, session: session, railHidden: asideShown, bottomInset: floatingDock ? composerDockHeight : 0, link: asideLink, restoreInput: { run in
-                                        let composer = composer
-                                        Task {
-                                            if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
+                                    TranscriptView(
+                                        workbench: workbench,
+                                        session: session,
+                                        railHidden: asideShown,
+                                        bottomInset: floatingDock ? composerDockHeight : 0,
+                                        aboveOverlayHeight: floatingDock ? aboveOverlayHeight : 0,
+                                        interaction: pendingInteraction,
+                                        openTerminal: state.supportsTerminal ? { openDrawer() } : nil,
+                                        link: asideLink,
+                                        restoreInput: { run in
+                                            let composer = composer
+                                            Task {
+                                                if let draft = await workbench.takeBack(run) { composer.restore(draft, merging: true) }
+                                            }
                                         }
-                                    })
+                                    )
                                         .id(session.id)
                                         .environment(\.openSubagent) { id, title in subagents = [SubagentTarget(id: id, title: title)] }
                                         .environment(\.quoteMessage) { text in composer.quote(text) }
+                                        // Session, connection, backend, and reading notices float over the top of the transcript
+                                        // without resizing the viewport or shifting `bottomInset`.
+                                        .overlay(alignment: .top) {
+                                            topFloatingNotices(state, shownBanner: shownBanner, missingBar: missingBar, notices: notices)
+                                                .frame(maxWidth: Column.width)
+                                                .padding(.horizontal, Column.gutter)
+                                                .padding(.top, Space.xs)
+                                                .frame(maxWidth: .infinity)
+                                        }
                                         .overlay(alignment: .topTrailing) {
                                             if workbench.find?.open == true {
                                                 FindBar(workbench: workbench)
@@ -250,42 +291,55 @@ struct ConversationView: View {
                                                     .transition(.opacity)
                                             }
                                         }
-                                        // The dismissible one floats: it comes and goes without moving the transcript.
-                                        .overlay(alignment: .top) {
-                                            VStack(spacing: Space.xs) {
-                                                if state.blockage == nil { nativeNoticeBars(notices) }
-                                                bookmarkNoticeBar(notices)
-                                            }
-                                                .frame(maxWidth: Column.width)
-                                                .padding(.horizontal, Column.gutter)
-                                                .padding(.top, Space.xs)
-                                                .frame(maxWidth: .infinity)
-                                        }
                                 }
                             }
                             .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
                         }
                         if !floatingDock {
-                            composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
-                                .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
-                                .padding(.horizontal, Column.gutter)
-                                .padding(.bottom, Space.lg + 2)
-                                .padding(.top, fullscreen ? Space.lg : Space.xs)
-                                .frame(maxWidth: .infinity)
-                                // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
-                                .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
+                            Group {
+                                if fullscreen {
+                                    fullscreenDock(state, asideShown: asideShown)
+                                } else {
+                                    canvasOverlay(state, status: status, asideShown: asideShown, interaction: pendingInteraction)
+                                }
+                            }
+                            .frame(maxWidth: Column.width, maxHeight: fullscreen ? .infinity : nil)
+                            .padding(.horizontal, Column.gutter)
+                            .padding(.bottom, Space.lg + 2)
+                            .padding(.top, fullscreen ? Space.lg : Space.xs)
+                            .frame(maxWidth: .infinity)
+                            // Over the canvas what is left (a permission card, a notice) floats on the plane rather than taking a strip from it.
+                            .frame(height: workbench.showsCanvas ? 0 : nil, alignment: .bottom)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) {
                         if floatingDock {
-                            composerDock(state, shownBanner: shownBanner, missingBar: missingBar, status: status, asideShown: asideShown)
+                            measuredDock(state, asideShown: asideShown)
                                 .frame(maxWidth: Column.width)
                                 .padding(.horizontal, Column.gutter)
                                 .padding(.bottom, Space.lg + 2)
                                 .padding(.top, Space.xs)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                                     if abs(composerDockHeight - height) > 0.5 { composerDockHeight = height }
+                                }
+                                .background(alignment: .top) {
+                                    floatingAboveDock(state, status: status)
+                                        .padding(.horizontal, Column.gutter)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                                            let effective = height > 0.5 ? height + Space.xs : 0
+                                            if abs(aboveOverlayHeight - effective) > 0.5 { aboveOverlayHeight = effective }
+                                        }
+                                        .alignmentGuide(.top) { $0[.bottom] + ($0.height > 0.5 ? Space.xs : 0) }
+                                }
+                                .background {
+                                    if expandedDockPanel != nil {
+                                        DockOverlayDismissMonitor(boundary: dockOverlayBoundary) {
+                                            withAnimation(reduceMotion ? nil : Motion.fast) { expandedDockPanel = nil }
+                                        }
+                                        .allowsHitTesting(false)
+                                    }
                                 }
                         }
                     }
@@ -341,107 +395,201 @@ struct ConversationView: View {
         }
     }
 
-    private func composerDock(_ state: ConversationState, shownBanner: Banner?, missingBar: Bool, status: CatalogStatus?, asideShown: Bool) -> some View {
+    private func activeInteraction(_ state: ConversationState) -> NativeInteraction? {
+        guard let interaction = workbench.interaction,
+              (workbench.control?.blockage == nil && state.requiredAction == nil) || !interaction.actions.isEmpty else {
+            return nil
+        }
+        return interaction
+    }
+
+    /// Top floating overlay over `TranscriptView`: consolidates all session, connection, backend,
+    /// and reading notices without changing viewport height or `bottomInset`.
+    private func topFloatingNotices(_ state: ConversationState, shownBanner: Banner?, missingBar: Bool, notices: ReadingNotices) -> some View {
+        VStack(spacing: Space.xs) {
+            bannerBar(shownBanner, state: state)
+            providerMissingBar(missingBar)
+            requiredActionBar(state)
+            historyNoticeBar(notices)
+            if state.blockage == nil { nativeNoticeBars(notices) }
+            bookmarkNoticeBar(notices)
+        }
+    }
+
+    /// Persistent bottom dock measured into `composerDockHeight` -> `TranscriptView.bottomInset`.
+    /// Only hosts collapsed 1-line workflow/room summaries, `ComposerDocks`, and the composer itself.
+    private func measuredDock(_ state: ConversationState, asideShown: Bool) -> some View {
         VStack(spacing: Space.sm) {
-            if !fullscreen {
-                // What a conversation opens with joins its transcript's entrance.
-                Group {
-                    bannerBar(shownBanner, state: state)
-                    FeedbackRegion(value: missingBar ? true : nil, active: feedbackActive) { _, live in
-                        NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: String(localized: "提供商已移除，无法继续发送")) {
-                            if live {
-                                Button("交接会话…") {
-                                    guard providerMissing else { return }
-                                    orchestrator.handoff()
-                                }.buttonStyle(ChipButtonStyle())
-                            }
+            if let activeRun = workflowSession.activeRun {
+                WorkflowRunSummaryRow(
+                    run: activeRun,
+                    expanded: expandedDockPanel == .workflow,
+                    onToggle: {
+                        withAnimation(reduceMotion ? nil : Motion.fast) {
+                            expandedDockPanel = expandedDockPanel == .workflow ? nil : .workflow
                         }
-                        .transition(ComposerMotion.insert)
-                    }
-                    .id("\(feedbackScope)|provider-missing")
-                    if let activeRun = workflowSession.activeRun {
-                        WorkflowRunCardView(
-                            run: activeRun,
-                            busy: workflowSession.busyRunIds.contains(activeRun.id),
-                            error: workflowSession.error,
-                            onAction: { action in
-                                Task { await workflowSession.perform(action, on: activeRun, api: workbench.host.api) }
-                            },
-                            onOpenSession: { calleeId in
-                                workbench.callSplit.openCall(calleeId: calleeId, in: workbench, canSplit: workbench.canOpenCallSplit)
-                            },
-                            onOpenWebEditor: WebHandoff.isAvailable(workbench) ? {
-                                WebHandoff.open(.workflows, in: workbench)
-                            } : nil
-                        )
-                        .transition(ComposerMotion.insert)
-                    }
-                    if !roomSession.turns.isEmpty {
-                        RoomLiveTurnsStrip(
-                            turns: roomSession.turns,
-                            teamMembers: workbench.teamMembers ?? [],
-                            onOpenSeat: { seatId in
-                                workbench.callSplit.openCall(calleeId: seatId, in: workbench, canSplit: workbench.canOpenCallSplit)
-                            },
-                            onCancelTurn: { turnId in
-                                Task { await roomSession.cancelTurn(turnId, api: workbench.host.api) }
-                            }
-                        )
-                        .transition(ComposerMotion.insert)
-                    }
-                    if let interaction = workbench.interaction, (workbench.control?.blockage == nil && state.requiredAction == nil) || !interaction.actions.isEmpty {
-                        InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
-                            .id(interaction.id)
-                            .transition(ComposerMotion.insert)
-                    }
-                    if state.blockage == nil || state.requiredAction != nil {
-                        FeedbackRegion(value: requiredActionText(state), active: feedbackActive) { text, live in
-                            NoticeBar(tone: live && state.startupNotice == nil ? .warning : .neutral, symbol: "sparkles", text: text) {
-                                if live, canOpenRequiredSettings(state) {
-                                    Button("在 Web 中打开") {
-                                        guard canOpenRequiredSettings(self.state) else { return }
-                                        WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
-                                    }.buttonStyle(ChipButtonStyle())
-                                } else if live && canOpenRequiredTerminal(state) {
-                                    Button("打开终端") {
-                                        guard canOpenRequiredTerminal(self.state) else { return }
-                                        openDrawer()
-                                    }.buttonStyle(ChipButtonStyle())
-                                } else if live && state.startupNotice != nil {
-                                    Button("重试连接") { workbench.store.retry() }.buttonStyle(ChipButtonStyle())
-                                }
-                            }
-                            .transition(ComposerMotion.insert)
-                        }
-                        .id("\(feedbackScope)|attention")
-                    }
-                }
+                    },
+                    onOpenWebEditor: WebHandoff.isAvailable(workbench) ? {
+                        WebHandoff.open(.workflows, in: workbench)
+                    } : nil
+                )
+                .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.workflowTrigger).allowsHitTesting(false))
+                .transition(ComposerMotion.insert)
                 .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
             }
-            if !workbench.showsCanvas { blockageNotice(state) }
-            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: fullscreen, planInAside: asideShown)
-            FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
-                HStack {
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(live ? palette.danger : palette.fg3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            if !roomSession.turns.isEmpty {
+                RoomLiveTurnsSummaryRow(
+                    turns: roomSession.turns,
+                    expanded: expandedDockPanel == .room,
+                    onToggle: {
+                        withAnimation(reduceMotion ? nil : Motion.fast) {
+                            expandedDockPanel = expandedDockPanel == .room ? nil : .room
+                        }
+                    }
+                )
+                .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.roomTrigger).allowsHitTesting(false))
+                .transition(ComposerMotion.insert)
+                .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+            }
+            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: false, planInAside: asideShown)
+            if session.terminalHold != nil {
+                if workbench.control?.blockage == nil {
+                    TerminalHoldBar(workbench: workbench, session: session)
+                        .onAppear { fullscreen = false }
                 }
+            } else {
+                composerView(state, fullscreen: $fullscreen)
+            }
+        }
+    }
+
+    /// Floating overlay anchored directly above `measuredDock` (excluded from `bottomInset`).
+    /// Hosts expanded workflow/room details, blockage notice, and configuration/recovery/catalog errors.
+    private func floatingAboveDock(_ state: ConversationState, status: CatalogStatus?) -> some View {
+        VStack(spacing: Space.sm) {
+            if expandedDockPanel == .workflow, let activeRun = workflowSession.activeRun {
+                WorkflowRunDetailOverlay(
+                    run: activeRun,
+                    busy: workflowSession.busyRunIds.contains(activeRun.id),
+                    error: workflowSession.error,
+                    decisionNotes: Binding(get: { workflowSession.decisionNotes }, set: { workflowSession.decisionNotes = $0 }),
+                    onAction: { action in
+                        Task { await workflowSession.perform(action, on: activeRun, api: workbench.host.api) }
+                    },
+                    onOpenSession: { calleeId in
+                        workbench.callSplit.openCall(calleeId: calleeId, in: workbench, canSplit: workbench.canOpenCallSplit)
+                    },
+                    onClose: {
+                        withAnimation(reduceMotion ? nil : Motion.fast) { expandedDockPanel = nil }
+                    }
+                )
+                .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.panel).allowsHitTesting(false))
                 .transition(ComposerMotion.insert)
             }
-            .id("\(feedbackScope)|configuration")
-            .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
-            // The canvas hosts the composer itself, over its next-question slot.
-            if !workbench.showsCanvas {
-                if session.terminalHold != nil {
-                    if workbench.control?.blockage == nil {
-                        TerminalHoldBar(workbench: workbench, session: session)
-                            .onAppear { fullscreen = false }
+            if expandedDockPanel == .room, !roomSession.turns.isEmpty {
+                RoomLiveTurnsDetailOverlay(
+                    turns: roomSession.turns,
+                    teamMembers: workbench.teamMembers ?? [],
+                    onOpenSeat: { seatId in
+                        workbench.callSplit.openCall(calleeId: seatId, in: workbench, canSplit: workbench.canOpenCallSplit)
+                    },
+                    onCancelTurn: { turnId in
+                        Task { await roomSession.cancelTurn(turnId, api: workbench.host.api) }
+                    },
+                    onClose: {
+                        withAnimation(reduceMotion ? nil : Motion.fast) { expandedDockPanel = nil }
                     }
-                } else {
-                    composerView(state, fullscreen: $fullscreen)
-                        .frame(maxHeight: fullscreen ? .infinity : nil)
-                }
-                if !fullscreen { catalogStatusLine(status) }
+                )
+                .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.panel).allowsHitTesting(false))
+                .transition(ComposerMotion.insert)
             }
+            if expandedDockPanel != .workflow, let error = workflowSession.error, !error.isEmpty {
+                NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: error, floating: true) {}
+                    .transition(ComposerMotion.insert)
+            }
+            blockageNotice(state)
+            configurationErrorBar
+            catalogStatusLine(status)
+        }
+        .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+    }
+
+    private func fullscreenDock(_ state: ConversationState, asideShown: Bool) -> some View {
+        VStack(spacing: Space.sm) {
+            blockageNotice(state)
+            configurationErrorBar
+            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: true, planInAside: asideShown)
+            if session.terminalHold != nil {
+                if workbench.control?.blockage == nil {
+                    TerminalHoldBar(workbench: workbench, session: session)
+                        .onAppear { fullscreen = false }
+                }
+            } else {
+                composerView(state, fullscreen: $fullscreen)
+                    .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func canvasOverlay(_ state: ConversationState, status: CatalogStatus?, asideShown: Bool, interaction: NativeInteraction?) -> some View {
+        VStack(spacing: Space.sm) {
+            if let interaction {
+                InteractionCardView(workbench: workbench, interaction: interaction, openTerminal: state.supportsTerminal ? { openDrawer() } : nil)
+                    .id(interaction.id)
+                    .transition(ComposerMotion.insert)
+            }
+            configurationErrorBar
+            catalogStatusLine(status)
+            ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: false, planInAside: asideShown)
+        }
+        .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
+    }
+
+    private var configurationErrorBar: some View {
+        FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
+            NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: error, floating: true) {}
+                .transition(ComposerMotion.insert)
+        }
+        .id("\(feedbackScope)|configuration")
+    }
+
+    private func providerMissingBar(_ missingBar: Bool) -> some View {
+        FeedbackRegion(value: missingBar ? true : nil, active: feedbackActive) { _, live in
+            NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: String(localized: "提供商已移除，无法继续发送"), floating: true) {
+                if live {
+                    Button("交接会话…") {
+                        guard providerMissing else { return }
+                        orchestrator.handoff()
+                    }.buttonStyle(ChipButtonStyle())
+                }
+            }
+            .transition(Self.topNoticeTransition)
+        }
+        .id("\(feedbackScope)|provider-missing")
+    }
+
+    @ViewBuilder
+    private func requiredActionBar(_ state: ConversationState) -> some View {
+        if state.blockage == nil || state.requiredAction != nil {
+            FeedbackRegion(value: requiredActionText(state), active: feedbackActive) { text, live in
+                NoticeBar(tone: live && state.startupNotice == nil ? .warning : .neutral, symbol: "sparkles", text: text, floating: true) {
+                    if live, canOpenRequiredSettings(state) {
+                        Button("在 Web 中打开") {
+                            guard canOpenRequiredSettings(self.state) else { return }
+                            WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
+                        }.buttonStyle(ChipButtonStyle())
+                    } else if live && canOpenRequiredTerminal(state) {
+                        Button("打开终端") {
+                            guard canOpenRequiredTerminal(self.state) else { return }
+                            openDrawer()
+                        }.buttonStyle(ChipButtonStyle())
+                    } else if live && state.startupNotice != nil {
+                        Button("重试连接") { workbench.store.retry() }.buttonStyle(ChipButtonStyle())
+                    }
+                }
+                .transition(Self.topNoticeTransition)
+            }
+            .id("\(feedbackScope)|attention")
         }
     }
 
@@ -548,7 +696,7 @@ struct ConversationView: View {
             switch held {
             case let .connection(conflict, detail):
                 // The backend's reason is an untranslated diagnostic: the bar says what happened, the reason is one click away.
-                NoticeBar(tone: live ? .warning : .neutral, symbol: "wifi.exclamationmark", text: conflict ? String(localized: "另一个连接可能正在使用此会话，Riffet 暂时无法接入。已有历史仍可查看。") : String(localized: "Riffet 暂时无法连接此会话。已有历史仍可查看。"), textLineLimit: 3) {
+                NoticeBar(tone: live ? .warning : .neutral, symbol: "wifi.exclamationmark", text: conflict ? String(localized: "另一个连接可能正在使用此会话，Riffet 暂时无法接入。已有历史仍可查看。") : String(localized: "Riffet 暂时无法连接此会话。已有历史仍可查看。"), floating: true, textLineLimit: 3) {
                     if let detail { Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle()) }
                     if live {
                         Button {
@@ -559,11 +707,11 @@ struct ConversationView: View {
                         feedbackEnding(recovered: workbench.status?.connection?.state == "connected")
                     }
                 }
-                .transition(ComposerMotion.insert)
+                .transition(Self.topNoticeTransition)
             case let .sessionError(error):
                 // A reason in English is the CLI's or the server's diagnostic: the bar says what happened, the reason is in the details.
                 let written = error.range(of: "\\p{Han}", options: .regularExpression) != nil
-                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: written ? error : String(localized: "\(state.label) 无法启动"), textLineLimit: 3, onTextDetails: { nativeNoticeDetail = error }) {
+                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: written ? error : String(localized: "\(state.label) 无法启动"), floating: true, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = error }) {
                     if live {
                         Button {
                             guard self.banner(self.state) == held else { return }
@@ -575,7 +723,7 @@ struct ConversationView: View {
                         feedbackEnding(recovered: state.live && !state.starting && !state.syncing)
                     }
                 }
-                .transition(ComposerMotion.insert)
+                .transition(Self.topNoticeTransition)
             }
         }
         .id("\(feedbackScope)|banner")
@@ -609,11 +757,10 @@ struct ConversationView: View {
         return notices
     }
 
-    /// A persistent history failure stays beside its reader; raw backend notices float so a
-    /// short-lived status cannot shrink and grow the transcript's viewport.
-    private func persistentNoticeBars(_ notices: ReadingNotices) -> some View {
+    /// History read warning floating at the top of the transcript so it never resizes the viewport.
+    private func historyNoticeBar(_ notices: ReadingNotices) -> some View {
         FeedbackRegion(value: notices.history, active: feedbackActive, holding: nativeNoticeDetail != nil) { warning, live in
-            NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: warning, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = warning }) {
+            NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: warning, floating: true, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = warning }) {
                 if live {
                     Button {
                         guard self.state.historyWarning == warning else { return }
@@ -623,8 +770,7 @@ struct ConversationView: View {
                     feedbackEnding(recovered: workbench.status?.history?.state == "ready")
                 }
             }
-            .padding(.top, Space.xs)
-            .transition(AnyTransition.opacity.combined(with: .offset(y: -8)))
+            .transition(Self.topNoticeTransition)
         }
         .id("\(feedbackScope)|history")
     }
@@ -638,7 +784,7 @@ struct ConversationView: View {
         let value = notices.native.map { NativeNotice(text: $0, error: notices.nativeError) }
         return FeedbackRegion(value: value, active: feedbackActive, holding: nativeNoticeDetail != nil) { notice, live in
             FloatingSessionNotice(text: notice.text, error: notice.error, live: live) { nativeNoticeDetail = notice.text }
-            .transition(AnyTransition.opacity.combined(with: .offset(y: -8)))
+            .transition(Self.topNoticeTransition)
         }
         .id("\(feedbackScope)|native-notice")
 
@@ -652,7 +798,7 @@ struct ConversationView: View {
                 Button { workbench.notice = nil } label: { Image(icon: "xmark") }
                     .buttonStyle(IconButtonStyle(size: 20)).tip("关闭")
             }
-            .transition(AnyTransition.opacity.combined(with: .offset(y: -8)))
+            .transition(Self.topNoticeTransition)
         }
     }
 
@@ -671,32 +817,34 @@ struct ConversationView: View {
         FeedbackRegion(value: status, active: feedbackActive) { held, live in
             switch held {
             case let .failed(catalogError):
-                HStack(spacing: 6) {
-                    Text("模型列表加载失败：\(catalogError)")
-                        .foregroundStyle(!live || catalog?.models.isEmpty == false ? palette.fg3 : palette.danger)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                NoticeBar(
+                    tone: live && catalog?.models.isEmpty != false ? .danger : .neutral,
+                    symbol: "exclamationmark.circle",
+                    text: String(localized: "模型列表加载失败：\(catalogError)"),
+                    floating: true
+                ) {
                     if live, !catalogLoading {
                         Button("重试") {
                             guard catalogStatus == held else { return }
                             Task { await loadCatalog(reload: true) }
                         }.buttonStyle(ChipButtonStyle())
                     }
-                    Spacer()
                 }
-                .font(.riffet(size: S(12)))
                 .transition(ComposerMotion.insert)
             case .empty:
-                HStack(spacing: 6) {
-                    Text("没有可用模型").foregroundStyle(palette.fg3)
+                NoticeBar(
+                    tone: .neutral,
+                    symbol: "exclamationmark.triangle",
+                    text: String(localized: "没有可用模型"),
+                    floating: true
+                ) {
                     if live, !catalogLoading {
                         Button("重试") {
                             guard catalogStatus == held else { return }
                             Task { await loadCatalog(reload: true) }
                         }.buttonStyle(ChipButtonStyle())
                     }
-                    Spacer()
                 }
-                .font(.riffet(size: S(12)))
                 .transition(ComposerMotion.insert)
             }
         }
@@ -996,7 +1144,6 @@ private struct ChatMotion<Content: View>: View {
 
     private struct Key: Equatable {
         let layout: ChatLayout
-        let interaction: String?
         let goal: Bool
         let todos: Bool
         let uncertain: [String]
@@ -1011,7 +1158,6 @@ private struct ChatMotion<Content: View>: View {
     var body: some View {
         let key = Key(
             layout: layout,
-            interaction: workbench.interaction?.id,
             goal: workbench.goal != nil,
             todos: !workbench.todos.isEmpty,
             uncertain: workbench.uncertain.map(\.id),

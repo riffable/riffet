@@ -13,9 +13,10 @@ import riffet.ui.page.LocalTightTabletopDock
 import riffet.ui.page.TabletopInputModal
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.MaterialTheme
+import riffet.ui.design.floatingShadow
 import riffet.ui.page.PageBarAction
-import riffet.ui.page.snackbarBottomBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -174,6 +175,7 @@ import riffet.shared.DownloadCenter
 import riffet.shared.downloadsSupported
 import androidx.compose.runtime.CompositionLocalProvider
 
+import riffet.ui.timeline.PENDING_INTERACTION_KEY
 import riffet.ui.timeline.TimelineGrouping
 import riffet.ui.timeline.TimelineLayout
 import riffet.ui.timeline.TimelineRhythm
@@ -782,10 +784,18 @@ fun SessionScreen(
             L10n.requiredActionTitle(it.reason, it.target, "") != null
     } == true
     val interactionCard = interaction?.takeUnless { (hasRequiredAction || blockage != null) && it.actions.isEmpty() }
+    val visibleBlockage = blockage?.takeUnless { wait ->
+        wait.operation == "release_input" && wait.target?.runId != null && wait.deadline == null &&
+            wait.actions.isNotEmpty() && wait.actions.all { it.kind == "check-status" && it.token.isNotBlank() }
+    }
+    var composerLocalError by remember(current.id) { mutableStateOf<String?>(null) }
+    val composerError = composerLocalError ?: sendState.error
     // Reading on moves the composer out of the way, in a tab with the bar under it (the shell's), else on its own.
     val scrollAway = riffet.ui.page.LocalScrollAway.current ?: riffet.ui.page.rememberScrollAway()
     val navigationBars = WindowInsets.navigationBars
-    ComposerStays(scrollAway, holding = interactionCard != null || blockage != null)
+    // Keep the composer and above-dock overlay pinned while a blockage or send error sits above the dock.
+    // A pending InteractionCard lives inside the scrollable transcript tail, so scroll-away stays natural.
+    ComposerStays(scrollAway, holding = visibleBlockage != null || composerError != null)
     LaunchedEffect(scrollAway, current.id) { scrollAway.show() }
     val connectionMessage = status?.connection?.takeIf { it.state == "failed" || it.state == "conflict" }?.let {
         it.message ?: stringResource(Res.string.session_connection_failed)
@@ -871,10 +881,7 @@ fun SessionScreen(
         .filter { blockage == null || it.value.kind == "connection" || it.value.kind == "history" }
         .sortedWith(compareBy({ !it.current }, { noticeSeverity(it.value.tone) }))
         .take(1)
-    var persistentEntered by remember(store, current.id) { mutableStateOf(false) }
-    var floatingEntered by remember(store, current.id) { mutableStateOf(false) }
-    val persistentBanners = presentedBanners.filter { it.value.kind != "notice" }
-    val floatingBanners = presentedBanners.filter { it.value.kind == "notice" }
+    var bannersEntered by remember(store, current.id) { mutableStateOf(false) }
     @Composable fun banner(entry: VisibleFeedback<SessionBanner>) {
         rememberResourceEnvironment()
         val liveEntry = if (entry.current) bannerSource.firstOrNull { it.key == entry.key }?.value else null
@@ -914,6 +921,8 @@ fun SessionScreen(
             title = shown.title,
             action = actionText,
             onAction = onAction,
+            background = LocalRiffetSurfaces.current.floating,
+            modifier = Modifier.floatingShadow(RoundedCornerShape(designMetrics.groupRadius)),
             maxLines = 3,
             onOverflow = { overflow = it },
         )
@@ -1050,6 +1059,10 @@ fun SessionScreen(
                     layout(viewport.width, viewport.height) { viewport.place(0, 0) }
                 }
             }
+            val scaffoldDensity = LocalDensity.current
+            var bottomBarHeight by remember(current.id) { mutableStateOf(0.dp) }
+            var topNoticeHeight by remember(current.id) { mutableStateOf(0.dp) }
+            var floatingAboveHeight by remember(current.id) { mutableStateOf(0.dp) }
             RiffetPageScaffold(
                 modifier = scaffoldModifier,
                 floatingBottomBar = true,
@@ -1063,6 +1076,8 @@ fun SessionScreen(
                 // The transcript defers its rows itself, and the composer and its overlays stay in place.
                 deferBody = false,
                 topBar = {
+                    // Fixed header only; session/connection/backend notices float in `overlay`
+                    // so `chromePadding.top` never changes when notices appear or dismiss.
                     if (smallWindow && !findOpen) {
                         Row(
                             Modifier.fillMaxWidth().height(designMetrics.barHeight).padding(horizontal = designMetrics.controlInset / 2),
@@ -1072,7 +1087,7 @@ fun SessionScreen(
                             Text(current.shownTitle, style = LocalRiffetTypography.current.barTitle, color = colors.fg,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
-                    } else Column {
+                    } else {
                         val serverBadge by remember(store, current.id) {
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
@@ -1089,68 +1104,22 @@ fun SessionScreen(
                             serverBadge = serverBadge,
                             projectLine = projectLine,
                         )
-
-                        WaitingStrip(session = current, roster = roster, status = status, blockage = blockage, scope = store to current.id, visible = feedbackVisible,
-                            cardShown = interactionCard != null, onOpenAgentSettings = onOpenAgentSettings, onSync = store::retry)
-
-                        androidx.compose.runtime.key(store, current.id) {
-                            Reveal(persistentBanners.takeIf { it.isNotEmpty() }, onEnteredChanged = { persistentEntered = it }) { banners ->
-                                Column(
-                                    Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                    verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
-                                ) {
-                                    banners.forEach { entry -> FeedbackVisible(entry, persistentEntered) { banner(entry) } }
-                                }
-                            }
-                        }
                     }
                 },
                 bottomBar = {
                     val tightDock = LocalTightTabletopDock.current
+                    // Persistent dock only (measured in `chromePadding.bottom`): compact WorkflowRunCard + Composer.
+                    // BlockageNotice and Composer errors float in `overlay`; InteractionCard lives at the transcript tail.
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
-                    Column(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).snackbarBottomBar()
-                        // Inside a tab the bar sits under the composer.
-                        .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current)) {
-                        // The agent's question or approval, rendered as controls on the conversation rather than
-                        // sent to the terminal. Above the composer because answering is what unblocks the run.
-                        Reveal(interactionCard) { pending ->
-                            InteractionCard(
-                                interaction = pending,
-                                connected = connection is RiffetConnectionState.Live ||
-                                    connection is RiffetConnectionState.Connecting,
-                                onRespond = { response ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    store.respondInteraction(response)
-                                },
-                                onSync = { store.syncInteraction() },
-                                onExtend = { interactionId -> store.extendInteraction(interactionId) },
-                                onOpenTerminal = openSessionTerminal,
-                                compactDock = tightDock || smallWindow,
-                            )
-                        }
-                        blockage?.takeUnless { wait ->
-                            wait.operation == "release_input" && wait.target?.runId != null && wait.deadline == null &&
-                                wait.actions.isNotEmpty() && wait.actions.all { it.kind == "check-status" && it.token.isNotBlank() }
-                        }?.let { wait ->
-                            androidx.compose.runtime.key(wait.id) {
-                                BlockageNotice(
-                                    blockage = wait, pending = blockagePending, enabled = connection is RiffetConnectionState.Live,
-                                    modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                    terminalToken = control?.terminalBinding?.let { "${it.terminalId}:${it.terminalEpoch}" },
-                                    onOpenTerminal = control?.terminalBinding?.let { binding -> onOpenTerminal?.let { open -> {
-                                        if (store.control.value?.blockage == wait && store.control.value?.terminalBinding == binding) open(binding.terminalId)
-                                    } } },
-                                    onAction = { action -> scope.launch {
-                                        try { store.runBlockageAction(wait, action) }
-                                        catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
-                                    } },
-                                )
-                            }
-                        }
-
-                        // The composer is always mounted, even while the stream is down: a draft is still useful,
-                        // and the send button reports the disconnected state instead of disappearing.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .wrapContentWidth()
+                            .widthIn(max = readingWidth)
+                            .onSizeChanged { bottomBarHeight = with(scaffoldDensity) { it.height.toDp() } }
+                            // Inside a tab the bar sits under the composer.
+                            .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
+                    ) {
                         workflowState?.activeRun?.let { activeRun ->
                             WorkflowRunCard(
                                 run = activeRun,
@@ -1161,6 +1130,8 @@ fun SessionScreen(
                                 ),
                             )
                         }
+                        // The composer is always mounted, even while the stream is down: a draft is still useful,
+                        // and the send button reports the disconnected state instead of disappearing.
                         Composer(
                             store = store,
                             session = current,
@@ -1239,6 +1210,7 @@ fun SessionScreen(
                             toolsSummary = if (toolsShown) toolsSummary(toolGroups, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null) else null,
                             onOpenTools = if (toolsShown) ({ toolsFromSettings = false; sheet = SessionSheet.Tools }) else null,
                             toolsEnabled = writeBlocked == null,
+                            onLocalErrorChanged = { composerLocalError = it },
                             capabilities = capabilities,
                             // Durable sends auto-resume hibernated/offline runtimes on the server (matching web NativeSession.tsx).
                             acceptsMessages = !remoteOffline,
@@ -1276,18 +1248,67 @@ fun SessionScreen(
                 },
                 overlay = { chromePadding ->
                     // Above the recorded transcript, so their material frosts the rows beneath them.
-                    AnimatedVisibility(visible = entered && visible.isNotEmpty(), modifier = Modifier.fillMaxSize(),
-                        enter = pageMotion.reveal(), exit = pageMotion.conceal()) {
-                        Box(Modifier.fillMaxSize()) {
-                            HistoryPill(
-                                error = historyError ?: newerHistoryError,
-                                onRetry = {
-                                    if (historyError != null) store.retryHistory() else store.retryNewerHistory()
-                                },
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = chromePadding.calculateTopPadding() + 8.dp),
-                                syncing = cachedAt != null,
-                                loading = loadingHistory || loadingNewerHistory,
-                            )
+                    // Top notices and above-dock overlays float without resizing `chromePadding`.
+                    Box(Modifier.fillMaxSize().padding(chromePadding)) {
+                        // Top floating overlay: session/connection/history/profile/runtime/startup notices + HistoryPill.
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .widthIn(max = readingWidth)
+                                .fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { topNoticeHeight = with(scaffoldDensity) { it.height.toDp() } },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (!(smallWindow && !findOpen)) {
+                                    WaitingStrip(
+                                        session = current,
+                                        roster = roster,
+                                        status = status,
+                                        blockage = blockage,
+                                        scope = store to current.id,
+                                        visible = feedbackVisible,
+                                        cardShown = interactionCard != null,
+                                        onOpenAgentSettings = onOpenAgentSettings,
+                                        onSync = store::retry,
+                                        floating = true,
+                                    )
+                                }
+                                androidx.compose.runtime.key(store, current.id) {
+                                    Reveal(presentedBanners.takeIf { it.isNotEmpty() }, onEnteredChanged = { bannersEntered = it }) { banners ->
+                                        Column(
+                                            Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                            verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
+                                        ) {
+                                            banners.forEach { entry -> FeedbackVisible(entry, bannersEntered) { banner(entry) } }
+                                        }
+                                    }
+                                }
+                            }
+                            if (entered && visible.isNotEmpty()) {
+                                HistoryPill(
+                                    error = historyError ?: newerHistoryError,
+                                    onRetry = {
+                                        if (historyError != null) store.retryHistory() else store.retryNewerHistory()
+                                    },
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    syncing = cachedAt != null,
+                                    loading = loadingHistory || loadingNewerHistory,
+                                )
+                            }
+                        }
+
+                        // Turn navigator at TopEnd when transcript is visible, below any top floating notices.
+                        AnimatedVisibility(
+                            visible = entered && visible.isNotEmpty(),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = topNoticeHeight + 4.dp, end = 8.dp),
+                            enter = pageMotion.reveal(),
+                            exit = pageMotion.conceal(),
+                        ) {
                             TurnNavigator(
                                 ticks = ticks,
                                 activeIndex = activeTurnIndex,
@@ -1305,28 +1326,107 @@ fun SessionScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.align(Alignment.TopEnd).padding(top = chromePadding.calculateTopPadding() + 4.dp, end = 8.dp),
                                 scrolling = listState.isScrollInProgress,
                             )
+                        }
+
+                        // Above-dock floating overlay: BlockageNotice + transient Composer error notices.
+                        // Anchored above `chromePadding.bottom` and NEVER counted in `chromePadding.bottom`.
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .widthIn(max = readingWidth)
+                                .fillMaxWidth()
+                                .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) }
+                                .onSizeChanged { floatingAboveHeight = with(scaffoldDensity) { it.height.toDp() } },
+                        ) {
+                            Reveal(visibleBlockage) { wait ->
+                                androidx.compose.runtime.key(wait.id) {
+                                    BlockageNotice(
+                                        blockage = wait,
+                                        pending = blockagePending,
+                                        enabled = connection is RiffetConnectionState.Live,
+                                        modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                        floating = true,
+                                        terminalToken = control?.terminalBinding?.let { "${it.terminalId}:${it.terminalEpoch}" },
+                                        onOpenTerminal = control?.terminalBinding?.let { binding -> onOpenTerminal?.let { open -> {
+                                            if (store.control.value?.blockage == wait && store.control.value?.terminalBinding == binding) open(binding.terminalId)
+                                        } } },
+                                        onAction = { action -> scope.launch {
+                                            try { store.runBlockageAction(wait, action) }
+                                            catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                                        } },
+                                    )
+                                }
+                            }
+                            Reveal(composerError) { message ->
+                                FloatingComposerErrorNotice(
+                                    message = message,
+                                    modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
+                                )
+                            }
+                        }
+
+                        // Bottom-end floating pills: offscreen confirmation recall pill + JumpToLatest.
+                        // Offset upward by `floatingAboveHeight` so they never collide with BlockageNotice / errors.
+                        AnimatedVisibility(
+                            visible = entered && visible.isNotEmpty(),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 8.dp, bottom = floatingAboveHeight + 4.dp)
+                                // Down to the edge the composer left: the way back to it.
+                                .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) },
+                            enter = pageMotion.reveal(),
+                            exit = pageMotion.conceal(),
+                        ) {
                             val awayFromTail by remember(follow, listState, hasNewerHistory) {
                                 derivedStateOf { (!follow.following && listState.canScrollForward) || hasNewerHistory }
                             }
-                            JumpToLatest(
-                                visible = awayFromTail,
-                                unread = follow.unread,
-                                onClick = {
-                                    activeFocus = null
-                                    latestJump++
-                                    store.jumpToLatest()
-                                    follow.resume()
-                                    // Asked for the newest line: the composer comes back with it.
-                                    scrollAway.show()
-                                },
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(chromePadding).padding(end = 8.dp, bottom = 4.dp)
-                                    // Down to the edge the composer left: the way back to it.
-                                    .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) },
-                            )
+                            val interactionOffscreen by remember(listState, follow, hasNewerHistory, scaffoldDensity) {
+                                derivedStateOf {
+                                    if (hasNewerHistory) true
+                                    else if (follow.following) false
+                                    else {
+                                        val info = listState.layoutInfo
+                                        val items = info.visibleItemsInfo
+                                        val floatingAbovePx = with(scaffoldDensity) { floatingAboveHeight.roundToPx() }
+                                        val unobstructedBottom = info.viewportEndOffset - info.afterContentPadding - floatingAbovePx
+                                        items.isNotEmpty() && items.none { item ->
+                                            unobstructedBottom > 0 &&
+                                                item.key == PENDING_INTERACTION_KEY &&
+                                                item.offset < unobstructedBottom &&
+                                                item.offset + item.size > 0
+                                        }
+                                    }
+                                }
+                            }
+                            val jumpToTail: () -> Unit = {
+                                activeFocus = null
+                                latestJump++
+                                store.jumpToLatest()
+                                follow.resume()
+                                // Asked for the newest line / pending card: the composer comes back with it.
+                                scrollAway.show()
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                PendingConfirmationPill(
+                                    visible = interactionCard != null && interactionOffscreen,
+                                    onClick = jumpToTail,
+                                )
+                                JumpToLatest(
+                                    visible = awayFromTail,
+                                    unread = follow.unread,
+                                    onClick = jumpToTail,
+                                )
+                            }
                         }
+
+                        // Keep snackbars above both persistent bottomBar and any above-dock floating notices.
+                        SnackbarClearance(height = bottomBarHeight + floatingAboveHeight)
                     }
                 },
             ) { chromePadding ->
@@ -1382,10 +1482,29 @@ fun SessionScreen(
                             }
 
                         TranscriptBody.EMPTY ->
-                            TranscriptMessage(
-                                modifier = Modifier.fillMaxSize().padding(chromePadding),
-                                title = stringResource(Res.string.session_no_messages),
-                            )
+                            Column(Modifier.fillMaxSize().padding(chromePadding)) {
+                                TranscriptMessage(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    title = stringResource(Res.string.session_no_messages),
+                                )
+                                interactionCard?.let { pending ->
+                                    Box(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = readingWidth).fillMaxWidth()) {
+                                        InteractionCard(
+                                            interaction = pending,
+                                            connected = connection is RiffetConnectionState.Live ||
+                                                connection is RiffetConnectionState.Connecting,
+                                            onRespond = { response ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                store.respondInteraction(response)
+                                            },
+                                            onSync = { store.syncInteraction() },
+                                            onExtend = { interactionId -> store.extendInteraction(interactionId) },
+                                            onOpenTerminal = openSessionTerminal,
+                                            compactDock = smallWindow,
+                                        )
+                                    }
+                                }
+                            }
 
                         TranscriptBody.ENTERING -> Box(Modifier.fillMaxSize())
 
@@ -1441,6 +1560,26 @@ fun SessionScreen(
                                 } else {
                                     null
                                 },
+                                trailingContent = if (!hasNewerHistory) interactionCard?.let { pending ->
+                                    {
+                                        // Scheme A: pending approval/question card lives at the end of the
+                                        // transcript rather than inflating `chromePadding.bottom` or covering prose.
+                                        InteractionCard(
+                                            interaction = pending,
+                                            connected = connection is RiffetConnectionState.Live ||
+                                                connection is RiffetConnectionState.Connecting,
+                                            onRespond = { response ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                                store.respondInteraction(response)
+                                            },
+                                            onSync = { store.syncInteraction() },
+                                            onExtend = { interactionId -> store.extendInteraction(interactionId) },
+                                            onOpenTerminal = openSessionTerminal,
+                                            compactDock = smallWindow,
+                                            inTranscript = true,
+                                        )
+                                    }
+                                } else null,
                                 onReachTop = store::loadOlder,
                                 reachTopKey = remember(loadingHistory, history?.hasMore, history?.cursor, historyError) {
                                     listOf(loadingHistory, history?.hasMore, history?.cursor, historyError)
@@ -1460,19 +1599,6 @@ fun SessionScreen(
                                 onJumpToPos = store::jumpTo,
                                 onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
-                            }
-                        }
-                    }
-                }
-                // Transient provider notices float over the transcript without resizing its viewport.
-                Box(Modifier.fillMaxSize().padding(top = chromePadding.calculateTopPadding())) {
-                    androidx.compose.runtime.key(store, current.id) {
-                        Reveal(floatingBanners.takeIf { it.isNotEmpty() }, Modifier.align(Alignment.TopCenter), onEnteredChanged = { floatingEntered = it }) { banners ->
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
-                            ) {
-                                banners.forEach { entry -> FeedbackVisible(entry, floatingEntered) { banner(entry) } }
                             }
                         }
                     }
@@ -1831,6 +1957,7 @@ private fun WaitingStrip(
     cardShown: Boolean,
     onOpenAgentSettings: ((Boolean) -> Unit)?,
     onSync: () -> Unit,
+    floating: Boolean = false,
 ) {
     val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown &&
         (blockage == null || it.reason != "terminal") }
@@ -1870,7 +1997,7 @@ private fun WaitingStrip(
                 retained.forEach { entry ->
                     val current = entry.current && waiting && entry.key == key
                     FeedbackVisible(entry, entered) {
-                        WaitingRow(entry.value, action.takeIf { current }, current)
+                        WaitingRow(entry.value, action.takeIf { current }, current, floating = floating)
                     }
                 }
             }
@@ -1881,8 +2008,9 @@ private fun WaitingStrip(
 private data class WaitingContent(val label: String?, val text: String?)
 
 @Composable
-private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean) {
+private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean, floating: Boolean = false) {
     val metrics = LocalInterfaceStyle.current.metrics
+    val surfaces = LocalRiffetSurfaces.current
     val fallbackTitle = stringResource(Res.string.session_waiting_for_you)
     val heading = if (current || content.label != null) content.label ?: fallbackTitle else null
     val message = content.text ?: heading ?: fallbackTitle
@@ -1894,6 +2022,8 @@ private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>
             kind = if (current) SettingsNoticeKind.WARNING else SettingsNoticeKind.INFO,
             action = action?.first,
             onAction = action?.second,
+            background = if (floating) surfaces.floating else surfaces.card,
+            modifier = if (floating) Modifier.floatingShadow(RoundedCornerShape(metrics.groupRadius)) else Modifier,
             maxLines = 3,
         )
     }

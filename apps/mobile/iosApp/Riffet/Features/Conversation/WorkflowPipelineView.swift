@@ -89,7 +89,7 @@ struct WorkflowRunCardView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
         Button(action: onOpen) {
-            HStack(spacing: 10) {
+            HStack(spacing: RiffetMetrics.floatingGap) {
                 if run.status == .running {
                     // perf-rules: allow 仅 running 分支渲染，结束即移除
                     ProgressView().controlSize(.small).frame(width: 18, height: 18)
@@ -99,38 +99,41 @@ struct WorkflowRunCardView: View {
                         .foregroundStyle(statusColor)
                         .frame(width: 18, height: 18)
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(run.plan.name.isEmpty ? "Workflow" : run.plan.name)
-                            .riffetFont(.label, weight: .medium)
-                            .foregroundStyle(palette.fg)
-                            .lineLimit(1)
-                        Text("\(completedSteps)/\(totalSteps)")
-                            .riffetFont(.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(palette.fg3)
-                    }
-                    Text(statusText)
-                        .riffetFont(.caption)
-                        .foregroundStyle(statusColor)
-                }
+                Text(run.plan.name.isEmpty ? "Workflow" : run.plan.name)
+                    .riffetFont(.label, weight: .medium)
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(1)
+                Text("\(completedSteps)/\(totalSteps)")
+                    .riffetFont(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.fg3)
+                    .fixedSize()
                 Spacer(minLength: 4)
                 if waitingCount > 0 {
                     Text(String(localized: "等你确认", bundle: .riffet))
                         .riffetFont(.caption, weight: .medium)
                         .foregroundStyle(palette.warning)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, RiffetMetrics.floatingGap)
                         .padding(.vertical, RiffetMetrics.floatingGap / 4)
                         .background(palette.warningSoft, in: Capsule())
+                } else if !statusText.isEmpty {
+                    Text(statusText)
+                        .riffetFont(.caption)
+                        .foregroundStyle(statusColor)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 Image(systemName: "chevron.right")
                     .riffetFont(.caption)
                     .foregroundStyle(palette.fg3)
             }
+            .frame(minHeight: RiffetMetrics.hitTarget)
             .padding(.horizontal, RiffetMetrics.groupInset)
-            .padding(.vertical, RiffetMetrics.groupGap)
-            .background(palette.bgMuted, in: shape)
-            .overlay(shape.strokeBorder(waitingCount > 0 ? palette.warning.opacity(0.45) : palette.line, lineWidth: 1))
+            .contentShape(Rectangle())
+            .dockSurface()
+            .overlay(shape.strokeBorder(waitingCount > 0 ? palette.warning.opacity(0.45) : .clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

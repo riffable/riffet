@@ -52,6 +52,7 @@
     <string name="session_jump_messages">跳到消息</string>
     <string name="session_jump_latest_unread">有新内容，回到最新</string>
     <string name="session_jump_latest">回到最新</string>
+    <string name="session_pending_confirmation_pill">需要确认 · 查看</string>
     <string name="session_history_sync_failed">历史同步失败</string>
     <string name="session_older_failed">更早消息加载失败</string>
     <string name="session_working">正在处理</string>

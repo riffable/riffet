@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -225,41 +226,34 @@ internal fun WorkflowRunCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = metrics.controlHeight)
             .clip(shape)
             .background(colors.bgMuted)
             .border(1.dp, if (waitingCount > 0) colors.warning.copy(alpha = 0.45f) else colors.lineSoft, shape)
             .clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (run.status == WorkflowStatus.RUNNING) {
             RiffetProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
         } else {
             Icon(RiffetIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp), tint = statusColor)
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = run.plan.name.ifBlank { "Workflow" },
-                    style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = colors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    text = "$completed/$total",
-                    style = type.caption.copy(fontFeatureSettings = "tnum"),
-                    color = colors.fg3,
-                    maxLines = 1,
-                )
-            }
-            val meta = listOfNotNull(statusText.takeIf { it.isNotEmpty() }, elapsed).joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Text(text = meta, style = type.caption, color = statusColor, maxLines = 1)
-            }
-        }
+        Text(
+            text = run.plan.name.ifBlank { "Workflow" },
+            style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
+            color = colors.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "$completed/$total",
+            style = type.caption.copy(fontFeatureSettings = "tnum"),
+            color = colors.fg3,
+            maxLines = 1,
+        )
         if (waitingCount > 0) {
             Box(
                 modifier = Modifier
@@ -271,7 +265,13 @@ internal fun WorkflowRunCard(
                     text = stringResource(Res.string.wf_status_waiting),
                     style = type.caption.copy(fontWeight = FontWeight.Medium),
                     color = colors.warning,
+                    maxLines = 1,
                 )
+            }
+        } else {
+            val meta = listOfNotNull(statusText.takeIf { it.isNotEmpty() }, elapsed).joinToString(" · ")
+            if (meta.isNotEmpty()) {
+                Text(text = meta, style = type.caption, color = statusColor, maxLines = 1)
             }
         }
         Icon(RiffetIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.fg3)

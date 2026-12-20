@@ -228,6 +228,8 @@ enum RowSource {
     case working(WorkingSpec)
     /// A line of text on an otherwise empty transcript ("还没有消息", "正在启动…").
     case empty(String)
+    /// Pending approval/question/plan review card hosted in the scrollable transcript tail.
+    case interaction(height: CGFloat)
     case bottom
 }
 
@@ -330,6 +332,8 @@ struct RowBuilder {
         switch source {
         case .bottom:
             return RowLayout(height: 16, fragments: [])
+        case let .interaction(height):
+            return RowLayout(height: max(1, height), fragments: [])
         case let .empty(message):
             let line = TextLayout(text.plain(message, size: 13, color: style.color(\.fg4)), width: w)
             fragments.append(Fragment(frame: CGRect(x: x + (w - line.size.width) / 2, y: 120, width: line.size.width, height: line.size.height), kind: .text(line, selectable: false)))

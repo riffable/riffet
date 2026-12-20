@@ -258,7 +258,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             collection.alwaysBounceVertical = true
             collection.keyboardDismissMode = .interactive
             // A tap on the transcript also puts the composer away; buttons and links in the rows still get the tap.
-            let dismissTap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard))
+            let dismissTap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboard(_:)))
             dismissTap.cancelsTouchesInView = false
             dismissTap.delegate = self
             collection.addGestureRecognizer(dismissTap)
@@ -734,6 +734,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         func update(_ value: ConversationTranscriptList, environment: EnvironmentValues) {
             guard active else { return }
             let resumedTail = value.followsTail && !configuration.followsTail
+            let approvalChanged = value.currentApprovalID != configuration.currentApprovalID
             configuration = value
             // The opaque NavigationStack authority is part of EnvironmentValues. Preserve it
             // along with presentation, appearance, locale and all other parent environment.
@@ -777,18 +778,31 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             if !sameRows || requestChanged || resumedTail || appliedEnvironmentRevision != environmentRevision || !viewportChanged.isEmpty {
                 applyLatestRows()
                 collection.setNeedsLayout()
+            } else if approvalChanged {
+                queuePosition()
             }
         }
 
-        /// Only the composer raises the keyboard; transcript text is read-only, so its selection is left alone.
+        /// Only the composer (or an inline interaction field) raises the keyboard; transcript text is read-only.
         private var keyboardVisible = false
         private var tapBegan: TimeInterval = 0
         @objc private func keyboardWillShow() { keyboardVisible = true }
         @objc private func keyboardWillHide() { keyboardVisible = false }
         /// A long press selects text, so only a short tap counts.
-        @objc private func dismissKeyboard() {
+        @objc private func dismissKeyboard(_ recognizer: UITapGestureRecognizer) {
             guard keyboardVisible, ProcessInfo.processInfo.systemUptime - tapBegan < 0.35 else { return }
+            let point = recognizer.location(in: collection)
+            if let hit = collection.hitTest(point, with: nil), Self.isEditableInput(hit, inside: collection) { return }
             collection.window?.endEditing(true)
+        }
+        private static func isEditableInput(_ view: UIView, inside root: UIView) -> Bool {
+            var cursor: UIView? = view
+            while let current = cursor, current !== root {
+                if current is UITextField { return true }
+                if let textView = current as? UITextView, textView.isEditable { return true }
+                cursor = current.superview
+            }
+            return false
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             tapBegan = touch.timestamp
@@ -1195,22 +1209,30 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
 
         private func position() -> Position {
             let remaining = max(0, maximumOffset - collection.contentOffset.y)
-            var approvalVisible = false
-            if let id = configuration.currentApprovalID, let path = dataSource.indexPath(for: id), let frame = collection.layoutAttributesForItem(at: path)?.frame, frame.height > 0 {
-                let insets = collection.adjustedContentInset
-                let viewport = CGRect(x: collection.contentOffset.x, y: collection.contentOffset.y + insets.top, width: collection.bounds.width, height: max(0, collection.bounds.height - insets.top - insets.bottom))
-                let intersection = frame.intersection(viewport)
-                approvalVisible = !intersection.isNull && intersection.height / frame.height >= 0.1
-            }
             let insets = collection.adjustedContentInset
-            let viewport = max(0, collection.bounds.height - insets.top - insets.bottom)
+            let readableHeight = max(0, collection.bounds.height - insets.top - insets.bottom)
+            var approvalVisible = false
+            if let id = configuration.currentApprovalID,
+               let path = dataSource.indexPath(for: id),
+               collection.indexPathsForVisibleItems.contains(path),
+               let frame = collection.layoutAttributesForItem(at: path)?.frame,
+               frame.height > 0 {
+                let readable = CGRect(
+                    x: collection.contentOffset.x,
+                    y: collection.contentOffset.y + insets.top,
+                    width: collection.bounds.width,
+                    height: readableHeight
+                )
+                let intersection = frame.intersection(readable)
+                approvalVisible = !intersection.isNull && intersection.height >= min(frame.height * 0.15, 24)
+            }
             // Not before the first positioning or while a prepended page is still awaiting anchor restoration.
             let settled = initiallyPositioned && pendingRequest == nil && pendingAlignment == nil
-                && !applyingSnapshot && readingAnchor == nil && !deferredRows && !needsSnapshot && viewport > 0
-            let nearTop = settled && collection.contentOffset.y + insets.top <= Self.olderPrefetchScreens * viewport
+                && !applyingSnapshot && readingAnchor == nil && !deferredRows && !needsSnapshot && readableHeight > 0
+            let nearTop = settled && collection.contentOffset.y + insets.top <= Self.olderPrefetchScreens * readableHeight
             // Until then it reads as the bottom, where it starts: reporting the top first flipped the page
             // into history and back, which changed every process row's revision on open.
-            let positioned = initiallyPositioned && viewport > 0
+            let positioned = initiallyPositioned && readableHeight > 0
             return Position(nearBottom: !positioned || remaining < 80, atBottom: !positioned || remaining <= 2, approvalVisible: approvalVisible, topKey: nearTop ? appliedTopKey : nil)
         }
 

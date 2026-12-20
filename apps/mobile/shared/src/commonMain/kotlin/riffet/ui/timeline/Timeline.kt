@@ -106,6 +106,9 @@ import riffet.shared.NativeFeature
  *   growing) re-pins the list to the bottom while the reader is following it.
  * @param onToggleProcess folds or unfolds one turn's process block.
  */
+/** LazyColumn item key for a pending interaction card pinned at the end of the transcript. */
+internal const val PENDING_INTERACTION_KEY = "timeline-pending-interaction"
+
 @Composable
 internal fun Timeline(
     layout: TimelineLayout,
@@ -120,6 +123,8 @@ internal fun Timeline(
     listState: LazyListState = rememberLazyListState(),
     /** Drawn after the last row and scrolled with it — the web's 正在处理 line. */
     footer: (@Composable () -> Unit)? = null,
+    /** Drawn after [footer] at the very end of the transcript (e.g. a pending InteractionCard). */
+    trailingContent: (@Composable () -> Unit)? = null,
     /**
      * Called whenever the reader is within about two screens of the oldest loaded row, or everything
      * fits on one screen, and once after the first rows are drawn. It must be cheap and idempotent.
@@ -174,7 +179,8 @@ internal fun Timeline(
     val opened = remember { booleanArrayOf(false) }
     if (!opened[0] && layout.entries.isNotEmpty()) {
         opened[0] = true
-        if (follow.following && focus == null) state.requestScrollToItem(layout.entries.lastIndex, PAST_THE_END)
+        val end = layout.entries.lastIndex + (if (footer != null) 1 else 0) + (if (trailingContent != null) 1 else 0)
+        if (follow.following && focus == null) state.requestScrollToItem(end, PAST_THE_END)
     }
     val entries by rememberUpdatedState(layout.entries)
     WarmTranscriptViewport(state) { entries }
@@ -444,7 +450,7 @@ internal fun Timeline(
     // Keyed on `following` and `hasNewerHistory` too: when jumping back from an older evicted window,
     // wait for the latest window to land (`!hasNewerHistory`) instead of scrolling to the stale window's
     // bottom and clearing `pin.resuming` prematurely.
-    LaunchedEffect(tail, heldNow, follow.following, hasNewerHistory, visibility) {
+    LaunchedEffect(tail, heldNow, follow.following, hasNewerHistory, visibility, trailingContent != null) {
         if (!follow.following) {
             pin.wasFollowing = false
             pin.resuming = false
@@ -461,26 +467,30 @@ internal fun Timeline(
             snapshotFlow { visibility.active }.first { it }
             if (heldState || entries.isEmpty() || hasNewerHistory) return@LaunchedEffect
         }
-        // Jump to the last entry, then to its end: a long answer is taller than the screen, and
-        // its newest line — not its first — is what the reader is waiting for. `scrollBy` clamps
-        // at the end of the content, so the large delta only means "all the way". A reader's drag
-        // outranks this programmatic scroll and cancels it.
+        // Jump to the last item (including footer / trailing interaction card), then to its end: a
+        // long answer is taller than the screen, and its newest line — not its first — is what the
+        // reader is waiting for. `scrollBy` clamps at the end of the content, so the large delta
+        // only means "all the way". A reader's drag outranks this programmatic scroll and cancels it.
         val last = entries.lastIndex
+        val expectedEnd = last + (if (footer != null) 1 else 0) + (if (trailingContent != null) 1 else 0)
+        if (state.layoutInfo.totalItemsCount <= expectedEnd) {
+            withFrameNanos { } // compose-pitfalls: allow single-frame yield for LazyColumn measure of new tail item
+        }
+        val end = maxOf(expectedEnd, state.layoutInfo.totalItemsCount - 1)
         val lastVisible = state.layoutInfo.visibleItemsInfo.lastOrNull()
         if (pin.resuming) {
             pin.animating = true
             try {
-                // The list's real last item, which is the footer while there is one. A tall answer whose
-                // top is already above the viewport has nowhere to travel to but its end: only the snap
-                // below applies, animating to its start would run backwards.
-                val end = maxOf(last, state.layoutInfo.totalItemsCount - 1)
+                // The list's real last item, which is the footer or trailing card while present. A
+                // tall answer whose top is already above the viewport has nowhere to travel to but
+                // its end: only the snap below applies, animating to its start would run backwards.
                 if (!(lastVisible?.index == end && lastVisible.offset < 0)) state.animateScrollToItemNear(end)
                 state.scrollBy(1_000_000f)
             } finally {
                 pin.animating = false
             }
         } else {
-            if (lastVisible?.index != last) state.scrollToItem(last)
+            if (lastVisible?.index != end) state.scrollToItem(end)
             state.scrollBy(1_000_000f)
         }
         pin.resuming = false
@@ -635,6 +645,11 @@ internal fun Timeline(
         if (footer != null) {
             item(key = "timeline-footer", contentType = "footer") {
                 Box(Modifier.fillMaxWidth()) { footer() }
+            }
+        }
+        if (trailingContent != null) {
+            item(key = PENDING_INTERACTION_KEY, contentType = "interaction") {
+                Box(Modifier.fillMaxWidth().padding(top = metrics.controlInset)) { trailingContent() }
             }
         }
     }

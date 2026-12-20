@@ -1,66 +1,192 @@
 import SwiftUI
 import RiffetKit
 
-/// The cards docked above the composer (mobile.md §9.1), top to bottom: the slash or @ menu, the queue, the
-/// todos, the goal, and the question or approval the agent waits on, which sits against the input. At most
-/// two cards at a time, the question first; each collapses to one line with its own control. The dock lives
-/// in the composer's bottom inset, so its height is part of the transcript's bottom inset.
+/// Persistent cards docked above the composer (mobile.md §9.1): the queue, the todos, and the goal.
+/// At most two cards at a time; each collapses to one line with its own control. The dock lives in the
+/// measured bottom inset so its height contributes to `collection.contentInset.bottom`.
+/// Transient overlays (`ComposerMenuDock`, `ConversationBlockageNotice`, send error feedback) live in
+/// `ConversationAboveDockOverlay` instead so opening or dismissing them never shifts the transcript.
 struct ConversationDock: View {
     let workbench: Workbench
-    let session: Session
     let draft: MessageDraft
-    /// The question or approval waiting for the reader; its answer is recorded in the transcript afterwards.
-    let interaction: NativeInteraction?
-    var openTerminal: (() -> Void)?
-    let onSubmitted: (NativeInteractionResult, NativeInteraction) -> Void
     var capabilities: NativeBackendCapabilities? = nil
+    var slash: NativeSlashCatalog? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
-    var supportsSessionReferences = false
-    @Binding var menu: ComposerMenuToken?
-    let slashKey: String
-    @Binding var slash: ComposerSlashCatalog
-    var extraCommands: [NativeSlashItem] = []
-    let onMenuPicked: () -> Void
 
-    private enum Card { case queue, todos, goal, question }
+    private enum Card { case queue, todos, goal }
 
-    /// The cards that fit, by priority; two at most.
+    /// The persistent cards that fit, by priority; two at most.
     private var shown: [Card] {
         var wanted: [Card] = []
-        if interaction != nil { wanted.append(.question) }
         if !workbench.queued.isEmpty { wanted.append(.queue) }
         if workbench.goal != nil { wanted.append(.goal) }
         if !workbench.todos.isEmpty { wanted.append(.todos) }
         let kept = Set(wanted.prefix(2))
-        return [Card.queue, .todos, .goal, .question].filter(kept.contains)
+        return [Card.queue, .todos, .goal].filter(kept.contains)
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if let menu {
-                ComposerMenuDock(workbench: workbench, source: ComposerMenuSource(key: slashKey, projectID: session.projectId, sessionID: session.id), draft: draft, token: menu,
-                                 allowsFiles: session.agentID != AgentID.chat, allowsSessions: supportsSessionReferences, picked: onMenuPicked,
-                                 mentions: MentionOptions.make(workbench: workbench, session: session), extraCommands: extraCommands, slash: $slash)
-                    .transition(.opacity)
-            }
+        VStack(spacing: RiffetMetrics.floatingGap) {
             ForEach(shown, id: \.self) { card in
                 switch card {
-                case .queue: QueueDockCard(workbench: workbench, draft: draft, capabilities: capabilities, slash: slash.catalog(for: slashKey), supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
+                case .queue: QueueDockCard(workbench: workbench, draft: draft, capabilities: capabilities, slash: slash, supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
                 case .todos: TodosDockCard(entries: workbench.todos)
                 case .goal: if let goal = workbench.goal { GoalDockCard(goal: goal) }
-                case .question:
-                    if let interaction {
-                        // Its own state per question: one folded away does not fold the next.
-                        QuestionDockCard(workbench: workbench, interaction: interaction, sessionID: session.id, openTerminal: openTerminal) { onSubmitted($0, interaction) }
-                            .id(interaction.id)
-                    }
                 }
             }
         }
-        .padding(.horizontal, 12) // design-rules: allow the composer's own side inset, so the cards line up with it
+        .padding(.horizontal, RiffetMetrics.groupGap)
         .riffetAnimation(RiffetMotion.spatial, value: shown.map(String.init(describing:)))
+    }
+}
+
+/// Floating overlay anchored directly above the persistent composer dock (`mobile.md` §9.1, DECISIONS 2026-12-20).
+/// Hosts `/` and `@` autocomplete (`ComposerMenuDock`), session blockage notices, and send/draft errors.
+/// Excluded from `composerHeight` / `contentInset.bottom` so showing or dismissing these never shifts the transcript.
+struct ConversationAboveDockOverlay: View {
+    let workbench: Workbench
+    let session: Session
+    let draft: MessageDraft
+    let blockage: SessionBlockage?
+    var openTerminal: (() -> Void)?
+    var supportsSessionReferences = false
+    let menu: ComposerMenuToken?
+    let slashKey: String
+    @Binding var slash: ComposerSlashCatalog
+    var extraCommands: [NativeSlashItem] = []
+    let onMenuPicked: () -> Void
+    let floatingAbove: ConversationComposerHeight
+    @Environment(\.palette) private var palette
+
+    private var shownBlockage: SessionBlockage? {
+        guard let blockage,
+              blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
+                  || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty })
+        else { return nil }
+        return blockage
+    }
+
+    private var feedbackError: String? { draft.error ?? workbench.sendState.error }
+
+    var body: some View {
+        let blockage = shownBlockage
+        let error = feedbackError
+        let hasContent = menu != nil || blockage != nil || error != nil
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
+        VStack(spacing: 0) {
+            if hasContent {
+                VStack(spacing: RiffetMetrics.floatingGap) {
+                    if let menu {
+                        ComposerMenuDock(
+                            workbench: workbench,
+                            source: ComposerMenuSource(key: slashKey, projectID: session.projectId, sessionID: session.id),
+                            draft: draft, token: menu,
+                            allowsFiles: session.agentID != AgentID.chat,
+                            allowsSessions: supportsSessionReferences,
+                            picked: onMenuPicked,
+                            mentions: MentionOptions.make(workbench: workbench, session: session),
+                            extraCommands: extraCommands,
+                            slash: $slash
+                        )
+                        .riffetFloatingShadow()
+                        .transition(.opacity)
+                    }
+                    if let blockage {
+                        ConversationBlockageNotice(
+                            workbench: workbench, sessionID: session.id,
+                            blockage: blockage, openTerminal: openTerminal
+                        )
+                        .id(blockage.id)
+                        .background(palette.bg, in: shape)
+                        .riffetFloatingShadow()
+                        .riffetTypeBoundary()
+                        .transition(.opacity)
+                    }
+                    if let error {
+                        RiffetNotice(kind: .error, message: error, boxed: true)
+                            .background(palette.bg, in: shape)
+                            .riffetFloatingShadow()
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, RiffetMetrics.groupGap)
+                .padding(.bottom, RiffetMetrics.floatingGap)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { floatingAbove.value = $0 }
+        .onDisappear { floatingAbove.value = 0 }
         .riffetAnimation(RiffetMotion.release, value: menu != nil)
+        .riffetAnimation(RiffetMotion.release, value: blockage?.id)
+        .riffetAnimation(RiffetMotion.release, value: error)
+    }
+}
+
+/// Trailing floating controls anchored above the persistent dock and any floating above-dock overlay.
+/// Reading `floatingAbove` here keeps height changes from invalidating `ConversationView.body`.
+struct ConversationFloatingControls: View {
+    let interactionOffscreen: Bool
+    let showJumpToLatest: Bool
+    let unread: Bool
+    let floatingAbove: ConversationComposerHeight
+    let onScrollToInteraction: () -> Void
+    let onJumpToLatest: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: RiffetMetrics.floatingGap) {
+            if interactionOffscreen {
+                PendingInteractionPill(action: onScrollToInteraction)
+                    .transition(.opacity)
+            }
+            if showJumpToLatest {
+                JumpToLatestButton(
+                    label: unread
+                        ? String(localized: "有新内容，回到最新", bundle: .riffet)
+                        : String(localized: "回到最新", bundle: .riffet),
+                    unread: unread,
+                    action: onJumpToLatest
+                )
+                .accessibilityIdentifier("latestContent")
+                .transition(.opacity)
+            }
+        }
+        .padding(.trailing, RiffetMetrics.pageInset)
+        .padding(.bottom, RiffetMetrics.floatingGap + floatingAbove.value)
+        .riffetAnimation(RiffetMotion.effects, value: interactionOffscreen)
+        .riffetAnimation(RiffetMotion.effects, value: showJumpToLatest)
+        .riffetAnimation(RiffetMotion.release, value: floatingAbove.value)
+    }
+}
+
+/// Warning-accent pill shown when the trailing interaction card is scrolled offscreen.
+struct PendingInteractionPill: View {
+    let action: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let label = String(localized: "等待你处理 · 查看", bundle: .riffet)
+        Button(action: action) {
+            HStack(spacing: RiffetMetrics.floatingGap * 0.75) {
+                Image(systemName: "hand.raised")
+                    .riffetFont(.caption, weight: .semibold)
+                    .foregroundStyle(palette.warning)
+                    .accessibilityHidden(true)
+                Text(label)
+                    .riffetFont(.caption, weight: .medium)
+                    .foregroundStyle(palette.warning)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, RiffetMetrics.chipInset)
+            .frame(minHeight: RiffetMetrics.chipHeight)
+            .background(palette.warningSoft, in: Capsule())
+            .riffetGlass(in: Capsule(), interactive: true)
+            .overlay(Capsule().strokeBorder(palette.warning.opacity(0.45), lineWidth: 1))
+            .frame(minHeight: RiffetMetrics.hitTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("pendingApprovalLink")
     }
 }
 
@@ -101,9 +227,9 @@ private struct DockCard<Header: View, Content: View>: View {
     }
 }
 
-/// A docked card's body: as tall as its rows up to `maxHeight`, scrolling past it. A `ScrollView` under
+/// A card's body: as tall as its rows up to `maxHeight`, scrolling past it. A `ScrollView` under
 /// `.frame(maxHeight:)` takes all of `maxHeight` however few rows it holds, and so does the frame itself.
-private struct DockScroll<Content: View>: View {
+struct DockScroll<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: () -> Content
     var body: some View {
@@ -174,41 +300,6 @@ private struct TodosDockCard: View {
             Label(todoProgress(entries: entries), systemImage: "checklist").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg)
         } content: {
             DockScroll(maxHeight: RiffetMetrics.rowMinHeight * 2) { ConversationTodoList(entries: entries).frame(maxWidth: .infinity, alignment: .leading) }
-        }
-    }
-}
-
-/// The waiting question or approval as the interaction card the transcript used to hold, with a control
-/// that folds it into one line. Its long detail still opens as the card's own sheet.
-private struct QuestionDockCard: View {
-    let workbench: Workbench
-    let interaction: NativeInteraction
-    let sessionID: String
-    var openTerminal: (() -> Void)?
-    let onSubmitted: (NativeInteractionResult) -> Void
-    @State private var expanded = true
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        if expanded {
-            InteractionCardView(workbench: workbench, interaction: interaction, sessionID: sessionID, openTerminal: openTerminal,
-                                onSubmitted: onSubmitted, onCollapse: { expanded = false })
-                .id("approval." + interaction.id)
-                .background(palette.bg, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
-                .accessibilityIdentifier("dockedInteraction")
-        } else {
-            Button { expanded = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "hand.raised").riffetFont(.label, weight: .regular).foregroundStyle(palette.warning)
-                    Text(interaction.title.isEmpty ? String(localized: "等待你处理", bundle: .riffet) : interaction.title)
-                        .riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up").riffetFont(.caption, weight: .semibold).foregroundStyle(palette.fg4)
-                }
-                .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).padding(.horizontal, RiffetMetrics.groupInset).dockSurface()
-            .accessibilityLabel(String(localized: "等待你处理", bundle: .riffet)).accessibilityIdentifier("pendingApprovalLink")
         }
     }
 }

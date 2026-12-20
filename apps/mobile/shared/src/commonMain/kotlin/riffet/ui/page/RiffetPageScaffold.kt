@@ -122,6 +122,18 @@ internal fun RiffetPageScaffold(
     val hinge = LocalAdaptiveWorkbenchLayout.current?.tabletop?.bounds.takeIf { splitConversation }
     val metrics = LocalInterfaceStyle.current.metrics
     val bars = if (extendSystemBars) systemBarsPadding() else PaddingValues()
+    val coverBars = if (extendSystemBars) {
+        val raw = systemBarsPadding(includeDisplayCutout = false)
+        if (hinge == null) raw
+        // In tabletop split mode, the reading pane ends at `readingHeight` above the hinge/dock,
+        // so it extends under the status/side bars only and must not overhang downward by navBar.
+        else PaddingValues.Absolute(
+            left = raw.calculateLeftPadding(LayoutDirection.Ltr),
+            top = raw.calculateTopPadding(),
+            right = raw.calculateRightPadding(LayoutDirection.Ltr),
+            bottom = 0.dp,
+        )
+    } else null
     val topInset = if (extendSystemBars) WindowInsets.statusBars.getTop(density) else 0
     val bottomInset = if (extendSystemBars) WindowInsets.navigationBars.getBottom(density) else 0
     val ime = WindowInsets.ime
@@ -185,6 +197,7 @@ internal fun RiffetPageScaffold(
             PageScaffoldBody(
                 hingeClip = hinge != null,
                 extendSystemBars = extendSystemBars,
+                coverBars = coverBars,
                 edgeRow = edgeRow,
                 capture = capture,
                 glow = glow,
@@ -197,7 +210,7 @@ internal fun RiffetPageScaffold(
         val floating = overlay?.let { slot ->
             subcompose("overlay") {
                 // The body's frame, so the same insets place controls where they sat inside it.
-                Box(Modifier.fillMaxSize().then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)) {
+                Box(Modifier.fillMaxSize().then(if (coverBars != null) Modifier.coverSystemBars(coverBars) else Modifier)) {
                     val box = this
                     RiffetMaterialWindow { box.slot(insets) }
                 }
@@ -239,6 +252,7 @@ internal val LocalTightTabletopDock = compositionLocalOf { false }
 private fun PageScaffoldBody(
     hingeClip: Boolean,
     extendSystemBars: Boolean,
+    coverBars: PaddingValues?,
     edgeRow: Color,
     capture: MaterialCapture,
     glow: (() -> Color)?,
@@ -251,7 +265,7 @@ private fun PageScaffoldBody(
     val bodyModifier = Modifier
         .then(if (hingeClip) Modifier.clipToBounds() else Modifier)
         .fillMaxSize()
-        .then(if (extendSystemBars) Modifier.coverSystemBars() else Modifier)
+        .then(if (coverBars != null) Modifier.coverSystemBars(coverBars) else Modifier)
         // An opaque page already supplies the base inside the source. Keep the matte for translucent themes.
         .riffetMaterialSource(
             background = LocalRiffetSurfaces.current.page.takeIf { edgeRow.alpha < 1f },

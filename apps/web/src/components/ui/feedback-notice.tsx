@@ -14,7 +14,7 @@ type Tone = ComponentProps<typeof Notice>['tone'];
 export interface FeedbackMessage { id: string; text: string; detail?: string; tone?: Tone; }
 
 /** Always mount the owner, including when its source clears; retained rows contain data, not actions. */
-export function FeedbackNotices({ messages, scope, action, renderMessage, className, noticeClassName, icon, floating, recovered = false }: {
+export function FeedbackNotices({ messages, scope, action, renderMessage, className, noticeClassName, icon, floating, dismissible, recovered = false }: {
   messages: readonly FeedbackMessage[];
   scope: string;
   action?: (message: FeedbackMessage) => ReactNode;
@@ -23,9 +23,12 @@ export function FeedbackNotices({ messages, scope, action, renderMessage, classN
   noticeClassName?: string;
   icon?: ReactNode;
   floating?: boolean;
+  /** Whether a floating row offers a manual dismiss button (defaults to `true` when `floating`). */
+  dismissible?: boolean;
   recovered?: boolean;
 }) {
   // A floating row closed by the reader stays closed while its source holds; if the source clears and returns, it shows again.
+  const canClose = dismissible ?? Boolean(floating);
   const [closed, setClosed] = useState<{ scope: string; ids: readonly string[] }>({ scope, ids: [] });
   const held = closed.scope === scope ? closed.ids.filter(id => messages.some(message => message.id === id)) : [];
   if (closed.scope !== scope || held.length !== closed.ids.length) setClosed({ scope, ids: held });
@@ -34,7 +37,7 @@ export function FeedbackNotices({ messages, scope, action, renderMessage, classN
   return <div className={cn('pointer-events-none flex flex-col gap-2 empty:hidden', className)}>
     {items.map(item => <FeedbackRow key={`${scope}:${item.value.id}`} message={item.value} current={item.current} revision={item.revision}
       onFinished={() => finish(item.value.id)} action={item.current ? action?.(item.value) : undefined}
-      onClose={floating ? () => setClosed(previous => ({ scope, ids: [...(previous.scope === scope ? previous.ids : []), item.value.id] })) : undefined}
+      onClose={canClose ? () => setClosed(previous => ({ scope, ids: [...(previous.scope === scope ? previous.ids : []), item.value.id] })) : undefined}
       renderMessage={renderMessage} floating={floating} recovered={recovered} noticeClassName={noticeClassName} icon={icon} />)}
   </div>;
 }
@@ -73,15 +76,16 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
     const frame = requestAnimationFrame(() => setOpened(true));
     return () => cancelAnimationFrame(frame);
   }, []);
+  const clampFloating = Boolean(floating && !renderMessage);
   useLayoutEffect(() => {
     const element = preview;
-    if (!element || !floating) return;
+    if (!element || !clampFloating) return;
     const measure = () => setOverflow(element.scrollHeight > element.clientHeight);
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [preview, floating, message.text]);
+  }, [preview, clampFloating, message.text]);
   useEffect(() => {
     if (!leaving) return;
     const timer = window.setTimeout(() => finished.current(), 200);
@@ -93,15 +97,18 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
       onFocusCapture={() => setFocusReading(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusReading(false); }}>
       <Notice tone={current || closing ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
         {!current && recovered && <span className="mr-2 text-xs text-fg-3"><Trans>已恢复</Trans></span>}
-        {floating ? <div className="flex min-w-0 items-start gap-2">
+        {clampFloating ? <div className="flex min-w-0 items-start gap-2">
           <div ref={setPreview} className="min-w-0 flex-1 line-clamp-3 whitespace-pre-wrap break-words">{message.text}</div>
           {(overflow || Boolean(message.detail)) && <Button variant="quiet" size="xs" className="-my-0.5 shrink-0" onClick={() => setDetailOpen(true)}><Trans>详情</Trans></Button>}
           {onClose && <Button size="icon-xs" variant="quiet" aria-label={t`关闭通知`} className="size-5 shrink-0" onClick={() => { setClosing(true); setLeaving(true); onClose(); }}><IconX /></Button>}
+        </div> : onClose ? <div className="flex min-w-0 items-start gap-2">
+          <div className="min-w-0 flex-1">{renderMessage ? renderMessage(message, current) : message.text}</div>
+          <Button size="icon-xs" variant="quiet" aria-label={t`关闭通知`} className="size-5 shrink-0" onClick={() => { setClosing(true); setLeaving(true); onClose(); }}><IconX /></Button>
         </div> : renderMessage ? renderMessage(message, current) : message.text}
       </Notice>
     </div>
   </Collapse>
-    {floating && <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
+    {clampFloating && <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
       <DialogContent mobileSheet aria-describedby={undefined}>
         <DialogHeader><DialogTitle><Trans>通知详情</Trans></DialogTitle></DialogHeader>
         <DialogBody>

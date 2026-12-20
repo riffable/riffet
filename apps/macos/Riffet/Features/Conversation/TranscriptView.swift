@@ -13,6 +13,11 @@ struct TranscriptView: View {
     var railHidden = false
     /// Height of the floating composer dock overlaid at the bottom.
     var bottomInset: CGFloat = 0
+    /// Height of floating overlays anchored above the measured dock (offsets bottom chrome without changing scroll insets).
+    var aboveOverlayHeight: CGFloat = 0
+    /// Pending approval, question, or plan review hosted in the scrollable transcript tail.
+    var interaction: NativeInteraction? = nil
+    var openTerminal: (() -> Void)? = nil
     /// Where the overview column reads the list's turns and the one being read.
     var link: TranscriptScrollLink?
     let restoreInput: (Run) -> Void
@@ -22,7 +27,18 @@ struct TranscriptView: View {
     @Environment(\.quoteMessage) private var quote
 
     var body: some View {
-        TranscriptHost(workbench: workbench, sessionId: session.id, projectId: session.projectId, scroll: scroll, actions: actions, railHidden: railHidden, bottomInset: bottomInset)
+        TranscriptHost(
+            workbench: workbench,
+            sessionId: session.id,
+            projectId: session.projectId,
+            scroll: scroll,
+            actions: actions,
+            railHidden: railHidden,
+            bottomInset: bottomInset,
+            aboveOverlayHeight: aboveOverlayHeight,
+            interaction: interaction,
+            openTerminal: openTerminal
+        )
             .overlay { TranscriptPlaceholder(workbench: workbench, sessionId: session.id, scroll: scroll) }
             .sessionOrchestration(orchestrator, workbench: workbench, session: session)
             .onAppear {
@@ -118,6 +134,9 @@ struct TranscriptHost: NSViewControllerRepresentable {
     let actions: TranscriptActions
     var railHidden = false
     var bottomInset: CGFloat = 0
+    var aboveOverlayHeight: CGFloat = 0
+    var interaction: NativeInteraction? = nil
+    var openTerminal: (() -> Void)? = nil
 
     func makeNSViewController(context: Context) -> TranscriptController {
         let workbench = workbench, sessionId = sessionId, projectId = projectId
@@ -134,6 +153,8 @@ struct TranscriptHost: NSViewControllerRepresentable {
         controller.actions = actions
         controller.railHidden = railHidden
         controller.bottomInset = bottomInset
+        controller.aboveOverlayHeight = aboveOverlayHeight
+        controller.setInteraction(interaction, workbench: workbench, sessionId: sessionId, projectId: projectId, openTerminal: openTerminal)
         controller.marksProvider = { MarksStore.shared.marks(for: sessionId) }
         workbench.readingKey = { [weak controller] in controller?.topItemKey() }
         controller.findProvider = { [weak workbench] in workbench?.find }
@@ -182,6 +203,8 @@ struct TranscriptHost: NSViewControllerRepresentable {
         controller.covered = context.environment.covered
         controller.railHidden = railHidden
         controller.bottomInset = bottomInset
+        controller.aboveOverlayHeight = aboveOverlayHeight
+        controller.setInteraction(interaction, workbench: workbench, sessionId: sessionId, projectId: projectId, openTerminal: openTerminal)
     }
 
     /// The presenter's frame for the session once its history has arrived.

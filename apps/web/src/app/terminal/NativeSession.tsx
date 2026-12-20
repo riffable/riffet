@@ -35,7 +35,7 @@ import { useSessionTranscript } from '../session/useSessionTranscript';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { MemberRunDetailDialog, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
-import { ContentColumn, SESSION_SPLIT_READING_MIN, useSessionLayout } from '../session/sessionLayout';
+import { ContentColumn, SESSION_SPLIT_READING_MIN, useComposerOverlayHeight, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
 import { SessionMarksContext, useSessionMarks } from '../session/marks';
 import { useSessionReturn } from '../session/useSessionReturn';
@@ -215,7 +215,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // for both; otherwise as a page over it. Width only picks the page for now, it never changes the choice.
   const subagentSplitChosen = useUi((state) => state.subagentSplit);
   const subagentWidth = useUi((state) => state.subagentWidth);
-  const { containerRef: sessionRef, columnRef: sessionColumnRef, layout, split: subagentSplit, splitFits } = useSessionLayout(!mobileViewport && overview, subagentOpen && subagentSplitChosen && !mobileViewport);
+  const { containerRef: sessionRef, columnRef: sessionColumnRef, columnElement: readingColumnElement, layout, split: subagentSplit, splitFits } = useSessionLayout(!mobileViewport && overview, subagentOpen && subagentSplitChosen && !mobileViewport);
   /** The subagent covers the conversation: everything of the conversation's own steps aside. */
   const subagentPage = subagentOpen && !subagentSplit;
   const subagentColumnRef = useRef<HTMLDivElement>(null);
@@ -572,11 +572,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     || working || compacting || Boolean(interaction)
     || !native.connected || Boolean(connectionState && connectionState !== 'connected')
     || native.sending || native.interrupting || native.hasUnknownSubmission;
-  const { dock, queueShown, sendLater } = useNativeQueueDock({
+  const { dock, aboveOverlay, queueShown, sendLater } = useNativeQueueDock({
     session, native, queuedRuns, starting, switching: switchingConfig || switchingModel, goal, todoEntries, working, serverOffline,
     sendDisabledReason: serverAvailability.sendDisabledReason, assistant, planInAside: layout.plan === 'aside', memberRuns, blockageNotice: held ? undefined : blockageNotice, waitingForConfig, configWaitRunId,
     findSession, onOpenSession, onError, recipientAlive, onRestoreDraft: setRestoreDraft, transcriptScrollRef, backendCapabilities,
   });
+  const aboveOverlayRef = useComposerOverlayHeight(!mobileViewport && drawer && (terminalLive || terminalStarting) ? null : readingColumnElement);
   const remoteSession = Boolean(serverOfObject(session.id));
   const { modelFallback = native.status.modelFallback, modeFallback } = effective;
   const fallbackActualLabel = modelFallback ? displayModelLabel(modelFallback.model, catalog) : undefined;
@@ -785,7 +786,28 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           while menus opening above the composer still reach out. */}
       <div ref={readingColumnRef} className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip', subagentPage && 'hidden')}>
       <div className={cn('pointer-events-none absolute inset-x-0 top-2 z-20', composerFullscreen && 'hidden')}>
-        <ContentColumn outside><FeedbackNotices scope={feedbackScope} messages={transientNotices} floating /></ContentColumn>
+        <ContentColumn outside className="flex flex-col gap-2">
+          <FeedbackNotice scope={feedbackScope} tone="warning" floating dismissible={false}
+            message={!configOwnsTerminalNotice && knownRequiredAction && requiredActionLabel}
+            renderMessage={message => <>
+              {requiredActionDiagnostic ? <FailureDetails text={message.text} detail={requiredActionDiagnostic} /> : message.text}
+              {requiredActionDetail && <div>{requiredActionDetail}</div>}
+            </>}
+            action={() => openRequiredAction && <Button size="xs" variant="secondary" disabled={serverAvailability.entryOffline || serverAvailability.peerOffline} onClick={openRequiredAction.run}>{openRequiredAction.label}</Button>} />
+          <FeedbackNotice scope={feedbackScope} floating dismissible={false}
+            message={startupNotice === NATIVE_STARTUP_SLOW_NOTICE ? t`Agent 启动时间较长。` : startupNotice}
+            action={() => supportsTerminal && terminalLive
+              ? !drawer && <Button size="xs" variant="secondary" onClick={openDrawer}><Trans>打开终端</Trans></Button>
+              : <Button size="xs" variant="secondary" onClick={native.retryConnection}><Trans>重试连接</Trans></Button>} />
+          <FeedbackNotices scope={feedbackScope} messages={standingNotices} floating dismissible={false} recovered={native.connected && !connectionNotice && live}
+            renderMessage={message => <FailureDetails text={message.text} detail={message.detail} />}
+            action={message => message.id.startsWith('connection:')
+              ? <Button size="xs" variant="secondary" onClick={native.retryConnection}><IconRotateCw /><Trans>重试连接</Trans></Button>
+              : message.id.startsWith('session:') && banners.some(banner => banner.id === message.id) ? <Button size="xs" variant="secondary" disabled={reopenDisabled} busy={repairingNativeModel} onClick={() => void reopen()}>
+                <IconRotateCw /><Trans context="terminal-resume-session">恢复会话</Trans>
+              </Button> : undefined} />
+          <FeedbackNotices scope={feedbackScope} messages={transientNotices} floating />
+        </ContentColumn>
       </div>
       <ActivityContext.Provider value={activityControls}>
       <ImageSourceContext.Provider value={imageSource}>
@@ -1001,24 +1023,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
       )}
 
       <ContentColumn outside className={cn('relative flex flex-col gap-2 pb-3 md:pb-5', dots && !composerFullscreen && 'md:pb-1')}>
-        <FeedbackNotice scope={feedbackScope} tone="warning"
-          message={!configOwnsTerminalNotice && knownRequiredAction && requiredActionLabel}
-          renderMessage={message => <>
-            {requiredActionDiagnostic ? <FailureDetails text={message.text} detail={requiredActionDiagnostic} /> : message.text}
-            {requiredActionDetail && <div>{requiredActionDetail}</div>}
-          </>}
-          action={() => openRequiredAction && <Button size="xs" variant="secondary" disabled={serverAvailability.entryOffline || serverAvailability.peerOffline} onClick={openRequiredAction.run}>{openRequiredAction.label}</Button>} />
-        <FeedbackNotice scope={feedbackScope} message={startupNotice === NATIVE_STARTUP_SLOW_NOTICE ? t`Agent 启动时间较长。` : startupNotice}
-          action={() => supportsTerminal && terminalLive
-            ? !drawer && <Button size="xs" variant="secondary" onClick={openDrawer}><Trans>打开终端</Trans></Button>
-            : <Button size="xs" variant="secondary" onClick={native.retryConnection}><Trans>重试连接</Trans></Button>} />
-        <FeedbackNotices scope={feedbackScope} messages={standingNotices} recovered={native.connected && !connectionNotice && live}
-          renderMessage={message => <FailureDetails text={message.text} detail={message.detail} />}
-          action={message => message.id.startsWith('connection:')
-            ? <Button size="xs" variant="secondary" onClick={native.retryConnection}><IconRotateCw /><Trans>重试连接</Trans></Button>
-            : message.id.startsWith('session:') && banners.some(banner => banner.id === message.id) ? <Button size="xs" variant="secondary" disabled={reopenDisabled} busy={repairingNativeModel} onClick={() => void reopen()}>
-              <IconRotateCw /><Trans context="terminal-resume-session">恢复会话</Trans>
-            </Button> : undefined} />
         {/* The composer stays mounted, so its draft survives the hold; `contents` keeps its layout as it was. */}
         <div className={held ? 'hidden' : 'contents'} inert={held}>
           <Composer
@@ -1027,6 +1031,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
             onFullscreenChange={setComposerFullscreen}
             onTranscriptWheel={forwardTranscriptWheel}
             dock={dock}
+            aboveOverlay={aboveOverlay}
+            aboveOverlayRef={held ? undefined : aboveOverlayRef}
             dockAttached={queueShown}
             restoreDraft={restoreDraft}
             onRestoreDraftConsumed={consumeRestoreDraft}
@@ -1035,8 +1041,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           />
         </div>
         {held && (blockageNotice ?? <TerminalHoldBar session={session} />)}
-
-        {/* In the column's bottom padding, so the composer, its menus and its popovers keep their room. */}
       </ContentColumn>
       </ActivityContext.Provider>
       </div>

@@ -15,6 +15,7 @@ import { readComposerRunningBehavior } from './composerRunning';
 import { SessionMarksContext } from './marks';
 import { NativeInteractionCard } from './NativeInteractionCard';
 import { splitQuotes } from './quotes';
+import { useComposerOverlayHeight } from './sessionLayout';
 import type { TranscriptScrollHandle } from './useTranscriptScroll';
 import { TranscriptView } from './TranscriptView';
 import { AnswerBringBackContext, WorkingIndicator } from './Timeline';
@@ -50,6 +51,8 @@ export function EmbeddedConversation({
   onOpenSession?: () => void;
 }) {
   const { t } = useLingui();
+  const [container, containerRef] = useState<HTMLDivElement | null>(null);
+  const aboveOverlayRef = useComposerOverlayHeight(container);
   const [error, setError] = useState('');
   const [switchingModel, setSwitchingModel] = useState(false);
   const labelOf = useBackendLabel();
@@ -100,7 +103,14 @@ export function EmbeddedConversation({
     const run = transcript.queuedRuns.find(item => item.id === id);
     if (run) void act(run);
   };
-  return <>
+  const composerError = error && error !== providerError ? error : undefined;
+  return <div ref={containerRef} className="relative flex min-h-0 flex-1 flex-col">
+    <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex flex-col gap-2 px-3">
+      <FeedbackNotice scope={session.id} tone="warning" floating dismissible={false}
+        message={!interaction?.actions.length && attention && onOpenSession ? t`等待处理` : undefined}
+        action={() => onOpenSession && <Button size="xs" variant="secondary" onClick={onOpenSession}>{t`打开会话`}</Button>} />
+      <FeedbackNotice scope={session.id} message={providerError} tone="danger" floating dismissible={false} />
+    </div>
     <SessionMarksContext.Provider value={undefined}>
     <AnswerBringBackContext.Provider value={onBringBack}>
     <ImageSourceContext.Provider value={source}>
@@ -115,6 +125,7 @@ export function EmbeddedConversation({
         sessionId={session.id}
         timeline={transcript.visibleTimeline}
         timelineVersion={native.timelineVersion}
+        pendingConfirmationCount={interaction?.actions.length ? 1 : 0}
         resetVersion={native.resetVersion}
         loaded={native.loaded}
         catchingUp={native.catchingUp}
@@ -145,7 +156,14 @@ export function EmbeddedConversation({
           if (restoredRun) setRestoreDraft({ text: restoredRun.text, attachments: [], onPersisted: restoredRun.onPersisted, nonce: Date.now() });
         }}
         progress={busy ? <WorkingIndicator connected={native.connected} label={stopping ? t`停止中` : undefined} progress={turnProgress} agentLabel={labelOf(sessionBackend(session))} /> : undefined}
-      />
+      >
+        {interaction?.actions.length ? (
+          <div data-pending-confirmation>
+            <NativeInteractionCard key={interaction.id} sessionId={session.id} interaction={interaction}
+              connected={native.connected} onRespond={native.respondInteraction} onSync={native.syncInteraction} />
+          </div>
+        ) : null}
+      </TranscriptView>
     </ActivityContext.Provider>
     </NativeJobStoreContext.Provider>
     </SubagentStoreContext.Provider>
@@ -156,14 +174,6 @@ export function EmbeddedConversation({
     </SessionMarksContext.Provider>
     {beforeComposer}
     <div className="flex min-h-0 shrink-0 flex-col gap-2 px-3 pb-3">
-      {interaction?.actions.length
-        ? <div data-pending-confirmation className="max-h-64 overflow-y-auto">
-            <NativeInteractionCard key={interaction.id} sessionId={session.id} interaction={interaction}
-              connected={native.connected} onRespond={native.respondInteraction} onSync={native.syncInteraction} />
-          </div>
-        : attention && onOpenSession && <FeedbackNotice scope={session.id} tone="warning" message={t`等待处理`}
-            action={() => <Button size="xs" variant="secondary" onClick={onOpenSession}>{t`打开会话`}</Button>} />}
-      <FeedbackNotice scope={session.id} message={error || providerError} tone="danger" />
       <Composer
         projectId={session.projectId}
         serverObjectId={session.id}
@@ -183,6 +193,8 @@ export function EmbeddedConversation({
           pending={id => blocked || stopping || native.runActionIds.has(id) || native.hasPendingQueuedSteer(id)}
           onSteer={id => queuedRun(id, native.steerQueued)} onRemove={id => queuedRun(id, native.cancelNativeRun)}
           onSendNow={id => queuedRun(id, native.sendQueuedNow)} />}
+        aboveOverlay={<FeedbackNotice scope={session.id} message={composerError} tone="danger" floating />}
+        aboveOverlayRef={aboveOverlayRef}
         dockAttached={interactive && queued.length > 0}
         enterBehavior={enterBehavior}
         fileMentions={false}
@@ -216,5 +228,5 @@ export function EmbeddedConversation({
         onError={setError}
       />
     </div>
-  </>;
+  </div>;
 }

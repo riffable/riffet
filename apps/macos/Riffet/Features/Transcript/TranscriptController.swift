@@ -249,6 +249,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let refresh: [String: Int]
         let tail: (any TimelineRow)?
         let fresh: Bool
+        let hasInteraction: Bool
+        let interactionHeight: CGFloat
     }
 
     private struct BuildOutput: @unchecked Sendable {
@@ -265,7 +267,11 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     let scrollState: TranscriptScrollState
     var actions = TranscriptActions()
     /// Kept under the home page or a page, off screen: its shortcuts stand down.
-    var covered = false
+    var covered = false {
+        didSet {
+            if covered != oldValue { interactionModel?.covered = covered }
+        }
+    }
     private let feedProvider: @MainActor () -> TranscriptFeed?
 
     private let scrollView = TranscriptScrollView()
@@ -323,6 +329,13 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             applyBottomInset()
         }
     }
+    /// Height of floating overlays anchored above the measured dock (excluded from `contentInsets.bottom`).
+    var aboveOverlayHeight: CGFloat = 0 {
+        didSet {
+            guard abs(aboveOverlayHeight - oldValue) > 0.5 else { return }
+            layoutBottomChrome()
+        }
+    }
     private let chapters = ChapterNavigationView()
     private let chapterClip = ChapterNavigationClipView()
     private var chapterRowKey: String?
@@ -331,7 +344,14 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private var chapterNavigationEnabled = true
     private let preview = TurnPreviewView()
     private let back = BackToBottomView()
+    private let interactionPill = InteractionPillView()
     private let handle = WidthHandleView()
+    private var interactionModel: HostedInteractionModel?
+    private var interactionHost: TranscriptInteractionCell?
+    private var hasInteraction = false
+    private var interactionId: String?
+    private var interactionRevision: String?
+    private var interactionHeight: CGFloat = TranscriptInteractionCell.topGap + 120
     private var keyMonitor: Any?
     /// The column width the current layouts were made for.
     private var column: CGFloat = 0
@@ -366,6 +386,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         chapters.style = style
         preview.style = style
         back.style = style
+        interactionPill.style = style
         handle.style = style
     }
 
@@ -421,7 +442,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         root.addSubview(scrollView)
         if showsChrome {
             chapterClip.addSubview(chapters)
-            for chrome in [handle, rail, back, chapterClip, preview] as [NSView] { root.addSubview(chrome) }
+            for chrome in [handle, rail, back, interactionPill, chapterClip, preview] as [NSView] { root.addSubview(chrome) }
             chapters.onVisibilityChange = { [weak self] in
                 guard let self else { return }
                 self.handle.isHidden = !self.chapters.isHidden
@@ -437,6 +458,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                 self.settle(on: key, item: nil, quote: nil, chapter: values[index].id)
             }
             back.onClick = { [weak self] in self?.scrollToBottom(animated: true) }
+            interactionPill.onClick = { [weak self] in self?.scrollToInteraction(animated: true) }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 nonisolated(unsafe) let event = event
                 return MainActor.assumeIsolated { self?.backShortcut(event) == true ? nil : event }
@@ -553,6 +575,15 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         style = next
         applyChromeStyle()
         layoutChrome()
+        if hasInteraction, let host = interactionHost {
+            let measured = columnWidth(for: max(lastWidth, scrollView.contentView.bounds.width))
+            let width = measured > 0 ? measured : (column > 0 ? column : style.column)
+            if width > 0 {
+                interactionModel?.columnWidth = width
+                host.setLayout(inset: inset, columnWidth: width)
+                updateInteractionRowHeight(host.measureHeight(for: width))
+            }
+        }
         requestBuild()
     }
 
@@ -564,15 +595,23 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private func widthChanged() {
         let width = scrollView.contentView.bounds.width
         let changed = abs(width - lastWidth) > 0.5
+        let targetColumn = columnWidth(for: width)
         if changed {
             lastWidth = width
             let inset = inset
             for cell in visibleCells() { cell.setInset(inset) }
+            interactionModel?.columnWidth = targetColumn
+            interactionHost?.setLayout(inset: inset, columnWidth: targetColumn)
         }
         // The chrome follows the rows after their inset changed, including clip-view resizing
         // that arrives before the root's layout callback during a sidebar toggle.
         layoutChrome()
-        if changed, abs(columnWidth(for: width) - column) > 0.5 { requestBuild() }
+        if changed, abs(targetColumn - column) > 0.5 {
+            if hasInteraction, let host = interactionHost, targetColumn > 0 {
+                updateInteractionRowHeight(host.measureHeight(for: targetColumn))
+            }
+            requestBuild()
+        }
     }
 
     private func applyBottomInset() {
@@ -594,11 +633,168 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let railHeight = rail.preferredHeight
         rail.frame = NSRect(x: bounds.width - 6 - 26, y: (readableHeight - railHeight) / 2, width: 26, height: railHeight)
         rail.setShown(rail.turns.count >= 2 && !railHidden, animated: revealed)
-        back.frame = NSRect(x: (bounds.width - 30) / 2, y: max(12, bounds.height - bottomInset - 12 - 30), width: 30, height: 30)
+        layoutBottomChrome()
         let shown = min(style.column + style.gutter * 2, bounds.width)
         let x = min(bounds.width - 8, (bounds.width + shown) / 2 + 6)
         handle.frame = NSRect(x: x - 7, y: (readableHeight - 120) / 2, width: 14, height: 120)
         layoutChapters()
+    }
+
+    private func layoutBottomChrome() {
+        guard isViewLoaded else { return }
+        let bounds = view.bounds
+        guard showsChrome, bounds.width > 0 else { return }
+        let bottomAnchor = bounds.height - bottomInset - aboveOverlayHeight - 12
+        back.frame = NSRect(x: (bounds.width - 30) / 2, y: max(12, bottomAnchor - 30), width: 30, height: 30)
+        let pillSize = interactionPill.preferredSize
+        let pillBottom = back.shown ? (back.frame.minY - 8) : bottomAnchor
+        interactionPill.frame = NSRect(x: (bounds.width - pillSize.width) / 2, y: max(12, pillBottom - pillSize.height), width: pillSize.width, height: pillSize.height)
+    }
+
+    // MARK: Interaction Tail
+
+    /// Hosts or removes the pending interaction card in the scrollable tail of the transcript.
+    func setInteraction(
+        _ interaction: NativeInteraction?,
+        workbench: Workbench,
+        sessionId: String,
+        projectId: String,
+        openTerminal: (() -> Void)?
+    ) {
+        guard let interaction else {
+            guard hasInteraction else { return }
+            hasInteraction = false
+            interactionId = nil
+            interactionRevision = nil
+            interactionModel?.interaction = nil
+            if showsChrome { interactionPill.setShown(false) }
+            requestBuild()
+            return
+        }
+        let targetWidth: CGFloat = {
+            if column > 0 { return column }
+            if isViewLoaded {
+                let measured = columnWidth(for: max(lastWidth, scrollView.contentView.bounds.width))
+                if measured > 0 { return measured }
+            }
+            return style.column
+        }()
+        let model: HostedInteractionModel
+        let host: TranscriptInteractionCell
+        if let existingModel = interactionModel, let existingHost = interactionHost {
+            model = existingModel
+            host = existingHost
+        } else {
+            let createdModel = HostedInteractionModel()
+            createdModel.onHeightChange = { [weak self] cardHeight in
+                self?.updateInteractionRowHeight(TranscriptInteractionCell.topGap + ceil(cardHeight))
+            }
+            let createdHost = TranscriptInteractionCell(model: createdModel)
+            addChild(createdHost.hostingController)
+            interactionModel = createdModel
+            interactionHost = createdHost
+            model = createdModel
+            host = createdHost
+        }
+        model.workbench = workbench
+        model.sessionId = sessionId
+        model.projectId = projectId
+        model.openTerminal = openTerminal
+        model.covered = covered
+        model.columnWidth = targetWidth
+        host.setLayout(inset: inset, columnWidth: targetWidth)
+
+        let wasPresent = hasInteraction
+        let contentChanged = !wasPresent || interactionId != interaction.id || interactionRevision != interaction.revision
+        interactionId = interaction.id
+        interactionRevision = interaction.revision
+        if model.interaction != interaction {
+            model.interaction = interaction
+        }
+        if contentChanged {
+            let measured = host.measureHeight(for: targetWidth)
+            if !wasPresent {
+                hasInteraction = true
+                interactionHeight = measured
+                requestBuild()
+            } else if abs(measured - interactionHeight) > 0.5 {
+                updateInteractionRowHeight(measured)
+            }
+        }
+        updateInteractionPill()
+    }
+
+    private func updateInteractionRowHeight(_ nextHeight: CGFloat) {
+        guard hasInteraction, nextHeight > 1, abs(nextHeight - interactionHeight) > 0.5 else { return }
+        interactionHeight = nextHeight
+        guard isViewLoaded, let index = entries.firstIndex(where: { $0.key == "§interaction" }),
+              index < table.numberOfRows else { return }
+        let entry = entries[index]
+        let anchor = captureAnchor()
+        let updated = Entry(
+            key: entry.key,
+            source: .interaction(height: nextHeight),
+            identity: entry.identity,
+            layout: RowLayout(height: nextHeight, fragments: []),
+            layoutKey: nil,
+            height: nextHeight
+        )
+        entries[index] = Entry(
+            key: updated.key,
+            source: updated.source,
+            identity: updated.identity,
+            layout: updated.layout,
+            layoutKey: currentKey(updated),
+            height: updated.height
+        )
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+        }
+        restore(anchor)
+        scrolled()
+    }
+
+    /// Smoothly scrolls to the hosted interaction card at the tail and focuses it for keyboard shortcuts.
+    func scrollToInteraction(animated: Bool) {
+        scrollToBottom(animated: animated) { [weak self] in
+            guard let self, self.hasInteraction,
+                  let index = self.entries.firstIndex(where: { $0.key == "§interaction" }),
+                  index < self.table.numberOfRows else { return }
+            _ = self.table.view(atColumn: 0, row: index, makeIfNecessary: true)
+            self.interactionModel?.focusRequest += 1
+        }
+    }
+
+    private func updateInteractionPill() {
+        guard showsChrome, isViewLoaded else { return }
+        guard revealed, hasInteraction,
+              let index = entries.firstIndex(where: { $0.key == "§interaction" }),
+              index < table.numberOfRows else {
+            if interactionPill.shown {
+                interactionPill.setShown(false)
+                layoutBottomChrome()
+            }
+            return
+        }
+        let rowRect = table.rect(ofRow: index)
+        let cardRect = NSRect(
+            x: rowRect.minX,
+            y: rowRect.minY + TranscriptInteractionCell.topGap,
+            width: rowRect.width,
+            height: max(1, rowRect.height - TranscriptInteractionCell.topGap)
+        )
+        let clip = scrollView.contentView.bounds
+        let visibleTop = clip.minY + scrollView.contentInsets.top
+        let visibleBottom = clip.maxY - scrollView.contentInsets.bottom
+        let overlap = min(cardRect.maxY, visibleBottom) - max(cardRect.minY, visibleTop)
+        let onScreen = overlap >= min(cardRect.height, 24)
+        let shouldShow = !onScreen
+        if shouldShow != interactionPill.shown {
+            interactionPill.setShown(shouldShow)
+            layoutBottomChrome()
+        }
     }
 
     private func layoutChapters() {
@@ -691,7 +887,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let input = BuildInput(
             feed: feed, width: column, viewport: scrollView.contentView.bounds.height, style: style, ui: ui,
             previous: previous, byIdentity: byIdentity, priority: visible.union(restoring),
-            reading: reading, refresh: refresh, tail: benchTail, fresh: entries.isEmpty
+            reading: reading, refresh: refresh, tail: benchTail, fresh: entries.isEmpty,
+            hasInteraction: hasInteraction, interactionHeight: interactionHeight
         )
         runLayout {
             let output = Perf.measure("transcript.build") { Self.build(input) }
@@ -758,9 +955,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         }
         let held = data.heldFooter.map(nativeString)
         if let working = feed.working, held == nil { sources.append(("§working", .working(working), nil)) }
-        if data.rows.isEmpty, feed.slashCards.isEmpty {
+        if data.rows.isEmpty, feed.slashCards.isEmpty, !input.hasInteraction {
             if feed.emptyText { sources.append(("§empty", .empty(String(localized: "还没有消息")), nil)) }
             else if feed.startingText, feed.working == nil { sources.append(("§starting", .empty(String(localized: "正在启动…")), nil)) }
+        }
+        if input.hasInteraction {
+            sources.append(("§interaction", .interaction(height: input.interactionHeight), nil))
         }
         sources.append(("§bottom", .bottom, nil))
 
@@ -852,6 +1052,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .handedOff(spec): speed = "handedOff|\(spec.agent ?? "")|\(spec.successorId)"
         case let .commandResult(spec): speed = "result|\(spec.token)|\(spec.symbol)|\(spec.title)|\(spec.text?.hashValue ?? 0)|\(spec.error?.hashValue ?? 0)|\(spec.chooseModel)|\(spec.chooseUse)"
         case let .slashCard(spec): speed = "slash|\(spec.id)|\(spec.loading)|\(spec.error ?? "")|\(spec.summary ?? "")|\(spec.rows.count)|\(spec.bars.count)|\(spec.contextGrid.count)|\(spec.note ?? "")"
+        case let .interaction(height): speed = "interaction|\(Int(height.rounded()))"
         case .olderFailed, .olderLoading, .empty, .bottom: break
         }
         return LayoutKey(
@@ -1002,7 +1203,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             (table.view(atColumn: 0, row: index, makeIfNecessary: false) as? TranscriptCell)?.refreshProgress()
         }
         // A row that was the newest keeps a cell whose layout did not change: hand the pin on here.
-        let newest = entries.last { $0.key != "§bottom" }?.key
+        let newest = entries.last { $0.key != "§bottom" && $0.key != "§interaction" }?.key
         for cell in visibleCells() {
             cell.footerPinned = cell.key == newest
             if footersChanged { cell.refreshFooters() }
@@ -1050,11 +1251,17 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard row < entries.count else { return 1 }
+        if entries[row].key == "§interaction" { return max(1, interactionHeight) }
         let slack = row == entries.count - 1 && entries[row].key == "§bottom" ? bottomSlack : 0
         return max(1, entries[row].height) + slack
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if row < entries.count, entries[row].key == "§interaction", let host = interactionHost {
+            let targetColumn = column > 0 ? column : columnWidth(for: max(lastWidth, scrollView.contentView.bounds.width))
+            host.setLayout(inset: inset, columnWidth: targetColumn)
+            return host
+        }
         let cell = tableView.makeView(withIdentifier: TranscriptCell.identifier, owner: nil) as? TranscriptCell ?? TranscriptCell(style: style)
         cell.controller = self
         configure(cell, row)
@@ -1612,12 +1819,15 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         programmatic = false
     }
 
-    func scrollToBottom(animated: Bool) {
+    func scrollToBottom(animated: Bool, completion: (@MainActor () -> Void)? = nil) {
         settleTimer?.invalidate()
         settleTimer = nil
         following = true
         scrollingAway = false
-        if showsChrome { back.setShown(false) }
+        if showsChrome {
+            back.setShown(false)
+            interactionPill.setShown(false)
+        }
         if animated {
             let clip = scrollView.contentView
             var bounds = clip.bounds
@@ -1635,11 +1845,13 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                     if self.following { self.setBottomSlack(0) }
                     self.scrollView.reflectScrolledClipView(clip)
                     self.scrolled()
+                    completion?()
                 }
             }
         } else {
             setBottomSlack(0)
             scroll(toY: maxY)
+            completion?()
         }
         scrollState.atBottom = true
     }
@@ -1699,7 +1911,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         // The end of the rows in view is the bottom, whatever slack is held under them.
         let bottom = clip.maxY >= rowsEnd + scrollView.contentInsets.bottom - 48
         if scrollState.atBottom != bottom { scrollState.atBottom = bottom }
+        let wasBackShown = back.shown
         if showsChrome { back.setShown(!bottom && scrollState.hasRows) }
+        if showsChrome, wasBackShown != back.shown { layoutBottomChrome() }
+        updateInteractionPill()
         // With slack under the rows, following resumes when the scroll ends (`userScrolled`), which lets the slack go.
         if !programmatic, userScrolling { following = !scrollingAway && atRowsEnd && bottomSlack == 0 }
         revealFragments()
@@ -1943,6 +2158,15 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             cursorShown = nil
             return
         }
+        if let host = interactionHost,
+           let hostHit = table.hitTest(superview.convert(point, from: nil)),
+           hostHit.isDescendant(of: host) {
+            setHoverTarget(nil)
+            restFooter(on: nil, moved: true)
+            showTip(nil, for: nil)
+            cursorShown = nil
+            return
+        }
         restFooter(on: footerKey(at: point), moved: moved)
         var target: (NSView & HoverTarget)?
         var hit = table.hitTest(superview.convert(point, from: nil))
@@ -2052,7 +2276,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     /// The newest row keeps its footer on screen: its time, speed and copy are what one reaches for.
     private func pinsFooter(_ row: Int) -> Bool {
-        row == entries.lastIndex { $0.key != "§bottom" }
+        row == entries.lastIndex { $0.key != "§bottom" && $0.key != "§interaction" }
     }
 
     /// The fragment under the pointer whose tooltip is up (or waiting to show), with its words.

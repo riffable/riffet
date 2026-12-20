@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
 import { IconX } from '@/components/icons';
@@ -22,11 +22,17 @@ const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), textarea:not([disab
 const ABOVE_PANEL_SELECTOR = '[role="menu"][data-state="open"], [data-radix-popper-content-wrapper] [data-state="open"]:not([role="tooltip"]), [role="dialog"][data-state="open"]';
 
 /**
- * The composer's own slash/@ menu: §3.3's innermost layer. It is not a Radix layer and its open
- * state belongs to `Composer`, so the only way to see it from here is that it is the one listbox the
- * panel can contain (`Composer.tsx:561`); while it is open, Escape is its to close.
+ * The composer's own inner overlays (slash/@ menu listbox, expanded dock panels): §3.3's innermost
+ * layer. They are not Radix layers and their open state belongs to their owners, so while any is
+ * present inside the panel, Escape belongs to it to close first.
  */
-const COMPOSER_MENU_SELECTOR = '[role="listbox"]';
+const COMPOSER_MENU_SELECTOR = '[role="listbox"], [data-composer-overlay]';
+
+const ComposerFullscreenContext = createContext(false);
+
+export function useComposerFullscreen(): boolean {
+  return useContext(ComposerFullscreenContext);
+}
 
 /** The visual chrome of the panel while open. Nothing here translates or scales: centering is the
  *  positioner's job, so `prefers-reduced-motion` stays covered by the stylesheet's global rule. */
@@ -292,7 +298,11 @@ export function ComposerFullscreen({ open, title, label, onExit, children }: Com
                 (`Composer.tsx:558`) and a scroll box here would clip it. The draft's textarea stays
                 the single scroll port, exactly as it is outside fullscreen (§4.0).
               */}
-              <div className={open ? 'flex min-h-0 flex-1 flex-col' : 'contents'}><OverlayScopeContext.Provider value={scope}>{children}</OverlayScopeContext.Provider></div>
+              <div className={open ? 'flex min-h-0 flex-1 flex-col' : 'contents'}>
+                <ComposerFullscreenContext.Provider value={open}>
+                  <OverlayScopeContext.Provider value={scope}>{children}</OverlayScopeContext.Provider>
+                </ComposerFullscreenContext.Provider>
+              </div>
             </div>
           </div>
         </>,

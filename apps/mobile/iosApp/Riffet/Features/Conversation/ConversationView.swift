@@ -44,11 +44,11 @@ struct ConversationView: View {
     /// The `/` or `@` token being typed; its menu docks above the composer.
     @State private var menu: ComposerMenuToken?
     @State private var slash = ComposerSlashCatalog()
-    /// Since when the phone has had no connection to the server; the title says how long.
-    /// The pinned notice's height; the transcript starts below it.
-    @State private var noticeHeight: CGFloat = 0
-    /// The floating composer zone's height; the transcript ends above it. Not read by this body.
+    /// The persistent composer dock's height; the transcript ends above it. Not read by this body.
     @State private var composerHeight = ConversationComposerHeight()
+    /// The floating overlay height above the persistent dock (menus, blockage, send errors); offsets
+    /// floating buttons and toasts without feeding into `contentInset.bottom`. Not read by this body.
+    @State private var floatingAboveHeight = ConversationComposerHeight()
     /// The last read, with the key it was read for; it redraws the page when the read lands.
     @State private var loadedCatalog: (key: String, entry: NativeBackendCatalogEntry)?
     @State private var catalogError: String?
@@ -240,7 +240,7 @@ struct ConversationView: View {
         scenePhase == .active && ready && workbench.visibleSessionID == sessionID && !terminal && !information && !outline && selection == nil && feedbackDetail == nil && !renaming && restartBinding == nil
     }
     /// Everything the page could say about the session; it shows the most severe one (mobile.md §9.1). The
-    /// question the agent waits on is not here: it is the card docked above the composer.
+    /// question the agent waits on is not here: it sits at the end of the transcript.
     private var sessionNotices: [SessionNotice] {
         guard workbench.selected?.id == sessionID else { return [] }
         var result: [SessionNotice] = []
@@ -285,7 +285,7 @@ struct ConversationView: View {
             result.append(.init(id: "slowStartup", severity: 45, kind: .info, message: L10n.shared.startupNotice(text: notice),
                                 actionTitle: canOpenTerminal ? L10n.shared.openTerminalLabel() : String(localized: "重新同步", bundle: .riffet),
                                 action: canOpenTerminal ? { terminal = true } : { workbench.store.retry() }))
-        } else if blockage == nil && liveInteraction == nil && waitingForInteraction && dockedInteraction == nil {
+        } else if blockage == nil && liveInteraction == nil && waitingForInteraction && activeInteraction == nil {
             result.append(.init(id: "attention", severity: 60, kind: .warning, title: String(localized: "Agent 正在等待操作", bundle: .riffet),
                                 message: supportsTerminal ? String(localized: "这个交互需要在原生终端里继续。", bundle: .riffet) : String(localized: "正在同步可处理的交互。若持续等待，可重试同步或到电脑查看。", bundle: .riffet),
                                 actionTitle: supportsTerminal ? String(localized: "打开终端", bundle: .riffet) : String(localized: "重新同步", bundle: .riffet),
@@ -325,11 +325,9 @@ struct ConversationView: View {
     private var pinnedNotice: SessionNotice? { sessionNotices.mostSevere }
     /// The notice rests below the find bar when that is open.
     private var noticeTop: CGFloat { findState?.open == true ? findReach : RiffetMetrics.floatingGap }
-    /// How far the transcript starts below the bar: the find bar and the notice, each with its gap.
-    private var topInset: CGFloat {
-        let find = findState?.open == true ? findReach : 0
-        return pinnedNotice == nil ? find : noticeTop + noticeHeight + RiffetMetrics.floatingGap
-    }
+    /// How far the transcript starts below the bar: only the find bar reserves space; transient
+    /// session notices float over the transcript without shifting its layout.
+    private var topInset: CGFloat { findState?.open == true ? findReach : 0 }
     /// What the title says under the name: nothing while healthy. The phone's own connection is the bar's
     /// `ConnectionIndicator`, not words here.
     private func connectionCaption(at now: Date, serverBadge: ServerBadgeInfo? = nil) -> String? {
@@ -340,8 +338,9 @@ struct ConversationView: View {
         if focusSequence != nil && !didFocusMessage && focusError == nil { return String(localized: "正在定位搜索结果…", bundle: .riffet) }
         return serverBadge?.label
     }
-    /// The waiting question, to be docked: the live one, or the one whose answer is still being confirmed.
-    private var dockedInteraction: NativeInteraction? {
+    /// The waiting question hosted at the tail of the transcript: the live one, or the one whose answer
+    /// is still being confirmed.
+    private var activeInteraction: NativeInteraction? {
         let records = ledger.records(for: ledgerKey)
         if let live = liveInteraction {
             guard let record = records.first(where: { $0.id == live.id }) else { return live }
@@ -350,6 +349,14 @@ struct ConversationView: View {
             return record.waiting || record.interaction.revision != live.revision ? live : nil
         }
         return records.first { $0.waiting && InteractionDrafts.shared.hasPendingSubmission(for: "\(workbench.baseURL.absoluteString):\(sessionID):\($0.id)") }?.interaction
+    }
+    private var activeInteractionRowID: String? { activeInteraction.map { "approval." + $0.id } }
+    /// True when the trailing interaction card is outside the readable viewport above the composer dock
+    /// (or resides in a newer history window).
+    private var interactionOffscreen: Bool {
+        guard ready && restored && activeInteraction != nil else { return false }
+        if hasNewer { return true }
+        return !followsTail && !approvalVisible
     }
     private func updateFeedback() {
         var recovered = Set<String>()
@@ -365,7 +372,7 @@ struct ConversationView: View {
                 ContentUnavailableView { Label("无法打开会话", systemImage: "exclamationmark.bubble") } description: { Text(AppModel.connectionMessage(error)) } actions: { Button("重试") { Task { await workbench.open(sessionID: sessionID) } } }
             } else { ProgressView() }
         }
-        .modifier(ComposerToastClearance(height: composerHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
+        .modifier(ComposerToastClearance(height: composerHeight, floatingAbove: floatingAboveHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
         .onAppear {
             presence.shown = true
             // When another tab pushes a page, SwiftUI shows this tab's page for an instant and hides it again
@@ -408,7 +415,7 @@ struct ConversationView: View {
                 ConversationTranscriptList(
                     rows: builtRows, rowsToken: rowCache.token, request: scrollRequest,
                     followsTail: followsTail, accessibilityValue: scrollAccessibilityValue,
-                    currentApprovalID: nil,
+                    currentApprovalID: activeInteractionRowID,
                     bottomInset: composerHeight,
                     topInset: topInset,
                     anchorsAcrossResize: padLayout.isTablet || padLayout.previousWidth >= RiffetMetrics.tabletMinWidth,
@@ -462,7 +469,7 @@ struct ConversationView: View {
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(palette.bg)
-        .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop, height: $noticeHeight))
+        .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop))
         .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: session.projectId))
         .modifier(ConversationFindLayer(find: workbench.store.find, state: $findState, land: landFind, topRowKey: { probe.topRowKey() }, window: findWindow, retry: resolveFind, reach: $findReach))
         .onChange(of: lastVersion) { _, _ in
@@ -472,7 +479,7 @@ struct ConversationView: View {
         }
         .onChange(of: interactionVersion) { _, _ in
             observeInteraction()
-            // The question is docked against the input; the transcript just stays at its end.
+            // The question sits at the tail of the transcript; following the tail reveals it.
             if liveInteraction != nil && focusApproval && !didFocusApproval && !userScrolled {
                 followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom); didFocusApproval = true
             }
@@ -691,14 +698,16 @@ struct ConversationView: View {
         let records = ledger.records(for: ledgerKey)
         let presentation = workbench.presentation?.sessionId == sessionID ? workbench.presentation : nil
         let find = findHighlight
-        let docked = dockedInteraction?.id
+        let active = activeInteraction
+        let activeID = active?.id
+        let activeKey = (!hasNewer ? active : nil).map { "\($0.id)|\($0.revision)" }
         let workingLabel = workingFooterLabel
         let agents = workbench.delegatedAgents, workflows = workbench.delegatedWorkflows
         let environment = rowRevision(colorScheme, dynamicTypeSize, locale.identifier, themeStore.codeThemeId)
         let expandedMap = effectiveProcessExpansion()
         let planFingerprint = rowCache.fingerprint(
             presentation: presentation, readingAbove: !nearBottom, focusedRow: focusedRow,
-            expanded: expandedMap, find: find, docked: docked, workingLabel: workingLabel,
+            expanded: expandedMap, find: find, activeInteraction: activeKey, workingLabel: workingLabel,
             working: workbench.working, agents: agents, workflows: workflows,
             loadingNewer: workbench.loadingNewerHistory, newerError: workbench.newerHistoryError,
             supportsTerminal: supportsTerminal, environment: environment, blockage: blockage, records: records,
@@ -758,14 +767,14 @@ struct ConversationView: View {
             result.append(row)
         }
         func appendRecords(_ values: [ConversationInteractionLedger.Record]) {
-            // The question the agent waits on is docked above the composer; it joins the transcript once answered.
-            for record in values where !(record.waiting && record.id == docked) {
+            // The active question sits at the tail of the transcript; settled records remain in place.
+            for record in values where record.id != activeID {
                 append("approval." + record.id,
                        revision: rowRevision(record.interaction.revision, record.waiting, record.confirmed, record.result ?? ""),
                        top: 12, content: interactionRecord(record, session: session))
             }
         }
-        if rows.isEmpty && !workbench.working {
+        if rows.isEmpty && !workbench.working && active == nil {
             append("meta.empty", revision: 0, top: 20, content: ContentUnavailableView("还没有消息", systemImage: "bubble.left.and.text.bubble.right"))
         }
         appendRecords(byRow[nil] ?? [])
@@ -864,6 +873,21 @@ struct ConversationView: View {
                    content: Button { workbench.retryNewerHistory() } label: {
                 Label(String(localized: "更新的消息加载失败", bundle: .riffet), systemImage: "arrow.clockwise").riffetFont(.caption)
             }.buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: .infinity))
+        }
+        if !hasNewer, let interaction = active {
+            let rowID = "approval." + interaction.id
+            append(rowID,
+                   revision: rowRevision(interaction.revision, true, supportsTerminal),
+                   top: 12,
+                   content: InteractionCardView(
+                       workbench: workbench,
+                       interaction: interaction,
+                       sessionID: sessionID,
+                       openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
+                       onSubmitted: { interactionSubmitted($0, interaction: interaction) }
+                   )
+                   .id(rowID)
+                   .accessibilityIdentifier("trailingInteraction"))
         }
         append("transcriptEnd", revision: 0, content: Color.clear.frame(height: 18).accessibilityHidden(true))
         rowCache.end(keeping: result)
@@ -1010,25 +1034,12 @@ struct ConversationView: View {
     private func composer(_ session: Session, draft: MessageDraft) -> some View {
         let slashKey = slash.key(catalogCacheKey, session: session, workbench: workbench)
         return VStack(spacing: 0) {
-            if let blockage, blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
-                || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
-                ConversationBlockageNotice(workbench: workbench, sessionID: sessionID, blockage: blockage,
-                                           openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil)
-                    .id(blockage.id).padding(.horizontal, RiffetMetrics.pageInset)
-                    .riffetTypeBoundary()
-                    // The reason sits above what it holds: the queued rows in the dock below it.
-                    .padding(.bottom, RiffetMetrics.floatingGap)
-            }
             WorkflowRunDockRow(collaboration: collaboration)
-            ConversationDock(workbench: workbench, session: session, draft: draft, interaction: dockedInteraction,
-                             openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
-                             onSubmitted: interactionSubmitted,
+            ConversationDock(workbench: workbench, draft: draft,
                              capabilities: catalog?.capabilities,
+                             slash: slash.catalog(for: slashKey),
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
-                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
-                             supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
-                             menu: $menu, slashKey: slashKey, slash: $slash,
-                             extraCommands: workbenchSlashItems(session), onMenuPicked: { composerFocus += 1 })
+                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true)
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },
@@ -1046,23 +1057,35 @@ struct ConversationView: View {
         .frame(maxWidth: RiffetMetrics.readingWidth)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight.value = $0 }
         .overlay(alignment: .topTrailing) {
-            Group {
-                if hasNewer || !followsTail && !nearBottom {
-                    JumpToLatestButton(
-                        label: unread || hasNewer
-                            ? String(localized: "有新内容，回到最新", bundle: .riffet)
-                            : String(localized: "回到最新", bundle: .riffet),
-                        unread: unread || hasNewer
-                    ) { jumpToLatest() }
-                        .accessibilityIdentifier("latestContent")
-                        .padding(.bottom, RiffetMetrics.floatingGap)
-                        .padding(.trailing, RiffetMetrics.pageInset)
-                        .transition(.opacity)
-                }
-            }.alignmentGuide(.top) { $0[.bottom] }
-                .animation(RiffetMotion.effects, value: hasNewer || !followsTail && !nearBottom)
+            ConversationFloatingControls(
+                interactionOffscreen: interactionOffscreen,
+                showJumpToLatest: hasNewer || !followsTail && !nearBottom,
+                unread: unread || hasNewer,
+                floatingAbove: floatingAboveHeight,
+                onScrollToInteraction: scrollToInteraction,
+                onJumpToLatest: jumpToLatest
+            )
+            .alignmentGuide(.top) { $0[.bottom] }
+        }
+        .overlay(alignment: .top) {
+            ConversationAboveDockOverlay(
+                workbench: workbench, session: session, draft: draft,
+                blockage: blockage,
+                openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
+                supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
+                menu: menu, slashKey: slashKey, slash: $slash,
+                extraCommands: workbenchSlashItems(session),
+                onMenuPicked: { composerFocus += 1 },
+                floatingAbove: floatingAboveHeight
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .alignmentGuide(.top) { $0[.bottom] }
         }
         .frame(maxWidth: .infinity)
+    }
+    /// Brings the trailing interaction card back into view at the end of the transcript.
+    private func scrollToInteraction() {
+        jumpToLatest()
     }
     /// Back to the newest content of the session: when paging moved the window away from the head, the
     /// store brings the latest rows back first; the list then follows the tail.

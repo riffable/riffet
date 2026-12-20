@@ -52,6 +52,8 @@ struct InteractionCardView: View {
     var onInteractionChange: ((NativeInteraction?) -> Void)?
     /// The conversation a summary belongs to, shown on its first line where the summary stands alone (the menu bar).
     var summaryContext: (session: Session, open: () -> Void)?
+    /// Incremented by the transcript's offscreen confirmation pill to move keyboard focus onto the card.
+    var focusRequest = 0
     @Environment(\.palette) private var palette
     @State private var showingDetails = false
     /// Extending the deadline failed; the platform's own action, outside the shared state machine.
@@ -147,6 +149,9 @@ struct InteractionCardView: View {
         }
         .onChange(of: submission?.phase) { _, phase in
             if phase == .success { showingDetails = false }
+        }
+        .onChange(of: focusRequest) { _, _ in
+            if isInteractionRenderable(interaction: shown) { cardFocused = true }
         }
         .sheet(isPresented: $showingDetails) {
             SheetScaffold(isHookReview ? "Hook 审核" : "审批", width: .content, surface: .flush, primary: SheetAction("关闭") { showingDetails = false }, cancelTitle: nil) {

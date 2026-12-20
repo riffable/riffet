@@ -215,7 +215,6 @@ export function useNativeQueueDock({
       runs={dockRuns}
       running={working}
       offline={serverOffline}
-      blockageNotice={blockageNotice}
       waitingForConfig={waitingForConfig}
       configWaitRunId={configWaitRunId}
       unconfirmed={queueUnconfirmed}
@@ -232,13 +231,16 @@ export function useNativeQueueDock({
       onRemoveQueued={removeQueued}
       onQueueShown={setQueueShown}
       followUps={followUpList}
-      plans={(planDockEnabled || memberRuns.length > 0) ? (
-        <div className="flex flex-col gap-2 empty:hidden">
-          {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
-          {planDockEnabled && <PlanDock sessionId={session.id} />}
-        </div>
-      ) : undefined}
+      plans={planDockEnabled ? <PlanDock sessionId={session.id} /> : undefined}
     />
-    ), [planDockEnabled, session.id, memberRuns, onOpenSession, followUpList, planInAside, goal, todoEntries, dockRuns, working, serverOffline, blockageNotice, waitingForConfig, configWaitRunId, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSteerQueuedRun, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
-  return { dock, queueShown, sendLater };
+    ), [planDockEnabled, session.id, followUpList, planInAside, goal, todoEntries, dockRuns, working, serverOffline, waitingForConfig, configWaitRunId, queueUnconfirmed, unconfirmedRunId, revealUnconfirmed, queuedPending, canSteerQueued, canSteerQueuedRun, canSendQueuedNow, inboxActions, steerQueuedById, steerDisabled, sendQueuedNowById, editQueued, removeQueued]);
+  const aboveOverlay = useMemo(() => (
+    blockageNotice || memberRuns.length > 0 ? (
+      <>
+        {memberRuns.length > 0 && <MemberRunReportsDock runs={memberRuns} onOpenSession={onOpenSession} />}
+        {blockageNotice}
+      </>
+    ) : undefined
+  ), [blockageNotice, memberRuns, onOpenSession]);
+  return { dock, aboveOverlay, queueShown, sendLater };
 }

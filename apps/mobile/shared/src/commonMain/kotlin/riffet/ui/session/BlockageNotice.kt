@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -17,12 +18,14 @@ import riffet.contracts.SessionBlockageAction
 import riffet.i18n.L10n
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.Notice
 import riffet.ui.design.NoticeKind
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.floatingShadow
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 
-/** One server-owned wait and its available exits, docked above the input. */
+/** One server-owned wait and its available exits, floating above the input dock. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BlockageNotice(
@@ -31,11 +34,13 @@ internal fun BlockageNotice(
     enabled: Boolean,
     onAction: (SessionBlockageAction) -> Unit,
     modifier: Modifier = Modifier,
+    floating: Boolean = false,
     terminalToken: String? = null,
     onOpenTerminal: (() -> Unit)? = null,
 ) {
     rememberResourceEnvironment()
     val metrics = LocalInterfaceStyle.current.metrics
+    val surfaces = LocalRiffetSurfaces.current
     var confirmation by remember(blockage.id) { mutableStateOf<SessionBlockageAction?>(null) }
     val offered = if (blockage.deadline != null) emptyList() else blockage.actions.filter { action ->
         action.token.isNotBlank() && L10n.blockageActionTitle(action.kind) != null && when (action.kind) {
@@ -47,10 +52,12 @@ internal fun BlockageNotice(
     val end = offered.firstOrNull { it.kind == "end-runtime" }
     val actions = if (end != null && offered.none { it.kind == "check-status" })
         listOf(SessionBlockageAction(kind = "check-status", token = end.token)) + offered else offered
+    val cardModifier = if (floating) modifier.floatingShadow(RoundedCornerShape(metrics.groupRadius)) else modifier
     Notice(
         message = L10n.blockageTitle(blockage),
         kind = NoticeKind.INFO,
-        modifier = modifier,
+        modifier = cardModifier,
+        background = if (floating) surfaces.floating else surfaces.card,
         actions = if (actions.isEmpty()) null else {
             {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {

@@ -113,6 +113,7 @@ struct PinnedSessionNotice: View {
                                 actionTitle: notice.actionTitle, action: notice.action, boxed: true)
             .lineLimit(3)
             .background(palette.bg, in: RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous))
+            .riffetFloatingShadow()
             .contentShape(Rectangle())
             .onTapGesture { notice.details?() }
             .accessibilityIdentifier("sessionNotice")
@@ -120,13 +121,12 @@ struct PinnedSessionNotice: View {
     }
 }
 
-/// Pins the page's one notice under the bar, below the find bar when that is open.
+/// Floats the page's one notice under the bar, below the find bar when that is open, without shifting transcript insets.
 struct SessionNoticeLayer: ViewModifier {
     let notice: SessionNotice?
     let feedback: ConversationFeedback
     /// How far below the top edge it rests.
     let top: CGFloat
-    @Binding var height: CGFloat
 
     func body(content: Content) -> some View {
         content
@@ -135,8 +135,7 @@ struct SessionNoticeLayer: ViewModifier {
                     // Its own identity per notice: the feedback entry it presents is the one marked as seen.
                     PinnedSessionNotice(notice: notice, feedback: feedback)
                         .id(notice.id)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                        .padding(.horizontal, 12).padding(.top, top) // design-rules: allow the find bar's side inset
+                        .padding(.horizontal, RiffetMetrics.groupGap).padding(.top, top)
                         .frame(maxWidth: RiffetMetrics.readingWidth)
                         .transition(.opacity)
                 }

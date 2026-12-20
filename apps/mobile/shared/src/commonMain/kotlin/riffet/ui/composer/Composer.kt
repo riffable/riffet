@@ -281,6 +281,8 @@ fun Composer(
     /** Opens the conversation's 技能与工具 sheet directly from the `+` menu. */
     onOpenTools: (() -> Unit)? = null,
     toolsEnabled: Boolean = true,
+    /** Reports transient local composer errors so the host can float them outside `bottomBar`. */
+    onLocalErrorChanged: ((String?) -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -688,6 +690,7 @@ fun Composer(
             referenceSessionId = session.id,
             referenceProjectId = session.projectId,
             sessionReferences = references.filter { it.kind == "session" },
+            fileReferences = references.filter { it.kind != "session" },
             onReferenceSession = { selected: Session ->
                 if (references.count { it.kind == "session" } >= 5) localError = { stringResource(Res.string.session_reference_limit) }
                 else if (references.none { it.sessionId == selected.id }) references = references + sessionReference(selected)
@@ -697,6 +700,7 @@ fun Composer(
                 reference.sessionId?.let(open)
             } },
             onRemoveSessionReference = { reference -> references = references - reference },
+            onRemoveFileReference = { reference -> references = references - reference },
             onSearchFiles = remember(api, session.id, session.projectId, archived) {
                 val projectId = session.projectId
                 if (api != null && projectId != null && !archived) ({ query: String ->
@@ -734,19 +738,21 @@ fun Composer(
             )
         }
 
-        // One block, so the column's gap below the card is paid once, and only while it is open.
-        Reveal(ComposerNotices(references, localError?.invoke(), sendState.error).takeIf { it.any }) { notices ->
-            Column(verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3)) {
-                notices.references.filter { it.kind != "session" }.forEach { reference ->
-                    riffet.ui.design.RiffetTextButton(onClick = { references = references - reference }) {
-                        Text(stringResource(Res.string.composer_quote_reference, reference.path + reference.line?.let { ":$it" }.orEmpty()))
+        val localErrorText = localError?.invoke()
+        if (onLocalErrorChanged != null) {
+            val reportError by rememberUpdatedState(onLocalErrorChanged)
+            LaunchedEffect(localErrorText) { reportError(localErrorText) }
+            DisposableEffect(session.id) { onDispose { reportError(null) } }
+        } else {
+            // Standalone fallback when no above-dock floating overlay host is provided.
+            Reveal(ComposerNotices(localErrorText, sendState.error).takeIf { it.any }) { notices ->
+                Column(verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3)) {
+                    notices.local?.let { message ->
+                        Text(text = message, style = typography.caption, color = colors.danger)
                     }
-                }
-                notices.local?.let { message ->
-                    Text(text = message, style = typography.caption, color = colors.danger)
-                }
-                notices.send?.let { message ->
-                    Text(text = message, style = typography.caption, color = colors.danger)
+                    notices.send?.let { message ->
+                        Text(text = message, style = typography.caption, color = colors.danger)
+                    }
                 }
             }
         }
@@ -755,9 +761,9 @@ fun Composer(
     }
 }
 
-/** What sits under the input card: quoted references and the two error lines; [any] is whether there is something to show. */
-private data class ComposerNotices(val references: List<PromptContextReference>, val local: String?, val send: String?) {
-    val any: Boolean get() = references.isNotEmpty() || local != null || send != null
+/** Fallback inline error state when no host renders composer errors in the floating overlay. */
+private data class ComposerNotices(val local: String?, val send: String?) {
+    val any: Boolean get() = local != null || send != null
 }
 
 /**
@@ -835,9 +841,11 @@ internal fun ComposerCard(
     referenceSessionId: String? = null,
     referenceProjectId: String? = null,
     sessionReferences: List<PromptContextReference> = emptyList(),
+    fileReferences: List<PromptContextReference> = emptyList(),
     onReferenceSession: ((Session) -> Unit)? = null,
     onOpenSessionReference: ((PromptContextReference) -> Unit)? = null,
     onRemoveSessionReference: ((PromptContextReference) -> Unit)? = null,
+    onRemoveFileReference: ((PromptContextReference) -> Unit)? = null,
     /** Searches project files for `@` mentions. */
     onSearchFiles: (suspend (query: String) -> List<riffet.contracts.FileEntry>)? = null,
     /** Attaches a picked project file path as a prompt context reference. */
@@ -898,7 +906,7 @@ internal fun ComposerCard(
     val windowHeight = LocalWindowInfo.current.containerSize.height.toFloat()
     val holdPresence = remember { MutableTransitionState(false) }
     val uploading = upload != null
-    val foldable = allowCompact && text.isEmpty() && attachments.isEmpty() && sessionReferences.isEmpty() && !uploading && !dictating && !voice
+    val foldable = allowCompact && text.isEmpty() && attachments.isEmpty() && sessionReferences.isEmpty() && fileReferences.isEmpty() && !uploading && !dictating && !voice
     val compact = foldable && !focused
     val unfold = rememberDockUnfold(foldable, focused)
     // The tonal composer's size describes the whole capsule, including its action row.
@@ -1325,7 +1333,7 @@ internal fun ComposerCard(
         // card's, fixed, so the spring never runs across.
         Column(Modifier.fillMaxWidth().then(if (hero) Modifier else Modifier.weight(1f, fill = false)).animateContentSize(motion.spatial())
             .then(if (hero) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
-        if (sessionReferences.isNotEmpty()) {
+        if (sessionReferences.isNotEmpty() || fileReferences.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().riffetHorizontalScroll(rememberScrollState())
                     .padding(start = metrics.controlInset, end = metrics.controlInset, top = metrics.controlInset * 2 / 3, bottom = metrics.controlInset / 4),
@@ -1383,6 +1391,53 @@ internal fun ComposerCard(
                         label = { Text(reference.title ?: reference.sessionId.orEmpty(), maxLines = 1) },
                         trailingIcon = { IconButton(onClick = { onRemoveSessionReference?.invoke(reference) }, modifier = Modifier.size(28.dp)) {
                             Icon(RiffetIcons.Close, contentDescription = stringResource(Res.string.session_reference_remove), Modifier.size(14.dp))
+                        } },
+                    )
+                }
+                fileReferences.forEach { reference ->
+                    val label = reference.path + reference.line?.let { ":$it" }.orEmpty()
+                    val removeLabel = stringResource(Res.string.session_remove)
+                    if (LocalInterfaceStyle.current.components.controls.chips != ComponentBackend.MATERIAL) {
+                        val chipShape = RoundedCornerShape(metrics.controlRadius)
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = metrics.chipHeight)
+                                .clip(chipShape)
+                                .background(LocalRiffetSurfaces.current.press)
+                                .padding(start = metrics.controlInset * 2 / 3, end = if (onRemoveFileReference != null) 2.dp else metrics.controlInset * 2 / 3),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(RiffetIcons.FileText, contentDescription = null, tint = colors.fg3, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                style = typography.buttonSmall,
+                                color = colors.fg2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 180.dp),
+                            )
+                            if (onRemoveFileReference != null) {
+                                Spacer(Modifier.width(2.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable(role = Role.Button, onClickLabel = removeLabel) {
+                                            onRemoveFileReference(reference)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(RiffetIcons.Close, contentDescription = removeLabel, tint = colors.fg3, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    } else androidx.compose.material3.InputChip(
+                        selected = false,
+                        onClick = { onRemoveFileReference?.invoke(reference) },
+                        label = { Text(label, maxLines = 1) },
+                        trailingIcon = { IconButton(onClick = { onRemoveFileReference?.invoke(reference) }, modifier = Modifier.size(28.dp)) {
+                            Icon(RiffetIcons.Close, contentDescription = removeLabel, Modifier.size(14.dp))
                         } },
                     )
                 }

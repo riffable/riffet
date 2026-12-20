@@ -188,7 +188,8 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 
 ### 4.4 提示与通知
 
-- 会话阻塞在输入框上方用 `NoticeBar`；多条出路用其 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
+- 会话底部严格拆为两层（[决定](../DECISIONS.md) 2026-12-20）：**常驻底座**（`ComposerView` 与 `ComposerDocks` 中的排队、稍后发送、目标、待办，以及 `WorkflowRunCard`、`RoomLiveTurnsStrip` 的收起态单行摘要）计入 `bottomInset`；**上方覆盖浮层**（`ComposerMenuView`、`SessionBlockageNotice`、配置/恢复错误行、协作卡展开详情或侧栏/弹层，以及 `BackToBottomView` 与离屏待确认胶囊）盖在内容上，**不计入 `bottomInset`**。`SessionBlockageNotice` 沿用 `NoticeBar` 的 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
+- 会话、连接与后端级告警（连接断开/冲突、`sessionError`、提供商缺失、`RequiredAction`、启动较慢、历史告警、原生运行通知）统一归口到消息区**顶部浮层**，不再堆在 `composerDock` 中改变 `bottomInset`。原生审批与提问卡片（`InteractionCardView`）放入转录消息流末尾，滚离视野时由底部的离屏悬浮胶囊召回。
 
 - 提示气泡统一用 `.tip`（`Theme/Tooltip.swift`），与 Web 的 `Tip` 同样子：`toast` 底、白字 12、最宽 288，在元素下方 6；停 0.6 秒出现，移到相邻元素时立即出现；按下、按键、滚动时消失，不取焦点。文字末尾括号里的快捷键画成小块。只有图标的按钮必须带 `.tip`，文字按钮不写。不用系统的 `.help`（`pnpm check:design` 拦截）。AppKit 视图用 `setTip(_:)` 代替 `toolTip`；会话正文的片段由列表的指针跟踪统一出气泡（`FragmentView.help`）。只有菜单项保留系统提示。
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。

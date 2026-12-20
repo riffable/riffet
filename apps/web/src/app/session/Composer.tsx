@@ -685,7 +685,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     <ComposerTriggerMenu
       trigger={trigger}
       fullscreen={fullscreen}
-      isMobile={isMobile}
       hero={hero}
       browsing={browsing}
       browsingName={browsingName}
@@ -727,15 +726,22 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         */}
         <div className={cn('relative', fullscreen && 'flex min-h-0 flex-1 flex-col')}>
           {!fullscreen && triggerMenu}
-        {/* Notices above the card come and go with the session's state; they grow in rather than
-            pushing the card and the transcript's bottom edge in a single frame. */}
-        <Collapse open={Boolean(props.feedback)} className={cn(fullscreen && 'max-h-[35%] min-h-0 shrink-0')}>
-          <div ref={followContentHeight} className={cn(fullscreen && 'flex max-h-full flex-col')}>
-            <div inert={!props.feedback} aria-hidden={!props.feedback || undefined} className={cn('flex flex-col gap-2 pb-2', fullscreen && 'min-h-0 overflow-y-auto overscroll-contain')}>
-              {heldFeedback}
+          {!fullscreen && !hero && (props.aboveOverlay || (!props.embedded && props.feedback)) && (
+            <div ref={props.aboveOverlayRef} className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex flex-col gap-2 empty:hidden">
+              {props.aboveOverlay}
+              {!props.embedded && props.feedback && <div className="pointer-events-auto flex flex-col gap-2">{props.feedback}</div>}
             </div>
-          </div>
-        </Collapse>
+          )}
+        {(fullscreen || hero || props.embedded) && (
+          <Collapse open={Boolean(props.feedback || (fullscreen && props.aboveOverlay))} className={cn(fullscreen && 'max-h-[35%] min-h-0 shrink-0')}>
+            <div ref={followContentHeight} className={cn(fullscreen && 'flex max-h-full flex-col')}>
+              <div inert={!props.feedback && !(fullscreen && props.aboveOverlay)} aria-hidden={(!props.feedback && !(fullscreen && props.aboveOverlay)) || undefined} className={cn('flex flex-col gap-2 pb-2', fullscreen && 'min-h-0 overflow-y-auto overscroll-contain')}>
+                {fullscreen && props.aboveOverlay}
+                {heldFeedback}
+              </div>
+            </div>
+          </Collapse>
+        )}
         {props.dock}
 
         <div

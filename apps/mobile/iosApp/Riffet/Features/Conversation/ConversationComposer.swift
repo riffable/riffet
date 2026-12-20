@@ -111,7 +111,6 @@ struct ConversationComposer: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            feedback
             attachmentChips
             if archived {
                 HStack { Text("会话已归档").foregroundStyle(palette.fg3); Spacer(); Button("恢复会话") { Task { await workbench.update(session, archived: false) } }.tint(palette.accent) }
@@ -432,10 +431,6 @@ struct ConversationComposer: View {
         } label: {
             toolGlyph("plus")
         }.disabled(draft.uploading).accessibilityLabel("添加附件、引用或命令")
-    }
-    @ViewBuilder private var feedback: some View {
-        if let error = draft.error ?? workbench.sendState.error { RiffetNotice(kind: .error, message: error, boxed: true) }
-        // Uncertain delivery clears with the receipt.
     }
     @ViewBuilder private var attachmentChips: some View {
         if !draft.pendingFiles.isEmpty || !draft.references.isEmpty || !draft.attachments.isEmpty {

@@ -128,6 +128,7 @@ fun InteractionCard(
     modifier: Modifier = Modifier,
     inlineApproval: Boolean = false,
     compactDock: Boolean = false,
+    inTranscript: Boolean = false,
     onExtend: (suspend (interactionId: String) -> NativeInteraction)? = null,
     onOpenTerminal: (() -> Unit)? = null,
 ) {
@@ -137,7 +138,7 @@ fun InteractionCard(
     val scope = rememberCoroutineScope()
 
     if (!isInteractionRenderable(interaction)) {
-        TerminalFallbackCard(interaction, modifier)
+        TerminalFallbackCard(interaction, modifier, inTranscript = inTranscript)
         return
     }
 
@@ -334,9 +335,10 @@ fun InteractionCard(
         }
         return
     }
+    val outerHorizontal = if (inTranscript) 0.dp else designMetrics.pageInset
     if (compactDock) {
         Row(
-            modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset),
+            modifier.fillMaxWidth().padding(horizontal = outerHorizontal),
             horizontalArrangement = Arrangement.spacedBy(designMetrics.controlInset),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -370,6 +372,7 @@ fun InteractionCard(
             extending = extending,
             onExtend = extendDeadline,
             onOpenTerminal = onOpenTerminal,
+            inTranscript = inTranscript,
             modifier = modifier,
         )
         return
@@ -380,7 +383,7 @@ fun InteractionCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = cardMetrics.pageInset, vertical = cardMetrics.controlInset / 2)
+            .padding(horizontal = outerHorizontal, vertical = cardMetrics.controlInset / 2)
             .clip(cardShape)
             .background(LocalRiffetSurfaces.current.card)
             // Long questions keep the transcript and composer visible; only the reading
@@ -674,6 +677,7 @@ private fun ApprovalCard(
     extending: Boolean,
     onExtend: (() -> Unit)?,
     onOpenTerminal: (() -> Unit)?,
+    inTranscript: Boolean = false,
     modifier: Modifier,
 ) {
     val style = LocalInterfaceStyle.current
@@ -699,8 +703,9 @@ private fun ApprovalCard(
 
     val metrics = style.metrics
     val cardShape = RoundedCornerShape(metrics.groupRadius)
+    val outerHorizontal = if (inTranscript) 0.dp else metrics.pageInset
     BoxWithConstraints(
-        modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)
+        modifier.fillMaxWidth().padding(horizontal = outerHorizontal, vertical = metrics.controlInset / 2)
             .clip(cardShape).background(surfaces.card).padding(metrics.controlInset),
     ) {
         val width = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -1185,7 +1190,7 @@ internal val LocalTerminalOpen = staticCompositionLocalOf<(() -> Unit)?> { null 
  * it explains where to answer instead of pretending to switch views.
  */
 @Composable
-private fun TerminalFallbackCard(interaction: NativeInteraction, modifier: Modifier = Modifier) {
+private fun TerminalFallbackCard(interaction: NativeInteraction, modifier: Modifier = Modifier, inTranscript: Boolean = false) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
@@ -1199,7 +1204,7 @@ private fun TerminalFallbackCard(interaction: NativeInteraction, modifier: Modif
         title = if (fallbackMessage != null) heading else null,
         kind = NoticeKind.WARNING,
         maxLines = 4,
-        modifier = modifier.padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2),
+        modifier = modifier.padding(horizontal = if (inTranscript) 0.dp else metrics.pageInset, vertical = metrics.controlInset / 2),
         actions = {
             Column(
                 modifier = Modifier.padding(top = metrics.controlInset * 2 / 3),

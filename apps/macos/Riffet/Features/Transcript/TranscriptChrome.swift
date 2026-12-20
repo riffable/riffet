@@ -600,6 +600,124 @@ final class BackToBottomView: NSView {
     }
 }
 
+/// Floating pill shown above the bottom chrome when a pending interaction card in the transcript
+/// tail has been scrolled out of view; clicking scrolls to the card and focuses it.
+final class InteractionPillView: NSView {
+    var style: TranscriptStyle? { didSet { refreshStyle(); needsDisplay = true } }
+    var onClick: (() -> Void)?
+    private let dot = NSView()
+    private let label = NSTextField(labelWithString: String(localized: "需要确认 · 查看"))
+    private let arrow = NSImageView()
+    private var hovered = false
+    private(set) var shown = false
+
+    private static let height: CGFloat = 30
+    private static let horizontalPadding: CGFloat = 12
+    private static let dotSize: CGFloat = 6
+    private static let dotGap: CGFloat = 6
+    private static let arrowGap: CGFloat = 5
+    private static let arrowSize: CGFloat = 11
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        alphaValue = 0
+        isHidden = true
+        dot.wantsLayer = true
+        label.lineBreakMode = .byClipping
+        label.maximumNumberOfLines = 1
+        arrow.imageScaling = .scaleNone
+        addSubview(dot)
+        addSubview(label)
+        addSubview(arrow)
+        applyElevation()
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(String(localized: "需要确认 · 查看"))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    var preferredSize: NSSize {
+        let labelSize = label.sizeThatFits(NSSize(width: 280, height: Self.height))
+        let width = Self.horizontalPadding * 2 + Self.dotSize + Self.dotGap + ceil(labelSize.width) + Self.arrowGap + Self.arrowSize
+        return NSSize(width: ceil(width), height: Self.height)
+    }
+
+    private func refreshStyle() {
+        guard let style else { return }
+        label.font = style.font(RiffetTextSize.xs.size, .medium)
+        label.textColor = style.color(\.fg)
+        arrow.image = symbolImage("arrow.down", size: style.s(RiffetTextSize.x2xs.size), weight: .medium, color: style.color(\.warning))
+        needsLayout = true
+    }
+
+    private func applyElevation() {
+        guard let layer else { return }
+        Elevation.pop.apply(to: layer, dark: effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    }
+
+    override func updateLayer() {
+        applyElevation()
+        guard let style, let layer else { return }
+        layer.backgroundColor = style.color(\.bgElevated).cgColor
+        layer.borderColor = style.color(\.warning, hovered ? 0.8 : 0.55).cgColor
+        layer.borderWidth = 1
+        layer.cornerRadius = bounds.height / 2
+        dot.layer?.backgroundColor = style.color(\.warning).cgColor
+        dot.layer?.cornerRadius = Self.dotSize / 2
+    }
+
+    override func layout() {
+        super.layout()
+        let labelSize = label.sizeThatFits(NSSize(width: 280, height: bounds.height))
+        let labelWidth = ceil(labelSize.width)
+        let labelHeight = ceil(labelSize.height)
+        let x0 = Self.horizontalPadding
+        dot.frame = NSRect(x: x0, y: floor((bounds.height - Self.dotSize) / 2), width: Self.dotSize, height: Self.dotSize)
+        let labelX = x0 + Self.dotSize + Self.dotGap
+        label.frame = NSRect(x: labelX, y: floor((bounds.height - labelHeight) / 2), width: labelWidth, height: labelHeight)
+        let arrowX = labelX + labelWidth + Self.arrowGap
+        arrow.frame = NSRect(x: arrowX, y: floor((bounds.height - Self.arrowSize) / 2), width: Self.arrowSize, height: Self.arrowSize)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .cursorUpdate], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+
+    func setShown(_ on: Bool) {
+        guard on != shown else { return }
+        shown = on
+        if on { isHidden = false }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            animator().alphaValue = on ? 1 : 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if self?.shown == false { self?.isHidden = true } }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+}
+
 /// Drags the reading column wider or narrower (`ContentWidthHandle.tsx`), 640–1600pt; a double-click
 /// restores the default.
 final class WidthHandleView: NSView {

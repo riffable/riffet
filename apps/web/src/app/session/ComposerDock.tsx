@@ -303,8 +303,8 @@ export function QueueDock({ runs, running, offline, waitingForConfig, configWait
   );
 }
 
-/** Everything rendered above the composer card, in dock order: the goal, the todos, then the queue. */
-export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, blockageNotice, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, canSteerQueuedRun, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
+/** Persistent in-flow dock cards rendered directly above the composer: plans summary, goal, todos, follow-ups, queue. */
+export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todos, runs, running, offline, waitingForConfig, configWaitRunId, unconfirmed, onRevealUnconfirmed, pending, onSendQueuedNow, onSteerQueued, canSteerQueuedRun, steerDisabled, onEditQueued, onRemoveQueued, onQueueShown, followUps, plans, inboxActions, steerUnlisted, sendUnlisted }: {
   /** The session's side column lists the goal and todos whenever it is on screen, so these stand down then. */
   planInAside?: boolean;
   goal?: SessionGoal;
@@ -312,7 +312,6 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   runs?: Run[];
   running: boolean;
   offline?: boolean;
-  blockageNotice?: ReactNode;
   waitingForConfig?: boolean;
   /** The run named by the blockage; null means no queued run is held by it. */
   configWaitRunId?: string | null;
@@ -349,11 +348,11 @@ export const ComposerDock = memo(function ComposerDock({ planInAside, goal, todo
   // The collapse mounts the queue for as long as it shows, closing included.
   const queueRef = useCallback((element: HTMLDivElement | null) => onQueueShown?.(Boolean(element)), [onQueueShown]);
   // Each card carries the space below it, so the space leaves with the card instead of after it.
+  // `plans` sits outside the mobile overflow-y-auto box so PlanDock's expanded floating panel is never clipped.
   return (
     <>
-    {blockageNotice && <div className="pb-1.5">{blockageNotice}</div>}
+    {plans && <div className="empty:hidden [&>*]:mb-1.5">{plans}</div>}
     <div className="flex max-h-[min(calc(var(--app-height,100dvh)*0.22),180px)] flex-col overflow-y-auto md:max-h-none md:overflow-visible">
-      {plans && <div className="empty:hidden [&>*]:mb-1.5">{plans}</div>}
       <Collapse open={Boolean(showGoal)}>{heldGoal && <div className="pb-1.5"><GoalDock goal={heldGoal} /></div>}</Collapse>
       <Collapse open={Boolean(showTodos)}>{heldTodos && <div className="pb-1.5"><TodoDock entries={heldTodos} running={running} /></div>}</Collapse>
       <Collapse open={Boolean(followUps)}>{heldFollowUps && <div className="pb-1.5">{heldFollowUps}</div>}</Collapse>

@@ -256,10 +256,12 @@ enum ConversationWorkbenchCommands {
     }
 }
 
-/// Toasts clear the composer; reading its height here keeps the page itself from re-running as it grows.
+/// Toasts clear the persistent composer dock and any floating overlay above it; reading their heights
+/// here keeps the page itself from re-running as either grows.
 struct ComposerToastClearance: ViewModifier {
     let height: ConversationComposerHeight
-    func body(content: Content) -> some View { content.riffetToastClearance(height.value) }
+    let floatingAbove: ConversationComposerHeight
+    func body(content: Content) -> some View { content.riffetToastClearance(height.value + floatingAbove.value) }
 }
 
 /// Leaves the page when its conversation is deleted. `dismiss` changes whenever the navigation around
@@ -296,7 +298,7 @@ final class PagePresence {
             focusedRow: String?,
             expanded: [String: Bool],
             find: (key: String, value: ConversationFindHighlight)?,
-            docked: String?,
+            activeInteraction: String?,
             workingLabel: String?,
             working: Bool,
             agents: Int,
@@ -324,7 +326,7 @@ final class PagePresence {
             fp.combine(marksRevision)
             fp.combine(agentCallsRevision)
             fp.combine(find?.key); fp.combine(find?.value)
-            fp.combine(docked)
+            fp.combine(activeInteraction)
             fp.combine(workingLabel)
             fp.combine(working)
             fp.combine(agents); fp.combine(workflows)

@@ -16,7 +16,6 @@ import type { Trigger } from './useComposerTrigger';
 export function ComposerTriggerMenu({
   trigger,
   fullscreen,
-  isMobile,
   hero,
   browsing,
   browsingName,
@@ -42,7 +41,6 @@ export function ComposerTriggerMenu({
 }: {
   trigger: Trigger;
   fullscreen: boolean;
-  isMobile: boolean;
   hero: boolean;
   browsing?: string;
   browsingName: string;
@@ -79,7 +77,7 @@ export function ComposerTriggerMenu({
     </button>
   ) : null;
   return (
-    <div className={cn('inset-x-0 z-(--z-dock) overflow-hidden rounded-menu bg-popover shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)] ease-[var(--ease-decelerate)]', fullscreen ? 'absolute bottom-2 mx-3' : isMobile ? 'relative mb-2' : hero ? 'absolute top-full mt-2 slide-in-from-top-1' : 'absolute bottom-full mb-2 slide-in-from-bottom-1')}>
+    <div className={cn('inset-x-0 z-(--z-dock) overflow-hidden rounded-menu bg-popover shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)] ease-[var(--ease-decelerate)]', fullscreen ? 'absolute bottom-2 mx-3' : hero ? 'absolute top-full mt-2 slide-in-from-top-1' : 'absolute bottom-full mb-2 slide-in-from-bottom-1')}>
       <div className="flex h-8 items-center gap-1.5 edge-b px-3 text-xs text-fg-3">
         {trigger.type === 'slash'
           ? <><IconSlash className="size-3" />{slashGroups.length > 1 || (unknownSlashFirst && slashGroups[0]?.kind === 'skill') ? t`命令与 Skills` : slashGroups[0]?.kind === 'skill' ? t`Skills` : t({ message: '命令', context: 'session-commands-label' })}</>
@@ -88,7 +86,7 @@ export function ComposerTriggerMenu({
             : <><IconAtSign className="size-3" />{sessionMentions ? t`引用` : t`引用文件`}{showSearching && <Spinner className="ml-auto size-3" />}</>}
       </div>
       {/* File results arrive per keystroke in varying counts, so their list keeps one height
-          from the moment `@` opens it; the phone's menu is in the flow above the card. */}
+          from the moment `@` opens it; all viewports float above the composer without shrinking the transcript. */}
       <div ref={menuListRef} id={menuId} className={cn('overflow-y-auto overscroll-contain p-1', trigger.type === 'mention' ? 'h-64 max-md:h-[min(144px,calc(var(--app-height,100dvh)*0.28))]' : 'max-h-64 max-md:max-h-[min(144px,calc(var(--app-height,100dvh)*0.28))]')} role="listbox" aria-label={trigger.type === 'slash' ? t({ message: '命令', context: 'session-commands-label' }) : sessionMentions ? t`引用` : t`引用文件`}>
         {unknownSlashFirst && unknownSlashRow}
         {trigger.type === 'slash' && slashGroups.map((group, groupIndex) => {

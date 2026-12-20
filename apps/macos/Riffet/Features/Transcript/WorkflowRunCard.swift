@@ -10,6 +10,7 @@ final class WorkflowSessionController {
     private(set) var busyRunIds: Set<String> = []
     private(set) var error: String?
     private(set) var activeSessionId: String?
+    var decisionNotes: [String: String] = [:]
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
@@ -24,6 +25,7 @@ final class WorkflowSessionController {
             stop()
             runs = []
             error = nil
+            decisionNotes = [:]
             return
         }
         guard sessionId != activeSessionId else { return }
@@ -31,6 +33,7 @@ final class WorkflowSessionController {
         activeSessionId = sessionId
         runs = []
         error = nil
+        decisionNotes = [:]
 
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -80,20 +83,15 @@ final class WorkflowSessionController {
     }
 }
 
-/// Compact inline Workflow progress card for macOS sessions (W-class).
-/// Displays status, progress, expandable stage-grouped steps, inline human-decision verdicts,
-/// click-to-open participant session in `CallSplitPane`, and WebHandoff link for the DAG editor.
-struct WorkflowRunCardView: View {
+/// Collapsed 1-line summary bar docked above the composer (included in `bottomInset`).
+/// Clicking toggles `WorkflowRunDetailOverlay` in the floating layer above the dock.
+struct WorkflowRunSummaryRow: View {
     let run: WorkflowRun
-    let busy: Bool
-    let error: String?
-    let onAction: (WorkflowAction) -> Void
-    let onOpenSession: (String) -> Void
+    let expanded: Bool
+    let onToggle: () -> Void
     let onOpenWebEditor: (() -> Void)?
 
     @Environment(\.palette) private var palette
-    @State private var expanded = false
-    @State private var decisionNotes: [String: String] = [:]
 
     private var totalSteps: Int { max(1, run.plan.steps.count) }
     private var completedSteps: Int {
@@ -103,55 +101,121 @@ struct WorkflowRunCardView: View {
         }.count
     }
     private var hasWaitingDecision: Bool { !run.waitingHumanSteps.isEmpty }
+
+    var body: some View {
+        HStack(spacing: Space.sm) {
+            Button(action: onToggle) {
+                HStack(spacing: Space.sm) {
+                    if run.status == .running {
+                        Spinner(size: .mini)
+                    } else {
+                        Image(icon: "square.stack.3d.up")
+                            .font(RiffetFont.caption)
+                            .foregroundStyle(statusColor)
+                    }
+                    Text(run.plan.name.isEmpty ? String(localized: "工作流") : run.plan.name)
+                        .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
+                        .foregroundStyle(palette.fg)
+                        .lineLimit(1)
+                    Text("\(completedSteps)/\(totalSteps)")
+                        .font(RiffetFont.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(palette.fg3)
+                    if hasWaitingDecision {
+                        Text(String(localized: "等你确认"))
+                            .font(RiffetFont.footnote.weight(.medium))
+                            .foregroundStyle(palette.warning)
+                            .padding(.horizontal, Space.xs)
+                            .padding(.vertical, Space.xxs)
+                            .background(palette.warningSoft, in: Capsule())
+                    }
+                    Spacer(minLength: Space.xs)
+                    Image(icon: "chevron.up")
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .font(RiffetFont.footnote)
+                        .foregroundStyle(palette.fg3)
+                }
+                .frame(minHeight: 34)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let onOpenWebEditor {
+                Button(action: onOpenWebEditor) {
+                    Image(icon: "arrow.up.right.square")
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                }
+                .buttonStyle(.plain)
+                .tip(String(localized: "在 Web 中编辑工作流"))
+            }
+        }
+        .padding(.horizontal, Space.md)
+        .dockSurface(palette)
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .strokeBorder(hasWaitingDecision ? palette.warning.opacity(0.45) : Color.clear, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+    }
+
+    private var statusColor: Color {
+        switch run.status {
+        case .waiting: palette.warning
+        case .failed: palette.danger
+        case .running: palette.accent
+        default: palette.fg3
+        }
+    }
+}
+
+/// Floating expanded detail overlay for an active workflow run (excluded from `bottomInset`).
+/// Displays run controls, scrollable stage-grouped steps, inline human-decision verdicts,
+/// and click-to-open participant sessions in `CallSplitPane`.
+struct WorkflowRunDetailOverlay: View {
+    let run: WorkflowRun
+    let busy: Bool
+    let error: String?
+    @Binding var decisionNotes: [String: String]
+    let onAction: (WorkflowAction) -> Void
+    let onOpenSession: (String) -> Void
+    let onClose: () -> Void
+
+    @Environment(\.palette) private var palette
+
+    private var hasWaitingDecision: Bool { !run.waitingHumanSteps.isEmpty }
     private var stages: [[WorkflowStep]] { WorkflowsKt.workflowStages(plan: run.plan) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            HStack(spacing: Space.sm) {
-                Button {
-                    withAnimation(Motion.fast) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: Space.sm) {
-                        if run.status == .running {
-                            Spinner(size: .mini)
-                        } else {
-                            Image(icon: "square.stack.3d.up")
-                                .font(RiffetFont.caption)
-                                .foregroundStyle(statusColor)
-                        }
-                        Text(run.plan.name.isEmpty ? String(localized: "工作流") : run.plan.name)
-                            .font(RiffetFont.text(RiffetTextSize.sm, weight: .medium))
-                            .foregroundStyle(palette.fg)
-                            .lineLimit(1)
-                        Text("\(completedSteps)/\(totalSteps)")
-                            .font(RiffetFont.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(palette.fg3)
-                        if hasWaitingDecision {
-                            Text(String(localized: "等你确认"))
-                                .font(RiffetFont.footnote.weight(.medium))
-                                .foregroundStyle(palette.warning)
-                                .padding(.horizontal, Space.xs)
-                                .padding(.vertical, Space.xxs)
-                                .background(palette.warningSoft, in: Capsule())
-                        }
-                        Spacer(minLength: Space.xs)
-                        Image(icon: expanded ? "chevron.up" : "chevron.down")
-                            .font(RiffetFont.footnote)
-                            .foregroundStyle(palette.fg3)
+            HStack(spacing: Space.xs) {
+                if !run.status.isTerminal {
+                    if run.status == .running {
+                        Button(String(localized: "暂停")) { onAction(WorkflowActionPause.shared) }
+                            .buttonStyle(ChipButtonStyle())
+                            .disabled(busy)
+                    } else if run.status == .paused {
+                        Button(String(localized: "继续")) { onAction(WorkflowActionResume.shared) }
+                            .buttonStyle(ChipButtonStyle())
+                            .disabled(busy)
                     }
+                    Button(String(localized: "停止")) { onAction(WorkflowActionCancel.shared) }
+                        .buttonStyle(ChipButtonStyle())
+                        .disabled(busy)
+                } else {
+                    Text(run.plan.name.isEmpty ? String(localized: "工作流") : run.plan.name)
+                        .font(RiffetFont.caption.weight(.medium))
+                        .foregroundStyle(palette.fg2)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-
-                if let onOpenWebEditor {
-                    Button(action: onOpenWebEditor) {
-                        Image(icon: "arrow.up.right.square")
-                            .font(RiffetFont.caption)
-                            .foregroundStyle(palette.fg3)
-                    }
-                    .buttonStyle(.plain)
-                    .tip(String(localized: "在 Web 中编辑工作流"))
+                Spacer(minLength: Space.xs)
+                Button(action: onClose) {
+                    Image(icon: "xmark")
+                        .font(RiffetFont.footnote)
                 }
+                .buttonStyle(IconButtonStyle(size: 24))
+                .tip(String(localized: "收起"))
+                .accessibilityLabel(String(localized: "收起"))
             }
 
             if let error, !error.isEmpty {
@@ -160,26 +224,8 @@ struct WorkflowRunCardView: View {
                     .foregroundStyle(palette.danger)
             }
 
-            if expanded || hasWaitingDecision {
+            ScrollView {
                 VStack(alignment: .leading, spacing: Space.sm) {
-                    // Run-level controls
-                    if !run.status.isTerminal {
-                        HStack(spacing: Space.xs) {
-                            if run.status == .running {
-                                Button(String(localized: "暂停")) { onAction(WorkflowActionPause.shared) }
-                                    .buttonStyle(ChipButtonStyle())
-                                    .disabled(busy)
-                            } else if run.status == .paused {
-                                Button(String(localized: "继续")) { onAction(WorkflowActionResume.shared) }
-                                    .buttonStyle(ChipButtonStyle())
-                                    .disabled(busy)
-                            }
-                            Button(String(localized: "停止")) { onAction(WorkflowActionCancel.shared) }
-                                .buttonStyle(ChipButtonStyle())
-                                .disabled(busy)
-                        }
-                    }
-
                     ForEach(Array(stages.enumerated()), id: \.offset) { stageIndex, stageSteps in
                         VStack(alignment: .leading, spacing: Space.xs) {
                             Text(String(localized: "阶段 \(stageIndex + 1)"))
@@ -191,17 +237,17 @@ struct WorkflowRunCardView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxHeight: 280)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
-                .fill(palette.bgSubtle)
-        )
+        .padding(Space.md)
+        .floatingSurface(cornerRadius: Radius.menu)
         .overlay(
-            RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
-                .strokeBorder(hasWaitingDecision ? palette.warning.opacity(0.45) : palette.line, lineWidth: 1)
+            RoundedRectangle(cornerRadius: Radius.menu, style: .continuous)
+                .strokeBorder(hasWaitingDecision ? palette.warning.opacity(0.45) : Color.clear, lineWidth: 1)
+                .allowsHitTesting(false)
         )
     }
 
@@ -297,15 +343,6 @@ struct WorkflowRunCardView: View {
             }
         }
         .padding(.vertical, Space.xxs)
-    }
-
-    private var statusColor: Color {
-        switch run.status {
-        case .waiting: palette.warning
-        case .failed: palette.danger
-        case .running: palette.accent
-        default: palette.fg3
-        }
     }
 
     private func stepColor(_ status: WorkflowAttemptStatus) -> Color {

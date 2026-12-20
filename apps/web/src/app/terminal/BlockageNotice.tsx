@@ -13,7 +13,7 @@ type Action = SessionBlockage['actions'][number];
 
 function NoticeLayout({ label, actions, danger, progress }: { label: string; actions?: ReactNode; danger?: boolean; progress?: boolean }) {
   return (
-    <Notice tone={danger ? 'danger' : 'neutral'} icon={null}>
+    <Notice tone={danger ? 'danger' : 'neutral'} icon={null} className="pointer-events-auto border border-line-strong bg-elevated! shadow-pop">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {/* The glyph travels with the label: beside taller buttons the label is centred in the row, and the glyph with it. */}
         <span className="flex items-start gap-2.5">

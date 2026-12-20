@@ -27971,6 +27971,16 @@
           }
         }
       }
+    },
+    "需要确认 · 查看" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs confirmation · View"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
