@@ -15,11 +15,11 @@ msgstr "(No subject)"
 msgid "（无收件人）"
 msgstr "(No recipients)"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "（无正文）"
 msgstr "(No body)"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgctxt "mail-subject"
 msgid "主题"
 msgstr "Subject"
@@ -32,6 +32,7 @@ msgstr "Could not save draft"
 msgid "全选当前页邮件"
 msgstr "Select all emails on this page"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "关闭"
 msgstr "Close"
@@ -60,14 +61,16 @@ msgstr "Flag"
 msgid "加载更多"
 msgstr "Load more"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "发件人请求发送已读回执"
 msgstr "The sender requested a read receipt"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送"
 msgstr "Send"
 
+#: src/app/mail/MailMessageArticle.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送回执"
 msgstr "Send receipt"
@@ -89,16 +92,18 @@ msgstr "Unflag"
 msgid "向 {0} 发送「已阅读」回执？"
 msgstr "Send a read receipt to {0}?"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgctxt "mail-reply"
 msgid "回复"
 msgstr "Reply"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "回复全部"
 msgstr "Reply all"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "在原邮箱客户端中打开草稿"
 msgstr "Open draft in mail client"
 
@@ -110,7 +115,7 @@ msgstr "Install and enable a mail provider plugin such as Feishu Mail to read an
 msgid "处理回执失败"
 msgstr "Could not handle read receipt"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "存草稿"
 msgstr "Save draft"
 
@@ -164,7 +169,7 @@ msgstr "{0} selected"
 msgid "归档"
 msgstr "Archive"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "忽略"
 msgstr "Dismiss"
 
@@ -172,12 +177,12 @@ msgstr "Dismiss"
 msgid "打开插件中心"
 msgstr "Open plugins"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "抄送"
 msgstr "Cc"
 
 #. placeholder {0}: msg.cc.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "抄送：{0}"
 msgstr "Cc: {0}"
 
@@ -193,16 +198,16 @@ msgstr "Search mail (/)"
 msgid "操作未完成"
 msgstr "Action not completed"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "支持纯文本或基础 HTML 排版"
 msgstr "Plain text or basic HTML supported"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "收件人"
 msgstr "To"
 
 #. placeholder {0}: msg.to.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "收件人：{0}"
 msgstr "To: {0}"
 
@@ -222,7 +227,7 @@ msgstr "Inbox"
 msgid "文件夹"
 msgstr "Folders"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "新邮件"
 msgstr "New email"
 
@@ -246,11 +251,11 @@ msgstr "Mark read"
 msgid "标签"
 msgstr "Labels"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "正文"
 msgstr "Body text"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "此邮件存在安全风险，请核实发件人身份。"
 msgstr "This email has security warnings. Verify the sender."
 
@@ -310,10 +315,12 @@ msgstr "Could not load email"
 msgid "读取邮箱状态失败"
 msgstr "Could not load mail status"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "转发"
 msgstr "Forward"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "返回列表"
 msgstr "Back to list"
@@ -342,7 +349,7 @@ msgstr "Select mail account"
 msgid "邮件已发送"
 msgstr "Email sent"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "邮件正文"
 msgstr "Email body"
 

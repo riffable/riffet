@@ -15,11 +15,11 @@ msgstr ""
 msgid "（无收件人）"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "（无正文）"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgctxt "mail-subject"
 msgid "主题"
 msgstr ""
@@ -32,6 +32,7 @@ msgstr ""
 msgid "全选当前页邮件"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "关闭"
 msgstr ""
@@ -60,14 +61,16 @@ msgstr ""
 msgid "加载更多"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "发件人请求发送已读回执"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送"
 msgstr ""
 
+#: src/app/mail/MailMessageArticle.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送回执"
 msgstr ""
@@ -89,16 +92,18 @@ msgstr ""
 msgid "向 {0} 发送「已阅读」回执？"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgctxt "mail-reply"
 msgid "回复"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "回复全部"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "在原邮箱客户端中打开草稿"
 msgstr ""
 
@@ -110,7 +115,7 @@ msgstr ""
 msgid "处理回执失败"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "存草稿"
 msgstr ""
 
@@ -164,7 +169,7 @@ msgstr ""
 msgid "归档"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "忽略"
 msgstr ""
 
@@ -172,12 +177,12 @@ msgstr ""
 msgid "打开插件中心"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "抄送"
 msgstr ""
 
 #. placeholder {0}: msg.cc.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "抄送：{0}"
 msgstr ""
 
@@ -193,16 +198,16 @@ msgstr ""
 msgid "操作未完成"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "支持纯文本或基础 HTML 排版"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "收件人"
 msgstr ""
 
 #. placeholder {0}: msg.to.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "收件人：{0}"
 msgstr ""
 
@@ -221,7 +226,7 @@ msgstr ""
 msgid "文件夹"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "新邮件"
 msgstr ""
 
@@ -245,11 +250,11 @@ msgstr ""
 msgid "标签"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "正文"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "此邮件存在安全风险，请核实发件人身份。"
 msgstr ""
 
@@ -309,10 +314,12 @@ msgstr ""
 msgid "读取邮箱状态失败"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "转发"
 msgstr ""
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "返回列表"
 msgstr ""
@@ -341,7 +348,7 @@ msgstr ""
 msgid "邮件已发送"
 msgstr ""
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "邮件正文"
 msgstr ""
 

@@ -15,11 +15,11 @@ msgstr "（无主题）"
 msgid "（无收件人）"
 msgstr "（无收件人）"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "（无正文）"
 msgstr "（无正文）"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgctxt "mail-subject"
 msgid "主题"
 msgstr "主题"
@@ -32,6 +32,7 @@ msgstr "保存草稿失败"
 msgid "全选当前页邮件"
 msgstr "全选当前页邮件"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "关闭"
 msgstr "关闭"
@@ -60,14 +61,16 @@ msgstr "加旗标"
 msgid "加载更多"
 msgstr "加载更多"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "发件人请求发送已读回执"
 msgstr "发件人请求发送已读回执"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送"
 msgstr "发送"
 
+#: src/app/mail/MailMessageArticle.tsx
 #: src/app/mail/MailPage.tsx
 msgid "发送回执"
 msgstr "发送回执"
@@ -89,16 +92,18 @@ msgstr "取消旗标"
 msgid "向 {0} 发送「已阅读」回执？"
 msgstr "向 {0} 发送「已阅读」回执？"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgctxt "mail-reply"
 msgid "回复"
 msgstr "回复"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "回复全部"
 msgstr "回复全部"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "在原邮箱客户端中打开草稿"
 msgstr "在原邮箱客户端中打开草稿"
 
@@ -110,7 +115,7 @@ msgstr "在插件中心安装并启用飞书邮箱等提供商插件后即可在
 msgid "处理回执失败"
 msgstr "处理回执失败"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "存草稿"
 msgstr "存草稿"
 
@@ -164,7 +169,7 @@ msgstr "已选 {0} 项"
 msgid "归档"
 msgstr "归档"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "忽略"
 msgstr "忽略"
 
@@ -172,12 +177,12 @@ msgstr "忽略"
 msgid "打开插件中心"
 msgstr "打开插件中心"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "抄送"
 msgstr "抄送"
 
 #. placeholder {0}: msg.cc.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "抄送：{0}"
 msgstr "抄送：{0}"
 
@@ -193,16 +198,16 @@ msgstr "搜索邮件 (/)"
 msgid "操作未完成"
 msgstr "操作未完成"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "支持纯文本或基础 HTML 排版"
 msgstr "支持纯文本或基础 HTML 排版"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "收件人"
 msgstr "收件人"
 
 #. placeholder {0}: msg.to.map((p) => p.email).join(', ')
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "收件人：{0}"
 msgstr "收件人：{0}"
 
@@ -222,7 +227,7 @@ msgstr "收件箱"
 msgid "文件夹"
 msgstr "文件夹"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "新邮件"
 msgstr "新邮件"
 
@@ -246,11 +251,11 @@ msgstr "标为已读"
 msgid "标签"
 msgstr "标签"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailComposeForm.tsx
 msgid "正文"
 msgstr "正文"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "此邮件存在安全风险，请核实发件人身份。"
 msgstr "此邮件存在安全风险，请核实发件人身份。"
 
@@ -310,10 +315,12 @@ msgstr "读取邮件正文失败"
 msgid "读取邮箱状态失败"
 msgstr "读取邮箱状态失败"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "转发"
 msgstr "转发"
 
+#: src/app/mail/MailComposeForm.tsx
 #: src/app/mail/MailPage.tsx
 msgid "返回列表"
 msgstr "返回列表"
@@ -342,7 +349,7 @@ msgstr "选择邮箱账号"
 msgid "邮件已发送"
 msgstr "邮件已发送"
 
-#: src/app/mail/MailPage.tsx
+#: src/app/mail/MailMessageArticle.tsx
 msgid "邮件正文"
 msgstr "邮件正文"
 
