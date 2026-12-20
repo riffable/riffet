@@ -131,6 +131,7 @@ struct AgentCallCardView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     if isWorking {
+                        // perf-rules: allow 仅在 isWorking 分支渲染，结束即移除
                         ProgressView().controlSize(.small).frame(width: 18, height: 18)
                     } else if let member {
                         MemberAvatarView(workbench: workbench, member: member, size: 20)

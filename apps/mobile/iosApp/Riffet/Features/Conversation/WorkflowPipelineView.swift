@@ -91,6 +91,7 @@ struct WorkflowRunCardView: View {
         Button(action: onOpen) {
             HStack(spacing: 10) {
                 if run.status == .running {
+                    // perf-rules: allow 仅 running 分支渲染，结束即移除
                     ProgressView().controlSize(.small).frame(width: 18, height: 18)
                 } else {
                     Image(systemName: "square.stack.3d.up")
@@ -248,6 +249,7 @@ struct WorkflowRunSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if status == .running {
+                    // perf-rules: allow 仅 running 分支渲染，结束即移除
                     ProgressView().controlSize(.small).frame(width: 18, height: 18)
                 } else if step.isOwnerDecision {
                     Image(systemName: "person.circle")

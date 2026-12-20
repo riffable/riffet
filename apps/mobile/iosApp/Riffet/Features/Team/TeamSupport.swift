@@ -234,6 +234,7 @@ private enum MentionRecencyStore {
         var next = recentKeys(serverKey: serverKey).filter { $0 != key }
         next.insert(key, at: 0)
         if next.count > 20 { next = Array(next.prefix(20)) }
+        // perf-rules: allow 低频用户操作触发的最近选择 MRU，已封顶 20 条，非使用中高频状态
         UserDefaults.standard.set(next, forKey: keyPrefix + serverKey)
     }
 }

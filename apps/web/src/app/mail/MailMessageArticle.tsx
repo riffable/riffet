@@ -73,7 +73,7 @@ export function MailMessageArticle({ msg, preferPlain, accountId, onReceipt }: M
           {msg.attachments.map((att) => (
             <a
               key={att.id}
-              href={`/api/mail/accounts/${encodeURIComponent(accountId)}/attachments/${encodeURIComponent(msg.id)}/${encodeURIComponent(att.id)}`}
+              href={/* servers-rules: allow 附件下载是浏览器导航的 <a> 直链，不走 fetch 请求层，与原 MailPage 一致 */ `/api/mail/accounts/${encodeURIComponent(accountId)}/attachments/${encodeURIComponent(msg.id)}/${encodeURIComponent(att.id)}`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-subtle px-2.5 py-1 text-xs text-fg-2 hover:bg-hover hover:text-fg"
             >
               <IconPaperclip className="size-3.5 shrink-0" />

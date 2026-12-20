@@ -39,6 +39,7 @@ export interface MailCachedDetail {
   updatedAt: number;
 }
 
+// perf-rules: allow 详情缓存按 MAX_DETAIL_ENTRIES 做 LRU 淘汰（见下方 set 路径的 while 裁剪）
 const detailCache = new Map<string, MailCachedDetail>();
 
 export function mailListCacheKey(
@@ -111,6 +112,7 @@ export function saveMailSnapshot(updater: (prev: MailCachedSnapshot) => MailCach
       version: 1,
       lists: pruneLists(next.lists),
     };
+    // perf-rules: allow 可重建的邮件快照，写入前 pruneLists 裁剪并按配额 try/catch，需保留整份 JSON 直写
     localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore quota/storage errors; live fetch still works.
