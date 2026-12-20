@@ -66,11 +66,28 @@ private val credentialField = Regex(
     """((?<![?&\w-])(?:"[^"\r\n]*$SECRET_NAME[^"\r\n]*"|'[^'\r\n]*$SECRET_NAME[^'\r\n]*'|[\w.-]*$SECRET_NAME[\w.-]*)[ \t]*[:=][ \t]*)([^\r\n]*)""",
     RegexOption.IGNORE_CASE,
 )
-private val quotedValue = Regex("""(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')""")
 private val urlCredentials = Regex("""(https?://)[^/@\s]+@""", RegexOption.IGNORE_CASE)
 private val urlSecret = Regex("""([?&](?:api[-_]?key|access[-_]?token|auth[-_]?token|token|key|secret|password|passwd|sig|signature|jwt)=)[^&\s#'"]+""", RegexOption.IGNORE_CASE)
 private val authHeader = Regex("""\b(Bearer\s+[^\s,;'"`]+|Basic\s+[A-Za-z0-9+/=]{8,})""", RegexOption.IGNORE_CASE)
 private val secretToken = Regex("""\b(?:sk-[A-Za-z0-9_-]{4,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})\b""")
+
+// Kotlin/Native's regex engine recurses when a repeated group alternates text and escapes.
+// A diagnostic may hold a long quoted credential, so look for the closing quote in one pass.
+private fun hasClosingQuote(value: String): Boolean {
+    val quote = value[0]
+    var index = 1
+    while (index < value.length) {
+        when (value[index++]) {
+            quote -> return true
+            '\r', '\n' -> return false
+            '\\' -> {
+                val escaped = value.getOrNull(index++) ?: return false
+                if (escaped in "\r\n\u0085\u2028\u2029") return false
+            }
+        }
+    }
+    return false
+}
 
 internal fun safeErrorDiagnostic(text: String): String {
     if (privateKey.containsMatchIn(text)) return REDACTED
@@ -78,7 +95,7 @@ internal fun safeErrorDiagnostic(text: String): String {
             val value = match.groupValues[2].trimStart()
             value.isEmpty() || (value[0] in "[{|>" && !value.startsWith(REDACTED)) ||
                 value.startsWith("\"\"\"") || value.startsWith("'''") ||
-                (value[0] in "\"'" && quotedValue.matchAt(value, 0) == null)
+                (value[0] in "\"'" && !hasClosingQuote(value))
         }) return REDACTED
     return credentialField.replace(text) { it.groupValues[1] + REDACTED }
         .replace(urlCredentials) { it.groupValues[1] + REDACTED + "@" }

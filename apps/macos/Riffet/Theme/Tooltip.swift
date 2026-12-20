@@ -238,7 +238,7 @@ final class TipCenter {
         let host = self.host ?? NSHostingController(rootView: bubble)
         if self.host == nil {
             host.sizingOptions = []
-            panel.contentViewController = host
+            panel.installManuallySizedContent(host.view)
             self.host = host
         } else {
             host.rootView = bubble

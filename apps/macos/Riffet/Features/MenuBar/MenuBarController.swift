@@ -142,7 +142,7 @@ final class MenuBarController: NSObject {
             self?.resize(to: size)
         })
         host.sizingOptions = []
-        panel.contentView = host
+        panel.installManuallySizedContent(host)
         panel.setContentSize(host.fittingSize)
         return panel
     }

@@ -375,7 +375,7 @@ final class Workbench {
             }
             guard self.role == .main else { return }
             // A server that was late or offline at launch has not told the Agents or its features yet: ask once it answers.
-            if self.connected, list.loaded, list.error == nil, !self.backendsLoaded || !self.serverFeaturesLoaded, !self.backendsReading {
+            if self.connected, list.loaded, list.error == nil, !self.backendsLoaded || !self.serverFeaturesLoaded, self.backendReadID == nil {
                 Task { await self.loadBackends() }
             }
             if list.error != nil || list.cachedAt != nil {
@@ -420,6 +420,7 @@ final class Workbench {
     }
 
     func close() {
+        backendReadID = nil
         WorkbenchWindows.unregister(self)
         subscriptions.cancelAll()
         inbox.onUpdate = nil
@@ -1669,9 +1670,14 @@ final class Workbench {
 
     func loadBackends(recheckMissing: Bool = false) async {
         guard let api = host.api else { return }
-        backendsReading = true
-        defer { backendsReading = false }
-        if let health = try? await api.health() {
+        let readID = UUID()
+        backendReadID = readID
+        defer { if backendReadID == readID { backendReadID = nil } }
+        // The directory is shared across windows. An old connection must not overwrite it.
+        let request = RequestContext { self.backendReadID == readID && self.host.api === api }
+        let health = try? await api.health()
+        guard request.isCurrent else { return }
+        if let health {
             supportsProjectlessTasks = health.protocol?.features.contains("projectless-tasks") == true
             supportsFileWrite = health.protocol?.features.contains("file-write-v1") == true
             serverFeaturesLoaded = true
@@ -1681,11 +1687,13 @@ final class Workbench {
         // list and falsely drops the home page into the missing-Agent setup card.
         do {
             let backends = try await api.backends(recheckMissing: recheckMissing)
+            guard request.isCurrent else { return }
             if !backendsLoaded { backendsLoaded = true }
             if backendsReadFailed { backendsReadFailed = false }
             if backends != self.backends { self.backends = backends }
             AgentDirectory.shared.update(backends: backends)
         } catch {
+            guard request.isCurrent else { return }
             AppLog.shared.log(tag: "app", message: "backends read failed \(error.localizedDescription)")
             if !backendsReadFailed { backendsReadFailed = true }
         }
@@ -1695,7 +1703,7 @@ final class Workbench {
     private(set) var backendsLoaded = false
     /// The last read of the Agents failed: what they are is unknown, which is not the same as none.
     private(set) var backendsReadFailed = false
-    @ObservationIgnored private var backendsReading = false
+    @ObservationIgnored private var backendReadID: UUID?
     /// An Agent that can run now; quick chat is not one.
     var hasAvailableAgent: Bool { backends.contains { $0.isPickable && $0.available && $0.needsLogin?.boolValue != true } }
     /// Whether the new-session page has a project, or has been told to go without: what the setup

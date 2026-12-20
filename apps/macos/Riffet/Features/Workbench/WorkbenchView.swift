@@ -129,6 +129,7 @@ struct WorkbenchView: View {
     }
 
     private var floating: Bool { placement == .float }
+    private var floatingPanelShown: Bool { floating && inspectorShown && !maximized }
 
     var body: some View {
         Group {
@@ -159,7 +160,7 @@ struct WorkbenchView: View {
         .background(WorkbenchWindowBinder(workbench: workbench))
         .background(WindowTitleBarBinder(
             lightsDrop: drawn ? CustomChrome.trafficLightsDrop(DisplayPreferences.shared.style) : 0,
-            drawn: drawn
+            drawn: drawn, floatingPanelShown: floatingPanelShown
         ))
         .onGeometryChange(for: CGSize.self) { $0.size } action: {
             if abs(width - $0.width) > 0.5 { width = $0.width }
@@ -455,7 +456,7 @@ struct WorkbenchView: View {
     /// The panel over the window, resting in the conversation's area; the conversation keeps its width.
     @ViewBuilder
     private var floatingPanel: some View {
-        if floating && inspectorShown && !maximized {
+        if floatingPanelShown {
             FloatingPanel(area: floatArea, defaultWidth: panelWidth) {
                 InspectorView(workbench: workbench, chrome: chrome, floating: true)
             }

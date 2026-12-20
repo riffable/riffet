@@ -39,6 +39,7 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 ## 排障
 
+- 打开引用时若快照损坏，走原会话的 `SessionStore.sessionReferencePages`，让解析失败回到行内重试。直接在 Swift 调用不带 `@Throws` 的 Kotlin 原文解析函数会让异常终止进程。
 - Mac 和 iPhone 共用 `MarkdownModel.swift#FileLink.target(href:)` 解析 Codex 的 `sandbox:/…` 文件链接。只取绝对文件路径，按原会话的项目预览。
 - macOS 与移动端/Web 工具组汇总不一致：按 `co-change` 对照 `TranscriptLayout.swift#toolRun` 与 `apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#toolRunSummary`。
 - 启动即崩在 `transcript.layout`、栈顶是 `swift_dynamicCastFailure` + `Dictionary._unconditionallyBridgeFromObjectiveC`：不要把 KMP 的 `JsonObject`（如 `TimelineItem.Tool.event.data`）直接传给吃字典的 KMP 谓词，跨边界无条件桥接异构值会 abort。改用吃整个 `TimelineItem.Tool` 的 Kotlin 谓词（`apps/mobile/client/src/commonMain/kotlin/riffet/ui/timeline/AgentCallPresentation.kt#isAgentCallToolItem`），字典读取留在 Kotlin 内。

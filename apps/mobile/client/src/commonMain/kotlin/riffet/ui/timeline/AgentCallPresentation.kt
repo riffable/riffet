@@ -19,7 +19,6 @@ import riffet.core.toolView
 private val PREFIXED_AGENT_TOOL = Regex("""^(?:mcp__riffet__|riffet\s*[·.:/]\s*)(agent_(?:call|wait|stop|list))$""")
 private val BARE_AGENT_TOOL = Regex("""^(agent_(?:call|wait|stop|list))$""")
 private val TERMINAL_CALL_STATES = setOf("completed", "failed", "cancelled")
-private val PARTIAL_ANSWER_FIELD = Regex(""""answer"\s*:\s*"((?:\\.|[^"\\]){1,512})""")
 private val READABLE_LINE_STRIP = Regex("[`*_#>]")
 
 private fun str(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -70,36 +69,44 @@ private fun extractOutputText(element: JsonElement?): String = when (element) {
     else -> ""
 }
 
-private fun parseJsonStringField(text: String, field: String): String? {
-    val pattern = Regex(""""$field"\s*:\s*"((?:\\.|[^"\\])*)"""")
-    val match = pattern.find(text) ?: return null
-    val raw = match.groupValues[1]
-    return runCatching {
-        RiffetJson.instance.decodeFromString(JsonPrimitive.serializer(), "\"$raw\"").content
-    }.getOrDefault(raw)
-}
+// Complete JSON goes through RiffetJson. For a truncated tool result, only match field
+// headers here. Repeating an alternation for every character of a value exhausts the
+// Kotlin/Native worker stack before the matcher can reach the missing quote.
+private val CALL_FIELD = Regex(""""(call|state|agent|model|answer)"\s*:\s*"""")
+private const val PARTIAL_ANSWER_LENGTH = 512
 
 private fun parseCallJsonPrefix(text: String): Map<String, String>? {
-    val trimmed = text.trimStart()
-    if (!trimmed.startsWith('{')) return null
-    val call = parseJsonStringField(trimmed, "call")
-    val state = parseJsonStringField(trimmed, "state")
-    if (call == null && state == null) return null
-    val result = LinkedHashMap<String, String>()
-    call?.let { result["call"] = it }
-    state?.let { result["state"] = it }
-    parseJsonStringField(trimmed, "agent")?.let { result["agent"] = it }
-    parseJsonStringField(trimmed, "model")?.let { result["model"] = it }
-    val answer = parseJsonStringField(trimmed, "answer") ?: run {
-        val partial = PARTIAL_ANSWER_FIELD.find(trimmed)?.groupValues?.get(1)
-        partial?.removeSuffix("\\")?.let { raw ->
-            runCatching {
-                RiffetJson.instance.decodeFromString(JsonPrimitive.serializer(), "\"$raw\"").content
-            }.getOrDefault(raw.replace("\\n", "\n"))
+    if (text.firstOrNull { !it.isWhitespace() } != '{') return null
+    val fields = mutableMapOf<String, String>()
+    var cursor = 0
+    while (cursor < text.length) {
+        val header = CALL_FIELD.find(text, cursor) ?: break
+        val key = header.groupValues[1]
+        val start = header.range.last + 1
+        cursor = start
+        var previewEnd = start
+        var units = 0
+        while (cursor < text.length && text[cursor] != '"') {
+            // Count an escape pair as one unit, and drop a lone trailing backslash.
+            if (text[cursor] == '\\') {
+                if (cursor + 1 == text.length) break
+                cursor++
+            }
+            cursor++
+            if (++units <= PARTIAL_ANSWER_LENGTH) previewEnd = cursor
         }
+        val complete = cursor < text.length && text[cursor] == '"'
+        if (!complete && key != "answer") break
+        val raw = text.substring(start, if (complete) cursor else previewEnd)
+        if (key !in fields) {
+            fields[key] = if ('\\' !in raw) raw else runCatching {
+                RiffetJson.instance.decodeFromString(JsonPrimitive.serializer(), "\"$raw\"").content
+            }.getOrElse { if (complete) raw else raw.replace("\\n", "\n") }
+        }
+        if (!complete) break
+        cursor++
     }
-    answer?.let { result["answer"] = it }
-    return result
+    return fields.takeIf { "call" in it || "state" in it }
 }
 
 private fun parsedOutputFields(rawOutput: JsonElement?): Map<String, String>? {

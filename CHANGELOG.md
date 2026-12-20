@@ -30,6 +30,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Mac
 
+- Side panel tabs now mark the current tab with an underline. Floating panels follow the pointer and snap to edges on release. Dragging the top handle is less likely to resize the panel by mistake.
 - The menu bar popover now hosts the unified inbox with approvals, questions, waiting sessions, reviews, and notices—complete with in-place actions, Dock badge counts, and actionable system notifications.
 - Native voice dictation is now built into the composer and via a global shortcut, alongside global Quick Prompt capturing the frontmost app and window title as a removable context chip.
 - Mac as a device now supports non-activating Accessibility UI inspection, guarded click/type actions with Touch ID confirmation, and launching installed apps, while keeping window screenshots within inline attachment budgets.
@@ -45,7 +46,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
-- Fixed macOS and mobile requests timing out or falsely reporting no available Agents when connected to multiple linked servers, made remote server indicators in the Mac sidebar compact and hidden when already filtered or grouped by project, and avoided a macOS constraint-update crash when peeking a collapsed sidebar.
+- Fixed crashes on Mac, Android, and iPhone when displaying long, truncated Agent replies, complex commands, or long error messages. Mac also handles damaged session references and duplicate plugin form fields safely.
+- Dragging a floating panel over the Mac title bar now moves only the panel. Typing a custom answer to an Agent question highlights just the input field.
+- Fixed a Mac crash when hovering over the sidebar button after collapsing the sidebar.
+- Fixed Mac and mobile requests timing out or falsely reporting no available Agents when connected to multiple linked servers. Remote server indicators in the Mac sidebar now take up less room and are hidden when filtered to one server or grouped by project.
 - Adjacent Agent mentions in the web composer now have separate backgrounds. Flows uses a two-person icon. Branches connect at separate points on the canvas, and selecting a step highlights its connections.
 - Fixed a send failure when continuing a Codex conversation immediately after stopping a turn while the terminal still pointed to an exited backend.
 - Fixed multi-second freezes when switching web side-panel tabs, such as leaving an active terminal or Changes view, by keeping terminal rendering, Changes, and opened plugin views warm while hidden.

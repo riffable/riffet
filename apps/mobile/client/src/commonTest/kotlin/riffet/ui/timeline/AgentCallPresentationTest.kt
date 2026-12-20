@@ -28,6 +28,24 @@ class AgentCallPresentationTest {
     }
 
     @Test
+    fun longAgentWaitOutputSurvivesTruncation() {
+        val prefix = """{"call":"callee-1","state":"completed","answer":"""
+        val answer = "开头\n" + "带引号 \" 和反斜杠 \\ ".repeat(1800) + "结束"
+        val quoted = JsonPrimitive(answer).toString()
+        fun project(text: String): AgentCallRowProjection {
+            val data = JsonObject(mapOf("toolName" to JsonPrimitive("agent_wait"), "rawOutput" to JsonPrimitive(text)))
+            return assertNotNull(projectAgentCallRow(toolItem(data), emptyList(), stale = false))
+        }
+        // A complete value before a missing closing brace must not be shortened.
+        assertEquals(answer, project(prefix + quoted).answerPreview)
+        val partial = project(prefix + quoted.dropLast(1) + "\\")
+        assertEquals("callee-1", partial.callId)
+        assertEquals("开头", partial.title)
+        assertEquals(answer.take(512).trimEnd(), partial.answerPreview)
+        assertEquals("尾部", project(prefix + "\"尾部\\").answerPreview)
+    }
+
+    @Test
     fun `agentToolName and isAgentCallRow route agent_call and terminal agent_wait outside tool runs`() {
         val callData = JsonObject(
             mapOf(

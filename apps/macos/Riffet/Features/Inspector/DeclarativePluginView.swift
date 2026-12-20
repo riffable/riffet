@@ -44,7 +44,8 @@ struct DeclarativePluginView: View {
                         ForEach(renderer.actions, id: \.id) { action in
                             if let command = action.command { Button(label(action.title)) { execute(command, args: action.argumentValues()) }.buttonStyle(SolidButtonStyle(kind: .secondary)) }
                         }
-                    case "form":
+                    // A field key identifies both its control and its command argument.
+                    case "form" where Set(renderer.fields.map(\.key)).count == renderer.fields.count:
                         ForEach(renderer.fields, id: \.key) { field in
                             if field.kind == "boolean" {
                                 Toggle(label(field.label), isOn: Binding(get: { value(field).wrappedValue == "true" }, set: { value(field).wrappedValue = $0 ? "true" : "false" }))

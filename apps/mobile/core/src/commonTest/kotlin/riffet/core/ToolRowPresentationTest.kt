@@ -23,6 +23,14 @@ class ToolRowPresentationTest {
     )
 
     @Test
+    fun longShellInputsDoNotExhaustTheStack() {
+        val env = "X=1 Y='two words' ".repeat(2048)
+        assertEquals(describeJobRow(null, "git status"), describeJobRow(null, env + "git status"))
+        val path = "a/".repeat(4096) + "test.kt"
+        assertEquals(path, describeJobRow(null, "python3 -c \"print('$path')\"").primary)
+    }
+
+    @Test
     fun compactsSearchGlobRgFilesAndSqlite() {
         assertEquals("additive|latest…", compactSearchQuery("'additive|latest|tag|version'"))
 

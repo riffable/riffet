@@ -29,4 +29,5 @@ co-change:
 
 ## 排障
 
+- 长命令触发栈溢出时，检查 `cleanSegment` 和 `extractScriptFiles`。环境变量逐个消费，路径分段单独校验，避免正则按变量或目录层级递归。
 - 跨端工具图标或标题不一致：对照 `ToolRowPresentation.kt#describeToolRow` 与 `packages/timeline/src/toolPresentation.ts#describeToolRow`，并运行 `./gradlew :core:jvmTest`。

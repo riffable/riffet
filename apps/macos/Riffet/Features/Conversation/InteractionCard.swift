@@ -79,6 +79,7 @@ struct InteractionCardView: View {
     private var shown: NativeInteraction { state.shown }
     private var current: InteractionDraft { state.currentDraft }
     private var isQuestion: Bool { shown.kind == .question }
+    private var inlineQuestion: Bool { isQuestion && !detailsOnly && !summaryOnly && !isHookReview }
     private var isHookReview: Bool { Self.isHookReviewInteraction(shown) }
     private var selectsOptions: Bool { interactionSelectsOptions(interaction: shown) }
     private var answerPresent: Bool { !current.selectedIds.isEmpty || !current.otherText.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -94,36 +95,42 @@ struct InteractionCardView: View {
             ?? previewOptions.first
     }
 
-    private var containerInsets: EdgeInsets { EdgeInsets(top: Space.sm, leading: Space.md, bottom: Space.sm, trailing: Space.md) }
+    private var containerInsets: EdgeInsets {
+        EdgeInsets(top: Space.sm + Space.xxs, leading: Space.md, bottom: Space.sm + Space.xxs, trailing: Space.md)
+    }
 
     var body: some View {
         Group {
-            if detailsOnly {
-                detailBody
-            } else if summaryOnly {
-                summaryBody
-            } else if isHookReview {
-                hookReviewBody
-            } else if !isQuestion {
-                summaryBody
-            } else {
+            if inlineQuestion {
                 expandedCard
+            } else {
+                Group {
+                    if detailsOnly {
+                        detailBody
+                    } else if !summaryOnly && isHookReview {
+                        hookReviewBody
+                    } else {
+                        summaryBody
+                    }
+                }
+                .focusable(isInteractionRenderable(interaction: shown))
+                .focused($cardFocused)
+                .focusEffectDisabled()
+                .onKeyPress(phases: .down, action: cardKeyPress)
             }
         }
         // Clicking the card's empty space focuses it; text fields and buttons keep their own clicks.
-        .background { Color.clear.contentShape(Rectangle()).onTapGesture { cardFocused = true } }
+        .background {
+            if !inlineQuestion || shortcutHint != nil {
+                Color.clear.contentShape(Rectangle()).onTapGesture { cardFocused = true }
+            }
+        }
         .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(palette.bgSubtle.opacity(0.45)))
         .overlay {
-            if cardFocused {
+            if !inlineQuestion && cardFocused {
                 RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(palette.accent.opacity(0.35), lineWidth: 2)
             }
         }
-        // Like the web card: 1–9 and Esc act only while the card itself has focus, so typing in
-        // the composer never answers a dialog.
-        .focusable(isInteractionRenderable(interaction: shown))
-        .focused($cardFocused)
-        .focusEffectDisabled()
-        .onKeyPress(phases: .down, action: cardKeyPress)
         .onAppear { drafts.show(key, interaction) }
         .onChange(of: interaction) { old, new in
             if old.revision != new.revision { extendError = nil }
@@ -533,6 +540,11 @@ struct InteractionCardView: View {
                     .foregroundStyle(palette.fg)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    // The shortcut hint shows focus on the title. The answer field owns its own focus.
+                    .focusable(shortcutHint != nil && isInteractionRenderable(interaction: shown))
+                    .focused($cardFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(phases: .down, action: cardKeyPress)
                 Spacer()
                 titleStatus(buttonActions: footerButtonIDs)
                 if cardFocused, let shortcutHint { Text(shortcutHint).font(RiffetFont.caption).foregroundStyle(palette.fg3) }

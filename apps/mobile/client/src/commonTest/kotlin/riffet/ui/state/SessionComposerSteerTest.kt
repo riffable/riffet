@@ -651,7 +651,11 @@ class SessionComposerSteerTest {
                 val body = code?.let { """{"error":{"code":"$it","message":"unknown outcome"}}""" }.orEmpty()
                 respond(body, status, headersOf(HttpHeaders.ContentType, "application/json"))
             } else {
-                val rejection = """{"error":{"code":"SERVICE_STARTING","message":"server starting\nAuthorization: Bearer opaque-header\nSet-Cookie: session=opaque-cookie","params":{"field":"context","accessToken":"sensitive-param","url":"https://example.org/?signature=sensitive-url"}}}"""
+                val diagnostic = "server starting\nAuthorization: Bearer opaque-header\nSet-Cookie: session=opaque-cookie\n" +
+                    "Authorization: \"long-quoted-header" + "a".repeat(32_768) + "\\\"tail\"\n" +
+                    "Set-Cookie: 'quoted-cookie\\'tail'"
+                val validationNote = "first line\nToken: \"unterminated\\\"\nsecret continuation"
+                val rejection = """{"error":{"code":"SERVICE_STARTING","message":${JsonPrimitive(diagnostic)},"params":{"field":"context","accessToken":"sensitive-param","url":"https://example.org/?signature=sensitive-url","validationNote":${JsonPrimitive(validationNote)}}}}"""
                 respond(rejection, HttpStatusCode.ServiceUnavailable, headersOf(HttpHeaders.ContentType, "application/json"))
             }
         }) { installRiffetClient() }
@@ -674,12 +678,13 @@ class SessionComposerSteerTest {
             val saved = outbox.entries("s").single()
             assertEquals(rejected.commandId, saved.body.commandId)
             val encoded = OutboxJson.encode(saved)
-            assertTrue(listOf("opaque-header", "opaque-cookie", "sensitive-param", "sensitive-url").none { it in encoded })
+            assertTrue(listOf("opaque-header", "opaque-cookie", "long-quoted-header", "quoted-cookie", "sensitive-param", "sensitive-url", "secret continuation").none { it in encoded })
             val reloaded = assertNotNull(OutboxJson.decode(encoded))
             val replayed = optimisticRun(session(), reloaded, uncertain = false)
             assertEquals(TextRef("SERVICE_STARTING", mapOf("field" to JsonPrimitive("context"),
-                "url" to JsonPrimitive("https://example.org/?signature=[REDACTED]"))), replayed.errorRef)
-            assertEquals("server starting\nAuthorization: [REDACTED]\nSet-Cookie: [REDACTED]", replayed.error)
+                "url" to JsonPrimitive("https://example.org/?signature=[REDACTED]"),
+                "validationNote" to JsonPrimitive("[REDACTED]"))), replayed.errorRef)
+            assertEquals("server starting" + "\nAuthorization: [REDACTED]\nSet-Cookie: [REDACTED]".repeat(2), replayed.error)
             val draft = assertNotNull(composer.takeBackQueued(rejected))
             assertEquals("keep me", draft.text)
             assertEquals(listOf(attachment), draft.attachments)

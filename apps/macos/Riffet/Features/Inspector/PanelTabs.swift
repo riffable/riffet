@@ -28,23 +28,23 @@ struct PanelTabBar: View {
         // Side by side with the new-tab button while they fit; scrolling beside it when they do not.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.xxs) {
-                pills
+                tabs
                 newTabButton
             }
             HStack(spacing: Space.xxs) {
                 ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) { pills }
-                        .onChange(of: selected) { _, tab in proxy.scrollTo(tab.id) }
+                    ScrollView(.horizontal, showsIndicators: false) { tabs }
+                        .onChange(of: selected, initial: true) { _, tab in proxy.scrollTo(tab.id) }
                 }
                 newTabButton
             }
         }
     }
 
-    private var pills: some View {
+    private var tabs: some View {
         HStack(spacing: Space.xxs) {
             ForEach(items) { item in
-                PanelTabPill(
+                PanelTabLabel(
                     item: item,
                     selected: item.tab == selected,
                     select: { select(item.tab) },
@@ -57,22 +57,23 @@ struct PanelTabBar: View {
     }
 
     private var newTabButton: some View {
-        Button(action: newTab) { Image(icon: "plus").font(RiffetFont.text(RiffetTextSize.sm)) }
-            .buttonStyle(IconButtonStyle(size: PanelWindowControls.width))
-            .tip("新标签页")
+        Button(action: newTab) {
+            Image(icon: "plus").font(RiffetFont.text(RiffetTextSize.sm))
+        }
+        .buttonStyle(IconButtonStyle(size: PanelWindowControls.width))
+        .tip("新标签页")
     }
 }
 
-/// One tab: its icon, its name and its close, hugging the name up to `titleWidth`. The shown one sits on
-/// the neutral `bgActive` fill, as a sidebar row; the close is always there (a tab's width does not change
-/// under the pointer), quiet until the tab is shown or hovered.
-private struct PanelTabPill: View {
+/// The selected tab keeps its underline when the window loses focus. Only hover adds a fill.
+private struct PanelTabLabel: View {
     let item: PanelTabItem
     let selected: Bool
     let select: () -> Void
     let close: () -> Void
     var inspectPorts: (() -> Void)?
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
     @State private var hovering = false
 
     /// The longest a name runs before it is cut, as the web's tabs (`max-w-48` less icon and close).
@@ -80,6 +81,7 @@ private struct PanelTabPill: View {
 
     var body: some View {
         let style = DisplayPreferences.shared.style
+        let ink = appearsActive ? palette.fg : palette.fg2
         HStack(spacing: 0) {
             Button(action: select) {
                 HStack(spacing: Space.xs + Space.xxs) {
@@ -102,12 +104,13 @@ private struct PanelTabPill: View {
                         .frame(maxWidth: Self.titleWidth, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                .foregroundStyle(selected ? palette.fg : palette.fg3)
+                .foregroundStyle(selected || (hovering && appearsActive) ? ink : palette.fg3)
                 .padding(.leading, Space.sm)
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .tip(item.tip ?? "")
             if let port = item.listeningPort {
                 Button {
@@ -128,13 +131,20 @@ private struct PanelTabPill: View {
                 .tip(item.portTip ?? String(localized: "进程与端口"))
                 .accessibilityLabel(String(localized: "查看端口 \(port) 与进程"))
             }
-            Button(action: close) { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs)) }
-                .buttonStyle(IconButtonStyle(size: 20))
-                .foregroundStyle(selected || hovering ? palette.fg3 : palette.fg4)
-                .padding(.horizontal, Space.xxs)
-                .tip("关闭")
+            Button(action: close) {
+                Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs))
+            }
+            .buttonStyle(IconButtonStyle(size: 20))
+            .foregroundStyle(selected || hovering ? palette.fg3 : palette.fg4)
+            .padding(.horizontal, Space.xxs)
+            .tip("关闭")
         }
-        .background(selected ? palette.bgActive : (hovering ? palette.bgHover : .clear), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .background(hovering && appearsActive ? palette.bgHover : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(alignment: .bottom) {
+            Capsule().fill(appearsActive ? palette.primary : palette.fg3)
+                .modifier(TabUnderline(selected: selected))
+                .padding(.horizontal, Space.sm)
+        }
         .onHover { hovering = $0 }
     }
 }
@@ -160,19 +170,26 @@ struct PanelWindowControls: View {
         // One run of buttons, spaced as one.
         HStack(spacing: 0) {
             if !chrome.maximized {
-                Button { showPlacements() } label: { Image(icon: chrome.placement.symbol).font(glyph) }
-                    .buttonStyle(IconButtonStyle(size: box))
-                    .background(MenuAnchorView(anchor: anchor))
-                    .tip("面板位置")
+                Button { showPlacements() } label: {
+                    Image(icon: chrome.placement.symbol).font(glyph)
+                }
+                .buttonStyle(IconButtonStyle(size: box))
+                .background(MenuAnchorView(anchor: anchor))
+                .tip("面板位置")
             }
-            Button(action: chrome.toggleMaximized) {
-                Image(icon: chrome.maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(glyph)
-            }
-            .buttonStyle(IconButtonStyle(size: box))
-            .tip(chrome.maximized ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
-            Button(action: chrome.close) { Image(icon: "xmark").font(glyph) }
+            HStack(spacing: 0) {
+                Button(action: chrome.toggleMaximized) {
+                    Image(icon: chrome.maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(glyph)
+                }
+                .buttonStyle(IconButtonStyle(size: box))
+                .tip(chrome.maximized ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
+                Button(action: chrome.close) {
+                    Image(icon: "xmark").font(glyph)
+                }
                 .buttonStyle(IconButtonStyle(size: box))
                 .tip("关闭")
+            }
+            .panelDragHandle()
         }
     }
 

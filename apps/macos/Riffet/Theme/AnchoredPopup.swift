@@ -3,6 +3,18 @@ import SwiftUI
 
 enum PopupEdge { case above, below }
 
+extension NSPanel {
+    /// For panels sized by their owner. A hosting view at the window root can resize the
+    /// window again during layout, even with sizingOptions disabled.
+    func installManuallySizedContent(_ host: NSView) {
+        let container = NSView()
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        contentView = container
+    }
+}
+
 private struct PopupAvailableSizeKey: EnvironmentKey {
     static let defaultValue = CGSize(width: 420, height: 800)
 }
@@ -268,7 +280,7 @@ private struct PopupAnchor<Content: View>: NSViewRepresentable {
             panel.hasShadow = inset == 0
             panel.hidesOnDeactivate = true
             panel.animationBehavior = .none
-            panel.contentViewController = host
+            panel.installManuallySizedContent(host.view)
             panel.appearance = window.effectiveAppearance
             self.host = host
             self.panel = panel

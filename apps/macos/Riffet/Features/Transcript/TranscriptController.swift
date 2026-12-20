@@ -96,6 +96,7 @@ struct TranscriptActions {
     var stopActivity: (String) async -> Bool = { _ in false }
     /// The full text behind an activity's preview; nil when it cannot be read.
     var activityText: (String) async -> String? = { _ in nil }
+    var referencePages: (String) async -> [String]? = { _ in nil }
     /// Replaces a row sent as a preview (`truncated`) with all of it; false when it was whole or cannot be read.
     var expandRow: (String) async -> Bool = { _ in false }
     /// Fork or rewind from a finished answer's run; nil where the transcript offers neither (a subagent's).
@@ -1439,10 +1440,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .loadSessionReference(blobRef):
             ui.beginActivityText(blobRef, row: key)
             relayout(row: key)
-            Task { @MainActor in
-                let raw = await actions.activityText(blobRef)
-                ui.finishReference(blobRef, pages: raw.map { sessionReferencePages(raw: $0) }, row: key)
-                relayout(row: key)
+            Task { @MainActor [weak self, ui, referencePages = actions.referencePages] in
+                let pages = await referencePages(blobRef)
+                ui.finishReference(blobRef, pages: pages, row: key)
+                self?.relayout(row: key)
             }
         case let .sessionReferencePage(blobRef, page):
             ui.moveReference(blobRef, page: page, row: key)

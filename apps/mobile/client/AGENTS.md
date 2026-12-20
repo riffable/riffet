@@ -51,11 +51,11 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 - 通知与离屏预取可能同时读取一份转录。两者都经 TimelineCache.readForPrefetch 记录读取时的版本，写入时在原锁内核对。只更新游标也属于新版本，读取时没有副本则还要排除期间发生的清理。
 - 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
 
-- 与服务端经 HTTP 与 SSE 通信，契约与服务端 `packages/contracts` 同步。
-- iOS 与 macOS 以 `RiffetKit.framework` 嵌入使用，Android 作为 Gradle 依赖使用。
+- HTTP 与 SSE 契约跟随 `packages/contracts`。Apple 端嵌入 `RiffetKit.framework`，Android 走 Gradle。
 
 ## 排障
 
+- `parseCallJsonPrefix` 和 `safeErrorDiagnostic` 逐字符扫描引号和转义，避免长文本正则递归。
 - `RiffetConnection.pair(payload)` 用独立客户端核对二维码的 `fp`，多地址复用 `firstProven`。只向选中的地址兑换一次，凭据写入成功后才更新共享的 `TransportPins`。
 
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。

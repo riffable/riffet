@@ -31,15 +31,15 @@ struct FloatBox {
     private var inset: CGFloat { InspectorFloat.inset }
 
     /// Moves a rectangle, keeping its header within reach; near an edge of the area or the window it snaps to its inset.
-    func moved(_ start: CGRect, by translation: CGSize) -> CGRect {
+    func moved(_ start: CGRect, by translation: CGSize, snap: Bool) -> CGRect {
         let keep = InspectorFloat.keep
         let x = Self.move(
-            start.minX, start.width, translation.width,
+            start.minX, start.width, translation.width, snap: snap,
             near: [container.minX + inset, inset], far: [container.maxX - inset, window.width - inset],
             lowest: keep.width - start.width, highest: window.width - keep.width
         )
         let y = Self.move(
-            start.minY, start.height, translation.height,
+            start.minY, start.height, translation.height, snap: snap,
             near: [container.minY + inset, inset], far: [container.maxY - inset, window.height - inset],
             lowest: 0, highest: window.height - keep.height
         )
@@ -72,12 +72,12 @@ struct FloatBox {
         targets.filter { abs(value - $0) <= InspectorFloat.snap }.min { abs(value - $0) < abs(value - $1) }
     }
 
-    private static func move(_ start: CGFloat, _ length: CGFloat, _ delta: CGFloat, near: [CGFloat], far: [CGFloat], lowest: CGFloat, highest: CGFloat) -> CGFloat {
+    private static func move(_ start: CGFloat, _ length: CGFloat, _ delta: CGFloat, snap: Bool, near: [CGFloat], far: [CGFloat], lowest: CGFloat, highest: CGFloat) -> CGFloat {
         let at = min(max(start + delta, lowest), max(lowest, highest)).rounded()
-        let low = snapped(at, to: near), high = snapped(at + length, to: far)
-        if let low, high == nil || abs(at - low) <= abs(at + length - high!) { return low }
-        if let high { return high - length }
-        return at
+        // Stay under the pointer until release, including the first few points off an attached edge.
+        guard snap, delta != 0 else { return at }
+        let targets = near + far.map { $0 - length }
+        return snapped(at, to: targets.filter { $0 >= lowest && $0 <= highest }) ?? at
     }
 
     private static func stretch(_ start: CGFloat, _ length: CGFloat, _ delta: CGFloat, near: Bool, far: Bool, nearTargets: [CGFloat], farTargets: [CGFloat], window: CGFloat, minimum: CGFloat) -> (CGFloat, CGFloat) {
@@ -166,12 +166,18 @@ struct FloatFrame: Codable, Equatable {
 /// heavy SwiftUI subtree (terminal, diff, file list) on every frame.
 @Observable @MainActor
 private final class FloatGestureState {
-    var moveDelta: CGSize = .zero
+    var movePosition: CGPoint?
     var resizeRect: CGRect?
-    var dragging = false
-    var headerHovered = false
-    @ObservationIgnored var moveOrigin: CGRect?
+    var moveOrigin: CGRect?
+    var dragging: Bool { moveOrigin != nil }
     @ObservationIgnored var resizeOrigin: CGRect?
+
+    func reset() {
+        movePosition = nil
+        moveOrigin = nil
+        resizeOrigin = nil
+        resizeRect = nil
+    }
 }
 
 /// The side panel drawn over the window: it rests in the conversation's area and can be dragged by its
@@ -184,6 +190,8 @@ struct FloatingPanel<Content: View>: View {
     @ViewBuilder let content: Content
     @AppStorage(InspectorFloat.frameKey) private var stored = ""
     @State private var gesture = FloatGestureState()
+    @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
 
     private var storedFrame: FloatFrame {
         (try? JSONDecoder().decode(FloatFrame.self, from: Data(stored.utf8))) ?? .initial(width: defaultWidth)
@@ -204,11 +212,9 @@ struct FloatingPanel<Content: View>: View {
                             .environment(\.panelDrag, { translation, ended in
                                 move(box, base: rect, by: translation, ended: ended)
                             })
-                            .environment(\.panelDragHover, { hovered in
-                                gesture.headerHovered = hovered
-                            })
                     }
                     .frame(width: rect.width, height: rect.height)
+                    .background(palette.bg)
                     .floatingSurface(cornerRadius: Radius.floating)
                     .overlay { resizeZones(box, base: rect) }
                     .modifier(FloatMoveOffset(base: rect.origin, gesture: gesture))
@@ -217,20 +223,18 @@ struct FloatingPanel<Content: View>: View {
                 }
             }
         }
+        .onChange(of: appearsActive) { _, active in if !active { gesture.reset() } }
     }
 
     private func move(_ box: FloatBox, base: CGRect, by translation: CGSize, ended: Bool) {
         let start = gesture.moveOrigin ?? base
-        gesture.moveOrigin = start
-        let next = box.moved(start, by: translation)
+        if gesture.moveOrigin == nil { gesture.moveOrigin = start }
+        let next = box.moved(start, by: translation, snap: ended)
         if ended {
             commit(FloatFrame(next, in: box))
-            gesture.moveDelta = .zero
-            gesture.moveOrigin = nil
-            gesture.dragging = false
+            gesture.reset()
         } else {
-            gesture.dragging = true
-            gesture.moveDelta = CGSize(width: next.minX - start.minX, height: next.minY - start.minY)
+            gesture.movePosition = next.origin
         }
     }
 
@@ -240,8 +244,7 @@ struct FloatingPanel<Content: View>: View {
         let next = box.resized(start, edges: edges, by: translation)
         if ended {
             commit(FloatFrame(next, in: box))
-            gesture.resizeRect = nil
-            gesture.resizeOrigin = nil
+            gesture.reset()
         } else {
             gesture.resizeRect = next
         }
@@ -256,7 +259,7 @@ struct FloatingPanel<Content: View>: View {
     // MARK: Resize zones
 
     private func resizeZones(_ box: FloatBox, base: CGRect) -> some View {
-        let edge: CGFloat = 6, corner: CGFloat = 14
+        let edge = Space.xs + Space.xxs, corner = Space.md
         return ZStack {
             zone([.leading], .leading, box, base: base).frame(width: edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             zone([.trailing], .trailing, box, base: base).frame(width: edge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
@@ -267,12 +270,15 @@ struct FloatingPanel<Content: View>: View {
             zone([.bottom, .leading], .bottomLeading, box, base: base).frame(width: corner, height: corner).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             zone([.bottom, .trailing], .bottomTrailing, box, base: base).frame(width: corner, height: corner).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
+        // Straddle the outline. In particular, leave the grab strip and scroll bars reachable.
+        .padding(-edge / 2)
     }
 
     private func zone(_ edges: Edge.Set, _ position: FrameResizePosition, _ box: FloatBox, base: CGRect) -> some View {
         Color.clear
             .contentShape(Rectangle())
             .pointerStyle(.frameResize(position: position))
+            .allowsWindowActivationEvents()
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in resize(box, base: base, edges: edges, by: value.translation, ended: false) }
@@ -287,45 +293,41 @@ private struct FloatMoveOffset: ViewModifier {
     let gesture: FloatGestureState
 
     func body(content: Content) -> some View {
-        content.offset(x: base.x + gesture.moveDelta.width, y: base.y + gesture.moveDelta.height)
+        let origin = gesture.movePosition ?? base
+        content.offset(x: origin.x, y: origin.y)
     }
 }
 
-/// Quiet dedicated grab strip above the floating panel's tab row, matching Web `FloatingPanelFrame`
-/// (`5204e0f4`): faint at rest, strengthening while any drag region is hovered or actively dragged.
+/// Only the grab strip highlights on hover. Buttons in the tab row have their own hover feedback.
 private struct FloatGrabBar: View {
     let gesture: FloatGestureState
     let drag: PanelDrag
     @Environment(\.palette) private var palette
+    @Environment(\.appearsActive) private var appearsActive
     @State private var hovering = false
 
     private var pillOpacity: Double {
         if gesture.dragging { return 0.35 }
-        if hovering || gesture.headerHovered { return 0.25 }
+        if hovering && appearsActive { return 0.25 }
         return 0.10
     }
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Capsule()
-                .fill(palette.fg.opacity(pillOpacity))
-                .frame(width: 40, height: 3)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, Space.xs + Space.xxs)
-        .frame(maxWidth: .infinity)
-        .frame(height: Space.md, alignment: .top)
-        .background(palette.bg)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .pointerStyle(gesture.dragging ? .grabActive : .grabIdle)
-        .accessibilityHidden(true)
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { drag($0.translation, false) }
-                .onEnded { drag($0.translation, true) }
-        )
+        Capsule()
+            .fill(palette.fg.opacity(pillOpacity))
+            .frame(width: 40, height: 3)
+            .frame(maxWidth: .infinity)
+            .frame(height: Space.lg)
+            .allowsWindowActivationEvents()
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .pointerStyle(gesture.dragging ? .grabActive : .grabIdle)
+            .accessibilityHidden(true)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag($0.translation, false) }
+                    .onEnded { drag($0.translation, true) }
+            )
     }
 }
 
@@ -354,17 +356,13 @@ private struct FloatResizePreview: View {
 
 /// Set by the floating panel: moves it by a drag's translation, and settles it when the drag ends.
 typealias PanelDrag = (CGSize, Bool) -> Void
-/// Reports pointer hover over the header drag region so the grab bar above it strengthens in unison.
-typealias PanelDragHover = (Bool) -> Void
 
 extension EnvironmentValues {
     @Entry var panelDrag: PanelDrag?
-    @Entry var panelDragHover: PanelDragHover?
 }
 
 private struct PanelDragHandle: ViewModifier {
     @Environment(\.panelDrag) private var drag
-    @Environment(\.panelDragHover) private var hover
 
     func body(content: Content) -> some View {
         if let drag {
@@ -373,7 +371,6 @@ private struct PanelDragHandle: ViewModifier {
             // still a click.
             content
                 .contentShape(Rectangle())
-                .onHover { hover?($0) }
                 .highPriorityGesture(
                     DragGesture(minimumDistance: InspectorFloat.dragThreshold, coordinateSpace: .global)
                         .onChanged { drag($0.translation, false) }

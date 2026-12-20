@@ -31,6 +31,9 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 外部行为
 
+- 悬浮面板移动时跟随窗口坐标里的指针，松手才吸附并保存位置。缩放热区跨在边线上，不能占掉顶部把手。排查落点时对照 `Features/Inspector/FloatingPanel.swift#FloatBox` 和 `FloatMoveOffset`。
+- 悬浮面板贴顶时，WindowServer 会先于 SwiftUI 拖动窗口。检查 `WindowTitleBarBinder` 的 `isMovable` 和 `WindowDragArea`。验证要经过系统鼠标事件，同时量面板和主窗口的位移，`NSApp.sendEvent` 会绕过这一步。
+- 内联提问的数字键提示跟随标题焦点。编辑「其他」时只显示输入框的焦点，数字写进回答。见 `Features/Conversation/InteractionCard.swift#InteractionCardView`。
 - 经 SKIE 使用 `apps/mobile/client` 导出的 `RiffetKit.framework`。
 - 本机服务由 App 内 LaunchAgent、`riffet service install` 或 `riffet start` 之一托管，状态来自服务器健康检查与守护进程记录。
 - 界面默认用 SF Symbols，可选 Riffet（`web`，来自 Lucide）。旧 `lucide` 选择沿用 Riffet，其他已移除的图标包跟随默认。
@@ -39,6 +42,7 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 排障
 
+- 悬停时崩溃，系统日志里 `TipPanel` 反复更新约束，先查 `Theme/Tooltip.swift#TipCenter`。提示窗口由 `show` 测量并设置大小，手动定尺寸的浮层统一用 `NSPanel.installManuallySizedContent` 让 SwiftUI 跟随容器，直接作为窗口根视图会触发重复调整。
 - 重启服务器被拒或一直等待：看 `Server/ServerHost.swift#RestartBlocker` 列出的阻塞项，对应服务端有未结束的回合或任务。
 - 开关或服务状态在界面里回到旧值：先查对应订阅是否经 `FlowSubscriptions`，直接读流会让迟到元素覆盖新值。
 - 快捷键或图标与源数据不一致：运行 `pnpm gen:shortcuts` 或 `pnpm gen:mac-icons`。

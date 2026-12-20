@@ -237,10 +237,7 @@ final class SessionHoverCardController {
             panel.hasShadow = true
             panel.ignoresMouseEvents = true
             panel.animationBehavior = .none
-            host.view.autoresizingMask = [.width, .height]
-            let container = NSView()
-            container.addSubview(host.view)
-            panel.contentView = container
+            panel.installManuallySizedContent(host.view)
             self.panel = panel
             self.host = host
         }

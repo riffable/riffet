@@ -11,7 +11,6 @@ struct InspectorView: View {
     let chrome: PanelChrome
     /// The panel floats over the conversation.
     var floating = false
-    @Environment(\.palette) private var palette
     @Environment(\.openSettings) private var openSettings
     /// The views shown since the panel appeared; they stay mounted behind the shown one while their tab is open.
     @State private var visited: Set<InspectorTab> = []
@@ -101,18 +100,25 @@ struct InspectorView: View {
                         processesTarget = ProcessesTarget(id: id, title: title)
                     }
                 )
+                .panelDragHandle()
                 Spacer(minLength: 0)
                 PanelWindowControls(chrome: chrome)
             }
             .padding(.horizontal, Space.sm)
             // Floating, there is no header beside it to line up with.
             .frame(height: floating ? InspectorMetrics.floatingHeaderHeight : style.layout.header)
-            .panelDragHandle()
+            .background {
+                if floating {
+                    Color.clear
+                        .panelDragHandle()
+                        .pointerStyle(.grabIdle)
+                        .allowsWindowActivationEvents()
+                }
+            }
             content(views: views, current: current)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.conversationProjectId, project?.id)
         }
-        .background(floating ? palette.bg : Color.clear)
         .task(id: project?.id) { if let project { await dock.refresh(projectId: project.id) } }
         // A shell that ended on its own leaves its tab.
         .onChange(of: workbench.inspector.tabs.compactMap(\.terminalId).filter { dock.existingController(for: $0)?.exited == true }) { _, ended in

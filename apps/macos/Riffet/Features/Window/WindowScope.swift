@@ -114,10 +114,12 @@ struct WorkbenchWindowBinder: NSViewRepresentable {
 struct WindowTitleBarBinder: NSViewRepresentable {
     var lightsDrop: CGFloat = 0
     var drawn = false
+    var floatingPanelShown = false
 
     final class Anchor: NSView {
         var drop: CGFloat = 0
         var drawn = false
+        var floatingPanelShown = false
         private var observers: [NSObjectProtocol] = []
         private var pendingApply = false
 
@@ -152,6 +154,11 @@ struct WindowTitleBarBinder: NSViewRepresentable {
 
         func apply() {
             guard let window else { return }
+            // WindowServer can drag the native title bar before SwiftUI sees the event.
+            // While the panel floats, only our exposed WindowDragAreas initiate window drags.
+            if drawn, window.isMovable == floatingPanelShown {
+                window.isMovable = !floatingPanelShown
+            }
             TrafficLights.of(window).hold(drop)
             DrawnTitleBand.apply(drawn, to: window)
         }
@@ -161,13 +168,16 @@ struct WindowTitleBarBinder: NSViewRepresentable {
         let anchor = Anchor()
         anchor.drop = lightsDrop
         anchor.drawn = drawn
+        anchor.floatingPanelShown = floatingPanelShown
         return anchor
     }
 
     func updateNSView(_ anchor: Anchor, context: Context) {
         let changed = abs(anchor.drop - lightsDrop) > 0.5 || anchor.drawn != drawn
+            || anchor.floatingPanelShown != floatingPanelShown
         anchor.drop = lightsDrop
         anchor.drawn = drawn
+        anchor.floatingPanelShown = floatingPanelShown
         if changed { anchor.scheduleApply() }
     }
 }

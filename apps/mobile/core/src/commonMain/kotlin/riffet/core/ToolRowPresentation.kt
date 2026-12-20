@@ -58,13 +58,13 @@ private val SHELL_WRAPPER_RE = Regex("^(?:/(?:usr/)?bin/)?(?:z|ba|da|k|a)?sh\\s+
 private val HOME_PREFIX_RE = Regex("^/(?:Users|home)/[^/]+(?=/|$)")
 private val HEX_ID_RE = Regex("^[0-9a-f-]{16,}$", RegexOption.IGNORE_CASE)
 private val VERSION_TEMP_RE = Regex("-[0-9]+\\.[0-9]+\\.[0-9]+\\.")
-private val ENV_PREFIX_RE = Regex("^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\\S*)\\s+)+")
+private val ENV_ASSIGNMENT_RE = Regex("[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\\S*)\\s+")
 private val REDIR_OP_RE = Regex("^(?:\\d*>>?|&>>?)")
 private val FORMAT_PIPE_RE = Regex("^(?:tail|head|sed|awk|cut|sort|uniq|wc|tr|tee|jq|cat|less|more|column|xargs|nl|fold|fmt|grep|rg)\\b")
 private val HEREDOC_OP_RE = Regex("^<<-?\\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 private val LINE_RANGE_TITLE_RE = Regex("\\s+(?:lines?\\s+|L)(\\d+)(?:\\s*[-–]\\s*(\\d+))?$", RegexOption.IGNORE_CASE)
 private val SCRIPT_API_RE = Regex("\\b(?:Path|open|readFileSync|writeFileSync|readFile|writeFile|connect|glob|unlink|remove|stat)\\s*\\(\\s*[rfbu]?(['\"])([^'\"\\n]{2,180})\\1")
-private val SCRIPT_LITERAL_RE = Regex("(['\"])((?:/tmp/|~/|\\.?/)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.[A-Za-z0-9]{1,12})\\1")
+private val SCRIPT_LITERAL_RE = Regex("(['\"])((?:~/)?[A-Za-z0-9_./-]+\\.[A-Za-z0-9]{1,12})\\1")
 private val FILE_EXT_RE = Regex("\\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|mdx|mdc|swift|kt|kts|py|rb|go|rs|sh|zsh|bash|yml|yaml|toml|po|xcstrings|plist|xml|html|css|sql|sqlite|db|log|txt|tgz|gz|zip|tar|csv|env|lock)$", RegexOption.IGNORE_CASE)
 private val NON_FILE_LITERAL_RE = Regex("^(?:utf-?8|ascii|latin-?1|r|w|rb|wb|a|ab)$", RegexOption.IGNORE_CASE)
 private val COMMENT_LINE_RE = Regex("^(?:#|//)\\s*(.+)$")
@@ -401,7 +401,15 @@ private fun stripRedirections(segment: String): String {
 }
 
 private fun cleanSegment(segment: String): String {
-    var out = segment.trim().replace(ENV_PREFIX_RE, "")
+    // Match one assignment at a time. A repeated group consumes a stack frame per
+    // assignment on Kotlin/Native, even though only the end of the prefix is needed.
+    val trimmed = segment.trim()
+    var start = 0
+    while (start < trimmed.length) {
+        val assignment = ENV_ASSIGNMENT_RE.matchAt(trimmed, start) ?: break
+        start = assignment.range.last + 1
+    }
+    var out = trimmed.substring(start)
     val pipeIndex = findTopLevelPipe(out)
     if (pipeIndex > 0) {
         val right = out.substring(pipeIndex + 1).trim()
@@ -503,7 +511,9 @@ private fun extractScriptFiles(body: String, root: String?): List<String> {
     }
     if (candidates.isEmpty()) {
         for (match in SCRIPT_LITERAL_RE.findAll(body)) {
-            val candidate = match.groupValues[2].trim()
+            // Check segments without making the regex recurse for every slash.
+            val candidate = match.groupValues[2]
+            if ("//" in candidate || candidate.lastIndexOf('.') <= candidate.lastIndexOf('/') + 1) continue
             if (looksLikeFilePath(candidate)) candidates += candidate
         }
     }

@@ -137,7 +137,16 @@ struct CustomWorkbench<Content: View>: View {
         .environment(\.customSidebarShown, sidebarShown)
         .onChange(of: sidebarShown) { peek.cancel(); peeking = false }
         .onChange(of: peeking) { _, on in
-            if on { peek.listenForEscape { peeking = false } } else { peek.stopListening() }
+            if on {
+                peek.listenForEscape(in: WorkbenchWindows.window(of: workbench)) { peeking = false }
+            } else {
+                peek.stopListening()
+            }
+        }
+        .onDisappear {
+            peek.cancel()
+            peek.stopListening()
+            peeking = false
         }
         .ignoresSafeArea(.container)
         // The system toolbar stays, empty and clear: hiding it takes the traffic lights with it, and
@@ -288,11 +297,12 @@ final class SidebarPeek {
     private var task: Task<Void, Never>?
     private var hovering = false
     private var monitor: Any?
+    private weak var window: NSWindow?
 
     func cancel() { task?.cancel(); task = nil }
 
     /// A popover opened from a row is a window of its own; leaving for it must not take its anchor away.
-    private var popoverOpen: Bool { NSApp.windows.contains { $0.isVisible && $0.parent != nil } }
+    private var popoverOpen: Bool { window?.childWindows?.contains(where: \.isVisible) == true }
 
     func edge(_ inside: Bool, open: @escaping () -> Void, onClose close: @escaping () -> Void) {
         cancel()
@@ -325,10 +335,12 @@ final class SidebarPeek {
         }
     }
 
-    func listenForEscape(_ close: @escaping () -> Void) {
+    func listenForEscape(in window: NSWindow?, _ close: @escaping () -> Void) {
         stopListening()
+        guard let window else { return }
+        self.window = window
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, self?.popoverOpen == false { close() }
+            if let self, event.window === self.window, event.keyCode == 53, !self.popoverOpen { close() }
             return event
         }
     }
@@ -336,5 +348,6 @@ final class SidebarPeek {
     func stopListening() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        window = nil
     }
 }
