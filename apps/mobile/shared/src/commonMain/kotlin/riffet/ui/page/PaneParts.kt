@@ -313,7 +313,6 @@ internal fun PaneTiles(actions: List<PaneAction>, modifier: Modifier = Modifier)
         actions.take(4).forEach { action ->
             Column(
                 Modifier.weight(1f).height(SidePaneTileHeight.dp).clip(GroupShape)
-                    .background(materialContentBackground(surfaces.card))
                     .clickable(enabled = action.enabled, role = Role.Button, onClick = action.onClick)
                     .padding(horizontal = metrics.controlInset / 4),
                 horizontalAlignment = Alignment.CenterHorizontally,
