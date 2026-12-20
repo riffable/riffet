@@ -21,6 +21,7 @@ export type * from './plugin-packages.js';
 export type * from './tasks.js';
 export type * from './channels.js';
 export * from './mail.js';
+export * from './code-hosting.js';
 export type * from './appearance.js';
 export {
   APPEARANCE_BACKGROUND_AREAS, APPEARANCE_BACKGROUND_FITS, APPEARANCE_BACKGROUND_PLACEMENTS, APPEARANCE_BACKGROUND_POSITIONS,

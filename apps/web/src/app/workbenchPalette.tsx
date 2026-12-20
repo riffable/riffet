@@ -3,7 +3,7 @@ import { workflowTarget } from './automations/workflows/target';
 import { useLingui } from '@lingui/react/macro';
 import { WORKSPACE_PANE_BUDGET, type Session } from '@contracts';
 import { BrandMark } from '@/components/BrandMark';
-import { IconArchive, IconSquareKanban, IconBookmark, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconInbox, IconUsers, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
+import { IconArchive, IconSquareKanban, IconBookmark, IconBrain, IconCalendarClock, IconChartColumn, IconColumns2, IconFolder, IconGitCompare, IconGitPullRequest, IconInbox, IconUsers, IconMessagesSquare, IconPuzzle, IconMessageCirclePlus, IconMoon, IconPanelLeft, IconPencilLine, IconRows2, IconSettings, IconSquare, IconTerminal, IconWrench } from '@/components/icons';
 import { runnerFits } from '@/components/runner/RunnerDock';
 import { openRunner } from '@/components/runner/store';
 import { api, type ProjectRecord } from '@/lib/api';
@@ -71,6 +71,8 @@ export function useWorkbenchPalette(ctx: WorkbenchPaletteContext): () => Palette
       { id: 'open-marks', label: t`打开收藏夹`, keywords: 'marks bookmarks highlights saved 收藏 收藏夹 高亮 书签', icon: <IconBookmark className="size-4 shrink-0 text-fg-3" />, run: () => openPage('marks') },
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-mail', label: t`打开邮箱`, keywords: 'mail email inbox feishu gmail 飞书邮箱 邮箱 邮件 收件箱', icon: <IconInbox className="size-4 shrink-0 text-fg-3" />, run: () => openPage('mail') },
+      // i18n-ignore: search keywords in both languages, not interface text
+      { id: 'open-code', label: t`打开代码工作台`, keywords: 'code repo mr pr codebase github gitlab 代码 仓库 合并请求', icon: <IconGitPullRequest className="size-4 shrink-0 text-fg-3" />, run: () => openPage('code') },
       // i18n-ignore: search keywords in both languages, not interface text
       { id: 'open-plugins', label: t`打开插件中心`, keywords: 'plugins install packages market 插件 管理 市场', icon: <IconPuzzle className="size-4 shrink-0 text-fg-3" />, run: () => openPage('plugins') },
       ...mainViews.map((view) => {

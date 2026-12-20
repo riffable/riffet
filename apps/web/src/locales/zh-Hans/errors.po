@@ -543,6 +543,41 @@ msgid "error.CLIENT_CERTIFICATE_REQUIRED"
 msgstr "需要经加密连接出示设备证书"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_EXPIRED"
+msgstr "这个代码托管审批已失效，请重新发起"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_UNAVAILABLE"
+msgstr "这台服务器不支持收件箱审批"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_CONFIRM_REQUIRED"
+msgstr "执行这个高风险操作需要明确确认"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_PROVIDER_NOT_FOUND"
+msgstr "没有找到对应的代码托管提供方"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_REMOTE_UNMATCHED"
+msgstr "当前仓库的远程地址没有匹配到可用的代码托管提供方"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNAVAILABLE"
+msgstr "代码托管提供方当前不可用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNSUPPORTED"
+msgstr "当前代码托管提供方不支持这个操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_ARGS_INVALID"
 msgstr "命令参数无效：{message}"

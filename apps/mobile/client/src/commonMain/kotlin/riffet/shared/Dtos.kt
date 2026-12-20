@@ -401,6 +401,8 @@ data class PluginDeclarations(
     val page: PluginPageDeclaration? = null,
     /** Mail providers exposed by the plugin through `/api/mail`. */
     val mailProviders: List<MailProviderDeclaration>? = null,
+    /** Code-hosting providers exposed by the plugin through `/api/code-hosting`. */
+    val codeHostingProviders: List<CodeHostingProviderDeclaration>? = null,
     /** Model uses the plugin asks the user to choose in Settings; see [ModelUseDeclaration]. */
     val modelUses: List<ModelUseDeclaration>? = null,
     // Kinds this client does not draw, kept raw so [pluginGroupOf] places the plugin as the server does.
@@ -416,6 +418,9 @@ data class PluginDeclarations(
 
 @Serializable
 data class MailProviderDeclaration(val id: String, val title: Map<String, String>? = null)
+
+@Serializable
+data class CodeHostingProviderDeclaration(val id: String, val title: Map<String, String>? = null)
 
 /** A model choice a plugin declares: [id] is `<pluginId>/<name>`; [fallback] `chat` follows the Quick chat model when none is set. */
 @Serializable

@@ -1,0 +1,792 @@
+msgid ""
+msgstr ""
+"POT-Creation-Date: 2026-12-20 21:39+0800\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Generator: @lingui/cli\n"
+"Language: zh-Hans\n"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "（空日志）"
+msgstr "（空日志）"
+
+#. placeholder {0}: snippet.files.length
+#: src/app/code/CodeListColumn.tsx
+msgid "{0} 个文件"
+msgstr "{0} 个文件"
+
+#. placeholder {0}: pendingGates.length
+#: src/app/code/CodeMrDetail.tsx
+msgid "{0} 项待完成"
+msgstr "{0} 项待完成"
+
+#. placeholder {0}: failedGates.length
+#: src/app/code/CodeMrDetail.tsx
+msgid "{0} 项阻塞"
+msgstr "{0} 项阻塞"
+
+#. placeholder {0}: reviewRules.filter((r) => r.satisfied).length
+#. placeholder {1}: reviewRules.length
+#: src/app/code/CodeMrDetail.tsx
+msgid "{0}/{1} 条评审规则"
+msgstr "{0}/{1} 条评审规则"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "Issues"
+msgstr "Issues"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "二进制文件"
+msgstr "二进制文件"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "二进制文件，无文本差异"
+msgstr "二进制文件，无文本差异"
+
+#: src/app/code/CodePage.tsx
+msgid "仓库"
+msgstr "仓库"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "仓库列表"
+msgstr "仓库列表"
+
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "仓库名、ns/repo 或链接…"
+msgstr "仓库名、ns/repo 或链接…"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "仓库浏览"
+msgstr "仓库浏览"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "仓库路径"
+msgstr "仓库路径"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "仓库过滤（可选）"
+msgstr "仓库过滤（可选）"
+
+#: src/app/code/CodePage.tsx
+msgid "代码"
+msgstr "代码"
+
+#: src/app/code/CodePage.tsx
+msgid "代码平台"
+msgstr "代码平台"
+
+#: src/app/code/CodePage.tsx
+msgid "代码库"
+msgstr "代码库"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "代码搜索失败"
+msgstr "代码搜索失败"
+
+#: src/app/code/CodePage.tsx
+msgid "代码片段"
+msgstr "代码片段"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "修改意见"
+msgstr "修改意见"
+
+#: src/app/code/CodePage.tsx
+msgid "关闭"
+msgstr "关闭"
+
+#: src/app/code/RepoBranchPicker.tsx
+msgid "分支"
+msgstr "分支"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "创建"
+msgstr "创建"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "创建 Issue 失败"
+msgstr "创建 Issue 失败"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "删除源分支"
+msgstr "删除源分支"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+#: src/app/code/CodePage.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "刷新"
+msgstr "刷新"
+
+#: src/app/code/CodePage.tsx
+msgid "前往插件设置"
+msgstr "前往插件设置"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "加入合并队列"
+msgstr "加入合并队列"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "加入合并队列？"
+msgstr "加入合并队列？"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "加入队列"
+msgstr "加入队列"
+
+#: src/app/code/CodePage.tsx
+msgid "加载列表失败"
+msgstr "加载列表失败"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "加载更多"
+msgstr "加载更多"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "单栏"
+msgstr "单栏"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "压缩提交"
+msgstr "压缩提交"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "原因"
+msgstr "原因"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "发表评论"
+msgstr "发表评论"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "发送"
+msgstr "发送"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "发送评论失败"
+msgstr "发送评论失败"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "取消"
+msgstr "取消"
+
+#. placeholder {0}: files.length || detail.changedFiles || 0
+#: src/app/code/CodeMrDetail.tsx
+msgid "变更 ({0})"
+msgstr "变更 ({0})"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "可选"
+msgstr "可选"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "合并"
+msgstr "合并"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "合并失败"
+msgstr "合并失败"
+
+#: src/app/code/CodePage.tsx
+msgid "合并请求"
+msgstr "合并请求"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "合并请求详情"
+msgstr "合并请求详情"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgctxt "code-comment-reply"
+msgid "回复"
+msgstr "回复"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "回复线程…"
+msgstr "回复线程…"
+
+#: src/app/code/CodePage.tsx
+msgid "在插件中心启用代码托管提供商插件后即可在此查看 MR、仓库与流水线。"
+msgstr "在插件中心启用代码托管提供商插件后即可在此查看 MR、仓库与流水线。"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "在浏览器中打开"
+msgstr "在浏览器中打开"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "复制"
+msgstr "复制"
+
+#. placeholder {0}: check.name
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "对「{0}」执行「{opLabel}」"
+msgstr "对「{0}」执行「{opLabel}」"
+
+#: src/app/code/CodePage.tsx
+msgid "尚未启用代码托管插件"
+msgstr "尚未启用代码托管插件"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "展开列表"
+msgstr "展开列表"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "差异视图"
+msgstr "差异视图"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "已关闭"
+msgstr "已关闭"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "已创建 Issue"
+msgstr "已创建 Issue"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "已发送评论"
+msgstr "已发送评论"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已合并"
+msgstr "已合并"
+
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "已归档"
+msgstr "已归档"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "已截断"
+msgstr "已截断"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "已批准"
+msgstr "已批准"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已提交修改意见"
+msgstr "已提交修改意见"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已提交合并"
+msgstr "已提交合并"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "已提交操作"
+msgstr "已提交操作"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已提交跳过门禁"
+msgstr "已提交跳过门禁"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "已提交重试"
+msgstr "已提交重试"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已撤回评审"
+msgstr "已撤回评审"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "已满足"
+msgstr "已满足"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "已解决"
+msgstr "已解决"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "已触发流水线"
+msgstr "已触发流水线"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "并排"
+msgstr "并排"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "开放"
+msgstr "开放"
+
+#: src/app/code/CodePage.tsx
+msgid "待我处理"
+msgstr "待我处理"
+
+#: src/app/code/CodePage.tsx
+msgid "待我评审"
+msgstr "待我评审"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "待评审"
+msgstr "待评审"
+
+#: src/app/code/CodePage.tsx
+msgid "我发起的"
+msgstr "我发起的"
+
+#: src/app/code/CodeMrChecksTab.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "打开外部链接"
+msgstr "打开外部链接"
+
+#: src/app/code/CodePage.tsx
+msgid "打开插件中心"
+msgstr "打开插件中心"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "打开诊断详情"
+msgstr "打开诊断详情"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "执行检查操作？"
+msgstr "执行检查操作？"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "批准"
+msgstr "批准"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "批准此合并请求？"
+msgstr "批准此合并请求？"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "描述"
+msgstr "描述"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "提交"
+msgstr "提交"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "提交修改意见"
+msgstr "提交修改意见"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "提交说明"
+msgstr "提交说明"
+
+#: src/app/code/CodePage.tsx
+msgid "搜代码"
+msgstr "搜代码"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "搜索"
+msgstr "搜索"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "搜索…"
+msgstr "搜索…"
+
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "搜索仓库"
+msgstr "搜索仓库"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "搜索代码"
+msgstr "搜索代码"
+
+#: src/app/code/RepoBranchPicker.tsx
+msgid "搜索分支"
+msgstr "搜索分支"
+
+#: src/app/code/RepoBranchPicker.tsx
+msgid "搜索分支…"
+msgstr "搜索分支…"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "摘要"
+msgstr "摘要"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "操作未完成"
+msgstr "操作未完成"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "收起列表"
+msgstr "收起列表"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "整体评论"
+msgstr "整体评论"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "文件"
+msgstr "文件"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "新建 Issue"
+msgstr "新建 Issue"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "无文本差异"
+msgstr "无文本差异"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "无法读取仓库信息"
+msgstr "无法读取仓库信息"
+
+#: src/app/code/CodePage.tsx
+msgid "无法读取代码托管状态"
+msgstr "无法读取代码托管状态"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "无法读取代码片段"
+msgstr "无法读取代码片段"
+
+#: src/app/code/CodePage.tsx
+msgid "无法读取合并请求详情"
+msgstr "无法读取合并请求详情"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "无法读取差异"
+msgstr "无法读取差异"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "无法读取提交历史"
+msgstr "无法读取提交历史"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "无法读取文件"
+msgstr "无法读取文件"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "无法读取流水线"
+msgstr "无法读取流水线"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "无法读取目录"
+msgstr "无法读取目录"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "日志"
+msgstr "日志"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "日志已截断"
+msgstr "日志已截断"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "暂无 Issue"
+msgstr "暂无 Issue"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "暂无代码片段"
+msgstr "暂无代码片段"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "暂无变更文件"
+msgstr "暂无变更文件"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "暂无合并请求"
+msgstr "暂无合并请求"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "暂无提交"
+msgstr "暂无提交"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "暂无检查项"
+msgstr "暂无检查项"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "暂无流水线"
+msgstr "暂无流水线"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "暂无评论"
+msgstr "暂无评论"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "更新线程状态失败"
+msgstr "更新线程状态失败"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "未找到仓库"
+msgstr "未找到仓库"
+
+#: src/app/code/RepoBranchPicker.tsx
+msgid "未找到匹配分支"
+msgstr "未找到匹配分支"
+
+#: src/app/code/CodePage.tsx
+msgid "未找到合并请求"
+msgstr "未找到合并请求"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "查看完整日志"
+msgstr "查看完整日志"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "标记解决"
+msgstr "标记解决"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "标题"
+msgstr "标题"
+
+#. placeholder {0}: checks.length || detail.checks.length || 0
+#: src/app/code/CodeMrDetail.tsx
+msgid "检查 ({0})"
+msgstr "检查 ({0})"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "正在刷新检查…"
+msgstr "正在刷新检查…"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "正在刷新评论…"
+msgstr "正在刷新评论…"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "正在搜索…"
+msgstr "正在搜索…"
+
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "没有仓库"
+msgstr "没有仓库"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "没有匹配的 Issue"
+msgstr "没有匹配的 Issue"
+
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "没有匹配的仓库"
+msgstr "没有匹配的仓库"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "没有匹配的代码"
+msgstr "没有匹配的代码"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "没有匹配的代码片段"
+msgstr "没有匹配的代码片段"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "没有匹配的合并请求"
+msgstr "没有匹配的合并请求"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "没有匹配的文件"
+msgstr "没有匹配的文件"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "流水线"
+msgstr "流水线"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "添加评论…"
+msgstr "添加评论…"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "源码"
+msgstr "源码"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "目录为空"
+msgstr "目录为空"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "确认合并此请求？"
+msgstr "确认合并此请求？"
+
+#: src/app/code/CodeListColumn.tsx
+msgid "筛选"
+msgstr "筛选"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "筛选当前目录…"
+msgstr "筛选当前目录…"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "筛选文件"
+msgstr "筛选文件"
+
+#: src/app/code/CodePage.tsx
+msgid "管理插件"
+msgstr "管理插件"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "缺少提交 SHA"
+msgstr "缺少提交 SHA"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "草稿"
+msgstr "草稿"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "要求修改此请求？"
+msgstr "要求修改此请求？"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "触发此流水线？"
+msgstr "触发此流水线？"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "触发流水线失败"
+msgstr "触发流水线失败"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "评审操作失败"
+msgstr "评审操作失败"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "评审规则"
+msgstr "评审规则"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "评论"
+msgstr "评论"
+
+#. placeholder {0}: detail.unresolvedThreads
+#: src/app/code/CodeMrDetail.tsx
+msgid "评论 ({0} 未解决)"
+msgstr "评论 ({0} 未解决)"
+
+#. placeholder {0}: threads.length
+#: src/app/code/CodeMrDetail.tsx
+msgid "评论 ({0})"
+msgstr "评论 ({0})"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "说明需要修改的内容…"
+msgstr "说明需要修改的内容…"
+
+#: src/app/code/CodePage.tsx
+msgid "请先完成登录授权。"
+msgstr "请先完成登录授权。"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "读取日志失败"
+msgstr "读取日志失败"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "跨仓搜索代码…"
+msgstr "跨仓搜索代码…"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+msgid "跳过评审门禁？"
+msgstr "跳过评审门禁？"
+
+#: src/app/code/CodeMrActionDialogs.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "跳过门禁"
+msgstr "跳过门禁"
+
+#: src/app/code/CodeMrDetail.tsx
+msgid "跳过门禁失败"
+msgstr "跳过门禁失败"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "输入关键词搜索跨仓代码"
+msgstr "输入关键词搜索跨仓代码"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "运行"
+msgstr "运行"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "运行流水线"
+msgstr "运行流水线"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "运行记录"
+msgstr "运行记录"
+
+#: src/app/code/CodePage.tsx
+msgid "近期合入"
+msgstr "近期合入"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "返回列表"
+msgstr "返回列表"
+
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "返回目录"
+msgstr "返回目录"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "选择一个 Issue 查看详情"
+msgstr "选择一个 Issue 查看详情"
+
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "选择一个代码片段查看"
+msgstr "选择一个代码片段查看"
+
+#: src/app/code/CodePage.tsx
+msgid "选择一个合并请求查看详情"
+msgstr "选择一个合并请求查看详情"
+
+#: src/app/code/CodeMrChangesTab.tsx
+msgid "选择文件查看差异"
+msgstr "选择文件查看差异"
+
+#. placeholder {0}: result.hiddenRepos.map((r) => `${r.repoPath} (${r.hitCount})`).join(', ')
+#: src/app/code/CodeExtrasPanes.tsx
+msgid "部分仓库因权限未显示：{0}"
+msgstr "部分仓库因权限未显示：{0}"
+
+#: src/app/code/CodeMrCommentsTab.tsx
+msgid "重新打开"
+msgstr "重新打开"
+
+#: src/app/code/CodePage.tsx
+msgid "重新检查"
+msgstr "重新检查"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "重新触发「{title}」"
+msgstr "重新触发「{title}」"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrChangesTab.tsx
+#: src/app/code/CodeMrChecksTab.tsx
+#: src/app/code/CodeRepoDirectory.tsx
+msgid "重试"
+msgstr "重试"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "重试失败"
+msgstr "重试失败"
+
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "重试阻塞项？"
+msgstr "重试阻塞项？"
+
+#: src/app/code/CodeListColumn.tsx
+#: src/app/code/CodeMrDetail.tsx
+msgid "需修改"
+msgstr "需修改"
+
+#. placeholder {0}: analysis.length
+#: src/app/code/CodeMrChecksTab.tsx
+msgid "静态分析 ({0})"
+msgstr "静态分析 ({0})"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "预览"
+msgstr "预览"
+
+#: src/app/code/CodeExtrasPanes.tsx
+#: src/app/code/CodeRepoBrowser.tsx
+msgid "预览模式"
+msgstr "预览模式"
+
+#: src/app/code/RepoBranchPicker.tsx
+msgid "默认"
+msgstr "默认"

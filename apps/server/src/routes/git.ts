@@ -3,12 +3,13 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, requireString } from '../errors.js';
 import { generatedBranch } from '../git/index.js';
+import { validatePullRequestBase, type PullRequestRouter } from '../git/branches.js';
 import { isWithin } from '../workspace/scope.js';
 import { paths } from './params.js';
 import type { RouteDeps } from './deps.js';
 import type { GitLineChange } from '../../../../packages/contracts/src/index.js';
 
-export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
+export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps, hosting?: PullRequestRouter): void {
   const {store,git,workspace}=deps;
   const projectFile=(id:string,filePath:unknown)=>workspace.worktreeFile(store.getProject(id),requireString(filePath,'path',8192));
   const untilGone=(reply:FastifyReply)=>{const controller=new AbortController();reply.raw.once('close',()=>{if(!reply.raw.writableFinished)controller.abort();});return controller.signal;};
@@ -151,14 +152,25 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps): void {
   });
   app.get<{Params:{id:string}}>('/api/projects/:id/git/branch',async(request)=>git.branchInfo(store.getProject(request.params.id)));
   app.post<{Params:{id:string};Body:{remote?:string}}>('/api/projects/:id/git/push',async(request)=>git.push(store.getProject(request.params.id),request.body?.remote===undefined?{}:{remote:requireString(request.body.remote,'remote',200)}));
-  app.get<{Params:{id:string}}>('/api/projects/:id/git/pull-request',async(request)=>git.pullRequest(store.getProject(request.params.id)));
+  app.get<{Params:{id:string}}>('/api/projects/:id/git/pull-request',async(request)=>{
+    const project=store.getProject(request.params.id);
+    if(hosting)return hosting.pullRequest(project,await git.branchInfo(project));
+    return git.pullRequest(project);
+  });
   app.post<{Params:{id:string};Body:{title?:string;body?:string;base?:string;draft?:boolean;remote?:string}}>('/api/projects/:id/git/pull-request',async(request)=>{
-    const body=request.body??{};
-    return git.createPullRequest(store.getProject(request.params.id),{
+    const project=store.getProject(request.params.id),body=request.body??{};
+    const opts={
       ...(body.title!==undefined?{title:requireString(body.title,'title',300)}:{}),...(typeof body.body==='string'?{body:body.body}:{}),
       ...(body.base!==undefined?{base:requireString(body.base,'base',255)}:{}),draft:body.draft===true,
       ...(body.remote!==undefined?{remote:requireString(body.remote,'remote',200)}:{}),
-    });
+    };
+    if(hosting){
+      validatePullRequestBase(opts.base);
+      const branch=await git.branchInfo(project);
+      const pushed=opts.remote||!branch.upstream||branch.ahead>0?(await git.push(project,opts.remote?{remote:opts.remote}:{})).branch:branch;
+      return hosting.createPullRequest(project,pushed,opts);
+    }
+    return git.createPullRequest(project,opts);
   });
   /** Brings a worktree project's branch back into the branch its origin project has checked out. */
   app.post<{Params:{id:string};Body:{strategy?:'merge'|'squash';message?:string;commitPending?:string;removeWorktree?:boolean}}>('/api/projects/:id/worktree/merge',async(request)=>{

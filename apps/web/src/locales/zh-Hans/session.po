@@ -590,9 +590,17 @@ msgstr "从此处另开会话"
 msgid "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
 msgstr "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
 
+#: src/app/session/useSessionReturn.ts
+msgid "代码"
+msgstr "代码"
+
 #: src/app/session/CommandResults.tsx
 msgid "代码变更"
 msgstr "代码变更"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "代码托管（MR、CI、仓库、审批操作）"
+msgstr "代码托管（MR、CI、仓库、审批操作）"
 
 #: src/app/session/useSessionReturn.ts
 msgctxt "nav-page"

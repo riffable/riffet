@@ -229,6 +229,7 @@ msgid "不兼容"
 msgstr "不兼容"
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "不可用"
@@ -326,6 +327,16 @@ msgstr "从文件导入…"
 #: src/app/ImportSessionDialog.tsx
 msgid "从终端导入…"
 msgstr "从终端导入…"
+
+#: src/app/Sidebar.tsx
+#: src/app/Workbench.tsx
+msgid "代码"
+msgstr "代码"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgctxt "plugin-code-hosting-section"
+msgid "代码托管"
+msgstr "代码托管"
 
 #: src/app/team/ImportMemberDialog.tsx
 msgid "以下内容不会导入："
@@ -1416,6 +1427,7 @@ msgid "已过期"
 msgstr "已过期"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "已连接"
 msgstr "已连接"
@@ -1590,6 +1602,11 @@ msgstr "打开"
 #: src/app/plugins/PluginsPage.tsx
 msgid "打开{0}"
 msgstr "打开{0}"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+#: src/app/workbenchPalette.tsx
+msgid "打开代码工作台"
+msgstr "打开代码工作台"
 
 #: src/app/workbenchPalette.tsx
 msgid "打开任务看板"
@@ -2300,6 +2317,10 @@ msgstr "无法读取"
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 msgid "无法读取 Agent 配置"
 msgstr "无法读取 Agent 配置"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "无法读取代码托管状态"
+msgstr "无法读取代码托管状态"
 
 #: src/app/plugins/PluginSharesBlock.tsx
 msgid "无法读取分享"
@@ -3546,6 +3567,7 @@ msgstr "还没有会话"
 msgid "还没有可用的 Agent"
 msgstr "还没有可用的 Agent"
 
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "还没有可用的{platform}账号"
 msgstr "还没有可用的{platform}账号"
@@ -3734,6 +3756,7 @@ msgstr "重新读取"
 #: src/app/App.tsx
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginFlowDialog.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
@@ -3781,6 +3804,10 @@ msgstr "需要你确认"
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "需要授权"
 msgstr "需要授权"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "需要登录"
+msgstr "需要登录"
 
 #: src/app/WorkbenchPanels.tsx
 msgid "面板"

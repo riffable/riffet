@@ -8,12 +8,14 @@
  * a plugin's agent tools `<pluginId>/<name>` (`PluginDeclarations.agentTools`, docs/BROWSER.md §2), or
  * `riffet.agents`: the conversation may call any Agent, not only the ones the owner @-mentioned (docs/AGENT-CALLS.md §3);
  * `riffet.sessions`: it may message any running conversation, not only the ones the owner @-referenced (docs/SESSION-MESSAGES.md §3);
- * `riffet.mail`: unified read/draft/approval-gated mail tools backed by enabled `mailProviders`.
+ * `riffet.mail`: unified read/draft/approval-gated mail tools backed by enabled `mailProviders`;
+ * `riffet.code_hosting`: unified code-hosting, MR/PR, checks, search and approval-gated write tools backed by enabled `codeHostingProviders`.
  */
-export type ToolGroupId = 'riffet.core' | typeof AGENT_CALL_TOOL_GROUP | typeof SESSION_MESSAGE_TOOL_GROUP | typeof MAIL_TOOL_GROUP | `device:${string}` | `server:${string}` | `${string}.${string}/${string}`;
+export type ToolGroupId = 'riffet.core' | typeof AGENT_CALL_TOOL_GROUP | typeof SESSION_MESSAGE_TOOL_GROUP | typeof MAIL_TOOL_GROUP | typeof CODE_HOSTING_TOOL_GROUP | `device:${string}` | `server:${string}` | `${string}.${string}/${string}`;
 export const AGENT_CALL_TOOL_GROUP = 'riffet.agents';
 export const SESSION_MESSAGE_TOOL_GROUP = 'riffet.sessions';
 export const MAIL_TOOL_GROUP = 'riffet.mail';
+export const CODE_HOSTING_TOOL_GROUP = 'riffet.code_hosting';
 export const RIFFET_TOOL_GROUPS = ['riffet.core'] as const satisfies readonly ToolGroupId[];
 export const TOOL_GROUP_MAX = 32;
 
@@ -27,6 +29,7 @@ export function isToolGroupId(value: unknown): value is ToolGroupId {
     || value === AGENT_CALL_TOOL_GROUP
     || value === SESSION_MESSAGE_TOOL_GROUP
     || value === MAIL_TOOL_GROUP
+    || value === CODE_HOSTING_TOOL_GROUP
     || DEVICE_TOOL_GROUP.test(value)
     || SERVER_TOOL_GROUP.test(value)
     || (value.length <= 130 && PLUGIN_TOOL_GROUP.test(value))

@@ -590,8 +590,16 @@ msgstr ""
 msgid "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
 msgstr ""
 
+#: src/app/session/useSessionReturn.ts
+msgid "代码"
+msgstr ""
+
 #: src/app/session/CommandResults.tsx
 msgid "代码变更"
+msgstr ""
+
+#: src/app/session/ToolsPicker.tsx
+msgid "代码托管（MR、CI、仓库、审批操作）"
 msgstr ""
 
 #: src/app/session/useSessionReturn.ts

@@ -57,6 +57,11 @@ msgstr ""
 msgid "{0} excluded"
 msgstr ""
 
+#. placeholder {0}: pr.unresolvedThreads
+#: src/app/panels/PublishSection.tsx
+msgid "{0} unresolved"
+msgstr ""
+
 #. placeholder {0}: favorite.path
 #: src/app/panels/FilesPanel.tsx
 msgid "{0}（不存在）"
@@ -466,7 +471,7 @@ msgid "If any of these files changes before the restore, it is refused."
 msgstr ""
 
 #: src/app/panels/PublishSection.tsx
-msgid "Install the GitHub CLI (gh) to create PRs and see CI"
+msgid "Install or configure a code hosting CLI/plugin to create PRs and see CI"
 msgstr ""
 
 #: src/app/panels/PublishSection.tsx
@@ -725,8 +730,14 @@ msgstr ""
 msgid "Review required"
 msgstr ""
 
+#. placeholder {0}: provider.loginCommand
 #: src/app/panels/PublishSection.tsx
-msgid "Run gh auth login, or add a GitHub remote, to create PRs"
+msgid "Run {0} to connect code hosting"
+msgstr ""
+
+#. placeholder {0}: provider.loginCommand
+#: src/app/panels/PublishSection.tsx
+msgid "Run {0} to sign in, or check the git remote"
 msgstr ""
 
 #: src/app/panels/GitPanel.tsx
@@ -769,6 +780,10 @@ msgstr ""
 #: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/GitPanel.tsx
 msgid "Side"
+msgstr ""
+
+#: src/app/panels/PublishSection.tsx
+msgid "Sign in to your code hosting provider, or add a supported git remote"
 msgstr ""
 
 #: src/app/panels/PublishSection.tsx
@@ -1092,6 +1107,12 @@ msgstr ""
 msgid "密码输入中"
 msgstr ""
 
+#. placeholder {0}: check.name
+#. placeholder {1}: op.label
+#: src/app/panels/PublishSection.tsx
+msgid "对「{0}」执行「{1}」？"
+msgstr ""
+
 #: src/app/panels/FileDiffDialog.tsx
 msgid "对比范围"
 msgstr ""
@@ -1127,6 +1148,10 @@ msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
 msgid "已复制路径"
+msgstr ""
+
+#: src/app/panels/PublishSection.tsx
+msgid "已提交操作"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1165,6 +1190,10 @@ msgstr ""
 
 #: src/app/panels/FileTabs.tsx
 msgid "打开的文件"
+msgstr ""
+
+#: src/app/panels/PublishSection.tsx
+msgid "执行检查操作"
 msgstr ""
 
 #: src/app/panels/FileDiffDialog.tsx
@@ -1215,6 +1244,10 @@ msgstr ""
 
 #: src/app/panels/useFileOperations.ts
 msgid "撤销"
+msgstr ""
+
+#: src/app/panels/PublishSection.tsx
+msgid "操作未完成"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx

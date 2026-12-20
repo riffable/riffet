@@ -590,9 +590,17 @@ msgstr "Start another conversation from here"
 msgid "从第 {slot} 个独立视角查找遗漏和回归风险，给出具体位置和复现条件。"
 msgstr "As independent reviewer {slot}, check for omissions and regressions. Include exact locations and reproduction conditions."
 
+#: src/app/session/useSessionReturn.ts
+msgid "代码"
+msgstr "Code"
+
 #: src/app/session/CommandResults.tsx
 msgid "代码变更"
 msgstr "Code changes"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "代码托管（MR、CI、仓库、审批操作）"
+msgstr "Code hosting (MR, CI, repos, approval writes)"
 
 #: src/app/session/useSessionReturn.ts
 msgctxt "nav-page"

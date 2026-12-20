@@ -382,6 +382,8 @@ export interface PluginDeclarations {
   imChannels?: Array<{ id: string; title: LocalizedText }>;
   /** Mail platforms the core mail workbench and unified `mail_*` tools serve; `id` is a contribution id (`MailProviderKind`). */
   mailProviders?: Array<{ id: string; title: LocalizedText }>;
+  /** Code-hosting platforms (Codebase / BITS Code, GitHub, GitLab, Gerrit) served by the core `/code` workbench, project PR panel and unified `code_*` tools. */
+  codeHostingProviders?: Array<{ id: string; title: LocalizedText }>;
   /** The plugin's own page in its details (`plugin-page.ts`), built while it is on; `title` names its tab, 设置 when absent. */
   page?: { title?: LocalizedText };
   /** Jobs it runs on a model the user chooses for each, on the 辅助模型 settings page. */
@@ -418,6 +420,7 @@ export const DECLARATION_SCOPES: Readonly<Record<keyof PluginDeclarations, LinkS
   channels: 'object',
   imChannels: 'global',
   mailProviders: 'global',
+  codeHostingProviders: 'global',
   page: 'global',
   modelUses: 'object',
 };
@@ -452,6 +455,7 @@ const DECLARATION_GROUPS: Readonly<Record<keyof PluginDeclarations, PluginGroup 
   sharePublisher: 'share',
   imChannels: 'bots',
   mailProviders: 'pages',
+  codeHostingProviders: 'pages',
   appearance: 'appearance',
   diagrams: 'sessions',
   avatarStyles: 'appearance',

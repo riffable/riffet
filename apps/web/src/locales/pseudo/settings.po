@@ -1381,6 +1381,7 @@ msgstr ""
 #: src/app/design/android/TypeChapter.tsx
 #: src/app/design/foundations/TypeChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
+#: src/app/settings/SidebarSection.tsx
 msgid "代码"
 msgstr ""
 
@@ -10673,6 +10674,10 @@ msgstr ""
 
 #: src/app/design/patterns/parts.tsx
 msgid "避免"
+msgstr ""
+
+#: src/app/settings/SidebarSection.tsx
+msgid "邮箱"
 msgstr ""
 
 #: src/app/settings/SecurityLog.tsx

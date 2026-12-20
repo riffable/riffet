@@ -1383,6 +1383,7 @@ msgstr "代理与自定义地址"
 #: src/app/design/android/TypeChapter.tsx
 #: src/app/design/foundations/TypeChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
+#: src/app/settings/SidebarSection.tsx
 msgid "代码"
 msgstr "代码"
 
@@ -10678,6 +10679,10 @@ msgstr "遮罩挂在窗口层，盖住顶栏和底栏"
 #: src/app/design/patterns/parts.tsx
 msgid "避免"
 msgstr "避免"
+
+#: src/app/settings/SidebarSection.tsx
+msgid "邮箱"
+msgstr "邮箱"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "配对了 {subject}"

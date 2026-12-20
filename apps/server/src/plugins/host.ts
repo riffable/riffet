@@ -35,6 +35,8 @@ export function createPluginHost(id: PluginManifest['id'], options: {
   ownsSessionSurfaces?: boolean;
   /** `host.code`; offered only when `ownsAgentTools`. */
   code?: PluginHost['code'];
+  /** Read-only Git inspection over registered projects (`host.git`); offered to trusted in-process plugins only. */
+  git?: PluginHost['git'];
   /** Whether this plugin declares agent tools. */
   ownsAgentTools?: boolean;
   /** `host.models.complete`, given the plugin's own declared model uses; absent for an isolated installed package, which gets none. */
@@ -132,6 +134,7 @@ export function createPluginHost(id: PluginManifest['id'], options: {
     ...(options.service ? { services: { get: ((pluginId: string, name: string, range: string) => options.service!(pluginId, name, range)) as NonNullable<PluginHost['services']>['get'] } } : {}),
     ...(options.sessions && options.ownsSessionSurfaces ? { sessions: options.sessions } : {}),
     ...(options.code && options.ownsAgentTools ? { code: options.code } : {}),
+    ...(options.git ? { git: options.git } : {}),
     ...(options.completeModel ? { models: {
       complete: request => options.completeModel!(request, options.ownModelUses ?? []),
       ...options.modelTargets,

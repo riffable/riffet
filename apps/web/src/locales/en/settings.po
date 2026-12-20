@@ -1383,6 +1383,7 @@ msgstr "Proxy and custom API base"
 #: src/app/design/android/TypeChapter.tsx
 #: src/app/design/foundations/TypeChapter.tsx
 #: src/app/design/mac/TypeChapter.tsx
+#: src/app/settings/SidebarSection.tsx
 msgid "代码"
 msgstr "Code"
 
@@ -10678,6 +10679,10 @@ msgstr "The scrim sits at the window level, over the top bar and tab bar"
 #: src/app/design/patterns/parts.tsx
 msgid "避免"
 msgstr "Avoid"
+
+#: src/app/settings/SidebarSection.tsx
+msgid "邮箱"
+msgstr "Mail"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "配对了 {subject}"

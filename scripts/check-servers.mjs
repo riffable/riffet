@@ -32,7 +32,7 @@ if (init && existsSync(baselinePath)) {
 const SOURCE = 'apps/web/src';
 const SKIP_DIR = /(^|\/)(node_modules|build|dist|generated)(\/|$)/;
 const SKIP_FILE = /(\.test\.tsx?|\.spec\.tsx?|\.generated\.ts)$/;
-const EXEMPT = new Set(['apps/web/src/lib/api.ts', 'apps/web/src/lib/server-routing.ts']);
+const EXEMPT = new Set(['apps/web/src/lib/api.ts', 'apps/web/src/lib/api/code-hosting.ts', 'apps/web/src/lib/server-routing.ts']);
 
 const RATCHETS = {
   apiPath: {

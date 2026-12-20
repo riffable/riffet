@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { BranchInfo, CheckState, GitBranchRef, GitCommit, GitCommitDetail, GitLog, GitRefLabel, GitRefs, GitStatus, PullRequestCheck, PullRequestInfo, PullRequestStatus, PushResult } from '../../../../packages/contracts/src/index.js';
+import type { BranchInfo, GitBranchRef, GitCommit, GitCommitDetail, GitLog, GitRefLabel, GitRefs, GitStatus, PullRequestStatus, PushResult } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
 import type { ProjectRef } from '../workspace/scope.js';
-import { runProcess, type ProcessResult } from './exec.js';
+import { runProcess } from './exec.js';
 import {
   asRelativePath, gitError, gitPaths, headCommit, literalPath, LOG_FORMAT, LOG_PAGE, MAX_CHANGED_FILES,
-  MAX_STAT_FILES, MB, NON_INTERACTIVE_ENV, PR_FIELDS, REMOTE_BRANCHES_LISTED, revision,
+  MAX_STAT_FILES, MB, NON_INTERACTIVE_ENV, REMOTE_BRANCHES_LISTED, revision,
   type GitHost, type LineStat, type Repo,
 } from './shared.js';
 
@@ -43,39 +43,15 @@ export function generatedBranch(projectName: string, options: { name?: string; s
   return branch;
 }
 
-/** One `statusCheckRollup` entry: a check run reports status+conclusion, a commit status a single state. */
-function checkState(item: Record<string, unknown>): CheckState {
-  const value = String(item.conclusion || item.state || '').toUpperCase();
-  if (item.status && String(item.status).toUpperCase() !== 'COMPLETED') return 'pending';
-  if (value === 'SUCCESS') return 'success';
-  if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(value)) return 'failure';
-  if (value === 'NEUTRAL') return 'neutral';
-  if (value === 'SKIPPED' || value === 'STALE') return 'skipped';
-  return 'pending';
+export interface PullRequestRouter {
+  pullRequest(project: ProjectRef, branch: BranchInfo): Promise<PullRequestStatus>;
+  createPullRequest(project: ProjectRef, branch: BranchInfo, options: { title?: string; body?: string; base?: string; draft?: boolean }): Promise<PullRequestStatus>;
 }
 
-function pullRequestInfo(data: Record<string, unknown>): PullRequestInfo {
-  const items: PullRequestCheck[] = (Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup as Array<Record<string, unknown>> : []).map(item => {
-    const url = item.detailsUrl || item.targetUrl;
-    return { name: String(item.name || item.context || 'check'), state: checkState(item), ...(typeof url === 'string' && url ? { url } : {}) };
-  });
-  const state: PullRequestInfo['checks']['state'] = !items.length ? 'none'
-    : items.some(item => item.state === 'failure') ? 'failure'
-    : items.some(item => item.state === 'pending') ? 'pending' : 'success';
-  return {
-    number: Number(data.number), url: String(data.url ?? ''), title: String(data.title ?? ''),
-    state: (['OPEN', 'CLOSED', 'MERGED'].includes(String(data.state)) ? data.state : 'OPEN') as PullRequestInfo['state'],
-    isDraft: data.isDraft === true, headRefName: String(data.headRefName ?? ''), baseRefName: String(data.baseRefName ?? ''),
-    ...(typeof data.mergeable === 'string' && data.mergeable ? { mergeable: data.mergeable } : {}),
-    ...(typeof data.reviewDecision === 'string' && data.reviewDecision ? { reviewDecision: data.reviewDecision } : {}),
-    checks: { state, items },
-  };
-}
-
-function ghError(result: ProcessResult, operation: string): AppError {
-  if (result.code === null && /ENOENT/.test(result.stderr)) return new AppError('GH_UNAVAILABLE', 'GitHub CLI (gh) is not installed on this machine', 422);
-  const message = (result.stderr || result.stdout || `gh ${operation} failed`).trim().slice(0, 2000);
-  return new AppError('GH_OPERATION_FAILED', message, 422, { operation, code: result.code, timedOut: result.timedOut });
+export function validatePullRequestBase(base: string | undefined): void {
+  if (base && (base.length > 255 || base.startsWith('-') || /[\0\s]/.test(base))) {
+    throw new AppError('INVALID_BASE', 'Pull request base is invalid');
+  }
 }
 
 export async function branchOf(host: GitHost, repo: Repo): Promise<BranchInfo> {
@@ -394,41 +370,32 @@ export async function push(host: GitHost, project: ProjectRef, options: { remote
   return { branch: await branchOf(host, repo), output: `${result.stdout}${result.stderr}`.trim().slice(0, 4000) };
 }
 
-function gh(repo: Repo, args: string[], timeoutMs = 60_000): Promise<ProcessResult> {
-  return runProcess('gh', args, { cwd: repo.root, timeoutMs, maxOutputBytes: 4 * MB, env: NON_INTERACTIVE_ENV });
-}
-
-/** The branch's pull request and its checks, through the GitHub CLI and whatever account it is signed in to. */
-export async function pullRequest(host: GitHost, project: ProjectRef): Promise<PullRequestStatus> {
+/** The branch's pull/merge request and its checks, routed through `CodeHostingService` when wired. */
+export async function pullRequest(host: GitHost, project: ProjectRef, router?: PullRequestRouter): Promise<PullRequestStatus> {
   const repo = await host.repo(project);
   const branch = await branchOf(host, repo);
-  const result = await gh(repo, ['pr', 'view', branch.branch, '--json', PR_FIELDS]);
-  if (result.code !== 0) {
-    if (/no (open )?pull requests? found/i.test(result.stderr)) return { branch, pullRequest: null };
-    throw ghError(result, 'pr view');
-  }
-  try { return { branch, pullRequest: pullRequestInfo(JSON.parse(result.stdout) as Record<string, unknown>) }; }
-  catch { throw new AppError('GH_OPERATION_FAILED', 'GitHub CLI returned an unreadable pull request', 502); }
+  if (!router) throw new AppError('CODE_HOSTING_UNAVAILABLE', 'Code-hosting service is not configured for this GitService instance', 503);
+  return router.pullRequest(project, branch);
 }
 
-/** Pushes first when the remote is behind, since a pull request can only show what was pushed. */
-export async function createPullRequest(host: GitHost, project: ProjectRef, options: { title?: string; body?: string; base?: string; draft?: boolean; remote?: string } = {}): Promise<PullRequestStatus> {
-  if (options.base && (options.base.length > 255 || options.base.startsWith('-') || /[\0\s]/.test(options.base))) throw new AppError('INVALID_BASE', 'Pull request base is invalid');
+/** Pushes first when the remote is behind, since a pull/merge request can only show what was pushed. */
+export async function createPullRequest(
+  host: GitHost,
+  project: ProjectRef,
+  options: { title?: string; body?: string; base?: string; draft?: boolean; remote?: string } = {},
+  router?: PullRequestRouter,
+): Promise<PullRequestStatus> {
+  validatePullRequestBase(options.base);
   const repo = await host.repo(project);
-  const branch = await branchOf(host, repo);
-  if (options.remote || !branch.upstream || branch.ahead > 0) await push(host, project, options.remote ? { remote: options.remote } : {});
-  const args = ['pr', 'create', '--head', branch.branch];
-  if (options.base) {
-    args.push('--base', options.base);
+  let branch = await branchOf(host, repo);
+  if (options.remote || !branch.upstream || branch.ahead > 0) {
+    branch = (await push(host, project, options.remote ? { remote: options.remote } : {})).branch;
   }
-  const title = options.title?.trim();
-  if (title) args.push('--title', title.slice(0, 300), '--body', options.body?.slice(0, 60_000) ?? '');
-  else {
-    args.push('--fill');
-    if (options.body !== undefined) args.push('--body', options.body.slice(0, 60_000));
-  }
-  if (options.draft) args.push('--draft');
-  const created = await gh(repo, args, 120_000);
-  if (created.code !== 0) throw ghError(created, 'pr create');
-  return pullRequest(host, project);
+  if (!router) throw new AppError('CODE_HOSTING_UNAVAILABLE', 'Code-hosting service is not configured for this GitService instance', 503);
+  return router.createPullRequest(project, branch, {
+    ...(options.title !== undefined ? { title: options.title } : {}),
+    ...(options.body !== undefined ? { body: options.body } : {}),
+    ...(options.base !== undefined ? { base: options.base } : {}),
+    ...(options.draft !== undefined ? { draft: options.draft } : {}),
+  });
 }

@@ -42,6 +42,7 @@ import type { SettingsSection } from '../settings/settingsSections';
 import { PluginAgentBackendsBlock, hasAgentBackendsBlock } from './PluginAgentBackendsBlock';
 import { PluginChannelsBlock, hasChannelsBlock } from './PluginChannelsBlock';
 import { PluginMailBlock, hasMailBlock } from './PluginMailBlock';
+import { PluginCodeHostingBlock, hasCodeHostingBlock } from './PluginCodeHostingBlock';
 import { PluginSharesBlock, hasSharesBlock } from './PluginSharesBlock';
 import { PluginTasksBlock, hasTasksBlock } from './PluginTasksBlock';
 import { PluginModelSourceProviders, hasFallbackConnectionSettings, pluginModelSources } from './PluginModelSourceProviders';
@@ -55,11 +56,11 @@ const removable = (plugin: PluginDescriptor) => plugin.source === 'installed' ? 
 const deviceFlows = (plugin: PluginDescriptor) => [...(plugin.declared?.actions ?? []), ...plugin.actions].some(action => action.kind === 'device-flow');
 const hasPluginStatus = (plugin: PluginDescriptor) => Boolean(plugin.status && (plugin.status.state !== 'ready' || plugin.status.message));
 /** Whether the plugin has a page of its own: status, extension-point sections, its page, settings, a settings view or a sign-in. */
-const hasHostBlock = (plugin: PluginDescriptor) => hasAgentBackendsBlock(plugin) || hasTasksBlock(plugin) || hasSharesBlock(plugin) || hasChannelsBlock(plugin) || hasMailBlock(plugin);
+const hasHostBlock = (plugin: PluginDescriptor) => hasAgentBackendsBlock(plugin) || hasTasksBlock(plugin) || hasSharesBlock(plugin) || hasChannelsBlock(plugin) || hasMailBlock(plugin) || hasCodeHostingBlock(plugin);
 const hasPage = (plugin: PluginDescriptor) => Boolean(hasPluginStatus(plugin) || pluginModelSources(plugin).length || hasHostBlock(plugin) || plugin.declared?.page || plugin.settings.length || plugin.declared?.views?.some(view => view.locations.includes('settings') && view.clients.includes('web')) || deviceFlows(plugin));
 
 /** Workbench-owned management. Reading this page never activates or probes a plugin. */
-export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId, sessionId, onSelect, onClose, sidebarCollapsed, onOpenSidebar, onExpandSidebar, onBeforeLeaveChange, onOpenFeature, availableViewIds, commandActions, rejectedKeybindings, onOpenAppearance, onOpenModels, onOpenProviderSettings, onOpenSettings, onOpenTask, onOpenMail }: {
+export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId, sessionId, onSelect, onClose, sidebarCollapsed, onOpenSidebar, onExpandSidebar, onBeforeLeaveChange, onOpenFeature, availableViewIds, commandActions, rejectedKeybindings, onOpenAppearance, onOpenModels, onOpenProviderSettings, onOpenSettings, onOpenTask, onOpenMail, onOpenCode }: {
   selectedId: string;
   selectedViewId?: string;
   initialTab?: PluginDetailTab;
@@ -80,6 +81,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   onOpenFeature(view: ViewDeclaration): void;
   onOpenSettings(section: SettingsSection): void;
   onOpenMail?: () => void;
+  onOpenCode?: () => void;
   onOpenTask(task: Task): void;
 }) {
   const { t, i18n } = useLingui();
@@ -437,6 +439,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         )}
         {!onPluginSubpage && hasMailBlock(selected) && (
           <PluginMailBlock plugin={selected} disabled={working || missing} onOpenMail={onOpenMail} />
+        )}
+        {!onPluginSubpage && hasCodeHostingBlock(selected) && (
+          <PluginCodeHostingBlock plugin={selected} disabled={working || missing} onOpenCode={onOpenCode} />
         )}
 
         {!modelSourceSubpage && selected.declared?.page && (showPluginPage

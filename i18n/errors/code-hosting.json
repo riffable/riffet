@@ -1,0 +1,9 @@
+{
+  "CODE_HOSTING_PROVIDER_NOT_FOUND": { "zh": "没有找到对应的代码托管提供方", "en": "Code-hosting provider was not found" },
+  "CODE_HOSTING_UNAVAILABLE": { "zh": "代码托管提供方当前不可用", "en": "Code-hosting provider is currently unavailable" },
+  "CODE_HOSTING_UNSUPPORTED": { "zh": "当前代码托管提供方不支持这个操作", "en": "This code-hosting provider does not support this operation" },
+  "CODE_HOSTING_CONFIRM_REQUIRED": { "zh": "执行这个高风险操作需要明确确认", "en": "This high-risk action requires explicit confirmation" },
+  "CODE_HOSTING_APPROVAL_UNAVAILABLE": { "zh": "这台服务器不支持收件箱审批", "en": "Inbox approvals are unavailable on this server" },
+  "CODE_HOSTING_APPROVAL_EXPIRED": { "zh": "这个代码托管审批已失效，请重新发起", "en": "This code-hosting approval is no longer active. Create a new request." },
+  "CODE_HOSTING_REMOTE_UNMATCHED": { "zh": "当前仓库的远程地址没有匹配到可用的代码托管提供方", "en": "No code-hosting provider matches this repository's remote URL" }
+}

@@ -88,6 +88,18 @@ export function checkedContributions(ctx: RegistryContext, contributions: Contri
       && typeof provider?.modifyMessages === 'function';
     if (!valid) throw new Error(`mail provider "${mailId}" is not declared in contributes.mailProviders or is missing required methods`);
   }
+  for (const [hostingId, provider] of Object.entries(contributions.codeHostingProviders ?? {})) {
+    const valid = manifest.contributes?.codeHostingProviders?.some(declared => declared.id === hostingId)
+      && typeof provider?.accounts === 'function'
+      && typeof provider?.matchRemote === 'function'
+      && typeof provider?.listChangeRequests === 'function'
+      && typeof provider?.getChangeRequest === 'function'
+      && typeof provider?.getChangeRequestFiles === 'function'
+      && typeof provider?.getChangeRequestDiff === 'function'
+      && typeof provider?.listComments === 'function'
+      && typeof provider?.listChecks === 'function';
+    if (!valid) throw new Error(`code hosting provider "${hostingId}" is not declared in contributes.codeHostingProviders or is missing required methods`);
+  }
   for (const [name, service] of Object.entries(contributions.services ?? {})) {
     if (!SERVICE_NAME.test(name) || !service || typeof service !== 'object' || typeof service.version !== 'string' || !SERVICE_VERSION.test(service.version)) throw new Error(`service "${name}" needs a name like "scan" and a version like "1.0.0"`);
   }

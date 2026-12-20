@@ -44,6 +44,7 @@ import { HttpError } from './errors';
 import { newId } from './utils';
 import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import { codeHostingApi } from './api/code-hosting';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput } from './api/native-outbox';
@@ -751,6 +752,7 @@ export const api = {
     request<MailSendResult>(`/api/mail/accounts/${encodeURIComponent(accountId)}/drafts/${encodeURIComponent(draftId)}/send`, json('POST', { confirmed: true, ...(sendTime ? { sendTime } : {}) })),
   respondMailReceipt: (accountId: string, messageId: string, action: 'send' | 'decline') =>
     request<{ ok: true }>(`/api/mail/accounts/${encodeURIComponent(accountId)}/messages/${encodeURIComponent(messageId)}/receipt`, json('POST', { action, confirmed: true })),
+  ...codeHostingApi,
   /** Account quota and per-model load, read live; a session pins the profile and project it runs on. */
   backendUsage: (backendId: NativeBackendId, scope: { projectId?: string; profileId?: string; sessionId?: string; scope?: 'global'; refresh?: boolean; wait?: boolean }, signal?: AbortSignal) => {
     const query = new URLSearchParams();

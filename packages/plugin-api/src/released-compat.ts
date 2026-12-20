@@ -24,8 +24,8 @@ import type * as Released from '../released/1.0.0/index.js';
  * across multiple independent implementations and no breaking changes are planned, remove it from these lists to
  * bring it under the promise.
  */
-export const PROPOSED_CONTRIBUTIONS = ['agentBackends', 'runtimeHooks', 'services', 'channels', 'agentTools', 'speechRecognizer', 'imChannels', 'mailProviders', 'approvals'] as const;
-export const PROPOSED_HOST_MEMBERS = ['agentProfiles', 'services', 'sessions', 'approvals', 'agents', 'devices'] as const;
+export const PROPOSED_CONTRIBUTIONS = ['agentBackends', 'runtimeHooks', 'services', 'channels', 'agentTools', 'speechRecognizer', 'imChannels', 'mailProviders', 'codeHostingProviders', 'approvals'] as const;
+export const PROPOSED_HOST_MEMBERS = ['agentProfiles', 'services', 'sessions', 'approvals', 'agents', 'devices', 'git'] as const;
 
 type Proposed = (typeof PROPOSED_CONTRIBUTIONS)[number];
 type ProposedHost = (typeof PROPOSED_HOST_MEMBERS)[number];

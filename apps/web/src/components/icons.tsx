@@ -186,6 +186,15 @@ const SLEEP_GLYPH: IconGlyph = [
   ['path', { d: 'M15 3h6l-6 7h6', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round', key: 'z3' }],
 ];
 
+/** Code hosting badge (`< >` inside a notched frame), drawn on Hugeicons' 24×24 grid in its native 1.5 stroke. */
+const CODEBASE_GLYPH: IconGlyph = [
+  ['path', { d: 'M6.5 3.5h11c1.38 0 2.5 1.12 2.5 2.5v3.7L21.75 12 20 14.3V18c0 1.38-1.12 2.5-2.5 2.5h-11C5.12 20.5 4 19.38 4 18v-3.7L2.25 12 4 9.7V6c0-1.38 1.12-2.5 2.5-2.5Z', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round', key: 'frame' }],
+  ['path', { d: 'M10 9.25 7.25 12 10 14.75', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round', key: 'lt' }],
+  ['path', { d: 'M14 9.25 16.75 12 14 14.75', stroke: 'currentColor', strokeWidth: '1.5', strokeLinecap: 'round', strokeLinejoin: 'round', key: 'gt' }],
+];
+
+export const IconCodebase = icon(CODEBASE_GLYPH);
+
 export const IconActivity = icon(Activity01Icon);
 export const IconArchive = icon(ArchiveIcon);
 export const IconArchiveRestore = icon(ArchiveRestoreIcon);

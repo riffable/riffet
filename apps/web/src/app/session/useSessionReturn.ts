@@ -105,6 +105,7 @@ export function useSessionReturn({
       case 'tasks': return t({ message: '任务', context: 'nav-page' });
       case 'marks': return t`收藏`;
       case 'mail': return t`邮箱`;
+      case 'code': return t`代码`;
       case 'stats': return t`统计`;
       case 'automations': return t`自动化`;
       case 'council': return t`模型协作`;

@@ -28,6 +28,7 @@ import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js'
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
 import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
 import { MAIL_TOOLS, type MailAgentTools } from './mail-tools.js';
+import { CODE_HOSTING_TOOLS, type CodeHostingAgentTools } from './code-hosting-tools.js';
 import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
 import type { RemoteJobDelivery } from './remote-delivery.js';
 import { callDeviceTool } from './device-calls.js';
@@ -87,7 +88,7 @@ export interface RoomReadTools {
 export interface SessionQuestionTools { ask(sessionId: string, text: unknown, options: unknown, senderName?: string): { id: string } }
 export interface RiffetMcpDeps {
   workflows?: () => { tool(session: Session, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> } | undefined;
-  workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; mail?: () => MailAgentTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; t2?: T2Bridge; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
+  workItems?: () => TaskReports | undefined; agentCalls?: () => AgentCallTools | undefined; room?: () => RoomReadTools | undefined; sessionMessages?: () => SessionMessageTools | undefined; chatReading?: () => ImReadingTools | undefined; mail?: () => MailAgentTools | undefined; codeHosting?: () => CodeHostingAgentTools | undefined; assistant?: () => AssistantTools | undefined; team?: () => AgentMemberMcpTeam | undefined; links?: () => LinkedServersSource | undefined; contextReferences?: SessionReferenceService; store: Store; auth: Auth; credentials: RiffetMcpCredentials; notices: NoticeLog; questions?: () => SessionQuestionTools | undefined; orchestration: () => OrchestrationService; devices: DeviceChannel; t2?: T2Bridge; workspace: WorkspaceService; plugins?: () => PluginToolSource | undefined;
   boundWorkItem?(sessionId: string): string | undefined;
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   terminal?: () => TerminalMcpHost | undefined;
@@ -429,9 +430,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
     const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
     const mailTools = this.deps.mail?.()?.allowed(session) === true ? MAIL_TOOLS : [];
+    const codeHostingTools = this.deps.codeHosting?.()?.allowed(session) === true ? CODE_HOSTING_TOOLS : [];
     const terminalTools = !project.system && this.deps.terminal?.() ? TERMINAL_TOOLS : [];
     const core = [...baseTools, ...(this.deps.workflows && (!assistant || session.origin?.kind === 'call') ? workflowTools(session) : []), ...(session.workItemId ? TASK_TOOLS : []),
-      ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...terminalTools, ...chatTools, ...mailTools, ...assistantTools,
+      ...(allowAgents ? AGENT_TOOLS : []), ...(allowRoomRead ? [ROOM_READ_TOOL] : []), ...sessionTools, ...terminalTools, ...chatTools, ...mailTools, ...codeHostingTools, ...assistantTools,
       ...(main && this.deps.workbenchAppearance ? [...WORKBENCH_TOOLS, deviceAppearanceTool] : []), ...(main && this.catalog ? discoveryTools : []),
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
       ...this.pluginTools(session), ...this.remoteTools(session)];
@@ -612,6 +614,16 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (!mail || !mail.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires enabling the mail tool group and an active mail provider plugin`);
       try {
         return await mail.call(session, raw.name as string, args);
+      } catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if (CODE_HOSTING_TOOLS.some(item => item.name === raw.name)) {
+      const codeHosting = this.deps.codeHosting?.();
+      if (!codeHosting || !codeHosting.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires enabling the code-hosting tool group and an active provider`);
+      try {
+        return await codeHosting.call(session, raw.name as string, args);
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;

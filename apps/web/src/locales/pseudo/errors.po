@@ -543,6 +543,41 @@ msgid "error.CLIENT_CERTIFICATE_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_EXPIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_CONFIRM_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_PROVIDER_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_REMOTE_UNMATCHED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNSUPPORTED"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_ARGS_INVALID"
 msgstr ""

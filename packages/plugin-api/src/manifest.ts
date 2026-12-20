@@ -168,6 +168,12 @@ function mailProvider(pluginId: string, value: unknown, path: string): string | 
   return localized(value.title, `${path}.title`, 80);
 }
 
+function codeHostingProvider(pluginId: string, value: unknown, path: string): string | undefined {
+  if (!isRecord(value)) return `${path} must be an object`;
+  if (!isContributionOf(pluginId, value.id)) return `${path}.id must be "${pluginId}/<name>"`;
+  return localized(value.title, `${path}.title`, 80);
+}
+
 function modelUse(pluginId: string, value: unknown, path: string): string | undefined {
   if (!isRecord(value)) return `${path} must be an object`;
   if (!isContributionOf(pluginId, value.id)) return `${path}.id must be "${pluginId}/<name>"`;
@@ -376,7 +382,7 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
       seen.add(item.id);
     }
   }
-  for (const [key, check] of [['views', view], ['commands', command], ['queries', query], ['tasks', taskProvider], ['agentBackends', agentBackend], ['avatarStyles', avatarStyle], ['agentTools', agentTools], ['channels', channel], ['imChannels', imChannel], ['mailProviders', mailProvider], ['modelUses', modelUse]] as const) {
+  for (const [key, check] of [['views', view], ['commands', command], ['queries', query], ['tasks', taskProvider], ['agentBackends', agentBackend], ['avatarStyles', avatarStyle], ['agentTools', agentTools], ['channels', channel], ['imChannels', imChannel], ['mailProviders', mailProvider], ['codeHostingProviders', codeHostingProvider], ['modelUses', modelUse]] as const) {
     const items = declarations[key];
     if (items === undefined) continue;
     if (!Array.isArray(items)) return `contributes.${key} must be an array`;
@@ -404,7 +410,7 @@ export function checkDeclarations(pluginId: string, declarations: unknown): stri
 /** The ids a plugin declares, for the registry's check that no two plugins claim one. */
 export function declaredIds(declarations: PluginDeclarations | undefined): string[] {
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = declarations?.appearance ?? {};
-  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.mailProviders ?? []), ...(declarations?.modelUses ?? []), ...(declarations?.diagrams ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
+  return [...(declarations?.views ?? []), ...(declarations?.commands ?? []), ...(declarations?.queries ?? []), ...(declarations?.tasks ?? []), ...(declarations?.agentBackends ?? []), ...(declarations?.avatarStyles ?? []), ...(declarations?.agentTools ?? []), ...(declarations?.channels ?? []), ...(declarations?.imChannels ?? []), ...(declarations?.mailProviders ?? []), ...(declarations?.codeHostingProviders ?? []), ...(declarations?.modelUses ?? []), ...(declarations?.diagrams ?? []), ...(palettes ?? []), ...(fonts ?? []), ...(backgrounds ?? []), ...(logos ?? []), ...(presets ?? []), ...(iconPacks ?? [])].map(item => item.id);
 }
 
 /** The members of a validated record that this version knows, in that order: whatever else a package wrote there is dropped. */
@@ -440,11 +446,12 @@ export function knownDeclarations(declarations: PluginDeclarations | undefined):
   const channels = declarations.channels?.map(item => pick(item, ['id', 'scope']));
   const imChannels = declarations.imChannels?.map(item => pick(item, ['id', 'title']));
   const mailProviders = declarations.mailProviders?.map(item => pick(item, ['id', 'title']));
+  const codeHostingProviders = declarations.codeHostingProviders?.map(item => pick(item, ['id', 'title']));
   const modelUses = declarations.modelUses?.map(item => pick(item, ['id', 'title', 'fallback']));
   const { palettes, fonts, backgrounds, logos, presets, iconPacks } = appearance ?? {};
   const known = { ...(iconPacks?.length ? { iconPacks } : {}), ...(palettes?.length ? { palettes } : {}), ...(fonts?.length ? { fonts } : {}), ...(backgrounds?.length ? { backgrounds } : {}), ...(logos?.length ? { logos } : {}), ...(presets?.length ? { presets } : {}) };
   const diagrams = declarations.diagrams?.map(item => pick(item, ['id', 'title', 'languages', 'extensions', 'fileSuffixes', 'script', 'wasm']));
-  const declared = { ...(diagrams?.length ? { diagrams } : {}), ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(mailProviders?.length ? { mailProviders } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
+  const declared = { ...(diagrams?.length ? { diagrams } : {}), ...(declarations.actions ? { actions: declarations.actions.map(item => pick(item, ['id', 'label', 'kind'])) } : {}), ...(modelSources ? { modelSources } : {}), ...(declarations.sharePublisher ? { sharePublisher: pick(declarations.sharePublisher, ['title']) } : {}), ...(declarations.speechRecognizer ? { speechRecognizer: pick(declarations.speechRecognizer, ['title']) } : {}), ...(views?.length ? { views } : {}), ...(commands?.length ? { commands } : {}), ...(queries?.length ? { queries } : {}), ...(assistantEvents?.length ? { assistantEvents } : {}), ...(declarations.assistantPack ? { assistantPack: pick(declarations.assistantPack, ['path']) } : {}), ...(tasks?.length ? { tasks } : {}), ...(agentBackends?.length ? { agentBackends } : {}), ...(avatarStyles?.length ? { avatarStyles } : {}), ...(agentToolGroups?.length ? { agentTools: agentToolGroups } : {}), ...(channels?.length ? { channels } : {}), ...(imChannels?.length ? { imChannels } : {}), ...(mailProviders?.length ? { mailProviders } : {}), ...(codeHostingProviders?.length ? { codeHostingProviders } : {}), ...(modelUses?.length ? { modelUses } : {}), ...(declarations.page ? { page: pick(declarations.page, ['title']) } : {}), ...(Object.keys(known).length ? { appearance: known } : {}) };
   return Object.keys(declared).length ? declared : undefined;
 }
 
@@ -547,6 +554,7 @@ const declarationsSchema = z.object({
   channels: z.array(z.object({ id: z.string(), scope: z.literal('session') }).passthrough()).max(16).optional(),
   imChannels: z.array(z.object({ ...contributionSchema }).passthrough()).max(16).optional(),
   mailProviders: z.array(z.object({ ...contributionSchema }).passthrough()).max(16).optional(),
+  codeHostingProviders: z.array(z.object({ ...contributionSchema }).passthrough()).max(16).optional(),
   page: z.object({ title: localizedSchema(40).optional() }).passthrough().optional(),
   modelUses: z.array(z.object({ ...contributionSchema, fallback: z.enum(MODEL_USE_FALLBACKS).optional() }).passthrough()).max(16).optional(),
   appearance: appearanceSchema.optional(),

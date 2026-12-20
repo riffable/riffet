@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  type AccountUsageSnapshot, type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider, type MailProvider,
+  type AccountUsageSnapshot, type CodeHostingProvider, type Contributions, type DoctorCheck, type Plugin, type PluginHost, type PluginManifest, type AgentToolGroup, type ImChannelProvider, type MailProvider,
   type AvatarStyleProvider, type PluginChannelHandler, type CommandHandler, type ModelSourceProvider, type NativeRuntimeHook, type PluginApprovalHandler, type PluginQueryHandler, type SharePublisher, type SpeechRecognizer, type TaskProvider,
 } from '@riffet/plugin-api';
 import { AGENT_PROTOCOL_VERSION, type AgentBackend } from '@riffet/plugin-api/experimental/agent';
@@ -55,6 +55,7 @@ export interface OwnedTaskProvider { owner: PluginManifest['id']; version?: stri
 /** An IM platform of an enabled plugin: `id` is its declaration id, the `ChannelKind` of the accounts it connects. */
 export interface OwnedImChannel { owner: PluginManifest['id']; id: string; title: NonNullable<PluginDeclarations['imChannels']>[number]['title']; provider: ImChannelProvider; signal: AbortSignal }
 export interface OwnedMailProvider { owner: PluginManifest['id']; id: string; title: NonNullable<PluginDeclarations['mailProviders']>[number]['title']; provider: MailProvider; signal: AbortSignal }
+export interface OwnedCodeHostingProvider { owner: PluginManifest['id']; id: string; title: NonNullable<PluginDeclarations['codeHostingProviders']>[number]['title']; provider: CodeHostingProvider; signal: AbortSignal }
 export interface OwnedAgentTools { owner: PluginManifest['id']; declaration: NonNullable<PluginDeclarations['agentTools']>[number]; group: AgentToolGroup; signal: AbortSignal }
 export interface OwnedAvatarStyle { owner: PluginManifest['id']; declaration: NonNullable<PluginDeclarations['avatarStyles']>[number]; provider: AvatarStyleProvider }
 /** A command ready to run: the declaration, the handler, and the signal that aborts with the activation. */
@@ -101,6 +102,8 @@ export interface PluginRegistryOptions {
   sessions?: NonNullable<PluginHost['sessions']>;
   /** `host.code` of an in-process plugin that declares agent tools. */
   code?: PluginHost['code'];
+  /** `host.git` of a trusted in-process plugin: read-only Git inspection over registered projects. */
+  git?: PluginHost['git'];
   /** `host.models.complete` of an in-process plugin, given its own declared model uses. */
   completeModel?: Parameters<typeof createPluginHost>[1]['completeModel'];
   /** `host.models.stream` of an in-process plugin, given its own declared model uses. */
@@ -187,7 +190,7 @@ export class PluginRegistry {
     this.invalidate = options.invalidateModelCatalogs ?? (() => undefined);
     this.agentBackendProvided = options.agentBackendProvided ?? (() => false);
     this.serverPorts = options.serverPorts ?? (() => []);
-    this.hostOptions = { stateDir: options.stateDir, store: this.store, invalidateModelCatalogs: this.invalidate, savedModelSources: options.savedModelSources ?? (() => []), serverPorts: this.serverPorts, ...(options.agentProfiles ? { agentProfiles: options.agentProfiles } : {}), ...(options.startTask ? { startTask: options.startTask } : {}), ...(options.sessions ? { sessions: options.sessions } : {}), ...(options.code ? { code: options.code } : {}), ...(options.completeModel ? { completeModel: options.completeModel } : {}), ...(options.streamModel ? { streamModel: options.streamModel } : {}) };
+    this.hostOptions = { stateDir: options.stateDir, store: this.store, invalidateModelCatalogs: this.invalidate, savedModelSources: options.savedModelSources ?? (() => []), serverPorts: this.serverPorts, ...(options.agentProfiles ? { agentProfiles: options.agentProfiles } : {}), ...(options.startTask ? { startTask: options.startTask } : {}), ...(options.sessions ? { sessions: options.sessions } : {}), ...(options.code ? { code: options.code } : {}), ...(options.git ? { git: options.git } : {}), ...(options.completeModel ? { completeModel: options.completeModel } : {}), ...(options.streamModel ? { streamModel: options.streamModel } : {}) };
     if (options.emitAssistantEvent) this.emitAssistantEvent = options.emitAssistantEvent;
     if (options.approvals) this.approvals = options.approvals;
     if (options.agents) this.agents = options.agents;
@@ -667,6 +670,17 @@ export class PluginRegistry {
     });
   }
 
+  /** The code-hosting providers of the enabled plugins: declared in the manifest and provided by the committed activation. */
+  codeHostingProviders(): OwnedCodeHostingProvider[] {
+    return [...this.entries.values()].filter(entry => !entry.waiting).flatMap(entry => {
+      const providers = entry.active?.contributions?.codeHostingProviders;
+      return (entry.plugin.manifest.contributes?.codeHostingProviders ?? []).flatMap(declaration => {
+        const provider = providers && Object.hasOwn(providers, declaration.id) ? providers[declaration.id] : undefined;
+        return provider && entry.active ? [{ owner: entry.plugin.manifest.id, id: declaration.id, title: declaration.title, provider, signal: entry.active.controller.signal }] : [];
+      });
+    });
+  }
+
   /** The declared tool groups of every plugin, on or off, so a selected group of a plugin that is off is known as such. */
   declaredAgentTools(): Array<{ owner: PluginManifest['id']; declaration: NonNullable<PluginDeclarations['agentTools']>[number] }> {
     return [...this.entries.values()].flatMap(entry => (entry.plugin.manifest.contributes?.agentTools ?? []).map(declaration => ({ owner: entry.plugin.manifest.id, declaration })));
@@ -861,7 +875,7 @@ export class PluginRegistry {
 
   private createHost(manifest: PluginManifest, source: Source, trusted = false): PluginHost {
     const invalidateViews = (topic?: string) => this.emitViewData(manifest.id, topic);
-    const host = createPluginHost(manifest.id, source === 'installed' && !trusted ? { ...this.hostOptions, agentProfiles: undefined, completeModel: undefined, streamModel: undefined, ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id), invalidateViews } : {
+    const host = createPluginHost(manifest.id, source === 'installed' && !trusted ? { ...this.hostOptions, agentProfiles: undefined, completeModel: undefined, streamModel: undefined, git: undefined, ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id), invalidateViews } : {
       ...this.hostOptions, ownAgentBackends: (manifest.contributes?.agentBackends ?? []).map(declared => declared.id),
       ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id),
       ownsSessionSurfaces: Boolean(manifest.contributes?.agentTools?.length || manifest.contributes?.channels?.length),

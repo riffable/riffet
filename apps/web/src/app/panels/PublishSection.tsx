@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg, plural } from '@lingui/core/macro';
 import { Plural, Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowDown, IconArrowUp, IconCheck, IconChevronRight, IconCircleDashed, IconExternalLink, IconGitBranch, IconGitMerge, IconGitPullRequest, IconRefreshCw, IconSparkles, IconUpload, IconX } from '@/components/icons';
-import type { BranchInfo, CheckState, GitStatus, MergeResult, PullRequestInfo } from '@contracts';
+import type { BranchInfo, CheckState, GitStatus, MergeResult, PullRequestInfo, PullRequestStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Badge, Field, Input, Segmented, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
@@ -12,25 +12,30 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { api, HttpError, type MergeOptions, type ProjectRecord } from '@/lib/api';
+import { confirmDialog } from '@/lib/dialogs';
+import { localizedText } from '@/lib/plugins';
 import { toast } from '@/lib/toast';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { refreshGitStatus } from '../state/gitStatusStore';
 import { useServerAvailability } from '../state/serverAvailability';
+import { safeHttpUrl } from '../code/codeUtils';
 
-type PullState = { loading: boolean; pullRequest?: PullRequestInfo | null; unavailable?: string };
+type PullState = { loading: boolean; pullRequest?: PullRequestInfo | null; provider?: PullRequestStatus['provider']; unavailable?: string };
 /** How often checks still running are re-read while someone watches them. */
 const CHECKS_POLL_MS = 20_000;
 
 const checkTone = (state: CheckState | 'none'): 'success' | 'danger' | 'warning' | 'idle' =>
   state === 'success' ? 'success' : state === 'failure' ? 'danger' : state === 'pending' ? 'warning' : 'idle';
-/** gh being absent or signed out is a setup state, not an error worth a toast each time the panel opens. */
-function ghProblem(error: unknown): string | undefined {
+function hostingProblem(error: unknown, provider?: PullRequestStatus['provider']): string | undefined {
   if (!(error instanceof HttpError)) return undefined;
-  if (error.code === 'GH_UNAVAILABLE') return i18n._(msg`Install the GitHub CLI (gh) to create PRs and see CI`);
-  if (error.code === 'GH_OPERATION_FAILED' && /auth|login|token|not a git|no git remotes|none of the git remotes/i.test(error.message)) return i18n._(msg`Run gh auth login, or add a GitHub remote, to create PRs`);
+  if (error.code === 'GH_UNAVAILABLE') return provider?.loginCommand ? i18n._(msg`Run ${provider.loginCommand} to connect code hosting`) : i18n._(msg`Install or configure a code hosting CLI/plugin to create PRs and see CI`);
+  if (error.code === 'GH_OPERATION_FAILED' && /auth|login|token|not a git|no git remotes|none of the git remotes/i.test(error.message)) {
+    return provider?.loginCommand ? i18n._(msg`Run ${provider.loginCommand} to sign in, or check the git remote`) : i18n._(msg`Sign in to your code hosting provider, or add a supported git remote`);
+  }
   return undefined;
 }
+
 
 function CheckIcon({ state }: { state: CheckState }) {
   if (state === 'success') return <IconCheck className="size-3.5 text-success" />;
@@ -63,12 +68,15 @@ export function PublishSection({ project, status, sessionId, active, onError, on
   const [branch, setBranch] = useState<BranchInfo>();
   const [pull, setPull] = useState<PullState>({ loading: false });
   const [busy, setBusy] = useState<'push' | 'pull' | 'pr' | 'fix'>();
+  const [busyCheckOp, setBusyCheckOp] = useState<string>();
   const [checksOpen, setChecksOpen] = useState(false);
   const [prDialog, setPrDialog] = useState(false);
   const [mergeDialog, setMergeDialog] = useState(false);
   const [into, setInto] = useState<string>();
   const requested = useRef(0);
   const pulledAt = useRef(0);
+  const providerRef = useRef(pull.provider);
+  providerRef.current = pull.provider;
 
   const refreshBranch = useCallback(async () => {
     try { setBranch(await api.gitBranch(project.id)); }
@@ -80,11 +88,11 @@ export function PublishSection({ project, status, sessionId, active, onError, on
     setPull((current) => ({ ...current, loading: true }));
     try {
       const result = await api.pullRequest(project.id);
-      if (ticket === requested.current) { setPull({ loading: false, pullRequest: result.pullRequest }); setBranch(result.branch); }
+      if (ticket === requested.current) { setPull({ loading: false, pullRequest: result.pullRequest, provider: result.provider }); setBranch(result.branch); }
     } catch (error) {
       if (ticket !== requested.current) return;
-      const unavailable = ghProblem(error);
-      setPull({ loading: false, ...(unavailable ? { unavailable } : {}) });
+      const unavailable = hostingProblem(error, providerRef.current);
+      setPull((current) => ({ loading: false, provider: current.provider, ...(unavailable ? { unavailable } : {}) }));
       if (!unavailable && open) onError(errorMessage(error, t`Couldn't load the PR`));
     }
   }, [project.id, open, onError]);
@@ -126,6 +134,7 @@ export function PublishSection({ project, status, sessionId, active, onError, on
   }
 
   const pr = pull.pullRequest ?? undefined;
+  const safePrUrl = safeHttpUrl(pr?.url);
   const noRemote = !branch.remotes.length;
   // Without an upstream git needs to be told where; `origin` or a lone remote is the obvious answer.
   const remoteChoice = !branch.upstream && branch.remotes.length > 1 && !branch.remotes.includes('origin');
@@ -160,20 +169,35 @@ export function PublishSection({ project, status, sessionId, active, onError, on
   const fixChecks = async () => {
     if (!sessionId || !pr) return;
     const failed = pr.checks.items.filter((item) => item.state === 'failure');
+    const hint = pull.provider?.fixChecksHint
+      // i18n-ignore: prompt sent to agent
+      ?? '请先查看对应 CI 链接或日志定位失败原因；修好后在本地跑一遍相关检查，再告诉我结果。';
     // Sent to the Agent, not shown as interface text: keep it in one language.
     const text = [
       // i18n-ignore: prompt sent to agent
-      `PR #${pr.number} 的 CI 检查失败了，请定位原因并修复：`,
+      `#${pr.number} 的 CI 检查失败了，请定位原因并修复：`,
       // i18n-ignore: prompt sent to agent
       ...failed.map((item) => `- ${item.name}${item.url ? `：${item.url}` : ''}`),
       '',
       // i18n-ignore: prompt sent to agent
-      "可以用 `gh pr checks` 和 `gh run view --log-failed` 读取失败日志。修好后在本地跑一遍相关检查，再告诉我结果。",
+      hint,
     ].join('\n');
     setBusy('fix');
     try { await api.nativeSend(sessionId, { commandId: newId(), text }); toast.success(t`Sent to the agent`); }
     catch (error) { onError(errorMessage(error, t`Couldn't send to the agent`)); }
     finally { setBusy(undefined); }
+  };
+
+  const operateCheck = async (check: PullRequestInfo['checks']['items'][number], op: { id: string; label: string }) => {
+    if (!pr || !check.id) return;
+    if (!(await confirmDialog({ title: t`执行检查操作`, description: t`对「${check.name}」执行「${op.label}」？`, confirmLabel: op.label }))) return;
+    setBusyCheckOp(`${check.id}:${op.id}`);
+    try {
+      const res = await api.projectHostingOperateCheck(project.id, { number: pr.number, checkRunId: check.id, operationId: op.id, operationLabel: op.label, checkName: check.name, confirmed: true });
+      toast.success(res.message || t`已提交操作`);
+      void refreshPull();
+    } catch (error) { onError(errorMessage(error, t`操作未完成`)); }
+    finally { setBusyCheckOp(undefined); }
   };
 
   const passed = pr?.checks.items.filter((item) => item.state === 'success').length ?? 0;
@@ -235,9 +259,9 @@ export function PublishSection({ project, status, sessionId, active, onError, on
                 </Button>
               </OfflineActionTip>
             ))}
-            {!noRemote && !pull.unavailable && (pr ? (
-              <Button size="xs" asChild><a href={pr.url} target="_blank" rel="noreferrer noopener"><IconExternalLink /><Trans>Open #{pr.number}</Trans></a></Button>
-            ) : (
+            {!noRemote && !pull.unavailable && (pr ? (safePrUrl ? (
+              <Button size="xs" asChild><a href={safePrUrl} target="_blank" rel="noreferrer noopener"><IconExternalLink /><Trans>Open #{pr.number}</Trans></a></Button>
+            ) : null) : (
               <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
                 <Button size="xs" disabled={server.offline || Boolean(busy) || pull.loading || !branch.head} onClick={() => setPrDialog(true)}><IconGitPullRequest /><Trans>Create PR</Trans></Button>
               </OfflineActionTip>
@@ -257,15 +281,32 @@ export function PublishSection({ project, status, sessionId, active, onError, on
 
           {pr && (
             <div className="flex flex-col gap-2 rounded-container bg-elevated p-2.5 shadow-soft">
-              <a href={pr.url} target="_blank" rel="noreferrer noopener" className="line-clamp-2 text-sm font-medium text-fg hover:text-accent">{pr.title}</a>
+              {(pull.provider || pr.repoPath) && (
+                <div className="flex items-center justify-between gap-2 text-2xs text-fg-4">
+                  <span className="truncate font-mono">{pr.repoPath ?? pull.provider?.repoPath}</span>
+                  <span className="shrink-0">{localizedText(pr.providerTitle ?? pull.provider?.title)}</span>
+                </div>
+              )}
+              {safePrUrl ? <a href={safePrUrl} target="_blank" rel="noreferrer noopener" className="line-clamp-2 text-sm font-medium text-fg hover:text-accent">{pr.title}</a> : <span className="line-clamp-2 text-sm font-medium text-fg">{pr.title}</span>}
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone={pr.state === 'OPEN' ? (pr.isDraft ? 'neutral' : 'success') : pr.state === 'MERGED' ? 'accent' : 'danger'}>
                   {pr.state === 'MERGED' ? <Trans context="panels-pr-state">Merged</Trans> : pr.state === 'CLOSED' ? <Trans>Closed</Trans> : pr.isDraft ? <Trans>Draft</Trans> : <Trans>Open</Trans>}
                 </Badge>
                 {pr.state === 'OPEN' && pr.reviewDecision && reviewLabel[pr.reviewDecision] && <Badge tone={reviewLabel[pr.reviewDecision]!.tone}>{reviewLabel[pr.reviewDecision]!.label}</Badge>}
                 {pr.mergeable === 'CONFLICTING' && <Badge tone="danger"><Trans>Conflicts</Trans></Badge>}
+                {pr.unresolvedThreads !== undefined && pr.unresolvedThreads > 0 && <Badge tone="warning">{t`${pr.unresolvedThreads} unresolved`}</Badge>}
                 <span className="ml-auto min-w-0 truncate font-mono text-2xs text-fg-4">{pr.baseRefName} ← {pr.headRefName}</span>
               </div>
+              {pr.failedGates && pr.failedGates.length > 0 && (
+                <div className="flex flex-col gap-1 rounded-control bg-danger/10 px-2 py-1.5 text-2xs text-fg-2">
+                  {pr.failedGates.map((gate, idx) => (
+                    <div key={`${gate.name}:${idx}`} className="truncate">
+                      <span className="font-medium text-danger">{gate.name}</span>
+                      {gate.reason && <span className="ml-1.5 text-fg-3">{gate.reason}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
               {pr.checks.state !== 'none' && (
                 <>
                   <button type="button" onClick={() => setChecksOpen((value) => !value)} className="-mx-1 flex items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs text-fg-2 hover:bg-hover">
@@ -274,13 +315,19 @@ export function PublishSection({ project, status, sessionId, active, onError, on
                     <IconChevronRight className={cn('ml-auto size-3 text-fg-4 transition-transform', checksOpen && 'rotate-90')} />
                   </button>
                   <Collapse open={checksOpen}>
-                    <div className="flex flex-col">
-                      {pr.checks.items.map((item) => (
-                        <div key={item.name} className="flex h-6 items-center gap-2 text-xs">
+                    <div className="flex flex-col gap-0.5">
+                      {pr.checks.items.map((item) => {
+                        const safeItemUrl = safeHttpUrl(item.url);
+                        return (
+                        <div key={item.id ?? item.name} className="flex min-h-6 items-center gap-2 text-xs">
                           <CheckIcon state={item.state} />
-                          {item.url ? <a href={item.url} target="_blank" rel="noreferrer noopener" className="min-w-0 truncate text-fg-2 hover:text-accent">{item.name}</a> : <span className="min-w-0 truncate text-fg-2">{item.name}</span>}
+                          {safeItemUrl ? <a href={safeItemUrl} target="_blank" rel="noreferrer noopener" className="min-w-0 flex-1 truncate text-fg-2 hover:text-accent">{item.name}</a> : <span className="min-w-0 flex-1 truncate text-fg-2">{item.name}</span>}
+                          {item.id && item.operations?.map((op) => (
+                            <Button key={op.id} size="xs" variant="ghost" disabled={server.offline} busy={busyCheckOp === `${item.id}:${op.id}`} onClick={() => void operateCheck(item, op)}>{op.label}</Button>
+                          ))}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </Collapse>
                 </>
@@ -295,8 +342,8 @@ export function PublishSection({ project, status, sessionId, active, onError, on
         </div>
       </Collapse>
 
-      <PullRequestDialog open={prDialog} onOpenChange={setPrDialog} projectId={project.id} branch={branch}
-        onCreated={(result) => { setPull({ loading: false, pullRequest: result.pullRequest }); setBranch(result.branch); setOpen(true); }} onError={onError} />
+      <PullRequestDialog open={prDialog} onOpenChange={setPrDialog} projectId={project.id} branch={branch} provider={pull.provider}
+        onCreated={(result) => { setPull({ loading: false, pullRequest: result.pullRequest, provider: result.provider ?? pull.provider }); setBranch(result.branch); setOpen(true); }} onError={onError} />
       {project.worktree && (
         <MergeDialog open={mergeDialog} onOpenChange={setMergeDialog} branch={project.worktree.branch} into={into} dirty={Boolean(status?.entries.length)}
           merge={(options) => api.mergeWorktree(project.id, options)}
@@ -316,9 +363,10 @@ function FileTally({ status }: { status?: GitStatus }) {
   );
 }
 
-function PullRequestDialog({ open, onOpenChange, projectId, branch, onCreated, onError }: {
+function PullRequestDialog({ open, onOpenChange, projectId, branch, provider, onCreated, onError }: {
   open: boolean; onOpenChange: (open: boolean) => void; projectId: string; branch: BranchInfo;
-  onCreated: (result: { branch: BranchInfo; pullRequest: PullRequestInfo | null }) => void; onError: (message: string) => void;
+  provider?: PullRequestStatus['provider'];
+  onCreated: (result: PullRequestStatus) => void; onError: (message: string) => void;
 }) {
   const { t } = useLingui();
   const [title, setTitle] = useState('');
@@ -336,7 +384,7 @@ function PullRequestDialog({ open, onOpenChange, projectId, branch, onCreated, o
       onOpenChange(false);
       toast.success(result.pullRequest ? t`Created PR #${result.pullRequest.number}` : t`Created PR`);
     } catch (error) {
-      onError(ghProblem(error) ?? errorMessage(error, t`Couldn't create the PR`));
+      onError(hostingProblem(error, provider) ?? errorMessage(error, t`Couldn't create the PR`));
     } finally { setBusy(false); }
   };
   return (

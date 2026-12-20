@@ -15,7 +15,8 @@ import type {
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
 import type { MailProvider } from './mail-provider.js';
-import type { CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
+import type { CodeHostingProvider } from './code-hosting-provider.js';
+import type { BranchInfo, CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, GitDiff, GitHead, GitStatus, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
 
 export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
@@ -23,6 +24,7 @@ export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } 
 export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
 export type * from './im-channel.js';
 export type * from './mail-provider.js';
+export type * from './code-hosting-provider.js';
 
 /**
  * The plugin API version this host provides. A manifest's `apiVersion` is accepted when it lies in
@@ -161,6 +163,8 @@ export interface Contributions {
   imChannels?: Record<string, ImChannelProvider>;
   /** Keyed by declaration id; each is declared in the manifest's `contributes.mailProviders`. In-process packages only. */
   mailProviders?: Record<string, MailProvider>;
+  /** Keyed by declaration id; each is declared in the manifest's `contributes.codeHostingProviders`. In-process packages only. */
+  codeHostingProviders?: Record<string, CodeHostingProvider>;
 }
 
 // ── Speech recognition (docs/VOICE.md §3) ─────────────────────────────────────
@@ -521,6 +525,15 @@ export interface PluginVirtualDisplayHost {
   stop(sessionId: string, deviceId?: string): Promise<void>;
 }
 
+/** Read-only Git inspection over a registered Riffet project, exposed to trusted in-process plugins. */
+export interface PluginGitReader {
+  head(projectId: string): Promise<GitHead>;
+  branch(projectId: string): Promise<BranchInfo>;
+  status(projectId: string): Promise<GitStatus>;
+  remotes(projectId: string): Promise<Array<{ name: string; url: string }>>;
+  diff(projectId: string, path: string, options?: { scope?: 'working' | 'staged' | 'base' }): Promise<GitDiff>;
+}
+
 /** What an in-process plugin may ask of the paired phones bound to a conversation. */
 export interface PluginDevicesHost {
   /** The snapshot's devices that are still paired; a revoked device is dropped. */
@@ -622,6 +635,8 @@ export interface PluginHost {
    * means the symbol does not exist.
    */
   code?: PluginCodeNavigation;
+  /** Read-only Git inspection over registered Riffet projects. In-process packages only; absent on older hosts. */
+  git?: PluginGitReader;
   /** Notifies mounted views of this plugin that cached query data changed (`plugin.data` bridge push). Absent on a host that predates it. */
   views?: { invalidate(topic?: string): void };
   /**

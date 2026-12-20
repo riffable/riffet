@@ -229,6 +229,7 @@ msgid "不兼容"
 msgstr "Incompatible"
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "不可用"
@@ -326,6 +327,16 @@ msgstr "Import from file…"
 #: src/app/ImportSessionDialog.tsx
 msgid "从终端导入…"
 msgstr "Import from terminal…"
+
+#: src/app/Sidebar.tsx
+#: src/app/Workbench.tsx
+msgid "代码"
+msgstr "Code"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgctxt "plugin-code-hosting-section"
+msgid "代码托管"
+msgstr "Code hosting"
 
 #: src/app/team/ImportMemberDialog.tsx
 msgid "以下内容不会导入："
@@ -1416,6 +1427,7 @@ msgid "已过期"
 msgstr "Expired"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "已连接"
 msgstr "Connected"
@@ -1590,6 +1602,11 @@ msgstr "Open"
 #: src/app/plugins/PluginsPage.tsx
 msgid "打开{0}"
 msgstr "Open {0}"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+#: src/app/workbenchPalette.tsx
+msgid "打开代码工作台"
+msgstr "Open Code workbench"
 
 #: src/app/workbenchPalette.tsx
 msgid "打开任务看板"
@@ -2300,6 +2317,10 @@ msgstr "Could not read"
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 msgid "无法读取 Agent 配置"
 msgstr "Couldn't read Agent configurations"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "无法读取代码托管状态"
+msgstr "Could not load code hosting status"
 
 #: src/app/plugins/PluginSharesBlock.tsx
 msgid "无法读取分享"
@@ -3546,6 +3567,7 @@ msgstr "No sessions yet"
 msgid "还没有可用的 Agent"
 msgstr "No Agent is available yet"
 
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "还没有可用的{platform}账号"
 msgstr "No {platform} accounts available yet"
@@ -3734,6 +3756,7 @@ msgstr "Reload"
 #: src/app/App.tsx
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginFlowDialog.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
@@ -3781,6 +3804,10 @@ msgstr "Needs your confirmation"
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "需要授权"
 msgstr "Authorization required"
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "需要登录"
+msgstr "Sign in required"
 
 #: src/app/WorkbenchPanels.tsx
 msgid "面板"

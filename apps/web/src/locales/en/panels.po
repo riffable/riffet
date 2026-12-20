@@ -57,6 +57,11 @@ msgstr "{0} behind"
 msgid "{0} excluded"
 msgstr "{0} excluded"
 
+#. placeholder {0}: pr.unresolvedThreads
+#: src/app/panels/PublishSection.tsx
+msgid "{0} unresolved"
+msgstr "{0} unresolved"
+
 #. placeholder {0}: favorite.path
 #: src/app/panels/FilesPanel.tsx
 msgid "{0}（不存在）"
@@ -466,8 +471,8 @@ msgid "If any of these files changes before the restore, it is refused."
 msgstr "If any of these files changes before the restore, it is refused."
 
 #: src/app/panels/PublishSection.tsx
-msgid "Install the GitHub CLI (gh) to create PRs and see CI"
-msgstr "Install the GitHub CLI (gh) to create PRs and see CI"
+msgid "Install or configure a code hosting CLI/plugin to create PRs and see CI"
+msgstr "Install or configure a code hosting CLI/plugin to create PRs and see CI"
 
 #: src/app/panels/PublishSection.tsx
 msgid "Keep All Commits"
@@ -725,9 +730,15 @@ msgstr "Review comment"
 msgid "Review required"
 msgstr "Review required"
 
+#. placeholder {0}: provider.loginCommand
 #: src/app/panels/PublishSection.tsx
-msgid "Run gh auth login, or add a GitHub remote, to create PRs"
-msgstr "Run gh auth login, or add a GitHub remote, to create PRs"
+msgid "Run {0} to connect code hosting"
+msgstr "Run {0} to connect code hosting"
+
+#. placeholder {0}: provider.loginCommand
+#: src/app/panels/PublishSection.tsx
+msgid "Run {0} to sign in, or check the git remote"
+msgstr "Run {0} to sign in, or check the git remote"
 
 #: src/app/panels/GitPanel.tsx
 msgid "Same as the working tree"
@@ -770,6 +781,10 @@ msgstr "Showing the first {FILES_SHOWN} of {0} files"
 #: src/app/panels/GitPanel.tsx
 msgid "Side"
 msgstr "Side"
+
+#: src/app/panels/PublishSection.tsx
+msgid "Sign in to your code hosting provider, or add a supported git remote"
+msgstr "Sign in to your code hosting provider, or add a supported git remote"
 
 #: src/app/panels/PublishSection.tsx
 msgid "Squash into One Commit"
@@ -1092,6 +1107,12 @@ msgstr "Select Opened File"
 msgid "密码输入中"
 msgstr "Entering password"
 
+#. placeholder {0}: check.name
+#. placeholder {1}: op.label
+#: src/app/panels/PublishSection.tsx
+msgid "对「{0}」执行「{1}」？"
+msgstr "Run \"{1}\" on \"{0}\"?"
+
 #: src/app/panels/FileDiffDialog.tsx
 msgid "对比范围"
 msgstr "Diff scope"
@@ -1128,6 +1149,10 @@ msgstr "Copied absolute path"
 #: src/app/panels/FilesPanel.tsx
 msgid "已复制路径"
 msgstr "Copied path"
+
+#: src/app/panels/PublishSection.tsx
+msgid "已提交操作"
+msgstr "Action submitted"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "引用到对话"
@@ -1166,6 +1191,10 @@ msgstr "Open source"
 #: src/app/panels/FileTabs.tsx
 msgid "打开的文件"
 msgstr "Open files"
+
+#: src/app/panels/PublishSection.tsx
+msgid "执行检查操作"
+msgstr "Run check action"
 
 #: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/FileTabView.tsx
@@ -1216,6 +1245,10 @@ msgstr "Search results"
 #: src/app/panels/useFileOperations.ts
 msgid "撤销"
 msgstr "Undo"
+
+#: src/app/panels/PublishSection.tsx
+msgid "操作未完成"
+msgstr "Action not completed"
 
 #: src/app/panels/FilesPanel.tsx
 msgid "收藏文件夹"

@@ -189,6 +189,10 @@ import { registerMailRoutes } from './mail/routes.js';
 import { CORE_MAIL_APPROVAL_PLUGIN_ID, MailService } from './mail/service.js';
 import { createMailAgentTools } from './mail/tools.js';
 import type { MailAgentTools } from './riffet-mcp/mail-tools.js';
+import { registerCodeHostingRoutes } from './code-hosting/routes.js';
+import { CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID, CodeHostingService } from './code-hosting/service.js';
+import { createCodeHostingAgentTools } from './code-hosting/tools.js';
+import type { CodeHostingAgentTools } from './riffet-mcp/code-hosting-tools.js';
 import { RIFFET_MCP_HTTP_ROUTE, RIFFET_MCP_ROUTE, registerRiffetMcpRoutes } from './routes/riffet-mcp.js';
 import { WorkflowService } from './workflows/service.js';
 import { registerWorkflowRoutes } from './routes/workflows.js';
@@ -406,6 +410,8 @@ export async function createApp(options: AppOptions = {}) {
   let channelsRef:ChannelService|undefined;
   let mailRef:MailService|undefined;
   let mailToolsRef:MailAgentTools|undefined;
+  let codeHostingRef:CodeHostingService|undefined;
+  let codeHostingToolsRef:CodeHostingAgentTools|undefined;
   let teamRef:AgentTeamService|undefined;
   let pluginAgentsRef:((pluginId:import('@riffet/plugin-api').PluginManifest['id'])=>import('@riffet/plugin-api').PluginAgentHost)|undefined;
   let linksRef:LinkService|undefined;
@@ -438,7 +444,7 @@ export async function createApp(options: AppOptions = {}) {
     if(info.allowControl!==true) mediaHub.teardownDevice(deviceId);
     return info;
   };
-  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
+  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},
@@ -451,9 +457,9 @@ export async function createApp(options: AppOptions = {}) {
   let listening:(()=>unknown)|undefined;
   // docs/TASK-BOARD.md §7: what in-process plugins ask the owner to approve (`host.approvals`); the inbox's 要你回答 lists it.
   const pluginApprovals=new PluginApprovals({db:store.db,
-    pluginName:id=>id===CORE_MAIL_APPROVAL_PLUGIN_ID?'Mail':plugins.pluginName(id),
-    pluginTitle:id=>id===CORE_MAIL_APPROVAL_PLUGIN_ID?{'zh-Hans':'邮箱',en:'Mail'}:plugins.pluginTitle(id),
-    decide:async(pluginId,id,actionId)=>{if(pluginId===CORE_MAIL_APPROVAL_PLUGIN_ID){if(!mailRef)throw new AppError('SERVICE_STARTING','Mail service is starting',503);return mailRef.decideApproval(id,actionId);}const {handler,signal}=await plugins.approvalHandler(pluginId);return handler.decide(id,actionId,{signal});},
+    pluginName:id=>id===CORE_MAIL_APPROVAL_PLUGIN_ID?'Mail':id===CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID?'Code Hosting':plugins.pluginName(id),
+    pluginTitle:id=>id===CORE_MAIL_APPROVAL_PLUGIN_ID?{'zh-Hans':'邮箱',en:'Mail'}:id===CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID?{'zh-Hans':'代码托管',en:'Code Hosting'}:plugins.pluginTitle(id),
+    decide:async(pluginId,id,actionId)=>{if(pluginId===CORE_MAIL_APPROVAL_PLUGIN_ID){if(!mailRef)throw new AppError('SERVICE_STARTING','Mail service is starting',503);return mailRef.decideApproval(id,actionId);}if(pluginId===CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID){if(!codeHostingRef)throw new AppError('SERVICE_STARTING','Code-hosting service is starting',503);return codeHostingRef.decideApproval(id,actionId);}const {handler,signal}=await plugins.approvalHandler(pluginId);return handler.decide(id,actionId,{signal});},
     opened:approval=>{void push.approval(approval).catch(()=>undefined);}});
   const plugins=new PluginRegistry({workflows:()=>workflowsRef,stateDir,serverPorts:()=>{const address=listening?.();return [...(options.port?[options.port]:[]),...(address&&typeof address==='object'&&'port' in address&&typeof address.port==='number'?[address.port]:[])];},...(options.plugins?{plugins:options.plugins}:{}),invalidateModelCatalogs:()=>{clearAuxiliaryAuthCache();nativeBackends.catalog.invalidateModelCatalogs();},savedModelSources:()=>settings.savedModelSources(),agentProfiles:backendId=>isNativeBackendId(backendId)?settings.agentProfiles(backendId):[],agentBackendProvided:(id:string):boolean=>isNativeBackendId(id)&&backendRegistry.isCore(id),versionInUse:(pluginId:string,version:string):boolean=>{try{return tasks.usesPluginVersion(pluginId,version);}catch{return true;}},runningTasks:(pluginId:string):number=>{try{return tasks.runningCount(pluginId);}catch{return 0;}},startTask:(input):ReturnType<TaskService['start']>=>tasks.start(input),
     accountUsage: [{
@@ -505,6 +511,24 @@ export async function createApp(options: AppOptions = {}) {
       outline:(id,filePath)=>workspace.outline(store.getProject(id),filePath),
       findFiles:(id,q,options)=>workspace.find(store.getProject(id),{q,...(options?.path?{path:options.path}:{}),limit:Math.min(100,Math.max(1,Math.floor(options?.limit??25)))}),
       grep:(id,query,signal)=>workspace.search(store.getProject(id),{...query,limit:Math.min(100,Math.max(1,Math.floor(query.limit??40)))},signal),
+    },
+    git:{
+      head:id=>git.head(store.getProject(id)),
+      branch:id=>git.branchInfo(store.getProject(id)),
+      status:id=>git.status(store.getProject(id)),
+      remotes:async id=>{
+        const repo=await git.repo(store.getProject(id));
+        const result=await git.git(repo,['remote','-v'],{timeoutMs:10_000,maxOutputBytes:64*1024});
+        if(result.code!==0)return [];
+        const seen=new Map<string,string>();
+        for(const line of result.stdout.split(/\r?\n/)){const m=/^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());if(m&&!seen.has(m[1]!))seen.set(m[1]!,m[2]!);}
+        return [...seen.entries()].map(([name,url])=>({name,url}));
+      },
+      diff:async(id,filePath,options)=>{
+        const project=store.getProject(id);
+        if(options?.scope==='base'){const st=await git.status(project).catch(()=>undefined);return git.diff(project,filePath,{base:st?.base??'HEAD'});}
+        return git.diff(project,filePath,{staged:options?.scope==='staged'});
+      },
     },
     // docs/BROWSER.md §2: what a plugin with agent tools or channels may read and do in a conversation.
     sessions:{
@@ -750,6 +774,8 @@ export async function createApp(options: AppOptions = {}) {
   const channels=channelsRef=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
   const mail=mailRef=new MailService({providers:()=>plugins.mailProviders(),onProvidersChanged:listener=>plugins.onChange(listener),approvals:()=>({request:request=>pluginApprovals.request(CORE_MAIL_APPROVAL_PLUGIN_ID,request),withdraw:id=>pluginApprovals.withdraw(CORE_MAIL_APPROVAL_PLUGIN_ID,id)})});
   mailToolsRef=createMailAgentTools(mail);
+  const codeHosting=codeHostingRef=new CodeHostingService({stateDir,providers:()=>plugins.codeHostingProviders(),onProvidersChanged:listener=>plugins.onChange(listener),approvals:()=>({request:request=>pluginApprovals.request(CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID,request),withdraw:id=>pluginApprovals.withdraw(CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID,id)})});
+  codeHostingToolsRef=createCodeHostingAgentTools(codeHosting);
   if(!lite)void channels.start().catch(error=>console.warn('[riffet] channels failed to start',error));
   const externalSessions=new ExternalSessions({store,settings,nativeBackends,auth});
   const terminalHolds=new TerminalHolds({store,nativeBackends,runtime:sessionLock,log:(message,fields)=>console.info(`[riffet] ${message}`,fields)});
@@ -889,7 +915,10 @@ export async function createApp(options: AppOptions = {}) {
   registerTerminalRoutes(app,deps);
   registerWorkspaceRoutes(app,deps);
   registerOcrRoutes(app);
-  registerGitRoutes(app,deps);
+  registerGitRoutes(app,deps,{
+    pullRequest:(project,branch)=>codeHosting.pullRequestForProject(project,branch),
+    createPullRequest:(project,branch,options)=>codeHosting.createPullRequestForProject(project,branch,options),
+  });
   registerOrchestrationRoutes(app,deps);
   registerSettingsRoutes(app,deps);
   registerSecretRoutes(app,deps);
@@ -909,6 +938,7 @@ export async function createApp(options: AppOptions = {}) {
   registerDeviceMediaRoutes(app,deps);
   registerChannelRoutes(app,deps);
   registerMailRoutes(app,{mail});
+  registerCodeHostingRoutes(app,{codeHosting,getProject:id=>store.getProject(id)});
   // Links to other servers (docs/SERVER-LINKS.md). Dialing starts once the server can take forwarded connections.
   const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,log:message=>console.warn(message),
     onSecurityEvent:event=>{
@@ -1147,7 +1177,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

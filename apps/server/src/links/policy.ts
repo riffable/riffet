@@ -64,6 +64,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/terminals', prefix: true, policy: 'serve' },
   { path: '/api/projects/:id/reveal', methods: ['POST'], policy: 'deny' },
   { path: '/api/projects/:id/open', policy: 'deny' },
+  // Code-hosting bindings/actions use local CLI/OAuth credentials (Class B), never forwarded over links.
+  { path: '/api/projects/:id/hosting', prefix: true, policy: 'deny' },
   { path: '/api/projects/:id/workflows/runs/:runId/worktrees', methods: READ, policy: 'serve' },
   { path: '/api/projects/:id/workflows/runs/:runId/worktrees/cleanup', methods: ['POST'], policy: 'serve' },
   { path: '/api/projects', prefix: true, policy: 'serve' },
@@ -125,6 +127,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/channels', prefix: true, policy: 'deny' },
   // Mail accounts stay on the server that holds their CLI/OAuth credentials (Class B).
   { path: '/api/mail', prefix: true, policy: 'deny' },
+  // Code-hosting accounts stay on the server that holds their CLI/OAuth credentials (Class B).
+  { path: '/api/code-hosting', prefix: true, policy: 'deny' },
   // An approval is the peer's work object: listed and decided through the link, and the plugin there checks the decision again.
   { path: '/api/plugin-approvals', methods: READ, policy: 'serve' },
   { path: '/api/plugin-approvals/:pluginId/:id/decide', methods: ['POST'], policy: 'serve' },

@@ -543,6 +543,41 @@ msgid "error.CLIENT_CERTIFICATE_REQUIRED"
 msgstr "Present the device certificate over an encrypted connection"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_EXPIRED"
+msgstr "This code-hosting approval is no longer active. Create a new request."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_APPROVAL_UNAVAILABLE"
+msgstr "Inbox approvals are unavailable on this server"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_CONFIRM_REQUIRED"
+msgstr "This high-risk action requires explicit confirmation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_PROVIDER_NOT_FOUND"
+msgstr "Code-hosting provider was not found"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_REMOTE_UNMATCHED"
+msgstr "No code-hosting provider matches this repository's remote URL"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNAVAILABLE"
+msgstr "Code-hosting provider is currently unavailable"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/code-hosting.json
+msgid "error.CODE_HOSTING_UNSUPPORTED"
+msgstr "This code-hosting provider does not support this operation"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/plugins.json
 msgid "error.COMMAND_ARGS_INVALID"
 msgstr "Invalid command arguments: {message}"

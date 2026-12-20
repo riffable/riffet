@@ -229,6 +229,7 @@ msgid "不兼容"
 msgstr ""
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "不可用"
@@ -325,6 +326,16 @@ msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
 msgid "从终端导入…"
+msgstr ""
+
+#: src/app/Sidebar.tsx
+#: src/app/Workbench.tsx
+msgid "代码"
+msgstr ""
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgctxt "plugin-code-hosting-section"
+msgid "代码托管"
 msgstr ""
 
 #: src/app/team/ImportMemberDialog.tsx
@@ -1416,6 +1427,7 @@ msgid "已过期"
 msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "已连接"
 msgstr ""
@@ -1589,6 +1601,11 @@ msgstr ""
 #. placeholder {0}: localizedText(view.title, [i18n.locale])
 #: src/app/plugins/PluginsPage.tsx
 msgid "打开{0}"
+msgstr ""
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+#: src/app/workbenchPalette.tsx
+msgid "打开代码工作台"
 msgstr ""
 
 #: src/app/workbenchPalette.tsx
@@ -2299,6 +2316,10 @@ msgstr ""
 
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 msgid "无法读取 Agent 配置"
+msgstr ""
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "无法读取代码托管状态"
 msgstr ""
 
 #: src/app/plugins/PluginSharesBlock.tsx
@@ -3546,6 +3567,7 @@ msgstr ""
 msgid "还没有可用的 Agent"
 msgstr ""
 
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "还没有可用的{platform}账号"
 msgstr ""
@@ -3734,6 +3756,7 @@ msgstr ""
 #: src/app/App.tsx
 #: src/app/plugins/PluginAgentBackendsBlock.tsx
 #: src/app/plugins/PluginChannelsBlock.tsx
+#: src/app/plugins/PluginCodeHostingBlock.tsx
 #: src/app/plugins/PluginFlowDialog.tsx
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
@@ -3780,6 +3803,10 @@ msgstr ""
 
 #: src/app/plugins/PluginMailBlock.tsx
 msgid "需要授权"
+msgstr ""
+
+#: src/app/plugins/PluginCodeHostingBlock.tsx
+msgid "需要登录"
 msgstr ""
 
 #: src/app/WorkbenchPanels.tsx

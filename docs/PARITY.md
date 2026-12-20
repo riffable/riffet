@@ -31,3 +31,4 @@
 | 工作室（Code Studio）原生界面 | done | todo | n/a | n/a | `docs/CODE-STUDIO.md` | 2026-12-18 |
 | 分享会话弹窗内按次选择发布插件 | done | done | todo | todo | `apps/web/src/app/shares/ShareDialog.tsx` | 2026-12-19 |
 | 统一邮箱工作台与 `mailProviders` 插件原生页面 | done | web | todo | done | `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/mail/MailScreen.kt` | 2026-12-19 |
+| 统一代码托管工作台（`/code`）与 `codeHostingProviders` 扩展点 | done | web | todo | todo | `apps/web/src/app/code/CodePage.tsx` | 2026-12-20 |

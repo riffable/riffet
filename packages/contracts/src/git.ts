@@ -1,3 +1,5 @@
+import type { LocalizedText } from './plugins.js';
+
 /** `added`/`removed` count lines against HEAD; both are absent for binary or uncounted files. */
 export interface GitEntry { path: string; originalPath?: string; index: string; worktree: string; added?: number; removed?: number; }
 /**
@@ -54,15 +56,39 @@ export interface GitBranchRef {
 export interface GitRefs { head?: string; branches: GitBranchRef[]; remotes: Array<{ name: string; hash: string }>; remoteCount: number; tags: Array<{ name: string; hash: string }>; }
 export interface MergeResult { merged: boolean; strategy: 'merge' | 'squash'; branch: string; into: string; head?: string; commits: number; removedWorktree?: boolean; }
 export type CheckState = 'pending' | 'success' | 'failure' | 'neutral' | 'skipped';
-export interface PullRequestCheck { name: string; state: CheckState; url?: string; }
+export interface PullRequestCheck {
+  id?: string;
+  name: string;
+  state: CheckState;
+  url?: string;
+  logAvailable?: boolean;
+  operations?: Array<{ id: string; label: string; description?: string }>;
+}
 export interface PullRequestInfo {
   number: number; url: string; title: string; state: 'OPEN' | 'CLOSED' | 'MERGED'; isDraft: boolean;
   headRefName: string; baseRefName: string; mergeable?: string; reviewDecision?: string;
+  providerId?: string;
+  providerTitle?: LocalizedText;
+  repoPath?: string;
+  failedGates?: Array<{ name: string; reason?: string }>;
+  unresolvedThreads?: number;
   /** `none` when the repository runs no checks on this pull request. */
   checks: { state: CheckState | 'none'; items: PullRequestCheck[] };
 }
 /** `pullRequest` is null when the branch has none yet. */
-export interface PullRequestStatus { branch: BranchInfo; pullRequest: PullRequestInfo | null; }
+export interface PullRequestStatus {
+  branch: BranchInfo;
+  pullRequest: PullRequestInfo | null;
+  provider?: {
+    id: string;
+    title: LocalizedText;
+    host: string;
+    repoPath: string;
+    cliName?: string;
+    loginCommand?: string;
+    fixChecksHint?: string;
+  };
+}
 /** The change of one worktree against the commit its attempt started from, committed or not. */
 export interface WorktreeComparison { base: string; /** The branch `base` was found on, when the comparison chose it. */ ref?: string; head?: string; commits: number; files: Array<{ path: string; status: string; added?: number; removed?: number }>; /** Set when more files changed than are listed. */ filesTotal?: number; added: number; removed: number; }
 /** HEAD of a project's checkout. `branch` is absent when detached. */

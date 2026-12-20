@@ -58,6 +58,7 @@ riffet plugin unlink example.echo
 | `status`、`doctorChecks`、`services` | `plugins/riffet/cursor` | `index.ts`；`services` 只有提供方 |
 | `imChannels` | `plugins/riffet/channel-feishu` | `index.ts` 的声明；`provider.ts`：连接、回合渲染、交互与接入配置；Telegram 插件见 [riffet-plugins / channel-telegram](https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram)。门禁、绑定与会话由核心通道层负责（[通道方案](design/channels.md)「插件化」） |
 | `mailProviders` | 暂无（首个实现位于独立内部插件仓库的 `feishu-mail`，公开参考待第二个提供商接入时补齐） | `packages/plugin-api/src/mail-provider.ts`；核心在 `apps/server/src/mail/` 托管状态、HTML 消毒、收件箱审批与 `riffet.mail` 工具组，Web 页面在 `apps/web/src/app/mail/` |
+| `codeHostingProviders` | 暂无（默认 GitHub 适配内置于核心，首个外部插件实现位于独立内部插件仓库的 `codebase`） | `packages/plugin-api/src/code-hosting-provider.ts`；核心在 `apps/server/src/code-hosting/` 托管远端仓库匹配、MR/CI、收件箱审批与 `riffet.code_hosting` 工具组，Web 页面在 `apps/web/src/app/code/` |
 | `speechRecognizer` | `examples/plugins/speech-mock` | 样例的 `server/index.mjs` 是最小识别器；本机 sherpa-onnx 完整实现见 [riffet-plugins / speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local)（[VOICE.md](VOICE.md) §5） |
 | `sharePublisher` | `examples/plugins/share-local` | 样例的 `server/index.mjs` 是最小分享发布器；完整 S3 实现见 [riffet-plugins / share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3)；需要显式信任 |
 | `runtimeHooks` | 暂无（[riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) 已写好但未上架：核心目前只在 Codex 系运行时调用运行时钩子，Claude 驱动尚未接入，钩子也拿不到模型源解析后的地址） | — |

@@ -165,7 +165,7 @@ export function CodeView({
   onBlameCommit?: (hash: string) => void;
   target?: CodeTarget | undefined;
   command?: CodeCommand | undefined;
-  onReference: (reference: PromptContextReference) => void;
+  onReference?: (reference: PromptContextReference) => void;
   /**
    * With it, every right-click in the text or on the line numbers is the caller's (the browser's menu never
    * shows): the caret moves to the click unless it falls inside the selection, and `onSymbol`'s `menu` is
@@ -365,6 +365,7 @@ export function CodeView({
             view.focus();
             return true;
           }
+          if (!reference.current) return false;
           reference.current({ path: preview.path, line: line.number, text: line.text });
           return true;
         },

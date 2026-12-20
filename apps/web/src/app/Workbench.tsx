@@ -96,6 +96,7 @@ const ExtensionsPage = lazy(() => import('./extensions/ExtensionsPage').then((mo
 const PluginsPage = lazy(() => import('./plugins/PluginsPage').then((module) => ({ default: module.PluginsPage })));
 const MarksPage = lazy(() => import('./marks/MarksPage').then((module) => ({ default: module.MarksPage })));
 const MailPage = lazy(() => import('./mail/MailPage').then((module) => ({ default: module.MailPage })));
+const CodePage = lazy(() => import('./code/CodePage').then((module) => ({ default: module.CodePage })));
 const DesignPage = lazy(() => import('./design/DesignPage').then((module) => ({ default: module.DesignPage })));
 const SettingsPage = lazy(() => import('./settings/SettingsPage').then((module) => ({ default: module.SettingsPage })));
 const SettingsDialog = lazy(() => import('./settings/SettingsPage').then((module) => ({ default: module.SettingsDialog })));
@@ -163,6 +164,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const extensionsMounted = useNav((state) => state.extensionsMounted);
   const marksOpen = useNav((state) => state.marksOpen);
   const mailOpen = useNav((state) => state.mailOpen);
+  const codeOpen = useNav((state) => state.codeOpen);
   const designOpen = useNav((state) => state.designOpen);
   const settingsOpen = useNav((state) => state.settingsOpen);
   const settingsSection = useNav((state) => state.settingsSection);
@@ -416,6 +418,13 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       ? (localizedText(mailProviders[0]!.title, [i18n.locale]) ?? t`邮箱`)
       : t`邮箱`
   ), [mailProviders, i18n.locale, t]);
+  const codeHostingProviders = useMemo(() => (pluginsList ?? []).filter((plugin) => plugin.enabled).flatMap((plugin) => plugin.declared?.codeHostingProviders ?? []), [pluginsList]);
+  const hasCodeHostingProvider = codeHostingProviders.length > 0;
+  const codeEntryLabel = useMemo(() => (
+    codeHostingProviders.length === 1
+      ? (localizedText(codeHostingProviders[0]!.title, [i18n.locale]) ?? t`代码`)
+      : t`代码`
+  ), [codeHostingProviders, i18n.locale, t]);
   const activeMainView = mainViewId ? mainViews.find((view) => view.id === mainViewId) : undefined;
   // A main view's own parts of the page header: scope after the title (`ViewProps.header`) and right-side actions (`ViewProps.headerActions`).
   const [mainViewHeader, setMainViewHeader] = useState<HTMLDivElement | null>(null);
@@ -428,7 +437,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const openMainView = (viewId: string) => {
     void nav.navigate(() => { nav.openMainView(viewId); ui.setMobileSidebar(false); }, { history: 'push' });
   };
-  const pageOpen = settingsAsPage || pluginsOpen || statsOpen || inboxOpen || tasksOpen || collaborationsOpen || automationsOpen || councilOpen || extensionsOpen || marksOpen || mailOpen || designOpen || Boolean(mainViewId);
+  const pageOpen = settingsAsPage || pluginsOpen || statsOpen || inboxOpen || tasksOpen || collaborationsOpen || automationsOpen || councilOpen || extensionsOpen || marksOpen || mailOpen || codeOpen || designOpen || Boolean(mainViewId);
   /** Every page that covers the conversation, the attempts comparison included. */
   const anyPageOpen = pageOpen || Boolean(attemptsGroupId);
   const sidebarSelectedSessionId = anyPageOpen ? '' : session?.id ?? '';
@@ -442,7 +451,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const inlineTabs = tabbed && tabStyle === 'inline' && !anyPageOpen && !assistantPage && !useWorkspaceCanvas;
   // On the 助理 page the inline style has no tab bar to host the header's actions, so the header keeps its own row.
   const tabChrome = useMemo(() => (tabbed && (stripTabs || inlineTabs)) ? { actions: tabActions } : null, [tabbed, stripTabs, inlineTabs, tabActions]);
-  useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件中心` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : collaborationsOpen ? t`Agent 协作` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : mailOpen ? mailEntryLabel : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
+  useDocumentTitle(pageOpen ? undefined : assistantPage && session ? { ...session, title: activeMember?.name ?? t`个人助理` } : session, sidebarSessions.unreadCount, settingsOpen ? t`设置` : mainViewId ? (activeMainView?.title ?? t`插件`) : pluginsOpen ? t`插件中心` : extensionsOpen ? t`扩展管理` : statsOpen ? t`统计` : inboxOpen ? t`收件箱` : tasksOpen ? t`任务看板` : collaborationsOpen ? t`Agent 协作` : automationsOpen ? t`自动化` : councilOpen ? t`模型协作` : marksOpen ? t`收藏夹` : mailOpen ? mailEntryLabel : codeOpen ? codeEntryLabel : designOpen ? t`设计规范` : quickChat ? t`模型对话` : assistantPage ? (activeMember?.name ?? t`个人助理`) : project?.name);
 
   const upsertSession = lists.upsertSession;
   const upsertTerminal = lists.upsertTerminal;
@@ -813,6 +822,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onOpenMainView={openMainView}
       onOpenMarks={() => openPage('marks')}
       {...(hasMailProvider ? { onOpenMail: () => openPage('mail'), mailLabel: mailEntryLabel, mailActive: mailOpen } : {})}
+      {...(hasCodeHostingProvider ? { onOpenCode: () => openPage('code'), codeLabel: codeEntryLabel, codeActive: codeOpen } : {})}
       onOpenSearch={ui.openSearch}
       statsActive={statsOpen}
       automationsActive={automationsOpen}
@@ -973,7 +983,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   } else if (pluginsOpen) {
     content = <PluginsPage availableViewIds={[...sidebarViews, ...sessionViews, ...mainViews].map(view => view.id)} onOpenModels={() => openSettingsAt('providers')} onOpenProviderSettings={(target) => { void nav.navigate(() => { nav.openSettings('providers');
       if (target.kind === 'edit') nav.setSettingsDetail({ kind: 'provider', backendId: target.backendId, profileId: target.profileId });
-      else ui.setProviderTarget(target); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }} commandActions={pluginCommands.actions()} rejectedKeybindings={pluginCommands.rejectedKeybindings} onOpenAppearance={() => openSettingsAt('appearance')} onOpenSettings={openSettingsAt} onOpenMail={() => openPage('mail')} onOpenTask={openPluginTask} selectedId={pluginId} selectedViewId={pluginViewId} initialTab={pluginDetailTab} projectId={project?.id} sessionId={session?.id}
+      else ui.setProviderTarget(target); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); }} commandActions={pluginCommands.actions()} rejectedKeybindings={pluginCommands.rejectedKeybindings} onOpenAppearance={() => openSettingsAt('appearance')} onOpenSettings={openSettingsAt} onOpenMail={() => openPage('mail')} onOpenCode={() => openPage('code')} onOpenTask={openPluginTask} selectedId={pluginId} selectedViewId={pluginViewId} initialTab={pluginDetailTab} projectId={project?.id} sessionId={session?.id}
       onSelect={(id, tab = 'overview') => nav.set({ pluginId: id, pluginViewId: '', pluginDetailTab: tab })}
       onClose={() => nav.back(() => nav.set({ pluginsOpen: false }))}
       onBeforeLeaveChange={nav.registerPluginBeforeLeave}
@@ -1039,6 +1049,17 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         title={mailEntryLabel}
         sidebarCollapsed={desktop && sidebarCollapsed}
         onClose={() => nav.back(() => nav.set({ mailOpen: false }))}
+        onOpenSidebar={openMobileSidebar}
+        onExpandSidebar={expandSidebar}
+        onOpenPlugins={() => openPage('plugins')}
+      />
+    );
+  } else if (codeOpen) {
+    content = (
+      <CodePage
+        title={codeEntryLabel}
+        sidebarCollapsed={desktop && sidebarCollapsed}
+        onClose={() => nav.back(() => nav.set({ codeOpen: false }))}
         onOpenSidebar={openMobileSidebar}
         onExpandSidebar={expandSidebar}
         onOpenPlugins={() => openPage('plugins')}
