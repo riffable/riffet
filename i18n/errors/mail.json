@@ -1,0 +1,10 @@
+{
+  "MAIL_ACCOUNT_NOT_FOUND": { "zh": "没有可用的邮件账号", "en": "No mail account is available" },
+  "MAIL_PROVIDER_UNAVAILABLE": { "zh": "邮件提供方已停用", "en": "Mail provider is no longer active" },
+  "MAIL_UNSUPPORTED": { "zh": "当前邮件提供方不支持这个操作", "en": "This mail provider does not support this operation" },
+  "MAIL_TRASH_REQUIRES_CONFIRM": { "zh": "把邮件移到回收站需要在回收站流程中明确确认", "en": "Moving messages to trash requires explicit confirmation through the trash flow" },
+  "MAIL_CONFIRM_REQUIRED": { "zh": "执行这个操作需要明确确认", "en": "This action requires explicit confirmation" },
+  "MAIL_APPROVAL_UNAVAILABLE": { "zh": "这台服务器不支持收件箱审批", "en": "Inbox approvals are unavailable on this server" },
+  "MAIL_APPROVAL_EXPIRED": { "zh": "这个邮件审批已失效（服务器可能重启过），请重新发起", "en": "This mail approval is no longer active (the server may have restarted). Create a new request." },
+  "INVALID_ACTION": { "zh": "无效的操作", "en": "Invalid action" }
+}

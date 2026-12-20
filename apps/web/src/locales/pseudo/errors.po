@@ -209,11 +209,6 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
-msgid "error.ASSISTANT_CONVERSATION_EXISTS"
-msgstr ""
-
-#. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
 msgid "error.ASSISTANT_UNAVAILABLE"
 msgstr ""
 
@@ -1343,6 +1338,11 @@ msgid "error.INTERACTIVE_OPERATION_REQUIRED"
 msgstr ""
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.INVALID_ACTION"
+msgstr ""
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/validation.json
 msgid "error.INVALID_AGENT_MEMBER"
 msgstr ""
@@ -2400,6 +2400,41 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_ACCOUNT_NOT_FOUND"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_EXPIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_CONFIRM_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_PROVIDER_UNAVAILABLE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_TRASH_REQUIRES_CONFIRM"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_UNSUPPORTED"
 msgstr ""
 
 #. js-lingui-explicit-id

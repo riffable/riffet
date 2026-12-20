@@ -209,11 +209,6 @@ msgstr "当前 Agent 或其版本不支持团队成员，请检查版本或更�
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
-msgid "error.ASSISTANT_CONVERSATION_EXISTS"
-msgstr "个人助理已有进行中的会话，请继续那条会话"
-
-#. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
 msgid "error.ASSISTANT_UNAVAILABLE"
 msgstr "没有可运行该团队成员的 Agent"
 
@@ -1343,6 +1338,11 @@ msgid "error.INTERACTIVE_OPERATION_REQUIRED"
 msgstr "请在会话终端中完成此操作。"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.INVALID_ACTION"
+msgstr "无效的操作"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/validation.json
 msgid "error.INVALID_AGENT_MEMBER"
 msgstr "团队成员 ID 必须是 1 到 100 个字符"
@@ -2401,6 +2401,41 @@ msgstr "日志超过 6 MB"
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
 msgstr "登录尝试过于频繁，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_ACCOUNT_NOT_FOUND"
+msgstr "没有可用的邮件账号"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_EXPIRED"
+msgstr "这个邮件审批已失效（服务器可能重启过），请重新发起"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_UNAVAILABLE"
+msgstr "这台服务器不支持收件箱审批"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_CONFIRM_REQUIRED"
+msgstr "执行这个操作需要明确确认"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_PROVIDER_UNAVAILABLE"
+msgstr "邮件提供方已停用"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_TRASH_REQUIRES_CONFIRM"
+msgstr "把邮件移到回收站需要在回收站流程中明确确认"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_UNSUPPORTED"
+msgstr "当前邮件提供方不支持这个操作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json

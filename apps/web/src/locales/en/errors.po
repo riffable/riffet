@@ -209,11 +209,6 @@ msgstr "This agent or version cannot run team members. Check its version or choo
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
-msgid "error.ASSISTANT_CONVERSATION_EXISTS"
-msgstr "This assistant already has an active conversation; continue that one"
-
-#. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
 msgid "error.ASSISTANT_UNAVAILABLE"
 msgstr "No agent can run this team member"
 
@@ -1343,6 +1338,11 @@ msgid "error.INTERACTIVE_OPERATION_REQUIRED"
 msgstr "Complete this action in the conversation terminal."
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.INVALID_ACTION"
+msgstr "Invalid action"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/validation.json
 msgid "error.INVALID_AGENT_MEMBER"
 msgstr "The agent member id must be a string of 1 to 100 characters"
@@ -2401,6 +2401,41 @@ msgstr "The log exceeds 6 MB"
 #: ../../i18n/errors/access.json
 msgid "error.LOGIN_RATE_LIMIT"
 msgstr "Too many login attempts; try again later"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_ACCOUNT_NOT_FOUND"
+msgstr "No mail account is available"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_EXPIRED"
+msgstr "This mail approval is no longer active (the server may have restarted). Create a new request."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_APPROVAL_UNAVAILABLE"
+msgstr "Inbox approvals are unavailable on this server"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_CONFIRM_REQUIRED"
+msgstr "This action requires explicit confirmation"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_PROVIDER_UNAVAILABLE"
+msgstr "Mail provider is no longer active"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_TRASH_REQUIRES_CONFIRM"
+msgstr "Moving messages to trash requires explicit confirmation through the trash flow"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/mail.json
+msgid "error.MAIL_UNSUPPORTED"
+msgstr "This mail provider does not support this operation"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/marks.json
