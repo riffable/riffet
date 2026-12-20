@@ -20,6 +20,7 @@ import riffet.ui.page.rememberPageBackState
 import riffet.ui.page.systemBarsPadding
 import riffet.ui.page.traceFirstDraw
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -86,6 +87,9 @@ import riffet.ui.composer.LocalComposerDrafts
 import riffet.ui.design.AdaptiveConversationMinWidth
 import riffet.ui.design.AdaptiveDetailsWidth
 import riffet.ui.design.AdaptiveDockedSidebarMinWidth
+import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.TempoCapability
+import riffet.ui.design.TempoDeferred
 import riffet.ui.focus.keyboardPadding
 import riffet.ui.gesture.swipeSurface
 import riffet.ui.home.ProjectHome
@@ -114,6 +118,7 @@ import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageInView
 import riffet.ui.theme.LocalPageVisibility
 import riffet.ui.theme.PageVisibility
+import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.collectAsStateWhileStarted
 import riffet.ui.timeline.LocalDeliveryMember
 import riffet.ui.timeline.LocalDeliveryWorktree
@@ -196,19 +201,13 @@ internal fun Workbench(
         teamTopic = TeamTopicSelection(ownerId = member.id, pickedId = sessionId)
     }
     val switchMember: (AgentMember) -> Unit = { switchTeam(it, false) }
-    val teamRoot = rememberUpdatedState(teamCurrent != null && teamPage == null)
-    val onTeamRoot by remember(navigation) { derivedStateOf { teamRoot.value && navigation.tab == HomeTab.ASSISTANT && navigation.session == null } }
-    // The member the panel on the right speaks for: the open conversation's, else the one the 团队 tab rests on.
-    val detailsMember = if (session != null) sessionMember else teamCurrent.takeIf { onTeamRoot }
-
-    val assistantSetup = remember(api, scope, detailsMember?.id) { AssistantSetup(api, scope, detailsMember?.id) }
-    // What the session info and the composer's pickers act on: the visit, or the 团队 tab's root conversation.
-    val active = session ?: teamMain.takeIf { onTeamRoot }
+    // Keep Workbench's top scope free of navigation.tab reads so swiping or tapping tabs never
+    // recomposes the workbench tree or recreates tab lambdas. Tab-1 details & selection live in
+    // BindAssistantTab and inside endDrawer (only composed while the drawer is open).
+    val assistantSetup = remember(api, scope, (sessionMember ?: teamCurrent)?.id) {
+        AssistantSetup(api, scope, (sessionMember ?: teamCurrent)?.id)
+    }
     var assistantSheet by remember { mutableStateOf<AssistantSheet?>(null) }
-    BindAssistantTab(
-        installed, navigation, list.settings?.assistant?.timeZone,
-        main = teamMain.takeIf { onTeamRoot },
-    )
 
     fun selectOpenedSession(target: Session) {
         val visit = navigation.visit
@@ -232,13 +231,6 @@ internal fun Workbench(
             ?.let(::selectOpenedSession)
     }
 
-    val memberEntries = memberPaneEntries(
-        installed, navigation, detailsMember, assistantSetup,
-        currentSessionId = session?.id ?: teamMain?.id?.takeIf { onTeamRoot },
-        onSheet = { assistantSheet = it },
-        openSession = openSession,
-    )
-
     ResolveWorkbenchRequest(navigation, store, prepared, switchMemberSession, openSession)
 
     // The session's catalog and its four writes, held here rather than in the screen below: the
@@ -255,14 +247,9 @@ internal fun Workbench(
         if (api == null || teamMain == null) null
         else store.sessionDetails(teamMain.id, scope)
     }
-    val controller = when {
-        session != null -> sessionController
-        onTeamRoot -> teamController
-        else -> null
-    }
-    LaunchedEffect(controller, active?.agent, active?.backendProfileId, active?.projectId) {
-        val open = active ?: return@LaunchedEffect
-        controller?.load(open.agent ?: "cursor", open.backendProfileId, open.projectId)
+    LaunchedEffect(sessionController, session?.agent, session?.backendProfileId, session?.projectId) {
+        val open = session ?: return@LaunchedEffect
+        sessionController?.load(open.agent ?: "cursor", open.backendProfileId, open.projectId)
     }
     // One delete confirmation for the list's menu and the details drawer. A conversation removed here
     // or on another device closes its page (back to the list) and any confirmation for it.
@@ -313,7 +300,7 @@ internal fun Workbench(
     var importScope by remember { mutableStateOf<ImportScope?>(null) }
     var tabletSettings by remember { mutableStateOf(false) }
     var tabletSearch by remember { mutableStateOf(false) }
-    var inlineSubagent by remember(active?.id) { mutableStateOf<SubagentTarget?>(null) }
+    var inlineSubagent by remember(session?.id ?: teamMain?.id) { mutableStateOf<SubagentTarget?>(null) }
     val onTabletDetails: () -> Unit = {
         navigation.detailsOpen = !navigation.detailsOpen
         if (!navigation.detailsOpen) inlineSubagent = null
@@ -432,12 +419,27 @@ internal fun Workbench(
         }
     }
     val tabSwipe = remember(tabPager, navigation, tabSwipeScope, load) {
-        TabSwipe(tabPager, tabSwipeScope, onSwitching = { load.tabSwitching(tabSwipeScope) })
+        TabSwipe(
+            tabPager,
+            tabSwipeScope,
+            onSwitching = { load.tabSwitching(tabSwipeScope) },
+            onMotionChange = { active -> load.setInteractiveMotion(tabSwipeScope, active) },
+        )
     }
     SideEffect {
         tabSwipe.settle = tabSettle
         tabSwipe.minFlingVelocity = tabFlingVelocity
     }
+    BindAssistantTab(
+        installed = installed,
+        navigation = navigation,
+        savedZone = list.settings?.assistant?.timeZone,
+        teamCurrentPresent = teamCurrent != null,
+        teamPageOpen = teamPage != null,
+        teamMain = teamMain,
+        teamController = teamController,
+        isSwiping = { tabSwipe.isSwiping || tabPager.isScrollInProgress },
+    )
     LaunchedEffect(tabPager, load) {
         var wasScrolling = false
         snapshotFlow { tabPager.isScrollInProgress }.collectLatest { scrolling ->
@@ -482,14 +484,10 @@ internal fun Workbench(
             }
         }
         AndroidShortcutAction(AndroidShortcut.toggleInspector, stringResource(Res.string.session_info_actions)) {
-            if (layout.small || layout.tabletop != null && !layout.tablet || active == null && memberEntries == null) false
+            val hasInspector = session != null || (navigation.tab == HomeTab.ASSISTANT && teamPage == null && (teamMain != null || teamCurrent != null))
+            if (layout.small || layout.tabletop != null && !layout.tablet || !hasInspector) false
             else { onTabletDetails(); true }
         }
-        // Where the pages are heading: a right swipe while sliding back to 新会话 already opens the drawer.
-        val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }
-        // `navigation.tab` waits for the pages to land, so quick swipes from 团队 to 设置 still read 团队 there;
-        // the details panel of a tab root follows the heading, or a left swipe on 设置 would open 团队's.
-        val onTeamTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.ASSISTANT.ordinal } }
         val previous = remember { arrayOf(layout) }
         val prior = previous[0]
         val shrinking = layout.width < prior.width || layout.height < prior.height
@@ -635,7 +633,16 @@ internal fun Workbench(
                 )
         }
         val endDrawer: @Composable () -> Unit = {
-                val open = active
+                val onTeam = teamCurrent != null && teamPage == null && navigation.tab == HomeTab.ASSISTANT && session == null
+                val open = session ?: teamMain.takeIf { onTeam }
+                val drawerController = if (session != null) sessionController else teamController.takeIf { onTeam }
+                val detailsMember = if (session != null) sessionMember else teamCurrent.takeIf { onTeam }
+                val memberEntries = memberPaneEntries(
+                    installed, navigation, detailsMember, assistantSetup,
+                    currentSessionId = session?.id ?: teamMain?.id?.takeIf { onTeam },
+                    onSheet = { assistantSheet = it },
+                    openSession = openSession,
+                )
                 val panes = LocalTabletPanes.current
                 val close: (() -> Unit)? = if (panes?.detailsDocked == false) onTabletDetails else null
                 val child = inlineSubagent.takeIf { panes?.detailsDocked == true && open != null }
@@ -655,7 +662,7 @@ internal fun Workbench(
                         session = open,
                         project = list.projects.firstOrNull { it.id == open.projectId },
                         api = api,
-                        controller = controller,
+                        controller = drawerController,
                         onOpenGit = { navigation.openGit(open) },
                         onOpenFiles = { navigation.openFiles(open) },
                         onOpenFile = { path, line -> navigation.openFiles(open, path, line) },
@@ -676,7 +683,7 @@ internal fun Workbench(
                         member = memberEntries,
                         onClose = close,
                     )
-                } else if (memberEntries != null && onTeamRoot) {
+                } else if (memberEntries != null && onTeam) {
                     MemberPaneStandalone(memberEntries, store, onClose = close)
                 }
         }
@@ -706,7 +713,8 @@ internal fun Workbench(
                     LaunchedEffect(installed, activeTabs, tabPager, ime, density, load) {
                         if (!activeTabs) return@LaunchedEffect
                         installed.tempo.awaitContent()
-                        fun canWarm() = load.canWarm && installed.tempo.work.idle && !installed.tempo.pending &&
+                        fun canWarm() = load.canWarm && load.capabilities.isAllowed(TempoCapability.BACKGROUND_WARMUP) &&
+                            installed.tempo.work.idle && !installed.tempo.pending &&
                             !tabPager.isScrollInProgress && !navigation.drawerOpen && !navigation.detailsOpen &&
                             ime.getBottom(density) == 0
                         while (tabPager.hasUnmountedPages()) {
@@ -717,8 +725,10 @@ internal fun Workbench(
                         }
                     }
                     // Retain the tabs under a session; covered controls leave the accessibility tree.
-                    val tabBounds = if (topHalf != null && active == null) Modifier.fillMaxWidth().height(topHalf).clipToBounds()
-                        else Modifier.fillMaxSize()
+                    // On normal phones topHalf is null, short-circuiting before reading navigation.tab.
+                    val tabBounds = if (topHalf != null && session == null && !(navigation.tab == HomeTab.ASSISTANT && teamMain != null)) {
+                        Modifier.fillMaxWidth().height(topHalf).clipToBounds()
+                    } else Modifier.fillMaxSize()
                     val opaquePage = pageColor().alpha == 1f
                     Box(tabBounds.then(if (overTabs) Modifier.clearAndSetSemantics { } else Modifier)
                         .coveredBy(
@@ -738,6 +748,7 @@ internal fun Workbench(
                             {
                                 if (tabSwipe.select(it.ordinal)) {
                                     load.tabSwitching(tabSwipeScope)
+                                    load.pulseInteractiveMotion(tabSwipeScope)
                                     navigation.tab = it
                                 }
                             }
@@ -787,8 +798,10 @@ internal fun Workbench(
                                 val pageVisibility = remember(shown, pageActiveState, pageInViewState) {
                                     PageVisibility(activeState = pageActiveState, inViewState = pageInViewState)
                                 }
-                                val hideSemantics by remember(pageActiveState, tabSwipe) {
-                                    derivedStateOf { !pageActiveState.value && !tabSwipe.isSwiping }
+                                // Keep inactive tabs hidden from semantics without flipping all 3 inactive tabs on
+                                // tabSwipe.isSwiping start/end, avoiding double accessibility tree rebuilds per swipe.
+                                val hideSemantics by remember(pageActiveState) {
+                                    derivedStateOf { !pageActiveState.value }
                                 }
                                 Box(Modifier.fillMaxSize().padding(tabInsets)
                                     .drawWithContent { if (inViewState.value) drawContent() }
@@ -820,7 +833,12 @@ internal fun Workbench(
                                                         }
                                                     }
                                                 }
-                                                HomeTab.ASSISTANT -> if (team != null && teamCurrent != null) TeamTab(
+                                                HomeTab.ASSISTANT -> TempoDeferred(
+                                                    capability = TempoCapability.DEFERRED_CONTENT,
+                                                    active = { pageActiveState.value },
+                                                    sticky = true,
+                                                    placeholder = { Box(Modifier.fillMaxSize().background(pageColor())) },
+                                                ) { if (team != null && teamCurrent != null) TeamTab(
                                                     store = store,
                                                     members = team,
                                                     current = teamCurrent,
@@ -844,7 +862,7 @@ internal fun Workbench(
                                                             preferences = preferences,
                                                             api = api,
                                                             controller = teamController,
-                                                            context = store.context.collectAsState().value,
+                                                            context = store.context.collectAsStateWhileShown().value,
                                                             onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
                                                             onOpenSession = openSession,
                                                             onOpenSubagent = tabletSubagent,
@@ -888,8 +906,13 @@ internal fun Workbench(
                                                 ) else if (list.loaded) TeamEmptyState(
                                                     onNewMember = { navigation.teamPage = TeamPage.New },
                                                     onOpenMenu = if (layout.tablet) openTabletMenu.takeIf { panes?.sidebarDocked == false } else openMenu,
-                                                ) else EmptyPane()
-                                                HomeTab.TASKS -> if (layout.tablet) {
+                                                ) else EmptyPane() }
+                                                HomeTab.TASKS -> TempoDeferred(
+                                                    capability = TempoCapability.DEFERRED_CONTENT,
+                                                    active = { pageActiveState.value },
+                                                    sticky = true,
+                                                    placeholder = { Box(Modifier.fillMaxSize().background(pageColor())) },
+                                                ) { if (layout.tablet) {
                                                     Box(Modifier.fillMaxSize()) {
                                                         EmptyPane()
                                                         if (panes?.sidebarDocked == false) PageBarAction(
@@ -898,8 +921,13 @@ internal fun Workbench(
                                                     }
                                                 } else {
                                                     sessionList(false, false, null)
-                                                }
-                                                HomeTab.SETTINGS -> if (!layout.tablet) CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() }
+                                                } }
+                                                HomeTab.SETTINGS -> if (!layout.tablet) TempoDeferred(
+                                                    capability = TempoCapability.DEFERRED_CONTENT,
+                                                    active = { pageActiveState.value },
+                                                    sticky = true,
+                                                    placeholder = { Box(Modifier.fillMaxSize().background(LocalRiffetSurfaces.current.groupedPage)) },
+                                                ) { CompositionLocalProvider(LocalTabMenu provides openMenu) { settings() } }
                                             }
                                         }
                                     }
@@ -953,30 +981,28 @@ internal fun Workbench(
                 onStartOpenChange = { navigation.drawerOpen = it },
                 endOpen = navigation.detailsOpen && !closeRight,
                 onEndOpenChange = { navigation.detailsOpen = it; if (!it) inlineSubagent = null },
-                endEnabled = active != null || memberEntries != null && onTeamRoot,
+                endEnabled = session != null || (teamPage == null && navigation.tab == HomeTab.ASSISTANT && (teamMain != null || teamCurrent != null)),
                 startDrawer = startDrawer,
                 endDrawer = endDrawer,
                 content = stableBody,
             )
             if (tabletSettings) TabletSettingsSheet(onDismiss = { tabletSettings = false }, content = settings)
-        } else if (layout.small || layout.tabletop != null) stableBody() else SideDrawers(
-            startOpen = navigation.drawerOpen && !closeLeft,
-            onStartOpenChange = { open ->
-                if (open) navigation.detailsOpen = false
-                navigation.drawerOpen = open
-            },
-            endOpen = navigation.detailsOpen && !closeRight,
-            onEndOpenChange = { open ->
-                if (open) navigation.drawerOpen = false
-                navigation.detailsOpen = open
-            },
-            endEnabled = covering || onTeamTab && (active != null || memberEntries != null && onTeamRoot),
-            startEnabled = !overTabs && onFirstTab,
-            backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
-            startDrawer = startDrawer,
-            endDrawer = endDrawer,
-            content = stableBody,
-        )
+        } else if (layout.small || layout.tabletop != null) stableBody() else {
+            // Isolated so tabSwipe.heading flips only update SideDrawers' enable flags, never AdaptiveWorkbench or stableBody.
+            PhoneWorkbenchDrawers(
+                navigation = navigation,
+                tabSwipe = tabSwipe,
+                closeLeft = closeLeft,
+                closeRight = closeRight,
+                covering = covering,
+                overTabs = overTabs,
+                hasTeamInspector = teamPage == null && (teamMain != null || teamCurrent != null),
+                drawerBackTarget = drawerBackTarget,
+                startDrawer = startDrawer,
+                endDrawer = endDrawer,
+                content = stableBody,
+            )
+        }
     }
     }
 
@@ -986,7 +1012,7 @@ internal fun Workbench(
             onDismiss = { renaming = false },
             onConfirm = { title ->
                 renaming = false
-                if (title != session.title) controller?.update(SessionUpdate(title = title))
+                if (title != session.title) sessionController?.update(SessionUpdate(title = title))
             },
         )
     }

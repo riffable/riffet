@@ -45,11 +45,11 @@ import androidx.compose.ui.unit.dp
 import riffet.ui.design.MaterialCapture
 import riffet.ui.design.MaterialRole
 import riffet.ui.focus.blurOnTap
+import riffet.ui.design.RiffetMaterialBackdrop
 import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.RiffetMaterialRecordedContent
 import riffet.ui.design.RiffetMaterialWindow
 import riffet.ui.design.rememberMaterialCapture
-import riffet.ui.design.riffetMaterial
 import riffet.ui.design.riffetMaterialSource
 import riffet.ui.theme.appearancePageBackground
 
@@ -126,13 +126,12 @@ internal fun RiffetPageScaffold(
     val bottomInset = if (extendSystemBars) WindowInsets.navigationBars.getBottom(density) else 0
     val ime = WindowInsets.ime
     // Placement never depends on the material: SOLID only swaps the blur for a plain fill.
+    // Material backdrops live inside isolated leaf boxes inside each subcomposed bar so toggling
+    // Tempo's LIVE_MATERIAL capability never invalidates RiffetPageScaffold's SubcomposeLayout.
     val barColor = topBarTint?.invoke() ?: pageColor()
-    val topSurface = Modifier.extendChromeInset(topInset, above = true)
-        .then(if (solidTopBar) Modifier.background(barColor) else Modifier.riffetMaterial(MaterialRole.TOP_BAR, RectangleShape, barColor))
-        .padding(top = bars.calculateTopPadding())
-    val bottomSurface = Modifier.extendChromeInset(bottomInset, above = false)
-        .then(if (floatingBottomBar) Modifier else Modifier.riffetMaterial(MaterialRole.BOTTOM_BAR, RectangleShape, pageColor()))
-        .padding(bottom = bars.calculateBottomPadding())
+    val bottomColor = pageColor()
+    val topBarTopPadding = bars.calculateTopPadding()
+    val bottomBarBottomPadding = bars.calculateBottomPadding()
     val capture = rememberMaterialCapture()
     val insets = remember { ChromeInsets() }
     val edgeRow = pageColor()
@@ -146,18 +145,29 @@ internal fun RiffetPageScaffold(
         val tightDock = hinge != null && dockSpace.toDp() < metrics.composerMinHeight + metrics.barHeight * 2
         val keyboardInDock = hinge != null && ime.getBottom(this) > bottomInset
         val top = subcompose("top") {
-            Column(Modifier.fillMaxWidth().then(topSurface)) {
-                RiffetMaterialContent(content = topBar)
+            Box(Modifier.fillMaxWidth().extendChromeInset(topInset, above = true)) {
+                if (solidTopBar) Box(Modifier.matchParentSize().background(barColor))
+                else RiffetMaterialBackdrop(MaterialRole.TOP_BAR, RectangleShape, barColor, Modifier.matchParentSize())
+                Column(Modifier.fillMaxWidth().padding(top = topBarTopPadding)) {
+                    RiffetMaterialContent(content = topBar)
+                }
             }
         }.single().measure(chromeConstraints)
         val bottom = subcompose("bottom") {
-            if (bottomBar != null) Column(Modifier.fillMaxWidth().then(leaving).then(if (keyboardInDock) Modifier else bottomSurface)) {
-                // A floating island owns its material pass; continuous chrome already owns it.
-                // Branch on placement, so switching material never remounts the input subtree.
-                CompositionLocalProvider(LocalTightTabletopDock provides tightDock) {
-                    TabletopInputModal {
-                        if (floatingBottomBar) RiffetMaterialWindow(bottomBar)
-                        else RiffetMaterialContent(content = bottomBar)
+            if (bottomBar != null) {
+                Box(Modifier.fillMaxWidth().then(leaving).then(if (keyboardInDock) Modifier else Modifier.extendChromeInset(bottomInset, above = false))) {
+                    if (!keyboardInDock && !floatingBottomBar) {
+                        RiffetMaterialBackdrop(MaterialRole.BOTTOM_BAR, RectangleShape, bottomColor, Modifier.matchParentSize())
+                    }
+                    Column(Modifier.fillMaxWidth().then(if (keyboardInDock) Modifier else Modifier.padding(bottom = bottomBarBottomPadding))) {
+                        // A floating island owns its material pass; continuous chrome already owns it.
+                        // Branch on placement, so switching material never remounts the input subtree.
+                        CompositionLocalProvider(LocalTightTabletopDock provides tightDock) {
+                            TabletopInputModal {
+                                if (floatingBottomBar) RiffetMaterialWindow(bottomBar)
+                                else RiffetMaterialContent(content = bottomBar)
+                            }
+                        }
                     }
                 }
             } else Box(Modifier)

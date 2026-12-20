@@ -31,7 +31,13 @@ fun Modifier.tempoFrames(
     navigation: RiffetNavigation,
     load: TempoLoad,
 ): Modifier {
-    if (tempo == null) return this
+    if (tempo == null) {
+        LaunchedEffect(load) {
+            withFrameNanos { } // compose-pitfalls: allow one-frame yield before enabling enhanced visual capabilities
+            load.markMainFlowSettled()
+        }
+        return this
+    }
     DisposableEffect(tempo, load) {
         tempo.work.window = load
         onDispose { if (tempo.work.window === load) tempo.work.window = null }
@@ -57,6 +63,11 @@ fun Modifier.tempoFrames(
         tempo.contentDrawn()
         fun available() = window.isWindowFocused && !load.busy
         fun quiet() = !navigation.drawerOpen && !navigation.detailsOpen && ime.getBottom(density) == 0
+        if (!load.capabilities.mainFlowSettled) {
+            snapshotFlow { available() }.first { it }
+            withFrameNanos { } // compose-pitfalls: allow one-frame yield before enabling post-main-flow visual capabilities
+            load.markMainFlowSettled()
+        }
         while (true) {
             snapshotFlow { tempo.pending && available() && tempo.next(quiet()) != null }.first { it }
             withFrameNanos { } // compose-pitfalls: allow gated by snapshotFlow; sleeps at 0 Hz when idle

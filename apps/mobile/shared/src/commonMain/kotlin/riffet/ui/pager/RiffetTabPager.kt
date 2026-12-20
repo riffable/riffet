@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -342,6 +343,14 @@ private fun RetainedTabSlot(
         Modifier.fillMaxSize().graphicsLayer {
             val signedOffset = page - state.position
             val width = size.width
+            // Cache the 2 sliding full-screen tabs into hardware FBO textures while actively
+            // swiping/settling so RenderThread blits two quads instead of re-rasterizing both
+            // full-screen pages on every 120Hz frame. Release immediately when settled.
+            compositingStrategy = if (state.isScrollInProgress && abs(signedOffset) < 1f) {
+                CompositingStrategy.Offscreen
+            } else {
+                CompositingStrategy.Auto
+            }
             translationX = when {
                 signedOffset >= 1f -> width * pageDirection
                 signedOffset <= -1f -> -width * pageDirection

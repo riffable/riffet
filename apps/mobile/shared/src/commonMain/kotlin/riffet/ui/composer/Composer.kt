@@ -8,7 +8,7 @@ import riffet.ui.page.dockHangRoom
 import riffet.ui.page.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.contracts.SessionGoal
-import riffet.ui.design.riffetMaterial
+import riffet.ui.design.RiffetMaterialBackdrop
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.composerBottomGap
@@ -1209,7 +1209,8 @@ internal fun ComposerCard(
     val dockMerge = riffet.ui.page.LocalTabDockMerge.current
     // On the session page, the body yields space to the footer and scrolls when the keyboard shrinks
     // the viewport. The home composer keeps its intrinsic input height inside its scrolling page.
-    Column(
+    // Material backdrop sits in an isolated sibling Box so Tempo's LIVE_MATERIAL toggles never recompose Composer.
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .dockHangRoom(dockMerge)
@@ -1221,12 +1222,28 @@ internal fun ComposerCard(
             // session it floats over the transcript as glass.
             .onGloballyPositioned { cardBounds.coordinates = it }
             .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused, outlined = dockMerge == null))
-            .clip(shape)
-            .then(if (hero) Modifier.background(materialContentBackground(
-                    if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card), shape)
-                else Modifier.riffetMaterial(MaterialRole.COMPOSER, shape, LocalRiffetSurfaces.current.floating))
-            .dockHangSurface(dockMerge),
+            .clip(shape),
     ) {
+        if (hero) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        materialContentBackground(
+                            if (raisedHero) LocalRiffetSurfaces.current.floating else LocalRiffetSurfaces.current.card,
+                        ),
+                        shape,
+                    ),
+            )
+        } else {
+            RiffetMaterialBackdrop(
+                role = MaterialRole.COMPOSER,
+                shape = shape,
+                background = LocalRiffetSurfaces.current.floating,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+        Column(Modifier.fillMaxWidth().dockHangSurface(dockMerge)) {
         // The overlay leaves as the finger lifts, in one motion, while the last sentence finishes in the bar; a failure brings it
         // back. Its popup leaves a zero-size node where it is called: here, inside the card, where nothing spaces it. Called next
         // to the card, the caller's spaced column gave it a gap, and the page above moved by that gap as the overlay came and went.
@@ -1644,6 +1661,7 @@ internal fun ComposerCard(
                 }
             }
         }
+    }
     }
     }
     }

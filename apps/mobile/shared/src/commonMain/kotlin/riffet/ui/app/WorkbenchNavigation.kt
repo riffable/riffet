@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
@@ -167,20 +168,39 @@ private fun homeProjectOf(list: riffet.ui.state.SessionListState, requested: Str
         ?: live.firstOrNull()
 }
 
-/** The team tab root selection. A queued frame can arrive after a new visit. */
+/** The team tab root selection and catalog load, isolated from Workbench's top scope so tab switches never recompose Workbench. */
 @Composable
 internal fun BindAssistantTab(
     installed: InstalledWorkbench,
     navigation: RiffetNavigation,
     savedZone: String?,
-    main: Session?,
+    teamCurrentPresent: Boolean,
+    teamPageOpen: Boolean,
+    teamMain: Session?,
+    teamController: riffet.ui.session.SessionDetailController?,
+    isSwiping: () -> Boolean = { false },
 ) {
-    if (main == null) return
+    val onTeamRoot by androidx.compose.runtime.remember(navigation, teamCurrentPresent, teamPageOpen) {
+        androidx.compose.runtime.derivedStateOf {
+            teamCurrentPresent && !teamPageOpen && navigation.tab == HomeTab.ASSISTANT && navigation.session == null
+        }
+    }
+    val main = teamMain.takeIf { onTeamRoot } ?: return
     val store = installed.store
+    val latestSwiping by rememberUpdatedState(isSwiping)
     LaunchedEffect(store, main.id) {
+        if (latestSwiping()) {
+            androidx.compose.runtime.snapshotFlow { !latestSwiping() }.first { it }
+        }
         androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame assistant selection yield
         if (navigation.tab != HomeTab.ASSISTANT || navigation.session != null || store.unauthenticated.value) return@LaunchedEffect
         if (store.selected.value?.id != main.id) store.select(main)
+    }
+    LaunchedEffect(teamController, main.id, main.agent, main.backendProfileId, main.projectId) {
+        if (latestSwiping()) {
+            androidx.compose.runtime.snapshotFlow { !latestSwiping() }.first { it }
+        }
+        teamController?.load(main.agent ?: "cursor", main.backendProfileId, main.projectId)
     }
     val zone = riffet.ui.timeline.platformTimeZoneId()
     if (savedZone != zone) LaunchedEffect(store, main.id, savedZone, zone) {
@@ -251,5 +271,45 @@ internal fun memberPaneEntries(
                 }
             }
         },
+    )
+}
+
+/**
+ * Isolated phone drawer host so tab-heading flips update [SideDrawers]' swipe gates without
+ * recomposing `AdaptiveWorkbench` or recreating `Workbench`'s `stableBody` lambda.
+ */
+@Composable
+internal fun PhoneWorkbenchDrawers(
+    navigation: RiffetNavigation,
+    tabSwipe: TabSwipe,
+    closeLeft: Boolean,
+    closeRight: Boolean,
+    covering: Boolean,
+    overTabs: Boolean,
+    hasTeamInspector: Boolean,
+    drawerBackTarget: riffet.ui.page.PageBackTarget,
+    startDrawer: @Composable () -> Unit,
+    endDrawer: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val onFirstTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.NEW_SESSION.ordinal } }
+    val onTeamTab by remember(tabSwipe) { derivedStateOf { tabSwipe.heading == HomeTab.ASSISTANT.ordinal } }
+    SideDrawers(
+        startOpen = navigation.drawerOpen && !closeLeft,
+        onStartOpenChange = { open ->
+            if (open) navigation.detailsOpen = false
+            navigation.drawerOpen = open
+        },
+        endOpen = navigation.detailsOpen && !closeRight,
+        onEndOpenChange = { open ->
+            if (open) navigation.drawerOpen = false
+            navigation.detailsOpen = open
+        },
+        endEnabled = covering || (onTeamTab && hasTeamInspector),
+        startEnabled = !overTabs && onFirstTab,
+        backSwipe = { navigation.backSwipeFor(drawerBackTarget) },
+        startDrawer = startDrawer,
+        endDrawer = endDrawer,
+        content = content,
     )
 }

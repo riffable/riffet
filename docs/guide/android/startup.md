@@ -136,6 +136,18 @@ pnpm trace:android --replay /path/to/trace.pftrace
 - 底栏切页通过 `TempoLoad.tabSwitching` 开启 600 ms 静默窗口（异步切片 `riffet.tempo.tabSwitching`），暂停排队中的启动任务、后台切片与非关键 `ScrollSnapshot` 刷新；连续切页时自动顺延截止时间，不额外堆叠定时器。
 - 可延后的 `TempoWork` 后台切片经 [tempoBackgroundDispatcher](../../../apps/mobile/client/src/commonMain/kotlin/riffet/ui/state/BackgroundDispatcher.kt) 派发。Android 实现（[BackgroundDispatcher.android.kt](../../../apps/mobile/client/src/androidMain/kotlin/riffet/ui/state/BackgroundDispatcher.android.kt)）使用独立的双线程 `THREAD_PRIORITY_BACKGROUND` 线程池，避免预取、索引与快捷方式抢占 Main 与 RenderThread，同时不改共享 `Dispatchers.Default` / `Dispatchers.IO` 线程优先级。并行上限仅约束这些后台步骤，不限制网络连接数或模型生成；持续压力会继续推迟低优先级任务。
 
+### 主流程优先与视觉能力门控
+
+[DeferredCapability.kt](../../../apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/DeferredCapability.kt) 将 `Tempo` 调度扩展到主线程渲染与 UI 能力层，通过窗口级稳定容器 `TempoCapabilities`（`LocalTempoCapabilities`）统一门控非主流程开销，仅触发订阅该能力的最小叶子重组：
+
+| 能力 | 放行条件 | 降级与恢复行为 |
+|---|---|---|
+| `LIVE_MATERIAL` | `mainFlowSettled && !inMotion && !motionCooldown && !severePressure` | 冷启首帧、全屏横滑（`TabSwipe`）、底栏切页脉冲及重度热压力期间不挂 `HazeSourceNode` / `HazeEffectNode`，直接绘制同形状同色调的轻量背景；首帧就绪并静默 1 帧后晋升，手势结束且静默 180 ms（无按压）后恢复。材质修饰符隔离在 `RiffetMaterialBackdrop` / `TabBarBackdrop` 等叶子节点内，切换时不重组 `RiffetPageScaffold`、`Composer` 或 `RiffetTabBar`。 |
+| `BACKGROUND_WARMUP` | `mainFlowSettled && !inMotion && !motionCooldown && !severePressure` | 门控未访问页签的后台预热（`Workbench`），与 `TempoWork` 和手势避让保持同一状态源。 |
+| `DEFERRED_CONTENT` | `!inMotion` | `TempoDeferred(active, sticky)` 在冷启后立刻横滑经过未挂载页签时先出纯色占位，拖动/回弹一结束（0 ms，不等 180 ms 材质冷却）仅水合当前活跃页，水合完成后 `sticky` 常驻，避免多页同帧踩踏挂载；底栏直接点击仅触发 `motionCooldown` 脉冲而不阻塞 `DEFERRED_CONTENT`。 |
+
+Perfetto 同步标记 `riffet.tempo.stage.enhanced`、`riffet.tempo.motion.start/end`、`riffet.tempo.cooldown.start/end` 与 `riffet.tempo.cap.pressure.*` 记录各门控切换时刻。
+
 ## 预算与回归
 
 [ANDROID_TEMPO](../../../packages/contracts/src/budgets.ts) 是调度参数和单次执行上限的唯一来源。修改后运行 `pnpm gen:budgets`。启动、预取和索引的 run 切片记录执行经过时间，包含工作线程派发和协程挂起。wait 独立记录。超限的受控步骤增加 over 标记。其他已有切片在回放时按同一表核对。指标可能嵌套，不相加。初始阈值用于发现需要复查的样本，不能据此宣称设备已达标。

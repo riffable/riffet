@@ -179,6 +179,7 @@ internal class TabSwipe(
     private val pager: RetainedTabPagerState,
     private val scope: CoroutineScope,
     private val onSwitching: () -> Unit = {},
+    private val onMotionChange: (Boolean) -> Unit = {},
 ) : SwipeSurface {
     /** Written after each composition: false on the rail or under a session. */
     var enabled = false
@@ -245,6 +246,7 @@ internal class TabSwipe(
 
     private fun begin(dir: Float): SwipeDrag {
         onSwitching()
+        onMotionChange(true)
         val current = Drag(heading, dir)
         drag = current
         // One scroll session per drag: it takes over from the previous settle,
@@ -270,6 +272,7 @@ internal class TabSwipe(
             activeJob = null
             committed = null
             pager.isScrollInProgress = false
+            onMotionChange(false)
         }
     }
 
@@ -302,6 +305,7 @@ internal class TabSwipe(
                     committed = null
                     pager.isScrollInProgress = false
                     activeJob = null
+                    onMotionChange(false)
                 }
             }
         }

@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import riffet.shared.createShellTerminal
 import riffet.shared.PrewarmBody
 import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.LocalPageVisibility
 import riffet.shared.terminals
 import riffet.contracts.TerminalState
 import riffet.contracts.TerminalKind
@@ -286,10 +287,11 @@ fun ProjectHome(
     }
 
     // The configuration follows the server's settings while the page is up; an unchanged key reads
-    // nothing, so coming back to the tab costs no request.
-    val pageActive = LocalPageActive.current
+    // nothing, so coming back to the tab costs no request. Read LocalPageVisibility (stable holder)
+    // instead of LocalPageActive here so tab switches never recompose ProjectHome.
+    val pageVisibility = LocalPageVisibility.current
     val shellProject = activeProject?.takeUnless { projectless }
-    val shellVisit = remember(api, activeServerId, shellProject?.id, shellProject?.cwd, pageActive) { Any() }
+    val shellVisit = remember(api, activeServerId, shellProject?.id, shellProject?.cwd) { Any() }
     val currentShellVisit by rememberUpdatedState(shellVisit)
     var openingShell by remember(api) { mutableStateOf(false) }
     val snackbar = LocalRiffetSnackbar.current
@@ -298,7 +300,8 @@ fun ProjectHome(
     fun openShell() {
         val client = api?.forServer(activeServerId.ifEmpty { null }) ?: return
         val directory = shellProject ?: return
-        if (openingShell || !pageActive || serverUnavailableReason != null || list.unreachable) return
+        val isActive = pageVisibility?.active ?: true
+        if (openingShell || !isActive || serverUnavailableReason != null || list.unreachable) return
         openingShell = true
         scope.launch {
             try {
@@ -306,33 +309,30 @@ fun ProjectHome(
                     it.projectId == directory.id && it.cwd == directory.cwd &&
                         it.kind == TerminalKind.SHELL && it.state != TerminalState.EXITED
                 }
-                if (currentShellVisit !== shellVisit) return@launch
+                if (currentShellVisit !== shellVisit || pageVisibility?.active == false) return@launch
                 val terminal = existing ?: client.createShellTerminal(directory.id)
-                if (currentShellVisit === shellVisit) onOpenTerminal(terminal.id, terminal.title)
+                if (currentShellVisit === shellVisit && pageVisibility?.active != false) onOpenTerminal(terminal.id, terminal.title)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                if (currentShellVisit === shellVisit) snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: operationFailed)
+                if (currentShellVisit === shellVisit && pageVisibility?.active != false) {
+                    snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: operationFailed)
+                }
             } finally {
                 openingShell = false
             }
         }
     }
 
-    LaunchedEffect(pageActive, configs, activeProject?.id, activeProject?.system, projectless) {
-        if (!pageActive) return@LaunchedEffect
-        configs.task.useServerScope(
-            if (projectless) ToolGroups.PROJECTLESS_SCOPE
-            else activeProject?.let { if (it.system == "task-workspace") ToolGroups.PROJECTLESS_SCOPE else it.id },
-        )
-    }
-    LaunchedEffect(pageActive, configs, activeProject?.id, list.settings, list.backendRevision, activeServerId, projectless) {
-        if (!pageActive) return@LaunchedEffect
-        if (projectless || activeProject != null || activeServerId.isNotEmpty()) {
-            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before task config sync
-            configs.task.sync(if (projectless) null else activeProject?.id, list.settings, list.backendRevision, activeServerId)
-        }
-    }
+    ProjectHomeTaskSync(
+        configs = configs,
+        projectId = activeProject?.id,
+        projectSystem = activeProject?.system,
+        projectless = projectless,
+        settings = list.settings,
+        backendRevision = list.backendRevision,
+        activeServerId = activeServerId,
+    )
 
     // The place the scene and the folded top bar show (mobile.md §9.13).
     val serverName = activeServer?.name ?: selfServerName(list) ?: api?.baseUrl?.substringAfter("://")?.substringBefore('/')
@@ -643,7 +643,7 @@ private fun HomeContent(
     val dictation = rememberComposerDictation(store)
     val list by listState
     val scope = rememberCoroutineScope()
-    val pageActive = LocalPageActive.current
+    val pageVisibility = LocalPageVisibility.current
     val docked = assistant?.docked
     val modelAnchor = if (LocalTabletPanes.current != null) remember { PickerAnchor() } else null
     val targetApi = remember(api, activeServerId) { api?.forServer(activeServerId.ifEmpty { null }) }
@@ -652,7 +652,7 @@ private fun HomeContent(
     val draftId = assistant?.member?.let { "member:${it.id}" } ?: if (assistant != null) ASSISTANT_DRAFT_ID else HOME_DRAFT_ID
     val drafts = LocalComposerDrafts.current
     val draft = remember(drafts, draftId) { drafts?.draftFor(draftId) ?: ComposerDraft() }
-    val visit = remember(store, draft, target?.id, activeServerId, pageActive) { Any() }
+    val visit = remember(store, draft, target?.id, activeServerId) { Any() }
     val currentVisit by rememberUpdatedState(visit)
     var text by draft.text
     var attachments by draft.attachments
@@ -740,9 +740,6 @@ private fun HomeContent(
     // Nothing to switch, nothing to show: the row waits only on a list it cannot read yet.
     val extensionsListed = rememberExtensionsListed(extensions)
     val toolsShown = phonesShown || (extensions != null && extensionsListed != false)
-    LaunchedEffect(pageActive, config, target?.id, config.agent, config.profileId, catalogReady, activeServerId) {
-        if (pageActive && catalogReady) config.loadSlash(target?.id, activeServerId)
-    }
 
     val (picker, upload) = rememberComposerUploads(
         store, draft, target?.id, activeServerId,
@@ -756,31 +753,18 @@ private fun HomeContent(
     val uploading = upload != null
 
     // While the page shows an Agent that keeps a warm CLI (`supportsPrewarm`), one is held for its choice;
-    // skipped on linked servers (`ProjectHome.tsx:436`).
+    // skipped on linked servers (`ProjectHome.tsx:436`). Isolated so LocalPageActive flips never recompose HomeContent.
     val prewarm = remember { PrewarmLease() }
-    val prewarmHeld = remember { booleanArrayOf(false) }
-    val prewarmBody = if (!remoteServer && target != null && pageActive && assistant == null && config.capabilities?.supportsPrewarm == true) PrewarmBody(
-        projectId = target.id, backendId = config.backendId, backendProfileId = config.profileId,
-        model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
-        agentId = config.agent.takeIf { config.backendId == null },
-    ) else null
-    LaunchedEffect(api, prewarmBody) {
-        if (prewarmBody != null) {
-            prewarmHeld[0] = true
-            prewarm.hold(api, prewarmBody)
-        } else if (prewarmHeld[0]) {
-            prewarmHeld[0] = false
-            prewarm.close()
-        }
-    }
-    DisposableEffect(prewarm) {
-        onDispose {
-            if (prewarmHeld[0]) {
-                prewarmHeld[0] = false
-                prewarm.close()
-            }
-        }
-    }
+    HomeComposerActiveEffects(
+        api = api,
+        config = config,
+        targetId = target?.id,
+        catalogReady = catalogReady,
+        activeServerId = activeServerId,
+        remoteServer = remoteServer,
+        isAssistant = assistant != null,
+        prewarm = prewarm,
+    )
 
     val inlineLimit = stringResource(Res.string.composer_chat_attachment_limit)
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -815,7 +799,7 @@ private fun HomeContent(
         val model = config.model
         // Freeze picks and input before dispatch. Repeating this submission after restart uses the
         // saved session and command ids. A new prompt or a different project owns a different request.
-        fun stillHere() = scope.isActive && pageActive && visit === currentVisit
+        fun stillHere() = scope.isActive && pageVisibility?.active != false && visit === currentVisit
         creationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 drafts?.save(draftId, draft)
@@ -1209,3 +1193,73 @@ private val HOME_TILDE_PATTERN = Regex("^(/Users/[^/]+|(/[^/]+)?/home/[^/]+|/roo
 /** The web's `tildePath`, also covering Linux homes (`/home/x`, `/<mount>/home/x`, `/root`). */
 internal fun tildePath(path: String): String =
     path.replace(HOME_TILDE_PATTERN, "~")
+
+/** Syncs task defaults when ProjectHome becomes active without recomposing ProjectHome itself. */
+@Composable
+private fun ProjectHomeTaskSync(
+    configs: HomeConfigs,
+    projectId: String?,
+    projectSystem: String?,
+    projectless: Boolean,
+    settings: riffet.contracts.AppSettings?,
+    backendRevision: Long,
+    activeServerId: String,
+) {
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, configs, projectId, projectSystem, projectless) {
+        if (!pageActive) return@LaunchedEffect
+        configs.task.useServerScope(
+            if (projectless) ToolGroups.PROJECTLESS_SCOPE
+            else if (projectSystem == "task-workspace") ToolGroups.PROJECTLESS_SCOPE
+            else projectId,
+        )
+    }
+    LaunchedEffect(pageActive, configs, projectId, settings, backendRevision, activeServerId, projectless) {
+        if (!pageActive) return@LaunchedEffect
+        if (projectless || projectId != null || activeServerId.isNotEmpty()) {
+            androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame yield before task config sync
+            configs.task.sync(if (projectless) null else projectId, settings, backendRevision, activeServerId)
+        }
+    }
+}
+
+/** Runs slash-catalog fetch and CLI prewarm lease while HomeContent is active without recomposing it. */
+@Composable
+private fun HomeComposerActiveEffects(
+    api: RiffetApi?,
+    config: HomeConfig,
+    targetId: String?,
+    catalogReady: Boolean,
+    activeServerId: String,
+    remoteServer: Boolean,
+    isAssistant: Boolean,
+    prewarm: PrewarmLease,
+) {
+    val pageActive = LocalPageActive.current
+    LaunchedEffect(pageActive, config, targetId, config.agent, config.profileId, catalogReady, activeServerId) {
+        if (pageActive && catalogReady) config.loadSlash(targetId, activeServerId)
+    }
+    val prewarmHeld = remember { booleanArrayOf(false) }
+    val prewarmBody = if (!remoteServer && targetId != null && pageActive && !isAssistant && config.capabilities?.supportsPrewarm == true) PrewarmBody(
+        projectId = targetId, backendId = config.backendId, backendProfileId = config.profileId,
+        model = config.model.takeIf { it.isNotBlank() }, mode = config.mode, approval = config.approval,
+        agentId = config.agent.takeIf { config.backendId == null },
+    ) else null
+    LaunchedEffect(api, prewarmBody) {
+        if (prewarmBody != null) {
+            prewarmHeld[0] = true
+            prewarm.hold(api, prewarmBody)
+        } else if (prewarmHeld[0]) {
+            prewarmHeld[0] = false
+            prewarm.close()
+        }
+    }
+    DisposableEffect(prewarm) {
+        onDispose {
+            if (prewarmHeld[0]) {
+                prewarmHeld[0] = false
+                prewarm.close()
+            }
+        }
+    }
+}

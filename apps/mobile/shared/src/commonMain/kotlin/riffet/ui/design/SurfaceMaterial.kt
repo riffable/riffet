@@ -232,6 +232,10 @@ internal fun Modifier.riffetMaterialSource(
 ): Modifier {
     val environment = LocalMaterial.current
     if (environment.material == SurfaceMaterial.SOLID || environment.recorded) return this
+    val liveMaterial = LocalTempoCapabilities.current.isAllowed(TempoCapability.LIVE_MATERIAL)
+    if (!liveMaterial) {
+        return if (background == null) this else background(background.copy(alpha = 1f))
+    }
     // Never record a WebView's draw functor. Parking removes demand without rebuilding the layout.
     val recording = enabled && (capture == null || capture.platformViews == 0)
     val source = then(SourceRegistrationElement(environment.sources, recording))
@@ -409,6 +413,17 @@ internal fun Modifier.riffetMaterial(
     val tintBase = if (role == MaterialRole.COMPOSER) {
         if (navigation.cardSurface) surfaces.card else surfaces.navigation
     } else if (background.alpha == 0f) surfaces.floating else background.copy(alpha = 1f)
+    // Main-flow-first deferral: skip HazeEffectNode registration & RenderEffect blur while Tempo
+    // gates off LIVE_MATERIAL (cold start frame 1, active full-screen tab swipe, severe thermal).
+    // Paint the matching clipped surface fill so geometry and colour stay continuous without flash.
+    if (!LocalTempoCapabilities.current.isAllowed(TempoCapability.LIVE_MATERIAL)) {
+        val fallback = when {
+            continuous -> tintBase.copy(alpha = 0.96f)
+            role == MaterialRole.COMPOSER -> tintBase
+            else -> background
+        }
+        return clip(shape).background(fallback, shape)
+    }
     val islandColors = LocalRiffetColors.current
     val islandInk = islandColors.fg
     val secondaryInk = islandColors.fg3
@@ -507,3 +522,19 @@ internal fun Modifier.riffetMaterial(
     return base.hazeGlass(input, glass, performanceMode = performance, interactionSource = interactionSource,
         interactionTransformTarget = GlassTransformTarget.MaterialOnly)
 }
+
+/**
+ * Isolated backdrop leaf that reacts to [TempoCapability.LIVE_MATERIAL] without recomposing
+ * sibling controls or enclosing `SubcomposeLayout`s.
+ */
+@Composable
+internal fun RiffetMaterialBackdrop(
+    role: MaterialRole,
+    shape: Shape,
+    background: Color,
+    modifier: Modifier = Modifier,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    Box(modifier.riffetMaterial(role, shape, background, interactionSource))
+}
+

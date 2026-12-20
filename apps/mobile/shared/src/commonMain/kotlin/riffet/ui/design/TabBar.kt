@@ -81,9 +81,11 @@ internal val DesignMetrics.composerBottomGap: Dp get() = maxOf(12.dp, tabBarBott
 internal val DesignMetrics.tabDockBottomPadding: Dp
     get() = (tabBarGap + (tabBarPanelHeight - tabDockSize) / 2 - composerBottomGap).coerceAtLeast(0.dp)
 
-/** Active row width (interpolated between full and merged), written by outer Measure and read in the same pass. */
+/** Row widths written by outer Measure and interpolated by merge() in Placement/Draw without re-measuring. */
 private class BarGeometry {
-    var activeFull = 0
+    var fullWidth = 0
+    var mergedWidth = 0
+    fun activeFull(merge: Float): Float = lerp(fullWidth.toFloat(), mergedWidth.toFloat(), merge)
 }
 
 /**
@@ -142,27 +144,21 @@ internal fun RiffetTabBar(
     val elsewhere = items.sumOf { it.badge } - (items.getOrNull(selected)?.badge ?: 0)
     Layout(
         content = {
-            Box(Modifier
-                // The island's own surface, given up to the card it merges into. The alpha goes on each draw rather than
-                // on an offscreen buffer: a buffer is only as big as the island, and while the merge is partial it cut the
-                // island's shadow into a rectangle.
-                .graphicsLayer {
-                    alpha = 1f - merge()
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                }
-                .floatingShadow(panelShape, outlined = false)
-                .clip(panelShape)
-                // Without a backdrop material the island is solid: a translucent fill would only grey what is under it.
-                .riffetMaterial(MaterialRole.NAVIGATION, panelShape, when {
+            TabBarBackdrop(
+                panelShape = panelShape,
+                merge = merge,
+                color = when {
                     recipe.cardSurface -> s.card
                     !backdropEnabled -> s.floating
                     else -> s.navigation
-                }))
+                },
+            )
             Box(Modifier
                 .clip(panelShape)
                 // One face for the whole bar: it travels to the chosen destination purely in Draw phase.
                 .drawBehind {
-                    val activeFull = geometry.activeFull.toFloat()
+                    val m = merge().coerceIn(0f, 1f)
+                    val activeFull = geometry.activeFull(m)
                     if (activeFull <= 0f || items.isEmpty()) return@drawBehind
                     val t = fold().coerceIn(0f, 1f)
                     val slot = activeFull / items.size
@@ -173,8 +169,9 @@ internal fun RiffetTabBar(
                         val centre = if (layoutDirection == LayoutDirection.Rtl) activeFull - leading else leading
                         (centre - size.width / 2f) * t
                     } else 0f
+                    val insetOffset = if (t == 0f) (size.width - activeFull) / 2f else 0f
                     val start = slot * p
-                    val x = (if (layoutDirection == LayoutDirection.Rtl) activeFull - start - slot else start) - shift
+                    val x = insetOffset + (if (layoutDirection == LayoutDirection.Rtl) activeFull - start - slot else start) - shift
                     drawRoundRect(
                         color = face.value,
                         topLeft = Offset(x + faceInset, faceInset),
@@ -182,8 +179,7 @@ internal fun RiffetTabBar(
                         cornerRadius = CornerRadius(size.height / 2f),
                     )
                 }) {
-                // Items are measured at the active slot width so hit targets, ripples and focus outlines
-                // align pixel-for-pixel with the pill; pill() is read only in Placement when folding.
+                // Items are measured once at the unmerged slot width; merge() and pill() are read only in Placement.
                 Layout(
                     content = {
                         RiffetMaterialContent {
@@ -238,22 +234,25 @@ internal fun RiffetTabBar(
                     modifier = Modifier.fillMaxSize().selectableGroup(),
                 ) { itemMeasurables, itemConstraints ->
                     val count = itemMeasurables.size.coerceAtLeast(1)
-                    val activeFull = geometry.activeFull.takeIf { it > 0 } ?: itemConstraints.maxWidth
-                    val itemWidth = (activeFull.toFloat() / count).roundToInt().coerceAtLeast(0)
+                    val measureFull = geometry.fullWidth.takeIf { it > 0 } ?: itemConstraints.maxWidth
+                    val itemWidth = (measureFull.toFloat() / count).roundToInt().coerceAtLeast(0)
                     val itemHeight = itemConstraints.maxHeight
                     val placeables = itemMeasurables.map { it.measure(Constraints.fixed(itemWidth, itemHeight)) }
                     layout(itemConstraints.maxWidth, itemHeight) {
-                        val slot = activeFull.toFloat() / count
+                        val m = merge().coerceIn(0f, 1f)
+                        val activeFull = geometry.activeFull(m).takeIf { it > 0f } ?: itemConstraints.maxWidth.toFloat()
+                        val slot = activeFull / count
                         val t = fold().coerceIn(0f, 1f)
                         val shift = if (t > 0f) {
                             val leading = slot * pill() + slot / 2f
                             val centre = if (layoutDirection == LayoutDirection.Rtl) activeFull - leading else leading
                             (centre - itemConstraints.maxWidth / 2f) * t
                         } else 0f
+                        val insetOffset = if (t == 0f) (itemConstraints.maxWidth - activeFull) / 2f else 0f
                         placeables.forEachIndexed { index, placeable ->
                             val itemLeading = slot * index + slot / 2f
                             val itemCenter = if (layoutDirection == LayoutDirection.Rtl) activeFull - itemLeading else itemLeading
-                            val itemX = (itemCenter - shift - placeable.width / 2f).roundToInt()
+                            val itemX = (insetOffset + itemCenter - shift - placeable.width / 2f).roundToInt()
                             placeable.place(itemX, 0)
                         }
                     }
@@ -313,21 +312,47 @@ internal fun RiffetTabBar(
         val width = lerp(full, disc, t)
         val panelHeight = lerp(height, disc, t)
         // Merged, the row spreads over the card's width, the page inset on each side.
+        // When unfolded (t == 0f), merge() is read only in Placement/Draw so swiping across merged
+        // and unmerged tabs never re-measures the bar or its 4 tab items.
         val inset = metrics.pageInset.roundToPx()
-        val m = merge().coerceIn(0f, 1f)
         val merged = (constraints.maxWidth - 2 * inset).coerceAtLeast(0)
-        val span = lerp(width, merged, m)
-        geometry.activeFull = lerp(full, merged, m)
+        geometry.fullWidth = full
+        geometry.mergedWidth = merged
+        val panelWidth = if (t > 0f) lerp(width, merged, merge().coerceIn(0f, 1f)) else maxOf(full, merged)
         val surface = measurables[0].measure(Constraints.fixed(width, panelHeight))
-        val panel = measurables[1].measure(Constraints.fixed(span, panelHeight))
+        val panel = measurables[1].measure(Constraints.fixed(panelWidth, panelHeight))
         val badge = measurables[2].measure(Constraints())
         layout(constraints.maxWidth, height) {
             val docked = if (layoutDirection == LayoutDirection.Rtl) constraints.maxWidth - inset - disc else inset
             val x = lerp((constraints.maxWidth - full) / 2, docked, t)
             val y = (height - panelHeight) / 2
             surface.place(x, y)
-            panel.place(lerp(x, inset, m), y)
+            val panelX = if (t > 0f) lerp(x, inset, merge().coerceIn(0f, 1f)) else (constraints.maxWidth - panelWidth) / 2
+            panel.place(panelX, y)
             badge.place(x + width - badge.width * 3 / 4, y - badge.height / 4)
         }
     }
+}
+
+/** Isolated tab bar backdrop so Tempo's LIVE_MATERIAL toggles never recompose RiffetTabBar or its items. */
+@Composable
+private fun TabBarBackdrop(
+    panelShape: RoundedCornerShape,
+    merge: () -> Float,
+    color: androidx.compose.ui.graphics.Color,
+) {
+    Box(
+        Modifier
+            // The island's own surface, given up to the card it merges into. The alpha goes on each draw rather than
+            // on an offscreen buffer: a buffer is only as big as the island, and while the merge is partial it cut the
+            // island's shadow into a rectangle.
+            .graphicsLayer {
+                alpha = 1f - merge()
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            .floatingShadow(panelShape, outlined = false)
+            .clip(panelShape)
+            // Without a backdrop material the island is solid: a translucent fill would only grey what is under it.
+            .riffetMaterial(MaterialRole.NAVIGATION, panelShape, color),
+    )
 }

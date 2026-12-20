@@ -361,13 +361,8 @@ fun SessionScreen(
 
     // A live `session` frame updates the session in place; fall back to the host's copy until then.
     val current = selected?.takeIf { it.id == session.id } ?: session
-    // On screen in the foreground (resumed, the top page, the window focused): what arrives is seen, on every device.
-    val shown = visualWorkActive()
-    DisposableEffect(store, current.id, shown, onReading) {
-        val stop = if (shown) onReading(current.id) else null
-        onDispose { stop?.invoke() }
-    }
-    LaunchedEffect(store, current.id, current.lastActivityAt, shown) { if (shown) store.markSeen(current.id) }
+    // Isolated in a leaf scope so tab visibility flips never recompose the entire SessionScreen.
+    SessionReadingEffect(store, current.id, current.lastActivityAt, onReading)
     // What the reader last picked: a model or parameter change shows at once, before the server answers.
     val detail = controller?.state?.collectAsState()?.value
     val intended = detail?.intended(current) ?: current
@@ -1033,23 +1028,30 @@ fun SessionScreen(
                 // browser does; the composer dock keeps its own taps (`keepsFocusOnTap`).
                 .blurOnTap(),
         ) {
-            RiffetPageScaffold(
-                modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
-                    if (priorViewport[0] != viewportKey) {
-                        priorViewport[0] = viewportKey
+            val latestViewportKey = rememberUpdatedState(viewportKey)
+            val latestSheet = rememberUpdatedState(sheet)
+            val latestLayout = rememberUpdatedState(layout)
+            val scaffoldModifier = remember(priorViewport, follow, listState) {
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val currentViewport = latestViewportKey.value
+                    if (priorViewport[0] != currentViewport) {
+                        priorViewport[0] = currentViewport
                         Snapshot.withoutReadObservation {
-                            if (!follow.following || sheet != null) {
+                            if (!follow.following || latestSheet.value != null) {
                                 val index = listState.firstVisibleItemIndex
                                 val offset = listState.firstVisibleItemScrollOffset
                                 val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
-                                val anchor = layout.entries.indexOfFirst { it.key == key }
+                                val anchor = latestLayout.value.entries.indexOfFirst { it.key == key }
                                 if (anchor >= 0) listState.requestScrollToItem(anchor, offset)
                             }
                         }
                     }
                     val viewport = measurable.measure(constraints)
                     layout(viewport.width, viewport.height) { viewport.place(0, 0) }
-                },
+                }
+            }
+            RiffetPageScaffold(
+                modifier = scaffoldModifier,
                 floatingBottomBar = true,
                 scrollAway = scrollAway,
                 bottomBarScrollsAway = true,
@@ -2056,5 +2058,23 @@ private fun ComposerStays(scrollAway: riffet.ui.page.ScrollAway, holding: Boolea
     DisposableEffect(scrollAway, key, shown && holding) {
         scrollAway.pin(key, shown && holding)
         onDispose { scrollAway.pin(key, false) }
+    }
+}
+
+/** Tracks active foreground reading and seen-marking without tying SessionScreen's root to LocalPageActive. */
+@Composable
+private fun SessionReadingEffect(
+    store: SessionStore,
+    sessionId: String,
+    lastActivityAt: String?,
+    onReading: (String) -> () -> Unit,
+) {
+    val shown = visualWorkActive()
+    DisposableEffect(store, sessionId, shown, onReading) {
+        val stop = if (shown) onReading(sessionId) else null
+        onDispose { stop?.invoke() }
+    }
+    LaunchedEffect(store, sessionId, lastActivityAt, shown) {
+        if (shown) store.markSeen(sessionId)
     }
 }

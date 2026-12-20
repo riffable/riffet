@@ -284,6 +284,7 @@ fun RiffetApp(
                 LocalPageBackDispatcher provides navigation.backDispatcher,
                 riffet.ui.theme.LocalWarmupAllowed provides remember(load) { { load.canWarm } },
                 riffet.ui.theme.LocalTabSwitching provides remember(load) { { load.tabSwitching } },
+                riffet.ui.design.LocalTempoCapabilities provides load.capabilities,
                 // 文字大小 rides on the system's own font scale, so every `sp` in the app follows it.
                 LocalDensity provides Density(density.density, density.fontScale * display.textSize.scale),
             ) {
@@ -314,10 +315,8 @@ fun RiffetApp(
                     Box(modifier = Modifier.fillMaxSize().horizontalSwipeArbiter().padding(insets).consumeWindowInsets(insets)) {
                       CompositionLocalProvider(LocalPageCoversBars provides true, LocalWorkbenchInsets provides insets) {
                         // Keep a stable backdrop under the system bars while page alpha layers clip
-                        // their overflow during transitions. This source is a sibling of all surfaces.
-                        Box(Modifier.matchParentSize().coverSystemBars().riffetMaterialSource(key = origin)) {
-                            riffet.ui.theme.AppearanceBackdrop(Modifier.matchParentSize())
-                        }
+                        // their overflow during transitions. Isolated so LIVE_MATERIAL flips never recompose RiffetApp.
+                        RootMaterialBackdrop(origin = origin, modifier = Modifier.matchParentSize())
                         if (onboardingStage >= 0) Box(Modifier.fillMaxSize().keyboardPadding()) {
                             if (navigation.pairingRequested) {
                                 PairingScreen(connection = connection, onPaired = paired, initialAddress = navigation.pairingAddress.orEmpty(), startWithScan = navigation.pairingScan, operationScope = connectionScope, connectionOperation = navigation.connectionOperation, onCancel = { navigation.pairingRequested = false })
@@ -791,6 +790,14 @@ private fun serverPreferences(preferences: AppPreferences, origin: String?): App
         override fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
         override fun string(key: String) = preferences.string(if (key in serverScopedKeys) prefix + key else key)
         override fun setString(key: String, value: String?) = preferences.setString(if (key in serverScopedKeys) prefix + key else key, value)
+    }
+}
+
+/** Isolated wallpaper backdrop source so Tempo's LIVE_MATERIAL toggles never recompose RiffetApp. */
+@Composable
+private fun RootMaterialBackdrop(origin: String?, modifier: Modifier = Modifier) {
+    Box(modifier.coverSystemBars().riffetMaterialSource(key = origin)) {
+        riffet.ui.theme.AppearanceBackdrop(Modifier.matchParentSize())
     }
 }
 

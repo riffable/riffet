@@ -28,6 +28,7 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 - 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
 - 页面结构、重组与帧预算受 `pnpm check:compose` 与 `pnpm check:perf` 约束；新页面按页面类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 的控件，不写一次性控件。
 - 底栏用 `RiffetRetainedTabPager` 非对称常驻。`LocalPageVisibility` 和 `collectAsStateWhileShown()` 隔离切 Tab 重组。
+- 非主流程视觉增强与重型次级子树（实时毛玻璃 `LIVE_MATERIAL`、后台预热 `BACKGROUND_WARMUP`、未水合页签首次滑入 `DEFERRED_CONTENT`）走 `src/commonMain/kotlin/riffet/ui/design/DeferredCapability.kt#TempoCapabilities` / `TempoDeferred` 门控；材质修饰符隔离在 `RiffetMaterialBackdrop` 等独立叶子内，禁止挂在 `SubcomposeLayout` 或整屏根作用域上。
 - `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
 - 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
 - 图标与主题表由脚本生成。
