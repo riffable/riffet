@@ -285,7 +285,9 @@ internal fun SettingsScreen(
                 onOpenBenchmark = { pages.push(SettingsPageRoute.TerminalBench) },
             ) else if (route.section == SettingsSection.SERVICE) ServiceStatusPage(
                 api, controller, route.section.label, back, sectionSearchTarget(route.searchTargetId),
-            ) else {
+            ) else if (route.section == SettingsSection.NETWORK_CHANNELS) NetworkChannelsPage(back) {
+                pages.push(SettingsPageRoute.NetworkChannel(it.id))
+            } else {
                 val section = route.section
                 val auxiliaryOptions = if (section == SettingsSection.AUXILIARY) {
                     rememberAuxiliaryModelOptions(api)
@@ -324,7 +326,6 @@ internal fun SettingsScreen(
                         SettingsSection.PLUGINS -> Unit
                         SettingsSection.DEVICES -> DevicesSection(api) { pages.push(SettingsPageRoute.WirelessDebugging) }
                         SettingsSection.CONNECTION -> {
-                            NetworkChannelsSection { channel -> pages.push(SettingsPageRoute.NetworkChannel(channel.id)) }
                             PairedServersSection(
                                 connection = connection,
                                 onPaired = onPaired,
@@ -337,6 +338,7 @@ internal fun SettingsScreen(
                             LinkedServersSection(api)
                             ConnectedDevicesSection(api) { pages.push(SettingsPageRoute.PairDevice) }
                         }
+                        SettingsSection.NETWORK_CHANNELS -> Unit
                         SettingsSection.SERVICE -> Unit
                         SettingsSection.DIAGNOSTICS -> Unit
                         SettingsSection.ABOUT -> Unit

@@ -58,6 +58,7 @@ private val sectionAliases = mapOf(
     SettingsSection.TASK_BOARD to "task board work items composer sessions default agent model renwu kanban",
     SettingsSection.ASSISTANT to "team packs delegations 团队 能力包 委托 tuandui nenglibao weituo",
     SettingsSection.CONNECTION to "connection access server servers devices pairing 连接与访问 服务器 配对 lianjie yu fangwen fuwuqi yu shebei peidui ljyfw fwqysb",
+    SettingsSection.NETWORK_CHANNELS to "network channel tunnel proxy vpn 网络通道 隧道 代理 wangluo tongdao suidao daili wltd",
     SettingsSection.SERVICE to "service status reclaim cpu memory fuwu zhuangtai huishou neicun",
     SettingsSection.DIAGNOSTICS to "diagnostics logs environment benchmark zhenduan rizhi huanjing",
     SettingsSection.ABOUT to "about version license guanyu banben xukezheng",

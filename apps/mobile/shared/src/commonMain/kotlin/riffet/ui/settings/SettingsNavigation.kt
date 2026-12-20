@@ -79,6 +79,7 @@ internal enum class SettingsSection(
     PLUGINS(Res.string.plugins_title, SettingsGroupKey.FEATURES, RiffetIcons.LayoutGrid),
     FILES(Res.string.settings_extra_section_files, SettingsGroupKey.FEATURES, RiffetIcons.FilePenLine, true),
     CONNECTION(Res.string.settings_connection_access, SettingsGroupKey.CONNECTION, RiffetIcons.Wifi),
+    NETWORK_CHANNELS(Res.string.settings_network_capability, SettingsGroupKey.CONNECTION, RiffetIcons.Shield),
     DEVICES(Res.string.settings_extra_section_devices, SettingsGroupKey.CONNECTION, RiffetIcons.Smartphone),
     SERVICE(Res.string.settings_extra_section_service, SettingsGroupKey.CONNECTION, RiffetIcons.Activity),
     DIAGNOSTICS(Res.string.settings_extra_section_diagnostics, SettingsGroupKey.SUPPORT, RiffetIcons.Bug),
@@ -93,6 +94,7 @@ internal enum class SettingsSection(
     val available: Boolean get() = when (this) {
         LANGUAGE -> appLanguageSupported
         NOTIFICATIONS -> NativeFeature.ALERTS.supported || NativeFeature.BACKGROUND_WATCH.supported
+        NETWORK_CHANNELS -> riffet.netcap.NetworkChannels.all.isNotEmpty()
         else -> true
     }
 }
@@ -104,9 +106,8 @@ internal fun appLanguageLabel(language: AppLanguage): String = stringResource(wh
     AppLanguage.ENGLISH -> Res.string.settings_language_english
 })
 
-internal val availableSectionGroups: List<Pair<SettingsGroupKey, List<SettingsSection>>> by lazy {
-    SettingsSection.entries.filter { it.available }.groupBy { it.group }.toList()
-}
+internal val availableSectionGroups: List<Pair<SettingsGroupKey, List<SettingsSection>>>
+    get() = SettingsSection.entries.filter { it.available }.groupBy { it.group }.toList()
 
 /**
  * The settings home's rows (mobile.md §2.4「设置首页」), group by group. A row's value says what is set in words a
@@ -252,6 +253,7 @@ private fun SettingsSectionGroup(
                         SettingsSection.MOTION -> pageAnimationLabel(display.pageAnimation)
                         SettingsSection.ABOUT -> updateSummary()
                         SettingsSection.CONNECTION -> server
+                        SettingsSection.NETWORK_CHANNELS -> networkChannelsSummary()
                         SettingsSection.DEVICES -> if (DeviceControl.platform != null && deviceAllowed) stringResource(Res.string.settings_allowed) else ""
                         else -> ""
                     }

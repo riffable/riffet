@@ -29,6 +29,7 @@ import riffet_mobile.shared.generated.resources.settings_title
 private sealed interface LocalSettingsRoute {
     data object Home : LocalSettingsRoute
     data class Section(val section: SettingsSection) : LocalSettingsRoute
+    data class NetworkChannel(val channelId: String) : LocalSettingsRoute
     data object TerminalBench : LocalSettingsRoute
 }
 
@@ -65,6 +66,9 @@ internal fun LocalSettingsScreen(
                 if (section == SettingsSection.APPEARANCE) AppearancePage(
                     section.label, back, null, themes, themeId, onThemeIdChange,
                 ) else if (section == SettingsSection.ABOUT) AppAboutPage(section.label, back)
+                else if (section == SettingsSection.NETWORK_CHANNELS) NetworkChannelsPage(back) {
+                    pages.push(LocalSettingsRoute.NetworkChannel(it.id))
+                }
                 else SettingsPage(section.label, back) {
                     when {
                         section.needsServer -> NeedsServerState(onConnect = { setup?.showSetup?.invoke() }, fill = false)
@@ -88,6 +92,14 @@ internal fun LocalSettingsScreen(
                             )
                         }
                     }
+                }
+            }
+            is LocalSettingsRoute.NetworkChannel -> {
+                val channel = riffet.netcap.NetworkChannels.find(route.channelId)
+                if (channel != null) {
+                    SettingsPage(channel.title, back) { channel.Content(onBack = back) }
+                } else {
+                    androidx.compose.runtime.LaunchedEffect(route.channelId) { back() }
                 }
             }
             LocalSettingsRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
