@@ -38,6 +38,7 @@ struct Scope {
 
 impl Scope {
     fn new(root: PathBuf, state_dir: Option<&Path>, git: crate::trigram::GitInfo) -> Self {
+        let root = crate::paths::canonicalize_best_effort(&root);
         let excluded_state = state_dir
             .map(crate::paths::canonicalize_best_effort)
             .filter(|state| state.starts_with(&root) && state != &root);
@@ -153,8 +154,9 @@ mod tests {
 
     #[test]
     fn file_metadata_and_invalidation_flags_preserve_coverage_boundaries() {
-        let root =
-            std::env::temp_dir().join(format!("riffet-test-event-scope-{}", std::process::id()));
+        let root = crate::paths::canonicalize_best_effort(
+            &std::env::temp_dir().join(format!("riffet-test-event-scope-{}", std::process::id())),
+        );
         let mut scope = Scope::new(
             root.clone(),
             Some(&root.join(".state")),
