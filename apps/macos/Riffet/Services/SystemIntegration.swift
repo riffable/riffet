@@ -109,7 +109,7 @@ enum URLRouter {
                     WindowRouter.shared.showMain()
                     workbench.sharedSkipped = skipped
                     workbench.showHome(projectId: project.id)
-                    UserDefaults.standard.set(prompt, forKey: "riffet.draft.home")
+                    AppStateDefaults.set(prompt, forKey: "riffet.draft.home")
                 } else {
                     QuickPrompt.show(prefill: prompt, skipped: skipped)
                 }

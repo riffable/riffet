@@ -21,7 +21,7 @@ enum RememberedAgentMentionStore {
     }
 
     private static func readModelEntries() -> [(key: String, value: Choice)] {
-        guard let data = UserDefaults.standard.data(forKey: modelKey),
+        guard let data = AppStateDefaults.data(forKey: modelKey),
               let decoded = try? JSONDecoder().decode([StoredChoice].self, from: data) else { return [] }
         return decoded.map { ($0.key, Choice(backendProfileId: $0.backendProfileId, model: $0.model)) }
     }
@@ -63,19 +63,19 @@ enum RememberedAgentMentionStore {
         if entries.count > modelCap { entries = Array(entries.suffix(modelCap)) }
         let payload = entries.map { StoredChoice(key: $0.key, backendProfileId: $0.value.backendProfileId, model: $0.value.model) }
         if let data = try? JSONEncoder().encode(payload) {
-            UserDefaults.standard.set(data, forKey: modelKey)
+            AppStateDefaults.set(data, forKey: modelKey)
         }
     }
 
     static func recentKeys(serverKey: String) -> [String] {
-        UserDefaults.standard.stringArray(forKey: "\(recentKey)|\(serverKey)") ?? []
+        AppStateDefaults.stringArray(forKey: "\(recentKey)|\(serverKey)") ?? []
     }
 
     static func recordRecent(serverKey: String, key: String) {
         var list = recentKeys(serverKey: serverKey).filter { $0 != key }
         list.insert(key, at: 0)
         if list.count > recentCap { list = Array(list.prefix(recentCap)) }
-        UserDefaults.standard.set(list, forKey: "\(recentKey)|\(serverKey)")
+        AppStateDefaults.set(list, forKey: "\(recentKey)|\(serverKey)")
     }
 }
 

@@ -251,6 +251,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let fresh: Bool
         let hasInteraction: Bool
         let interactionHeight: CGFloat
+        let toolMemo: ToolPresentationMemo
     }
 
     private struct BuildOutput: @unchecked Sendable {
@@ -276,11 +277,15 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     private let scrollView = TranscriptScrollView()
     private let table = TranscriptTable()
+    private let layoutWorker = TranscriptLayoutWorker()
+    private let toolMemo = ToolPresentationMemo()
     private var entries: [Entry] = []
     private var feed: TranscriptFeed?
     private var style: TranscriptStyle
     private var building = false
     private var dirty = false
+    private var deferredBuild = false
+    private var deferredBuildTimer: DispatchWorkItem?
     private var revealed = false
     /// Set a moment after the first reveal; see [prefetchWhenIdle].
     private var idle = false
@@ -375,6 +380,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
+        layoutWorker.stop()
+        deferredBuildTimer?.cancel()
         observers.forEach(NotificationCenter.default.removeObserver)
         clock?.invalidate()
         settleTimer?.invalidate()
@@ -482,8 +489,11 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         })
         observers.append(center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scrollView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.userScrolling = true
-                self?.pendingFind = nil
+                guard let self else { return }
+                self.userScrolling = true
+                self.pendingFind = nil
+                self.setHoverTarget(nil)
+                self.showTip(nil, for: nil)
             }
         })
         observers.append(center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scrollView, queue: .main) { [weak self] _ in
@@ -553,9 +563,21 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private func accept(_ next: TranscriptFeed?) {
         guard let next else { return }
         if let feed, feed.same(as: next) { return }
+        let previous = feed
         feed = next
         if style.hidden != next.hidden { style.hidden = next.hidden }
-        requestBuild()
+        // Priority transitions (first load, history page, turn start/stop, stop confirmation, failure
+        // or blockage changes) apply immediately even mid-scroll; routine streaming deltas coalesce
+        // while the user is actively scrolling (aligned with Android §2.3 / iOS §2.19).
+        let immediate = previous == nil
+            || previous?.older != next.older
+            || previous?.sessionWorking != next.sessionWorking
+            || next.working?.stopping == true
+            || previous?.failureActions != next.failureActions
+            || previous?.blockageNoticeRunId != next.blockageNoticeRunId
+            || previous?.messageCheckRunId != next.messageCheckRunId
+            || previous?.unconfirmedStopTarget != next.unconfirmedStopTarget
+        requestBuild(immediate: immediate)
     }
 
     private var styleSignature = ""
@@ -584,7 +606,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                 updateInteractionRowHeight(host.measureHeight(for: width))
             }
         }
-        requestBuild()
+        requestBuild(immediate: true)
     }
 
     private func columnWidth(for width: CGFloat) -> CGFloat { max(0, min(style.column, width - style.gutter * 2)) }
@@ -610,7 +632,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             if hasInteraction, let host = interactionHost, targetColumn > 0 {
                 updateInteractionRowHeight(host.measureHeight(for: targetColumn))
             }
-            requestBuild()
+            requestBuild(immediate: true)
         }
     }
 
@@ -668,7 +690,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             interactionRevision = nil
             interactionModel?.interaction = nil
             if showsChrome { interactionPill.setShown(false) }
-            requestBuild()
+            requestBuild(immediate: true)
             return
         }
         let targetWidth: CGFloat = {
@@ -840,8 +862,23 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     // MARK: Building
 
-    private func requestBuild() {
+    private func requestBuild(immediate: Bool = false) {
         guard feed != nil else { return }
+        if !immediate, userScrolling, revealed, !entries.isEmpty, pendingFocus == nil, pendingFind == nil {
+            deferredBuild = true
+            if deferredBuildTimer == nil {
+                let delay = Double(BudgetsKt.IOS_SCROLL_REFRESH_MAX_MS) / 1000.0
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated { self?.flushDeferredBuild() }
+                }
+                deferredBuildTimer = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            }
+            return
+        }
+        deferredBuild = false
+        deferredBuildTimer?.cancel()
+        deferredBuildTimer = nil
         if building {
             dirty = true
             return
@@ -849,16 +886,17 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         startBuild()
     }
 
-    /// Runs one layout pass off the main thread. Dispatch's worker threads have a 512 KiB stack,
-    /// and a Debug build's layout frames are large enough (a tool's code block alone asks for
-    /// ~64 KiB) that a big transcript can walk off it; a dedicated thread gets a bigger stack.
-    /// Passes never overlap (`building`), so one thread per pass is enough.
+    private func flushDeferredBuild() {
+        deferredBuildTimer?.cancel()
+        deferredBuildTimer = nil
+        guard deferredBuild else { return }
+        deferredBuild = false
+        requestBuild(immediate: true)
+    }
+
+    /// Runs one layout pass on the reusable 4 MiB-stack layout thread. Passes never overlap (`building`).
     private func runLayout(_ work: @escaping @Sendable () -> Void) {
-        let thread = Thread(block: work)
-        thread.name = "io.github.riffable.transcript.layout"
-        thread.stackSize = 4 * 1024 * 1024
-        thread.qualityOfService = .userInitiated
-        thread.start()
+        layoutWorker.submit(work)
     }
 
     private func startBuild() {
@@ -888,7 +926,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             feed: feed, width: column, viewport: scrollView.contentView.bounds.height, style: style, ui: ui,
             previous: previous, byIdentity: byIdentity, priority: visible.union(restoring),
             reading: reading, refresh: refresh, tail: benchTail, fresh: entries.isEmpty,
-            hasInteraction: hasInteraction, interactionHeight: interactionHeight
+            hasInteraction: hasInteraction, interactionHeight: interactionHeight, toolMemo: toolMemo
         )
         runLayout {
             let output = Perf.measure("transcript.build") { Self.build(input) }
@@ -970,7 +1008,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             Self.layoutKey(key: item.key, source: item.source, identity: item.identity, width: input.width, style: input.style, ui: input.ui, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, callStateKey: callStateKey, refresh: input.refresh)
         }
 
-        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, callContext: feed.callContext)
+        input.toolMemo.beginPass()
+        var builder = RowBuilder(style: input.style, width: input.width, ui: input.ui, root: feed.root, projectId: feed.projectId, stale: stale, suppressesHeldFooter: feed.suppressesHeldFooter, supportsRecovery: feed.supportsRecovery, failureActions: feed.failureActions, blockageNoticeRunId: feed.blockageNoticeRunId, messageCheckRunId: feed.messageCheckRunId, messageCheckLabel: feed.messageCheckLabel, unconfirmedStopTarget: feed.unconfirmedStopTarget, callContext: feed.callContext, toolMemo: input.toolMemo)
         var result = [Entry?](repeating: nil, count: sources.count)
         var todo: [Int] = []
         for (index, item) in sources.enumerated() {
@@ -1007,6 +1046,21 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             builtHeight += layout.height
             result[index] = Entry(key: item.key, source: item.source, identity: item.identity, layout: layout, layoutKey: layoutKey(item), height: layout.height)
         }
+        var activeToolIds: Set<ObjectIdentifier>?
+        if complete {
+            var live = Set<ObjectIdentifier>()
+            for row in data.rows {
+                if let single = row as? TimelineRowSingle, let tool = single.item as? TimelineItemTool {
+                    live.insert(ObjectIdentifier(tool))
+                } else if let process = row as? TimelineRowProcess {
+                    for item in process.items {
+                        if let tool = item as? TimelineItemTool { live.insert(ObjectIdentifier(tool)) }
+                    }
+                }
+            }
+            activeToolIds = live
+        }
+        input.toolMemo.finishPass(activeToolIds: activeToolIds)
         return BuildOutput(entries: result.compactMap { $0 }, tokens: tokens, turns: data.turns, flags: data.flags, held: held, complete: complete, input: input)
     }
 
@@ -1028,12 +1082,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             readsStale = (row as? TimelineRowSingle)?.item is TimelineItemTool
             if let single = row as? TimelineRowSingle {
                 unconfirmedStop = turnMatchesStopTarget(single.turnKey, target: unconfirmedStopTarget)
-                if let tool = single.item as? TimelineItemTool, isAgentCallToolItem(item: tool) {
+                if callStateKey != nil, let tool = single.item as? TimelineItemTool, isAgentCallToolItem(item: tool) {
                     rowCallKey = callStateKey
                 }
             } else if let process = row as? TimelineRowProcess {
                 unconfirmedStop = turnMatchesStopTarget(process.turnKey, target: unconfirmedStopTarget)
-                if process.items.contains(where: { ($0 as? TimelineItemTool).map { isAgentCallToolItem(item: $0) } == true }) {
+                if callStateKey != nil, process.items.contains(where: { ($0 as? TimelineItemTool).map { isAgentCallToolItem(item: $0) } == true }) {
                     rowCallKey = callStateKey
                 }
             }
@@ -1277,7 +1331,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         var entry = entries[row]
         if entry.layout == nil {
             // Scrolled to a row the background has not reached: lay it out now.
-            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext())
+            var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext(), toolMemo: toolMemo)
             let layout = Perf.measure("transcript.layoutSync") { builder.build(entry.source, key: entry.key) }
             let estimated = entry.height
             entry = Entry(key: entry.key, source: entry.source, identity: entry.identity, layout: layout, layoutKey: currentKey(entry), height: layout.height)
@@ -1675,7 +1729,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private func relayout(_ index: Int) {
         let entry = entries[index]
         if building { dirty = true }
-        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext())
+        var builder = RowBuilder(style: style, width: column, ui: ui, root: feed?.root, projectId: feed?.projectId, stale: !(feed?.sessionWorking ?? false), suppressesHeldFooter: feed?.suppressesHeldFooter ?? false, supportsRecovery: feed?.supportsRecovery ?? false, failureActions: feed?.failureActions ?? [], blockageNoticeRunId: feed?.blockageNoticeRunId, messageCheckRunId: feed?.messageCheckRunId, messageCheckLabel: feed?.messageCheckLabel, unconfirmedStopTarget: feed?.unconfirmedStopTarget, callContext: feed?.callContext ?? CallRowContext(), toolMemo: toolMemo)
         let layout = Perf.measure("transcript.toggle") { builder.build(entry.source, key: entry.key) }
         let clip = scrollView.contentView.bounds
         let offset = table.rect(ofRow: index).minY - clip.minY
@@ -1713,7 +1767,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: Scrolling
 
     private func userScrolled(after delay: Double, event: NSEvent? = nil) {
-        userScrolling = true
+        if !userScrolling {
+            userScrolling = true
+            // Clear active hover/tip once at scroll start so scroll ticks skip hit-testing.
+            setHoverTarget(nil)
+            showTip(nil, for: nil)
+        }
         // The first upward wheel delta leaves follow mode, even inside the 48-point zone used
         // for the back button. A slow gesture otherwise gets pulled down by the next streamed row.
         if let event, event.momentumPhase.isEmpty {
@@ -1736,6 +1795,8 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                     self.following = !self.scrollingAway && self.bottomSlack == 0 && self.atRowsEnd
                 }
                 self.scrollingAway = false
+                self.flushDeferredBuild()
+                self.updateHover(nil)
             }
         }
         userScrollEnds = work
@@ -1920,7 +1981,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         revealFragments()
         updateActiveTurn()
         updateChapters()
-        updateHover(nil)
+        if !userScrolling { updateHover(nil) }
         loadOlderIfNeeded()
         remember()
     }
@@ -2139,28 +2200,50 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// The cursor changes only when the pointer moves: setting it is expensive
     /// with a customised system pointer, and content scrolling under a still pointer needs none.
     private func updateHover(_ location: NSPoint?, moved: Bool = false) {
-        updateChapterEmphasis(location)
-        guard let window = view.window else { return setHoverTarget(nil) }
-        let point = location ?? window.mouseLocationOutsideOfEventStream
-        guard scrollView.bounds.contains(scrollView.convert(point, from: nil)), let superview = table.superview else {
-            setHoverTarget(nil)
-            restFooter(on: nil, moved: true)
-            return
-        }
-        // Floating overlays above the transcript (composer island, FindBar, floating panel) own
-        // the pointer over their region: clear transcript hover/tooltip without overriding their cursor.
-        if let contentView = window.contentView,
-           let topHit = contentView.hitTest(contentView.convert(point, from: nil)),
-           !topHit.isDescendant(of: scrollView) {
+        guard !covered else {
             setHoverTarget(nil)
             restFooter(on: nil, moved: true)
             showTip(nil, for: nil)
             cursorShown = nil
             return
         }
-        if let host = interactionHost,
-           let hostHit = table.hitTest(superview.convert(point, from: nil)),
-           hostHit.isDescendant(of: host) {
+        updateChapterEmphasis(location)
+        guard let window = view.window else { return setHoverTarget(nil) }
+        let point = location ?? window.mouseLocationOutsideOfEventStream
+        let localInView = view.convert(point, from: nil)
+        guard scrollView.bounds.contains(scrollView.convert(point, from: nil)), let superview = table.superview else {
+            setHoverTarget(nil)
+            restFooter(on: nil, moved: true)
+            return
+        }
+        // Floating overlays above the transcript (composer dock + anchored overlays at the bottom,
+        // plus our own chrome subviews) own the pointer over their region. Check their bounds
+        // directly instead of walking the full SwiftUI window tree on every scroll frame.
+        let overlayTop = view.bounds.height - bottomInset - aboveOverlayHeight
+        let overBottomOverlay = (bottomInset + aboveOverlayHeight) > 0 && localInView.y >= overlayTop
+        let overChrome = showsChrome && (
+            (back.shown && back.frame.contains(localInView))
+                || (interactionPill.shown && interactionPill.frame.contains(localInView))
+                || (!rail.isHidden && rail.alphaValue > 0.01 && rail.frame.contains(localInView))
+                || (!handle.isHidden && handle.frame.contains(localInView))
+                || (!chapters.isHidden && chapterClip.frame.contains(localInView) && chapters.bounds.contains(chapters.convert(point, from: nil)))
+        )
+        // Top floating notices / FindBar live near the top edge; only check window hit-test there on pointer move.
+        let overTopOverlay = moved && (localInView.y < 140 || findProvider?() != nil) && {
+            guard let contentView = window.contentView,
+                  let topHit = contentView.hitTest(contentView.convert(point, from: nil)) else { return false }
+            return !topHit.isDescendant(of: scrollView)
+        }()
+        if overBottomOverlay || overChrome || overTopOverlay {
+            setHoverTarget(nil)
+            restFooter(on: nil, moved: true)
+            showTip(nil, for: nil)
+            cursorShown = nil
+            return
+        }
+        // Single table hit-test, walked once to detect the interaction host, hover target and tooltip.
+        let hitView = table.hitTest(superview.convert(point, from: nil))
+        if let host = interactionHost, let hitView, hitView.isDescendant(of: host) {
             setHoverTarget(nil)
             restFooter(on: nil, moved: true)
             showTip(nil, for: nil)
@@ -2169,25 +2252,23 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         }
         restFooter(on: footerKey(at: point), moved: moved)
         var target: (NSView & HoverTarget)?
-        var hit = table.hitTest(superview.convert(point, from: nil))
-        while let view = hit, view !== table {
-            if let candidate = view as? (NSView & HoverTarget) {
+        var help: String?
+        var helpView: NSView?
+        var cursorView = hitView
+        while let current = cursorView, current !== table {
+            if target == nil, let candidate = current as? (NSView & HoverTarget) {
                 target = candidate
-                break
             }
-            hit = view.superview
+            if moved, help == nil, let fragmentHelp = (current as? FragmentView)?.help {
+                help = fragmentHelp
+                helpView = current
+            }
+            if target != nil && (!moved || help != nil) { break }
+            cursorView = current.superview
         }
         setHoverTarget(target)
         guard moved else { return }
         // Only on pointer moves: changing the tooltip re-sets the cursor, too costly while scrolling.
-        var helped = table.hitTest(superview.convert(point, from: nil))
-        var help: String?
-        var helpView: NSView?
-        while let view = helped, view !== table, help == nil {
-            help = (view as? FragmentView)?.help
-            helpView = view
-            helped = view.superview
-        }
         showTip(help, for: helpView)
         let cursor = target.map { $0.cursor(at: $0.convert(point, from: nil)) } ?? .arrow
         if cursor !== cursorShown {

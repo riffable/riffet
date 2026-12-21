@@ -19,6 +19,10 @@ final class WorkbenchSidebar {
     private(set) var taskStatuses: [String: String] = [:]
     /// Linked server badges for visible sessions and projects, recomputed only when they change.
     private(set) var serverBadges: [String: ServerBadgeInfo] = [:]
+    /// Pre-resolved origin display name per project id (follows worktree -> originProject chain off main thread).
+    private(set) var originProjectNames: [String: String] = [:]
+    /// Pre-resolved raw origin project name per project id (for hover cards).
+    private(set) var originRawProjectNames: [String: String] = [:]
     /// How the reader arranged the sidebar (`PROJECT` or `TIME`).
     var layout: String = UserDefaults.standard.string(forKey: "riffet.sidebar-layout") ?? "TIME" {
         didSet { UserDefaults.standard.set(layout, forKey: "riffet.sidebar-layout"); rebuild() }
@@ -151,6 +155,8 @@ final class WorkbenchSidebar {
     @ObservationIgnored private var serverQuery = ""
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var lastSelectedSidebarProjectId: String?
+    @ObservationIgnored private var rebuildGeneration: UInt64 = 0
+    private static let rebuildQueue = DispatchQueue(label: "io.github.riffable.sidebar.rebuild", qos: .userInitiated)
 
     static let projectLimit = 5
 
@@ -222,76 +228,192 @@ final class WorkbenchSidebar {
         if selectedProjectScopeChanged { schedule() }
     }
 
+    private struct RebuildInput: @unchecked Sendable {
+        let generation: UInt64
+        let list: SessionListState
+        let open: String?
+        let layout: String
+        let activeFilter: String
+        let scope: ServerScopeKind
+        let peerId: String?
+        let tag: String
+        let unreadOnly: Bool
+        let activeOnly: Bool
+        let showArchived: Bool
+        let inlineQuery: String
+        let inlineNeedle: String
+        let selectedProjectId: String?
+        let dayStart: Int64
+        let taskWorkspaceLabel: String
+    }
+
+    private struct RebuildOutput: @unchecked Sendable {
+        let generation: UInt64
+        let layout: String
+        let groups: [ProjectGroup]?
+        let buckets: [TimeBucket]?
+        let availableTags: [String]
+        let taskStatuses: [String: String]
+        let serverBadges: [String: ServerBadgeInfo]
+        let originProjectNames: [String: String]
+        let originRawProjectNames: [String: String]
+    }
+
     private func rebuild() {
         guard let list else { return }
-        let projects = list.projects.filter { !$0.isBuiltInQuickChat && !$0.isAssistant }
-        let statuses = Dictionary((list.workItems ?? []).map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
-        if statuses != taskStatuses { taskStatuses = statuses }
-        let open = openSessionId
+        rebuildGeneration &+= 1
+        let generation = rebuildGeneration
         let activeFilter = serverFilter
         let (scope, peerId) = scopeSpec(for: activeFilter)
-        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: open, projects: list.projects)
-        let assistantProjects = Set(list.projects.filter(\.isAssistant).map(\.id))
+        let selectedProjectId = layout == "PROJECT" ? selectedSidebarProjectId : nil
+        if layout == "PROJECT" { lastSelectedSidebarProjectId = selectedProjectId }
+        let input = RebuildInput(
+            generation: generation,
+            list: list,
+            open: openSessionId,
+            layout: layout,
+            activeFilter: activeFilter,
+            scope: scope,
+            peerId: peerId,
+            tag: tag,
+            unreadOnly: unreadOnly,
+            activeOnly: activeOnly,
+            showArchived: showArchived,
+            inlineQuery: inlineQuery,
+            inlineNeedle: inlineNeedle,
+            selectedProjectId: selectedProjectId,
+            dayStart: Int64(Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000),
+            taskWorkspaceLabel: String(localized: "未关联项目")
+        )
+        // Compute filtering, Kotlin sorting/grouping, server badges and project-origin display names
+        // off the main thread so list updates and clicks never stall UI frames.
+        Self.rebuildQueue.async { [weak self] in
+            let output = Self.computeRebuild(input)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.applyRebuild(output)
+                }
+            }
+        }
+    }
+
+    nonisolated private static func computeRebuild(_ input: RebuildInput) -> RebuildOutput {
+        let list = input.list
+        let allProjects = list.projects
+        let projects = allProjects.filter { !$0.isBuiltInQuickChat && !$0.isAssistant }
+        let projectsById = Dictionary(allProjects.map { (nativeString($0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        var originDisplay: [String: String] = [:]
+        var originRaw: [String: String] = [:]
+        originDisplay.reserveCapacity(allProjects.count)
+        originRaw.reserveCapacity(allProjects.count)
+        for project in allProjects {
+            var current = project
+            var visited: Set<String> = []
+            while let originId = current.worktree?.originProjectId, visited.insert(current.id).inserted {
+                guard let origin = projectsById[nativeString(originId)] else { break }
+                current = origin
+            }
+            let pid = nativeString(project.id)
+            originDisplay[pid] = current.isTaskWorkspace ? input.taskWorkspaceLabel : current.name
+            originRaw[pid] = current.name
+        }
+
+        var statuses: [String: String] = [:]
+        if let items = list.workItems, !items.isEmpty {
+            statuses.reserveCapacity(items.count)
+            for item in items {
+                let key = nativeString(item.id)
+                if statuses[key] == nil { statuses[key] = item.status }
+            }
+        }
+
+        let open = input.open
+        let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: open, projects: allProjects)
+        let assistantProjects = Set(allProjects.filter(\.isAssistant).map { nativeString($0.id) })
         let listed = list.sessions.filter {
             $0.backendId != .chat
                 && $0.agentMemberId == nil
-                && !assistantProjects.contains($0.projectId)
+                && !assistantProjects.contains(nativeString($0.projectId))
                 && !unlisted.contains($0.id)
-                && ($0.id == open || activeFilter == "all" || HomeServersKt.inServerScope(session: $0, scope: scope, peerId: peerId, list: list))
+                && ($0.id == open || input.activeFilter == "all" || HomeServersKt.inServerScope(session: $0, scope: input.scope, peerId: input.peerId, list: list))
         }
         let tags = Set(listed.lazy.filter { $0.archivedAt == nil }.flatMap(\.tags)).sorted()
-        if tags != availableTags { availableTags = tags }
         let sessions = listed.filter {
-            (tag.isEmpty || $0.tags.contains(tag))
-                && (!unreadOnly || $0.id == open || SidebarModelKt.isDoneUnseen(session: $0))
-                && (!activeOnly || $0.id == open || SidebarModelKt.isActiveSession(session: $0))
+            (input.tag.isEmpty || $0.tags.contains(input.tag))
+                && (!input.unreadOnly || $0.id == open || SidebarModelKt.isDoneUnseen(session: $0))
+                && (!input.activeOnly || $0.id == open || SidebarModelKt.isActiveSession(session: $0))
         }
-        if layout == "TIME" {
-            let dayStart = Int64(Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000)
-            buckets = timeBuckets(projects: projects, sessions: sessions, query: inlineQuery, showArchived: showArchived, dayStartMillis: dayStart)
+
+        var nextBuckets: [TimeBucket]?
+        var nextGroups: [ProjectGroup]?
+        if input.layout == "TIME" {
+            nextBuckets = timeBuckets(projects: projects, sessions: sessions, query: input.inlineQuery, showArchived: input.showArchived, dayStartMillis: input.dayStart)
         } else {
-            let groups = visibleGroups(projects: projects, sessions: sessions, query: inlineQuery, showArchived: showArchived)
-            let keepEmpty = tag.isEmpty && !unreadOnly && !activeOnly && inlineNeedle.isEmpty
-            let selectedProjectId = selectedSidebarProjectId
-            lastSelectedSidebarProjectId = selectedProjectId
-            self.groups = groups.filter { group in
+            let rawGroups = visibleGroups(projects: projects, sessions: sessions, query: input.inlineQuery, showArchived: input.showArchived)
+            let keepEmpty = input.tag.isEmpty && !input.unreadOnly && !input.activeOnly && input.inlineNeedle.isEmpty
+            nextGroups = rawGroups.filter { group in
                 if !group.sessions.isEmpty { return true }
                 guard keepEmpty, group.project.system == nil else { return false }
-                if activeFilter == "all" { return true }
+                if input.activeFilter == "all" { return true }
                 let ownerServer = list.serverOf(objectId: group.project.id)
-                if activeFilter == "local" { return ownerServer.isEmpty }
-                if activeFilter == "relevant" { return ownerServer.isEmpty || group.project.id == selectedProjectId }
-                return ownerServer == activeFilter
+                if input.activeFilter == "local" { return ownerServer.isEmpty }
+                if input.activeFilter == "relevant" { return ownerServer.isEmpty || group.project.id == input.selectedProjectId }
+                return ownerServer == input.activeFilter
             }
         }
+
         var badges: [String: ServerBadgeInfo] = [:]
         if list.hasObjectServers() {
             for session in sessions {
                 if let badge = HomeServersKt.serverBadgeFor(objectId: session.id, list: list) {
-                    badges[session.id] = badge
+                    badges[nativeString(session.id)] = badge
                 }
             }
-            if layout == "PROJECT" {
-                for group in groups {
+            if let nextGroups {
+                for group in nextGroups {
                     if let badge = HomeServersKt.serverBadgeFor(objectId: group.project.id, list: list) {
-                        badges[group.project.id] = badge
+                        badges[nativeString(group.project.id)] = badge
                     }
                 }
             }
         }
-        if badges != serverBadges { serverBadges = badges }
-        if pinsInTabOrder, tabsShown { orderPinsAsTabs() }
+
+        return RebuildOutput(
+            generation: input.generation,
+            layout: input.layout,
+            groups: nextGroups,
+            buckets: nextBuckets,
+            availableTags: tags,
+            taskStatuses: statuses,
+            serverBadges: badges,
+            originProjectNames: originDisplay,
+            originRawProjectNames: originRaw
+        )
     }
 
-    /// Puts the pinned conversations at the head of each list in the tab bar's pinned order.
-    private func orderPinsAsTabs() {
-        func ordered(_ sessions: [Session]) -> [Session] {
-            let pinned = sessions.prefix { $0.pinnedAt != nil }
-            guard pinned.count > 1 else { return sessions }
-            return pinned.sorted(by: SessionTabs.pinsBefore) + sessions.dropFirst(pinned.count)
+    private func applyRebuild(_ output: RebuildOutput) {
+        guard output.generation == rebuildGeneration else { return }
+        if output.taskStatuses != taskStatuses { taskStatuses = output.taskStatuses }
+        if output.availableTags != availableTags { availableTags = output.availableTags }
+        if output.serverBadges != serverBadges { serverBadges = output.serverBadges }
+        if output.originProjectNames != originProjectNames { originProjectNames = output.originProjectNames }
+        if output.originRawProjectNames != originRawProjectNames { originRawProjectNames = output.originRawProjectNames }
+        let applyPinOrder = pinsInTabOrder && tabsShown
+        if let rawBuckets = output.buckets {
+            let finalBuckets = applyPinOrder ? rawBuckets.map { TimeBucket(label: $0.label, sessions: orderedPins($0.sessions)) } : rawBuckets
+            if finalBuckets != buckets { buckets = finalBuckets }
         }
-        groups = groups.map { ProjectGroup(project: $0.project, sessions: ordered($0.sessions), forceOpen: $0.forceOpen) }
-        buckets = buckets.map { TimeBucket(label: $0.label, sessions: ordered($0.sessions)) }
+        if let rawGroups = output.groups {
+            let finalGroups = applyPinOrder ? rawGroups.map { ProjectGroup(project: $0.project, sessions: orderedPins($0.sessions), forceOpen: $0.forceOpen) } : rawGroups
+            if finalGroups != groups { groups = finalGroups }
+        }
+    }
+
+    /// Puts the pinned conversations at the head of [sessions] in the tab bar's pinned order.
+    private func orderedPins(_ sessions: [Session]) -> [Session] {
+        let pinned = sessions.prefix { $0.pinnedAt != nil }
+        guard pinned.count > 1 else { return sessions }
+        return pinned.sorted(by: SessionTabs.pinsBefore) + sessions.dropFirst(pinned.count)
     }
 
     /// Draws the row [id] (a conversation, or `page:<name>`) selected at once and opens it on the

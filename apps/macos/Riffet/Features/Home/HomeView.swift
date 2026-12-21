@@ -300,7 +300,7 @@ struct HomeView: View {
         let projects = workbench.projectsByRecentUse
         let projectPaths = Set(projects.map(\.cwd))
         return DirectoryChoices(
-            projects: projects, objectServers: workbench.objectServers, selected: taskProject,
+            projects: projects, serverOf: { [workbench] id in workbench.serverOf(id) }, selected: taskProject,
             allowsProjectless: workbench.supportsProjectlessTasks,
             allowsWorktree: taskGit?.status != nil && taskGit?.error == nil, isolating: isolating,
             favorites: favorites.byRecentUse.filter { !projectPaths.contains($0.path) },
@@ -367,7 +367,7 @@ struct HomeView: View {
                         },
                         usageDetailsWorkbench: workbench.isRemoteProject(project) ? nil : workbench,
                         usageRevision: workbench.backendRevision,
-                        usageAvailable: project.flatMap { workbench.objectServers[$0.id] }.map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
+                        usageAvailable: workbench.isObjectServerAvailable(project?.id),
                         loading: catalogLoading,
                         agents: agentModelGroups,
                         activeAgentId: backend,
@@ -386,8 +386,8 @@ struct HomeView: View {
                         retryAgentProvider: { targetAgent, targetProfile in
                             Task { await loadAgentCatalog(targetAgent, profileId: targetProfile, reload: true) }
                         },
-                        scope: "\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
-                        usageStoreKey: "\(workbench.baseURL.absoluteString)|\(project.flatMap { workbench.objectServers[$0.id] } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
+                        scope: "\(project.map { workbench.serverOf($0.id) } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
+                        usageStoreKey: "\(workbench.baseURL.absoluteString)|\(project.map { workbench.serverOf($0.id) } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
                         remembered: workbench.settings?.defaultsFor(agent: backend)?.profileModels ?? [:],
                         refresh: { await loadCatalog(reload: true, quietly: true); await loadProfileCatalogs() },
                         onOpen: { await refreshAgentMenuOnOpen() },

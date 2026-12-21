@@ -926,7 +926,7 @@ struct SessionModelControls: View {
                     },
                     usageDetailsWorkbench: workbench.isRemoteSession(session) ? nil : workbench,
                     usageRevision: workbench.backendRevision,
-                    usageAvailable: workbench.objectServers[session.id].map { workbench.linkedStatus[$0] != .offline } ?? !workbench.list.unreachable,
+                    usageAvailable: workbench.isObjectServerAvailable(session.id),
                     loading: loading,
                     providers: providers,
                     activeProviderId: currentProfileId,
@@ -936,8 +936,8 @@ struct SessionModelControls: View {
                     chooseInProvider: { provider, value in
                         Task { await workbench.switchProfile(provider, model: value, for: session.id) }
                     },
-                    scope: "\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
-                    usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.objectServers[session.id] ?? "")|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
+                    scope: "\(workbench.serverOf(session.id))|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
+                    usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.serverOf(session.id))|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
                     remembered: workbench.settings?.defaultsFor(agent: session.agentID)?.profileModels ?? [:],
                     refresh: refresh,
                     popupAlignment: .trailing

@@ -6,7 +6,10 @@ import RiffetKit
 /// which ones it lists, and the new-conversation page of a member without one.
 extension Workbench {
     /// The active members in the Web sidebar's order: the one arranged there, else pinned then creation.
-    var sortedTeamMembers: [AgentMember] { sortTeamMembers(members: teamMembers ?? [], order: settings?.teamMemberOrder) }
+    var sortedTeamMembers: [AgentMember] {
+        if listPresentation.list === list { return listPresentation.sortedTeamMembers }
+        return sortTeamMembers(members: teamMembers ?? [], order: settings?.teamMemberOrder)
+    }
 
     func member(of session: Session) -> AgentMember? {
         guard let members = teamMembers else { return nil }
@@ -23,7 +26,7 @@ extension Workbench {
     private var memberSessionsKey: String { "riffet.member-sessions|\(baseURL.absoluteString)" }
 
     private var rememberedMemberSessions: [String: String] {
-        UserDefaults.standard.dictionary(forKey: memberSessionsKey) as? [String: String] ?? [:]
+        AppStateDefaults.dictionary(forKey: memberSessionsKey) as? [String: String] ?? [:]
     }
 
     /// Keeps [session] as the one its member's row opens next time.
@@ -31,7 +34,7 @@ extension Workbench {
         guard let member = member(of: session), rememberedMemberSessions[member.id] != session.id else { return }
         var remembered = rememberedMemberSessions
         remembered[member.id] = session.id
-        UserDefaults.standard.set(remembered, forKey: memberSessionsKey)
+        AppStateDefaults.set(remembered, forKey: memberSessionsKey)
     }
 
     /// What the member's row opens: the conversation last open here, else its newest; nil without any.
@@ -69,7 +72,7 @@ extension Workbench {
     func isCurrent(_ member: AgentMember) -> Bool {
         if let picked = sidebar.picked {
             if picked.hasPrefix("member:") { return picked == "member:" + member.id }
-            return list.sessions.first { $0.id == picked }.flatMap { self.member(of: $0) }?.id == member.id
+            return session(id: picked).flatMap { self.member(of: $0) }?.id == member.id
         }
         if page == .assistant { return memberOfPage?.id == member.id }
         guard page == nil, attemptGroupSelection == nil, !showingHome, let selected else { return false }

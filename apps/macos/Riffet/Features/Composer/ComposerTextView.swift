@@ -220,6 +220,8 @@ struct ComposerTextView: NSViewRepresentable {
         var lastHighlightSpec: ComposerHighlightSpec?
         private var chevronButtons: [MentionChevronButton] = []
         private var cachedMentionRanges: [MentionRange] = []
+        private var hasActiveHighlights = false
+        private var lastPaletteSignature = ""
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -230,22 +232,35 @@ struct ComposerTextView: NSViewRepresentable {
         @MainActor func applyHighlights(in textView: SubmitTextView, palette: Palette) {
             lastHighlightSpec = parent.highlightSpec
             guard let storage = textView.textStorage else { return }
-            let full = NSRange(location: 0, length: storage.length)
             let string = textView.string
+            let spec = parent.highlightSpec
+            let paletteSignature = "\(palette.values.id)|\(palette.revision)"
+            let paletteChanged = paletteSignature != lastPaletteSignature
+            let mayContainTokens = spec != nil && !string.isEmpty && (string.contains("@") || string.contains("/"))
+
+            // Fast path for normal typing without `@`/`/` tokens: avoid re-attributing the entire
+            // text storage and crossing into Kotlin regex/token scanners on every keystroke.
+            if !mayContainTokens, !hasActiveHighlights, !paletteChanged {
+                return
+            }
+
+            lastPaletteSignature = paletteSignature
+            let full = NSRange(location: 0, length: storage.length)
             let markColor = palette.nsColor(\.accentSoft)
             let fgColor = palette.nsColor(\.fg)
-            let spec = parent.highlightSpec
 
             storage.beginEditing()
             storage.removeAttribute(.riffetComposerMark, range: full)
             storage.addAttribute(.foregroundColor, value: fgColor, range: full)
             var mentions: [MentionRange] = []
-            if let spec, !string.isEmpty {
+            var highlighted = false
+            if let spec, mayContainTokens {
                 mentions = mentionRanges(text: string, labels: spec.mentionLabels)
                 for range in mentions {
                     let nsRange = NSRange(location: Int(range.start), length: Int(range.end - range.start))
                     if NSMaxRange(nsRange) <= storage.length {
                         storage.addAttribute(.riffetComposerMark, value: markColor, range: nsRange)
+                        highlighted = true
                     }
                 }
                 let slashes = slashTokenRanges(text: string, items: spec.slashItems, inlineSkills: spec.inlineSkills)
@@ -253,10 +268,12 @@ struct ComposerTextView: NSViewRepresentable {
                     let nsRange = NSRange(location: Int(range.start), length: Int(range.end - range.start))
                     if NSMaxRange(nsRange) <= storage.length {
                         storage.addAttribute(.riffetComposerMark, value: markColor, range: nsRange)
+                        highlighted = true
                     }
                 }
             }
             storage.endEditing()
+            hasActiveHighlights = highlighted
             cachedMentionRanges = mentions
             textView.typingAttributes[.foregroundColor] = fgColor
             textView.typingAttributes[.riffetComposerMark] = nil

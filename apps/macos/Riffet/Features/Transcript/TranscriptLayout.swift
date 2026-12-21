@@ -259,6 +259,7 @@ struct RowBuilder {
     let messageCheckLabel: String?
     let unconfirmedStopTarget: SessionBlockageTarget?
     let callContext: CallRowContext
+    let toolMemo: ToolPresentationMemo?
 
     var text: TranscriptText
     var fragments: [Fragment] = []
@@ -290,7 +291,7 @@ struct RowBuilder {
     private var markdownDepth = 0
     private var webLinksOnly = false
 
-    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil, callContext: CallRowContext = CallRowContext()) {
+    init(style: TranscriptStyle, width: CGFloat, ui: TranscriptUIStore, root: String?, projectId: String?, stale: Bool, suppressesHeldFooter: Bool = false, supportsRecovery: Bool = false, failureActions: Set<String> = [], blockageNoticeRunId: String? = nil, messageCheckRunId: String? = nil, messageCheckLabel: String? = nil, unconfirmedStopTarget: SessionBlockageTarget? = nil, callContext: CallRowContext = CallRowContext(), toolMemo: ToolPresentationMemo? = nil) {
         self.style = style
         self.width = width
         self.ui = ui
@@ -305,7 +306,12 @@ struct RowBuilder {
         self.messageCheckLabel = messageCheckLabel
         self.unconfirmedStopTarget = unconfirmedStopTarget
         self.callContext = callContext
+        self.toolMemo = toolMemo
         text = TranscriptText(style: style)
+    }
+
+    private func toolPresentationCached(_ item: TimelineItemTool, stale: Bool) -> ToolPresentation {
+        toolMemo?.presentation(for: item, root: root, stale: stale) ?? toolPresentation(item: item, root: root, stale: stale)
     }
 
     /// Rows are laid out in the reading column's own coordinates ([width] is the column), so a wider
@@ -863,7 +869,7 @@ struct RowBuilder {
     private mutating func toolRun(_ run: [any TimelineItem], followedByContent: Bool, running: Bool, turnActive: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
         let id = "toolrun:\(run[0].key)"
         let tools = run.compactMap { $0 as? TimelineItemTool }
-        let presentations = tools.map { toolPresentation(item: $0, root: root, stale: !turnActive) }
+        let presentations = tools.map { toolPresentationCached($0, stale: !turnActive) }
         let disclosures: [String] = run.compactMap { item in
             switch onEnum(of: item) {
             case let .thought(thought): "thought:\(thought.key)"
@@ -871,7 +877,7 @@ struct RowBuilder {
             default: nil
             }
         }
-        let presentationsByKey = Dictionary(zip(tools, presentations).map { ($0.key, $1) }, uniquingKeysWith: { first, _ in first })
+        let presentationsByKey = Dictionary(zip(tools, presentations).map { (nativeString($0.key), $1) }, uniquingKeysWith: { first, _ in first })
         let grouped = groupAdjacentToolRunEntries(entries: run, root: root, stale: !turnActive, presentationsByKey: presentationsByKey)
         let mergedDisclosures: [String] = grouped.compactMap { entry in
             switch onEnum(of: entry) {
@@ -1021,7 +1027,7 @@ struct RowBuilder {
             return placeCallRow(projected, key: tool.key, x: x, y: y, width: width)
         }
         if let job = tool.job { return self.job(job, key: tool.key, x: x, y: y, width: width) }
-        return self.tool(toolPresentation(item: tool, root: root, stale: !turnActive), key: tool.key, sessionId: tool.event.sessionId, activity: currentToolActivity(item: tool), x: x, y: y, width: width)
+        return self.tool(toolPresentationCached(tool, stale: !turnActive), key: tool.key, sessionId: tool.event.sessionId, activity: currentToolActivity(item: tool), x: x, y: y, width: width)
     }
 
     private mutating func thought(_ item: TimelineItemThought, running: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
@@ -1149,7 +1155,7 @@ struct RowBuilder {
                 cursor += 7
             }
             cursor += textBlock(text.plain("#\(index + 1)", size: 11, color: style.color(\.fg4), mono: true), x: x + lead, y: cursor, width: width - lead - tail, selectable: false) + 4
-            let pres = toolPresentation(item: sub, root: root, stale: false)
+            let pres = toolPresentationCached(sub, stale: false)
             cursor += toolDetails(pres, sessionId: sub.event.sessionId, x: x + lead, y: cursor, width: width - lead - tail)
         }
         return cursor + 8 - y

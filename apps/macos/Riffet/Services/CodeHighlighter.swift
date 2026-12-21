@@ -103,6 +103,12 @@ final class CodeHighlighter: @unchecked Sendable {
     }
 
     private func tokenize(_ code: String, language: String) -> [Run]? {
+        // Fast path: native Rust `riffet-prose` tokenizer (zero JavaScriptCore VM startup/memory).
+        if ProseEngine.shared.isNativeAvailable,
+           let highlighted = ProseEngine.shared.highlight(language: language, code: code),
+           let nativeRuns = Self.runs(from: highlighted, code: code) {
+            return nativeRuns
+        }
         if !loaded {
             loaded = true
             if let url = Bundle.main.url(forResource: "highlight", withExtension: "js"),
@@ -119,6 +125,58 @@ final class CodeHighlighter: @unchecked Sendable {
             guard let text = pair.first as? String else { return nil }
             let classes = pair.count > 1 ? (pair[1] as? [String] ?? []) : []
             return Run(text: text, token: Self.token(for: classes))
+        }
+    }
+
+    private static func runs(from highlighted: ProseHighlightedLines, code: String) -> [Run]? {
+        guard !highlighted.lines.isEmpty else { return nil }
+        // Verify at least one non-plain token so unknown/unrecognized languages can still fall back.
+        let hasColor = highlighted.lines.contains { line in line.contains { $0.role != .plain } }
+        guard hasColor else { return nil }
+        // Split by raw UTF-8 0x0A byte so CRLF (`\r\n`, one Swift Character) matches Rust `code.split('\n')`.
+        let rawLines = code.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
+        guard rawLines.count == highlighted.lines.count else { return nil }
+        var output: [Run] = []
+        output.reserveCapacity(highlighted.lines.reduce(0) { $0 + $1.count + 1 })
+        for (lineIndex, tokens) in highlighted.lines.enumerated() {
+            let utf8 = rawLines[lineIndex]
+            var cursor = utf8.startIndex
+            for token in tokens {
+                let len = Int(token.byteLen)
+                guard len > 0, let end = utf8.index(cursor, offsetBy: len, limitedBy: utf8.endIndex) else { return nil }
+                let text = String(decoding: utf8[cursor..<end], as: UTF8.self)
+                output.append(Run(text: text, token: Self.token(for: token.role)))
+                cursor = end
+            }
+            if cursor < utf8.endIndex {
+                output.append(Run(text: String(decoding: utf8[cursor..<utf8.endIndex], as: UTF8.self), token: nil))
+            }
+            if lineIndex + 1 < highlighted.lines.count {
+                output.append(Run(text: "\n", token: nil))
+            }
+        }
+        return output
+    }
+
+    private static func token(for role: ProseSyntaxRole) -> Token? {
+        switch role {
+        case .plain: nil
+        case .comment: .comment
+        case .keyword: .keyword
+        case .string: .string
+        case .number: .number
+        case .constant: .constant
+        case .declaration: .declaration
+        case .type: .type
+        case .property: .property
+        case .namespace: .namespace
+        case .tag: .tag
+        case .attribute: .attribute
+        case .annotation: .annotation
+        case .escape: .escape
+        case .heading: .heading
+        case .punctuation: .punctuation
+        case .link: .string
         }
     }
 

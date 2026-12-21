@@ -17,16 +17,23 @@ func groupDirectoryProjects(
     _ projects: [Project],
     objectServers: [String: String] = [:]
 ) -> [DirectoryProjectGroup] {
+    groupDirectoryProjects(projects) { objectServers[$0] ?? "" }
+}
+
+func groupDirectoryProjects(
+    _ projects: [Project],
+    serverOf: (String) -> String
+) -> [DirectoryProjectGroup] {
     let active = projects.filter { $0.archivedAt == nil }
     let byId = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
     func rootOf(_ project: Project) -> Project {
         var current = project
         var visited: Set<String> = [current.id]
-        let server = objectServers[project.id]
+        let server = serverOf(project.id)
         while let originId = current.worktree?.originProjectId,
               let parent = byId[originId],
-              objectServers[parent.id] == server,
+              serverOf(parent.id) == server,
               visited.insert(parent.id).inserted {
             current = parent
         }
@@ -52,7 +59,7 @@ func groupDirectoryProjects(
 /// isolated checkout, or any other directory (`DirectoryMenu.tsx`).
 struct DirectoryChoices {
     let projects: [Project]
-    let objectServers: [String: String]
+    let serverOf: (String) -> String
     let selected: Project?
     let allowsProjectless: Bool
     let allowsWorktree: Bool
@@ -102,7 +109,7 @@ private struct DirectoryMenuPanel: View {
     @State private var initializedSelection = false
 
     private var groups: [DirectoryProjectGroup] {
-        groupDirectoryProjects(choices.projects, objectServers: choices.objectServers)
+        groupDirectoryProjects(choices.projects, serverOf: choices.serverOf)
     }
 
     private var selectedId: String? { choices.selected?.id }

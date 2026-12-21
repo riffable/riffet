@@ -57,12 +57,44 @@ enum MathImages {
         lock.lock()
         if let hit = images.object(forKey: key as NSString) { lock.unlock(); return hit.rendered }
         if let held = recent.first(where: { $0.key == key }) { lock.unlock(); return held.rendered }
+        lock.unlock()
+
+        // Fast path: offline Rust `riffet-prose` + CoreText vector rasterization (zero WKWebView).
+        if ProseEngine.shared.isNativeAvailable,
+           let scene = ProseEngine.shared.mathLayout(request.tex, displayMode: request.display),
+           scene.supported,
+           let cgColor = parseHexCGColor(request.color) {
+            let fontSize: CGFloat = (request.display ? ProseMathDefaults.blockFontSize : 14) * max(0.5, request.scale)
+            let padding: CGFloat = request.display ? ProseMathDefaults.blockVerticalPadding : ProseMathDefaults.inlinePadding
+            if let bitmap = MathSceneRenderer.renderImage(scene, fontSize: fontSize, scale: 2, color: cgColor, padding: padding) {
+                let rendered = Rendered(image: bitmap.image, descent: max(0, -bitmap.bounds.origin.y))
+                lock.lock()
+                images.setObject(Box(rendered), forKey: key as NSString, cost: min(imageLimit / 2, max(1, Int(rendered.image.size.width * rendered.image.size.height * 16))))
+                recent.removeAll { $0.key == key }
+                recent.append((key, rendered))
+                if recent.count > recentLimit { recent.removeFirst() }
+                lock.unlock()
+                return rendered
+            }
+        }
+
+        lock.lock()
         let start = !failed.contains(key) && requested.insert(key).inserted
         lock.unlock()
         if start {
             DispatchQueue.main.async { MainActor.assumeIsolated { InlineMathRenderer.shared.enqueue(request) } }
         }
         return nil
+    }
+
+    private static func parseHexCGColor(_ hex: String) -> CGColor? {
+        var clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.hasPrefix("#") { clean.removeFirst() }
+        guard clean.count == 6, let value = UInt32(clean, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255
+        let g = Double((value >> 8) & 0xFF) / 255
+        let b = Double(value & 0xFF) / 255
+        return MathSceneRenderer.srgbCGColor(RiffetRGBA(r, g, b, 1))
     }
 
     static func token(_ request: MathRequest) -> String { "math:\(request.key)" }

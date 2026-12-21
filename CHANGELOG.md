@@ -40,6 +40,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Mac
 
+- Improved overall Mac responsiveness across scrolling, session switching, clicks, and typing: replaced the sidebar list with a recycling AppKit table backed by background grouping and O(1) lookups, isolated runtime state writes from `@AppStorage` invalidation storms, deferred routine streaming rebuilds and removed full-window hover hit-testing while scrolling transcripts, enabled native Rust syntax highlighting and offline vector math when `RiffetProse` is linked, and ensured Debug builds link the optimized Kotlin framework.
 - The main conversation and subagent now share the same background in split and full-page views.
 - Return and the Send button now work in conversations on linked servers, including separate windows and split views. Closing a window keeps other conversations connected to their server.
 - Side panel tabs now mark the current tab with an underline. Floating panels follow the pointer and snap to edges on release. Dragging the top handle is less likely to resize the panel by mistake.

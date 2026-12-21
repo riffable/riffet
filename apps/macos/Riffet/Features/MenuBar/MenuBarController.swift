@@ -15,6 +15,7 @@ final class MenuBarController: NSObject {
     private var monitors: [Any] = []
     private var ticker: Timer?
     private var defaultsObserver: NSObjectProtocol?
+    private var lastProgressPref = false
     /// An observation of the sessions is pending. Each fires once; the ticker and settings changes refresh
     /// without registering another, or every tick would add one that all fire on the next change.
     private var observing = false
@@ -33,8 +34,15 @@ final class MenuBarController: NSObject {
         item.button?.imagePosition = .imageLeading
         item.button?.setAccessibilityLabel("Riffet")
         self.item = item
+        lastProgressPref = UserDefaults.standard.bool(forKey: MenuBarLabel.progressKey)
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshLabel() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let next = UserDefaults.standard.bool(forKey: MenuBarLabel.progressKey)
+                guard next != self.lastProgressPref else { return }
+                self.lastProgressPref = next
+                self.refreshLabel()
+            }
         }
         refreshLabel()
     }

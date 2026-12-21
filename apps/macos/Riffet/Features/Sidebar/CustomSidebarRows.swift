@@ -151,9 +151,52 @@ private struct MaxWidth: Layout {
     }
 }
 
+/// Thin per-row wrapper so `CustomSidebar.body` does not read selection state (`selected`, `picked`),
+/// `minute` (30s clock), or per-row lookups for all rows when only one row's selection changes.
+struct SidebarSessionRow: View {
+    let workbench: Workbench
+    let session: Session
+    let showProject: Bool
+    let style: StyleSpec
+    var title: String? = nil
+    var quiet = false
+    let onRename: () -> Void
+    let onEditTags: () -> Void
+
+    var body: some View {
+        let projectId = nativeString(session.projectId)
+        let sessionId = nativeString(session.id)
+        let projectName: String? = showProject ? workbench.sidebar.originProjectNames[projectId] : nil
+        let rawProjectName: String? = workbench.sidebar.originRawProjectNames[projectId]
+        let serverBadge = workbench.sidebar.serverBadges[sessionId]
+        let rowServerBadge: ServerBadgeInfo? = serverBadge?.id != workbench.sidebar.serverFilter ? serverBadge : nil
+        let taskStatus = session.workItemId.flatMap { workbench.sidebar.taskStatuses[nativeString($0)] }
+        CustomSessionRow(
+            workbench: workbench,
+            session: session,
+            title: title,
+            quiet: quiet,
+            info: {
+                let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
+                return sessionHoverInfo(session: session, project: rawProjectName, server: serverBadge, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now)
+            },
+            selected: workbench.sidebarRowSelected(session),
+            taskStatus: taskStatus,
+            projectName: projectName,
+            serverBadge: rowServerBadge,
+            style: style,
+            menu: { workbench.sidebarRowMenu(for: session, rename: onRename, editTags: onEditTags) },
+            hover: { hovering in workbench.hover(sessionId: session.id, entered: hovering) },
+            open: { workbench.sidebar.pick(session.id) }
+        )
+        .equatable()
+    }
+}
+
 /// One conversation. Rows compare by what they show, so re-rendering the list re-draws only the
 /// rows that changed.
 struct CustomSessionRow: View, Equatable {
+    let workbench: Workbench
     let session: Session
     /// What the row says instead of the conversation's title, such as 主对话 under a team member.
     var title: String? = nil
@@ -169,10 +212,8 @@ struct CustomSessionRow: View, Equatable {
     var projectName: String? = nil
     /// Linked server badge for remote conversations; nil for the entry server.
     var serverBadge: ServerBadgeInfo? = nil
-    /// The relative time at the trailing edge; 待确认 takes its place while the agent waits.
-    let activity: String?
     let style: StyleSpec
-    let menu: SessionRowMenu
+    let menu: () -> SessionRowMenu
     let hover: (Bool) -> Void
     let open: () -> Void
     @Environment(\.palette) private var palette
@@ -182,8 +223,8 @@ struct CustomSessionRow: View, Equatable {
     @State private var hovering = false
 
     static func == (lhs: CustomSessionRow, rhs: CustomSessionRow) -> Bool {
-        lhs.session == rhs.session && lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
-            && lhs.projectName == rhs.projectName && lhs.serverBadge == rhs.serverBadge && lhs.activity == rhs.activity && lhs.style == rhs.style
+        lhs.workbench === rhs.workbench && lhs.session == rhs.session && lhs.title == rhs.title && lhs.quiet == rhs.quiet && lhs.selected == rhs.selected && lhs.taskStatus == rhs.taskStatus
+            && lhs.projectName == rhs.projectName && lhs.serverBadge == rhs.serverBadge && lhs.style == rhs.style
     }
 
     var body: some View {
@@ -195,28 +236,9 @@ struct CustomSessionRow: View, Equatable {
                 SessionLeadingMark(session: session, unread: !selected && UnreadStore.shared.isUnread(session), taskStatus: taskStatus)
                     .frame(width: iconColumn)
                 // The title takes every point the project name and time leave; a spacer beside it would add its own gap.
-                Text(title ?? (session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle))
-                    .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(session.archivedAt != nil || (quiet && !selected && !isHovered) ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask {
-                        // The title fades out under the project name; a hidden copy of the name sizes the gap, so nothing is measured.
-                        ZStack {
-                            HStack(spacing: 0) {
-                                Rectangle()
-                                if let place {
-                                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Space.lg)
-                                    placeLabel(place).hidden()
-                                }
-                            }
-                            Rectangle().opacity(isHovered ? 0 : 1)
-                        }
-                    }
-                    .overlay(alignment: .trailing) {
-                        if let place { placeLabel(place).opacity(isHovered ? 1 : 0) }
-                    }
+                // Only apply the trailing fade mask on the single hovered row showing a project name;
+                // keeping `.mask` on every idle row forces hundreds of offscreen compositing passes.
+                titleText(activeSelection: activeSelection, isHovered: isHovered, place: place)
                 if let serverBadge {
                     HStack(spacing: Space.xs) {
                         serverBadgeView(serverBadge)
@@ -241,7 +263,30 @@ struct CustomSessionRow: View, Equatable {
             hovering = entered
             hover(entered)
         }
-        .contextMenu { SessionRowMenuItems(session: session, menu: menu) }
+        .contextMenu { SessionRowMenuItems(session: session, menu: menu()) }
+    }
+
+    @ViewBuilder
+    private func titleText(activeSelection: Bool, isHovered: Bool, place: String?) -> some View {
+        let label = Text(title ?? (session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle))
+            .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .foregroundStyle(session.archivedAt != nil || (quiet && !selected && !isHovered) ? palette.fg3 : activeSelection || isHovered ? palette.fg : palette.fg2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if isHovered, let place {
+            label
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: Space.lg)
+                        placeLabel(place).hidden()
+                    }
+                }
+                .overlay(alignment: .trailing) { placeLabel(place) }
+        } else {
+            label
+        }
     }
 
     private func placeLabel(_ place: String) -> some View {
@@ -273,7 +318,23 @@ struct CustomSessionRow: View, Equatable {
                 .foregroundStyle(appearsActive ? palette.warning : palette.fg3)
                 .lineLimit(1)
                 .fixedSize()
-        } else if let activity {
+        } else {
+            SessionActivityLabel(workbench: workbench, session: session, style: style)
+        }
+    }
+}
+
+/// Leaf view that observes `workbench.minute` on its own, so the 30-second relative-time tick
+/// updates only the trailing text without re-evaluating every sidebar row.
+private struct SessionActivityLabel: View {
+    let workbench: Workbench
+    let session: Session
+    let style: StyleSpec
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
+        if let activity = relativeLabel(value: activityAt(session: session), now: now) {
             Text(activity)
                 .font(.riffet(size: S(style.text.label)))
                 .monospacedDigit()
@@ -291,135 +352,4 @@ struct ProjectRowSummary: Equatable {
     var unreadCount = 0
 
     var hasActivity: Bool { waitingCount > 0 || runningCount > 0 || unreadCount > 0 }
-}
-
-/// A project of the tree: folder, name, pin mark, collapsed status summary, and a plus for a new
-/// conversation. The row folds its conversations; the folder gives way to a chevron under the pointer.
-struct CustomProjectRow: View {
-    let workbench: Workbench
-    let project: Project
-    let favorites: FolderFavoritesModel
-    let expanded: Bool
-    var summary = ProjectRowSummary()
-    let style: StyleSpec
-    let toggle: () -> Void
-    @Environment(\.palette) private var palette
-    @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
-
-    var body: some View {
-        let isHovered = hovering
-        HStack(spacing: 0) {
-            Button(action: toggle) {
-                HStack(spacing: Space.sm) {
-                    Image(icon: isHovered ? (expanded ? "chevron.down" : "chevron.right") : "folder")
-                        .font(.riffet(size: S(style.text.body - 3), weight: isHovered ? .medium : .regular))
-                        .foregroundStyle(appearsActive ? palette.fg2 : palette.fg3)
-                        .frame(width: iconColumn)
-                    Text(project.name)
-                        .font(.riffet(size: S(style.text.sidebar)))
-                        .foregroundStyle(appearsActive ? palette.fg : palette.fg2)
-                        .lineLimit(1)
-                    if project.pinnedAt != nil {
-                        Image(icon: "pin")
-                            .font(.riffet(size: S(style.text.label - 1)))
-                            .foregroundStyle(palette.fg4)
-                            .accessibilityLabel("已置顶")
-                    }
-                    if let serverBadge = workbench.sidebar.serverBadges[project.id],
-                       serverBadge.offline || serverBadge.id != workbench.sidebar.serverFilter {
-                        MaxWidth(limit: style.layout.sidebarWidth * 0.4) {
-                            Text(serverBadge.label)
-                                .font(.riffet(size: S(style.text.label)))
-                                .foregroundStyle(serverBadge.offline ? palette.warning : palette.fg4)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                    if let worktree = project.worktree {
-                        Text(worktree.branch).font(.riffet(size: S(style.text.label), design: .monospaced)).foregroundStyle(palette.fg4).lineLimit(1)
-                    }
-                    ForEach((project.tags ?? []).prefix(2), id: \.self) { tag in
-                        Text(tag).font(.riffet(size: S(style.text.label - 1))).foregroundStyle(palette.fg4)
-                            .padding(.horizontal, Space.xs)
-                            .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            ZStack(alignment: .trailing) {
-                if !expanded, !isHovered, summary.hasActivity {
-                    collapsedStatus
-                        .allowsHitTesting(false)
-                }
-                Button {
-                    if project.isTaskWorkspace { workbench.selectHomeProject(nil); workbench.showHome() }
-                    else { workbench.showHome(projectId: project.id) }
-                } label: { Image(icon: "plus").font(.riffet(size: S(style.text.label), weight: .medium)) }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .opacity(isHovered ? 1 : 0)
-                    .tip("在 \(project.name) 中新建会话")
-                    .accessibilityLabel("在 \(project.name) 中新建会话")
-            }
-        }
-        .padding(.leading, rowInset)
-        .padding(.trailing, Space.xs)
-        .frame(maxWidth: .infinity, minHeight: style.layout.sidebarRow, maxHeight: style.layout.sidebarRow, alignment: .leading)
-        .opacity(project.archivedAt == nil ? 1 : 0.6)
-        .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
-        .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .projectActions(workbench: workbench, project: project, favorites: favorites)
-    }
-
-    @ViewBuilder private var collapsedStatus: some View {
-        if summary.waitingCount > 0 {
-            HStack(spacing: Space.xs) {
-                Circle()
-                    .fill(appearsActive ? palette.warning : palette.fg3)
-                    .frame(width: 7, height: 7)
-                if summary.waitingCount > 1 {
-                    Text("\(summary.waitingCount)")
-                        .font(.riffet(size: S(style.text.label)))
-                        .monospacedDigit()
-                        .foregroundStyle(appearsActive ? palette.warning : palette.fg3)
-                }
-            }
-            .padding(.trailing, Space.xs)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(localized: "\(summary.waitingCount) 个会话等待处理"))
-        } else if summary.runningCount > 0 {
-            HStack(spacing: Space.xs) {
-                Spinner(size: .mini)
-                if summary.runningCount > 1 {
-                    Text("\(summary.runningCount)")
-                        .font(.riffet(size: S(style.text.label)))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.fg3)
-                }
-            }
-            .padding(.trailing, Space.xs)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(localized: "\(summary.runningCount) 个会话运行中"))
-        } else if summary.unreadCount > 0 {
-            HStack(spacing: Space.xs) {
-                Circle()
-                    .fill(appearsActive ? palette.accent : palette.fg3)
-                    .frame(width: 7, height: 7)
-                if summary.unreadCount > 1 {
-                    Text("\(summary.unreadCount)")
-                        .font(.riffet(size: S(style.text.label)))
-                        .monospacedDigit()
-                        .foregroundStyle(appearsActive ? palette.accent : palette.fg3)
-                }
-            }
-            .padding(.trailing, Space.xs)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(localized: "\(summary.unreadCount) 个未读会话"))
-        }
-    }
 }

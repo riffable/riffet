@@ -35,6 +35,9 @@ final class UnreadStore {
         }
     }
 
+    /// Registers observation on unread state even when no session is selected in the current window.
+    func observeChanges() { _ = shown }
+
     func isUnread(_ session: Session) -> Bool {
         !shown.values.contains(session.id) && SidebarModelKt.isDoneUnseen(session: session)
     }

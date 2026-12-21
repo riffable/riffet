@@ -230,7 +230,6 @@ Web 启动时清理旧版的 `workan.*` 键。列表副本按 `WEB_STORAGE_BUDGE
 
 ### Mac
 
-- §3.4：侧栏 `ScrollView { LazyVStack }`（`Features/Sidebar/CustomSidebar.swift`），运行中实例化了 630 行。改成可回收的列表需要在运行的 App 上核对样式、悬停卡、右键菜单与键盘导航。
 - §3.6：`ImageLoader` 的原图缓存仍在内存里（32 MB）；查看器与保存能否改为从磁盘缓存读取，取决于带设备令牌的请求能否命中 `URLCache`。
 
 ### Web

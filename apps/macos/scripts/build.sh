@@ -20,7 +20,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MACOS="$(cd "$HERE/.." && pwd)"
 MODE="${1:-debug}"
-[[ "$MODE" == "dev" && "${2:-}" == "--fast-kotlin" ]] && export RIFFET_KOTLIN_BUILD_TYPE=debug
+if [[ "$MODE" == "dev" && "${2:-}" == "--fast-kotlin" ]] || [[ "${RIFFET_KOTLIN_BUILD_TYPE:-}" == "debug" ]]; then
+  export RIFFET_KOTLIN_BUILD_TYPE=debug
+  kotlin_settings=(RIFFET_KOTLIN_CONFIGURATION=Debug)
+else
+  kotlin_settings=()
+fi
 STARTED=$SECONDS
 REPO="$(cd "$MACOS/../.." && pwd)"
 # Freeze once before either the payload or Xcode is built. This path is inherited by all phases.
@@ -112,7 +117,7 @@ case "$MODE" in
     step "编译 Debug"
     build_quietly xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug -derivedDataPath build/DerivedData \
       -destination 'platform=macOS,arch=arm64' -skipPackagePluginValidation -skipMacroValidation build -quiet \
-      "${prose_settings[@]+"${prose_settings[@]}"}"
+      "${kotlin_settings[@]+"${kotlin_settings[@]}"}" "${prose_settings[@]+"${prose_settings[@]}"}"
     mkdir -p build/Debug && rm -rf build/Debug/Riffet.app
     cp -R build/DerivedData/Build/Products/Debug/Riffet.app build/Debug/
     echo "built: $MACOS/build/Debug/Riffet.app（用时 $(elapsed $((SECONDS - STARTED)))）"
@@ -125,7 +130,7 @@ case "$MODE" in
     step "编译 Release"
     build_quietly xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Release -derivedDataPath build/DerivedData \
       -destination 'platform=macOS,arch=arm64' -skipPackagePluginValidation -skipMacroValidation build -quiet \
-      "${prose_settings[@]+"${prose_settings[@]}"}"
+      "${kotlin_settings[@]+"${kotlin_settings[@]}"}" "${prose_settings[@]+"${prose_settings[@]}"}"
     mkdir -p build/Release && rm -rf build/Release/Riffet.app
     cp -R build/DerivedData/Build/Products/Release/Riffet.app build/Release/
     verify_prose_linked build/Release/Riffet.app
@@ -141,7 +146,7 @@ case "$MODE" in
     build_quietly xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Release -derivedDataPath build/DerivedData \
       -destination 'platform=macOS,arch=arm64' -skipPackagePluginValidation -skipMacroValidation build -quiet \
       SWIFT_COMPILATION_MODE=singlefile RIFFET_BUNDLE_SERVER=NO RIFFET_SERVER_FROM_CHECKOUT=YES DEBUG_INFORMATION_FORMAT=dwarf \
-      "${prose_settings[@]+"${prose_settings[@]}"}"
+      "${kotlin_settings[@]+"${kotlin_settings[@]}"}" "${prose_settings[@]+"${prose_settings[@]}"}"
     step "重启 app"
     running="$(pgrep -f "build/Release/Riffet.app/Contents/MacOS/Riffet" || true)"
     if [[ -n "$running" ]]; then
@@ -175,7 +180,7 @@ case "$MODE" in
     step "编译 Debug 并跑单测"
     build_quietly xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug -derivedDataPath build/DerivedData \
       -destination 'platform=macOS,arch=arm64' -skipPackagePluginValidation -skipMacroValidation test -quiet \
-      "${prose_settings[@]+"${prose_settings[@]}"}"
+      "${kotlin_settings[@]+"${kotlin_settings[@]}"}" "${prose_settings[@]+"${prose_settings[@]}"}"
     # Reads what this build's compiler extracted, so it runs after it.
     step "界面语言检查（check-i18n）"
     node "$HERE/check-i18n.mjs" build/DerivedData

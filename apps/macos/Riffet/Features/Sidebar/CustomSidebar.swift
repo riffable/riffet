@@ -12,11 +12,16 @@ struct CustomSidebar: View {
     @State private var renaming: Session?
     @State private var renameText = ""
     @State private var taggingSession: Session?
+    @State private var renamingProject: Project?
+    @State private var projectRenameText = ""
+    @State private var taggingProject: Project?
+    @State private var deletingProject: Project?
+    @State private var projectError: String?
     @State private var browsing = false
     @State private var addError: String?
     @State private var favorites = FolderFavoritesModel()
     @State private var moreAnchor = MenuAnchor()
-    @FocusState private var inlineFilterFocused: Bool
+    @State private var filterFocus = InlineFilterFocusBox()
     @Environment(\.openSettings) private var openSettings
 
     init(workbench: Workbench) { self.workbench = workbench }
@@ -27,16 +32,8 @@ struct CustomSidebar: View {
         VStack(spacing: 0) {
             treeHeader(style)
             treeActions(style)
-            // The team, the list's header and the list scroll as one, as on the web: a fixed team
-            // block kept a third of the column still while the conversations moved under it.
+            // The team, the list's header and the list scroll as one in a recycling AppKit NSTableView.
             list(style, tree: tree)
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Space.lg)
-                    }
-                }
             CustomSidebarFooter(workbench: workbench)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -46,6 +43,44 @@ struct CustomSidebar: View {
             workbench: workbench, renaming: $renaming, renameText: $renameText,
             tagging: $taggingSession, browsing: $browsing, addError: $addError
         )
+        .promptSheet(
+            "重命名项目",
+            isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } }),
+            text: $projectRenameText,
+            placeholder: "名称",
+            action: SheetAction("保存") {
+                if let project = renamingProject {
+                    let value = projectRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !value.isEmpty, value != project.name {
+                        Task { projectError = await workbench.updateProject(project, name: value) }
+                    }
+                }
+                renamingProject = nil
+            }
+        )
+        .confirmSheet(
+            Text("从 Riffet 移除「\(deletingProject?.name ?? "")」？"),
+            isPresented: Binding(get: { deletingProject != nil }, set: { if !$0 { deletingProject = nil } }),
+            message: Text("只会从 Riffet 中移除这个项目和它的会话记录，磁盘上的目录与文件不会被删除。"),
+            action: SheetAction("删除项目", kind: .danger) {
+                if let project = deletingProject {
+                    Task { projectError = await workbench.deleteProject(project) }
+                }
+                deletingProject = nil
+            }
+        )
+        .sheet(isPresented: Binding(get: { taggingProject != nil }, set: { if !$0 { taggingProject = nil } })) {
+            if let project = taggingProject {
+                TagEditor(
+                    title: String(localized: "编辑项目标签"),
+                    tags: project.tags ?? [],
+                    suggestions: Array(Set(workbench.projectList.flatMap { $0.tags ?? [] })).sorted()
+                ) { tags in
+                    Task { projectError = await workbench.updateProject(project, tags: tags) }
+                }
+            }
+        }
+        .noticeSheet("操作失败", message: $projectError)
     }
 
     // MARK: Header
@@ -118,10 +153,10 @@ struct CustomSidebar: View {
         if inlineFilterVisible {
             workbench.sidebar.inlineQuery = ""
             workbench.sidebar.inlineFilterOpen = false
-            inlineFilterFocused = false
+            filterFocus.isFocused = false
         } else {
             workbench.sidebar.inlineFilterOpen = true
-            DispatchQueue.main.async { inlineFilterFocused = true }
+            filterFocus.requestFocus()
         }
     }
 
@@ -131,7 +166,7 @@ struct CustomSidebar: View {
             workbench.sidebar.inlineQuery = ""
         } else {
             workbench.sidebar.inlineFilterOpen = false
-            inlineFilterFocused = false
+            filterFocus.isFocused = false
         }
     }
 
@@ -146,115 +181,71 @@ struct CustomSidebar: View {
 
     // MARK: List
 
-    private func list(_ style: StyleSpec, tree: Bool) -> some View {
+    private var tableActions: SidebarTableActions {
+        SidebarTableActions(
+            renameSession: { session in renameText = session.title; renaming = session },
+            editSessionTags: { session in taggingSession = session },
+            renameProject: { project in projectRenameText = project.name; renamingProject = project },
+            editProjectTags: { project in taggingProject = project },
+            deleteProject: { project in deletingProject = project },
+            addProject: { SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError) },
+            reportProjectError: { err in projectError = err },
+            toggleProjectCollapsed: { group in
+                if group.forceOpen {
+                    if !workbench.sidebar.filterCollapsed.insert(group.project.id).inserted {
+                        workbench.sidebar.filterCollapsed.remove(group.project.id)
+                    }
+                } else {
+                    collapsed = toggleCollapsed(raw: collapsed, id: group.project.id)
+                }
+            },
+            openInlineFilter: {
+                workbench.sidebar.inlineFilterOpen = true
+                filterFocus.requestFocus()
+            },
+            isInlineFilterFocused: { filterFocus.isFocused },
+            collapsedRaw: { collapsed }
+        )
+    }
+
+    private func topSection(_ style: StyleSpec, tree: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        TeamSidebarGroup(workbench: workbench, style: style) { session in
-                            sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
-                                listButtons(tree: tree)
-                            }
-                            inlineFilterField(style, tree: tree)
-                            activeFilterChips(style)
-                        }
-                        .padding(.horizontal, Space.sm)
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if tree { projectRows(style) } else { bucketRows(style) }
-                            contentSearchLink(style)
-                        }
-                        .padding(.horizontal, Space.sm)
-                        .padding(.bottom, Space.lg)
-                    }
-                }
-                .scrollIndicators(.automatic)
-                // Rows pass under the fixed nav rows above instead of being cut at their edge.
-                .scrollTopFade()
-                // Focus by keyboard only: a click on a row or a header leaves the composer its focus.
-                .focusable(interactions: .activate)
-                .focusEffectDisabled()
-                .onKeyPress(.upArrow) { move(-1, proxy: proxy); return .handled }
-                .onKeyPress(.downArrow) { move(1, proxy: proxy); return .handled }
-                .onKeyPress(.return) {
-                    NotificationCenter.default.post(name: .riffetFocusComposer, object: workbench)
-                    return .handled
-                }
-                .onKeyPress(KeyEquivalent("/"), phases: .down) { press in
-                    guard !inlineFilterFocused,
-                          press.modifiers.intersection([.command, .control, .option]).isEmpty,
-                          !(NSApp.keyWindow?.firstResponder is NSTextView) else {
-                        return .ignored
-                    }
-                    workbench.sidebar.inlineFilterOpen = true
-                    DispatchQueue.main.async { inlineFilterFocused = true }
-                    return .handled
-                }
-                .onDeleteCommand {
-                    // The row's menu (or the archived rows) brings it back.
-                    guard !inlineFilterFocused, !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
-                    if !workbench.showingHome, let session = workbench.selected, session.archivedAt == nil {
-                        Task { await workbench.update(session, archived: true) }
-                    }
-                }
+            TeamSidebarGroup(workbench: workbench, style: style) { session in
+                sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
             }
-        }
-        .onChange(of: workbench.sidebar.inlineFilterOpen) { _, open in
-            if open {
-                DispatchQueue.main.async { inlineFilterFocused = true }
-            } else if workbench.sidebar.inlineQuery.isEmpty {
-                inlineFilterFocused = false
+            VStack(alignment: .leading, spacing: 0) {
+                CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
+                    listButtons(tree: tree)
+                }
+                if inlineFilterVisible {
+                    SidebarInlineFilterField(
+                        sidebar: workbench.sidebar,
+                        style: style,
+                        tree: tree,
+                        focusBox: filterFocus,
+                        onEscape: handleInlineFilterEscape
+                    )
+                }
+                activeFilterChips(style)
             }
+            .padding(.horizontal, Space.sm)
         }
     }
 
-    @ViewBuilder private func inlineFilterField(_ style: StyleSpec, tree: Bool) -> some View {
-        if inlineFilterVisible {
-            HStack(spacing: Space.xs) {
-                Image(icon: "magnifyingglass")
-                    .font(.riffet(size: S(style.text.label)))
-                    .foregroundStyle(palette.fg4)
-                TextField(
-                    tree ? String(localized: "筛选项目或会话…") : String(localized: "筛选会话或项目…"),
-                    text: Bindable(workbench.sidebar).inlineQuery
-                )
-                .textFieldStyle(.plain)
-                .font(.riffet(size: S(style.text.secondary)))
-                .foregroundStyle(palette.fg)
-                .focused($inlineFilterFocused)
-                .onExitCommand { handleInlineFilterEscape() }
-                if !workbench.sidebar.inlineQuery.isEmpty {
-                    Button {
-                        workbench.sidebar.inlineQuery = ""
-                        inlineFilterFocused = true
-                    } label: {
-                        Image(icon: "xmark")
-                            .font(.riffet(size: S(style.text.label - 2), weight: .medium))
-                    }
-                    .buttonStyle(IconButtonStyle(size: 18))
-                    .tip("清除搜索")
-                    .accessibilityLabel("清除搜索")
-                }
-            }
-            .padding(.horizontal, Space.sm)
-            .frame(height: style.layout.sidebarRow)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(palette.bgElevated)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .strokeBorder(inlineFilterFocused ? palette.accent : palette.line, lineWidth: 1)
-            )
-            .padding(.horizontal, Space.xs)
-            .padding(.top, Space.xxs)
-            .padding(.bottom, Space.xs)
-            .onAppear {
-                if workbench.sidebar.inlineFilterOpen {
-                    DispatchQueue.main.async { inlineFilterFocused = true }
-                }
+    private func list(_ style: StyleSpec, tree: Bool) -> some View {
+        SidebarTableHost(
+            workbench: workbench,
+            favorites: favorites,
+            collapsed: collapsed,
+            actions: tableActions,
+            topSection: topSection(style, tree: tree)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: workbench.sidebar.inlineFilterOpen) { _, open in
+            if open {
+                filterFocus.requestFocus()
+            } else if workbench.sidebar.inlineQuery.isEmpty {
+                filterFocus.isFocused = false
             }
         }
     }
@@ -323,80 +314,6 @@ struct CustomSidebar: View {
         .background(warning ? palette.warning.opacity(0.14) : palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
     }
 
-    @ViewBuilder private func contentSearchLink(_ style: StyleSpec) -> some View {
-        let needle = workbench.sidebar.inlineNeedle
-        if !needle.isEmpty {
-            CustomLinkRow(symbol: "magnifyingglass", title: String(localized: "在消息内容中搜索「\(needle)」"), style: style) {
-                workbench.sidebar.openContentSearch(needle)
-            }
-            .padding(.top, Space.xs)
-        }
-    }
-
-    private func emptyMessage(tree: Bool) -> String {
-        let sidebar = workbench.sidebar
-        if !sidebar.inlineNeedle.isEmpty || !sidebar.tag.isEmpty || sidebar.serverFiltered || sidebar.showArchived || (sidebar.unreadOnly && sidebar.activeOnly) {
-            return String(localized: "没有匹配的结果")
-        }
-        if sidebar.unreadOnly { return String(localized: "没有未读会话") }
-        if sidebar.activeOnly { return String(localized: "没有进行中的会话") }
-        return tree ? String(localized: "还没有项目") : String(localized: "还没有会话")
-    }
-
-    // MARK: Project tree
-
-    @ViewBuilder private func projectRows(_ style: StyleSpec) -> some View {
-        if workbench.sidebar.groups.isEmpty {
-            VStack(spacing: Space.sm) {
-                Text(emptyMessage(tree: true))
-                    .font(.riffet(size: S(style.text.secondary))).foregroundStyle(palette.fg3)
-                if workbench.sidebar.inlineNeedle.isEmpty && !workbench.sidebar.hasActiveFilters {
-                    Button { SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError) } label: { Label("添加项目", icon: "folder.badge.plus") }.buttonStyle(SolidButtonStyle(kind: .secondary))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, Space.xl)
-        }
-        ForEach(projectLines(style)) { entry in line(entry, style: style) }
-    }
-
-    private func projectSummary(for group: ProjectGroup) -> ProjectRowSummary {
-        var waiting = 0
-        var running = 0
-        var unread = 0
-        let selectedId = !workbench.showingHome && workbench.page == nil && workbench.attemptGroupSelection == nil
-            ? workbench.selected?.id
-            : nil
-        for session in group.sessions {
-            if session.state == .waiting {
-                waiting += 1
-            } else if SessionStatePill.running(session.state) {
-                running += 1
-            }
-            if session.id != selectedId, UnreadStore.shared.isUnread(session) {
-                unread += 1
-            }
-        }
-        return ProjectRowSummary(waitingCount: waiting, runningCount: running, unreadCount: unread)
-    }
-
-    private func projectLines(_ style: StyleSpec) -> [SidebarLine] {
-        let hidden = Set(collapsed.split(separator: ",").map(String.init))
-        var lines: [SidebarLine] = []
-        for group in workbench.sidebar.groups {
-            let open = workbench.sidebar.isExpanded(group, collapsedIds: hidden)
-            let summary = open ? ProjectRowSummary() : projectSummary(for: group)
-            lines.append(.project(group, open: open, summary: summary))
-            guard open else { continue }
-            let slice = workbench.sidebar.slice(for: group)
-            lines += slice.sessions.map { .session($0, showProject: false) }
-            if slice.hiddenCount > 0 { lines.append(.expand(group, hidden: slice.hiddenCount)) }
-            else if slice.canCollapse { lines.append(.collapse(group)) }
-            if group.sessions.isEmpty { lines.append(.empty(group)) }
-        }
-        return lines
-    }
-
     /// The list header's inline-filter, filter-menu and (in project layout) add-project buttons.
     private func listButtons(tree: Bool) -> some View {
         HStack(spacing: Space.xxs) {
@@ -416,126 +333,20 @@ struct CustomSidebar: View {
         }
     }
 
-    // MARK: Time buckets
-
-    /// The time layout: every conversation under pure band labels (置顶, 进行中, 今天…).
-    @ViewBuilder private func bucketRows(_ style: StyleSpec) -> some View {
-        let buckets = workbench.sidebar.buckets
-        if buckets.isEmpty {
-            Text(emptyMessage(tree: false))
-                .font(.riffet(size: S(style.text.secondary))).foregroundStyle(palette.fg3)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, Space.xl)
-        }
-        ForEach(bucketLines(buckets)) { entry in line(entry, style: style) }
-    }
-
-    private func bucketLines(_ buckets: [TimeBucket]) -> [SidebarLine] {
-        var lines: [SidebarLine] = []
-        for (index, bucket) in buckets.enumerated() where !bucket.sessions.isEmpty {
-            lines.append(.label(bucket.label, first: index == 0))
-            lines += bucket.sessions.map { .session($0, showProject: true) }
-        }
-        return lines
-    }
-
-    /// The list's rows, one flat `ForEach` for every label and project. Nested ones lost updates: in a
-    /// lazy stack, an `.equatable()` row that moved from one inner `ForEach` to another kept drawing
-    /// what it showed before, so the conversations picked earlier stayed selected.
-    @ViewBuilder private func line(_ line: SidebarLine, style: StyleSpec) -> some View {
-        switch line {
-        case let .label(title, first):
-            CustomSectionTitle(title: title, style: style, topPadding: first ? Space.xs : Space.md) { EmptyView() }
-        case let .project(group, open, summary):
-            CustomProjectRow(
-                workbench: workbench, project: group.project, favorites: favorites, expanded: open, summary: summary, style: style,
-                toggle: {
-                    if group.forceOpen {
-                        if !workbench.sidebar.filterCollapsed.insert(group.project.id).inserted {
-                            workbench.sidebar.filterCollapsed.remove(group.project.id)
-                        }
-                    } else {
-                        collapsed = toggleCollapsed(raw: collapsed, id: group.project.id)
-                    }
-                }
-            )
-            .padding(.top, style.layout.sidebarGap)
-        case let .expand(group, hidden):
-            CustomLinkRow(symbol: "ellipsis", title: String(localized: "展开其余 \(hidden) 个会话"), style: style) {
-                workbench.sidebar.expandedProjects.insert(group.project.id)
-            }
-        case let .collapse(group):
-            CustomLinkRow(symbol: "chevron.up", title: String(localized: "收起历史会话"), style: style) {
-                workbench.sidebar.expandedProjects.remove(group.project.id)
-            }
-        case .empty:
-            Text("暂无会话").font(.riffet(size: S(style.text.secondary))).foregroundStyle(palette.fg4)
-                .padding(.leading, Space.sm + 16 + Space.sm)
-                .frame(height: style.layout.sidebarRow)
-        case let .session(session, showProject):
-            // In project layout (`!showProject`), the parent project row already labels its server.
-            sessionRow(session, showProject: showProject, showServerBadge: showProject, style: style)
-        }
-    }
-
     // MARK: Rows
 
-    private func originProject(for project: Project?) -> Project? {
-        var current = project
-        var visited: Set<String> = []
-        while let proj = current, let originId = proj.worktree?.originProjectId, visited.insert(proj.id).inserted {
-            guard let origin = workbench.project(originId) else { break }
-            current = origin
-        }
-        return current
-    }
-
-    private func sessionRow(_ session: Session, showProject: Bool, showServerBadge: Bool = true, style: StyleSpec, title: String? = nil, quiet: Bool = false) -> some View {
-        let project = workbench.project(session.projectId)
-        let displayProject = originProject(for: project)
-        let projectName: String? = showProject
-            ? displayProject.map { $0.isTaskWorkspace ? String(localized: "未关联项目") : $0.name }
-            : nil
-        let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
-        let serverBadge = workbench.sidebar.serverBadges[session.id]
-        // Hide the row mark when the list is already scoped to this exact peer or nested under its project header.
-        let rowServerBadge: ServerBadgeInfo? = showServerBadge && serverBadge?.id != workbench.sidebar.serverFilter
-            ? serverBadge
-            : nil
-        return CustomSessionRow(
+    private func sessionRow(_ session: Session, showProject: Bool, style: StyleSpec, title: String? = nil, quiet: Bool = false) -> some View {
+        SidebarSessionRow(
+            workbench: workbench,
             session: session,
+            showProject: showProject,
+            style: style,
             title: title,
             quiet: quiet,
-            info: { sessionHoverInfo(session: session, project: displayProject?.name, server: serverBadge, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now) },
-            selected: workbench.sidebarRowSelected(session),
-            taskStatus: session.workItemId.flatMap { workbench.sidebar.taskStatuses[$0] },
-            projectName: projectName,
-            serverBadge: rowServerBadge,
-            activity: relativeLabel(value: activityAt(session: session), now: now),
-            style: style,
-            menu: workbench.sidebarRowMenu(for: session, rename: { renameText = session.title; renaming = session }, editTags: { taggingSession = session }),
-            hover: { hovering in workbench.hover(sessionId: session.id, entered: hovering) },
-            open: { workbench.sidebar.pick(session.id) }
+            onRename: { renameText = session.title; renaming = session },
+            onEditTags: { taggingSession = session }
         )
-        .equatable()
         .id(session.id)
-    }
-
-    // MARK: Keyboard
-
-    private func move(_ delta: Int, proxy: ScrollViewProxy) {
-        let order = workbench.sidebar.visibleOrder
-        guard !order.isEmpty else { return }
-        let current = workbench.sidebar.picked ?? (workbench.page == nil && !workbench.showingHome ? workbench.selected?.id : nil)
-        let next: Int
-        if let index = order.firstIndex(where: { $0.id == current }) {
-            next = min(max(index + delta, 0), order.count - 1)
-        } else {
-            next = delta > 0 ? 0 : order.count - 1
-        }
-        let id = order[next].id
-        workbench.sidebar.pick(id)
-        proxy.scrollTo(id)
     }
 }
 
@@ -612,23 +423,78 @@ private struct SidebarFilterButton: View {
     }
 }
 
-/// A line of the drawn sidebar's list (`CustomSidebar.line`).
-private enum SidebarLine: Identifiable {
-    case label(String, first: Bool)
-    case project(ProjectGroup, open: Bool, summary: ProjectRowSummary)
-    case expand(ProjectGroup, hidden: Int)
-    case collapse(ProjectGroup)
-    case empty(ProjectGroup)
-    case session(Session, showProject: Bool)
+/// Bridges programmatic focus requests into `SidebarInlineFilterField` across the AppKit table's
+/// `NSHostingView` boundary, where an outer `@FocusState` binding cannot drive focus directly.
+@MainActor
+@Observable
+private final class InlineFilterFocusBox {
+    var isFocused = false
+    var focusToken = 0
 
-    var id: String {
-        switch self {
-        case let .label(title, _): "label:" + title
-        case let .project(group, _, _): "project:" + group.project.id
-        case let .expand(group, _): "expand:" + group.project.id
-        case let .collapse(group): "collapse:" + group.project.id
-        case let .empty(group): "empty:" + group.project.id
-        case let .session(session, _): session.id
+    func requestFocus() {
+        focusToken += 1
+    }
+}
+
+private struct SidebarInlineFilterField: View {
+    let sidebar: WorkbenchSidebar
+    let style: StyleSpec
+    let tree: Bool
+    let focusBox: InlineFilterFocusBox
+    let onEscape: () -> Void
+    @Environment(\.palette) private var palette
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            Image(icon: "magnifyingglass")
+                .font(.riffet(size: S(style.text.label)))
+                .foregroundStyle(palette.fg4)
+            TextField(
+                tree ? String(localized: "筛选项目或会话…") : String(localized: "筛选会话或项目…"),
+                text: Bindable(sidebar).inlineQuery
+            )
+            .textFieldStyle(.plain)
+            .font(.riffet(size: S(style.text.secondary)))
+            .foregroundStyle(palette.fg)
+            .focused($focused)
+            .onExitCommand(perform: onEscape)
+            if !sidebar.inlineQuery.isEmpty {
+                Button {
+                    sidebar.inlineQuery = ""
+                    focused = true
+                } label: {
+                    Image(icon: "xmark")
+                        .font(.riffet(size: S(style.text.label - 2), weight: .medium))
+                }
+                .buttonStyle(IconButtonStyle(size: 18))
+                .tip("清除搜索")
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, Space.sm)
+        .frame(height: style.layout.sidebarRow)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .fill(palette.bgElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .strokeBorder(focused ? palette.accent : palette.line, lineWidth: 1)
+        )
+        .padding(.horizontal, Space.xs)
+        .padding(.top, Space.xxs)
+        .padding(.bottom, Space.xs)
+        .onAppear {
+            if sidebar.inlineFilterOpen {
+                DispatchQueue.main.async { focused = true }
+            }
+        }
+        .onChange(of: focusBox.focusToken) { _, _ in
+            DispatchQueue.main.async { focused = true }
+        }
+        .onChange(of: focused) { _, value in
+            if focusBox.isFocused != value { focusBox.isFocused = value }
         }
     }
 }

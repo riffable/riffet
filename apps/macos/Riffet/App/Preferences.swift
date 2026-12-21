@@ -465,3 +465,70 @@ final class DisplayPreferences {
 /// A font size on the shared ladder, scaled by the reader's text size preference.
 @MainActor
 func S(_ size: CGFloat) -> CGFloat { ladderTextSize(size) * DisplayPreferences.shared.textScale }
+
+/// Separate `UserDefaults` suite for runtime state written during normal use (drafts, session tabs,
+/// last open session, project visits, prompt references, recent files, mention/tool memory).
+/// Keeping these off `UserDefaults.standard` prevents every write from invalidating every
+/// `@AppStorage` view across the app (`WorkbenchView`, `CustomSidebar`, `ConversationView`, etc.).
+/// Existing keys stored in `UserDefaults.standard` are migrated transparently on first read.
+enum AppStateDefaults {
+    static let suiteName = "io.github.riffable.mac.state"
+    private static let store: UserDefaults = UserDefaults(suiteName: suiteName) ?? .standard
+
+    static func string(forKey key: String) -> String? {
+        if let value = store.string(forKey: key) { return value }
+        guard let legacy = UserDefaults.standard.string(forKey: key) else { return nil }
+        store.set(legacy, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        return legacy
+    }
+
+    /// Reads without migrating or removing a legacy `UserDefaults.standard` entry.
+    static func peekString(forKey key: String) -> String? {
+        store.string(forKey: key) ?? UserDefaults.standard.string(forKey: key)
+    }
+
+    static func data(forKey key: String) -> Data? {
+        if let value = store.data(forKey: key) { return value }
+        guard let legacy = UserDefaults.standard.data(forKey: key) else { return nil }
+        store.set(legacy, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        return legacy
+    }
+
+    /// Reads without migrating or removing a legacy `UserDefaults.standard` entry.
+    static func peekData(forKey key: String) -> Data? {
+        store.data(forKey: key) ?? UserDefaults.standard.data(forKey: key)
+    }
+
+    static func dictionary(forKey key: String) -> [String: Any]? {
+        if let value = store.dictionary(forKey: key) { return value }
+        guard let legacy = UserDefaults.standard.dictionary(forKey: key) else { return nil }
+        store.set(legacy, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        return legacy
+    }
+
+    static func stringArray(forKey key: String) -> [String]? {
+        if let value = store.stringArray(forKey: key) { return value }
+        guard let legacy = UserDefaults.standard.stringArray(forKey: key) else { return nil }
+        store.set(legacy, forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        return legacy
+    }
+
+    static func set(_ value: Any?, forKey key: String) {
+        if let value {
+            store.set(value, forKey: key)
+        } else {
+            removeObject(forKey: key)
+        }
+    }
+
+    static func removeObject(forKey key: String) {
+        store.removeObject(forKey: key)
+        if UserDefaults.standard.object(forKey: key) != nil {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+}

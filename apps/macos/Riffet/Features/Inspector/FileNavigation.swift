@@ -124,7 +124,7 @@ final class RecentFiles {
     private static func key(_ projectId: String) -> String { "riffet.files.recent.v1.\(projectId)" }
 
     static func read(_ projectId: String) -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: key(projectId)),
+        guard let data = AppStateDefaults.data(forKey: key(projectId)),
               let files = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
         return Array(files.prefix(limit))
     }
@@ -156,7 +156,7 @@ final class RecentFiles {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(files) { UserDefaults.standard.set(data, forKey: Self.key(projectId)) }
+        if let data = try? JSONEncoder().encode(files) { AppStateDefaults.set(data, forKey: Self.key(projectId)) }
     }
 }
 

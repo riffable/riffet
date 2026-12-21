@@ -21,7 +21,7 @@ final class CallSplitController {
 
     func configure(baseURL: URL) {
         storageKey = "riffet.call-splits|\(baseURL.absoluteString)"
-        if let data = UserDefaults.standard.data(forKey: storageKey),
+        if let data = AppStateDefaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([StoredSplit].self, from: data) {
             splits = decoded.enumerated().map { idx, item in
                 CallSplitEntry(callerId: item.callerId, calleeId: item.calleeId, active: idx == 0 && item.active)
@@ -221,7 +221,7 @@ final class CallSplitController {
         guard !storageKey.isEmpty else { return }
         let payload = splits.map { StoredSplit(callerId: $0.callerId, calleeId: $0.calleeId, active: $0.active) }
         if let data = try? JSONEncoder().encode(payload) {
-            UserDefaults.standard.set(data, forKey: storageKey)
+            AppStateDefaults.set(data, forKey: storageKey)
         }
     }
 }

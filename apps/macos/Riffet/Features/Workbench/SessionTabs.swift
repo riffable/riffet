@@ -114,15 +114,14 @@ final class SessionTabs {
 
     private init(key: String) {
         storeKey = "riffet.session-tabs.v2|\(key)"
-        let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: storeKey), let stored = try? JSONDecoder().decode([SessionTabEntry].self, from: data) {
+        if let data = AppStateDefaults.data(forKey: storeKey), let stored = try? JSONDecoder().decode([SessionTabEntry].self, from: data) {
             entries = Self.normalized(stored)
         } else {
             // The first version kept a bare id list: every one of them was a kept tab.
             let legacyKey = "riffet.session-tabs|\(key)"
-            let legacy = (defaults.string(forKey: legacyKey) ?? "").split(separator: "\n").map(String.init)
+            let legacy = (AppStateDefaults.string(forKey: legacyKey) ?? "").split(separator: "\n").map(String.init)
             entries = Self.normalized(legacy.map { SessionTabEntry(sessionId: $0, preview: false) })
-            defaults.removeObject(forKey: legacyKey)
+            AppStateDefaults.removeObject(forKey: legacyKey)
         }
     }
 
@@ -140,7 +139,7 @@ final class SessionTabs {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(entries) { UserDefaults.standard.set(data, forKey: storeKey) }
+        if let data = try? JSONEncoder().encode(entries) { AppStateDefaults.set(data, forKey: storeKey) }
     }
 
     private var openMode: SessionTabOpenMode { SessionTabsPreferences.shared.openMode }

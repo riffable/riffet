@@ -114,7 +114,7 @@ final class ComposerModel {
         self.draftKey = draftKey
         notice = nil
         let loadedMentions = Self.loadStoredMentions(for: draftKey)
-        let rawText = UserDefaults.standard.string(forKey: "riffet.draft.\(draftKey)") ?? ""
+        let rawText = AppStateDefaults.string(forKey: "riffet.draft.\(draftKey)") ?? ""
         agentMentions = loadedMentions
         text = restoreAgentPickerSlots(text: rawText, mentions: loadedMentions)
         items = Self.items(for: draftKey)
@@ -125,12 +125,11 @@ final class ComposerModel {
     func migrateDrafts(from legacyKeys: [String]) {
         guard let draftKey else { return }
         flushDraft()
-        let defaults = UserDefaults.standard
         for legacy in legacyKeys where legacy != draftKey {
             let textKey = "riffet.draft.\(legacy)"
             let attachmentKey = "riffet.draft.attachments.\(legacy)"
-            let oldText = defaults.string(forKey: textKey) ?? ""
-            let oldData = defaults.data(forKey: attachmentKey)
+            let oldText = AppStateDefaults.peekString(forKey: textKey) ?? ""
+            let oldData = AppStateDefaults.peekData(forKey: attachmentKey)
             if let oldData, (try? JSONDecoder().decode([StoredAttachment].self, from: oldData)) == nil { continue }
             let oldItems = Self.items(for: legacy)
             guard !oldText.isEmpty || !oldItems.isEmpty else { continue }
@@ -145,15 +144,15 @@ final class ComposerModel {
                 return StoredAttachment(id: a.id, name: a.name, mimeType: a.mimeType, size: a.size, path: a.path, width: a.width?.int64Value, height: a.height?.int64Value)
             }
             guard let data = try? JSONEncoder().encode(stored) else { continue }
-            defaults.set(mergedText, forKey: "riffet.draft.\(draftKey)")
-            defaults.set(data, forKey: "riffet.draft.attachments.\(draftKey)")
-            guard defaults.string(forKey: "riffet.draft.\(draftKey)") == mergedText,
-                  defaults.data(forKey: "riffet.draft.attachments.\(draftKey)") == data else { continue }
+            AppStateDefaults.set(mergedText, forKey: "riffet.draft.\(draftKey)")
+            AppStateDefaults.set(data, forKey: "riffet.draft.attachments.\(draftKey)")
+            guard AppStateDefaults.string(forKey: "riffet.draft.\(draftKey)") == mergedText,
+                  AppStateDefaults.data(forKey: "riffet.draft.attachments.\(draftKey)") == data else { continue }
             text = mergedText
             items = mergedItems
             Self.cache(items, for: draftKey)
-            defaults.removeObject(forKey: textKey)
-            defaults.removeObject(forKey: attachmentKey)
+            AppStateDefaults.removeObject(forKey: textKey)
+            AppStateDefaults.removeObject(forKey: attachmentKey)
             Self.itemsByDraft[legacy] = nil
         }
     }
@@ -193,15 +192,15 @@ final class ComposerModel {
             )
         }
         if stored.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
+            AppStateDefaults.removeObject(forKey: key)
         } else if let data = try? JSONEncoder().encode(stored) {
-            UserDefaults.standard.set(data, forKey: key)
+            AppStateDefaults.set(data, forKey: key)
         }
     }
 
     private static func loadStoredAttachments(for draftKey: String) -> [Item] {
         let key = "riffet.draft.attachments.\(draftKey)"
-        guard let data = UserDefaults.standard.data(forKey: key),
+        guard let data = AppStateDefaults.data(forKey: key),
               let stored = try? JSONDecoder().decode([StoredAttachment].self, from: data) else { return [] }
         return stored.map { entry in
             let attachment = Attachment(
@@ -328,20 +327,20 @@ final class ComposerModel {
         guard let draftKey else { return }
         let key = "riffet.draft.agents.\(draftKey)"
         if agentMentions.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key)
+            AppStateDefaults.removeObject(forKey: key)
         } else {
             let stored = agentMentions.map {
                 StoredMention(backendId: $0.backendId, backendProfileId: $0.backendProfileId, model: $0.model, memberId: $0.memberId, label: $0.label)
             }
             if let data = try? JSONEncoder().encode(stored) {
-                UserDefaults.standard.set(data, forKey: key)
+                AppStateDefaults.set(data, forKey: key)
             }
         }
     }
 
     private static func loadStoredMentions(for draftKey: String) -> [AgentMention] {
         let key = "riffet.draft.agents.\(draftKey)"
-        guard let data = UserDefaults.standard.data(forKey: key),
+        guard let data = AppStateDefaults.data(forKey: key),
               let stored = try? JSONDecoder().decode([StoredMention].self, from: data) else { return [] }
         return stored.map {
             AgentMention(backendId: $0.backendId, backendProfileId: $0.backendProfileId, model: $0.model, memberId: $0.memberId, label: $0.label)
@@ -381,18 +380,18 @@ final class ComposerModel {
         draftSave?.cancel()
         if text.isEmpty {
             pendingDraft = nil
-            if UserDefaults.standard.string(forKey: key) != nil { UserDefaults.standard.removeObject(forKey: key) }
+            if AppStateDefaults.string(forKey: key) != nil { AppStateDefaults.removeObject(forKey: key) }
             return
         }
         let value = text
-        guard UserDefaults.standard.string(forKey: key) != value else {
+        guard AppStateDefaults.string(forKey: key) != value else {
             pendingDraft = nil
             draftSave = nil
             return
         }
         pendingDraft = (key, value)
         // Captures the draft, not the model: it still lands if the conversation closes meanwhile.
-        let work = DispatchWorkItem { UserDefaults.standard.set(value, forKey: key) }
+        let work = DispatchWorkItem { AppStateDefaults.set(value, forKey: key) }
         draftSave = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
@@ -403,7 +402,7 @@ final class ComposerModel {
         draftSave = nil
         guard let pending = pendingDraft else { return }
         pendingDraft = nil
-        UserDefaults.standard.set(pending.text, forKey: pending.key)
+        AppStateDefaults.set(pending.text, forKey: pending.key)
     }
 
     // MARK: Intake
@@ -648,10 +647,9 @@ final class ComposerPool {
         models.first { $0.key == draftKey }?.model.cancelUploads()
         ComposerModel.discardAttachments(for: draftKey)
         models.removeAll { $0.key == draftKey }
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: "riffet.draft.\(draftKey)")
-        defaults.removeObject(forKey: "riffet.draft.attachments.\(draftKey)")
-        defaults.removeObject(forKey: "riffet.draft.agents.\(draftKey)")
+        AppStateDefaults.removeObject(forKey: "riffet.draft.\(draftKey)")
+        AppStateDefaults.removeObject(forKey: "riffet.draft.attachments.\(draftKey)")
+        AppStateDefaults.removeObject(forKey: "riffet.draft.agents.\(draftKey)")
     }
 
     func model(for draftKey: String) -> ComposerModel {

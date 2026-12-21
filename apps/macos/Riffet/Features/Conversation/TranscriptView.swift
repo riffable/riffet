@@ -215,22 +215,22 @@ struct TranscriptHost: NSViewControllerRepresentable {
     }
 
     /// Where this conversation came from, for the transcript's first row; the parent's title and Agent
-    /// are read from the session list, so they fill in when the list catches up.
+    /// are read via O(1) lookup only when the conversation actually has a fork/handoff origin.
     @MainActor
-    static func lineage(_ workbench: Workbench, sessionId: String) -> LineageSpec? {
-        guard let session = workbench.list.sessions.first(where: { $0.id == sessionId }),
+    static func lineage(_ workbench: Workbench, session: Session?) -> LineageSpec? {
+        guard let session,
               let origin = session.origin, origin.kind == "fork" || origin.kind == "handoff",
               let parentId = origin.sessionId else { return nil }
-        let parent = SessionGlance(of: parentId, in: workbench.list)
+        let parent = SessionGlance(of: parentId, in: workbench)
         return LineageSpec(forked: origin.kind == "fork", agent: parent?.agent, title: parent?.title ?? String(localized: "原会话"), parentId: parentId)
     }
 
     /// Where this conversation went, for the transcript's last row, when it was handed off.
     @MainActor
-    static func handedOff(_ workbench: Workbench, sessionId: String) -> HandedOffSpec? {
-        guard let session = workbench.list.sessions.first(where: { $0.id == sessionId }),
+    static func handedOff(_ workbench: Workbench, session: Session?) -> HandedOffSpec? {
+        guard let session,
               let successorId = session.handedOffTo else { return nil }
-        return HandedOffSpec(agent: SessionGlance(of: successorId, in: workbench.list)?.agent, successorId: successorId)
+        return HandedOffSpec(agent: SessionGlance(of: successorId, in: workbench)?.agent, successorId: successorId)
     }
 
     private static func backgroundText(agents: Int, workflows: Int) -> String {
@@ -311,7 +311,9 @@ struct TranscriptHost: NSViewControllerRepresentable {
             return SessionBlockageTarget(runId: target.runId, stopRequestId: target.stopRequestId,
                                          configRevision: target.configRevision, nativeTurnId: nativeTurnId)
         }
-        let sessionRecord = workbench.list.sessions.first(where: { $0.id == sessionId })
+        // Read `workbench.selected` first so background updates to unrelated sessions in `workbench.list`
+        // do not subscribe this transcript's observation to the full session list or linearly scan it.
+        let sessionRecord: Session? = workbench.selected?.id == sessionId ? workbench.selected : workbench.session(id: sessionId)
         let models = sessionRecord.flatMap { workbench.catalogs.cached(for: $0)?.models } ?? []
         let resolvedModelLabel: (String?) -> String? = { raw in
             guard let raw, !raw.isEmpty else { return nil }
@@ -342,8 +344,8 @@ struct TranscriptHost: NSViewControllerRepresentable {
             projectId: projectId,
             emptyText: !workbench.working,
             startingText: workbench.working,
-            lineage: lineage(workbench, sessionId: sessionId),
-            handedOff: handedOff(workbench, sessionId: sessionId),
+            lineage: lineage(workbench, session: sessionRecord),
+            handedOff: handedOff(workbench, session: sessionRecord),
             supportsRecovery: sessionRecord.flatMap { workbench.catalogs.cached(for: $0) }?.capabilities.supportsRecovery?.boolValue == true,
             failureActions: workbench.selected.flatMap { $0.id == sessionId ? failureActions(workbench, session: $0) : nil } ?? [],
             blockageNoticeRunId: noticeRunId,

@@ -28,6 +28,7 @@ settings:
     RIFFET_TEAM_ID: ""
     RIFFET_HARDENED_RUNTIME: NO
     RIFFET_CODE_SIGN_FLAGS: ""
+    RIFFET_KOTLIN_CONFIGURATION: Release
     DEAD_CODE_STRIPPING: YES
     # Interface language (docs/MACOS.md, 界面语言): the compiler records every string passed to a
     # localizing API (.stringsdata), and each target's String Catalogs compile into its lproj folders.
@@ -138,10 +139,14 @@ targets:
           set -e
           export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home)}"
           # Kotlin/Native debug binaries are unoptimised and several times slower; the Swift side is
-          # what gets debugged, so every configuration links the optimised framework. Linking it
-          # takes 80-100 s after a Kotlin change against about 20 s for a debug one, so
-          # `build.sh dev --fast-kotlin` opts into debug while iterating on Kotlin.
-          export KOTLIN_FRAMEWORK_BUILD_TYPE="${RIFFET_KOTLIN_BUILD_TYPE:-release}"
+          # what gets debugged, so every configuration links the optimised Release framework unless
+          # `RIFFET_KOTLIN_CONFIGURATION=Debug` / `RIFFET_KOTLIN_BUILD_TYPE=debug` is set.
+          # KGP's `embedAndSignAppleFrameworkForXcode` reads `CONFIGURATION`.
+          if [ "${RIFFET_KOTLIN_CONFIGURATION:-Release}" = "Debug" ] || [ "${RIFFET_KOTLIN_BUILD_TYPE:-}" = "debug" ]; then
+            export CONFIGURATION="Debug"
+          else
+            export CONFIGURATION="Release"
+          fi
           cd "$SRCROOT/../mobile"
           ./gradlew :client:embedAndSignAppleFrameworkForXcode --console=plain
       - name: Bundle server payload
@@ -162,6 +167,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         FRAMEWORK_SEARCH_PATHS:
           - $(inherited)
+          - $(SRCROOT)/../mobile/client/build/xcode-frameworks/$(RIFFET_KOTLIN_CONFIGURATION)/$(SDK_NAME)
           - $(SRCROOT)/../mobile/client/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
           - $(SRCROOT)/../mobile/client/build/xcode-frameworks/release/$(SDK_NAME)
           # Optional native riffet-prose XCFramework (node scripts/build-prose.mjs --xcframework).
@@ -264,6 +270,20 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Riffet.app/Contents/MacOS/Riffet
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: io.github.riffable.mac.tests
+        FRAMEWORK_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../mobile/client/build/xcode-frameworks/$(RIFFET_KOTLIN_CONFIGURATION)/$(SDK_NAME)
+          - $(SRCROOT)/../mobile/client/build/xcode-frameworks/release/$(SDK_NAME)
+          - $(SRCROOT)/../../bin/prose
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64/Headers
+        SWIFT_INCLUDE_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64/Headers
+        LIBRARY_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../../bin/prose/RiffetProse.xcframework/macos-arm64
 schemes:
   Riffet:
     build:

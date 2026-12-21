@@ -96,6 +96,8 @@ final class Workbench {
     }
 
     private(set) var list = SessionListState(projects: [], sessions: [], settings: nil, backendRevision: 0, loading: false, loaded: false, error: nil, unreachable: false, cachedAt: nil, canDeleteSessions: false, workItems: nil, teamMembers: nil, selfServerId: nil, servers: [], linkedStatus: [:], objectServers: [:], localListRevision: 0)
+    /// Background-computed list lookups, active/waiting sets, sorted team members and member row states.
+    private(set) var listPresentation: SessionListPresentation
     /// The list's backend revision on its own: model catalogs follow it, not every list frame.
     private(set) var backendRevision: Int64 = 0
     /// The list's settings and projects on their own, written only when they change: a session
@@ -103,9 +105,9 @@ final class Workbench {
     /// these should not follow it.
     private(set) var settings: AppSettings?
     private(set) var projectList: [Project] = []
+    @ObservationIgnored private var projectsById: [String: Project] = [:]
     private(set) var servers: [ServerInfo] = []
     private(set) var linkedStatus: [String: LinkedServerStatus] = [:]
-    private(set) var objectServers: [String: String] = [:]
     private(set) var teamMembers: [AgentMember]?
     // Everything below that belongs to the open conversation is written together by
     // `apply(_ state:)`, from the store's one atomic `openSession` snapshot: a switch never pairs
@@ -257,7 +259,7 @@ final class Workbench {
             guard homeProjectId != oldValue else { return }
             if homeProjectId == nil || project(homeProjectId)?.isSystemProject == false {
                 homeTaskSelection = homeProjectId ?? "__projectless__"
-                UserDefaults.standard.set(homeTaskSelection, forKey: homeTaskSelectionKey)
+                AppStateDefaults.set(homeTaskSelection, forKey: homeTaskSelectionKey)
                 if let id = homeProjectId { visitProject(id) }
                 if showingHome { loadReferences(sessionId: nil, projectId: homeProjectId) }
             }
@@ -292,8 +294,11 @@ final class Workbench {
 
     /// Files the next message cites, shared by the home and conversation composers like the web's.
     private(set) var references: [PromptContextReference] = [] {
-        didSet { saveReferences() }
+        didSet {
+            if !loadingReferences, references != oldValue { saveReferences() }
+        }
     }
+    @ObservationIgnored private var loadingReferences = false
     private var referencesSessionId: String?
     private var referencesProjectId: String?
     func references(for projectId: String?) -> [PromptContextReference] {
@@ -341,7 +346,9 @@ final class Workbench {
         self.connected = connected
         terminalClientId = role == .main ? TerminalController.mainClientId : "mac-" + UUID().uuidString.lowercased()
         self.store = store
-        self.listStore = listStore ?? store
+        let resolvedListStore = listStore ?? store
+        self.listStore = resolvedListStore
+        self.listPresentation = resolvedListStore.listPresentation.value
         self.presenter = presenter ?? host.presenter
         self.host = host
         inbox = InboxController(host: host)
@@ -349,13 +356,17 @@ final class Workbench {
         self.local = local
         sidebarViewPrefs = SidebarViewPrefs.shared(for: baseURL)
         catalogs = CatalogCache(host: host, store: store)
-        projectVisits = UserDefaults.standard.dictionary(forKey: projectVisitsKey) as? [String: Double] ?? [:]
-        homeTaskSelection = UserDefaults.standard.string(forKey: homeTaskSelectionKey)
+        projectVisits = AppStateDefaults.dictionary(forKey: projectVisitsKey) as? [String: Double] ?? [:]
+        homeTaskSelection = AppStateDefaults.string(forKey: homeTaskSelectionKey)
         if role == .window { showingHome = false }
         sidebar.workbench = self
         terminalDock.workbench = self
         callSplit.configure(baseURL: baseURL)
         panels.onDrop = { [weak self] key in self?.terminalDock.forget(projectId: key) }
+        subscriptions.observe(self.listStore.listPresentation) { [weak self] presentation in
+            guard let self else { return }
+            if presentation !== self.listPresentation { self.listPresentation = presentation }
+        }
         subscriptions.observe(self.listStore.list) { [weak self] list in
             guard let self else { return }
             if list.backendRevision != self.backendRevision {
@@ -364,10 +375,21 @@ final class Workbench {
             }
             self.list = list
             if list.settings != self.settings { self.settings = list.settings }
-            if list.projects != self.projectList { self.projectList = list.projects }
+            if list.projects != self.projectList {
+                self.projectList = list.projects
+                self.projectsById = Dictionary(list.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            }
             if list.servers != self.servers { self.servers = list.servers }
-            if list.linkedStatus != self.linkedStatus { self.linkedStatus = list.linkedStatus }
-            if list.objectServers != self.objectServers { self.objectServers = list.objectServers }
+            // Read each peer's status via O(1) Kotlin lookup instead of bridging `list.linkedStatus` / `list.objectServers`.
+            var nextLinkedStatus: [String: LinkedServerStatus] = [:]
+            if !list.servers.isEmpty {
+                for server in list.servers where !server.isSelf {
+                    if let status = list.linkedStatusOf(serverId: server.id) {
+                        nextLinkedStatus[server.id] = status
+                    }
+                }
+            }
+            if nextLinkedStatus != self.linkedStatus { self.linkedStatus = nextLinkedStatus }
             if list.teamMembers != self.teamMembers { self.teamMembers = list.teamMembers }
             if self.role == .main {
                 // Approvals are read on the entry server and every usable linked one, like iOS.
@@ -617,7 +639,27 @@ final class Workbench {
 
     func project(_ id: String?) -> Project? {
         guard let id else { return nil }
-        return projectList.first { $0.id == id }
+        return projectsById[id]
+    }
+
+    /// O(1) session lookup backed by Kotlin's background-computed `SessionListPresentation`.
+    func session(id: String) -> Session? {
+        if let selected, selected.id == id { return selected }
+        if listPresentation.list === list { return listPresentation.sessionById(sessionId: id) }
+        return list.sessions.first { $0.id == id }
+    }
+
+    /// O(1) linked server id for a project/session/terminal without bridging Kotlin's `objectServers` Map.
+    func serverOf(_ objectId: String) -> String {
+        list.serverOf(objectId: objectId)
+    }
+
+    /// True when [objectId] belongs to a linked peer that is currently offline.
+    func isObjectServerAvailable(_ objectId: String?) -> Bool {
+        guard let objectId else { return !list.unreachable }
+        let serverId = list.serverOf(objectId: objectId)
+        guard !serverId.isEmpty else { return !list.unreachable }
+        return list.linkedStatusOf(serverId: serverId) != .offline
     }
 
     var selectedProject: Project? { project(selected?.projectId) }
@@ -637,9 +679,14 @@ final class Workbench {
     }
     var currentProject: Project? { project(currentProjectId) }
 
-    var activeSessions: [Session] { list.sessions.filter { $0.archivedAt == nil && $0.state.isActive } }
+    var activeSessions: [Session] {
+        if listPresentation.list === list { return listPresentation.activeSessions }
+        return list.sessions.filter { $0.archivedAt == nil && $0.state.isActive }
+    }
 
-    var waitingSessions: [Session] { list.sessions.filter { $0.archivedAt == nil && $0.state == .waiting } }
+    var waitingSessions: [Session] {
+        activeSessions.filter { $0.state == .waiting }
+    }
 
     // MARK: Side panel
 
@@ -855,8 +902,8 @@ final class Workbench {
     private func restoreLastSession() {
         guard !restoredLastSession, list.loaded else { return }
         restoredLastSession = true
-        guard navigationIntent == 0, let id = UserDefaults.standard.string(forKey: lastSessionKey), id != "home",
-              let session = list.sessions.first(where: { $0.id == id && $0.archivedAt == nil }) else { return }
+        guard navigationIntent == 0, let id = AppStateDefaults.string(forKey: lastSessionKey), id != "home",
+              let session = session(id: id), session.archivedAt == nil else { return }
         open(session)
     }
 
@@ -916,7 +963,7 @@ final class Workbench {
         if attemptGroupSelection != nil { attemptGroupSelection = nil }
         if showingHome { showingHome = false }
         if role == .main {
-            UserDefaults.standard.set(session.id, forKey: lastSessionKey)
+            AppStateDefaults.set(session.id, forKey: lastSessionKey)
             rememberMemberSession(session)
             callSplit.handleSessionSwitch(to: session.id, in: self)
         }
@@ -1015,13 +1062,13 @@ final class Workbench {
         attemptGroupSelection = nil
         showingHome = true
         callSplit.handleSessionSwitch(to: nil, in: self)
-        UserDefaults.standard.set("home", forKey: lastSessionKey)
+        AppStateDefaults.set("home", forKey: lastSessionKey)
     }
 
     func selectHomeProject(_ id: String?) {
         loadReferences(sessionId: nil, projectId: id)
         homeTaskSelection = id ?? "__projectless__"
-        UserDefaults.standard.set(homeTaskSelection, forKey: homeTaskSelectionKey)
+        AppStateDefaults.set(homeTaskSelection, forKey: homeTaskSelectionKey)
         homeProjectId = id
         sidebar.selectedProjectChanged()
     }
@@ -1084,9 +1131,9 @@ final class Workbench {
     private func visitProject(_ id: String) {
         guard project(id)?.isSystemProject == false else { return }
         // Other conversation windows share these preferences with the main window.
-        projectVisits.merge(UserDefaults.standard.dictionary(forKey: projectVisitsKey) as? [String: Double] ?? [:], uniquingKeysWith: max)
+        projectVisits.merge(AppStateDefaults.dictionary(forKey: projectVisitsKey) as? [String: Double] ?? [:], uniquingKeysWith: max)
         projectVisits[id] = Date.now.timeIntervalSince1970
-        UserDefaults.standard.set(projectVisits, forKey: projectVisitsKey)
+        AppStateDefaults.set(projectVisits, forKey: projectVisitsKey)
     }
 
     /// Directory selection ignores sidebar grouping and pinning. Worktrees participate on their own.
@@ -1312,25 +1359,28 @@ final class Workbench {
             references.removeAll { ($0.kind == "session" || referencesProjectId == projectId) && matches($0) }
         } else {
             let key = referencesStorageKey(sessionId: sessionId)
-            guard let data = UserDefaults.standard.data(forKey: key),
+            guard let data = AppStateDefaults.data(forKey: key),
                   var saved = try? JSONDecoder().decode(SavedPromptReferences.self, from: data) else { return }
             let sameProject = saved.projectId == projectId
             saved.references.removeAll { ($0.kind == "session" || sameProject) && matches($0.value) }
-            if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: key) }
+            if let data = try? JSONEncoder().encode(saved) { AppStateDefaults.set(data, forKey: key) }
         }
     }
 
     private func saveReferences() {
         guard let data = try? JSONEncoder().encode(SavedPromptReferences(projectId: referencesProjectId, references: references.map(SavedPromptReference.init))) else { return }
-        UserDefaults.standard.set(data, forKey: referencesStorageKey)
+        AppStateDefaults.set(data, forKey: referencesStorageKey)
     }
 
     private func loadReferences(sessionId: String?, projectId: String?) {
         referencesSessionId = sessionId
         referencesProjectId = projectId
-        let saved = UserDefaults.standard.data(forKey: referencesStorageKey)
+        let saved = AppStateDefaults.data(forKey: referencesStorageKey)
             .flatMap { try? JSONDecoder().decode(SavedPromptReferences.self, from: $0) }
-        references = saved?.references.map(\.value).filter { $0.kind == "session" || saved?.projectId == projectId } ?? []
+        let loaded = saved?.references.map(\.value).filter { $0.kind == "session" || saved?.projectId == projectId } ?? []
+        loadingReferences = true
+        defer { loadingReferences = false }
+        if references != loaded { references = loaded }
     }
 
     func addReference(path: String, line: Int? = nil) {
@@ -1452,10 +1502,10 @@ final class Workbench {
             references = mergeRestoredReferences(current: references, restored: draft.context)
         } else {
             let key = referencesStorageKey(sessionId: run.sessionId)
-            let saved = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(SavedPromptReferences.self, from: $0) }
+            let saved = AppStateDefaults.data(forKey: key).flatMap { try? JSONDecoder().decode(SavedPromptReferences.self, from: $0) }
             let merged = mergeRestoredReferences(current: saved?.references.map(\.value) ?? [], restored: draft.context)
-            let next = SavedPromptReferences(projectId: saved?.projectId ?? list.sessions.first { $0.id == run.sessionId }?.projectId, references: merged.map(SavedPromptReference.init))
-            if let data = try? JSONEncoder().encode(next) { UserDefaults.standard.set(data, forKey: key) }
+            let next = SavedPromptReferences(projectId: saved?.projectId ?? session(id: run.sessionId)?.projectId, references: merged.map(SavedPromptReference.init))
+            if let data = try? JSONEncoder().encode(next) { AppStateDefaults.set(data, forKey: key) }
         }
         return draft
     }
@@ -1597,8 +1647,8 @@ final class Workbench {
         callSplit.sessionsRemoved(gone)
         if deletion.map({ gone.contains($0.session.id) }) == true { deletion = nil }
         for id in gone { pageModels.sessionComposers.discard("session.\(id)") }
-        if role == .main, let remembered = UserDefaults.standard.string(forKey: lastSessionKey), gone.contains(remembered) {
-            UserDefaults.standard.set("home", forKey: lastSessionKey)
+        if role == .main, let remembered = AppStateDefaults.string(forKey: lastSessionKey), gone.contains(remembered) {
+            AppStateDefaults.set("home", forKey: lastSessionKey)
         }
         let shownId = selected?.id ?? lastShown?.id
         guard let shownId, gone.contains(shownId), selected == nil || gone.contains(selected?.id ?? "") else { return }
@@ -1941,12 +1991,12 @@ final class Workbench {
     }
 
     /// True when the conversation lives on a linked remote server rather than this entry server.
-    func isRemoteSession(_ session: Session) -> Bool { objectServers[session.id] != nil }
+    func isRemoteSession(_ session: Session) -> Bool { !serverOf(session.id).isEmpty }
 
     /// True when the project belongs to a linked remote server rather than this entry server.
     func isRemoteProject(_ project: Project?) -> Bool {
         guard let project, !project.isSystemProject else { return false }
-        return objectServers[project.id] != nil
+        return !serverOf(project.id).isEmpty
     }
 }
 

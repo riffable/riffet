@@ -40,7 +40,7 @@ final class ToolsPickerModel {
     }
 
     private static func remembered() -> [String] {
-        (UserDefaults.standard.stringArray(forKey: lastKey) ?? []).filter(isRememberable)
+        (AppStateDefaults.stringArray(forKey: lastKey) ?? []).filter(isRememberable)
     }
 
     /// Phones (`device:<id>`), explicitly mounted linked servers (`server:<id>`), plugin tool groups
@@ -59,9 +59,9 @@ final class ToolsPickerModel {
     }
 
     private static func serverPicks() -> [(scope: String, groups: [String])] {
-        guard let data = UserDefaults.standard.data(forKey: serverKey),
+        guard let data = AppStateDefaults.data(forKey: serverKey),
               let parsed = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [] }
-        let order = UserDefaults.standard.stringArray(forKey: serverKey + ".order") ?? []
+        let order = AppStateDefaults.stringArray(forKey: serverKey + ".order") ?? []
         let ranked = order.filter { parsed[$0] != nil } + parsed.keys.filter { !order.contains($0) }.sorted()
         return ranked.map { ($0, (parsed[$0] ?? []).filter { $0.hasPrefix(serverPrefix) }) }
     }
@@ -72,13 +72,12 @@ final class ToolsPickerModel {
         let servers = groups.filter { $0.hasPrefix(serverPrefix) }
         if !servers.isEmpty { picks.append((scope, servers)) }
         picks = Array(picks.suffix(rememberedProjects))
-        let defaults = UserDefaults.standard
         if picks.isEmpty {
-            defaults.removeObject(forKey: serverKey)
-            defaults.removeObject(forKey: serverKey + ".order")
+            AppStateDefaults.removeObject(forKey: serverKey)
+            AppStateDefaults.removeObject(forKey: serverKey + ".order")
         } else if let data = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: picks.map { ($0.scope, $0.groups) })) {
-            defaults.set(data, forKey: serverKey)
-            defaults.set(picks.map(\.scope), forKey: serverKey + ".order")
+            AppStateDefaults.set(data, forKey: serverKey)
+            AppStateDefaults.set(picks.map(\.scope), forKey: serverKey + ".order")
         }
     }
 
@@ -100,7 +99,7 @@ final class ToolsPickerModel {
     func setGroups(_ next: [String]) {
         groups = next
         if remembersLastPick {
-            UserDefaults.standard.set(next.filter(Self.isRememberable), forKey: Self.lastKey)
+            AppStateDefaults.set(next.filter(Self.isRememberable), forKey: Self.lastKey)
             if let scope { Self.rememberServers(next, scope: scope) }
         }
     }

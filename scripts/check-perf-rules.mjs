@@ -131,8 +131,13 @@ const RATCHETS = {
     test: (line) => /\bNSUserDefaults\.standardUserDefaults\b/.test(line.replace(/\/\/.*$/, '')),
     hint: 'NSUserDefaults.standardUserDefaults in iosMain — runtime writes invalidate every @AppStorage in the iPhone app; use suite io.github.riffable.iphone.state (ios-performance.md §2.2)',
   },
+  macosMainStandardDefaults: {
+    lang: /^apps\/mobile\/(client|core|shared|terminal)\/src\/macosMain\/.*\.kt$/,
+    test: (line) => /\bNSUserDefaults\.standardUserDefaults\b/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'NSUserDefaults.standardUserDefaults in macosMain — runtime writes invalidate every @AppStorage in the Mac app; use suite io.github.riffable.mac.state',
+  },
   kotlinMapBridge: {
-    lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
+    lang: /^apps\/(mobile\/iosApp|macos)\/Riffet\/.*\.swift$/,
     test: (line) => /\.(objectServers|workItemsById|projectNames|defaultProjectSummaries|teamMemberRowStates)\b/.test(line.replace(/\/\/.*$/, '')),
     hint: 'large Kotlin Map accessed from Swift — triggers full-table Dictionary._unconditionallyBridgeFromObjectiveC; use an O(1) Kotlin query or SessionListState overload (ios-performance.md §2.13)',
   },

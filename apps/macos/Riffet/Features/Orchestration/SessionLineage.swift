@@ -25,6 +25,12 @@ struct SessionGlance: Equatable {
         title = session.shownTitle
         agent = session.agent.map(backendLabel)
     }
+
+    @MainActor init?(of id: String, in workbench: Workbench) {
+        guard let session = workbench.session(id: id) else { return nil }
+        title = session.shownTitle
+        agent = session.agent.map(backendLabel)
+    }
 }
 
 /// Runs `update` with `read(list)` now and again whenever the session list changes it. A view that needs a

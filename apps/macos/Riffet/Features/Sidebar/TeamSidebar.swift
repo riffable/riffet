@@ -79,17 +79,15 @@ struct TeamSidebarGroup<Row: View>: View {
         let listed = workbench.listedSessions(of: member)
         let open = wanted && !listed.isEmpty
         let (shown, hidden, canCollapse) = slice(listed, member: member)
-        let state = memberRowState(
-            member: member, projects: workbench.list.projects, sessions: workbench.list.sessions,
-            members: members, objectServers: workbench.list.objectServers
-        )
+        let state = workbench.listPresentation.teamMemberRowStateOf(memberId: member.id)
         let openId = workbench.sidebarSelectedSessionId
         // A listed conversation carries its own mark; the member keeps only what the list does not show.
-        let markShown = state.mark != .none && !(open && shown.contains { $0.id == state.session?.id })
+        let mark = state?.mark ?? .none
+        let markShown = mark != .none && !(open && shown.contains { $0.id == state?.session?.id })
         let selected = workbench.isCurrent(member) && !(open && shown.contains { $0.id == openId })
         TeamMemberRow(
             workbench: workbench, member: member, style: style, expanded: open, canExpand: !listed.isEmpty,
-            mark: markShown ? state.mark : .none, selected: selected,
+            mark: markShown ? mark : .none, selected: selected,
             open: { workbench.sidebar.pick("member:" + member.id) },
             newConversation: { workbench.openNewConversationPage(of: member) },
             toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) }

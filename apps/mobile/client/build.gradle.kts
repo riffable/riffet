@@ -46,6 +46,7 @@ kotlin {
             isStatic = true
             export(project(":contracts"))
             export(project(":core"))
+            binaryOption("bundleId", "io.github.riffable.client")
         }
     }
 
