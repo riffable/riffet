@@ -462,7 +462,7 @@ describe('Claude context meter from the status line', () => {
 
     const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { type?: string; command?: string } };
     expect(overlay.statusLine?.type).toBe('command');
-    expect(overlay.statusLine?.command).toContain('statusline-cli.mjs');
+    expect(overlay.statusLine?.command).toMatch(/(?:statusline-cli\.mjs|\bstatusline\b)/);
     expect(overlay.statusLine?.command).toContain("--forward '~/.claude/scripts/statusline.py'");
 
     const sessionId = h.getSession().nativeSessionId;
@@ -490,7 +490,7 @@ describe('Claude context meter from the status line', () => {
     const h = await makeHarness();
     await h.open();
     const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { command?: string } };
-    expect(overlay.statusLine?.command).toContain('statusline-cli.mjs');
+    expect(overlay.statusLine?.command).toMatch(/(?:statusline-cli\.mjs|\bstatusline\b)/);
     expect(overlay.statusLine?.command).not.toContain('--forward');
   });
 

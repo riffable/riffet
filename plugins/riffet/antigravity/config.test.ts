@@ -350,7 +350,7 @@ describe('Antigravity launch configuration', () => {
     expect(JSON.parse(await readFile(join(f.source, cache), 'utf8'))).toEqual(expected);
 
     // Untested future CLI version stays conservative and does not seed onboarding.
-    version.mockResolvedValue(versionResult('1.6.0'));
+    version.mockResolvedValue(versionResult('1.7.0'));
     const futureSource = join(f.root, 'future-source');
     await mkdir(futureSource);
     await prepareAgySession({

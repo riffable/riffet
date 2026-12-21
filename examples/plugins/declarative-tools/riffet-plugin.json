@@ -3,7 +3,7 @@
   "vendor": "Example",
   "name": "Declarative tools",
   "apiVersion": 1,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "defaultEnabled": true,
   "description": {
     "zh-Hans": "同一份声明在 Web 与 macOS 生成原生列表、表单和详情。",
