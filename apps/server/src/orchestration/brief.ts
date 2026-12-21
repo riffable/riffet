@@ -3,7 +3,7 @@ import { samePromptText, type GitStatus, type Run, type Session } from '../../..
 import { resolvePromptLanguage } from '../locale.js';
 import { briefPart, type BriefLanguage, type BriefPart } from '../prompts/index.js';
 import type { IdentifiedSession } from '../session-identity.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { failedRun, steerRun } from './shared.js';
 
 /** Upper bound on a brief, in characters: enough to carry a long thread's gist without crowding out the work. */
@@ -66,8 +66,24 @@ function matchesRunIdentity(run: Run, seg: Pick<SegmentedTurn, 'messageId' | 'tu
   return false;
 }
 
+/**
+ * Remove only the harness-injected `<system-reminder>` wrapper blocks that prefix a transcript message. The injection
+ * is a leading wrapper; a person's own prose may quote the same tag anywhere (including after real context), and that
+ * text must survive. Anchored to the start and repeated only for consecutive leading blocks, never applied globally.
+ * The raw text is still matched too, so this only adds a candidate and never alters the brief's own prompt text.
+ */
+export function stripLeadingSystemReminders(value: string): string {
+  let rest = value;
+  for (;;) {
+    const match = /^\s*<system-reminder>[\s\S]*?<\/system-reminder>/.exec(rest);
+    if (!match) break;
+    rest = rest.slice(match[0].length);
+  }
+  return rest.trim();
+}
+
 function matchesRunPrompt(run: Run, messageText: string): boolean {
-  const cleaned = messageText.replace(/^<system-reminder>[\s\S]*?<\/system-reminder>\s*/, '').trim();
+  const cleaned = stripLeadingSystemReminders(messageText);
   for (const candidate of [run.native?.renderedText, run.prompt]) {
     const sent = candidate?.trim();
     if (!sent) continue;
@@ -94,8 +110,8 @@ function collect(source: BriefSource): { inherited?: string; turns: Turn[] } {
     const life = lifecycleOf(run);
     const execution = life && executionOfLifecycle(life);
     const unstarted = run.native ? ['queued', 'preparing', 'failed', 'cancelled'].includes(run.native.delivery) : false;
-    if (agree('orchestration/brief.startedAt', unstarted, life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' || life.ingress.kind === 'aborted'
-      || execution?.kind === 'settled' && execution.by !== 'released' && !(execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed') : unstarted)) return undefined;
+    if (life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' || life.ingress.kind === 'aborted'
+      || execution?.kind === 'settled' && execution.by !== 'released' && !(execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed') : unstarted) return undefined;
     return Date.parse(run.createdAt);
   };
   const starts = source.runs.filter(run => !steerRun(run, 'orchestration/brief.starts')).map(startedAt).filter((value): value is number => value !== undefined).sort((a, b) => a - b);

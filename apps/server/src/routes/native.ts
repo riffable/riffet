@@ -18,7 +18,7 @@ import { configureNative as configureNativeSession, discardPendingNativeConfig, 
 import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { memoryPressure, type MemoryPressure } from '../native/agent-processes.js';
 import { NATIVE_MODEL_LIMIT } from '../session-identity.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import { requireSessionModel, resolveNativeSessionInput } from '../native/session-input.js';
 
 /** The memory pressure a prewarm is admitted under, read at most every few seconds: every open page asks every 30 s. */
@@ -139,7 +139,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const active=nativeBackends.status(session.id).activeTurn;
     if(!active||active.nativeSessionId!==target.nativeSessionId||active.turnId!==target.turnId)throw new AppError('STEER_TARGET_CHANGED','The target turn ended or changed; the steer message was not sent',409);
     await nativeBackends.assertSteerInput?.(session,input);
-    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
+    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!(lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     if(input.references?.length)await nativeBackends.assertSessionReferences(session);
     const prepared=await contextReferences.prepare(session.id,input,request.headers);
     if(prepared.length)await nativeBackends.assertSteerInput?.(session,input,{sessionReferenceExcerptLengths:prepared.map(item=>item.metadata.excerpt.length)});
@@ -214,7 +214,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const source=store.getRun(request.params.runId);
     if(source.sessionId!==session.id||!source.native)throw new AppError('RUN_NOT_FOUND','The queued message does not exist',404);
     const sourceLife=lifecycleOf(source);
-    if(agree('routes/native.steerQueued',Boolean(source.native.intent)||source.state!=='queued'||source.native.delivery!=='queued',sourceLife?sourceLife.role==='steer'||sourceLife.ingress.kind!=='queued':Boolean(source.native.intent)||source.state!=='queued'||source.native.delivery!=='queued'))throw new AppError('RUN_NOT_QUEUED','This message is no longer queued; refresh and try again',409);
+    if(sourceLife?sourceLife.role==='steer'||sourceLife.ingress.kind!=='queued':Boolean(source.native.intent)||source.state!=='queued'||source.native.delivery!=='queued')throw new AppError('RUN_NOT_QUEUED','This message is no longer queued; refresh and try again',409);
     if(!await nativeBackends.supportsSteer(session))throw new AppError('STEER_UNSUPPORTED','This backend does not support steering',409);
     const status=nativeBackends.status(session.id),active=status.activeTurn;
     if(status.interaction)throw new AppError('CLI_INTERACTION_REQUIRED','Handle the pending confirmation first',409);
@@ -224,7 +224,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     await readNativeInput({text:source.native.input.text,attachments:source.native.input.attachmentIds.map(id=>({id})),context:source.native.input.context,references:source.native.input.references});
     if(source.native.input.references?.length){contextReferences.requireFeature(request.headers,source.native.input);await nativeBackends.assertSessionReferences(session);}
     await nativeBackends.assertSteerInput?.(session,source.native.input,{sessionReferenceExcerptLengths:source.native.contextSnapshots?.map(item=>item.excerpt.length)});
-    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!agree('routes/native.steerOwner',run.native?.intent==='steer',lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
+    const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!(lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     const current=store.getSession(session.id);
     const run=store.steerQueuedNativeRun(session.id,source.id,commandId,target,owner?.native?.resolvedConfig??owner?.native?.config??{model:current.model,mode:current.mode,approval:current.approval},owner?.id);
     const result=await dispatch.steer(session.id,run.id);

@@ -1,6 +1,6 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
 import { isDeliveringRun, observedRun, unconfirmedRun } from '../store/runs.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 
 /**
  * Where a conversation stands. Derived from its active runs and the operations in flight, never
@@ -29,11 +29,10 @@ export interface InFlight { stopping: boolean; recovering: boolean; sending: boo
 export function phaseOf(runs: readonly Run[], inFlight: InFlight): SessionPhase {
   if (inFlight.stopping) return 'stopping';
   if (inFlight.recovering) return 'recovering';
-  const deliveries = new Set(runs.map(run => run.native?.delivery));
   if (inFlight.sending || runs.some(isDeliveringRun)) return 'sending';
   if (runs.some(run => observedRun(run, 'native/trace.phaseOf.running'))) return 'running';
   if (runs.some(run => unconfirmedRun(run, 'native/trace.phaseOf.unconfirmed'))) return 'unconfirmed';
-  return agree('native/trace.phaseOf.queued', deliveries.has('queued'), runs.some(run => lifecycleOf(run)?.ingress.kind === 'queued')) ? 'queued' : 'idle';
+  return runs.some(run => lifecycleOf(run)?.ingress.kind === 'queued') ? 'queued' : 'idle';
 }
 
 /**

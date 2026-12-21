@@ -3,7 +3,7 @@ import { SESSION_MESSAGE_BUDGET, SESSION_MESSAGE_TOOL_GROUP, type Run, type Sess
 import { AppError } from '../errors.js';
 import { failedDeliveryRun } from '../native/run-settlement.js';
 import type { Store } from '../store.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 
 /** Command ids of delivered session messages: `peer-<nonce>-<sender session id>` (docs/SESSION-MESSAGES.md §4.1). */
 export const PEER_COMMAND_PREFIX = 'peer-';
@@ -97,8 +97,8 @@ export class SessionMessageService {
     return {
       session: target.id, title: target.displayTitle ?? target.title,
       runId: run.id,
-      delivery: failed ? 'failed' : agree('session-messages/service.send.steer', run.native?.intent === 'steer', life ? life.role === 'steer' : run.native?.intent === 'steer') ? 'steered' : 'queued',
-      received: agree('session-messages/service.send.received', Boolean(run.native?.nativeMessageId), life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : Boolean(run.native?.nativeMessageId)),
+      delivery: failed ? 'failed' : (life ? life.role === 'steer' : run.native?.intent === 'steer') ? 'steered' : 'queued',
+      received: life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : Boolean(run.native?.nativeMessageId),
       ...(failed && run.error ? { error: run.error } : {}),
       remaining: Math.max(0, SESSION_MESSAGE_BUDGET.autonomous - (failed ? reservedCount - 1 : reservedCount)),
     };

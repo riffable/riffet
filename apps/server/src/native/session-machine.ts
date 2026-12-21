@@ -4,7 +4,7 @@ import type { NativeBackendTraits } from '../backends/types.js';
 import { runFailure, UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import type { IdentifiedSession } from '../session-identity.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
-import { agree, bucketOfRun, executionOfLifecycle, lifecycleOf, shapeOf, steerTargetOf } from '../store/run-lifecycle.js';
+import { bucketOfRun, executionOfLifecycle, lifecycleOf, shapeOf, steerTargetOf } from '../store/run-lifecycle.js';
 import { endedBeforeStopRun, queueReleasedRun, releasedFromQueue, steerRun, unconfirmedLifecycle } from '../store/runs.js';
 import type { TurnExecution } from '../../../../packages/contracts/src/run-lifecycle.js';
 import type { RunEvent } from '../store/run-machine.js';
@@ -136,7 +136,7 @@ export function canApplyTurnOutcome(run: Run): boolean {
   // A received steer whose target closed keeps how that turn ended only in its older fields, which an outcome may still
   // refine; its lifecycle has nothing more to change (`target_ended` leaves it as it is).
   if (closedSteer(run)) return legacyCanApplyTurnOutcome(run);
-  return agree('native/session-machine.canApplyTurnOutcome', legacyCanApplyTurnOutcome(run), turnOutcomeApplies(run));
+  return turnOutcomeApplies(run);
 }
 
 const closedSteer = (run: Run): boolean => {
@@ -442,10 +442,10 @@ function reconcileTurnCorrections(c: Ctx, events: NativeWorkbenchEvent[]): void 
       const native = run.native!;
       const steer = steerRun(run, 'native/session-machine.reconcileTurnCorrections.steer');
       // How a steer's closed target ended is kept only in its older fields (see `canApplyTurnOutcome`): those decide for it.
-      const check = <T>(label: string, legacy: T, modelled: T): T => steer ? legacy : agree(label, legacy, modelled);
+      const check = <T>(legacy: T, modelled: T): T => steer ? legacy : modelled;
       const turnEnd = settledOf(run);
       const providerSaid = turnEnd?.finality === 'authoritative' && turnEnd.by === 'provider' ? turnEnd.outcome : undefined;
-      const matches = check('native/session-machine.reconcileTurnCorrections.matches',
+      const matches = check(
         correction.type === 'run_completed' && run.state === 'completed' && native.stage === 'completed'
         || correction.type === 'run_failed' && run.state === 'failed' && native.stage === 'provider_failed'
         || correction.type === 'run_cancelled' && run.state === 'interrupted' && native.stage === 'provider_cancelled',
@@ -457,10 +457,10 @@ function reconcileTurnCorrections(c: Ctx, events: NativeWorkbenchEvent[]): void 
         continue;
       }
       // A turn the CLI dropped unrecorded is settled as unknown; the driver's later word about it corrects that too.
-      const cancellation = correction.type !== 'run_cancelled' && check('native/session-machine.reconcileTurnCorrections.cancellation',
+      const cancellation = correction.type !== 'run_cancelled' && check(
         run.state === 'interrupted' && native.delivery === 'cancelled' && (native.stage === 'provider_cancelled' || native.stage === 'turn_outcome_unknown'),
         providerSaid === 'cancelled' || guessedEnd(turnEnd));
-      const retracted = (correction.reopenedRevision ?? 0) > previousRevision && check('native/session-machine.reconcileTurnCorrections.retracted',
+      const retracted = (correction.reopenedRevision ?? 0) > previousRevision && check(
         run.state === 'failed' && native.delivery === 'failed' && native.stage === 'provider_failed'
           || run.state === 'completed' && native.delivery === 'observed' && native.stage === 'completed',
         providerSaid === 'failed' || providerSaid === 'completed');
@@ -493,8 +493,7 @@ function reconcileIdleRun(c: Ctx, runId: string, status: NativeStatus): void {
   const staleClaim = claimed !== undefined && (claimed.turnId === current.native?.nativeTurnId
     && (current.native?.nativeSessionId === undefined || claimed.nativeSessionId === current.native.nativeSessionId)
     || current.native !== undefined && earlierTurn(c, current, claimed));
-  if (status.phase !== 'idle' || (claimed && !staleClaim) || !current.native || !agree('native/session-machine.reconcileIdleRun.running',
-    current.native.delivery === 'observed' && current.state === 'running', receivedRunning(current)) || mem.interrupting) {
+  if (status.phase !== 'idle' || (claimed && !staleClaim) || !current.native || !receivedRunning(current) || mem.interrupting) {
     mem.idleSince.delete(runId);
     return;
   }
@@ -535,10 +534,7 @@ function stoppedTurn(c: Ctx, nativeSessionId: string, turnIds: readonly string[]
 function reopenable(run: Run, by: 'any_end' | 'guess'): boolean {
   const native = run.native;
   if (!native || !native.nativeSessionId || !native.nativeTurnId) return false;
-  const stages = by === 'guess' ? ['turn_outcome_unknown'] : ['provider_cancelled', 'provider_failed', 'turn_outcome_unknown', 'runtime_exit'];
-  const legacy = !native.intent && !native.queueReleasedAt && (run.state === 'interrupted' && ['cancelled', 'uncertain'].includes(native.delivery) && stages.includes(native.stage ?? '')
-    || run.state === 'failed' && native.delivery === 'failed' && stages.includes(native.stage ?? ''));
-  return agree(`native/session-machine.reopenable.${by}`, legacy, reopenableLifecycle(run, by));
+  return reopenableLifecycle(run, by);
 }
 
 /**
@@ -573,7 +569,7 @@ function overtaken(c: Ctx, run: Run): boolean {
   if (!recent.some(other => other.id === run.id)) return true;
   // Written after it, not created after it: Send now and a restarted steer write later-created runs first.
   return recent.some(other => other.id !== run.id && other.native && !steerRun(other, 'native/session-machine.overtaken.steer')
-    && (agree('native/session-machine.overtaken.preparing', other.native.delivery === 'preparing', lifecycleOf(other)?.ingress.kind === 'preparing')
+    && (lifecycleOf(other)?.ingress.kind === 'preparing'
       || (other.native.timings?.dispatchAt !== undefined || other.native.timings?.inputSentAt !== undefined) && writtenAt(other) > writtenAt(run)));
 }
 
@@ -652,16 +648,12 @@ function settleFencedSteerReceipt(c: Ctx, event: NativeWorkbenchEvent): void {
   const chat = native?.nativeSessionId;
   const turn = event.nativeTurnId;
   const life = run && lifecycleOf(run);
-  const recoveringFallback = Boolean(native) && agree('native/session-machine.settleFencedSteerReceipt.fallback',
-    native?.intent === undefined && native?.timings?.fallbackAt !== undefined && ['queued', 'preparing'].includes(native.delivery),
-    life?.role === 'message' && life.sentOn === true && (life.ingress.kind === 'queued' || life.ingress.kind === 'preparing'));
+  const recoveringFallback = Boolean(native) && (life?.role === 'message' && life.sentOn === true && (life.ingress.kind === 'queued' || life.ingress.kind === 'preparing'));
   const steer = Boolean(run) && steerRun(run!, 'native/session-machine.settleFencedSteerReceipt.steer');
-  const proofRequired = agree('native/session-machine.settleFencedSteerReceipt.proof', Boolean(native?.inputReleaseProofRequired),
-    Boolean(life && 'releaseProofRequired' in life && life.releaseProofRequired));
+  const proofRequired = Boolean(life && 'releaseProofRequired' in life && life.releaseProofRequired);
   if (!run || !native || !(steer || recoveringFallback) || !proofRequired
     || native.nativeMessageId || queueReleasedRun(run, 'native/session-machine.settleFencedSteerReceipt.released') || !chat || !turn
-    || (!recoveringFallback && !agree('native/session-machine.settleFencedSteerReceipt.written', ['dispatching', 'input_sent', 'uncertain'].includes(native.delivery),
-      life?.ingress.kind === 'fenced' || life?.ingress.kind === 'unconfirmed_blocking'))
+    || (!recoveringFallback && !(life?.ingress.kind === 'fenced' || life?.ingress.kind === 'unconfirmed_blocking'))
     || event.sessionId !== sessionId || event.runId !== run.id || event.data.nativeSessionId !== chat
     || ledger.getSession(sessionId).nativeSessionId !== chat
     || typeof event.data.targetTurnId !== 'string' || !turnChain(run).includes(event.data.targetTurnId)) return;
@@ -669,8 +661,7 @@ function settleFencedSteerReceipt(c: Ctx, event: NativeWorkbenchEvent): void {
   if (fallback === turnChain(run).includes(turn)) return;
   const owner = ledger.findRunsByNativeTurn(sessionId, chat, turn).find(other => !steerRun(other, 'native/session-machine.settleFencedSteerReceipt.owner'));
   if (fallback && owner && owner.id !== run.id) return;
-  const targetStopped = agree('native/session-machine.settleFencedSteerReceipt.targetStopped', native.stage === 'steer_stopped',
-    (life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'unconfirmed_released') && life.ingress.cause === 'target_stopped');
+  const targetStopped = (life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'unconfirmed_released') && life.ingress.cause === 'target_stopped';
   const stopped = !fallback && (targetStopped || stoppedTurn(c, chat, turnChain(run)));
   const settledAt = c.clock.now();
   const { fallbackAt, ...timings } = native.timings ?? {};
@@ -699,8 +690,7 @@ function deliveryCheck(c: Ctx, event: Extract<MachineEvent, { type: 'delivery_ch
   const { run, at } = event;
   const ingress = lifecycleOf(run)?.ingress;
   // A released input is past its check: the machine refuses `unconfirmed` for it.
-  if (!run.native || !agree('native/session-machine.deliveryCheck.awaitingEcho', run.native.delivery === 'input_sent' && !run.native.queueReleasedAt,
-    ingress?.kind === 'fenced' && ingress.phase === 'awaiting_echo')
+  if (!run.native || !(ingress?.kind === 'fenced' && ingress.phase === 'awaiting_echo')
     || c.clock.elapsedSince(run.native.timings?.inputSentAt ?? at, at) <= event.confirmationMs) return;
   const terminal = matchingTerminalIn(c.ledger, run);
   const session = c.ledger.getSession(run.sessionId);
@@ -739,8 +729,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
           || event.nativeTurnId || native.nativeTurnId || native.nativeMessageId
           || native.backendId !== session.backendId || !native.nativeSessionId || event.data.nativeSessionId !== native.nativeSessionId
           || session.nativeSessionId !== native.nativeSessionId || event.runId !== undefined && event.runId !== run.id
-          || !agree('native/session-machine.nativeCommand.written', ['dispatching', 'input_sent', 'uncertain'].includes(native.delivery),
-            lifecycleOf(run)?.ingress.kind === 'fenced' || unconfirmedLifecycle(lifecycleOf(run)!))
+          || !(lifecycleOf(run)?.ingress.kind === 'fenced' || unconfirmedLifecycle(lifecycleOf(run)!))
           || !canApplyTurnOutcome(run)) continue;
         const error = typeof event.data.error === 'string' ? redactSensitiveText(event.data.error).slice(0, 1000) : 'The native command was rejected.';
         ledger.apply(run.id, { type: 'rejected' }, { delivery: 'failed', stage: 'provider_failed',
@@ -765,9 +754,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         const owner = turnRuns.find(run => !steerRun(run, 'native/session-machine.turnOutcome.owner') && run.native?.nativeMessageId);
         if (!owner) continue;
         // A steer still owed its proof of release may yet take this outcome as its own.
-        if (!turnRuns.some(run => !run.native?.nativeMessageId && agree('native/session-machine.turnOutcome.provingSteer',
-          run.native?.intent === 'steer' && !run.native.queueReleasedAt && Boolean(run.native.inputReleaseProofRequired),
-          provingSteer(run)))) {
+        if (!turnRuns.some(run => !run.native?.nativeMessageId && provingSteer(run))) {
           mem.pendingTurnOutcomes.delete(key);
         }
         const outcomes = turnRuns.filter(run => run.native?.nativeMessageId && canApplyTurnOutcome(run))
@@ -783,8 +770,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
       if (!current.native) continue;
       const currentLife = lifecycleOf(current);
       const currentSteer = steerRun(current, 'native/session-machine.observe.steer');
-      if (currentSteer && agree('native/session-machine.observe.proof', Boolean(current.native.inputReleaseProofRequired),
-        currentLife?.role === 'steer' && currentLife.releaseProofRequired === true)
+      if (currentSteer && (currentLife?.role === 'steer' && currentLife.releaseProofRequired === true)
         && !current.native.nativeMessageId && (event.type === 'native_input_rejected' || event.type === 'user_message_chunk'
           || event.type === 'native_input_receipt')) continue;
       if ((event.type === 'native_input_rejected' || event.type === 'native_input_submitted') && !currentSteer) continue;
@@ -819,8 +805,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         continue;
       }
       if (event.type === 'run_completed' || event.type === 'run_failed' || event.type === 'run_cancelled') {
-        if (currentSteer && agree('native/session-machine.observe.steerOver', ['steer_rejected', 'acknowledged', 'cancelled'].includes(current.native.stage ?? ''),
-          currentLife?.ingress.kind === 'aborted')) {
+        if (currentSteer && currentLife?.ingress.kind === 'aborted') {
           mem.pendingSteerOutcomes.delete(current.id);
           continue;
         }
@@ -839,8 +824,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
             : current.state === 'interrupted' && current.native.delivery === 'cancelled';
         // A steer's closed target keeps its end in the older fields (see `canApplyTurnOutcome`).
         const sameTerminal = currentSteer ? sameTerminalLegacy
-          : agree('native/session-machine.observe.sameTerminal', sameTerminalLegacy,
-            sameEnd(settledOf(current), event.type) || event.type === 'run_failed' && neverWent(current));
+          : sameEnd(settledOf(current), event.type) || event.type === 'run_failed' && neverWent(current);
         if (sameTerminal) {
           if (!current.native.nativeMessageId && nativeMessageId) {
             ledger.apply(current.id, { type: 'receipt', via: receiptEvent?.type === 'native_input_receipt' ? 'provider' : 'echo', at: c.clock.now(), nativeMessageId }, { nativeMessageId });
@@ -877,11 +861,8 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         }
         c.effects.push({ type: 'session_activity', sessionId: current.sessionId });
       } else if ((event.type === 'user_message_chunk' || event.type === 'native_input_receipt') && !current.native.nativeMessageId) {
-        const isFinished = agree('native/session-machine.observe.finished', current.native.delivery !== 'uncertain'
-          && (['completed', 'failed', 'cancelled', 'interrupted'].includes(current.state) || ['failed', 'cancelled'].includes(current.native.delivery)),
-          finishedBeforeReceipt(current));
-        const stoppedSteer = currentSteer && agree('native/session-machine.observe.stoppedSteer', current.native.stage === 'steer_stopped',
-          (currentLife?.ingress.kind === 'unconfirmed_blocking' || currentLife?.ingress.kind === 'unconfirmed_released') && currentLife.ingress.cause === 'target_stopped');
+        const isFinished = finishedBeforeReceipt(current);
+        const stoppedSteer = currentSteer && ((currentLife?.ingress.kind === 'unconfirmed_blocking' || currentLife?.ingress.kind === 'unconfirmed_released') && currentLife.ingress.cause === 'target_stopped');
         const released = queueReleasedRun(current, 'native/session-machine.observe.released');
         // A stop the server gave up on stays unresolved when the echo comes: the echo names the message, nothing more.
         const abandoned = abandonedStop(current);
@@ -915,9 +896,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
     if (traits(backendId).settlesSlashOnSubmit && isSlashCommand(delivery)) continue;
     const life = lifecycleOf(run);
     const released = queueReleasedRun(run, 'native/session-machine.observe.loop.released');
-    if (message.type === 'events' && agree('native/session-machine.observe.loop.written',
-      delivery.intent !== 'steer' && ['dispatching', 'input_sent', 'uncertain', 'observed'].includes(delivery.delivery),
-      life?.role === 'message' && ['fenced', 'unconfirmed_blocking', 'unconfirmed_released', 'delivered'].includes(life.ingress.kind))) {
+    if (message.type === 'events' && (life?.role === 'message' && ['fenced', 'unconfirmed_blocking', 'unconfirmed_released', 'delivered'].includes(life.ingress.kind))) {
       const session = ledger.getSession(sessionId);
       const linkedSessionId = session.nativeSessionId;
       const expectedSessionId = delivery.nativeSessionId;
@@ -946,7 +925,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         replayTurnOutcome(c, ledger.getRun(run.id));
       }
       const updated = ledger.getRun(run.id);
-      if (updated.native && agree('native/session-machine.observe.loop.observed', updated.native.delivery === 'observed', observedDelivery(updated))
+      if (updated.native && observedDelivery(updated)
         && !updated.native.timings?.firstOutputAt && message.events.some(event => event.sequence > (delivery.baselineSequence ?? Infinity) && event.type === 'agent_message_chunk'
         && ownTurn(c, updated, event.nativeTurnId, typeof event.data.nativeSessionId === 'string' ? event.data.nativeSessionId : undefined))) {
         ledger.annotate(run.id, { timings: { ...updated.native.timings, firstOutputAt: updated.native.timings?.firstOutputAt ?? c.clock.now() } });
@@ -965,7 +944,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         continue;
       }
       // Another named turn running says this one is over; only for runs whose turn ids a status has used.
-      if (current.native && agree('native/session-machine.observe.status.received', current.native.delivery === 'observed', inputPhase(current) === 'received')
+      if (current.native && inputPhase(current) === 'received'
         && current.native.nativeMessageId && current.native.nativeTurnId && current.native.nativeSessionId
         && turnFollowed(current) && target
         && ['busy', 'attention'].includes(message.status.phase)
@@ -980,9 +959,7 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
         continue;
       }
       // A received message the older fields call `uncertain` lost its runtime whatever stage they name (only a stop's has its own).
-      if (current.native && agree('native/session-machine.observe.status.runtimeLost', current.native.delivery === 'uncertain'
-        && (current.native.stage === 'runtime_exit' || Boolean(current.native.nativeMessageId) && current.native.intent !== 'steer' && current.native.stage !== 'stop_unconfirmed'),
-        runtimeLost(current))
+      if (current.native && runtimeLost(current)
         && current.native.nativeMessageId
         && ['busy', 'idle', 'attention'].includes(message.status.phase)
         && terminal && terminal.state !== 'exited') {
@@ -994,12 +971,10 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
       }
       // An idle screen names no turn: it never completes a run (T4), it only starts the wait in `reconcileIdleRun`.
       const step = inputPhase(current);
-      if (message.status.phase === 'busy' && agree('native/session-machine.observe.status.busy',
-        ['input_sent', 'observed'].includes(current.native?.delivery ?? ''), step === 'awaiting_echo' || step === 'received') && !current.native?.timings?.busyAt
+      if (message.status.phase === 'busy' && (step === 'awaiting_echo' || step === 'received') && !current.native?.timings?.busyAt
         && ownTurn(c, current, target?.turnId, target?.nativeSessionId, target?.ownerRunId)) {
         ledger.annotate(run.id, { timings: { ...current.native?.timings, busyAt: c.clock.now() } });
-      } else if (message.status.phase === 'offline' && agree('native/session-machine.observe.status.offline',
-        ['dispatching', 'input_sent', 'observed'].includes(current.native?.delivery ?? ''), step !== undefined)) {
+      } else if (message.status.phase === 'offline' && step !== undefined) {
         const mayBeRunning = traits(linkedSession.backendId).offlineMayBeRunning;
         // A bound app-server owns the turn separately from its TUI. On restart the reader is
         // initially offline even if only the TUI exited. The driver reports the app-server's end.

@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type { PluginAgentHost, PluginAgentRunProgress, PluginAgentRunRequest, PluginAgentRunResult, PluginManifest } from '@riffet/plugin-api';
-import { agree, executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
 import { SERVER_BUDGET, STORAGE_BUDGET, type NativeBackendCapabilities, type NativeRunInput, type NativeStatus, type Run, type SecurityActor, type SecurityEventKind } from '../../../packages/contracts/src/index.js';
 import type { SecurityAudit } from './access/audit.js';
 import { RoutePatterns, routeAccess, type Capability } from './access/capabilities.js';
@@ -57,7 +57,7 @@ export function createActiveWorkbenchRunResolver(deps: {
       run.sessionId !== sessionId
       || !runStateIs(run, 'app-wiring.createActiveWorkbenchRunResolver', 'running')
       || !run.native
-      || agree('app-wiring.createActiveWorkbenchRunResolver.steer', Boolean(run.native.intent), lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : Boolean(run.native.intent))
+      || (lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : Boolean(run.native.intent))
       || run.native.nativeSessionId !== turn.nativeSessionId
       || (run.native.nativeTurnId && run.native.nativeTurnId !== turn.turnId)
     ) return undefined;
@@ -104,14 +104,14 @@ export function runStateIs(run: Run, label: string, state: 'queued' | 'running' 
   const execution = executionOfLifecycle(life);
   const queued = ['queued', 'preparing', 'fenced'].includes(life.ingress.kind);
   const running = life.role === 'steer' ? Boolean(life.target.open) : execution?.kind === 'running';
-  return agree(label, legacy, state === 'queued' ? queued : state === 'running' ? running : !(queued || running));
+  return state === 'queued' ? queued : state === 'running' ? running : !(queued || running);
 }
 
 /** `run.native?.delivery === 'observed'`, read from the lifecycle. */
 function observedRun(run: Run, label: string): boolean {
   const legacy = run.native?.delivery === 'observed';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.ingress.kind === 'delivered' : legacy);
+  return life ? life.ingress.kind === 'delivered' : legacy;
 }
 
 function isWaitingPluginRun(run: Run, status: NativeStatus | undefined, observedAtStatus: boolean): boolean {

@@ -1,5 +1,5 @@
 import type { Run } from '../../../../../packages/contracts/src/index.js';
-import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
+import { lifecycleOf } from '../../store/run-lifecycle.js';
 import type { CodexFlavor } from './flavors.js';
 import { commandIdOfMessageId, commandIdOfSteerPlaceholder, isTaggedMessageId } from './message-tag.js';
 import { userMessageText } from './project-item.js';
@@ -39,12 +39,10 @@ export function commandIdOfItem(source: CommandIdSource, item: RpcItem, turnId: 
     if (!commandId || range?.start !== 0 || range.end !== 0 || userMessageText(item) !== text) return undefined;
     const run = source.runsOfTurn(threadId, turnId).find(candidate =>
       candidate.commandId === commandId && candidate.sessionId === source.sessionId
-      && agree('codex/command-id.steerRole', candidate.native?.intent === 'steer', lifecycleOf(candidate)?.role === 'steer') && candidate.native?.backendId === source.flavor.id
+      && lifecycleOf(candidate)?.role === 'steer' && candidate.native?.backendId === source.flavor.id
       && candidate.native?.nativeSessionId === threadId && candidate.native.nativeTurnId === turnId
       && candidate.native.baselineSequence !== undefined && candidate.native.renderedText === text
-      && agree('codex/command-id.steerSent', !['queued', 'preparing'].includes(candidate.native!.delivery)
-        && !['steer_rejected', 'acknowledged', 'cancelled'].includes(candidate.native!.stage ?? ''),
-      !['queued', 'preparing', 'aborted'].includes(lifecycleOf(candidate)?.ingress.kind ?? 'aborted')));
+      && !['queued', 'preparing', 'aborted'].includes(lifecycleOf(candidate)?.ingress.kind ?? 'aborted'));
     return run?.commandId;
   }
   return source.claimSteeredItem(id, turnId, item);

@@ -6,7 +6,7 @@ import type { AuxiliaryCallRecorder } from '../auxiliary/telemetry.js';
 import { eventLoopBusy } from '../loop-health.js';
 import { generatedTitlePatch, isPlaceholderTitle, isPromptTitle, TITLE_FROM_AGENT, TITLE_FROM_GENERATED, TITLE_FROM_PROMPT, TITLE_FROM_PROVIDER, TITLE_FROM_USER, titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { requestTitle, type TitleRequest } from './request.js';
 
 /**
@@ -145,9 +145,9 @@ export class TitleService {
     const legacy = run.state === 'running' || run.state === 'completed';
     const life = lifecycleOf(run);
     const execution = life && executionOfLifecycle(life);
-    return agree('titles/service.started', legacy, !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered'
+    return !life ? legacy : life.role === 'steer' ? life.ingress.kind === 'delivered'
       : execution?.kind === 'running'
-        || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed');
+        || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed';
   }
 
   private onRun(run: Run): void {

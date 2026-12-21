@@ -1,5 +1,5 @@
 import type { Run, Session } from '../../../../packages/contracts/src/index.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { releasedFromQueue } from '../store/runs.js';
 import type { NativeBackendHost } from './types.js';
 
@@ -19,7 +19,7 @@ export function hasCompletedLaterRun(host: NativeBackendHost, session: Session, 
   const runs = host.listRuns?.(session.id) ?? [];
   return runs.some(other => other.id !== run.id
     && other.native?.nativeSessionId === session.nativeSessionId
-    && agree('input-release.hasCompletedLaterRun', other.state === 'completed' && other.native?.intent !== 'steer', completedMessage(other))
+    && completedMessage(other)
     && (other.native?.timings?.dispatchAt ?? other.native?.timings?.inputSentAt ?? Date.parse(other.createdAt)) > anchor);
 }
 

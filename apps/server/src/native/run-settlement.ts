@@ -1,5 +1,5 @@
 import { AGENT_CALL_BUDGET, type Run } from '../../../../packages/contracts/src/index.js';
-import { agree, executionOfLifecycle, lifecycleOf, type RunLifecycle } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf, type RunLifecycle } from '../store/run-lifecycle.js';
 
 /** Terminal run states shared across orchestration consumers. */
 export const ENDED_RUN_STATES: ReadonlySet<Run['state']> = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
@@ -14,59 +14,43 @@ const unendedOf = (life: RunLifecycle): boolean => {
 
 /** `ENDED_RUN_STATES.has(run.state)`, read from the lifecycle. */
 export function endedRun(run: Run, label: string): boolean {
-  const legacy = ENDED_RUN_STATES.has(run.state);
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? !unendedOf(life) : legacy);
+  return life ? !unendedOf(life) : ENDED_RUN_STATES.has(run.state);
 }
 
 /** `run.state === 'completed'`, read from the lifecycle. */
 export function completedRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'completed';
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(
-    label,
-    legacy,
-    !life
-      ? legacy
+  return !life
+      ? run.state === 'completed'
       : life.role === 'steer'
         ? life.ingress.kind === 'delivered' && !life.target.open
-        : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed',
-  );
+        : execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'completed';
 }
 
 /** Whether a run ended by cancellation/stop (authoritative user stop, provider cancel, or user ack). */
 export function isCancelledRun(run: Run, label = 'native/run-settlement.isCancelledRun'): boolean {
-  const legacy = run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
-    && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'));
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(
-    label,
-    legacy,
-    !life
-      ? legacy
+  return !life
+      ? run.state === 'cancelled' || (run.state === 'interrupted' && run.native?.delivery === 'cancelled'
+        && (run.native.stage === 'interrupted' || run.native.stage === 'provider_cancelled'))
       : life.ingress.kind === 'aborted' && (life.ingress.cause === 'withdrawn' || life.ingress.cause === 'replaced_by_steer')
         || execution?.kind === 'settled' && execution.finality === 'authoritative'
           && (execution.by === 'user_stop' && execution.outcome === 'stopped'
             || execution.by === 'provider' && execution.outcome === 'cancelled'
-            || execution.by === 'user_ack'),
-  );
+            || execution.by === 'user_ack');
 }
 
 /** Whether a run's send failed (aborted before acceptance or authoritatively failed by provider). */
 export function failedDeliveryRun(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'failed';
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(
-    label,
-    legacy,
-    !life
-      ? legacy
+  return !life
+      ? run.native?.delivery === 'failed'
       : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
-        || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed',
-  );
+        || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed';
 }
 
 export interface SettleTurnAnswerOptions {

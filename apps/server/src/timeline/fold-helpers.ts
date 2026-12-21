@@ -8,7 +8,7 @@ import { POS_STEP, type RowPlace } from '../../../../packages/timeline/src/rows.
 import { UNSPECIFIED_NATIVE_RUN_FAILURE } from '../errors.js';
 import { turnMetaId, type TurnEndStatus } from '../journal/ingest.js';
 import { TOMBSTONE_KIND, type JournalRow } from '../journal/journal.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 const TERMINAL_STATES = new Set<Run['state']>(['completed', 'failed', 'cancelled', 'interrupted']);
 
@@ -17,7 +17,7 @@ export function endedRun(run: Run, label: string): boolean {
   const legacy = TERMINAL_STATES.has(run.state);
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+  return life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy;
 }
 
 const PREVIEW_CHARS = 120;
@@ -89,7 +89,7 @@ export const timelineRuns = (runs: Run[]): Run[] => runs.filter(run => {
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
   // A cancellation that never reached the CLI: withdrawn or replaced, or an older server's dismissal of an unconfirmed input.
-  return !agree('timeline/fold-helpers.timelineRuns', legacy, life ? life.ingress.kind === 'aborted' && (life.ingress.cause === 'withdrawn' || life.ingress.cause === 'replaced_by_steer')
+  return !(life ? life.ingress.kind === 'aborted' && (life.ingress.cause === 'withdrawn' || life.ingress.cause === 'replaced_by_steer')
     || life.ingress.kind === 'unconfirmed_released' && execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'user_ack' : legacy);
 });
 
@@ -98,8 +98,8 @@ function outcomeUnknown(run: Run): boolean {
   const legacy = run.native?.stage === 'turn_outcome_unknown';
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree('timeline/fold-helpers.turnOutlines.unknown', legacy, life ? execution?.kind === 'settled' && execution.finality === 'inferred'
-    && (execution.by === 'idle' || execution.by === 'superseded' || execution.by === 'continued') : legacy);
+  return life ? execution?.kind === 'settled' && execution.finality === 'inferred'
+    && (execution.by === 'idle' || execution.by === 'superseded' || execution.by === 'continued') : legacy;
 }
 
 /** `run.state === 'failed'`, read from the lifecycle. */
@@ -107,8 +107,8 @@ function failedState(run: Run): boolean {
   const legacy = run.state === 'failed';
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree('timeline/fold-helpers.boundRunMessages.failed', legacy, !life ? legacy : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
-    || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed');
+  return !life ? legacy : life.ingress.kind === 'aborted' && (life.ingress.cause === 'not_sent' || life.ingress.cause === 'rejected')
+    || execution?.kind === 'settled' && execution.finality === 'authoritative' && execution.by === 'provider' && execution.outcome === 'failed';
 }
 
 /** A tool card's run and call id, read back from its row key (`tool:[<run>:]<id>`, both percent-encoded). */
@@ -164,7 +164,7 @@ export function boundRunMessages(runs: readonly Run[], chatId: string | undefine
   for (const run of runs) {
     const native = run.native;
     const turnId = native?.nativeTurnId;
-    if (!turnId || agree('timeline/fold-helpers.boundRunMessages.steer', native.intent === 'steer', lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : native.intent === 'steer') || !chatId || (native.nativeSessionId ?? native.cursorSessionId) !== chatId) continue;
+    if (!turnId || (lifecycleOf(run) ? lifecycleOf(run)!.role === 'steer' : native.intent === 'steer') || !chatId || (native.nativeSessionId ?? native.cursorSessionId) !== chatId) continue;
     if (seen.has(turnId)) failures.delete(turnId);
     else if (kind === 'forced-stop' && native.diagnostic?.code === 'NATIVE_STOP_FORCED') failures.set(turnId, native.diagnostic.message);
     else if (kind === 'failure' && failedState(run) && nativeTaskOutcome(run) === 'failed' && run.error && run.error !== UNSPECIFIED_NATIVE_RUN_FAILURE) failures.set(turnId, run.error);

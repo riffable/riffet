@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CLIENT_LOCALE_HEADER } from '../../../../packages/contracts/src/index.js';
-import { briefLanguage, sourceLanguage, writeBrief, writeMaterial, type BriefSource } from './brief.js';
+import {
+  briefLanguage,
+  sourceLanguage,
+  stripLeadingSystemReminders,
+  writeBrief,
+  writeMaterial,
+  type BriefSource,
+} from './brief.js';
 
 function makeSource(title: string, prompt: string, fileCount = 0, reply = 'Done.'): BriefSource {
   return {
@@ -43,5 +50,41 @@ describe('orchestration brief', () => {
     expect(briefLanguage([''], { ownerLocale: 'en' })).toBe('en');
     expect(briefLanguage(['Check why "连接失败" appears in the modal'], { headers: { [CLIENT_LOCALE_HEADER]: 'en' } })).toBe('en');
     expect(sourceLanguage(makeSource('`status`', '```sh\npnpm test\n```', 0, '`200`'), { ownerLocale: 'zh-Hans' })).toBe('zh');
+  });
+});
+
+describe('stripLeadingSystemReminders', () => {
+  it('removes a leading injected wrapper and keeps the prompt that follows', () => {
+    expect(stripLeadingSystemReminders('<system-reminder>note</system-reminder>\nBuild the export button'))
+      .toBe('Build the export button');
+  });
+
+  it('removes consecutive leading wrapper blocks, including whitespace between them', () => {
+    expect(stripLeadingSystemReminders('  <system-reminder>one</system-reminder>\n\n<system-reminder>two</system-reminder>\nHello'))
+      .toBe('Hello');
+  });
+
+  it('returns an empty string when only a wrapper is present', () => {
+    expect(stripLeadingSystemReminders('<system-reminder>only context</system-reminder>')).toBe('');
+  });
+
+  it('preserves user prose that mentions the tag later in the message', () => {
+    const prompt = 'Explain why the regex <system-reminder>x</system-reminder> is unsafe here';
+    expect(stripLeadingSystemReminders(prompt)).toBe(prompt);
+  });
+
+  it('preserves a literal empty tag the user quotes inside their prompt', () => {
+    const prompt = 'The marker is <system-reminder></system-reminder>; keep it';
+    expect(stripLeadingSystemReminders(prompt)).toBe(prompt);
+  });
+
+  it('does not strip a wrapper that is not at the top of the message', () => {
+    const prompt = 'Prefix\n<system-reminder>later</system-reminder>';
+    expect(stripLeadingSystemReminders(prompt)).toBe(prompt);
+  });
+
+  it('preserves an unclosed tag the user typed', () => {
+    const prompt = '<system-reminder>oops, no closing tag';
+    expect(stripLeadingSystemReminders(prompt)).toBe(prompt);
   });
 });

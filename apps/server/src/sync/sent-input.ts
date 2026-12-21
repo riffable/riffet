@@ -1,6 +1,6 @@
 import type { Run } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import type { TranscriptIngest } from './ingest.js';
 
 /**
@@ -16,8 +16,7 @@ export function journalSentInputs(store: Store, ingest: TranscriptIngest): () =>
   const offRuns = store.onRunChanged(run => {
     const native = run.native;
     const life = native && lifecycleOf(run);
-    if (!native || agree('sync/sent-input.journalSentInputs', native.delivery !== 'dispatching',
-      life ? !(life.ingress.kind === 'fenced' && life.ingress.phase === 'writing') : native.delivery !== 'dispatching') || native.inputEntry) return;
+    if (!native || (life ? !(life.ingress.kind === 'fenced' && life.ingress.phase === 'writing') : native.delivery !== 'dispatching') || native.inputEntry) return;
     let entry: NonNullable<NonNullable<Run['native']>['inputEntry']>;
     try {
       // The record itself is written now, before the CLI is: the place is taken here.
@@ -48,7 +47,7 @@ const awaitingEcho = (run: Run): boolean => {
     && (native.delivery === 'dispatching' || native.delivery === 'input_sent'),
   );
   const life = lifecycleOf(run);
-  return agree('sync/sent-input.awaitingEcho', legacy, life ? life.ingress.kind === 'fenced' : legacy);
+  return life ? life.ingress.kind === 'fenced' : legacy;
 };
 
 /**

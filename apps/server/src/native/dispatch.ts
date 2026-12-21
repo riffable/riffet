@@ -9,7 +9,7 @@ import type { NativeConfigWait } from '../backends/types.js';
 import type { SessionBlockage } from '../../../../packages/contracts/src/control.js';
 import { AppError } from '../errors.js';
 import { backendIdOf } from '../session-identity.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { hasReleasedUnheardTurn, unconfirmedRun } from '../store/runs.js';
 import { admission, queueOf } from './lane.js';
 import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
@@ -230,11 +230,10 @@ export class NativeDispatcher {
       const runs = runsBySession.get(session.id) ?? [];
       const blocker = (reason: RestartBlocker['reason']) => blockers.push({ sessionId: session.id, title: session.displayTitle ?? session.title, backendId, reason });
       // An in-flight write blocks whether or not the session was archived meanwhile.
-      if (runs.some(run => agree('native/dispatch.restartability.delivery', ['preparing', 'dispatching', 'input_sent'].includes(run.native?.delivery ?? ''),
-        ['preparing', 'fenced'].includes(lifecycleOf(run)?.ingress.kind ?? '')))) { blocker('delivery'); continue; }
+      if (runs.some(run => ['preparing', 'fenced'].includes(lifecycleOf(run)?.ingress.kind ?? ''))) { blocker('delivery'); continue; }
       if (session.archivedAt) continue;
       if (this.traits(backendId).survivesRestart) continue;
-      if (runs.some(run => agree('native/dispatch.restartability.turn', run.native?.delivery === 'observed' && run.state === 'running', runsTurn(run)))
+      if (runs.some(run => runsTurn(run))
         || ['starting', 'running', 'waiting', 'cancelling'].includes(session.state)) { blocker('turn'); continue; }
       try {
         const activity = this.native.status(session.id).activity;

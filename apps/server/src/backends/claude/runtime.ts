@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { agree, lifecycleOf } from '../../store/run-lifecycle.js';
+import { lifecycleOf } from '../../store/run-lifecycle.js';
 import { deliveredMessage } from '../input-release.js';
 import { AppError } from '../../errors.js';
 import { recordCompatSignal } from '../../compat-signals.js';
@@ -413,7 +413,7 @@ export class ClaudeSessionRuntime {
   }
 
   private hasQueuedRun(): boolean {
-    return this.host.listRuns?.(this.session.id).some(run => agree('claude/runtime.hasQueuedRun', run.native?.delivery === 'queued', lifecycleOf(run)?.ingress.kind === 'queued')) ?? false;
+    return this.host.listRuns?.(this.session.id).some(run => lifecycleOf(run)?.ingress.kind === 'queued') ?? false;
   }
 
   private relaunchAdmission(endingBackground = false, surface = this.surfaceObservation.boundSurface()) {
@@ -569,7 +569,7 @@ export class ClaudeSessionRuntime {
     }
     if (this.observedModel && !isClaudeModelAlias(this.observedModel) && !sameConcreteClaudeModel(configuredId, this.observedModel)) {
       let latestRun: Run | undefined;
-      try { latestRun = this.host.listRuns?.(this.session.id).findLast(run => agree('claude/runtime.latestRun', run.native?.intent !== 'steer' && (run.state === 'completed' || run.native?.delivery === 'observed'), deliveredMessage(run))); } catch { latestRun = undefined; }
+      try { latestRun = this.host.listRuns?.(this.session.id).findLast(run => deliveredMessage(run)); } catch { latestRun = undefined; }
       const expected = latestRun?.native?.resolvedConfig?.model;
       if (expected && sameConcreteClaudeModel(expected, configuredId)) {
         return { model: this.observedModel, originalModel: configuredId };

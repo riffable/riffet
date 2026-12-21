@@ -1,7 +1,7 @@
 import type { NativeRunDetails, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { normalizeRunIdentity, retiresInputsOnIdRotation, type IdentifiedRun } from '../session-identity.js';
 import {
-  agree, agrees, illegalEdge, legacyLifecycleOf, lifecycleOf, refreshed, shapeOf, storedLifecycle, withLifecycle, type RunLifecycle,
+  agrees, illegalEdge, legacyLifecycleOf, lifecycleOf, refreshed, shapeOf, storedLifecycle, withLifecycle, type RunLifecycle,
 } from './run-lifecycle.js';
 import { advance, type RunEvent } from './run-machine.js';
 
@@ -94,9 +94,8 @@ export function steerFallbackPatch(run: Run | undefined, nowMs: number, proven: 
   { event: RunEvent; native: Partial<NativeRunDetails>; run: Partial<Run> } | undefined {
   const native = run?.native;
   const life = run && lifecycleOf(run);
-  if (agree('store/run-step.steerFallbackPatch.steer', native?.intent !== 'steer', life?.role !== 'steer') || !native) return undefined;
-  if (proven && agree('store/run-step.steerFallbackPatch.proof', !native.inputReleaseProofRequired || Boolean(native.nativeMessageId) || Boolean(native.queueReleasedAt),
-    life?.role !== 'steer' || !life.releaseProofRequired || life.ingress.kind === 'delivered' || life.ingress.kind === 'unconfirmed_released')) return undefined;
+  if (life?.role !== 'steer' || !native) return undefined;
+  if (proven && (life?.role !== 'steer' || !life.releaseProofRequired || life.ingress.kind === 'delivered' || life.ingress.kind === 'unconfirmed_released')) return undefined;
   return {
     event: { type: proven ? 'proven_empty' : 'fell_back' },
     native: {

@@ -316,18 +316,6 @@ export function bucketOfRun(run: Run): LifecycleBucket | null {
  */
 export const lifecycleViolations = { report: (message: string): void => { console.error(message); } };
 
-/**
- * A reader being moved off the older fields computes its answer both ways through here: the older answer is the one
- * returned, and a difference is reported (and fails the test that produced it). Once a reader has gone through the
- * suites without a report, its older expression and this call are deleted and the lifecycle's answer stands alone.
- */
-export function agree<T>(label: string, legacy: T, modelled: T): T {
-  if (legacy !== modelled && JSON.stringify(legacy) !== JSON.stringify(modelled)) {
-    lifecycleViolations.report(`[lifecycle] ${label}: the fields say ${JSON.stringify(legacy)}, the lifecycle says ${JSON.stringify(modelled)}`);
-  }
-  return legacy;
-}
-
 type IngressKind = IngressState['kind'];
 type ExecutionKind = TurnExecution['kind'] | 'none';
 

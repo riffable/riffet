@@ -7,7 +7,7 @@ import type { ExecutionAdapter } from './execution-adapter.js';
 import { listStopReceipts } from './stop-receipt.js';
 import { wallClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { LIFECYCLE_MODEL_SINCE, observedRun } from '../store/runs.js';
-import { agree, lifecycleOf, lifecycleViolations, shapeOf } from '../store/run-lifecycle.js';
+import { lifecycleOf, lifecycleViolations, shapeOf } from '../store/run-lifecycle.js';
 import {
   IDLE_RECONCILE_MS, matchingTerminalIn, reduce,
   type ActorMemory, type Clock, type DurableView, type Effect, type MachineEvent,
@@ -62,8 +62,7 @@ export function matchingTerminal(store: Store, run: Run): TerminalInfo | undefin
 export function releaseEndedSteers(store: Store, runs: readonly Run[], status?: NativeStatus): boolean {
   let released = false;
   for (const run of runs) {
-    if (!agree('native/actor-observations.releaseEndedSteers', run.native?.intent === 'steer' && run.native.delivery === 'uncertain',
-      lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking')) continue;
+    if (!(lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking')) continue;
     if (!steerTurnEnded(run, status, item => store.isSteerTargetTurnEnded(item))) continue;
     const at = new Date().toISOString();
     if (store.applyRunEvent(run.id, { type: 'released', at, proof: 'target_turn_ended' }, { queueReleasedAt: at })) released = true;
@@ -80,7 +79,7 @@ export function watchDeliveries(deps: ActorObservationDeps, runs: readonly Run[]
     if (observedRun(run, 'native/actor-observations.watchDeliveries.observed') && typeof deps.native.status === 'function') {
       applyObservation(deps, run.sessionId, { type: 'status', status: deps.native.status(run.sessionId) });
     }
-    if (agree('native/actor-observations.watchDeliveries.sent', run.native?.delivery === 'input_sent', awaitingEcho(lifecycleOf(run)))) step(deps, run.sessionId, { type: 'delivery_check', run, at, confirmationMs: deps.options.confirmationMs ?? INPUT_CONFIRMATION_MS });
+    if (awaitingEcho(lifecycleOf(run))) step(deps, run.sessionId, { type: 'delivery_check', run, at, confirmationMs: deps.options.confirmationMs ?? INPUT_CONFIRMATION_MS });
   }
 }
 

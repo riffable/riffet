@@ -7,7 +7,7 @@ import type { NativeBackendTraits, NativeDispatchBinding, NativeInterruptOptions
 import { AppError, runFailure } from '../errors.js';
 import { launchArgAccepted } from '../terminal/launch-args.js';
 import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import { failedDeliveryRun, hasReleasedUnheardTurn, observedRun, providerEndedRun, steerRun } from '../store/runs.js';
 import { runtimeAdmissionHold } from './lane.js';
 
@@ -132,7 +132,7 @@ export class ExecutionAdapter {
     const argvEligible = this.canUseArgvInitialPrompt(session, initial) && await this.native.supportsInitialPromptArgs?.(session) === true;
     // Neither a cancel nor a shutdown while the backend was asked may let the message out after all.
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting; the message was not sent', 409);
-    if (agree('native/execution-adapter.startTurn.preparing', this.store.getRun(runId).native?.delivery !== 'preparing', lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing')) return { settled: false };
+    if (lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing') return { settled: false };
     session = this.store.getSession(run.sessionId);
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
     if (!params.now && params.isInterrupting()) throw new AppError('NATIVE_INTERRUPT_IN_PROGRESS', 'The current turn is stopping; the message was not sent', 409);
@@ -206,7 +206,7 @@ export class ExecutionAdapter {
     // A launch-time prompt may already have committed its input fence while ensure was running.
     if (resuming) this.store.applyRunEvent(runId, { type: 'step', step: 'runtime' }, { stage: 'runtime' });
     if (params.isClosed()) throw new AppError('DISPATCH_STOPPED', 'The service is restarting', 409);
-    if (argvPrompt === undefined && agree('native/execution-adapter.startTurn.fenced', this.store.getRun(runId).native?.delivery !== 'preparing', lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing')) return { settled: false };
+    if (argvPrompt === undefined && lifecycleOf(this.store.getRun(runId))?.ingress.kind !== 'preparing') return { settled: false };
     session = this.store.getSession(run.sessionId);
     const liveStatus = argvPrompt === undefined ? params.readStatus(session.id) : undefined;
     if (liveStatus?.phase === 'attention' && liveStatus.requiredAction) {
@@ -251,7 +251,7 @@ export class ExecutionAdapter {
       // The transcript echo may already have bound the run to `observed`; it still gets its terminal.
       const sentAt = now();
       const sent = { terminalId: info.id, terminalEpoch: info.epoch, timings: { ...fence.timings, inputSentAt: sentAt } };
-      if (agree('native/execution-adapter.startTurn.argvWriting', fence.delivery === 'dispatching', fenceLife?.ingress.kind === 'fenced' && fenceLife.ingress.phase === 'writing')) this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', ...sent });
+      if (fenceLife?.ingress.kind === 'fenced' && fenceLife.ingress.phase === 'writing') this.store.applyRunEvent(runId, { type: 'submitted', at: sentAt }, { delivery: 'input_sent', stage: 'confirmation', ...sent });
       else if (observedRun(fenceRun, 'native/execution-adapter.startTurn.argvObserved')) this.store.annotateNativeRun(runId, sent);
     } else if (this.native.sendRun) {
       settled = (await this.native.sendRun(session, run, commitFence, params.now ? { now: true, ...(params.expectedStop ? { expectedStop: params.expectedStop } : {}) } : undefined))?.settled === true;
@@ -288,7 +288,7 @@ export class ExecutionAdapter {
       const current = this.store.getRun(runId);
       const delivery = current.native?.delivery;
       const currentLife = lifecycleOf(current);
-      const writing = agree('native/execution-adapter.startTurn.writing', delivery === 'dispatching', currentLife?.ingress.kind === 'fenced' && currentLife.ingress.phase === 'writing');
+      const writing = currentLife?.ingress.kind === 'fenced' && currentLife.ingress.phase === 'writing';
       const observedAt = current.native?.timings?.observedAt;
       // Not modelled: `delivered` covers this row whether or not `observedAt` happens to be recorded yet, and the
       // ambiguous "turn found running before its echo" row (docs/TURN-LIFECYCLE.md §12.4) also reads as `delivered`
@@ -344,7 +344,7 @@ export class ExecutionAdapter {
     if (!claimed) return { status: 'skipped' };
     const armed = params.arm(claimed);
     if (!armed) {
-      if (agree('native/execution-adapter.startNow.armed', this.store.getRun(claimed.run.id).native?.delivery === 'queued', lifecycleOf(this.store.getRun(claimed.run.id))?.ingress.kind === 'queued')) return { status: 'skipped' };
+      if (lifecycleOf(this.store.getRun(claimed.run.id))?.ingress.kind === 'queued') return { status: 'skipped' };
       throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The replacement message could not be armed', 409);
     }
     try {
@@ -365,7 +365,7 @@ export class ExecutionAdapter {
     } catch (error) {
       params.recover(claimed, error);
       const recovered = this.store.getRun(claimed.run.id);
-      if (agree('native/execution-adapter.startNow.queued', recovered.native?.delivery === 'queued', lifecycleOf(recovered)?.ingress.kind === 'queued')) return { status: 'skipped' };
+      if (lifecycleOf(recovered)?.ingress.kind === 'queued') return { status: 'skipped' };
       if (failedDeliveryRun(recovered, 'native/execution-adapter.startNow.failed')) return { status: 'delivered', run: claimed.run };
       throw error;
     }

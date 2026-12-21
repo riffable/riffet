@@ -6,7 +6,7 @@ import type { Store } from '../store.js';
 import type { NativeBackendTraits, NativeInterruptOutcome } from '../backends/types.js';
 import { AppError, sessionInTerminal } from '../errors.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { endedBeforeStop, endedMessageRun, failedDeliveryRun, observedRun, queueReleasedRun, queuedStateRun, releasedFromQueue, runningStateRun, steerRun } from '../store/runs.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter, TurnDeliveryResult } from './execution-adapter.js';
@@ -152,9 +152,7 @@ function waitForRunStop(deps: ActorControlDeps, sessionId: string, receipt: Stop
             finish(); resolve({ run: retracted }); return;
           }
           if (receipt.queueOnly) throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
-          if (agree('native/actor-interrupt.awaitRunStop.ended',
-            ['cancelled', 'completed', 'failed'].includes(run.state) || details.stage === 'provider_cancelled' && details.delivery === 'cancelled',
-            endedBeforeStop(run, true))) {
+          if (endedBeforeStop(run, true)) {
             saveStopReceipt(deps.store, sessionId, { ...receipt, awaitingRun: false, state: 'completed', runId: run.id, targetRunId: run.id, result: 'already_ended' });
             finish(); resolve({ run }); return;
           }
@@ -205,12 +203,9 @@ function rejectStreamedStop(deps: ActorControlDeps, sessionId: string, receipt: 
     const run = receipt.runCommandId ? deps.store.findRunByCommand(sessionId, receipt.runCommandId)
       : receipt.targets?.map(([id]) => deps.store.getRun(id))
         .find(item => !steerRun(item, 'native/actor-interrupt.rejectStreamedStop.target') && item.native?.nativeTurnId === receipt.request.turnId);
-    if (run?.native && agree('native/actor-interrupt.rejectStreamedStop.stoppable',
-      !run.native.queueReleasedAt && (run.state === 'running' || run.state === 'queued' || run.native.delivery === 'uncertain') && !run.native.intent,
-      stoppableMessage(run)) && (receipt.request.turnId === undefined || run.native.nativeTurnId === receipt.request.turnId)) {
+    if (run?.native && stoppableMessage(run) && (receipt.request.turnId === undefined || run.native.nativeTurnId === receipt.request.turnId)) {
       const ownsInput = receipt.runCommandId !== undefined || receipt.targetRunId === run.id;
-      const mayHaveWritten = agree('native/actor-interrupt.rejectStreamedStop.mayHaveWritten',
-        run.state === 'running' || run.state === 'queued' && run.native.timings?.dispatchAt !== undefined, mayHaveWrittenInput(run));
+      const mayHaveWritten = mayHaveWrittenInput(run);
       const lostTarget = code === 'NATIVE_STOP_UNCONFIRMED' || code === 'NATIVE_STOP_TARGET_CHANGED' || code === 'SESSION_IN_TERMINAL';
       if (deps.native.terminateRuntime && (receipt.attempted || ownsInput && lostTarget)
         && !receipt.outcome && !receipt.replacementRunId && mayHaveWritten) {
@@ -229,8 +224,7 @@ function rejectStreamedStop(deps: ActorControlDeps, sessionId: string, receipt: 
     }
     if (receipt.replacementRunId && (rejected || !needsStopJournal(receipt.outcome))) {
       const replacement = deps.store.getRun(receipt.replacementRunId);
-      if (agree('native/actor-interrupt.rejectStreamedStop.replacementQueued',
-        replacement.state === 'queued' && replacement.native?.delivery === 'queued', ingressKind(replacement) === 'queued')) {
+      if (ingressKind(replacement) === 'queued') {
         if (receipt.replacementWaitsForSteer) {
           deps.store.applyRunEvent(replacement.id, { type: 'follows_stop' }, { stage: 'interrupt_followup' });
         } else if (receipt.promotedRunId) {
@@ -405,19 +399,15 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
         else assertOrOwnStopTarget(deps, sessionId, stop, targetRunId);
       }
       if (onAccepted && stop && !stop.turnId && !submit
-        && deps.store.listActiveRuns(sessionId).some(run => agree('native/actor-interrupt.interrupt.delivering',
-          Boolean(run.native && !run.native.intent && ['preparing', 'dispatching', 'input_sent'].includes(run.native.delivery)),
-          lifecycleOf(run)?.role === 'message' && ['preparing', 'fenced'].includes(ingressKind(run) ?? '')))) throw runStopUnconfirmed();
-      if (queueOnly && agree('native/actor-interrupt.interrupt.queueOnlyTaken',
-        queuedRun?.native?.delivery !== 'queued' && queuedRun?.native?.delivery !== 'preparing',
-        !queuedRun?.native || !['queued', 'preparing'].includes(ingressKind(queuedRun) ?? ''))) {
+        && deps.store.listActiveRuns(sessionId).some(run => lifecycleOf(run)?.role === 'message' && ['preparing', 'fenced'].includes(ingressKind(run) ?? ''))) throw runStopUnconfirmed();
+      if (queueOnly && (!queuedRun?.native || !['queued', 'preparing'].includes(ingressKind(queuedRun) ?? ''))) {
         throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
       }
       if (runStop) {
         const run = deps.store.findRunByCommand(sessionId, runStop.commandId);
         if (run && (!run.native || steerRun(run, 'native/actor-interrupt.interrupt.runStop.steer') && !queueOnly
           || queueReleasedRun(run, 'native/actor-interrupt.interrupt.runStop.released'))) throw runStopChanged();
-        const ended = run && agree('native/actor-interrupt.interrupt.runStop.ended', ['cancelled', 'completed', 'failed'].includes(run.state), endedBeforeStop(run, false));
+        const ended = run && endedBeforeStop(run, false);
         if (!ended && run?.native?.terminalId && run.native.terminalEpoch !== undefined) {
           const terminal = deps.store.findTerminal(run.native.terminalId);
           if (session.terminalId !== run.native.terminalId || !terminal
@@ -448,7 +438,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
     const id = replacement.id;
     submit = () => {
       const run = deps.store.getRun(id);
-      if (!agree('native/actor-interrupt.interrupt.replacementStillQueued', run.state === 'queued' && run.native?.delivery === 'queued', ingressKind(run) === 'queued')) throw new AppError('NATIVE_RUN_NOT_QUEUED', 'The replacement message is no longer queued', 409);
+      if (ingressKind(run) !== 'queued') throw new AppError('NATIVE_RUN_NOT_QUEUED', 'The replacement message is no longer queued', 409);
       deps.nextAttempt.delete(id);
       return run;
     };

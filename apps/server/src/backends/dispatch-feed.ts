@@ -4,7 +4,6 @@ import { latestEvents, type FeedBatch, type JournalFeed, type TurnMark } from '.
 import { hasTurnEnded, servingKey, turnMetaId } from '../journal/ingest.js';
 import type { DispatchObservation, DispatchSnapshot, NativeDispatcherBackend } from '../native/dispatch.js';
 import type { Store } from '../store.js';
-import { agree } from '../store/run-lifecycle.js';
 import { queueReleasedOf } from './input-release.js';
 import type { NativeBackendService } from './service.js';
 
@@ -93,7 +92,7 @@ export class DispatchFeed {
     let closed = false;
     const releasedReceipt = (event: NativeWorkbenchEvent) => taggedReceipt(event) && (() => {
       const run = store.findRunByCommand(event.sessionId, event.data.commandId);
-      return agree('dispatch-feed.releasedReceipt', Boolean(run?.native?.queueReleasedAt), queueReleasedOf(run));
+      return queueReleasedOf(run);
     })();
     const deliver = (batch: FeedBatch) => {
       if (closed) return;
@@ -141,7 +140,7 @@ export class DispatchFeed {
     const offReceipts = service.watchEvents(undefined, event => {
       if (typeof event.data.commandId !== 'string' || !(taggedReceipt(event) || ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) return;
       const run = store.findRunByCommand(event.sessionId, event.data.commandId);
-      if (agree('dispatch-feed.watchEvents', Boolean(run?.native?.queueReleasedAt), queueReleasedOf(run))) {
+      if (queueReleasedOf(run)) {
         listener(event.sessionId, { type: 'events', events: [event] });
       }
     });

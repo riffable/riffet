@@ -6,7 +6,7 @@ import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import { TITLE_FROM_PROMPT, titleFromMessage } from '../session-title.js';
 import { optimizeDatabase, reclaimFreePages } from '../sqlite-storage.js';
 import { maintainDerivedSearch } from './derived-search.js';
-import { agree, bucketOfRun, lifecycleOf } from './run-lifecycle.js';
+import { bucketOfRun, lifecycleOf } from './run-lifecycle.js';
 import { isRetiredUnconfirmed, LIFECYCLE_MODEL_SINCE, observedRun, queueReleasedRun, steerRun, unconfirmedRun } from './runs.js';
 import { executionOfLifecycle, type RunLifecycle } from './run-lifecycle.js';
 import { ACTIVE_SESSION_STATES, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
@@ -365,11 +365,9 @@ export function recoverInterruptedRuns(port: StorePort): void {
       const session = port.getSession(run.sessionId);
       const delivery = run.native.delivery;
       const life = lifecycleOf(run)!;
-      if (agree('store/maintenance.recoverInterruptedRuns.queued', delivery === 'queued' || delivery === 'preparing',
-        life.ingress.kind === 'queued' || life.ingress.kind === 'preparing')) {
+      if (life.ingress.kind === 'queued' || life.ingress.kind === 'preparing') {
         if (steerRun(run, 'store/maintenance.recoverInterruptedRuns.queuedSteer')) { port.requeueSteer(run.id); continue; }
-        if (agree('store/maintenance.recoverInterruptedRuns.notPlainQueued', delivery !== 'queued' || run.state !== 'queued' || Boolean(run.error),
-          life.ingress.kind !== 'queued' || Boolean(run.error))) {
+        if (life.ingress.kind !== 'queued' || Boolean(run.error)) {
           // The time it had already been refused for still counts against the limit.
           const since = run.native.timings?.blockedAt;
           const back: RunEvent = delivery === 'preparing' && typeof since === 'number' && Number.isFinite(since)
@@ -380,25 +378,22 @@ export function recoverInterruptedRuns(port: StorePort): void {
         // An older server parked a turn found running before its echo here; the lifecycle already reads it as received,
         // and only its older fields are brought in line (the one-time migration rewrites these rows).
         port.annotateNativeRun(run.id, { delivery: 'observed', stage: 'executing' });
-      } else if (agree('store/maintenance.recoverInterruptedRuns.unfenced', delivery === 'dispatching' || delivery === 'input_sent', life.ingress.kind === 'fenced')) {
+      } else if (life.ingress.kind === 'fenced') {
         const released = steerRun(run, 'store/maintenance.recoverInterruptedRuns.unfencedSteer')
-          && !agree('store/maintenance.recoverInterruptedRuns.unfencedProof', Boolean(run.native.inputReleaseProofRequired), life.role === 'steer' && life.releaseProofRequired === true)
+          && !(life.role === 'steer' && life.releaseProofRequired === true)
           && port.isSteerTargetTurnEnded(run);
         port.applyRunEvent(run.id, { type: 'unconfirmed', cause: run.native.stage === 'stop_unconfirmed' ? 'stop_unconfirmed' : 'server_restart' },
           { delivery: 'uncertain' }, { state: 'interrupted', ...runFailure('RUN_SERVER_RESTARTED', { phase: 'delivering' }) });
         if (released) { const at = now(); port.applyRunEvent(run.id, { type: 'released', at, proof: 'target_turn_ended' }, { queueReleasedAt: at }); }
       } else if (!queueReleasedRun(run, 'store/maintenance.recoverInterruptedRuns.released') && (restartObservation(run.native.backendId) === 'hook'
-        && (observedRun(run, 'store/maintenance.recoverInterruptedRuns.hookObserved') || Boolean(run.native.nativeMessageId) && agree('store/maintenance.recoverInterruptedRuns.runtimeLost',
-          // A received message the older fields call `uncertain` lost its runtime whatever stage they name (only a stop's has its own).
-          delivery === 'uncertain' && (['runtime_exit', 'turn_outcome_unknown'].includes(run.native.stage ?? '')
-            || run.native.intent !== 'steer' && run.native.stage !== 'stop_unconfirmed'), lostWithItsRuntime(life))
+        && (observedRun(run, 'store/maintenance.recoverInterruptedRuns.hookObserved') || Boolean(run.native.nativeMessageId) && lostWithItsRuntime(life)
           && Boolean(run.native.nativeTurnId)
           // Reopened only when a status or hook followed its turn: its end may still be reported.
           && (run.native.timings?.turnNamedAt !== undefined || run.native.expectsTurnOutcome === true || steerRun(run, 'store/maintenance.recoverInterruptedRuns.followedSteer')))
         || restartObservation(run.native.backendId) === 'daemon' && observedRun(run, 'store/maintenance.recoverInterruptedRuns.daemonObserved') && run.native.nativeTurnId)) {
         // A steer follows its target's turn: found again, it is open; unconfirmed until now, this is its receipt.
         const found: RunEvent = !steerRun(run, 'store/maintenance.recoverInterruptedRuns.foundSteer') ? { type: 'reopened' }
-          : agree('store/maintenance.recoverInterruptedRuns.foundReceived', delivery === 'observed', life.ingress.kind === 'delivered') ? { type: 'target_reopened' }
+          : life.ingress.kind === 'delivered' ? { type: 'target_reopened' }
             : { type: 'receipt', via: 'echo', at: Date.now(), nativeMessageId: run.native.nativeMessageId!, targetOpen: true };
         const reopened = port.applyRunEvent(run.id, found, { delivery: 'observed', stage: 'executing' }, { state: 'running', error: undefined });
         // Already running: only its label is brought up to date. A stop nobody confirmed stays on record.
@@ -407,7 +402,7 @@ export function recoverInterruptedRuns(port: StorePort): void {
         }
       } else if (isRetiredUnconfirmed(session, run.native)
         || unconfirmedRun(run, 'store/maintenance.recoverInterruptedRuns.unconfirmedSteer') && steerRun(run, 'store/maintenance.recoverInterruptedRuns.unconfirmedSteerRun')
-          && !agree('store/maintenance.recoverInterruptedRuns.unconfirmedProof', Boolean(run.native.inputReleaseProofRequired), life.role === 'steer' && life.releaseProofRequired === true)
+          && !(life.role === 'steer' && life.releaseProofRequired === true)
           && !queueReleasedRun(run, 'store/maintenance.recoverInterruptedRuns.unconfirmedReleased') && port.isSteerTargetTurnEnded(run)) {
         const at = now();
         port.applyRunEvent(run.id, { type: 'released', at, proof: isRetiredUnconfirmed(session, run.native) ? 'session_rotated' : 'target_turn_ended' }, { queueReleasedAt: at });

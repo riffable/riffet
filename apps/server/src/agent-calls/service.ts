@@ -17,7 +17,7 @@ import { DeliveryCoordinator, type ForegroundLease } from './delivery.js';
 import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parseMemberValue } from './directory.js';
 import { CallResults, runOf, type TurnResult } from './results.js';
 import { ACTIVE_SESSION_STATES, ENDED, endedRun, isCancelledRun, isTerminalCallState, receivedRun, resultReady, runningRun, steerFallbackRun, steerRun, uncertainRun } from './state.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { AgentCallStore, type CallTurnRow } from './store.js';
 
 /*
@@ -390,11 +390,11 @@ export class AgentCallService {
       const unconfirmed = () => new AppError('NATIVE_STOP_UNCONFIRMED', 'The call has not confirmed that it stopped', 409);
       const life = lifecycleOf(run);
       const lifeExecution = life && executionOfLifecycle(life);
-      if (agree('agent-calls/service.stopInterrupted', run.state === 'interrupted', life ? life.ingress.kind === 'unconfirmed_blocking'
-        || (lifeExecution?.kind === 'unresolved' && lifeExecution.cause === 'runtime_lost') : run.state === 'interrupted')) throw unconfirmed();
+      if (life ? life.ingress.kind === 'unconfirmed_blocking'
+        || (lifeExecution?.kind === 'unresolved' && lifeExecution.cause === 'runtime_lost') : run.state === 'interrupted') throw unconfirmed();
       const delivery = run.native?.delivery;
       try {
-        if (agree('agent-calls/service.stopQueued', delivery === 'queued' || delivery === 'preparing', life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing')) this.deps.cancel(freshTurn.callId, run.id);
+        if (life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing') this.deps.cancel(freshTurn.callId, run.id);
         else await this.deps.interruptRun(freshTurn.callId, run.id);
       } catch (error) {
         // The named task may finish while the dispatcher waits for the session lock.
@@ -447,7 +447,7 @@ export class AgentCallService {
     const inFlight = (run: Run) => {
       const legacy = ['observed', 'input_sent', 'dispatching'].includes(run.native?.delivery ?? '');
       const life = lifecycleOf(run);
-      return agree('agent-calls/service.inFlight', legacy, life ? life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered' : legacy);
+      return life ? life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered' : legacy;
     };
     return (runs.find(run => inFlight(run) && !steerRun(run, 'agent-calls/service.callerRun.inFlightSteer')) ?? runs.find(inFlight))?.id;
   }

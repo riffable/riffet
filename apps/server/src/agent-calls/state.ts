@@ -1,7 +1,7 @@
 import type { AgentCallState, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { completedRun, ENDED_RUN_STATES, endedRun, failedDeliveryRun, isCancelledRun } from '../native/run-settlement.js';
-import { agree, bucketOf, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { bucketOf, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
  * Pure state semantics for Agent calls (docs/AGENT-CALLS.md): how native run outcomes map to call states,
@@ -19,32 +19,30 @@ export { completedRun, endedRun };
 
 /** `run.state === 'running'`, read from the lifecycle. */
 export function runningRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'running';
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, !life ? legacy : life.role === 'steer' ? Boolean(life.target.open)
-    : execution?.kind === 'running');
+  return !life ? run.state === 'running' : life.role === 'steer' ? Boolean(life.target.open)
+    : execution?.kind === 'running';
 }
 
 /** `run.native?.intent === 'steer'`, read from the lifecycle. */
 export function steerRun(run: Run, label: string): boolean {
-  const legacy = run.native?.intent === 'steer';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.role === 'steer' : legacy);
+  return life ? life.role === 'steer' : run.native?.intent === 'steer';
 }
 
 /** A message that was a steer first and goes on as a message, at any point of its life. */
 export function steerFallbackRun(run: Run, label: string): boolean {
-  const legacy = Boolean(run.native) && run.native?.intent !== 'steer' && (run.native?.stage === 'steer_fallback' || run.native?.timings?.fallbackAt !== undefined);
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.role === 'message' && life.sentOn === true : legacy);
+  return life
+    ? life.role === 'message' && life.sentOn === true
+    : Boolean(run.native) && run.native?.intent !== 'steer' && (run.native?.stage === 'steer_fallback' || run.native?.timings?.fallbackAt !== undefined);
 }
 
 /** `run.native?.delivery === 'uncertain'`, read from the lifecycle. */
 export function uncertainRun(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'uncertain';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.ingress.kind === 'unconfirmed_blocking' || executionOfLifecycle(life)?.kind === 'unresolved' : legacy);
+  return life ? life.ingress.kind === 'unconfirmed_blocking' || executionOfLifecycle(life)?.kind === 'unresolved' : run.native?.delivery === 'uncertain';
 }
 
 /** `run.native?.delivery === 'failed'`, read from the lifecycle. */
@@ -52,9 +50,8 @@ export const failedDelivery = failedDeliveryRun;
 
 /** The CLI's message id as the proof the input was received. */
 export function receivedRun(run: Run, label: string): boolean {
-  const legacy = Boolean(run.native?.nativeMessageId);
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : legacy);
+  return life ? life.ingress.kind === 'delivered' && Boolean(life.ingress.receipt.nativeMessageId) : Boolean(run.native?.nativeMessageId);
 }
 
 export const isCancelledRunForCall = isCancelledRun;
@@ -62,10 +59,11 @@ export { isCancelledRun };
 
 /** An interrupted turn frees a call slot while an unconfirmed send can still recover its answer. */
 export function resultReady(run: Run): boolean {
-  const legacy = ENDED.has(run.state) && (run.state !== 'interrupted'
-    || run.native?.delivery !== 'uncertain' || Boolean(run.native.queueReleasedAt));
   const life = lifecycleOf(run);
-  return agree('agent-calls/state.resultReady', legacy, life ? bucketOf(life) !== 'active' : legacy);
+  return life
+    ? bucketOf(life) !== 'active'
+    : ENDED.has(run.state) && (run.state !== 'interrupted'
+      || run.native?.delivery !== 'uncertain' || Boolean(run.native.queueReleasedAt));
 }
 
 export function turnState(run: Run, session: Session): AgentCallState {

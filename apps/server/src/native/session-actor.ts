@@ -26,7 +26,7 @@ import {
   type ActorBlockageDeps,
 } from './actor-blockage.js';
 import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
-import { agree, lifecycleOf, steerTargetOf } from '../store/run-lifecycle.js';
+import { lifecycleOf, steerTargetOf } from '../store/run-lifecycle.js';
 import { endedBeforeStop, hasReleasedUnheardTurn, steerRun } from '../store/runs.js';
 import type { RunEvent } from '../store/run-machine.js';
 
@@ -34,25 +34,27 @@ import type { RunEvent } from '../store/run-machine.js';
 type InputStep = 'queued' | 'preparing' | 'writing' | 'awaiting_echo' | 'other';
 
 function inputStep(run: Run, label: string): InputStep {
-  const delivery = run.native?.delivery;
-  const legacy: InputStep = delivery === 'queued' || delivery === 'preparing' ? delivery
-    : delivery === 'dispatching' ? 'writing' : delivery === 'input_sent' ? 'awaiting_echo' : 'other';
   const ingress = lifecycleOf(run)?.ingress;
-  const modelled: InputStep = !ingress ? legacy : ingress.kind === 'queued' || ingress.kind === 'preparing' ? ingress.kind
-    : ingress.kind === 'fenced' ? ingress.phase : 'other';
-  return agree(label, legacy, modelled);
+  if (ingress) {
+    return ingress.kind === 'queued' || ingress.kind === 'preparing' ? ingress.kind
+      : ingress.kind === 'fenced' ? ingress.phase : 'other';
+  }
+  // No lifecycle model: fall back to the older `delivery` values, evaluated only here.
+  const delivery = run.native?.delivery;
+  return delivery === 'queued' || delivery === 'preparing' ? delivery
+    : delivery === 'dispatching' ? 'writing' : delivery === 'input_sent' ? 'awaiting_echo' : 'other';
 }
 
 /** Queued behind a stop, to go once it ends: `stage === 'interrupt_followup'`. */
 function followsStop(run: Run, label: string): boolean {
   const ingress = lifecycleOf(run)?.ingress;
-  return agree(label, run.native?.stage === 'interrupt_followup', ingress?.kind === 'queued' && ingress.lane === 'stop_followup');
+  return ingress?.kind === 'queued' && ingress.lane === 'stop_followup';
 }
 
 /** A message waiting in the queue: `intent !== 'steer' && delivery === 'queued'`. */
 function queuedMessage(run: Run, label: string): boolean {
   const life = lifecycleOf(run);
-  return agree(label, run.native?.intent !== 'steer' && run.native?.delivery === 'queued', life?.role === 'message' && life.ingress.kind === 'queued');
+  return life?.role === 'message' && life.ingress.kind === 'queued';
 }
 
 export { IDLE_RECONCILE_MS };
@@ -372,8 +374,7 @@ export class SessionActor {
       watchedAt = now();
       this.watchDeliveries(runs, watchedAt);
       const afterWatch = this.store.listActiveRuns(this.sessionId);
-      if (!this.stopping() && afterWatch.some(run => agree('native/session-actor.watch.unconfirmedSteer', run.native?.intent === 'steer' && run.native.delivery === 'uncertain',
-        lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking'))) {
+      if (!this.stopping() && afterWatch.some(run => lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking')) {
         releaseEndedSteers(this.store, afterWatch, this.readStatus(this.sessionId));
       }
     } finally {
@@ -627,8 +628,7 @@ export class SessionActor {
   }
 
   private sendOrphanedSteers(sessionId: string, runs: readonly Run[]): boolean {
-    const orphaned = runs.filter(run => agree('native/session-actor.sendOrphanedSteers', run.native?.intent === 'steer' && ['queued', 'preparing'].includes(run.native.delivery),
-      lifecycleOf(run)?.role === 'steer' && ['queued', 'preparing'].includes(lifecycleOf(run)!.ingress.kind)) && !this.steerTasks.has(run.id));
+    const orphaned = runs.filter(run => lifecycleOf(run)?.role === 'steer' && ['queued', 'preparing'].includes(lifecycleOf(run)!.ingress.kind) && !this.steerTasks.has(run.id));
     if (!orphaned.length) return false;
     const status = this.readStatus(sessionId);
     let moved = false;
@@ -845,8 +845,7 @@ export class SessionActor {
               state: 'failed', ...(error instanceof Error ? { error: message, errorRef: errorRefOf(error) } : runFailure('RUN_NOT_SENT', { reason: 'steer' })),
             });
           }
-        } else if (agree('native/session-actor.steer.unsettled', !['observed', 'failed', 'cancelled'].includes(failed.native!.delivery),
-          delivery !== 'other' || lifecycleOf(failed)?.ingress.kind === 'unconfirmed_blocking')) {
+        } else if (delivery !== 'other' || lifecycleOf(failed)?.ingress.kind === 'unconfirmed_blocking') {
           const definite = !failed.native!.inputReleaseProofRequired && code !== undefined && ['STEER_TARGET_CHANGED', 'STEER_REJECTED', 'STEER_UNSUPPORTED', 'RUN_CANCELLED'].includes(code);
           if (definite) this.pendingSteerOutcomes.delete(runId);
           this.store.applyRunEvent(runId, definite ? { type: 'rejected' } : { type: 'unconfirmed', cause: 'no_receipt' }, { delivery: definite ? 'failed' : 'uncertain', stage: definite ? 'steer_rejected' : 'steer_confirmation',
@@ -883,8 +882,7 @@ export class SessionActor {
       if (message.status.phase === 'attention' && (message.status.requiredAction || message.status.interaction)) {
         for (const run of this.store.listActiveRuns(sessionId)) {
           const ingress = lifecycleOf(run)?.ingress;
-          if (!run.native || !agree('native/session-actor.apply.refused', run.native.delivery === 'queued' && run.native.timings?.blockedAt !== undefined,
-            ingress?.kind === 'queued' && ingress.refused !== undefined)) continue;
+          if (!run.native || !(ingress?.kind === 'queued' && ingress.refused !== undefined)) continue;
           const { blockedAt: _blockedAt, ...timings } = run.native.timings ?? {};
           this.store.applyRunEvent(run.id, { type: 'unblocked' }, { timings });
         }
@@ -897,7 +895,7 @@ export class SessionActor {
     const run = this.store.getRun(runId);
     if (run.sessionId !== sessionId || !run.native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
     const changed = retractRun(this.store, runId);
-    if (!changed && !agree('native/session-actor.cancel.ended', ['cancelled', 'completed', 'failed'].includes(run.state), endedBeforeStop(run, false))) throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
+    if (!changed && !endedBeforeStop(run, false)) throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
     this.pendingSteerOutcomes.delete(runId);
     return changed ?? run;
   }
@@ -980,7 +978,7 @@ export class SessionActor {
     }
     const promoted = followsStop(run, 'native/session-actor.promote.followsStop') || Number.isFinite(run.native.timings?.promotedAt);
     if (promoted && !onAccepted) return Promise.resolve(run);
-    if (promoted || !agree('native/session-actor.promote.queued', run.native.delivery === 'queued' && run.state === 'queued', inputStep(run, 'native/session-actor.promote.step') === 'queued')) {
+    if (promoted || !(inputStep(run, 'native/session-actor.promote.step') === 'queued')) {
       return Promise.reject(new AppError('NATIVE_RUN_NOT_QUEUED', 'Only a message that is still queued can run now', 409));
     }
 
@@ -988,8 +986,7 @@ export class SessionActor {
       const current = this.store.getRun(runId);
       if (current.sessionId !== sessionId || !current.native) throw new AppError('RUN_NOT_FOUND', 'The message does not exist', 404);
       if (followsStop(current, 'native/session-actor.promote.current.followsStop') || Number.isFinite(current.native.timings?.promotedAt)) return current;
-      if (!agree('native/session-actor.promote.current.queued', current.native.delivery === 'queued' && current.state === 'queued',
-        inputStep(current, 'native/session-actor.promote.current.step') === 'queued')) {
+      if (!(inputStep(current, 'native/session-actor.promote.current.step') === 'queued')) {
         throw new AppError('NATIVE_RUN_NOT_QUEUED', 'The queued message was cancelled or already started', 409);
       }
       this.nextAttempt.delete(runId);

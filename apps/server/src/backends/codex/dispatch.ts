@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { canonicalPath } from '@riffet/plugin-api/kit';
 import type { NativeInteraction, NativeRunConfig, NativeStatus, NativeTurnTarget, Project, Run } from '../../../../../packages/contracts/src/index.js';
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection } from '../shared/model-selection.js';
 import { AppError } from '../../errors.js';
@@ -574,8 +574,7 @@ export class CodexDispatch {
     const runs = this.ctx.host.listRuns?.(this.ctx.sessionId);
     const unresolved = (run: Run) => run.native && !run.native.nativeTurnId
       && (!run.native.nativeSessionId || run.native.nativeSessionId === this.ctx.threadId())
-      && agree('codex/dispatch.interrupt.unresolved', ['dispatching', 'input_sent', 'uncertain'].includes(run.native.delivery)
-        && !['completed', 'failed', 'cancelled'].includes(run.state) && run.native.stage !== 'acknowledged', unwritten(run))
+      && unwritten(run)
       && this.ctx.flavor.nativeCommands?.awaitsTurn(run.native.input.text);
     if (this.unboundNativeCommand && runs) {
       const run = runs.find(run => run.commandId === this.unboundNativeCommand);

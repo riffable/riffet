@@ -7,7 +7,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import type { SessionLockHandle } from '../agent-host/session-lock.js';
 import { AppError } from '../errors.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import { steerRun as isSteerRun } from '../store/runs.js';
 import { backendIdOf } from '../session-identity.js';
 import type { Store } from '../store.js';
@@ -234,8 +234,7 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
     if (binding.nativeSessionId && binding.nativeSessionId !== session.nativeSessionId) deps.host.setNativeSessionId(session.id, binding.nativeSessionId);
     const life = lifecycleOf(run);
     // A steer proven absent only under the binding it was written with goes on as a message under that binding alone.
-    const fencedSteerFallback = agree('backends/service-dispatch.commitDispatchFence.fencedSteerFallback', !run.native.intent && Boolean(run.native.inputReleaseProofRequired),
-      life?.role === 'message' && 'releaseProofRequired' in life && life.releaseProofRequired === true);
+    const fencedSteerFallback = life?.role === 'message' && 'releaseProofRequired' in life && life.releaseProofRequired === true;
     if (fencedSteerFallback && (binding.terminalId !== run.native.terminalId || binding.terminalEpoch !== run.native.terminalEpoch
       || binding.nativeSessionId !== run.native.nativeSessionId)) {
       throw new AppError('NATIVE_STEER_FALLBACK_UNPROVEN', 'The original input binding changed', 409);
@@ -245,8 +244,7 @@ export function commitDispatchFence(deps: DispatchDeps, runId: string, binding: 
     const companion = !binding.terminalId && session.terminalId ? liveTerminalOf(deps.store, session) : undefined;
     const terminalEpoch = binding.terminalEpoch ?? companion?.epoch;
     const fencedAt = Date.now();
-    const provingSteer = steer && agree('backends/service-dispatch.commitDispatchFence.proof', Boolean(run.native.inputReleaseProofRequired),
-      life?.role === 'steer' && life.releaseProofRequired === true);
+    const provingSteer = steer && (life?.role === 'steer' && life.releaseProofRequired === true);
     const changed = deps.store.applyRunEvent(runId, {
       type: 'fenced', at: fencedAt,
       ...(steer ? { target: steerTargetOf({ ...run.native, ...binding }) } : {}),

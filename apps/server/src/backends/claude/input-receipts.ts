@@ -1,6 +1,6 @@
 import { SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { NativeWorkbenchEvent, Run, Session } from '../../../../../packages/contracts/src/index.js';
-import { agree, bucketOfRun, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
+import { bucketOfRun, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
 import { completedMessage, queueReleasedOf } from '../input-release.js';
 import type { LaneWriter } from '../../journal/ingest.js';
 import { transcriptLines, type TranscriptFileStamp } from '../shared/transcript-file.js';
@@ -105,8 +105,7 @@ interface InputHistory {
 }
 
 function unsettledRun(run: Run): boolean {
-  return agree('claude/input-receipts.unsettledRun', !run.native?.queueReleasedAt && (run.state === 'queued' || run.state === 'running'
-    || run.state === 'interrupted' && run.native?.delivery === 'uncertain'), bucketOfRun(run) === 'active');
+  return bucketOfRun(run) === 'active';
 }
 
 const fencedWriting = (run: Run): boolean => {
@@ -167,7 +166,7 @@ export class ClaudeInputReceipts {
       return native?.nativeInputBoundary === run.native?.nativeInputBoundary
         && native?.nativeSessionId === scan.nativeSessionId
         && (native.nativeMessageId ? native.nativeMessageId === event.nativeId
-          : !agree('claude/input-receipts.acceptPreparedScan.released', Boolean(native.queueReleasedAt), queueReleasedOf(current)));
+          : !queueReleasedOf(current));
     });
     if (currentClaims && scan.inputChange === this.inputChange && fileStamp(scan.stamp) === fileStamp(info)) {
       this.acceptInputScan(scan);
@@ -193,8 +192,8 @@ export class ClaudeInputReceipts {
       if (native.nativeMessageId && !native.nativeMessageId.endsWith(`:${row.uuid}:0`)) return false;
       const upperAt = timing.inputSentAt === undefined ? undefined : rendered === '/new' ? timing.inputSentAt + 5_000 : timing.inputSentAt;
       return upperAt === undefined
-        ? agree('claude/input-receipts.commandForClear.dispatching', native.delivery === 'dispatching', fencedWriting(run))
-        : agree('claude/input-receipts.commandForClear.completed', run.state === 'completed', completedMessage(run)) && at <= upperAt;
+        ? fencedWriting(run)
+        : completedMessage(run) && at <= upperAt;
     });
     if (candidates.length === 1) return candidates[0]!.commandId;
     return undefined;
@@ -392,7 +391,7 @@ export class ClaudeInputReceipts {
     const runs = this.deps.hooks()?.inputRuns?.() ?? [];
     const snapshot = {
       key, version: ++this.runVersion, runs, fences: inputFences(runs),
-      recheck: runs.filter(run => unsettledRun(run) || agree('claude/input-receipts.inputRuns.uncertain', run.native?.delivery === 'uncertain' && !run.native.queueReleasedAt, unconfirmedUnreleased(run))),
+      recheck: runs.filter(run => unsettledRun(run) || unconfirmedUnreleased(run)),
     };
     this.unsettledInputs = runs.some(unsettledRun);
     this.runSnapshot = runs.length <= SERVER_BUDGET.transcriptIndexEntries ? snapshot : undefined;
@@ -427,9 +426,7 @@ export class ClaudeInputReceipts {
       // A later fence beyond EOF means this inode was truncated; no earlier fence remains proof.
       if (compatible.some(fence => fence.offset > size)) return scan;
       const eligible = compatible.filter(({ run }) => !run.native!.slashCommand
-        && agree('claude/input-receipts.eligible', run.native!.intent !== 'steer'
-          && !run.native!.nativeMessageId && !run.native!.queueReleasedAt && ['dispatching', 'input_sent', 'uncertain'].includes(run.native!.delivery),
-        unwrittenMessage(run)));
+        && unwrittenMessage(run));
       const key = JSON.stringify([nativeSessionId, version, eligible.map(({ run }) => this.deps.hooks()?.inputPromptId?.(run.commandId))]);
       if (key === this.inputScan || budget !== Infinity && key === this.partialInputScan) return undefined;
 
@@ -525,7 +522,7 @@ export class ClaudeInputReceipts {
             || user.offset < fence.offset || user.offset >= next || at === undefined || !Number.isFinite(at)
             || !Number.isFinite(user.at) || user.at < at
             // A queued input is the queue receipt's to claim; this only settles one whose send was left unknown.
-            || user.queued && agree('claude/input-receipts.matches.uncertain', native.delivery !== 'uncertain', lifecycleOf(fence.run)?.ingress.kind !== 'unconfirmed_blocking')) return false;
+            || user.queued && lifecycleOf(fence.run)?.ingress.kind !== 'unconfirmed_blocking') return false;
           if (hookPrompt) return user.event.nativeTurnId === hookPrompt;
           const text = promptText(user.event);
           return text !== undefined && claudeSamePrompt(native.renderedText ?? native.input.text, text);

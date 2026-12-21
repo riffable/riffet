@@ -5,7 +5,7 @@ import { AppError } from '../errors.js';
 import { assistantRunBrief } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
  * The team members' background runs (docs/ASSISTANT.md §7.1, docs/TEAM.md): short conversations in a member's
@@ -417,8 +417,7 @@ export class AssistantRuns {
     const first = session.state === 'waiting' ? this.deps.store.findRunByCommand(session.id, `assistant-run-${run.id}`) : undefined;
     const delivery = first?.native?.delivery;
     const life = first && lifecycleOf(first);
-    const waiting = agree('assistant/runs.trackSetupWait', delivery === 'queued' || delivery === 'preparing',
-      life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing');
+    const waiting = life ? life.ingress.kind === 'queued' || life.ingress.kind === 'preparing' : delivery === 'queued' || delivery === 'preparing';
     if (waiting === (run.setupWaitAt !== undefined)) return run;
     const now = Date.now();
     const updated = waiting ? { ...run, setupWaitAt: now } : {
@@ -443,7 +442,7 @@ export class AssistantRuns {
       const legacy = ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
       const life = lifecycleOf(run);
       const execution = life && executionOfLifecycle(life);
-      return agree('assistant/runs.settled', legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+      return life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy;
     });
   }
 

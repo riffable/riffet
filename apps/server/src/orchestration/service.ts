@@ -37,7 +37,7 @@ import { AttemptManager } from './attempts.js';
 import { AutomationEngine } from './automations-engine.js';
 import { continuationSection, sourceLanguage, summaryHeading, writeBrief, writeMaterial, type BriefSource } from './brief.js';
 import { requestHandoffSummary } from './handoff-summary.js';
-import { agree, lifecycleOf } from '../store/run-lifecycle.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import {
   failedRun, launchTarget, reviewComments, reviewMessage, sameLaunchExtensions, steerRun, textInput, wakeupMessage,
   type FireOptions, type FrozenInput, type Ids, type OrchestrationDeps, type OrchestrationHost,
@@ -119,9 +119,8 @@ export class OrchestrationService {
     if (['starting', 'busy', 'attention'].includes(this.deps.nativeBackends.status(sessionId).phase)) return true;
     return this.deps.store.listActiveRuns(sessionId).some(run => {
       const life = lifecycleOf(run);
-      return agree('orchestration/service.activelyRunning', ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''),
-        life ? life.ingress.kind === 'preparing' || life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered'
-          : ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? ''));
+      return life ? life.ingress.kind === 'preparing' || life.ingress.kind === 'fenced' || life.ingress.kind === 'delivered'
+          : ['preparing', 'dispatching', 'input_sent', 'observed'].includes(run.native?.delivery ?? '');
     });
   }
 

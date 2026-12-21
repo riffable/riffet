@@ -1,5 +1,5 @@
 import type { NativeRunConfig, NativeStatus, Run } from '../../../../../packages/contracts/src/index.js';
-import { agree, executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
+import { executionOfLifecycle, lifecycleOf } from '../../store/run-lifecycle.js';
 import { RESIDENT_EVENTS } from './runtime-limits.js';
 import type { RpcItem, RpcTurn, TurnRun } from './types.js';
 import { turnStatus, userItemText } from './transcript.js';
@@ -281,7 +281,7 @@ export class CodexTurns {
     if (!threadId) return;
     const runs = this.host.runsOfTurn(threadId, turnId);
     // The first ordinary input owns the execution even if a steer was restored before it.
-    const owner = runs.find(run => agree('codex/turns.restoreCommands.owner', run.native?.intent !== 'steer', lifecycleOf(run)?.role !== 'steer'));
+    const owner = runs.find(run => lifecycleOf(run)?.role !== 'steer');
     if (owner) {
       this.commandRuns.set(owner.commandId, { runId: owner.id, commandId: owner.commandId, createdAt: owner.createdAt });
       this.runs.set(turnId, this.commandRuns.get(owner.commandId)!);
@@ -292,11 +292,10 @@ export class CodexTurns {
     }
     for (const run of runs) {
       const life = lifecycleOf(run), execution = life && executionOfLifecycle(life);
-      if (agree('codex/turns.restoreCommands.ended', run.native?.delivery === 'failed' || run.native?.delivery === 'cancelled',
-        life?.ingress.kind === 'aborted' || execution?.kind === 'settled' && execution.by !== 'released' && !(execution.finality === 'authoritative' && execution.outcome === 'completed'))) continue;
+      if (life?.ingress.kind === 'aborted' || execution?.kind === 'settled' && execution.by !== 'released' && !(execution.finality === 'authoritative' && execution.outcome === 'completed')) continue;
       this.commandRuns.set(run.commandId, { runId: run.id, commandId: run.commandId, createdAt: run.createdAt });
       // An acceptance alone does not prove the model's original turn received this input.
-      if (agree('codex/turns.restoreCommands.received', run.native?.delivery === 'observed' || Boolean(run.native?.nativeMessageId), life?.ingress.kind === 'delivered')) this.rememberCommand(turnId, run.commandId, true);
+      if (life?.ingress.kind === 'delivered') this.rememberCommand(turnId, run.commandId, true);
     }
   }
 

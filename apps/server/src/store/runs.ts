@@ -7,7 +7,7 @@ import { AppError } from '../errors.js';
 import { recordCompatSignal } from '../compat-signals.js';
 import { NATIVE_MODEL_LIMIT, restartObservation, type IdentifiedRun } from '../session-identity.js';
 import { hitFromSession } from './derived-search.js';
-import { agree, bucketOfRun, executionOfLifecycle, shapeOf, legacyLifecycleOf, lifecycleOf, lifecycleViolations, type LifecycleBucket, type RunLifecycle } from './run-lifecycle.js';
+import { bucketOfRun, executionOfLifecycle, shapeOf, legacyLifecycleOf, lifecycleOf, lifecycleViolations, type LifecycleBucket, type RunLifecycle } from './run-lifecycle.js';
 import type { RunEvent } from './run-machine.js';
 import { annotatedRun, isRetiredUnconfirmed, steerFallbackPatch, stepRun, withErrorRef, type Step, type StepContext } from './run-step.js';
 import {
@@ -140,8 +140,7 @@ export function steerQueuedNativeRun(port: StorePort, sessionId: string, sourceR
     const source = port.getRun(sourceRunId);
     if (source.sessionId !== sessionId || !source.native) throw new AppError('RUN_NOT_FOUND', 'The queued message does not exist', 404);
     const sourceLife = lifecycleOf(source);
-    if (agree('store/runs.steerQueuedNativeRun', Boolean(source.native.intent) || source.state !== 'queued' || source.native.delivery !== 'queued',
-      sourceLife?.role === 'steer' || sourceLife?.ingress.kind !== 'queued')) throw new AppError('RUN_NOT_QUEUED', 'This message has left the queue; refresh and try again', 409);
+    if (sourceLife?.role === 'steer' || sourceLife?.ingress.kind !== 'queued') throw new AppError('RUN_NOT_QUEUED', 'This message has left the queue; refresh and try again', 409);
     const run = acceptNativeRun(port, sessionId, commandId, source.native.input, config, undefined, { target, sourceRunId, ownerRunId }, source.native.contextSnapshots);
     const cancelled = applyRunEvent(port, source.id, { type: 'replaced_by_steer' }, { delivery: 'cancelled', stage: 'steer_replaced' }, { state: 'cancelled' });
     if (!cancelled) throw new AppError('RUN_NOT_QUEUED', 'This message has left the queue; refresh and try again', 409);
@@ -187,14 +186,9 @@ export function findRunsContinuingTurn(port: StorePort, sessionId: string, nativ
 export function isSteerTargetTurnEnded(port: StorePort, run: Run): boolean {
   const native = run.native;
   const life = lifecycleOf(run);
-  if (agree('store/runs.isSteerTargetTurnEnded.steer', native?.intent !== 'steer', life?.role !== 'steer') || !native) return false;
-  if (agree('store/runs.isSteerTargetTurnEnded.stopped', native.stage === 'steer_stopped',
-    (life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'unconfirmed_released') && life.ingress.cause === 'target_stopped')) return true;
-  const settledOwner = (candidate: Run) => agree('store/runs.isSteerTargetTurnEnded.owner',
-    candidate.native?.intent !== 'steer'
-    && (['completed', 'failed', 'cancelled'].includes(candidate.state)
-      || (candidate.state === 'interrupted' && candidate.native?.delivery === 'cancelled')),
-    endedMessage(candidate));
+  if (life?.role !== 'steer' || !native) return false;
+  if ((life?.ingress.kind === 'unconfirmed_blocking' || life?.ingress.kind === 'unconfirmed_released') && life.ingress.cause === 'target_stopped') return true;
+  const settledOwner = (candidate: Run) => endedMessage(candidate);
   if (native.ownerRunId) {
     try { if (settledOwner(getRun(port, native.ownerRunId))) return true; } catch { /* owner deleted */ }
   }
@@ -281,7 +275,7 @@ function commit(port: StorePort, current: Run, run: IdentifiedRun): void {
   port.runChanged(run);
   // Counted once, on entry: a later patch that keeps the run uncertain is the same unconfirmed delivery.
   const entered = (life: RunLifecycle | undefined, other: RunLifecycle | undefined) => Boolean(life && unconfirmedLifecycle(life) && !(other && unconfirmedLifecycle(other)));
-  if (agree('store/runs.commit.uncertain', run.native!.delivery === 'uncertain' && current.native!.delivery !== 'uncertain', entered(lifecycleOf(run), lifecycleOf(current)))) {
+  if (entered(lifecycleOf(run), lifecycleOf(current))) {
     recordCompatSignal(run.native!.backendId ?? port.getSession(run.sessionId).backendId, 'delivery-uncertain');
   }
 }
@@ -334,15 +328,12 @@ export function applyRunEvent(port: StorePort, id: string, event: RunEvent, nati
 export function isDeliveringRun(run: Run): boolean {
   // A completed slash command can retain input_sent as its delivery evidence.
   if (run.state === 'completed' || run.state === 'failed' || run.state === 'cancelled') return false;
-  const delivery = run.native?.delivery;
   const kind = lifecycleOf(run)?.ingress.kind;
-  return agree('store/runs.isDeliveringRun', !run.native?.queueReleasedAt && (delivery === 'preparing' || delivery === 'dispatching' || delivery === 'input_sent'),
-    kind === 'preparing' || kind === 'fenced');
+  return kind === 'preparing' || kind === 'fenced';
 }
 
 /*
- * Reads of a run's state that more than one module asks (docs/TURN-LIFECYCLE.md §12): each computes the older
- * field expression and the lifecycle's answer through `agree`, and returns the older one.
+ * Reads of a run's state that more than one module asks (docs/TURN-LIFECYCLE.md §12), answered from the lifecycle.
  */
 
 const authoritativeByProvider = (life: RunLifecycle | undefined, outcomes: readonly string[]): boolean => {
@@ -362,11 +353,10 @@ export function unconfirmedLifecycle(life: RunLifecycle): boolean {
   return executionOfLifecycle(life)?.kind === 'unresolved';
 }
 
-/** `run.native?.intent === 'steer'`. */
+/** `run.native?.intent === 'steer'` for runs without a lifecycle model. */
 export function steerRun(run: Run, label: string): boolean {
-  const legacy = run.native?.intent === 'steer';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.role === 'steer' : legacy);
+  return life ? life.role === 'steer' : run.native?.intent === 'steer';
 }
 
 /** Let go of by the queue without its own outcome (`native.queueReleasedAt`): released unconfirmed, or heard of only afterwards. */
@@ -383,59 +373,53 @@ export function releasedFromQueue(life: RunLifecycle): boolean {
 
 /** `native.queueReleasedAt` is set (`releasedFromQueue`). */
 export function queueReleasedRun(run: Run, label: string): boolean {
-  const legacy = Boolean(run.native?.queueReleasedAt);
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? releasedFromQueue(life) : legacy);
+  return life ? releasedFromQueue(life) : Boolean(run.native?.queueReleasedAt);
 }
 
 /** `run.state === 'running'`: a message whose turn runs (a stop not confirmed included), or a steer whose target turn is open. */
 export function runningStateRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'running';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.role === 'steer' ? Boolean(life.target.open) : executionOfLifecycle(life)?.kind === 'running' : legacy);
+  return life ? life.role === 'steer' ? Boolean(life.target.open) : executionOfLifecycle(life)?.kind === 'running' : run.state === 'running';
 }
 
 /** `run.state === 'queued'`: not written yet, or written with no word of it. */
 export function queuedStateRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'queued';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) : legacy);
+  return life ? ['queued', 'preparing', 'fenced'].includes(life.ingress.kind) : run.state === 'queued';
 }
 
 /** `native.delivery === 'uncertain'` (`unconfirmedLifecycle`). */
 export function unconfirmedRun(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'uncertain';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? unconfirmedLifecycle(life) : legacy);
+  return life ? unconfirmedLifecycle(life) : run.native?.delivery === 'uncertain';
 }
 
 /** `native.delivery === 'observed'` on a run the queue still owes something: received, and its turn is not unresolved. */
 export function observedRun(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'observed';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? life.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind !== 'unresolved' : legacy);
+  return life ? life.ingress.kind === 'delivered' && executionOfLifecycle(life)?.kind !== 'unresolved' : run.native?.delivery === 'observed';
 }
 
 /** `native.delivery === 'failed'`: the input never went, or its turn failed. */
 export function failedDeliveryRun(run: Run, label: string): boolean {
-  const legacy = run.native?.delivery === 'failed';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? neverWent(life) || authoritativeByProvider(life, ['failed']) : legacy);
+  return life ? neverWent(life) || authoritativeByProvider(life, ['failed']) : run.native?.delivery === 'failed';
 }
 
 /** `run.state === 'completed' || run.state === 'failed'` on a message: the provider ended its turn, or the input was refused. */
 export function providerEndedRun(run: Run, label: string): boolean {
-  const legacy = run.state === 'completed' || run.state === 'failed';
   const life = lifecycleOf(run);
-  return agree(label, legacy, life ? neverWent(life) || authoritativeByProvider(life, ['completed', 'failed']) : legacy);
+  return life ? neverWent(life) || authoritativeByProvider(life, ['completed', 'failed']) : run.state === 'completed' || run.state === 'failed';
 }
 
 /** The run is over for the queue: `['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state)`. */
 export function endedRun(run: Run, label: string): boolean {
-  const legacy = ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
   const life = lifecycleOf(run);
   const execution = life && executionOfLifecycle(life);
-  return agree(label, legacy, life ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open))) : legacy);
+  return life
+    ? !(['queued', 'preparing', 'fenced'].includes(life.ingress.kind) || execution?.kind === 'running' || (life.role === 'steer' && Boolean(life.target.open)))
+    : ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.state);
 }
 
 /** A message whose end was recorded under it: `['completed', 'failed', 'cancelled'].includes(state) || state === 'interrupted' && delivery === 'cancelled'`. */
@@ -466,21 +450,22 @@ export function endedBeforeStop(run: Run, providerCancelled: boolean): boolean {
 }
 
 /**
- * `endedBeforeStop(run, false)` beside the older fields' expression, which also counts a received steer whose target
- * closed as over (whatever state it was left in).
+ * Compatibility wrapper for {@link endedBeforeStop}: the lifecycle answer when a lifecycle exists, otherwise the
+ * older fields' expression (evaluated lazily), which also counts a received steer whose target closed as over
+ * (whatever state it was left in).
  */
 export function endedBeforeStopRun(run: Run, label: string): boolean {
+  if (lifecycleOf(run)) return endedBeforeStop(run, false);
   const native = run.native;
-  const legacy = ['completed', 'failed', 'cancelled'].includes(run.state)
+  return ['completed', 'failed', 'cancelled'].includes(run.state)
     || native?.intent === 'steer' && Boolean(native.nativeMessageId) && native.delivery !== 'uncertain'
       && !(native.delivery === 'observed' && !native.queueReleasedAt && (run.state === 'running' || run.state === 'queued'));
-  return agree(label, legacy, lifecycleOf(run) ? endedBeforeStop(run, false) : legacy);
 }
 
-/** `endedMessage` beside the older fields' expression for it. */
+/** Compatibility wrapper for {@link endedMessage}: the lifecycle answer when present, else the older state/delivery expression. */
 export function endedMessageRun(run: Run, label: string): boolean {
-  const legacy = ['completed', 'failed', 'cancelled'].includes(run.state) || run.state === 'interrupted' && run.native?.delivery === 'cancelled';
-  return agree(label, legacy, lifecycleOf(run) ? endedMessage(run) : legacy);
+  if (lifecycleOf(run)) return endedMessage(run);
+  return ['completed', 'failed', 'cancelled'].includes(run.state) || run.state === 'interrupted' && run.native?.delivery === 'cancelled';
 }
 
 function listBucket(port: StorePort, bucket: Exclude<LifecycleBucket, 'closed'>, sessionId?: string): IdentifiedRun[] {
@@ -555,8 +540,7 @@ export function listProviderEndedNativeRuns(port: StorePort): IdentifiedRun[] {
       AND json_extract(r.json,'$.native.nativeSessionId') IS NOT NULL
       AND json_extract(r.json,'$.native.nativeTurnId') IS NOT NULL`).all() as { json: string }[]).map(row => port.run(row.json));
   return candidates.filter(run => {
-    if (agree('store/runs.listProviderEndedNativeRuns', run.state === 'interrupted' && run.native?.delivery === 'cancelled' && run.native.stage === 'provider_cancelled',
-      authoritativeByProvider(lifecycleOf(run), ['cancelled']))) return true;
+    if (authoritativeByProvider(lifecycleOf(run), ['cancelled'])) return true;
     const turnId = run.native?.nativeTurnId;
     return Boolean(turnId && port.journal.retraction(run.sessionId, `meta:turn:${turnId}:ended`));
   });
