@@ -1271,6 +1271,31 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
   },
 
   {
+    id: 'prompt-triggers',
+    category: 'basic-rich',
+    title: 'Plain prompts ending with Unix paths (no synthetic tag prefix) stay editable and deliver intact',
+    requires: { mockLlm: true },
+    async run(ctx) {
+      const { session } = await ctx.createSession({ title: 'TCK prompt-triggers' });
+      const cases = [
+        { name: 'path-tail', text: 'Reply with PROMPT_TRIGGER_PATH_OK after checking /tmp/riffet-compat-missing/file.ts', marker: 'PROMPT_TRIGGER_PATH_OK' },
+        { name: 'path-word', text: 'Reply with PROMPT_TRIGGER_DIR_OK for /riffet-compat-dir', marker: 'PROMPT_TRIGGER_DIR_OK' },
+      ];
+      const checks: Check[] = [];
+      for (const item of cases) {
+        const run = await ctx.sendAndWait(session.id, item.text);
+        await waitForSettle();
+        const answer = await ctx.latestAssistantText(session.id);
+        checks.push(
+          { name: `${item.name} completed`, ok: run.state === 'completed', detail: { state: run.state, code: run.native?.diagnostic?.code } },
+          { name: `${item.name} answered`, ok: ctx.live ? answer.trim().length > 0 : answer.includes(item.marker), detail: answer.slice(0, 120) },
+        );
+      }
+      return { ok: checks.every(c => c.ok), checks };
+    },
+  },
+
+  {
     id: 'long-paste',
     category: 'basic-rich',
     title: 'Long prompts reach the model intact at 80 and 101 columns',

@@ -1,0 +1,39 @@
+{
+  "cliVersion": "2026.12.15-99da7c2",
+  "scenario": "path-no-matches",
+  "frames": [
+    {
+      "number": 1,
+      "elapsedMs": 0,
+      "cols": 140,
+      "rows": 15,
+      "cursorX": 0,
+      "cursorY": 13,
+      "cursorVisible": false,
+      "alternateScreen": false,
+      "paneInMode": false,
+      "paneDead": false,
+      "coverage": "continuous",
+      "outputRevision": 1,
+      "quietMs": 100,
+      "lastOutputMs": -100,
+      "rawLines": [
+        "  Cursor Agent",
+        "  \u001b[2mv2026.12.15-99da7c2\u001b[0m",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        " \u001b[0m\u001b[48;5;255m                                                                                                                                          \u001b[0m",
+        " \u001b[0m\u001b[48;5;255m → !riffet plugin install /tmp/example/pkg.tgz                                                                                            \u001b[0m",
+        " \u001b[0m\u001b[48;5;255m                                                                                                                                          \u001b[0m",
+        "",
+        "     \u001b[0m\u001b[2mNo matches\u001b[0m\u001b[0m",
+        ""
+      ]
+    }
+  ]
+}

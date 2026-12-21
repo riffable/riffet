@@ -66,6 +66,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed Cursor conversations stalling on an unsent draft when a message contains a space-preceded Unix path (such as `/tmp/...` or `!cmd /path`) or an unknown slash command and Cursor CLI shows an empty `No matches` or paginated command menu.
 - Fixed iPhone first launch showing raw network error text on the setup card while local-network permission settled; agent loading now shows a plain-language network message and retries automatically when connectivity returns or the app comes back to the foreground.
 - Fixed a stray background block behind the title on iOS 26 when opening "Choose another directory on Mac" from the project picker.
 - Resizing a zsh terminal no longer repeats the prompt or fills command history with empty entries.

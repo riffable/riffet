@@ -160,6 +160,10 @@ const SELECTED_COMMAND_ROW = /^ +→ +\/([\w:.-]+)(?: +.*)?$/;
 const UNSELECTED_COMMAND_ROW = /^ {4,}\/[\w:.-]+(?:\s.*)?$/;
 const WRAPPED_COMMAND_DESC = /^ {12,}\S/;
 const COMMAND_DRAFT = /^ *→ +(\/[\w:.-]+)(?: +.*)?$/;
+const INLINE_SLASH_DRAFT = /(?:^|\s)\/\S*/;
+const MENU_NO_MATCHES_ROW = /^ {5}No matches\s*$/;
+const MENU_MORE_ABOVE_ROW = /^ {5}↑ more above\s*$/;
+const MENU_MORE_BELOW_ROW = /^ {5}↓ more below\s*$/;
 
 interface PaneRow {
   readonly y: number;
@@ -176,6 +180,7 @@ interface FooterSpan {
 interface CommandMenuSpan {
   readonly menuTop: number;
   readonly selected: number;
+  readonly empty: boolean;
 }
 
 interface VisualComposerBox {
@@ -189,6 +194,8 @@ interface BelowComposerInfo {
   readonly rows: readonly PaneRow[];
   readonly lines: readonly string[];
   readonly exitArmed: boolean;
+  readonly commandMenu: boolean;
+  readonly emptyCommandMenu: boolean;
   readonly selectedCommand: string | undefined;
   readonly footer: FooterSpan | undefined;
 }
@@ -287,22 +294,55 @@ function isMenuCompanion(line: string): boolean {
   return UNSELECTED_COMMAND_ROW.test(line) || WRAPPED_COMMAND_DESC.test(line);
 }
 
+function composerDraftText(grid: CellGrid, promptY: number, inputBottom: number): string {
+  const parts: string[] = [];
+  for (let y = promptY; y < inputBottom; y += 1) {
+    const line = (grid.rowText(y) ?? '').trimEnd();
+    if (!line.trim()) continue;
+    parts.push(y === promptY ? line.replace(PROMPT_BAR, '') : line.trimStart());
+  }
+  return parts.join(' ');
+}
+
+function hasSlashToken(promptLine: string, draftText?: string): boolean {
+  const body = (draftText ?? promptLine.replace(PROMPT_BAR, '')).replace(STOP_HINT, '');
+  return INLINE_SLASH_DRAFT.test(body);
+}
+
 /**
- * Find the highlighted command below its draft, supporting single-result menus, non-first highlights,
- * and narrow-pane wrapped descriptions. When `draftLine` is supplied, `lines` is strictly the slice
- * below the composer so transcript rows never participate.
+ * Find the slash/command palette below its draft, supporting single-result menus, non-first highlights,
+ * paginated `↑ more above` / `↓ more below` markers, narrow-pane wrapped descriptions, and the empty
+ * `No matches` state triggered by unknown commands or inline Unix paths.
+ * When `draftLine` is supplied, `rows` is strictly the slice below the composer so transcript rows never participate.
  */
-function commandMenu(lines: readonly string[], draftLine?: string): CommandMenuSpan | undefined {
+function commandMenu(rows: readonly PaneRow[], draftLine?: string, draftText?: string): CommandMenuSpan | undefined {
+  const lines = rows.map(row => row.text);
   const floor = draftLine === undefined ? 1 : 0;
+  if (rows.length > floor) {
+    const last = rows[rows.length - 1]!;
+    const emptyStart = rows.length - 1;
+    if ((draftLine === undefined ? emptyStart >= 1 : emptyStart === 0) && MENU_NO_MATCHES_ROW.test(last.text)) {
+      const prompt = draftLine ?? lines[emptyStart - 1]!;
+      if (PROMPT_BAR.test(prompt) && hasSlashToken(prompt, draftText)) {
+        return { menuTop: emptyStart, selected: -1, empty: true };
+      }
+    }
+  }
   const selected = lines.findLastIndex(line => SELECTED_COMMAND_ROW.test(line));
   if (selected < floor) return undefined;
-  if (lines.slice(selected + 1).some(line => !isMenuCompanion(line))) return undefined;
+  let end = lines.length;
+  if (end - 1 > selected && MENU_MORE_BELOW_ROW.test(lines[end - 1]!)) end -= 1;
+  if (lines.slice(selected + 1, end).some(line => !isMenuCompanion(line))) return undefined;
   let menuTop = selected;
   while (menuTop > floor && isMenuCompanion(lines[menuTop - 1]!)) menuTop -= 1;
+  if (menuTop > floor && MENU_MORE_ABOVE_ROW.test(lines[menuTop - 1]!)) menuTop -= 1;
   if (draftLine !== undefined && menuTop !== 0) return undefined;
-  const draft = COMMAND_DRAFT.exec(draftLine ?? lines[menuTop - 1]!);
+  const prompt = draftLine ?? lines[menuTop - 1]!;
+  const draft = COMMAND_DRAFT.exec(prompt);
   const item = SELECTED_COMMAND_ROW.exec(lines[selected]!);
-  return draft && item && `/${item[1]}`.startsWith(draft[1]!) ? { menuTop, selected } : undefined;
+  if (draft && item && `/${item[1]}`.startsWith(draft[1]!)) return { menuTop, selected, empty: false };
+  if (item && PROMPT_BAR.test(prompt) && hasSlashToken(prompt, draftText)) return { menuTop, selected: -1, empty: false };
+  return undefined;
 }
 
 /**
@@ -344,16 +384,16 @@ function findFooter(
   return undefined;
 }
 
-function parseBelowComposer(grid: CellGrid, below: GridSlice, promptText: string): BelowComposerInfo {
+function parseBelowComposer(grid: CellGrid, below: GridSlice, promptText: string, draftText?: string): BelowComposerInfo {
   const rows = below.nonEmptyRows();
   const lines = rows.map(row => row.text);
   const exitArmed = rows.length > 0
     && EXIT_HINT.test(lines.at(-1)!)
     && rows.slice(0, -1).every(row => BELOW_COMPOSER.test(row.text));
-  const menu = !exitArmed ? commandMenu(lines, promptText) : undefined;
+  const menu = !exitArmed ? commandMenu(rows, promptText, draftText) : undefined;
   const footer = !exitArmed && !menu ? findFooter(grid, rows, 'slice') : undefined;
-  const selectedCommand = menu ? SELECTED_COMMAND_ROW.exec(lines[menu.selected]!)?.[1] : undefined;
-  return { rows, lines, exitArmed, selectedCommand, footer };
+  const selectedCommand = menu && !menu.empty && menu.selected >= 0 ? SELECTED_COMMAND_ROW.exec(lines[menu.selected]!)?.[1] : undefined;
+  return { rows, lines, exitArmed, commandMenu: menu !== undefined, emptyCommandMenu: menu?.empty === true, selectedCommand, footer };
 }
 
 function buildComposer(
@@ -438,9 +478,9 @@ function findVisualComposerBox(grid: CellGrid, anchor: SurfaceAnchor | undefined
         || anchor?.composer.input.top === firstNonEmptyY;
       if (!liveBox) continue;
     } else {
-      const info = parseBelowComposer(grid, below, promptText);
+      const info = parseBelowComposer(grid, below, promptText, composerDraftText(grid, firstNonEmptyY, inputBottom));
       const hasImmediateOverlay = belowRows.slice(0, 2).some(row => FEEDBACK_PROMPT.test(row.text) || OVERLAY.test(row.text));
-      if (!info.exitArmed && info.selectedCommand === undefined && !info.footer && !hasImmediateOverlay) continue;
+      if (!info.exitArmed && !info.commandMenu && !info.footer && !hasImmediateOverlay) continue;
     }
     return { bandTop: band.top, bandBottom: band.bottom, promptY: firstNonEmptyY, inputBottom };
   }
@@ -477,7 +517,7 @@ function locateAnchoredComposer(grid: CellGrid, anchor: SurfaceAnchor | undefine
   }
   const afterLines = afterRows.map(row => row.text);
   const exitArmed = EXIT_HINT.test(afterLines.at(-1)!);
-  const menu = !exitArmed ? commandMenu(afterLines, promptText) : undefined;
+  const menu = !exitArmed ? commandMenu(afterRows, promptText) : undefined;
   const footer = !exitArmed && !menu
     ? findFooter(grid, afterRows, 'anchored', afterRows[0]!.y > promptY + 1)
     : undefined;
@@ -502,7 +542,7 @@ function locateFallbackComposer(grid: CellGrid): SurfaceComposer | undefined {
   const tail = tailRows(grid);
   const lines = tail.map(row => row.text);
   const exitArmed = EXIT_HINT.test(lines.at(-1) ?? '');
-  const menu = !exitArmed ? commandMenu(lines) : undefined;
+  const menu = !exitArmed ? commandMenu(tail) : undefined;
   const footer = !exitArmed && !menu ? findFooter(grid, tail, 'tail') : undefined;
   const afterComposer = exitArmed ? tail.length - 1 : menu ? menu.menuTop : footer ? footer.statusStart : -1;
   const bar = afterComposer < 0 ? -1 : findComposerPrompt(tail, afterComposer);
@@ -594,6 +634,7 @@ export interface CursorSurface {
   readonly feedback: boolean;
   readonly followUpTray: CursorFollowUpTray;
   readonly selectedCommand?: string;
+  readonly emptyCommandMenu?: boolean;
 }
 
 const legacyContext = { nativeTurnOpen: false, allowPlainPlaceholder: true };
@@ -623,7 +664,7 @@ export function inspectCursorSurface(
     : undefined;
   const promptText = composer ? (grid.rowText(composer.input.top) ?? '').trimEnd() : '';
   const below = composer
-    ? parseBelowComposer(grid, sliceGrid(grid, composer.bottom, grid.rows), promptText)
+    ? parseBelowComposer(grid, sliceGrid(grid, composer.bottom, grid.rows), promptText, composerDraftText(grid, composer.input.top, composer.input.bottom))
     : undefined;
   const exitArmed = below ? below.exitArmed : EXIT_HINT.test(tailRows(grid, grid.rows, 1)[0]?.text ?? '');
   const footer = below?.footer;
@@ -653,7 +694,8 @@ export function inspectCursorSurface(
     if (error) state.error = error;
   }
   return { reading, state, controls, login, feedback, followUpTray,
-    ...(atComposer && selectedCommand ? { selectedCommand: `/${selectedCommand}` } : {}) };
+    ...(atComposer && selectedCommand ? { selectedCommand: `/${selectedCommand}` } : {}),
+    ...(atComposer && below?.emptyCommandMenu ? { emptyCommandMenu: true } : {}) };
 }
 
 export function cursorComposerEmpty(surface: CursorSurface): boolean {
@@ -664,7 +706,7 @@ export function cursorComposerEmpty(surface: CursorSurface): boolean {
 export function cursorIdleComposer(surface: CursorSurface | undefined): boolean {
   return !!surface && surface.state.phase === 'idle' && surface.reading.keyboard === 'main_composer'
     && !surface.controls.exitArmed && surface.followUpTray.kind === 'absent'
-    && (surface.state.footer || surface.selectedCommand !== undefined);
+    && (surface.state.footer || surface.selectedCommand !== undefined || surface.emptyCommandMenu === true);
 }
 
 export function matchesCursorBinding(frame: TerminalSurfaceFrame, binding: SurfaceBinding): boolean {

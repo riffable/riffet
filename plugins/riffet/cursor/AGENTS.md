@@ -54,3 +54,4 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 - 冷 `--resume` 查 `native/input-delivery.ts#writePrompt`。历史重绘和页脚延迟在锁内等，每段回显最多等 3 s。发送时只有本会话的 `Watch.surfaceSession` 暂停被动读屏，停止仍可撤销提交。
 - 空闲时持续 `CLI_BUSY`：压缩后查 `native/follow-ups.ts` 是否误认摘要框，表格底边含 `┴` 不算托盘（仅 `TRAY_BOTTOM` 且按框底边 `y` 计算距输入框行数，勿用 `above.at(-1)`）。回答 Other 后查 `assets/live-tap.cjs#keepEditorPasteMode`，内层编辑器退出时主输入框仍需要 `?2004`。
 - `2026.12.10-bbb5732` 适配：`native/screen.ts#BELOW_COMPOSER` 识别 `Plan/Ask (shift+tab to cycle)`；多分段粘贴后等满 50 ms 再回车避开 CLI 的 35 ms 三连击换行判定（`native/input-delivery.ts`）；刚启动后台任务在 `native/task-stop.ts` 最多等 1.2 s 待底栏 `N tasks` 刷出。
+- 含空白分隔 `/...`（如绝对路径 `/tmp/...`）或未知 `/cmd` 时，CLI 将底栏换成 `No matches` 空补全菜单（无样式帧或主题下可能不带 dim）；分页菜单带 `↑ more above` / `↓ more below`。`native/screen.ts#commandMenu` 按精确缩进与草稿含 `/...` 识别空菜单并经 `cursorIdleComposer` 放行，非空行内菜单仅定位框体、不误认 `selectedCommand`。

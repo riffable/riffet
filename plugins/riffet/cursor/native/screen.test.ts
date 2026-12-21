@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   readSurface, surfaceFrameFromString, SurfaceTracker,
   type CellGrid, type CellGridRow, type TerminalSurfaceFrame,
 } from '@riffet/plugin-api/kit';
-import { CURSOR_SURFACE_PROFILE, inspectCursorSurface, parseScreen, readLegacyCursorSurface } from './screen.js';
+import {
+  CURSOR_SURFACE_PROFILE, cursorIdleComposer, inspectCursorSurface, parseScreen, readLegacyCursorSurface,
+} from './screen.js';
 
 function withRowIds(base: TerminalSurfaceFrame, rowIds: readonly string[]): TerminalSurfaceFrame {
   const grid: CellGrid = {
@@ -447,5 +450,71 @@ describe('SurfaceTracker temporal anchor continuity and anti-hijack', () => {
     const surface = inspectCursorSurface(dialogReusingPromptRow, tracker, true);
     expect(surface.reading).toMatchObject({ keyboard: 'dialog', overlayTag: 'dialog' });
     expect(surface.state.phase).toBe('attention');
+  });
+
+  it('accepts empty No matches slash palette on inline paths and unknown commands, while gating non-empty inline menus', () => {
+    const fixture = JSON.parse(readFileSync(
+      new URL('../fixtures/frames/2026.12.15-99da7c2/path-no-matches.json', import.meta.url), 'utf8',
+    )) as { frames: Array<{ cols: number; rows: number; rawLines: string[] }> };
+    const captured = fixture.frames[0]!;
+    const capturedFrame = surfaceFrameFromString(captured.rawLines.join('\n'), {
+      cols: captured.cols, rows: captured.rows, styleAvailable: true, cursorVisible: false,
+    });
+    const capturedSurface = inspectCursorSurface(capturedFrame);
+    expect(capturedSurface.reading).toMatchObject({ keyboard: 'main_composer', foreground: 'ready', draft: 'foreignDraft' });
+    expect(capturedSurface.emptyCommandMenu).toBe(true);
+    expect(capturedSurface.selectedCommand).toBeUndefined();
+    expect(cursorIdleComposer(capturedSurface)).toBe(true);
+
+    // Ordinary prompt ending with a Unix path and no leading `!` or `/`.
+    // In plain/no-band frames where another row sets `styleAvailable: true`, `No matches` carries no dim run.
+    const pathTail = inspectCursorSurface(surfaceFrameFromString([
+      '\x1b[36mTip: example\x1b[0m',
+      '  → check /tmp/missing/file.ts',
+      '',
+      '     No matches',
+    ].join('\n'), { cols: 100, rows: 4, styleAvailable: true, cursorVisible: false }));
+    expect(pathTail.reading.keyboard).toBe('main_composer');
+    expect(pathTail.emptyCommandMenu).toBe(true);
+    expect(cursorIdleComposer(pathTail)).toBe(true);
+
+    // Paginated non-empty command menu with `↓ more below` locates the composer;
+    // leading `/cl` reports selectedCommand while inline `check /cl` stays non-idle so Enter cannot rewrite the draft.
+    const leadingPaginated = inspectCursorSurface(surfaceFrameFromString([
+      rgbBandRow(100, '18;18;18', ''),
+      rgbBandRow(100, '18;18;18', ' → /cl'),
+      rgbBandRow(100, '18;18;18', ''),
+      '',
+      '     \x1b[2m↑ more above\x1b[0m',
+      '   → /clear                    Start a new chat session',
+      '     /logs                     Show log path',
+      '     \x1b[2m↓ more below\x1b[0m',
+    ].join('\n'), { cols: 100, rows: 8, styleAvailable: true, cursorVisible: false }));
+    expect(leadingPaginated.reading.keyboard).toBe('main_composer');
+    expect(leadingPaginated.selectedCommand).toBe('/clear');
+    expect(leadingPaginated.emptyCommandMenu).toBeUndefined();
+
+    const inlinePaginated = inspectCursorSurface(surfaceFrameFromString([
+      rgbBandRow(100, '18;18;18', ''),
+      rgbBandRow(100, '18;18;18', ' → check /cl'),
+      rgbBandRow(100, '18;18;18', ''),
+      '',
+      '   → /clear                    Start a new chat session',
+      '     \x1b[2m↓ more below\x1b[0m',
+    ].join('\n'), { cols: 100, rows: 6, styleAvailable: true, cursorVisible: false }));
+    expect(inlinePaginated.reading.keyboard).toBe('main_composer');
+    expect(inlinePaginated.selectedCommand).toBeUndefined();
+    expect(inlinePaginated.emptyCommandMenu).toBeUndefined();
+    expect(cursorIdleComposer(inlinePaginated)).toBe(false);
+
+    // Without a slash token in the draft, a bare `No matches` line does not spoof a live composer.
+    const noSlash = inspectCursorSurface(surfaceFrameFromString([
+      rgbBandRow(100, '18;18;18', ''),
+      rgbBandRow(100, '18;18;18', ' → plain text without slash'),
+      rgbBandRow(100, '18;18;18', ''),
+      '',
+      '     \x1b[2mNo matches\x1b[0m',
+    ].join('\n'), { cols: 100, rows: 5, styleAvailable: true, cursorVisible: false }));
+    expect(noSlash.reading).toMatchObject({ keyboard: 'unknown', reason: 'missing_composer' });
   });
 });

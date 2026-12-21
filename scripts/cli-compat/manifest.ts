@@ -36,6 +36,7 @@ export const TCK_SCENARIO_IDS = [
   'basic-turn',
   'multi-turn',
   'multiline-boundary',
+  'prompt-triggers',
   'long-paste',
   'paste-boundaries',
   'image-attachment',

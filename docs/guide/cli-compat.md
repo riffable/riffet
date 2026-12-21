@@ -115,7 +115,7 @@ DSH 可将用户正文和运行时上下文分成不同的文本块。模拟模�
 | 类别 | 场景 ID | 验证内容与关键断言 |
 |---|---|---|
 | 1. 探测与生命周期 | `probe-basic`、`probe-timeout-recovery`、`prewarm-hit-miss` | `--version` 与目录可用；忽略 `SIGTERM` 的假启动器在时限内回收子进程组并重试一次；预热命中与参数变更冷启动 |
-| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`long-paste`、`paste-boundaries`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、长输入完整送达、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
+| 2. 基础与富对话 | `basic-turn`、`multi-turn`、`multiline-boundary`、`prompt-triggers`、`long-paste`、`paste-boundaries`、`image-attachment`、`rich-stream` | `commandId` 认领、用户消息精确一次、含 `───` 横线多行粘贴不误判边界、无 `[TCK:...]` 前缀且以路径 `/...` 结尾的普通消息不被行内补全菜单阻塞、长输入完整送达、假 LLM 审计图片以真实 image block 发出、草稿转正不重复、宽表格与 thinking/narration 分流 |
 | 3. 工具与审批闭环 | `tool-read-bash`、`tool-parallel-ooo`、`tool-malformed-recovery`、`approval-deny`、`approval-allow`、`approval-cancel`、`question-answer`、`mode-switch` | 实时输出与 `runId` 一致；后发先至多工具不误触发 lane rebuild；畸形工具参数可恢复；**磁盘真实校验**（拒绝与审批中取消均不创建文件，允许后文件落盘）；提问选项与自由文本回传模型 |
 | 4. Steer、排队与打断 | `steer-valid`、`steer-stale`、`busy-queue`、`shared-root-no-takeover`、`interrupt-before-first-token`、`interrupt-mid-stream`、`interrupt-during-tool`、`interrupt-and-send` | Barrier 精确卡点；排队消息准确派发一次；Antigravity 一个会话回合进行中时，同一数据根上启动的第二个会话不接管它（不出现 `Resuming N conversation(s) interrupted by server restart`，原回合正常结束）；首字前打断不留孤立占位回复；停止实际发出控制键/RPC 且后续可续聊；区分 `supportsTargetedStop` 真/假契约 |
 | 5. Subagent 与后台任务 | `subagent-sync`、`subagent-bg-unblocked`、`bg-send-after-prose`、`bg-stop-single-and-multi`、`bg-shell-stop` | 子车道独立可读且测速不串算；后台运行期间主会话回 `idle` 且前台发送立即派发；同时覆盖 **1 个 vs 2 个并行后台任务** 的停止路径 |

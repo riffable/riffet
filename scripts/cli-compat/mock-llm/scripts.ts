@@ -393,6 +393,8 @@ export function registerTckScripts(
     }),
 
     routeByTag('[TCK:long-paste]', () => replyText('TCK_LONG_PASTE_OK'), { priority: 9 }),
+    routeByTag('PROMPT_TRIGGER_PATH_OK', () => replyText('PROMPT_TRIGGER_PATH_OK'), { priority: 9 }),
+    routeByTag('PROMPT_TRIGGER_DIR_OK', () => replyText('PROMPT_TRIGGER_DIR_OK'), { priority: 9 }),
 
     // 4. Image attachment audit
     routeByTag('[TCK:image-attachment]', (req) => {
