@@ -680,7 +680,7 @@ private fun keepEqualRows(previous: TimelineGrouping?, fresh: TimelineGrouping):
  * around it.
  */
 fun isCompactItem(item: TimelineItem): Boolean = when (item) {
-    is TimelineItem.Tool -> true
+    is TimelineItem.Tool -> !isAgentCallToolItem(item)
     is TimelineItem.Thought -> item.channel == ReasoningChannel.THINKING
     is TimelineItem.Activity -> item.isProcessActivity()
     else -> false

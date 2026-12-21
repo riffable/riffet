@@ -1,6 +1,7 @@
 package riffet.ui.design
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +30,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,6 +71,7 @@ internal fun Notice(
     title: String? = null,
     action: String? = null,
     onAction: (() -> Unit)? = null,
+    actionEnabled: Boolean = true,
     background: Color = LocalRiffetSurfaces.current.card,
     maxLines: Int = Int.MAX_VALUE,
     onOverflow: ((Boolean) -> Unit)? = null,
@@ -80,39 +88,77 @@ internal fun Notice(
         NoticeKind.ERROR -> RiffetIcons.Error to colors.danger
     }
     val actionable = action != null && onAction != null
-    val compactPadding = metrics.controlInset * 2 / 3
+    val verticalPadding = metrics.controlInset * 2 / 3
+    var expanded by remember(message, title) { mutableStateOf(false) }
+    var clipped by remember(message, title) { mutableStateOf(false) }
+    val effectiveMaxLines = if (expanded) Int.MAX_VALUE else maxLines
+    val toggleExpand = onOverflow == null && maxLines < Int.MAX_VALUE && (clipped || expanded)
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(metrics.groupRadius))
             .background(background)
-            .then(if (actionable) Modifier.heightIn(min = metrics.controlHeight) else Modifier)
-            // With an action, its 48dp touch target sets the height and the row centres on it.
-            // Without an action, equal vertical padding centres a single-line notice cleanly while
-            // keeping the icon aligned to the first line when the message wraps.
+            .then(if (toggleExpand) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
             .padding(
                 start = metrics.rowPadding,
-                end = if (actionable) metrics.controlInset / 2 else metrics.rowPadding,
-                top = if (actionable) 0.dp else compactPadding,
-                bottom = if (actionable) 0.dp else compactPadding,
+                end = if (actionable) metrics.controlInset else metrics.rowPadding,
+                top = verticalPadding,
+                bottom = verticalPadding,
             ),
-        verticalAlignment = if (actionable) Alignment.CenterVertically else Alignment.Top,
+        verticalAlignment = if (actionable && title == null && actions == null) Alignment.CenterVertically else Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset * 3 / 4),
     ) {
         // The icon sits on the first line of text; the line height is the body-small one.
         Box(Modifier.height(with(LocalDensity.current) { type.bodySmall.lineHeight.toDp() }), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(metrics.smallIconSize))
         }
-        Column(Modifier.weight(1f).then(if (actionable) Modifier.padding(vertical = metrics.controlInset) else Modifier)) {
-            if (title != null) Text(title, style = type.label, color = colors.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (title != null) Text(title, style = type.label, color = colors.fg, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
             val messageContent: @Composable () -> Unit = {
-                Text(message, style = type.bodySmall, color = if (title != null) colors.fg2 else colors.fg,
-                    maxLines = maxLines, overflow = TextOverflow.Ellipsis, onTextLayout = { onOverflow?.invoke(it.hasVisualOverflow) })
+                Text(
+                    message,
+                    style = type.bodySmall,
+                    color = if (title != null) colors.fg2 else colors.fg,
+                    maxLines = effectiveMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = {
+                        clipped = it.hasVisualOverflow
+                        onOverflow?.invoke(it.hasVisualOverflow)
+                    },
+                )
             }
             if (selectable) SelectableText(content = messageContent) else messageContent()
             if (actions != null) actions()
         }
-        if (actionable) RiffetTextButton(onClick = onAction!!) { Text(action!!) }
+        if (action != null && onAction != null) NoticeActionLink(text = action, enabled = actionEnabled, onClick = onAction)
+    }
+}
+
+/** Compact inline action inside [Notice] (mobile.md §1.2, §5): keeps visual height compact without bloating the banner to 48dp. */
+@Composable
+internal fun NoticeActionLink(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = LocalRiffetColors.current
+    val type = LocalRiffetTypography.current
+    val metrics = LocalInterfaceStyle.current.metrics
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(metrics.selectionRadius))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = type.label.copy(fontWeight = FontWeight.Medium),
+            color = if (enabled) colors.accent else colors.fg3,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

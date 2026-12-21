@@ -95,7 +95,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 代码块最高 448，工具的命令与输出最高 288 | 块内上下左右滚动，长行不折行；同时不超过可见高度的 65%（[移动端页面](mobile.md) §9.1）。文件页的代码不限高，随页面滚动，只横向滚动 | `codeBlockMaxHeight`、`codeOutputMaxHeight` |
 | 导航栏、Tab 栏、分段控件、开关、滑块 | 系统尺寸，不改 | — |
 
-- 时间线里连续的工具行、过程组、思考是例外：可见行高 36，行间距 0，与 Android 相同；整行可点。
+- 时间线里连续的无框工具行、过程组、思考是例外：可见行高 `32pt`，行间距 `0`，与 Android 相同；整行可点。任何带底色或描边的卡片行相邻间隔强制 `6–8pt`，不得 `0` 贴边。`44pt` 只约束触摸热区，不得直接写进提示条操作钮、Diff 顶栏或收起态停靠卡的可见高度把容器撑胖（[移动端页面](mobile.md) §1.2）；同时独立小图标按钮（如预览切换、Diff 复制/下载）必须通过外扩热区补足 `44pt`。
 - `groupInset`、`controlRadius`、`rowRadius`、`selectionRadius`、`menuRadius`、`iconSlot`、`iconTileRadius` 由 ios 风格生成（`pnpm gen:tokens`）；`chipInset`、`floatingGap` 是 iOS 自有的。缺的档位不在调用处写数字：ios 风格有的加进 `gen-design-tokens.ts` 生成，没有的补进 `mobile-styles.ts` 或写成 iOS 自有字段。
 
 **现状**：
@@ -131,7 +131,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 区域 | iOS | 来源 |
 |---|---|---|
 | 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。团队页的根页是成员的会话（下面「团队」）。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
-| 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话与子 Agent 压栈，压栈后收起 Tab 栏 | `navigationDestination` |
+| 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话、会话内钻取的关联会话（`agent_call`、详情「调用」、协作步骤、会话引用）与子 Agent 一律按 [移动端页面](mobile.md) §1.3 压入当前 Tab 的 `NavigationStack`，压栈后收起 Tab 栏，返回逐层退回发起方；目标已在栈内时应弹回既有帧防环路，被删会话仅剪枝对应帧 | `navigationDestination`、`HomeView.swift`（`sessionNavigator`） |
 | 平板窗口 | 按窗口宽度排栏，四个目的地进左栏。会话详情可在右栏常驻或浮层显示。栏间省去分隔线，正文和输入区居中限宽。侧栏和窗口变化按 [移动端页面](mobile.md) §9.10 | `NavigationSplitView` 或自排分栏，尺寸取 `MOBILE_ADAPTIVE` |
 | 手机会话详情 | 由顶栏右侧 `info.circle`（成员会话为 `person.crop.circle`）或点击会话标题打开的系统 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7（含运行时扩展操作分区、绿红产出统计与已归档快捷恢复），会话级 `⋯` 菜单统一收口在详情页顶栏右侧；面板卡片行统一走 `Design/RiffetPane.swift` 的 `RiffetPaneRow` / `RiffetPaneMoreRow`（固定 `22pt` 前导图标槽、`16pt` 行边距、右侧 `fg4` 箭头） | `Features/Conversation/ConversationDetails.swift`、`ConversationView.swift`、`Design/RiffetPane.swift` |
 
@@ -229,7 +229,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 iOS 没有系统的 Snackbar 和提示条，这两个在 `Design/` 里画；空状态、加载、骨架用系统的。
 
 - **短暂反馈**（`RiffetToastCenter.shared.show(_:kind:actionTitle:action:)`，`Design/RiffetFeedback.swift`）：报告一次操作的结果。一句话，`toast` 底色的胶囊、白字，成功和失败的图标分别是 `toastSuccess`、`toastDanger`；从底部升起，停在 Tab 栏上方，会话页里停在输入框上方（页面用 `riffetToastClearance(_:)` 报告输入框高度）；整个应用一个队列，每个 Tab 的栈挂一个 `riffetToastHost()`；4 秒，带一个操作（「撤销」「重试」）时 6 秒，点一下即收起；出现时发 VoiceOver 公告。操作失败用 `.error(_:)`。
-- **`RiffetNotice`**（`Design/RiffetFeedback.swift`）：页面或对象上的一件事（[移动端页面](mobile.md) §5）：种类图标（信息、成功、警告、错误；图标着色，文字仍是 `fg`）、可选标题、一句话、最多一个操作；会话阻塞的多条出路在输入框上方同一条提示里排列，与原因文字左边对齐，窄屏纵向换行。列表里是独立的一个 Section（`RiffetNotice.section(_:_:)`），其他地方 `boxed: true` 自带卡片；一页同时最多一条，取最严重的。
+- **`RiffetNotice`**（`Design/RiffetFeedback.swift`）：页面或对象上的一件事（[移动端页面](mobile.md) §1.2、§5）：种类图标（信息、成功、警告、错误；图标着色，文字仍是 `fg`）、可选标题、一句话、最多一个主操作；会话阻塞的多条出路在同一条提示里排列。短句配单个短操作默认同行左右排布（视觉高 `40–48pt`），文案溢出或多操作时才折行（按钮视觉高 `28–32pt`，靠外扩热区满足 `44pt`，总高 ≤ `76pt`），并提供展开或底部面板消费完整说明与全部操作。列表里是独立的一个 Section（`RiffetNotice.section(_:_:)`），其他地方 `boxed: true` 自带卡片；整页（含顶部浮层与输入框上方浮层合算）同时严格最多一条，取最严重的，且不与详情面板重复。
 - **空状态**：`ContentUnavailableView`，图标 `fg3`，标题一句话，下一步放在 `actions` 里。搜索无结果用系统的 `ContentUnavailableView.search(text:)`，它自带放大镜和固定文案，iOS 上以系统为准（与 [移动端页面](mobile.md) §5「不放图标」不同）。
 - **加载**：整页是居中的 `ProgressView()`，不带文字；一行、一个值在原处用 `.controlSize(.small)`；操作进行中放在顶栏。
 - **骨架**：用真实的行结构配占位内容，加 `.redacted(reason: .placeholder)`，尺寸与真实内容一致；明暗变化在减弱动效时停下。

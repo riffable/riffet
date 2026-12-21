@@ -400,6 +400,15 @@ struct RiffetRootView: View {
         case .settings: nil
         }
     }
+    /// Pushes a drilled-down session onto `path`, popping back instead of duplicating if `id` is already in the stack (mobile.md §1.3).
+    private func pushSession(_ id: String, onto path: inout [MobileRoute]) {
+        if let existing = path.lastIndex(where: { if case let .session(sid, _) = $0 { sid == id } else { false } }) {
+            if existing + 1 < path.count { path.removeSubrange((existing + 1)...) }
+            return
+        }
+        path.append(.session(id, false))
+    }
+
     private var sessionNavigator: SessionNavigator {
         let canBack: Bool = switch currentTab {
         case .newTask: newPath.count > 1
@@ -409,13 +418,12 @@ struct RiffetRootView: View {
         }
         return SessionNavigator(
             open: { id in
-                let route = MobileRoute.session(id, false)
                 pad.inspectorOpen = false
                 switch currentTab {
-                case .newTask: newPath.append(route)
-                case .assistant: assistantPath.append(route)
-                case .tasks: taskPath.append(route)
-                case .settings: tabRaw = RootTab.tasks.rawValue; taskPath = [route]
+                case .newTask: pushSession(id, onto: &newPath)
+                case .assistant: pushSession(id, onto: &assistantPath)
+                case .tasks: pushSession(id, onto: &taskPath)
+                case .settings: tabRaw = RootTab.tasks.rawValue; taskPath = [.session(id, false)]
                 }
             },
             canGoBack: canBack,

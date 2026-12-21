@@ -192,6 +192,8 @@ internal fun layoutTimeline(
                         val childGap = when {
                             before == null -> CHILD_FIRST_GAP
                             isCompactItem(before) && isCompactItem(item) -> CHILD_COMPACT_GAP
+                            before is TimelineItem.Tool && item is TimelineItem.Tool &&
+                                isAgentCallToolItem(before) && isAgentCallToolItem(item) -> TimelineRhythm.cardGap
                             else -> CHILD_GAP
                         }
                         val end = toolRunEnd(items, childIndex)

@@ -120,16 +120,19 @@ struct AgentCallCardView: View {
             let callId = projection.callId
             let canOpen = callId != nil && openAgentCall != nil
             let hasPreview = projection.answerPreview?.isEmpty == false
+            let liveLine = projection.latest?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasLive = isWorking && (liveLine?.isEmpty == false)
+            let hasDetails = !detailLine.isEmpty || hasLive || hasPreview
             let statusText: String? = isWaiting
                 ? String(localized: "等你确认", bundle: .riffet)
                 : isFailed ? String(localized: "失败", bundle: .riffet)
                 : isCancelled ? String(localized: "已停止", bundle: .riffet)
                 : (projection.kind == "wait" && projection.state == "completed") ? String(localized: "已回复", bundle: .riffet)
                 : nil
-            let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap * 0.75) {
+                HStack(spacing: RiffetMetrics.floatingGap) {
                     if isWorking {
                         // perf-rules: allow 仅在 isWorking 分支渲染，结束即移除
                         ProgressView().controlSize(.small).frame(width: 18, height: 18)
@@ -145,20 +148,12 @@ struct AgentCallCardView: View {
                             .frame(width: 18, height: 18)
                     }
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(projection.title)
-                            .riffetFont(.label, weight: .medium)
-                            .foregroundStyle(palette.fg)
-                            .lineLimit(1)
-                        if !detailLine.isEmpty {
-                            Text(detailLine)
-                                .riffetFont(.caption)
-                                .foregroundStyle(palette.fg3)
-                                .lineLimit(1)
-                        }
-                    }
+                    Text(projection.title)
+                        .riffetFont(.label, weight: .medium)
+                        .foregroundStyle(palette.fg)
+                        .lineLimit(1)
 
-                    Spacer(minLength: 4)
+                    Spacer(minLength: RiffetMetrics.floatingGap / 2)
 
                     if let statusText {
                         if isWaiting {
@@ -176,15 +171,15 @@ struct AgentCallCardView: View {
                         }
                     }
 
-                    if hasPreview {
+                    if hasDetails {
                         Button {
                             withAnimation(RiffetMotion.effects) { previewOpen.toggle() }
                         } label: {
                             Image(systemName: previewOpen ? "chevron.up" : "chevron.down")
                                 .riffetFont(.caption, weight: .medium)
                                 .foregroundStyle(palette.fg3)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle().inset(by: -10))
                         }
                         .buttonStyle(.plain)
                     }
@@ -196,32 +191,47 @@ struct AgentCallCardView: View {
                     }
                 }
 
-                if isWorking, let latest = projection.latest, !latest.isEmpty {
-                    Text(latest)
-                        .riffetFont(.caption)
-                        .foregroundStyle(palette.fg3)
-                        .lineLimit(1)
-                        .padding(.leading, RiffetMetrics.groupInset + RiffetMetrics.floatingGap)
-                }
-
-                if previewOpen, let preview = projection.answerPreview, !preview.isEmpty {
-                    Rectangle().fill(palette.line).frame(height: 0.5)
-                    Text(preview)
-                        .riffetFont(.caption)
-                        .foregroundStyle(palette.fg2)
-                        .lineLimit(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if previewOpen && hasDetails {
+                    VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
+                        if !detailLine.isEmpty {
+                            Text(detailLine)
+                                .riffetFont(.caption)
+                                .foregroundStyle(palette.fg3)
+                                .lineLimit(1)
+                        }
+                        if hasLive, let liveLine {
+                            Text(liveLine)
+                                .riffetFont(.caption)
+                                .foregroundStyle(palette.fg2)
+                                .lineLimit(2)
+                        }
+                        if hasPreview, let preview = projection.answerPreview, !preview.isEmpty {
+                            if !detailLine.isEmpty || hasLive {
+                                Rectangle().fill(palette.line).frame(height: 0.5)
+                            }
+                            Text(preview)
+                                .riffetFont(.caption)
+                                .foregroundStyle(palette.fg2)
+                                .lineLimit(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.leading, RiffetMetrics.groupInset + RiffetMetrics.floatingGap)
                 }
             }
-            .padding(.horizontal, RiffetMetrics.groupInset)
-            .padding(.vertical, RiffetMetrics.groupGap)
+            .padding(.horizontal, RiffetMetrics.groupInset - RiffetMetrics.floatingGap / 2)
+            .padding(.vertical, RiffetMetrics.floatingGap)
             .background(palette.bgMuted, in: shape)
-            .overlay(shape.strokeBorder(isWaiting ? palette.warning.opacity(0.45) : palette.line, lineWidth: 1))
+            .overlay {
+                if isWaiting {
+                    shape.strokeBorder(palette.warning.opacity(0.45), lineWidth: 1)
+                }
+            }
             .contentShape(shape)
             .onTapGesture {
                 if let callId, let openAgentCall {
                     openAgentCall(callId)
-                } else if hasPreview {
+                } else if hasDetails {
                     withAnimation(RiffetMotion.effects) { previewOpen.toggle() }
                 }
             }

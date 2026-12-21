@@ -225,6 +225,13 @@ internal fun Workbench(
         navigation.open(target)
         selectOpenedSession(target)
     }
+    val openChildSession: (String, Session) -> Unit = { callerId, target ->
+        focusManager.clearFocus()
+        keyboard?.hide()
+        if (navigation.pushSession(callerId, target)) {
+            navigation.session?.let(::selectOpenedSession)
+        }
+    }
     val backFromSession: () -> Unit = {
         val tabSessionId = if (navigation.tab == HomeTab.ASSISTANT) teamMain?.id else null
         navigation.backFromSession(tabSessionId) { id -> store.list.value.sessions.firstOrNull { it.id == id } }
@@ -259,7 +266,10 @@ internal fun Workbench(
         store.removedSessions.collect { ids ->
             deletion.forget(ids)
             for (id in ids) drafts?.forget(id)
-            if (navigation.session?.id in ids) backAfterDeletion()
+            val (topChanged, exposed) = navigation.pruneSessions(ids) { id ->
+                store.list.value.sessions.firstOrNull { it.id == id }
+            }
+            if (topChanged) exposed?.let(::selectOpenedSession)
         }
     }
     // The one rename dialog, opened from the details drawer.
@@ -357,16 +367,17 @@ internal fun Workbench(
         )
     }
 
-    // One screen per session: switching starts a fresh transcript, folds and draft rather than
+    // One screen per session frame: switching starts a fresh transcript, folds and draft rather than
     // carrying the last session's over. [paned] drops the slide: beside the list it is not a page.
-    val sessionPane: @Composable (Session, Boolean, PageBackState?) -> Unit = { open, paned, sessionPage ->
+    val sessionPane: @Composable (Session, Boolean, PageBackState?, PageBackState?, Boolean) -> Unit = { open, paned, sessionPage, coverPage, isTop ->
         key(open.id) {
             val panes = LocalTabletPanes.current
             SwipeBackPage(
-                canGoBack = !navigation.detailsOpen,
+                canGoBack = isTop && !navigation.detailsOpen,
                 onBack = backFromSession,
-                mode = if (paned || panes != null) PageSwipeMode.NONE else PageSwipeMode.FULL,
+                mode = if (paned || panes != null || !isTop) PageSwipeMode.NONE else PageSwipeMode.FULL,
                 state = sessionPage ?: rememberPageBackState(animateEntrance = !paned),
+                cover = coverPage,
                 // A leftward swipe in a session opens its details drawer.
                 passLeftward = true,
             ) { back ->
@@ -378,11 +389,11 @@ internal fun Workbench(
                     project = list.projects.firstOrNull { it.id == open.projectId },
                     preferences = preferences,
                     api = api,
-                    controller = sessionController,
+                    controller = if (isTop) sessionController else null,
                     context = store.context.collectAsState().value,
                     onOpenDetails = if (panes != null) onTabletDetails else ({ navigation.detailsOpen = true }),
                     onOpenMenu = if (panes?.sidebarDocked == false) openTabletMenu else null,
-                    onOpenSession = openSession,
+                    onOpenSession = { target -> openChildSession(open.id, target) },
                     onOpenSubagent = { target -> openSubagent(target, panes) },
                     onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, open.title) },
                     onOpenGit = { navigation.openGit(open) },
@@ -514,10 +525,16 @@ internal fun Workbench(
         // With the bottom bar, a horizontal drag moves between tabs and only 新会话 opens the drawer
         // with it (it has no tab before it); the rail keeps the drawer swipe on every tab.
         SideEffect { tabSwipe.enabled = !layout.tablet && !layout.small && !overTabs }
-        // Hoisted so the tabs under a phone's session can follow its slide (see [coveredBy]).
-        val sessionPage = session?.let { open -> key(open.id) {
-            rememberPageBackState(animateEntrance = navigation.visit != initialVisit && !layout.tablet && !layout.small && layout.tabletop == null)
-        } }
+        // Hoisted so the tabs under a phone's session stack (and lower session frames under a pushed call) follow the slide.
+        val sessionStack = navigation.sessionStack
+        val sessionPages = sessionStack.mapIndexed { index, open ->
+            key(open.id) {
+                rememberPageBackState(
+                    animateEntrance = (index > 0 || navigation.visit != initialVisit) && !layout.tablet && !layout.small && layout.tabletop == null,
+                )
+            }
+        }
+        val sessionPage = sessionPages.firstOrNull()
         val teamPageState = teamPage?.let { page -> key(page) { rememberPageBackState(animateEntrance = true) } }
         val openDrawerFavorite: (riffet.contracts.FolderFavorite) -> Unit = { favorite ->
             navigation.drawerOpen = false
@@ -680,7 +697,7 @@ internal fun Workbench(
                             openSubagent(SubagentTarget(toolCallId = entry.toolCallId, name = entry.name), panes)
                         },
                         calls = prepared.calledSessionsOf(open.id),
-                        onOpenCall = { target -> if (navigation.openCall(open.id, target)) selectOpenedSession(target) },
+                        onOpenCall = { target -> openChildSession(open.id, target) },
                         member = memberEntries,
                         onClose = close,
                     )
@@ -865,7 +882,7 @@ internal fun Workbench(
                                                             controller = teamController,
                                                             context = store.context.collectAsStateWhileShown().value,
                                                             onOpenDetails = if (layout.tablet) onTabletDetails else ({ navigation.detailsOpen = true }),
-                                                            onOpenSession = openSession,
+                                                            onOpenSession = { target -> openChildSession(main.id, target) },
                                                             onOpenSubagent = tabletSubagent,
                                                             onOpenTerminal = { id -> navigation.terminal = TerminalTarget(id, main.title) },
                                                             onOpenAgentSettings = if (api != null && main.agent != "chat" && !list.objectServers.containsKey(main.id)) ({
@@ -962,7 +979,19 @@ internal fun Workbench(
                     }
                 }
                 if (covering) Box(Modifier.fillMaxSize().keyboardPadding()) {
-                    sessionPane(session, layout.tablet || layout.small || layout.tabletop != null, sessionPage)
+                    val paned = layout.tablet || layout.small || layout.tabletop != null
+                    if (paned) {
+                        sessionPane(session, true, sessionPages.lastOrNull(), null, true)
+                    } else {
+                        val active = LocalPageActive.current
+                        sessionStack.forEachIndexed { index, frame ->
+                            val isTop = index == sessionStack.lastIndex
+                            val liveFrame = if (isTop) session else prepared.sessionById(frame.id) ?: frame
+                            CompositionLocalProvider(LocalPageActive provides (active && isTop)) {
+                                sessionPane(liveFrame, false, sessionPages.getOrNull(index), sessionPages.getOrNull(index + 1), isTop)
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -135,7 +135,8 @@ extension ConversationView {
                              capabilities: catalog?.capabilities,
                              slash: slash.catalog(for: slashKey),
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
-                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true)
+                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
+                             maxCards: collaboration.workflow.activeRun != nil ? 1 : 2)
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },

@@ -288,7 +288,7 @@ export const MOBILE_IOS_TRANSCRIPT = {
   paragraphGap: 12, blockGap: 16, turnGap: 32,
   listIndent: 20, listItemGap: 4, listDot: 5, quoteBar: 2, quoteIndent: 12,
   codeSize: 14, codeLine: 22, codePadding: 12, codeRadius: 10, codeLabel: 32, codeFade: 36,
-  rowPitch: 28, rowText: 15, rowLine: 20, rowIcon: 13, rowIconSlot: 24, metaGap: 8, chevron: 12, chevronGap: 4,
+  rowPitch: 32, rowText: 15, rowLine: 20, rowIcon: 13, rowIconSlot: 24, metaGap: 8, chevron: 12, chevronGap: 4,
   detailCode: 13, detailLine: 20, detailRadius: 10, detailTop: 10, detailSide: 12, detailBottom: 12, detailAbove: 4, detailBelow: 8,
   outputLines: 10, outputFade: 48,
   motion: 350, fadeIn: 150, fadeOut: 165, reducedFade: 120,

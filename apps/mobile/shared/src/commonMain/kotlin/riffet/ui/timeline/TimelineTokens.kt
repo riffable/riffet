@@ -126,6 +126,9 @@ internal object TimelineRhythm {
     /** Two consecutive one-line rows (a tool call, folded raw thinking): none, their touch target already spaces them. */
     val compact: Dp get() = 0.dp
 
+    /** Two consecutive boxed transcript cards (e.g. `agent_call`, mobile.md §1.2): 6dp at default scale, never 0. */
+    val cardGap: Dp get() = row * 3 / 8
+
     /** Layout baseline for reading rows. Timeline scales entry.gap by the theme's rowPadding;
      * keep this baseline here so spacing is applied once, at the shared renderer. */
     val row: Dp get() = 16.dp * scale

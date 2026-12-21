@@ -13,16 +13,18 @@ struct ConversationDock: View {
     var slash: NativeSlashCatalog? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
+    /// Shared cap with `WorkflowRunDockRow`: at most two persistent dock cards total (mobile.md §1.2, §9.1).
+    var maxCards = 2
 
     private enum Card { case queue, todos, goal }
 
-    /// The persistent cards that fit, by priority; two at most.
+    /// The persistent cards that fit, by priority; capped by `maxCards`.
     private var shown: [Card] {
         var wanted: [Card] = []
         if !workbench.queued.isEmpty { wanted.append(.queue) }
         if workbench.goal != nil { wanted.append(.goal) }
         if !workbench.todos.isEmpty { wanted.append(.todos) }
-        let kept = Set(wanted.prefix(2))
+        let kept = Set(wanted.prefix(max(0, maxCards)))
         return [Card.queue, .todos, .goal].filter(kept.contains)
     }
 
@@ -92,7 +94,13 @@ struct ConversationAboveDockOverlay: View {
                         .riffetFloatingShadow()
                         .transition(.opacity)
                     }
-                    if let blockage {
+                    // Enforce at most one above-dock notice at a time; send/draft error takes precedence over blockage (mobile.md §5).
+                    if let error {
+                        RiffetNotice(kind: .error, message: error, boxed: true)
+                            .background(palette.bg, in: shape)
+                            .riffetFloatingShadow()
+                            .transition(.opacity)
+                    } else if let blockage {
                         ConversationBlockageNotice(
                             workbench: workbench, sessionID: session.id,
                             blockage: blockage, openTerminal: openTerminal
@@ -102,12 +110,6 @@ struct ConversationAboveDockOverlay: View {
                         .riffetFloatingShadow()
                         .riffetTypeBoundary()
                         .transition(.opacity)
-                    }
-                    if let error {
-                        RiffetNotice(kind: .error, message: error, boxed: true)
-                            .background(palette.bg, in: shape)
-                            .riffetFloatingShadow()
-                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, RiffetMetrics.groupGap)

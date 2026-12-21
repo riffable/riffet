@@ -50,26 +50,38 @@ struct RiffetNotice: View {
 
     var body: some View {
         noticeContent
-        .padding(.vertical, actionTitle == nil && additionalActions.isEmpty ? 4 : 0)
         .padding(.horizontal, boxed ? RiffetMetrics.pageInset : 0)
-        .padding(.vertical, boxed ? 8 : 0)
+        .padding(.vertical, boxed ? RiffetMetrics.floatingGap : 0)
         .background {
             if boxed { RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous).fill(palette.bgSubtle) }
         }
         .accessibilityElement(children: additionalActions.isEmpty ? .combine : .contain)
     }
 
+    /// Single action promotes to the trailing inline slot so one-line notices stay compact (mobile.md §1.2, §5).
+    private var trailingAction: (title: String, action: () -> Void)? {
+        if let actionTitle, let action { return (actionTitle, action) }
+        if additionalActions.count == 1, let only = additionalActions.first { return (only.title, only.action) }
+        return nil
+    }
+
+    private var wrappedActions: [RiffetNoticeAction] {
+        (actionTitle == nil && additionalActions.count == 1) ? [] : additionalActions
+    }
+
     private var actionButtons: some View {
-        ForEach(additionalActions) { item in
+        ForEach(wrappedActions) { item in
             Button(item.title, action: item.action)
                 .riffetFont(.label).foregroundStyle(palette.accent)
                 .buttonStyle(RiffetDimPressStyle())
-                .frame(minHeight: RiffetMetrics.hitTarget)
+                .padding(.vertical, RiffetMetrics.floatingGap / 2)
+                .contentShape(Rectangle().inset(by: -RiffetMetrics.floatingGap))
         }
     }
 
     private var noticeContent: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        let singleLineTrailing = trailingAction != nil && title == nil && wrappedActions.isEmpty
+        return HStack(alignment: singleLineTrailing ? .center : .firstTextBaseline, spacing: RiffetMetrics.floatingGap + 2) {
             Image(systemName: kind.symbol)
                 .riffetFont(.caption, weight: .medium)
                 .foregroundStyle(kind.tone(palette))
@@ -78,19 +90,21 @@ struct RiffetNotice: View {
                 if let title { Text(title).riffetFont(.label).foregroundStyle(palette.fg) }
                 Text(message).riffetFont(.caption).foregroundStyle(title == nil ? palette.fg : palette.fg2)
                     .textSelection(.enabled)
-                if !additionalActions.isEmpty {
+                if !wrappedActions.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: RiffetMetrics.groupInset) { actionButtons }.fixedSize(horizontal: true, vertical: false)
                         VStack(alignment: .leading, spacing: 0) { actionButtons }
                     }
+                    .padding(.top, RiffetMetrics.floatingGap / 4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
+            if let trailing = trailingAction {
+                Button(trailing.title, action: trailing.action)
                     .riffetFont(.label).foregroundStyle(palette.accent)
                     .buttonStyle(RiffetDimPressStyle())
-                    .frame(minHeight: RiffetMetrics.hitTarget)
+                    .padding(.vertical, RiffetMetrics.floatingGap / 2)
+                    .contentShape(Rectangle().inset(by: -RiffetMetrics.floatingGap))
             }
         }
     }

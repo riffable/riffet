@@ -329,7 +329,7 @@ enum RiffetTranscript {
     static let codeRadius: CGFloat = 10
     static let codeLabel: CGFloat = 32
     static let codeFade: CGFloat = 36
-    static let rowPitch: CGFloat = 28
+    static let rowPitch: CGFloat = 32
     static let rowText: CGFloat = 15
     static let rowLine: CGFloat = 20
     static let rowIcon: CGFloat = 13

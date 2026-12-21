@@ -145,19 +145,21 @@ internal fun AgentCallCard(
         projection.kind == "wait" && projection.state == "completed" -> stringResource(Res.string.call_card_replied)
         else -> null
     }
-    val shape = RoundedCornerShape(metrics.groupRadius)
+    val liveLine = projection.latest?.trim()?.takeIf { it.isNotEmpty() }
+    val hasDetails = detailLine.isNotEmpty() || (isWorking && liveLine != null) || hasPreview
+    val shape = RoundedCornerShape(metrics.rowRadius)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(colors.bgMuted)
-            .border(1.dp, if (isWaiting) colors.warning.copy(alpha = 0.45f) else colors.lineSoft, shape)
-            .clickable(enabled = canOpen || hasPreview, role = Role.Button) {
-                if (canOpen) onOpenCall?.invoke(callId!!) else if (hasPreview) previewOpen = !previewOpen
+            .then(if (isWaiting) Modifier.border(1.dp, colors.warning.copy(alpha = 0.45f), shape) else Modifier)
+            .clickable(enabled = canOpen || hasDetails, role = Role.Button) {
+                if (callId != null && onOpenCall != null) onOpenCall(callId) else if (hasDetails) previewOpen = !previewOpen
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -176,24 +178,14 @@ internal fun AgentCallCard(
                 )
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = projection.title,
-                    style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = colors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (detailLine.isNotEmpty()) {
-                    Text(
-                        text = detailLine,
-                        style = type.caption,
-                        color = colors.fg3,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                text = projection.title,
+                style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
 
             if (statusText != null) {
                 if (isWaiting) {
@@ -202,7 +194,7 @@ internal fun AgentCallCard(
                             .clip(CircleShape)
                             .background(colors.warning.copy(alpha = 0.14f))
                             .border(1.dp, colors.warning.copy(alpha = 0.45f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .padding(horizontal = 7.dp, vertical = 1.dp),
                     ) {
                         Text(
                             text = statusText,
@@ -221,10 +213,10 @@ internal fun AgentCallCard(
                 }
             }
 
-            if (hasPreview) {
+            if (hasDetails) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { previewOpen = !previewOpen },
                     contentAlignment = Alignment.Center,
@@ -250,28 +242,41 @@ internal fun AgentCallCard(
             }
         }
 
-        val liveLine = projection.latest
-        if (isWorking && !liveLine.isNullOrBlank()) {
-            Text(
-                text = liveLine,
-                style = type.caption,
-                color = colors.fg3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        AnimatedVisibility(visible = previewOpen && hasDetails) {
+            Column(
                 modifier = Modifier.padding(start = 24.dp),
-            )
-        }
-
-        AnimatedVisibility(visible = previewOpen && hasPreview) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HorizontalDivider(color = colors.lineSoft, thickness = 0.5.dp)
-                Text(
-                    text = projection.answerPreview.orEmpty(),
-                    style = type.caption,
-                    color = colors.fg2,
-                    maxLines = 8,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (detailLine.isNotEmpty()) {
+                    Text(
+                        text = detailLine,
+                        style = type.caption,
+                        color = colors.fg3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (isWorking && liveLine != null) {
+                    Text(
+                        text = liveLine,
+                        style = type.caption,
+                        color = colors.fg2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (hasPreview) {
+                    if (detailLine.isNotEmpty() || (isWorking && liveLine != null)) {
+                        HorizontalDivider(color = colors.lineSoft, thickness = 0.5.dp)
+                    }
+                    Text(
+                        text = projection.answerPreview.orEmpty(),
+                        style = type.caption,
+                        color = colors.fg2,
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

@@ -378,12 +378,13 @@ fun SessionScreen(
     var activeFocus by remember(current.id) { mutableStateOf(focus) }
     var turnJumpToken by remember(current.id) { mutableStateOf(0L) }
     LaunchedEffect(focus) { activeFocus = focus }
-    // Waiting, the interaction card and errors read directly from the store. The rows and docks
-    // share a snapshot, so the turn rail and footer always describe the rows that are on screen.
+    // The previous frame's presentation, layout and ticks are kept so covered stack frames keep
+    // their rendered transcript and scroll position during swipe-back, and streamed chunks reuse layout.
+    val previous = remember(current.id) { PreviousTimeline() }
     val presentation = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(presenter, current.id, activeFocus, findLanding?.request, latestJump, sendState.interrupting),
-        latest = { presentationFeed.value?.takeIf { it.sessionId == current.id } },
+        latest = { presentationFeed.value?.takeIf { it.sessionId == current.id }?.also { previous.presentation = it } ?: previous.presentation },
         publishWhileScrolling = { shown, next ->
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
@@ -392,9 +393,6 @@ fun SessionScreen(
     ).value
     val loaded = presentation?.loaded == true
     val visible = presentation?.grouping?.items.orEmpty()
-    // The previous frame's layout and ticks are kept so a chunk only rebuilds the rows it touched and
-    // hands the list the same instances for the rest.
-    val previous = remember(current.id) { PreviousTimeline() }
     // The last non-empty rows, for a transcript that is fading out after they went away.
     val lastRows = remember(current.id) { LastRows() }
     // Fold state outlives the lazy items it controls, so it lives here, one holder per session.
@@ -732,7 +730,7 @@ fun SessionScreen(
     val navigationBars = WindowInsets.navigationBars
     // Keep the composer and above-dock overlay pinned while a blockage or send error sits above the dock.
     // A pending InteractionCard lives inside the scrollable transcript tail, so scroll-away stays natural.
-    ComposerStays(scrollAway, holding = visibleBlockage != null || composerError != null)
+    ComposerStays(scrollAway, holding = composerError != null)
     LaunchedEffect(scrollAway, current.id) { scrollAway.show() }
     // Info is routine progress, not something to act on: it never becomes a banner. A missing level is a warning.
     val noticeState by remember(openSession, current.id) {
@@ -1169,7 +1167,7 @@ fun SessionScreen(
                                 .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) }
                                 .onSizeChanged { floatingAboveHeight = with(scaffoldDensity) { it.height.toDp() } },
                         ) {
-                            Reveal(visibleBlockage) { wait ->
+                            Reveal(visibleBlockage.takeIf { composerError == null }) { wait ->
                                 androidx.compose.runtime.key(wait.id) {
                                     BlockageNotice(
                                         blockage = wait,
@@ -1509,6 +1507,7 @@ private const val SLOW_TRANSCRIPT_MILLIS = 400L
  * price for re-grouping every streamed chunk.
  */
 internal class PreviousTimeline {
+    var presentation: riffet.ui.timeline.TimelinePresentation? = null
     var grouping: TimelineGrouping? = null
     var layout: TimelineLayout? = null
     var ticks: List<TurnTick> = emptyList()
@@ -1705,7 +1704,8 @@ private fun WorkingFooter(
     val rate = if (live && !stopping && !resuming && !sending && !compacting && progressLabel == null) feed.value else null
     val hasSpecificState = stopping || resuming || sending || compacting || progressLabel != null
     val showLabel = !hasRunningProcess || hasSpecificState
-    if (!showLabel && rate == null) return
+    // Avoid rendering a label-less orphan `tok/s` row when a running TurnProcessHeader already owns the status.
+    if (!showLabel) return
     WorkingIndicator(
         run = run,
         outputRate = rate,

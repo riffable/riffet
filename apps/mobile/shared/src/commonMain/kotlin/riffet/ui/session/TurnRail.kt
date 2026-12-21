@@ -74,8 +74,8 @@ import riffet_mobile.shared.generated.resources.session_turn_user
  * transcript can never disagree about where a turn starts.
  */
 
-/** How long the turn pill stays after the transcript stops moving. */
-private const val PILL_LINGER_MS = 1500L
+/** How long the turn pill stays after the transcript stops moving (mobile.md §1.2). */
+private const val PILL_LINGER_MS = 800L
 
 /**
  * One tick: the transcript entry index to jump to ([index] is -1 when the turn lies outside the

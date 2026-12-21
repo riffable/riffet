@@ -21,9 +21,10 @@ internal fun rowGap(previous: TimelineRow?, row: TimelineRow): Dp {
     if (previous == null) return 0.dp
     val previousItem = previous.lastItem()
     val item = row.lastItem()
-    return if (previousItem != null && item != null && isCompactItem(previousItem) && isCompactItem(item)) {
-        TimelineRhythm.compact
-    } else {
-        TimelineRhythm.row
+    return when {
+        previousItem != null && item != null && isCompactItem(previousItem) && isCompactItem(item) -> TimelineRhythm.compact
+        previousItem is TimelineItem.Tool && item is TimelineItem.Tool &&
+            isAgentCallToolItem(previousItem) && isAgentCallToolItem(item) -> TimelineRhythm.cardGap
+        else -> TimelineRhythm.row
     }
 }

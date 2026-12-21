@@ -809,7 +809,7 @@ private struct ComposerInputLeaf: View {
                       prompt: Text(verbatim: placeholder).foregroundStyle(palette.fg3), axis: .vertical)
                 .modifier(ConversationReadingFont()).foregroundStyle(palette.fg).lineLimit(1...6).focused(focused)
         }
-        .padding(.leading, expanded ? 16 : 0).padding(.vertical, expanded ? 14 : 0)
+        .padding(.leading, expanded ? RiffetMetrics.pageInset : 0).padding(.vertical, expanded ? RiffetMetrics.floatingGap : 0)
         .frame(minHeight: RiffetMetrics.hitTarget)
         .accessibilityIdentifier("messageComposer")
         .allowsHitTesting(!dictating)

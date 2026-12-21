@@ -138,4 +138,26 @@ class AgentCallPresentationTest {
         assertEquals("working", projection.state)
         assertEquals("正在读取 WorkbenchView.swift", projection.latest)
     }
+
+    @Test
+    fun `agent call tool items are excluded from zero-gap compact packing`() {
+        val callData = JsonObject(
+            mapOf(
+                "toolCallId" to JsonPrimitive("tc-compact"),
+                "toolName" to JsonPrimitive("mcp__riffet__agent_call"),
+                "status" to JsonPrimitive("in_progress"),
+                "rawInput" to JsonObject(mapOf("agent" to JsonPrimitive("claude"), "prompt" to JsonPrimitive("check layout"))),
+            ),
+        )
+        val readData = JsonObject(
+            mapOf(
+                "toolCallId" to JsonPrimitive("tc-read"),
+                "toolName" to JsonPrimitive("Read"),
+                "kind" to JsonPrimitive("read"),
+                "status" to JsonPrimitive("completed"),
+            ),
+        )
+        assertEquals(false, isCompactItem(toolItem(callData)))
+        assertEquals(true, isCompactItem(toolItem(readData)))
+    }
 }

@@ -7,6 +7,7 @@ import riffet.ui.page.PageStack
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import riffet.contracts.AgentMember
@@ -24,8 +25,10 @@ import riffet.ui.session.SubagentTarget
 class RiffetNavigation {
     internal val pages = PageStack<RiffetPage>(RiffetPage.Workbench)
     internal val backDispatcher = PageBackDispatcher()
-    var session: Session? by mutableStateOf(null)
-        private set
+    /** True stack of conversations opened over the tabs (mobile.md §1.3). Top is [session]. */
+    internal val sessionStack = mutableStateListOf<Session>()
+    val session: Session?
+        get() = sessionStack.lastOrNull()
     /** 新建任务's project; null lets it pick the last-used one. */
     var projectId: String? by mutableStateOf(null)
         internal set
@@ -244,47 +247,113 @@ class RiffetNavigation {
 
     internal var visit = 0L
         private set
-    private var callSource: CallSource? = null
+    /** When the bottom frame of [sessionStack] was drilled down from the Team tab's root session, records that root id for cycle dedup. */
+    private var tabRootCallerId: String? = null
 
+    /** Sibling switch (from list, new session, tablet sidebar, or cross-tab): replaces the session stack with [target]. */
     fun open(target: Session) {
         visit++
         requested = null
         linkDraft = null
-        callSource = null
+        tabRootCallerId = null
         cancelBackGesture()
         pages.popToRoot()
         drawerOpen = false
         detailsOpen = false
         projectId = target.projectId
-        session = target
+        sessionStack.clear()
+        sessionStack.add(target)
     }
 
-    /** Pushes a conversation directly over [RiffetPage.Inbox] so swipe-back and Back reveal Inbox with zero flash. */
+    /** Pushes a conversation directly over [RiffetPage.Inbox] with cycle dedup (mobile.md §1.3). */
     fun openInboxSession(sessionId: String) {
         cancelBackGesture()
-        val current = pages.current as? RiffetPage.InboxSession
-        if (current?.sessionId != sessionId) pages.push(RiffetPage.InboxSession(sessionId))
+        val existing = pages.entries.indexOfLast { (it.route as? RiffetPage.InboxSession)?.sessionId == sessionId }
+        if (existing >= 0) {
+            while (pages.entries.lastIndex > existing) pages.pop()
+            return
+        }
+        pages.push(RiffetPage.InboxSession(sessionId))
     }
 
-    internal fun openCall(callerId: String, target: Session): Boolean {
-        if (!detailsOpen || session?.id?.let { it != callerId } == true) return false
-        val source = CallSource(callerId, tabRoot = session == null, previous = callSource)
-        open(target)
-        callSource = source
+    /**
+     * Drill-down from inside a conversation (`agent_call`, session reference, details "Calls", workflow step):
+     * pushes [target] onto [sessionStack] while preserving [callerId] underneath (mobile.md §1.3).
+     * Deduplicates cycles: jumping to a session already in the stack pops back to it instead of nesting duplicates.
+     */
+    internal fun pushSession(callerId: String, target: Session): Boolean {
+        if (target.id == session?.id) {
+            detailsOpen = false
+            drawerOpen = false
+            return false
+        }
+        visit++
+        requested = null
+        linkDraft = null
+        cancelBackGesture()
+        pages.popToRoot()
+        drawerOpen = false
+        detailsOpen = false
+        projectId = target.projectId
+        if (sessionStack.isNotEmpty() && tabRootCallerId == target.id) {
+            sessionStack.clear()
+            tabRootCallerId = null
+            return true
+        }
+        val existing = sessionStack.indexOfLast { it.id == target.id }
+        if (existing >= 0) {
+            while (sessionStack.lastIndex > existing) sessionStack.removeAt(sessionStack.lastIndex)
+            sessionStack[existing] = target
+            return true
+        }
+        if (sessionStack.isEmpty()) tabRootCallerId = callerId
+        sessionStack.add(target)
         return true
     }
 
-    /** Returns the caller to select when it opens over the tabs. A tab root selects its own session. */
+    internal fun openCall(callerId: String, target: Session): Boolean = pushSession(callerId, target)
+
+    /** Pops the top conversation and returns the newly exposed conversation (or null when back at the tabs). */
     internal fun backFromSession(tabSessionId: String?, findSession: (String) -> Session?): Session? {
-        val source = callSource
-        val caller = source?.let { findSession(it.id) }
-        if (caller == null || (source.tabRoot && caller.id == tabSessionId)) {
+        if (sessionStack.size <= 1) {
             close()
             return null
         }
-        open(caller)
-        callSource = source.previous
-        return caller
+        visit++
+        cancelBackGesture()
+        pages.popToRoot()
+        drawerOpen = false
+        detailsOpen = false
+        sessionStack.removeAt(sessionStack.lastIndex)
+        val exposed = sessionStack.last()
+        val live = findSession(exposed.id) ?: exposed
+        sessionStack[sessionStack.lastIndex] = live
+        projectId = live.projectId
+        return live
+    }
+
+    /** Prunes deleted sessions from [sessionStack] without wiping surviving frames (mobile.md §1.3). */
+    internal fun pruneSessions(ids: Collection<String>, findSession: (String) -> Session?): Pair<Boolean, Session?> {
+        val removed = if (ids is Set<String>) ids else ids.toSet()
+        if (sessionStack.isEmpty() || sessionStack.none { it.id in removed }) return false to null
+        val topRemoved = sessionStack.last().id in removed
+        sessionStack.removeAll { it.id in removed }
+        if (tabRootCallerId in removed) tabRootCallerId = null
+        if (!topRemoved) return false to null
+        if (sessionStack.isEmpty()) {
+            close()
+            return true to null
+        }
+        visit++
+        cancelBackGesture()
+        pages.popToRoot()
+        drawerOpen = false
+        detailsOpen = false
+        val exposed = sessionStack.last()
+        val live = findSession(exposed.id) ?: exposed
+        sessionStack[sessionStack.lastIndex] = live
+        projectId = live.projectId
+        return true to live
     }
 
     /** Leaves the UI visit; the selected session's stream remains open in the store. */
@@ -292,12 +361,12 @@ class RiffetNavigation {
         visit++
         requested = null
         linkDraft = null
-        callSource = null
+        tabRootCallerId = null
         cancelBackGesture()
         pages.popToRoot()
         drawerOpen = false
         detailsOpen = false
-        session = null
+        sessionStack.clear()
     }
 
     private fun setPage(page: RiffetPage, open: Boolean) {
@@ -313,7 +382,9 @@ class RiffetNavigation {
             val drawers = drawerOpen to detailsOpen
             fallbackBack = {
                 if (!backDispatcher.canGoBack && pages.entries.last().id == visit && session?.id == sessionId && drawers == (drawerOpen to detailsOpen)) {
-                    if (!backFromOverlay()) close()
+                    if (!backFromOverlay()) {
+                        if (sessionStack.size > 1) sessionStack.removeAt(sessionStack.lastIndex) else close()
+                    }
                 }
             }
         }
@@ -341,8 +412,6 @@ class RiffetNavigation {
         else -> false
     }
 }
-
-private class CallSource(val id: String, val tabRoot: Boolean, val previous: CallSource?)
 
 /** The full-screen project panels a session can open. */
 internal enum class ProjectPanel { GIT, FILES }

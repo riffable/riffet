@@ -198,22 +198,31 @@ enum ConversationRenderPlan {
         let user = isUser(row), userAbove = isUser(previous)
         if user && userAbove { return RiffetTranscript.paragraphGap }
         if user || userAbove { return RiffetTranscript.turnGap }
+        if isAgentCallRow(row) && isAgentCallRow(previous) { return 6 }
         if row is TimelineRowProcess || previous is TimelineRowProcess { return RiffetTranscript.blockGap }
         if isReply(row) && isReply(previous) { return RiffetTranscript.paragraphGap }
         return RiffetTranscript.blockGap
     }
     private static func isUser(_ row: any TimelineRow) -> Bool { (row as? TimelineRowSingle)?.item is TimelineItemUser }
     private static func isReply(_ row: any TimelineRow) -> Bool { (row as? TimelineRowSingle)?.item is TimelineItemAssistant }
+    private static func isAgentCallRow(_ row: any TimelineRow) -> Bool {
+        ((row as? TimelineRowSingle)?.item as? TimelineItemTool).map { AgentCallPresentationKt.isAgentCallToolItem(item: $0) } ?? false
+    }
+    private static func isAgentCallCard(_ item: any TimelineItem) -> Bool {
+        (item as? TimelineItemTool).map { AgentCallPresentationKt.isAgentCallToolItem(item: $0) } ?? false
+    }
 
-    /// One-line rows sit flush (each carries its half of the row pitch); prose keeps a block gap around it.
+    /// One-line rows sit flush (each carries its half of the row pitch); boxed cards keep a breathing gap; prose keeps a block gap around it.
     private static func spacing(for item: any TimelineItem, after previous: (any TimelineItem)?) -> CGFloat {
         // The first child follows the process header, itself a one-line row.
-        guard let previous else { return isCompactRow(item) ? 0 : RiffetTranscript.blockGap }
-        return isCompactRow(item) && isCompactRow(previous) ? 0 : RiffetTranscript.blockGap
+        guard let previous else { return isCompactRow(item) ? 0 : isAgentCallCard(item) ? 6 : RiffetTranscript.blockGap }
+        if isCompactRow(item) && isCompactRow(previous) { return 0 }
+        if isAgentCallCard(item) && isAgentCallCard(previous) { return 6 }
+        return RiffetTranscript.blockGap
     }
     private static func isCompactRow(_ item: any TimelineItem) -> Bool {
         switch onEnum(of: item) {
-        case .tool: true
+        case let .tool(tool): !AgentCallPresentationKt.isAgentCallToolItem(item: tool)
         case let .thought(thought): thought.channel != .narration
         case let .activity(activity): activity.activity.kind == .backgroundTask || activity.activity.kind == .compaction
         default: false

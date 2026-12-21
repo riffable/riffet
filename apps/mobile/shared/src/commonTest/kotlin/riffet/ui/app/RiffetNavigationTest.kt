@@ -215,6 +215,49 @@ class RiffetNavigationTest {
         assertFalse(navigation.inboxOpen)
     }
 
+    @Test
+    fun drillDownFromTranscriptPushesTrueStackWithCycleDedupAndDeletionPruning() {
+        val navigation = RiffetNavigation()
+        val a = session("a")
+        val b = session("b")
+        val c = session("c")
+        val sessions = listOf(a, b, c).associateBy { it.id }
+
+        // Open A from list, then tap AgentCallCard inside transcript (detailsOpen == false) -> B -> C.
+        navigation.open(a)
+        assertFalse(navigation.detailsOpen)
+        assertTrue(navigation.pushSession(a.id, b))
+        assertTrue(navigation.pushSession(b.id, c))
+        assertEquals(listOf("a", "b", "c"), navigation.sessionStack.map { it.id })
+
+        // Jumping back to A deduplicates the cycle by popping B and C instead of stacking [a, b, c, a].
+        assertTrue(navigation.pushSession(c.id, a))
+        assertEquals(listOf("a"), navigation.sessionStack.map { it.id })
+
+        // Re-drill A -> B -> C and prune buried B: top stays C, back lands directly on A.
+        assertTrue(navigation.pushSession(a.id, b))
+        assertTrue(navigation.pushSession(b.id, c))
+        assertEquals(false to null, navigation.pruneSessions(setOf("b"), sessions::get))
+        assertEquals(listOf("a", "c"), navigation.sessionStack.map { it.id })
+        assertEquals(a, navigation.backFromSession(null, sessions::get))
+        assertEquals(a, navigation.session)
+
+        // Pruning top C exposes B cleanly.
+        assertTrue(navigation.pushSession(a.id, b))
+        assertTrue(navigation.pushSession(b.id, c))
+        assertEquals(true to b, navigation.pruneSessions(setOf("c"), sessions::get))
+        assertEquals(b, navigation.session)
+
+        // InboxSession also deduplicates cycles.
+        navigation.inboxOpen = true
+        navigation.openInboxSession("a")
+        navigation.openInboxSession("b")
+        navigation.openInboxSession("a")
+        assertEquals(RiffetPage.InboxSession("a"), navigation.pages.current)
+        assertTrue(navigation.backFromOverlay())
+        assertEquals(RiffetPage.Inbox, navigation.pages.current)
+    }
+
     private fun session(id: String, projectId: String = "p") = Session(
         id = id, projectId = projectId, kind = SessionKind.NATIVE, title = id, tags = emptyList(),
         state = SessionState.IDLE, mode = "agent", createdAt = "", updatedAt = "",
