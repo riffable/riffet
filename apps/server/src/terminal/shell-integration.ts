@@ -172,10 +172,34 @@ if [[ -z "\${__RIFFET_SI_LOADED:-}" && -o interactive ]]; then
       __riffet_in_cmd=0
     fi
     __riffet_osc7
-    printf '\\e]133;A\\a'
+    # ZLE redraws PS1 on SIGWINCH without running precmd. Keep the boundaries
+    # in the prompt itself, after themes have finished rebuilding it.
+    if [[ -o prompt_percent ]]; then
+      local start=$'%{\\e]133;A;redraw=1\\a%}' next=$'%{\\e]133;P;k=s\\a%}' end=$'%{\\e]133;B\\a%}'
+      if [[ $PS1 != *$'\\e]133;A'* && $PS1 != *$'\\e]133;P'* ]]; then
+        __riffet_ps1=$PS1
+        [[ $PS1 == *[^%]% || $PS1 == % ]] && PS1+=%
+        PS1=$start\${PS1//$'\\n'/$'\\n'$next}
+        [[ $PS1 == *$'\\e]133;B'* ]] || PS1+=$end
+        __riffet_marked_ps1=$PS1
+      fi
+      if [[ $PS2 != *$'\\e]133;'* ]]; then
+        __riffet_ps2=$PS2
+        [[ $PS2 == *[^%]% || $PS2 == % ]] && PS2+=%
+        # ZLE only redraws this input line. A continuation must not erase
+        # earlier lines of a command that is still being composed.
+        PS2=$start$PS2$end
+        __riffet_marked_ps2=$PS2
+      fi
+    else
+      printf '\\e]133;A\\a'
+    fi
   }
 
   __riffet_preexec() {
+    # Do not overwrite a newer prompt installed by an asynchronous theme.
+    if [[ -n \${__riffet_marked_ps1-} && $PS1 == "$__riffet_marked_ps1" ]]; then PS1=$__riffet_ps1; fi
+    if [[ -n \${__riffet_marked_ps2-} && $PS2 == "$__riffet_marked_ps2" ]]; then PS2=$__riffet_ps2; fi
     __riffet_in_cmd=1
     printf '\\e]133;C\\a'
   }
@@ -187,9 +211,6 @@ if [[ -z "\${__RIFFET_SI_LOADED:-}" && -o interactive ]]; then
   else
     precmd_functions+=(__riffet_precmd)
     preexec_functions+=(__riffet_preexec)
-  fi
-  if [[ "\$PROMPT" != *'133;B'* ]]; then
-    PROMPT="\$PROMPT%{\$(printf '\\e]133;B\\a')%}"
   fi
 fi
 `;

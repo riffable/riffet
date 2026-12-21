@@ -603,6 +603,8 @@ describe.skipIf(!muxAvailable)('TerminalService CLI lifecycle and streaming', ()
     const directory = mkdtempSync(join(tmpdir(), 'riffet-sota-si-'));
     const subDir = join(directory, 'nested dir');
     mkdirSync(subDir, { recursive: true });
+    // A zsh theme may replace the prompt on every command.
+    if (shellBin === '/bin/zsh') writeFileSync(join(directory, '.zshrc'), "precmd() { PS1='test-prompt> '; }\n");
     const stateDir = join(directory, 'state');
     const store = new Store(join(directory, 'db.sqlite'));
     const settings = new SettingsService({ stateDir });
@@ -611,7 +613,7 @@ describe.skipIf(!muxAvailable)('TerminalService CLI lifecycle and streaming', ()
         defaultShell: shellBin,
         shellIntegration: true,
         profiles: [
-          { id: 'ops', name: 'Ops Shell', command: shellBin, cwd: subDir, env: { RIFFET_TEST_PROFILE: 'ops-ok' } },
+          { id: 'ops', name: 'Ops Shell', command: shellBin, cwd: subDir, env: { RIFFET_TEST_PROFILE: 'ops-ok', ZDOTDIR: directory } },
         ],
       },
     });
@@ -638,6 +640,7 @@ describe.skipIf(!muxAvailable)('TerminalService CLI lifecycle and streaming', ()
     await vi.waitFor(() => {
       const joined = rawChunks.join('');
       expect(joined).toContain('PROF=ops-ok');
+      if (shellBin === '/bin/zsh') expect(joined).toContain('\u001b]133;A;redraw=1\x07test-prompt> \u001b]133;B');
       expect(joined).toContain('\u001b]133;C');
       expect(joined).toContain('\u001b]133;D;0');
       expect(joined).toContain('\u001b]7;file://');

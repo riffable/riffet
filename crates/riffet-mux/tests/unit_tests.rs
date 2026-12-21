@@ -1126,6 +1126,11 @@ fn modern_terminal_events_progress_notification_bell_clipboard_unknown_and_comma
     // 6. OSC 133 A/B/C/D structured command blocks
     vt.vt_write(b"\x1b]7;file://localhost/tmp/demo%20dir\x07");
     vt.vt_write(b"\x1b]133;A\x07$ \x1b]133;B\x07echo ok\x1b]133;C\x07ok\r\n\x1b]133;D;0\x07");
+    // Repainting the same draft must not push the preceding command out of history.
+    for _ in 0..300 {
+        vt.vt_write(b"\r\x1b]133;A;redraw=1\x07$ \x1b]133;B\x07");
+        vt.take_command_marks();
+    }
     vt.vt_write(b"\x1b]133;A\x07$ \x1b]133;B\x07false\x1b]133;C\x07\x1b]133;D;2\x07");
 
     let updates = vt.take_command_block_updates();

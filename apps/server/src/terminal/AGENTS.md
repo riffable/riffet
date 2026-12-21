@@ -53,6 +53,7 @@ Riffet 终端单宿主管理：通过自研静态单二进制宿主 `riffet-mux`
 
 ## 排障
 
+- 缩窄 zsh 后提示符重复，先对照 mux 的 `capture`。ZLE 重绘时不运行 precmd，主提示符和续行提示符各用 OSC 133 A 的 `redraw=1` 标记起点。反复重画不能增加待执行命令数。
 - 插件误报终端归属错误时，先查 OS 的 argv 和工作目录查验。`pane-inspection.ts#inspectPane` 对查验失败返回 `undefined`；只有完整查验后没有匹配进程才返回空数组。
 - 强制结束会话时，`service.ts#TerminalService.stop` 接收停止请求核对过的终端 epoch。租约已经换手时保留当前 pane，回收进程组出现错误时将错误返回给会话调度器。
 - 终端没有出现在工作台列表时，先查 `GET /api/terminals/:id` 的状态。列表只取运行和分离的终端，已退出记录仍可按 id 读取。

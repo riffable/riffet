@@ -629,46 +629,22 @@ extern "C" fn on_semantic_prompt(
         let ts = now_ms();
         let cwd = read_terminal_pwd(terminal);
         match ev.kind {
-            GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => {
-                let id = cb.next_command_block_id;
-                cb.next_command_block_id = cb.next_command_block_id.saturating_add(1);
-                push_command_block(
-                    &mut cb.command_blocks,
-                    CommandBlock {
-                        id,
-                        command: None,
-                        cwd,
-                        status: "prompt",
-                        started_at_ms: ts,
-                        finished_at_ms: None,
-                        duration_ms: None,
-                        exit_code: None,
-                    },
-                );
-            }
-            GHOSTTY_SEMANTIC_PROMPT_INPUT_START => {
-                if let Some(last) = cb.command_blocks.back_mut() {
-                    if last.status == "prompt" {
-                        last.status = "input";
-                        if last.cwd.is_empty() && !cwd.is_empty() {
-                            last.cwd = cwd;
-                        }
-                    } else {
-                        let id = cb.next_command_block_id;
-                        cb.next_command_block_id = cb.next_command_block_id.saturating_add(1);
-                        push_command_block(
-                            &mut cb.command_blocks,
-                            CommandBlock {
-                                id,
-                                command: None,
-                                cwd,
-                                status: "input",
-                                started_at_ms: ts,
-                                finished_at_ms: None,
-                                duration_ms: None,
-                                exit_code: None,
-                            },
-                        );
+            GHOSTTY_SEMANTIC_PROMPT_PROMPT_START | GHOSTTY_SEMANTIC_PROMPT_INPUT_START => {
+                // A shell can repaint its prompt and input on every resize. Until
+                // output starts (C), these marks all describe the same pending command.
+                let status = if ev.kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START {
+                    "prompt"
+                } else {
+                    "input"
+                };
+                if let Some(last) = cb
+                    .command_blocks
+                    .back_mut()
+                    .filter(|last| matches!(last.status, "prompt" | "input"))
+                {
+                    last.status = status;
+                    if !cwd.is_empty() {
+                        last.cwd = cwd;
                     }
                 } else {
                     let id = cb.next_command_block_id;
@@ -679,7 +655,7 @@ extern "C" fn on_semantic_prompt(
                             id,
                             command: None,
                             cwd,
-                            status: "input",
+                            status,
                             started_at_ms: ts,
                             finished_at_ms: None,
                             duration_ms: None,
