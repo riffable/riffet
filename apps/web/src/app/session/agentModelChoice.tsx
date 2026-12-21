@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, parseSelection, type AgentMemberTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
+import { isModelChatBackendId, catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, parseSelection, type AgentMemberTarget, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconMessageSquareText } from '@/components/icons';
 import { backendSelection, useBackendLabel } from '@/lib/backends';
@@ -16,7 +16,7 @@ export interface AgentModelValue { backendId: NativeBackendId; profileId?: strin
 export interface AgentModelMember { id: string; label: string; icon: ReactNode; target?: AgentMemberTarget }
 
 /** An agent's mark in the menu; quick chat has none of its own and is drawn as the tab bar draws it. */
-const agentIcon = (backendId: NativeBackendId, className?: string) => backendId === 'chat'
+const agentIcon = (backendId: NativeBackendId, className?: string) => isModelChatBackendId(backendId)
   ? <IconMessageSquareText className={['size-3.5 text-fg-3', className].filter(Boolean).join(' ')} aria-hidden />
   : <AgentLogo backend={backendId} size={14} {...(className ? { className } : {})} />;
 
@@ -75,7 +75,7 @@ export function useAgentModelChoice({ projectId, serverId, backends, choice, age
   const profiles = backend?.profiles ?? [];
   const activeProfileId = choice?.profileId ?? profiles.find((profile) => profile.isDefault)?.id ?? profiles[0]?.id;
   const { load } = agentModels;
-  const firstWorker = agents && !backendId ? backends.find((entry) => (quickChat || entry.backendId !== 'chat') && entry.available !== false) : undefined;
+  const firstWorker = agents && !backendId ? backends.find((entry) => (quickChat || !isModelChatBackendId(entry.backendId)) && entry.available !== false) : undefined;
   const firstWorkerProfileId = firstWorker?.profiles.find((profile) => profile.isDefault)?.id ?? firstWorker?.profiles[0]?.id;
   useEffect(() => {
     if (backendId) load(backendId, activeProfileId);
@@ -118,7 +118,7 @@ export function useAgentModelChoice({ projectId, serverId, backends, choice, age
       };
     });
   };
-  const workers = backends.filter((entry) => (quickChat || entry.backendId !== 'chat') && entry.available !== false);
+  const workers = backends.filter((entry) => (quickChat || !isModelChatBackendId(entry.backendId)) && entry.available !== false);
   const standing = members?.length ? workers.filter(isStandingMemberBackend) : [];
   const providers: ModelProviderChoices[] | undefined = agents
     ? [...workers.flatMap((entry) => providersOf(entry)), ...(members ?? []).flatMap((member) => standing.flatMap((entry) => providersOf(entry, member)))]

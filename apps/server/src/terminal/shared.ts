@@ -2,7 +2,7 @@ import type {
   NativeBackendId, TerminalAppearance, TerminalHostKind, TerminalInfo, TerminalProgress,
   TerminalListeningPort, TerminalServerMessage, TerminalServerSettings,
 } from '../../../../packages/contracts/src/index.js';
-import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
+import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS, isAgentTerminalKind } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
@@ -98,7 +98,7 @@ export interface TerminalWarmupMetadata {
 export type WarmupTerminalInfo = TerminalInfo & { warmup: TerminalWarmupMetadata };
 
 /** A terminal that runs an Agent's CLI for a conversation; `cursor` is the spelling the first Agent's terminals have always had on the wire. */
-export const isAgentTerminal = (kind: TerminalInfo['kind']): boolean => kind === 'native' || kind === 'cursor';
+export const isAgentTerminal = (kind: TerminalInfo['kind']): boolean => isAgentTerminalKind(kind);
 
 export function isWarmupTerminal(info: TerminalInfo): info is WarmupTerminalInfo {
   const warmup = (info as WarmupTerminalInfo).warmup;

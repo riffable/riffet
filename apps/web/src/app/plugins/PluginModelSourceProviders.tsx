@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import {
+import { isModelChatBackendId,
   PLUGIN_PAGE_BUDGET,
   paramKind,
   paramsFromOptions,
@@ -383,7 +383,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onOpenSu
   const sources = useMemo(() => pluginModelSources(plugin), [plugin]);
   const sourceById = useMemo(() => new Map(sources.map((item) => [item.id, item])), [sources]);
   const backendIds = useMemo(
-    () => backends.filter((entry) => entry.backendId !== 'chat').map((entry) => entry.backendId),
+    () => backends.filter((entry) => !isModelChatBackendId(entry.backendId)).map((entry) => entry.backendId),
     [backends],
   );
   const [profilesByBackend, setProfilesByBackend] = useState<Array<{ backendId: NativeBackendId; profiles: NativeBackendProfileSettings[] }>>();
@@ -465,7 +465,7 @@ export function PluginModelSourceProviders({ plugin, subpage, disabled, onOpenSu
   const preferredAddBackend = useMemo(() => {
     if (!primarySource) return undefined;
     const match = backends.find((entry) => {
-      if (entry.backendId === 'chat') return false;
+      if (isModelChatBackendId(entry.backendId)) return false;
       const consumes = entry.capabilities.consumesProtocols;
       if (consumes && primarySource.protocols) return primarySource.protocols.some((protocol) => consumes.includes(protocol));
       if (primarySource.backends) return primarySource.backends.includes(entry.backendId);

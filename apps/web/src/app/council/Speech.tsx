@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { useLingui } from '@lingui/react/macro';
-import { MOTION_DURATION, MOTION_EASING, type CouncilDiscussion, type CouncilSeat, type CouncilSpeech, type NativeBackendId, type TimelineRow } from '@contracts';
+import { isModelChatBackendId, MOTION_DURATION, MOTION_EASING, type CouncilDiscussion, type CouncilSeat, type CouncilSpeech, type NativeBackendId, type TimelineRow } from '@contracts';
 import type { TimelineItem } from '../../../../../packages/timeline/src/model';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconArrowRight, IconMaximize, IconMessageSquareText, IconMinimize } from '@/components/icons';
@@ -19,7 +19,7 @@ import type { SpeechRowsLoadState } from './useCouncilDiscussion';
 
 /** The mark of what a seat runs on; quick chat has none of its own and is drawn as the tab bar draws it. */
 export function SeatMark({ seat, backend = seat?.model.backendId ?? 'chat', size = 14 }: { seat?: CouncilSeat; backend?: NativeBackendId; size?: number }) {
-  return backend === 'chat'
+  return isModelChatBackendId(backend)
     ? <IconMessageSquareText className="shrink-0 text-fg-3" style={{ width: size, height: size }} aria-hidden />
     : <AgentLogo backend={backend} size={size} className="shrink-0" />;
 }

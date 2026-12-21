@@ -78,6 +78,17 @@ export interface TerminalInfo {
   agentWritable?: boolean;
   recording?: boolean;
 }
+/**
+ * Whether a terminal runs an Agent's CLI for a conversation. `native` is the current kind; `cursor`
+ * is the legacy spelling Cursor's terminals carried before there were backends and still carry on the
+ * wire and in stored rows, so it stays recognised. Classify by this contract concept rather than by
+ * comparing a vendor id above the driver layer.
+ */
+export function isAgentTerminalKind(kind: TerminalInfo['kind'] | string | undefined | null): boolean {
+  return kind === 'native' || kind === 'cursor';
+}
+/** The legacy Agent-terminal spelling a browser may not create directly; it must start via a native conversation. */
+export const LEGACY_AGENT_TERMINAL_KIND = 'cursor' as const;
 /** The live grid's dimensions and one-based row positions. Blank cells do not count as content. */
 export interface TerminalGridDiagnostics {
   cols: number;

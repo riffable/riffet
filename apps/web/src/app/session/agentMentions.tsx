@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
+import { isModelChatBackendId, isStandingMemberBackend, type AgentMember, type AgentMention, type NativeBackendCatalogEntry, type NativeBackendId } from '@contracts';
 import { IconChevronDown } from '@/components/icons';
 import { isAgentReference, isFileReference, isSessionReference, type AgentContextReference, type PromptContextReference } from '@/lib/api';
 import { backendLabel } from '@/lib/backends';
@@ -33,7 +33,7 @@ export function agentMentionCandidates(
   members: readonly AgentMember[] = [],
   currentMemberId?: string,
 ): AgentMentionCandidate[] {
-  const available = backends.filter(entry => entry.backendId !== 'chat' && entry.available);
+  const available = backends.filter(entry => !isModelChatBackendId(entry.backendId) && entry.available);
   const fallbackBackend: NativeBackendId = available.find(entry => isStandingMemberBackend(entry))?.backendId ?? available[0]?.backendId ?? 'claude';
   const memberItems: AgentMentionCandidate[] = members
     .filter(member => !member.archivedAt && member.id !== currentMemberId)

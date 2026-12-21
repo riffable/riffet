@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isModelChatBackendId } from '@contracts';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AgentMember, AppLocale, AttemptGroup, NativeBackendId, Session, StatsRunRow, Task, TerminalInfo, WorkItem } from '@contracts';
 import { useLocale } from '@/lib/i18n';
@@ -291,7 +292,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const [customPanelChrome, setCustomPanelChrome] = useState<PanelChrome>();
   const isModelChatSession = Boolean(
     session?.kind === 'native'
-    && session.backendId === 'chat'
+    && isModelChatBackendId(session.backendId)
     && session.origin?.kind !== 'discussion'
     && session.origin?.kind !== 'council',
   );
@@ -381,7 +382,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     }
     return matching?.model ?? latest?.model;
   }, [sessions, quickChat, settings.auxiliaryModels?.chat, catalogSession, remoteHomeServerId, catalogBackendId, catalogProfileId, defaultProfileId]);
-  const catalogKey = `${catalogServerId}@${catalogProject?.id ?? ''}:${catalogSession?.id ?? ''}:${catalogBackendId}:${catalogProfileId ?? 'default'}:${catalogSession?.nativeSessionId ?? ''}${catalogBackendId === 'chat' ? `:${JSON.stringify(settings.quickChat?.presets)}` : ''}`;
+  const catalogKey = `${catalogServerId}@${catalogProject?.id ?? ''}:${catalogSession?.id ?? ''}:${catalogBackendId}:${catalogProfileId ?? 'default'}:${catalogSession?.nativeSessionId ?? ''}${isModelChatBackendId(catalogBackendId) ? `:${JSON.stringify(settings.quickChat?.presets)}` : ''}`;
   // The key also moves when nothing a picker shows has (the first message writes the native id
   // back, a quick chat preset is saved). The last catalog of the same project, agent and provider
   // stays on screen until the new one lands, so a refresh never empties the pickers for a frame.
@@ -1198,7 +1199,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
 
   const renderWorkspaceSession = (targetSession: Session, pane: WorkspacePane | undefined, isActivePane: boolean, isRightmostPane: boolean, siblingSessionId?: string, embed?: Parameters<ConversationHost['renderSession']>[1]) => {
     const targetProject = projects.find((item) => item.id === targetSession.projectId);
-    const targetQuickChat = targetSession.backendId === 'chat' || isQuickChatProject(targetProject);
+    const targetQuickChat = isModelChatBackendId(targetSession.backendId) || isQuickChatProject(targetProject);
     const targetServerId = serverOfObject(targetSession.id) ?? '';
     const targetBackends = (targetServerId ? remoteBackendsMap[targetServerId] : undefined) ?? backends;
     const targetBackendId = sessionBackend(targetSession);

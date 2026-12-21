@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { isModelChatBackendId } from '@contracts';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AppSettings, CommandObservation, ModelInfo, NativeBackendId, NativeBackendProfileSettings, NativeBackendProfileSettingsUpdate, Session } from '@contracts';
 import { Notice } from '@/components/ui/notice';
@@ -165,7 +166,7 @@ export function AgentSettingsSection({ settings, onRefresh, onDirtyChange, onBus
     setLaunchEdit((current) => current?.scope === launchScope ? undefined : current);
     void onRefresh();
   });
-  const agentOptions = offered.filter((entry) => entry.backendId !== 'chat').map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentLogo backend={entry.backendId} size={14} /> }));
+  const agentOptions = offered.filter((entry) => !isModelChatBackendId(entry.backendId)).map((entry) => ({ value: entry.backendId, label: backendLabel(entry.backendId), icon: <AgentLogo backend={entry.backendId} size={14} /> }));
   return <div className="flex flex-col gap-6">
     <SettingsGroup>
       <SettingsRow title={t`默认 Agent`}>

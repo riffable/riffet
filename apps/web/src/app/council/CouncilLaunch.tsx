@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import {
+import { isModelChatBackendId,
   COUNCIL_BUDGET,
   type CouncilAgent,
   type CouncilCreateRequest,
@@ -77,7 +77,7 @@ export function CouncilLaunch({ backends, recent, onCreate, onOpenProviderSettin
   // Seats start on the available Agents in turn, so a discussion seats different ones unless the reader picks
   // otherwise; quick chat only when no Agent is there.
   const agents = seatAgents(backends);
-  const workers = agents.some((entry) => entry.backendId !== 'chat') ? agents.filter((entry) => entry.backendId !== 'chat') : agents;
+  const workers = agents.some((entry) => !isModelChatBackendId(entry.backendId)) ? agents.filter((entry) => !isModelChatBackendId(entry.backendId)) : agents;
   const nativeBackendDefaults = useSettings((settings) => settings.nativeBackendDefaults);
   const auxiliaryModels = useSettings((settings) => settings.auxiliaryModels);
   const enterBehavior = useSettings((settings) => settings.composerEnterBehavior);

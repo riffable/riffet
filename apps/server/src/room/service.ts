@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   defaultBackendPermission,
   isStandingMemberBackend,
+  keepsSavedBackendWhenUnavailable,
   parseLeadingAgentMentions,
   ROOM_BUDGET,
   type AgentMember,
@@ -643,8 +644,8 @@ export class RoomService {
     if (preferredId && preferred?.capabilities.supportsStandingMember === false) return undefined;
     const pinned = preferred?.profiles.some(item => item.id === member.target?.profileId && !item.isDefault);
     const eligible = preferred && (preferred.available || pinned) && isStandingMemberBackend(preferred);
-    // When a saved TRAE profile becomes unavailable, no other agent should receive this member's instructions.
-    if (!eligible && preferredId === 'traex') return undefined;
+    // When a saved pinned Agent profile becomes unavailable, no other agent should receive this member's instructions.
+    if (!eligible && keepsSavedBackendWhenUnavailable(preferredId)) return undefined;
     const entry = eligible ? preferred : catalog.find(item => item.available && isStandingMemberBackend(item));
     if (!entry) return undefined;
     const own = preferredId === entry.backendId;

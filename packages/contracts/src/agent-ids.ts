@@ -41,6 +41,17 @@ export function isAgentOfPlugin(pluginId: string, id: unknown): id is PluginAgen
   return isPluginAgentId(id) && (id === pluginId || id.startsWith(`${pluginId}.`));
 }
 
+/**
+ * Whether an id is the workbench's own direct model-conversation backend (quick chat): no CLI, no
+ * workspace tools, a model gateway called directly. The runtime authority is the driver trait
+ * `NativeBackendTraits.modelChat` (`NativeBackendRegistry.isModelChat`); this static predicate is
+ * for layers that only hold an id — clients and persisted rows — and names the single built-in that
+ * advertises that trait. Keep the vendor spelling here, never above the driver contract.
+ */
+export function isModelChatBackendId(id: unknown): id is 'chat' {
+  return id === 'chat';
+}
+
 /** Plugin Agents Riffet ships that sit right after a built-in one: Grok Build is what Cursor's CLI became. */
 const PLACED_PLUGIN_AGENTS: ReadonlyMap<string, BuiltinBackendId> = new Map([['riffet.grok', 'cursor']]);
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isModelChatBackendId } from '@contracts';
 import { useLingui } from '@lingui/react/macro';
 import type { Attachment, AttemptGroup, MarkLocation, NativeBackendId, Session, TerminalInfo, ToolGroupId } from '@contracts';
 import { api, apiFor, HttpError, messageContext, restoreNewSessionContext, listNativeCreateRequests, nativeOutboxFailure, nativeSubmissionFailure, removeNativeCreateRequest, saveNativeCreateRequest, SERVER_UNAVAILABLE_CODES, type ForkSessionResult, type MessageSearchHit, type NativeSessionCreateInput, type NativeSessionCreateResult, type ProjectRecord, type PromptContextReference, type Bootstrap } from '@/lib/api';
@@ -335,13 +336,13 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           ?? (isAssistantProject(targetProject)
             ? lists.get().teamMembers.find((item) => !item.archivedAt && item.projectId === targetProjectId)?.id
             : undefined);
-        if (!matching && targetBackendId !== 'chat' && body.model && ownerMemberId) {
+        if (!matching && !isModelChatBackendId(targetBackendId) && body.model && ownerMemberId) {
           void api.updateTeamMember(ownerMemberId, {
             target: { backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model },
           }).then((member) => lists.upsertTeamMember(member), () => undefined);
         }
         // A 任务's own model (and a linked server's own agent/provider) must not overwrite this server's composer defaults.
-        else if (!matching && !workItemId && !serverOfObject(targetProjectId) && targetBackendId !== 'chat' && body.model && settingsStore.revision() === defaultsRevision) settingsStore.remember(targetBackendId, { model: result.session.model ?? body.model, profileId: result.session.backendProfileId ?? targetProfileId });
+        else if (!matching && !workItemId && !serverOfObject(targetProjectId) && !isModelChatBackendId(targetBackendId) && body.model && settingsStore.revision() === defaultsRevision) settingsStore.remember(targetBackendId, { model: result.session.model ?? body.model, profileId: result.session.backendProfileId ?? targetProfileId });
         upsertSession(result.session);
         ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
         onAccepted?.(result.session);

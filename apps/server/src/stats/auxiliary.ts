@@ -177,7 +177,7 @@ export class AuxiliaryStats {
       const backendId = first.backend_id as NativeBackendId;
       const profileName = params.labels.profileLabel(backendId, first.profile_id) || first.profile_id;
       const okItems = items.filter(item => item.ok === 1);
-      const fastItems = okItems.filter(item => item.kind !== 'chat');
+      const fastItems = okItems.filter(item => item.kind !== 'chat'); // layers: allow item.kind is AuxiliaryJobKind ('chat' job), not a backend id
       const speeds: number[] = [];
       for (const item of okItems) {
         if (!item.streaming || item.ttft_ms === null) continue;

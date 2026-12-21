@@ -542,7 +542,7 @@ describe('ExtensionService static discovery and documents', () => {
     await chmod(executable, 0o755);
     const profile: NativeBackendProfileConfig = { id: 'test', backendId: 'traex', name: 'test', config: { configDir: user, executable } };
     const service = new ExtensionService(path.join(tempRoot, 'state'));
-    await service.list({ backendId: 'traex', profile });
+    await service.list({ backendId: 'traex', profile, layout: TRAEX_EXTENSION_LAYOUT });
     await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

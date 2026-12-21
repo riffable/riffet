@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import {
+import { isModelChatBackendId,
   CONVERSATION_RULE_CONTENT_MAX,
   CONVERSATION_RULE_NAME_MAX,
   CONVERSATION_RULES_MAX,
@@ -355,7 +355,7 @@ export function ruleModelTargets(
   selectedAgents: readonly string[],
   selectedProfiles: readonly string[],
 ): RuleModelTarget[] {
-  const eligible = backends.filter((item) => item.backendId !== 'chat');
+  const eligible = backends.filter((item) => !isModelChatBackendId(item.backendId));
   const filtered = selectedAgents.length
     ? eligible.filter((item) => selectedAgents.includes(item.backendId))
     : selectedProfiles.length
@@ -483,7 +483,7 @@ function ConversationRuleEditor({ rule, seed, busy, onClose, onSave }: {
   }, [selectedModels, knownModels, modelQuery]);
 
   const providerGroups = useMemo(() => backends
-    .filter((backend) => backend.backendId !== 'chat' && backend.profiles.length > 0)
+    .filter((backend) => !isModelChatBackendId(backend.backendId) && backend.profiles.length > 0)
     .map((backend) => ({
       backendId: backend.backendId,
       label: backend.label,

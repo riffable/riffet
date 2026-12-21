@@ -1,7 +1,7 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import type { AppSettings, NativeBackendCatalogEntry, NativeBackendId, NativeBackendProfile } from '@contracts';
-import { isNativeBackendId, MODEL_PICKER_BUDGET, TEXT_CACHE_BYTES } from '@contracts';
+import { isModelChatBackendId, isNativeBackendId, MODEL_PICKER_BUDGET, TEXT_CACHE_BYTES } from '@contracts';
 import { api, apiFor, isUnreachable } from '@/lib/api';
 import { publishBackendLabels } from '@/lib/backends';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -47,13 +47,13 @@ export interface CatalogState {
 function offeredHome(current: { homeBackendId: NativeBackendId }, backends: NativeBackendCatalogEntry[], preferred?: NativeBackendId, chosen = true): Partial<Pick<CatalogState, 'homeBackendId' | 'homeProfileId'>> {
   const entry = backends.find((item) => item.backendId === current.homeBackendId);
   if (!backends.length || (entry && (chosen || entry.available))) return {};
-  const usable = backends.find((item) => item.available && item.backendId !== 'chat');
+  const usable = backends.find((item) => item.available && !isModelChatBackendId(item.backendId));
   const next = (chosen ? backends.find((item) => item.backendId === preferred) ?? usable : usable) ?? entry ?? backends[0]!;
   return next.backendId === current.homeBackendId ? {} : { homeBackendId: next.backendId, homeProfileId: undefined };
 }
 
 function initialRemoteHome(backends: NativeBackendCatalogEntry[], settings?: AppSettings): RemoteHomeChoice | undefined {
-  const usable = backends.filter((item) => item.backendId !== 'chat');
+  const usable = backends.filter((item) => !isModelChatBackendId(item.backendId));
   if (!usable.length) return undefined;
   const preferred = settings?.defaultBackendId && usable.find((item) => item.backendId === settings.defaultBackendId);
   const picked = (preferred?.available ? preferred : undefined)

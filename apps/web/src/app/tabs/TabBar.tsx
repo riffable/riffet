@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { isDoneUnseen, needsYou, type Session } from '@contracts';
+import { isModelChatBackendId, isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconChevronDown, IconEyeOff, IconLink, IconList, IconMessageSquareText, IconPencilLine, IconPin, IconPinOff, IconPlus, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -47,7 +47,7 @@ function TabLead({ session }: { session: Session }) {
   const { t } = useLingui();
   const backend = sessionBackend(session);
   if (session.state === 'running' || session.state === 'starting') return <span className="grid size-3.5 place-items-center" role="status" aria-label={t`运行中`}><Spinner className="size-3 text-fg-3" /></span>;
-  if (backend === 'chat') return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
+  if (isModelChatBackendId(backend)) return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
   return <AgentLogo backend={backend} size={14} />;
 }
 

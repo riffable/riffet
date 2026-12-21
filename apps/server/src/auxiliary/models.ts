@@ -212,9 +212,13 @@ export async function listAuxiliaryModels(gatewayProfiles: GatewayProfiles, opti
           } else {
             const listed = await readAuxiliaryCatalog(profile, backendId, options);
             const rawIds = listed.map(model => model.value);
-            if (profile.config.gatewayModelScope === 'claude') {
-              const claudeOnly = rawIds.filter(id => /claude/i.test(id));
-              ids = claudeOnly.length ? claudeOnly : rawIds;
+            const gatewayScope = typeof profile.config.gatewayModelScope === 'string' ? profile.config.gatewayModelScope : undefined;
+            if (gatewayScope) {
+              // A driver-scoped gateway lists only models whose id carries its model-family token
+              // (the Claude driver marks a multi-vendor relay `claude`); an empty match keeps the catalog.
+              const family = new RegExp(gatewayScope.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+              const scoped = rawIds.filter(id => family.test(id));
+              ids = scoped.length ? scoped : rawIds;
             } else {
               ids = rawIds;
             }

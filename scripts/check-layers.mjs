@@ -46,21 +46,70 @@ const PACKAGES = 'packages/';
 const baselinePath = join(root, 'scripts/layers-baseline.json');
 const BUILTIN_BACKEND_IDS = new Set([...readFileSync(join(root, 'packages/contracts/src/agent-ids.ts'), 'utf8').match(/NATIVE_BACKEND_IDS = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map(match => match[1]));
 const BACKEND_ID_COMPARISON = ' -> builtin backend ids';
-/** Comparisons of a backend identifier (`backendId`, `driver.id`, `id`, …) against a built-in id literal. */
+/**
+ * Pure presentation maps where a built-in id only selects artwork. These name a vendor for branding,
+ * not for behaviour, so they are not P2 debt and are excluded from counting. A whole file may be
+ * listed only when every id use in it is visual; pin a single site with an inline
+ * `// layers: allow <reason>` marker (the line or the line above the comparison), which survives
+ * imports being added above it.
+ */
+const P2_VISUAL_ALLOWLIST = [
+  // Generated SVG/PNG mark artwork: the id selects which logo bytes render.
+  { file: 'apps/web/src/components/agent-marks.tsx', why: 'brand mark artwork selection' },
+];
+const LAYERS_ALLOW_MARKER = 'layers: allow';
+/**
+ * Sites whose `kind`/`id` field is a different contract enum that merely reuses a built-in id spelling
+ * (e.g. `AuxiliaryJobKind` has a `'chat'` member) are marked inline at the comparison.
+ */
+function hasInlineAllow(text, line) {
+  const lines = text.split('\n');
+  return [lines[line - 1], lines[line - 2]].some((candidate) => typeof candidate === 'string' && candidate.includes(LAYERS_ALLOW_MARKER));
+}
+const isExemptSite = (file, line) =>
+  P2_VISUAL_ALLOWLIST.some(entry => entry.file === file && (entry.line === undefined || entry.line === line));
+/**
+ * Comparisons of a backend identifier (`backendId`, `driver.id`, `owner`, `preferredId`, `kind`,
+ * `gatewayModelScope`, …) against a built-in id literal. `kind` is included because terminal kinds
+ * carry the legacy `cursor` agent spelling and auxiliary jobs carry the `chat` spelling; each hit is
+ * reviewed against its contract enum (see `P2_VISUAL_ALLOWLIST` and the baseline).
+ */
 function backendIdComparisons(file, text) {
   if (![...BUILTIN_BACKEND_IDS].some(id => text.includes(`'${id}'`) || text.includes(`"${id}"`) || text.includes('`' + id + '`'))) return [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const sites = [];
   const literal = node => (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && BUILTIN_BACKEND_IDS.has(node.text);
-  const names = node => /backend|agentId/i.test(node.getText(source)) || /(?:^|\.)id$/.test(node.getText(source));
+  // The compared value names an agent/backend identity, or a field that carries one (owner of a
+  // runtime control, a terminal/auxiliary kind, a model-scope selector). Matched on the expression
+  // text so call expressions such as `backendIdOf(session)` are caught too. `id` is matched only as
+  // a whole word or a camelCase `…Id` suffix (case-sensitive), so `width`, `sidebar`, `valid`,
+  // `grid`, `hidden` and friends are not mistaken for an identity.
+  const names = node => /(?:owner|preferredId|gatewayModelScope|kind|agent|backend|provider|driver)/i.test(node.getText(source))
+    || /(?:\bid\b|[a-z]Id\b)/.test(node.getText(source));
+  const exempt = (file, line) => isExemptSite(file, line) || hasInlineAllow(text, line);
+  const pushSite = (node, detail) => {
+    const pos = source.getLineAndCharacterOfPosition(node.getStart(source));
+    const line = pos.line + 1;
+    if (exempt(file, line)) return;
+    // Column keeps two comparisons on one line distinct so the baseline ceiling counts sites, not lines.
+    sites.push(`${file}:${line}:${pos.character + 1} (${detail})`);
+  };
   const visit = node => {
     if (ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind)) {
       const [id, other] = literal(node.right) ? [node.right, node.left] : literal(node.left) ? [node.left, node.right] : [];
-      if (id && !literal(other) && names(other)) sites.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1} (${node.getText(source).slice(0, 80)})`);
+      if (id && !literal(other) && names(other)) pushSite(node, node.getText(source).slice(0, 80));
     }
-    if (file.startsWith(WEB) && ts.isSwitchStatement(node) && names(node.expression)) {
+    // Switches are scanned on every layer that is above the driver contract (server features/surfaces
+    // and all of web); driver modules are not scanned at all and may switch on their own id/flavour.
+    if (ts.isSwitchStatement(node) && names(node.expression)) {
+      const switchLine = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
       for (const clause of node.caseBlock.clauses) {
-        if (ts.isCaseClause(clause) && literal(clause.expression)) sites.push(`${file}:${source.getLineAndCharacterOfPosition(clause.getStart(source)).line + 1} (case ${clause.expression.getText(source)})`);
+        if (ts.isCaseClause(clause) && literal(clause.expression)) {
+          const clausePos = source.getLineAndCharacterOfPosition(clause.getStart(source));
+          const clauseLine = clausePos.line + 1;
+          if (exempt(file, clauseLine) || exempt(file, switchLine)) continue;
+          sites.push(`${file}:${clauseLine}:${clausePos.character + 1} (case ${clause.expression.getText(source)})`);
+        }
       }
     }
     ts.forEachChild(node, visit);
@@ -175,10 +224,9 @@ for (const file of files) {
     continue;
   }
   if (inServer && fromLayer !== 'drivers') for (const site of backendIdComparisons(file, text)) count(`${from}${BACKEND_ID_COMPARISON}`, site, site);
-  // Command dispatch is driven by the catalog, including for plugins unknown to the client.
-  if (inWeb && /^app\/(?:terminal\/(?:NativeSession|nativeComposerControls|\w*(?:Commands|Queries))|session\/(?:Composer|\w*[Ss]lash\w*|useComposerTrigger))\.tsx?$/.test(file.slice(WEB.length))) {
-    for (const site of backendIdComparisons(file, text)) count(`web/commands${BACKEND_ID_COMPARISON}`, site, site);
-  }
+  // Every web module is above the driver contract: agent differences arrive as capabilities/traits.
+  // Pure branding maps are excluded inside backendIdComparisons via P2_VISUAL_ALLOWLIST.
+  if (inWeb) for (const site of backendIdComparisons(file, text)) count(`web${BACKEND_ID_COMPARISON}`, site, site);
   for (const { fileName: specifier } of ts.preProcessFile(text, true, true).importedFiles) {
     const target = resolveTarget(file, specifier);
     if (!target) continue;

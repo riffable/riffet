@@ -4,11 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ExtensionCreateTarget, ExtensionKind, ExtensionScope } from '../../../../packages/contracts/src/extensions.js';
 import { AppError } from '../errors.js';
-import { DROID_SKILL_DIRECTORIES, DSH_SKILL_DIRECTORIES, PI_SKILL_DIRECTORIES } from '../backends/shared/skill-files.js';
 import { assertWithin, isWithin, projectRoot } from '../workspace/scope.js';
 import { MAX_CONFIG_DOCUMENT_BYTES, readConfigDocumentBytes, redactSensitiveText } from '../settings/config-documents.js';
 import type { AgentExtensionExtraRoot, AgentExtensionLayout } from '@riffet/plugin-api/experimental/agent';
-import { abbreviateHomePath, canonicalPath, hasSymlinkBelow, samePathSync } from '@riffet/plugin-api/kit';
+import { abbreviateHomePath, canonicalPath, hasSymlinkBelow } from '@riffet/plugin-api/kit';
 import { standingIsolatedProject } from './riffet-skills.js';
 import type { ExtensionContext, ExtensionDocumentDescriptor } from './types.js';
 
@@ -41,20 +40,11 @@ function configuredPath(profile: ExtensionContext['profile'], key: 'configDir' |
 export function userRootFor(ctx: ExtensionContext): string {
   const profile = ctx.profile;
   const configured = configuredPath(profile, 'configDir');
-  const home = os.homedir();
   if (ctx.layout) return ctx.layout.userRoot(profile.config, configured);
-  switch (ctx.backendId) {
-    case 'codex': return path.resolve(configured ?? process.env.CODEX_HOME?.trim() ?? path.join(home, '.codex'));
-    case 'traex': return path.resolve(configured ?? process.env.TRAE_HOME?.trim() ?? path.join(home, '.trae'));
-    case 'claude': return path.resolve(configured ?? process.env.CLAUDE_CONFIG_DIR?.trim() ?? path.join(home, '.claude'));
-    case 'droid': {
-      const factory = path.resolve(process.env.FACTORY_HOME_OVERRIDE || home, '.factory');
-      if (configured && !samePathSync(configured, factory)) throw new AppError('EXTENSION_PROFILE_UNSUPPORTED', 'The Droid native runtime does not support a custom configDir; clear it before managing extensions', 409);
-      return factory;
-    }
-    case 'pi': return path.resolve(configured ?? process.env.PI_CODING_AGENT_DIR?.trim() ?? path.join(home, '.pi', 'agent'));
-    default: throw new AppError('EXTENSION_BACKEND_UNSUPPORTED', 'This backend does not describe where its extensions live', 409);
-  }
+  // A backend without an extension layout cannot declare where its extensions live; a configured
+  // `configDir` is only its state home and must not silently become the extension root (e.g. a
+  // layout-less plugin such as `riffet.grok`). Report the backend unsupported instead.
+  throw new AppError('EXTENSION_BACKEND_UNSUPPORTED', 'This backend does not describe where its extensions live', 409);
 }
 
 export function sourceRoots(ctx: ExtensionContext, diagnostics: string[]): Promise<SourceRoot[]> {
@@ -117,15 +107,7 @@ export function createTargetDocumentDescriptor(ctx: ExtensionContext, root: stri
 
 export function applyEffect(ctx: ExtensionContext): string {
   if (ctx.layout) return ctx.layout.applyEffect;
-  switch (ctx.backendId) {
-    case 'codex': return 'New Codex sessions read this file; a running app-server may need a restart.';
-    case 'traex': return 'New TRAE CLI sessions read this file; a running app-server may need a restart.';
-    case 'claude': return 'Claude Code may reload settings automatically; otherwise start a new session.';
-    case 'droid': return 'New Droid sessions read this file.';
-    case 'dsh': return 'DSH reads profile configuration when its runtime starts.';
-    case 'pi': return 'New pi sessions read this file; a running session may need /reload or a restart.';
-    default: return 'A new session may be needed to apply this change.';
-  }
+  return 'A new session may be needed to apply this change.';
 }
 
 export function languageFor(filePath: string): ExtensionDocumentDescriptor['language'] {
@@ -209,22 +191,9 @@ export function configTargets(ctx: ExtensionContext, source: Pick<SourceRoot, 's
   const standing = source.scope === 'project' ? standingIsolatedProject(ctx) : undefined;
   if (standing) return [{ relative: standing.mcp, kind: 'mcp' }];
   if (ctx.layout) return ctx.layout.configFiles[source.scope];
-  const scope = source.scope;
-  switch (ctx.backendId) {
-    case 'codex': return scope === 'project' ? [{ relative: '.codex/config.toml', kind: 'config' }, { relative: '.codex/hooks.json', kind: 'hook' }] : [{ relative: 'config.toml', kind: 'config' }, { relative: 'hooks.json', kind: 'hook' }];
-    case 'claude': return scope === 'project'
-      ? [{ relative: '.mcp.json', kind: 'mcp' }, { relative: '.claude/settings.json', kind: 'hook' }, { relative: '.claude/settings.local.json', kind: 'hook' }]
-      : [{ relative: 'settings.json', kind: 'hook' }, { relative: 'settings.local.json', kind: 'hook' }];
-    case 'dsh': return scope === 'user' ? [{ relative: 'package.json', kind: 'config' }, { relative: 'cordis.patch.yml', kind: 'config' }] : [];
-    case 'droid': return scope === 'project'
-      ? [{ relative: '.factory/settings.json', kind: 'config' }, { relative: '.factory/mcp.json', kind: 'mcp' }, { relative: '.factory/hooks.json', kind: 'hook' }, { relative: '.factory/hooks/hooks.json', kind: 'hook' }]
-      : [{ relative: 'settings.json', kind: 'config' }, { relative: 'mcp.json', kind: 'mcp' }, { relative: 'hooks.json', kind: 'hook' }, { relative: 'hooks/hooks.json', kind: 'hook' }];
-    case 'traex': return scope === 'user' ? [{ relative: 'traecli.toml', kind: 'config' }] : [];
-    case 'pi': return scope === 'user'
-      ? [{ relative: 'settings.json', kind: 'config' }, { relative: 'mcp.json', kind: 'mcp' }]
-      : [{ relative: '.pi/settings.json', kind: 'config' }, { relative: '.pi/mcp.json', kind: 'mcp' }];
-    default: return [];
-  }
+  // Without a layout (unit fixtures) no fixed configuration documents are known; every vendor's
+  // config document list is declared by its own AgentExtensionLayout.
+  return [];
 }
 
 export function markdownDirectories(ctx: ExtensionContext, source: Pick<SourceRoot, 'scope' | 'role' | 'shared' | 'extra'>, kind: 'skill' | 'rule' | 'command'): string[] {
@@ -235,51 +204,23 @@ export function markdownDirectories(ctx: ExtensionContext, source: Pick<SourceRo
   const standing = scope === 'project' ? standingIsolatedProject(ctx) : undefined;
   if (standing) return kind === 'skill' ? [standing.skill] : [];
   if (ctx.layout) return ctx.layout.directories[scope][kind];
-  const layouts: Partial<Record<ExtensionContext['backendId'], Record<'user' | 'project', Record<'skill' | 'rule' | 'command', string[]>>>> = {
-    codex: {
-      user: { skill: ['skills'], rule: ['rules'], command: ['prompts'] },
-      project: { skill: ['.agents/skills'], rule: ['.codex/rules'], command: ['.codex/prompts'] },
-    },
-    claude: {
-      user: { skill: ['skills'], rule: ['rules'], command: ['commands'] },
-      project: { skill: ['.claude/skills'], rule: ['.claude/rules'], command: ['.claude/commands'] },
-    },
-    dsh: { user: { skill: [], rule: [], command: [] }, project: { skill: DSH_SKILL_DIRECTORIES.project, rule: [], command: [] } },
-    droid: {
-      user: { skill: [DROID_SKILL_DIRECTORIES.user], rule: ['rules'], command: ['commands'] },
-      project: { skill: [DROID_SKILL_DIRECTORIES.project, ...DROID_SKILL_DIRECTORIES.shared], rule: ['.factory/rules'], command: ['.factory/commands'] },
-    },
-    traex: {
-      user: { skill: ['skills'], rule: ['rules'], command: [] },
-      project: { skill: ['.trae/skills', '.agents/skills'], rule: ['.trae/rules'], command: [] },
-    },
-    pi: {
-      user: { skill: [PI_SKILL_DIRECTORIES.user], rule: [], command: ['prompts'] },
-      project: { skill: [PI_SKILL_DIRECTORIES.project, PI_SKILL_DIRECTORIES.shared], rule: [], command: ['.pi/prompts'] },
-    },
-  };
-  return layouts[ctx.backendId]?.[scope][kind] ?? [];
+  // Vendor markdown directories are declared by each driver's AgentExtensionLayout; a context
+  // without one (unit fixtures) scans no conventional markdown directories.
+  return [];
 }
 
 export function pluginDirectories(ctx: ExtensionContext, scope: SourceRoot['scope'], role: SourceRoot['role']): string[] {
   if (role !== 'agent') return [];
   if (scope === 'project' && standingIsolatedProject(ctx)) return [];
   if (ctx.layout) return ctx.layout.directories[scope].plugin;
-  switch (ctx.backendId) {
-    case 'codex': return scope === 'project' ? ['.codex/plugins'] : ['plugins'];
-    case 'claude': return scope === 'project' ? ['.claude/plugins'] : ['plugins'];
-    case 'dsh': return scope === 'user' ? ['plugins'] : [];
-    case 'droid': return scope === 'project' ? ['.factory/plugins'] : ['plugins'];
-    case 'traex': return scope === 'user' ? ['plugins'] : [];
-    default: return [];
-  }
+  return [];
 }
 
 /** A create target that may carry a document projection the service applies when creating it. */
 export type DiscoveredCreateTarget = ExtensionCreateTarget & { projection?: ExtensionDocumentDescriptor['projection'] };
 
 export function createTargetList(ctx: ExtensionContext, source: SourceRoot): DiscoveredCreateTarget[] {
-  const scope = source.scope, backendId = ctx.backendId;
+  const scope = source.scope;
   if (source.role === 'extra') {
     return (source.extra?.create ?? []).map(target => ({
       ...target, id: `user:${target.id}`, scope: 'user' as const,
@@ -294,26 +235,10 @@ export function createTargetList(ctx: ExtensionContext, source: SourceRoot): Dis
     { id: 'project:skill', label: 'Skill', kind: 'skill', scope, directory: standing.skill },
     { id: 'project:mcp', label: 'Project MCP servers', kind: 'mcp', scope, directory: '', fileName: standing.mcp },
   ];
-  if (ctx.layout) return ctx.layout.create[scope].map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory, ...(target.projection ? { projection: target.projection } : {}) }));
-  const skillDir: Partial<Record<ExtensionContext['backendId'], string>> = scope === 'project'
-    ? { codex: '.agents/skills', claude: '.claude/skills', droid: DROID_SKILL_DIRECTORIES.project, pi: PI_SKILL_DIRECTORIES.project }
-    : { codex: 'skills', claude: 'skills', droid: DROID_SKILL_DIRECTORIES.user, traex: 'skills', pi: PI_SKILL_DIRECTORIES.user };
-  const ruleDir: Partial<Record<ExtensionContext['backendId'], string>> = {
-    codex: scope === 'project' ? '.codex/rules' : 'rules',
-    claude: scope === 'project' ? '.claude/rules' : 'rules',
-    droid: scope === 'project' ? '.factory/rules' : 'rules',
-    traex: scope === 'project' ? '.trae/rules' : 'rules',
-  };
-  const commandDir: Partial<Record<ExtensionContext['backendId'], string>> = { codex: scope === 'project' ? '.codex/prompts' : 'prompts', claude: scope === 'project' ? '.claude/commands' : 'commands', droid: scope === 'project' ? '.factory/commands' : 'commands', pi: scope === 'project' ? '.pi/prompts' : 'prompts' };
-  const targets: Array<{ id: string; label: string; kind: ExtensionCreateTarget['kind']; directory: string; fileName?: string }> = [];
-  const add = (target: { id: string; label: string; kind: ExtensionCreateTarget['kind']; directory: string; fileName?: string }) => targets.push(target);
-  if (skillDir[backendId] && markdownDirectories(ctx, source, 'skill').includes(skillDir[backendId]!)) add({ id: 'skill', label: 'Skill', kind: 'skill', directory: skillDir[backendId]! });
-  if (ruleDir[backendId] && markdownDirectories(ctx, source, 'rule').includes(ruleDir[backendId]!)) add({ id: 'rule', label: 'Rule', kind: 'rule', directory: ruleDir[backendId]! });
-  if (commandDir[backendId] && markdownDirectories(ctx, source, 'command').includes(commandDir[backendId]!)) add({ id: 'command', label: 'Command', kind: 'command', directory: commandDir[backendId]! });
-  // Fixed-file targets (MCP/hook configuration and their templates) are declared by the backend's
-  // `AgentExtensionLayout.create`; this map only covers the markdown directories for contexts
-  // built without a layout (tests and lightweight fakes).
-  return targets.map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory }));
+  // Every create target (markdown directories and fixed-file documents alike) is declared by the
+  // backend's AgentExtensionLayout; a context without one (unit fixtures) offers no targets.
+  if (!ctx.layout) return [];
+  return ctx.layout.create[scope].map(target => ({ ...target, id: `${scope}:${target.id}`, scope, directory: target.directory === '.' ? '' : target.directory, ...(target.projection ? { projection: target.projection } : {}) }));
 }
 
 export function isMarkdown(name: string): boolean { return /\.(?:md|mdc|rules)$/i.test(name); }

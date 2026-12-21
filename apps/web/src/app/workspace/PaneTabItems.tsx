@@ -1,7 +1,7 @@
 import type { MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { isDoneUnseen, needsYou, type Session } from '@contracts';
+import { isModelChatBackendId, isDoneUnseen, needsYou, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import {
   IconFolder,
@@ -33,7 +33,7 @@ export function SessionTabLead({ session }: { session: Session }) {
       </span>
     );
   }
-  if (backend === 'chat') return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
+  if (isModelChatBackendId(backend)) return <IconMessageSquareText className="size-3.5 text-fg-3" aria-hidden />;
   return <AgentLogo backend={backend} size={14} />;
 }
 

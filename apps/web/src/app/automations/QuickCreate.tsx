@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isModelChatBackendId } from '@contracts';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -54,7 +55,7 @@ export function QuickCreate({ projects, defaultProjectId, backends, enterBehavio
   const [busy, setBusy] = useState(false);
   const project = projects.find((item) => item.id === projectId) ?? projects.find((item) => item.id === defaultProjectId) ?? projects[0];
   // Until one is picked the menu shows what a new conversation would start on; nothing is saved for it.
-  const fallback = backends.find((item) => item.backendId === defaultBackendId && item.available) ?? backends.find((item) => item.available && item.backendId !== 'chat');
+  const fallback = backends.find((item) => item.backendId === defaultBackendId && item.available) ?? backends.find((item) => item.available && !isModelChatBackendId(item.backendId));
   const choice = picked ?? (fallback ? startingAgent(fallback, { nativeBackendDefaults }) : undefined);
   const { picker, pick, params, withParam } = useAgentModelChoice({ projectId: project?.id ?? '', backends, choice, agents: true });
   const target = picked ? { backendId: picked.backendId, ...(picked.profileId ? { backendProfileId: picked.profileId } : {}), ...(picked.model ? { model: picked.model } : {}) } : undefined;

@@ -1,6 +1,6 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { isNativeBackendId, type Attachment } from '@contracts';
+import { isModelChatBackendId, isNativeBackendId, type Attachment } from '@contracts';
 import { restoreContext, sameContextReference, isFileReference, type NativeSessionCreateInput, type PromptContextReference } from '@/lib/api';
 import { mentionsDeletedSession } from '@/lib/session-deletion';
 import { writeStored } from '@/lib/utils';
@@ -50,7 +50,7 @@ export function creationDraftRemainder(draft: StoredDraft, body: NativeSessionCr
     ...draft,
     text: accepted ? '' : draft.text,
     attachments: draft.attachments.filter(({ id }) => !submittedIds.has(id)),
-    references: body.backendId !== 'chat'
+    references: !isModelChatBackendId(body.backendId)
       ? draft.references.filter((reference, index) => written.has(index) || (isFileReference(reference) && draft.projectId !== body.projectId) || !submittedReferences.some(item => sameContextReference(item, reference)))
       : draft.references,
     ...(draft.keys ? { keys: Object.fromEntries(Object.entries(draft.keys).filter(([id]) => !submittedIds.has(id))) } : {}),

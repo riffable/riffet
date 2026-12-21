@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { isDoneUnseen, type ModelInfo, type Session } from '@contracts';
+import { isModelChatBackendId, isDoneUnseen, type ModelInfo, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import {
   IconCalendarClock, IconFolder, IconGitBranch, IconMessageSquareText, IconServer, IconSquareTerminal,
@@ -252,7 +252,7 @@ export function SessionHoverCard({
 
       <div className="flex flex-col gap-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          {backend === 'chat'
+          {isModelChatBackendId(backend)
             ? <IconMessageSquareText className="size-3.5 shrink-0 text-fg-4" />
             : <AgentLogo backend={backend} size={13} />}
           <span className="min-w-0 truncate">{[agentLabel, modelSummary].filter(Boolean).join(' · ')}</span>

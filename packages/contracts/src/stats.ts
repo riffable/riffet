@@ -108,6 +108,15 @@ export interface StatsDashboard {
 export type StatsStreamMessage = { type: 'stats_changed'; at: string };
 
 export type AuxiliaryJobKind = 'title' | 'summary' | 'handoff' | 'plugin' | 'chat' | 'probe';
+/** Canonical members of {@link AuxiliaryJobKind}; the `chat` job is the quick-chat model call, not a backend-id branch. */
+export const AUXILIARY_JOB_KIND = {
+  Title: 'title',
+  Summary: 'summary',
+  Handoff: 'handoff',
+  Plugin: 'plugin',
+  Chat: 'chat',
+  Probe: 'probe',
+} as const satisfies Record<string, AuxiliaryJobKind>;
 export type ModelProbePreset = 'short' | 'stream' | 'long';
 export type ModelLeaderboardCategory = 'short' | 'stream' | 'long' | 'agent';
 export type ModelLeaderboardSource = 'all' | 'live' | 'probe';

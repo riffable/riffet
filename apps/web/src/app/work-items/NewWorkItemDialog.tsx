@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { WORK_ITEM_LIMITS, workItemAgentChoice, type AgentMember, type NativeBackendCatalogEntry, type WorkItem, type WorkItemAssignee } from '@contracts';
+import { isModelChatBackendId, WORK_ITEM_LIMITS, workItemAgentChoice, type AgentMember, type NativeBackendCatalogEntry, type WorkItem, type WorkItemAssignee } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Select, Textarea } from '@/components/ui/controls';
@@ -21,7 +21,7 @@ const OWNER = 'owner';
 /** The agents and team members an item can be given to, and the owner. Quick chat is no worker. */
 export function assigneeChoices(backends: readonly NativeBackendCatalogEntry[], members: readonly AgentMember[] = []): WorkItemAssignee[] {
   return [
-    ...backends.filter((entry) => entry.backendId !== 'chat' && entry.available).map((entry): WorkItemAssignee => ({ kind: 'agent', backendId: entry.backendId })),
+    ...backends.filter((entry) => !isModelChatBackendId(entry.backendId) && entry.available).map((entry): WorkItemAssignee => ({ kind: 'agent', backendId: entry.backendId })),
     ...members.filter((member) => !member.archivedAt).map((member): WorkItemAssignee => ({ kind: 'member', memberId: member.id })),
     { kind: 'owner' },
   ];

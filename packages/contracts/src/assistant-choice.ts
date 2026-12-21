@@ -24,6 +24,16 @@ export function isStandingMemberBackend(entry: Pick<NativeBackendCatalogEntry, '
 }
 
 /**
+ * A saved Agent that stays pinned to its id once it is unavailable instead of being silently swapped
+ * for another standing-member backend: the member's instructions must reach that Agent (and a CLI
+ * downgrade is reported on launch), not a substitute. TRAE is the built-in with this historical
+ * pinning rule; newer drivers advertise isolation through {@link NativeBackendCapabilities.supportsStandingMember}.
+ */
+export function keepsSavedBackendWhenUnavailable(backendId: string | undefined): boolean {
+  return backendId === 'traex';
+}
+
+/**
  * The saved choice while its agent is still offered. A provider since removed falls back to the
  * agent's default one, and its model with it. With nothing saved, or an agent it no longer runs on,
  * it is the first of {@link ASSISTANT_BACKENDS} that can run, then any other available standing-member

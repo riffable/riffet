@@ -1,6 +1,6 @@
 import { isPublicSession } from '../session-audience.js';
 import {
-  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, paramKind, parseSelection,
+  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, catalogEntry, catalogParams, catalogSelection, isStandingMemberBackend, keepsSavedBackendWhenUnavailable, paramKind, parseSelection,
   type AgentCallMode, type AgentMember, type AgentMention, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId,
   type NativeBackendProfile, type NativeBackendUsage, type Session,
 } from '../../../../packages/contracts/src/index.js';
@@ -202,8 +202,8 @@ export class AgentDirectory {
     // `available` describes the default profile; a member may pin another installed CLI.
     const pinned = preferred?.profiles.some(item => item.id === member.target?.profileId && !item.isDefault);
     const eligible = preferred && (preferred.available || pinned) && isStandingMemberBackend(preferred);
-    // When a saved TRAE profile becomes unavailable, no other agent should receive this member's instructions.
-    if (!eligible && preferredId === 'traex') return undefined;
+    // When a saved pinned Agent profile becomes unavailable, no other agent should receive this member's instructions.
+    if (!eligible && keepsSavedBackendWhenUnavailable(preferredId)) return undefined;
     const entry = eligible ? preferred : catalog.find(item => item.available && isStandingMemberBackend(item));
     if (!entry) return undefined;
     const own = preferredId === entry.backendId;

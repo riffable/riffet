@@ -108,7 +108,7 @@ export function NavigationChapter() {
         <Specimen name={t`横向滚动`} prop="scrollable">
           <div className="w-full min-w-0 max-w-xs">
             <UnderlineTabs scrollable className="h-11" value={agent} onChange={setAgent} ariaLabel={t`配置的 Agent`}
-              options={['codex', 'claude', 'cursor', 'dsh', 'pi', 'droid'].map((id) => ({ value: id, label: id === 'dsh' ? 'DeepSeek' : id === 'pi' ? 'pi' : id[0]!.toUpperCase() + id.slice(1), icon: <AgentLogo backend={id} size={16} />, disabled: id === 'droid' }))} />
+              options={['codex', 'claude', 'cursor', 'dsh', 'pi', 'droid'].map((id) => ({ value: id, label: id === 'dsh' ? 'DeepSeek' : id === 'pi' ? 'pi' : id[0]!.toUpperCase() + id.slice(1), icon: <AgentLogo backend={id} size={16} />, disabled: id === 'droid' }))} />{/* layers: allow design-gallery specimen labels, no product behaviour */}
           </div>
         </Specimen>
         <Specimen name={t`可关闭`} prop="onClose" note={t`侧边面板的页签。关闭按钮在选中、悬停、聚焦时出现；中键、Delete 也关闭。`}>

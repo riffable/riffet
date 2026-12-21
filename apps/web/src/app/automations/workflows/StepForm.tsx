@@ -11,7 +11,7 @@ import { cn, newId } from '@/lib/utils';
 import { ModelPicker } from '../../session/ModelPicker';
 import { useAgentModelChoice } from '../../session/agentModelChoice';
 import { useCatalog, useLists, useStores } from '../../state/stores';
-import { workflowDependencies as predecessors } from '@contracts';
+import { isModelChatBackendId, workflowDependencies as predecessors } from '@contracts';
 import { useVerdicts } from './shared';
 import { messageChoices } from './graphOps';
 
@@ -21,7 +21,7 @@ export function useTargets(projectId: string) {
   const { catalog } = useStores();
   useEffect(() => { if (serverId) void catalog.loadRemote(serverId); }, [catalog, serverId]);
   const backends = useCatalog(state => serverId ? state.remoteBackends[serverId] ?? empty : state.backends);
-  return backends.filter(entry => entry.available && entry.backendId !== 'chat');
+  return backends.filter(entry => entry.available && !isModelChatBackendId(entry.backendId));
 }
 
 export const newStep = (agent = ''): WorkflowStep => ({ id: newId(), title: '', prompt: '', agent, mode: 'consult' });

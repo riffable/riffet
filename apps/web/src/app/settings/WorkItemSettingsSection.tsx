@@ -1,5 +1,5 @@
 import { useLingui } from '@lingui/react/macro';
-import { workItemAgentChoice, type NativeBackendId } from '@contracts';
+import { isModelChatBackendId, workItemAgentChoice, type NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { Button } from '@/components/ui/button';
 import { Select, Switch } from '@/components/ui/controls';
@@ -23,7 +23,7 @@ export function WorkItemSettingsSection() {
   const saved = useSettings((value) => value.workItems);
   const defaultBackendId = useSettings((value) => value.defaultBackendId);
   const backends = useCatalog((state) => state.backends);
-  const workers = backends.filter((entry) => entry.backendId !== 'chat' && entry.available);
+  const workers = backends.filter((entry) => !isModelChatBackendId(entry.backendId) && entry.available);
   const choice = workItemAgentChoice({ workItems: saved, defaultBackendId }, backends);
   const pinned = Boolean(saved?.backendId) && choice?.backendId === saved?.backendId;
   const { picker, pick } = useAgentModelChoice({ projectId: '', backends, choice });

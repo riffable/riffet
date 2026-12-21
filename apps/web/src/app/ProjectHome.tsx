@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconGitBranch, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { isModelChatBackendId, AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -175,7 +175,7 @@ interface Props extends NewSessionComposerProps {
  */
 export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
-  const quickChat = backendId === 'chat';
+  const quickChat = isModelChatBackendId(backendId);
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
   const assistant = Boolean(member) || isAssistantProject(project);
   const memberScopePrefix = member ? `member:${member.id}${CHOICE_SEPARATOR}` : assistant ? `assistant${CHOICE_SEPARATOR}` : '';
@@ -378,7 +378,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // waited for it would draw the separate agent button first and then swap it out.
   const agentChoices = !quickChat && !mobile;
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
-  const pickerBackends = useMemo(() => backends.filter((entry) => entry.backendId !== 'chat' && entry.cliMissing !== true), [backends]);
+  const pickerBackends = useMemo(() => backends.filter((entry) => !isModelChatBackendId(entry.backendId) && entry.cliMissing !== true), [backends]);
   const agentOf = (id: NativeBackendId) => ({ id, label: label(id), icon: <AgentLogo backend={id} size={14} /> });
   const listedBackend = backends.find((entry) => entry.backendId === backendId);
   const activeAgentMissing = listedBackend?.cliMissing === true;
@@ -905,7 +905,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
 export function NewSessionHome({ sessions, onOpenShell, onAttemptsStarted, onOpenAttemptGroup, onSelectSession, onSessionAction, header, ...composer }: Props) {
   const { t } = useLingui();
   const { ui } = useStores();
-  const quickChat = composer.backendId === 'chat';
+  const quickChat = isModelChatBackendId(composer.backendId);
   const label = useBackendLabel();
   const { project, backends, backendId, backend, busy, settings, references, onReferencesChange, onError } = composer;
   const serverAvailability = useServerAvailability({ serverId: composer.serverId || undefined, objectId: project?.id });

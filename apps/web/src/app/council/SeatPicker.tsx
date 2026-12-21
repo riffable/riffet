@@ -1,4 +1,5 @@
 import { useLingui } from '@lingui/react/macro';
+import { isModelChatBackendId } from '@contracts';
 import type { AppSettings, CouncilAgent, NativeBackendCatalogEntry } from '@contracts';
 import { IconChevronDown } from '@/components/icons';
 import { useSettings } from '../state/stores';
@@ -21,7 +22,7 @@ type SeatDefaults = Pick<AppSettings, 'nativeBackendDefaults' | 'auxiliaryModels
  */
 export function startingAgent(entry: NativeBackendCatalogEntry, settings: SeatDefaults, profileId?: string): CouncilAgent {
   const fallback = defaultProfile(entry);
-  if (entry.backendId === 'chat') {
+  if (isModelChatBackendId(entry.backendId)) {
     const chat = settings.auxiliaryModels?.chat;
     return { backendId: 'chat', profileId: fallback, ...(chat ? { model: `${chat.backendId}:${chat.profileId}:${chat.model}` } : {}) };
   }

@@ -2,7 +2,7 @@ import { useContext, useMemo, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowRightLeft, IconBookmarkPlus, IconFileText, IconInfo, IconMessagesSquare, IconPlay, IconPuzzle, IconRotateCw, IconSleep, IconSquareArrowOutUpRight, IconSquareTerminal } from '@/components/icons';
 import type { AssistantRunSummary, NativeActivity, NativeBackendCapabilities, NativeRuntimeAction, NativeStatus, Session } from '@contracts';
-import { DISCARD_PENDING_CONFIG_ACTION } from '@contracts';
+import { DISCARD_PENDING_CONFIG_ACTION, isBuiltinBackendId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Badge, Spinner, StatusPill } from '@/components/ui/controls';
 import { OfflineStatusPill } from '@/components/ui/server-state';
@@ -119,7 +119,7 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
   const tabChrome = useContext(TabChromeContext);
   const blockage = native.control?.blockage;
   const runtimeControl = blockage ? undefined : native.status.runtimeControl;
-  const configRuntime = runtimeControl?.owner === 'claude' || runtimeControl?.owner === 'riffet.antigravity';
+  const configRuntime = isBuiltinBackendId(runtimeControl?.owner) || runtimeControl?.owner === 'riffet.antigravity';
   const runtimeNotice = configRuntime ? undefined : runtimeControl?.notice;
   const runtimeActionsEnabled = native.connected && !session.archivedAt && !runtimeActionPending;
   /** A progress that settles within the grace never puts a spinner beside the title and takes it away again. */

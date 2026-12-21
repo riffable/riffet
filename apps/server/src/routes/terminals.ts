@@ -7,7 +7,7 @@ import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { AppError, requireString } from '../errors.js';
 import {
-  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_PROTOCOL, TERMINAL_SCROLLBACK_ROWS,
+  TERMINAL_BINARY_PROTOCOL, TERMINAL_BUDGET, TERMINAL_NO_REPLIES_PROTOCOL, TERMINAL_PROTOCOL, TERMINAL_SCROLLBACK_ROWS, LEGACY_AGENT_TERMINAL_KIND,
   type TerminalClientMessage, type TerminalPatchInput, type TerminalServerMessage, type TerminalSignalName, type TerminalSignalTarget,
 } from '../../../../packages/contracts/src/index.js';
 import { revisionedList } from './params.js';
@@ -76,7 +76,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
   app.post<{Body:{projectId:string;sessionId?:string;kind?:'shell'|'cursor'|'login';title?:string;args?:string[];backendId?:string;profileId?:string;cwd?:string}}>('/api/terminals',async(request)=>{
     const body=request.body,project=store.getProject(requireString(body?.projectId,'projectId',100));
     if(body.sessionId&&store.getSession(body.sessionId).projectId!==project.id)throw new AppError('INVALID_TERMINAL','Conversation belongs to another project');
-    if(body.kind==='cursor')throw new AppError('CURSOR_SESSION_REQUIRED','Start native Cursor through a native conversation so workspace ownership and recovery are tracked',400);
+    if(body.kind===LEGACY_AGENT_TERMINAL_KIND)throw new AppError('CURSOR_SESSION_REQUIRED','Start native Cursor through a native conversation so workspace ownership and recovery are tracked',400);
     if(body.kind!==undefined&&!['shell','login'].includes(body.kind))throw new AppError('INVALID_TERMINAL_KIND','Choose a shell or login terminal');
     const appearance=readTerminalAppearance(request.headers);
     // Only named fields reach the terminal service: a launch specification is never taken from a request.

@@ -46,6 +46,7 @@ export const sessionBackend = (session: Pick<Session, 'backendId'>): NativeBacke
 
 /** Colour for single-colour marks and council halos. Full-colour artwork keeps its own fills. */
 export function agentTint(backend: string): string {
+  // layers: allow agent tint map selects palette by vendor for branding only, never behaviour
   switch (backend) {
     case 'cursor':
     case 'claude':

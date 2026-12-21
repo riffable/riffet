@@ -2,6 +2,7 @@ import type {
   NativeBackendId, NativeContext, NativeJob, NativeStatus,
   NativeWorkbenchEvent, Run, Session, SessionState,
 } from '../../../../packages/contracts/src/index.js';
+import { isBuiltinBackendId } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { DISCARD_PENDING_CONFIG_ACTION, NATIVE_STARTUP_SLOW_NOTICE } from '../../../../packages/contracts/src/native.js';
@@ -487,7 +488,9 @@ export class WatchHub {
     if (!session?.configPending) return status;
     const control = status.runtimeControl;
     const offered = control?.actions?.some(action => action.id === DISCARD_PENDING_CONFIG_ACTION.id);
-    const allow = !session.terminalHold && (offered || control?.owner !== 'claude' && status.phase !== 'busy' && status.phase !== 'starting')
+    // A built-in driver owns its own config-control action set; only riffet/plugin-owned controls get the generic discard action.
+    const controlOwnedByDriver = isBuiltinBackendId(control?.owner);
+    const allow = !session.terminalHold && (offered || !controlOwnedByDriver && status.phase !== 'busy' && status.phase !== 'starting')
       && Boolean(this.deps.store.pendingNativeConfigBase(session));
     if (Boolean(offered) === allow) return status;
     const actions = control?.actions?.filter(action => action.id !== DISCARD_PENDING_CONFIG_ACTION.id) ?? [];

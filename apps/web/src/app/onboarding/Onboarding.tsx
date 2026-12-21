@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isModelChatBackendId } from '@contracts';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { DeviceInfo, NativeBackendCatalogEntry, NativeBackendId } from '@contracts';
 import { IconArrowLeft, IconCircleCheck, IconFolder } from '@/components/icons';
@@ -30,7 +31,7 @@ const INSTALLS: Array<{ id: NativeBackendId; command: string }> = [
   { id: 'codex', command: 'npm install -g @openai/codex' },
 ];
 
-const pickable = (backends: NativeBackendCatalogEntry[]) => backends.filter((entry) => entry.backendId !== 'chat');
+const pickable = (backends: NativeBackendCatalogEntry[]) => backends.filter((entry) => !isModelChatBackendId(entry.backendId));
 const usable = (entry: NativeBackendCatalogEntry) => entry.available && !entry.needsLogin;
 
 interface Pairing { code: string; expiresAt: number; qr: string }

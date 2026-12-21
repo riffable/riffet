@@ -12,7 +12,7 @@ import { flushSync } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { matchConversationRules, type AppSettings, type PluginAction, type ModelContextWindows, type ModelInfo, type ModelInputModalities, type ModelSourceDescriptor, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeModelApiProtocol, type NativeModelSource, type PluginDescriptor } from '@contracts';
+import { isModelChatBackendId, matchConversationRules, type AppSettings, type PluginAction, type ModelContextWindows, type ModelInfo, type ModelInputModalities, type ModelSourceDescriptor, type NativeBackendId, type NativeBackendProfileSettings, type NativeBackendProfileSettingsUpdate, type NativeModelApiProtocol, type NativeModelSource, type PluginDescriptor } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconCpu, IconPlus, IconRefreshCw, IconSave, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -216,7 +216,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const { nav, ui, settings: settingsStore } = useStores();
   // Only the Agents the server offers now: one whose plugin is off is not listed.
   const offered = useCatalog((state) => state.backends);
-  const ids = useMemo(() => offered.filter((entry) => entry.backendId !== 'chat').map((entry) => entry.backendId), [offered]);
+  const ids = useMemo(() => offered.filter((entry) => !isModelChatBackendId(entry.backendId)).map((entry) => entry.backendId), [offered]);
   const providerPanelId = useId();
   const detail = useNav((state) => state.settingsDetail);
   const selectedBackend = useNav((state) => state.visit.state.settingsProviderBackend);

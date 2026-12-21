@@ -3,6 +3,7 @@ import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { AuxiliaryCallLogEntry, AuxiliaryInspectResponse, AuxiliaryJobKind } from '@contracts';
+import { AUXILIARY_JOB_KIND } from '@contracts';
 import { IconChevronDown, IconCircleAlert, IconInfoOutline, IconRefreshCw, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -163,7 +164,7 @@ export function AuxiliaryInspectDialog({ open, onOpenChange }: {
                             <span className="font-medium text-fg">{i18n._(KIND_LABELS[item.kind])}</span>
                             <span className="truncate text-fg-2">{item.profileName} · {item.model}</span>
                             {item.transport === 'cli-process' && <Badge tone="neutral">CLI</Badge>}
-                            {item.thinkingDetected && item.kind !== 'chat' && (
+                            {item.thinkingDetected && item.kind !== AUXILIARY_JOB_KIND.Chat && (
                               <span className="inline-flex items-center gap-1 text-warning">
                                 <IconTriangleAlert className="size-3" />
                                 <Trans>未关思考</Trans>
