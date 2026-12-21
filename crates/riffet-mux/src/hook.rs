@@ -1160,7 +1160,10 @@ mod tests {
         assert_eq!(read_hook_descriptor_at(&path, now), DescriptorState::Stale);
 
         // Dead PID -> stale
-        let mut child = Command::new("/bin/true").spawn().expect("spawn /bin/true");
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn /bin/sh");
         let dead_pid = child.id();
         let _ = child.wait();
         let dead = json!({

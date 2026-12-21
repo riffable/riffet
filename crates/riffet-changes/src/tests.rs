@@ -9,6 +9,7 @@ impl Fixture {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("riffet-changes-test-{}", id()));
         fs::create_dir(&root).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
         fs::create_dir(root.join("source")).unwrap();
         Self(root)
     }
