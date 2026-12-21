@@ -11,7 +11,7 @@ export interface AgySnapshot {
   contextWindowUsage?: AgyRecord;
 }
 export const AGY_PROTOCOL_VERSION = '1.5.6';
-export const AGY_TESTED_VERSION = '1.5.30';
+export const AGY_TESTED_VERSION = '1.6.1';
 export const AGY_STEER_MIN_VERSION = '1.5.18';
 /**
  * The first version verified not to take over a conversation another live agy process is running in the same

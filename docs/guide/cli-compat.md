@@ -134,7 +134,7 @@ DSH 可将用户正文和运行时上下文分成不同的文本块。模拟模�
 
 | 档位 | 后端 | 接入策略 |
 |---|---|---|
-| **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI（macOS）、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；不做真实网关抽检（§6 2026-12-03） |
+| **A 档（全量假 LLM）** | Claude Code、Codex、TRAE CLI、Pi、DSH、Antigravity、Droid（BYOK）、标准协议仓外插件 | 100% 离线假 LLM 跑全套适用场景与跨版本续聊；不做真实网关抽检（§6 2026-12-03） |
 | **B 档（混合模式）** | 当前无内置后端 | 本地验证探测与握手，真实回合需账号抽检 |
 | **C 档（私有协议）** | Cursor Agent（假后端已可跑全部场景，A 档待失败项清零，见 §5.5） | `pnpm cli:compat run cursor` 默认连 MockLlmHub 的 Cursor 协议模块离线运行；`--live` 仍跑真实账号 |
 
@@ -187,7 +187,7 @@ pnpm cli:compat run claude --bin /tmp/claude-new --prev-bin /usr/local/bin/claud
 pnpm cli:compat run <backend> --write-manifest              # 将本次实测结果写回 compat-manifest.json
 ```
 
-在 macOS 上运行 `pnpm cli:compat run traex`。TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 `riffet-mux` socket 都存放在本次运行目录。TCK 关闭服务器的全机终端宿主扫描，结束时按本次运行的 socket 和令牌目录回收进程。探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机。当前其他系统缺少对应的进程隔离实现，启动时会报错。生产 profile 仍由 TRAE 自己管理认证和模型源。
+运行 `pnpm cli:compat run traex` 时，TCK 在临时 `$TRAE_HOME/traecli.toml` 配置 Responses provider，服务地址指向本次运行的 `127.0.0.1` 端口。CLI 的配置、会话、WS 令牌和 `riffet-mux` socket 都存放在本次运行目录。TCK 关闭服务器的全机终端宿主扫描，结束时按本次运行的 socket 和令牌目录回收进程。macOS 上探测、主进程、TUI 和工具子进程受同一份 Seatbelt 策略约束，出站 IP 仅限本机；Linux 上与 Droid 等 A 档后端一致，通过干净环境（`env -i`）、独立沙盒 `HOME`/`TRAE_HOME` 与指向回环 `MockLlmHub` 的 `TRAE_API_BASE_URL` / `HTTP_PROXY` / `HTTPS_PROXY` 隔离。生产 profile 仍由 TRAE 自己管理认证和模型源。
 
 0.217.0 在这份自定义 provider 配置下的原生 `model/list` 返回空列表。测试按配置中的模型 ID 发起回合，配置切换用原生权限档位。模型请求声明 `parallel_tool_calls: false` 时，`tool-parallel-ooo` 记为 `not-applicable`，其他工具场景按次发出 `Read`、`Bash` 或 `Agent` 调用。审批覆盖 `read-only` 下的 Bash 提权与允许、拒绝、取消；普通工具回合使用 `danger-full-access`，CLI 外层的 Seatbelt 始终生效。跨版本续聊另需传入 `--prev-bin <旧版 traex>`，两个版本各有独立启动器，共用同一份沙盒会话数据。
 
@@ -221,7 +221,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 - `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`10` 有后端上游领先（其他渠道查询失败时也是 10，先验证能验证的），`1` 有渠道查询失败，`0` 全部在已验证范围内。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
 - `.github/workflows/cli-compat.yml` 先只手动触发（可指定一个后端与版本，不指定时取全部上游领先的后端）；在 Linux runner 上跑通一次并量出耗时后，再加每天的定时触发。
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
-  - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret。TRAE CLI 依赖 Seatbelt，在 macOS runner 上运行，其余在 Linux 上运行。
+  - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret，全部可安装后端均在 Linux runner 上运行。
   - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 `riffet-mux` 宿主的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
 - `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。

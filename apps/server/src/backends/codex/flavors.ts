@@ -82,7 +82,7 @@ export const codexFlavor: CodexFlavor = {
   executableEnv: 'CODEX_CLI',
   command: 'codex',
   // The help probe gates the capabilities. Newest recording: fixtures/app-server/0.172.0.
-  cliVersions: { testedThrough: '0.177.4' },
+  cliVersions: { testedThrough: '0.179.0' },
   messageTag: { request: 'clientUserMessageId', echo: 'clientId' },
   defaults: { defaultPermission: 'on-request' },
   permissions: [
@@ -164,7 +164,7 @@ export const traexFlavor: CodexFlavor = {
   executableEnv: 'TRAEX_CLI',
   command: 'traex',
   // The help probe gates the capabilities. Newest recording: fixtures/traex/app-server/0.217.0.
-  cliVersions: { testedThrough: '0.218.0' },
+  cliVersions: { testedThrough: '0.225.0' },
   messageTag: { request: 'userMessageId', echo: 'id' },
   defaults: { defaultMode: 'default', defaultPermission: 'auto-review' },
   permissions: [

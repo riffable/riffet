@@ -50,23 +50,24 @@ export async function prepareTraexMock(input: {
   /** Exercise TRAE’s own macOS file sandbox. macOS refuses to apply it inside the TCK network sandbox. */
   nativeFileSandbox?: boolean;
 }): Promise<void> {
-  if (process.platform !== 'darwin') {
-    throw new Error('TRAE CLI mock runs require macOS sandbox-exec for loopback-only network access.');
-  }
-
   const { sandbox, mockHub, model, executable, prevExecutable } = input;
   const env = traexMockEnv(sandbox);
   const { TRAE_HOME: configDir, TRAECLI_HOME: cliState, TMPDIR: tmp, HOME: suiteHome } = env;
   const credentialDir = join(suiteHome, '.riffet', 'traex', 'endpoints');
   const realHome = userInfo().homedir;
-  const policyArgs = [
-    '-D', `ROOT=${sandbox.root}`,
-    '-D', `TRAE_HOME=${join(realHome, '.trae')}`,
-    '-D', `RIFFET_STATE=${productionRiffetStateDir(realHome)}`,
-    '-D', `RIFFET_HOME=${join(realHome, '.riffet')}`,
-    '-p', SEATBELT_PROFILE,
-  ];
-  execFileSync(SANDBOX_EXEC, [...policyArgs, '/usr/bin/true'], { stdio: 'pipe', timeout: 5_000 });
+  const useSeatbelt = process.platform === 'darwin' && !input.nativeFileSandbox;
+  const policyArgs = useSeatbelt
+    ? [
+        '-D', `ROOT=${sandbox.root}`,
+        '-D', `TRAE_HOME=${join(realHome, '.trae')}`,
+        '-D', `RIFFET_STATE=${productionRiffetStateDir(realHome)}`,
+        '-D', `RIFFET_HOME=${join(realHome, '.riffet')}`,
+        '-p', SEATBELT_PROFILE,
+      ]
+    : [];
+  if (useSeatbelt) {
+    execFileSync(SANDBOX_EXEC, [...policyArgs, '/usr/bin/true'], { stdio: 'pipe', timeout: 5_000 });
+  }
 
   await Promise.all([
     mkdir(tmp, { recursive: true, mode: 0o700 }),
@@ -110,17 +111,19 @@ export async function prepareTraexMock(input: {
     }
     const binary = await realpath(resolved.executable);
     const args = [
-      ...(input.nativeFileSandbox ? [] : [SANDBOX_EXEC, ...policyArgs]),
+      ...(useSeatbelt ? [SANDBOX_EXEC, ...policyArgs] : []),
       '/usr/bin/env', '-i',
       `HOME=${suiteHome}`, `TMPDIR=${tmp}`,
-      'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+      'PATH=/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
       'SHELL=/bin/bash', 'LANG=en_US.UTF-8', 'GIT_CONFIG_NOSYSTEM=1',
       'TRAECLI_AUTO_UPDATE_ON_STARTUP=0', 'TRAEX_AUTO_UPDATE_ON_STARTUP=0',
       'TRAECLI_SKIP_MIN_VERSION_CHECK=1', 'TRAEX_SKIP_MIN_VERSION_CHECK=1',
       'RIFFET_TCK_TRAEX_API_KEY=tck-mock-traex-key',
-      ...(input.nativeFileSandbox ? [
-        `TRAE_API_BASE_URL=${mockHub.url}`, `HTTP_PROXY=${mockHub.url}`, `HTTPS_PROXY=${mockHub.url}`,
-        'NO_PROXY=127.0.0.1,localhost,::1',
+      ...(!useSeatbelt ? [
+        `TRAE_API_BASE_URL=${mockHub.url}`,
+        `HTTP_PROXY=${mockHub.url}`, `HTTPS_PROXY=${mockHub.url}`, `ALL_PROXY=${mockHub.url}`,
+        `http_proxy=${mockHub.url}`, `https_proxy=${mockHub.url}`, `all_proxy=${mockHub.url}`,
+        'NO_PROXY=127.0.0.1,localhost,::1', 'no_proxy=127.0.0.1,localhost,::1',
       ] : []),
     ];
     await writeFile(wrapper, [

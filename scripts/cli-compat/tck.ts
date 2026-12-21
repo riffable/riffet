@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -3327,8 +3327,8 @@ cli.on('exit', (code, signal) => process.exit(signal ? 1 : code));
       const original = `[TCK:cli-sigkill-recovery] ${marker}`;
       const followup = `[TCK:basic-turn] after-sigkill ${marker}`;
       const followupReachedModel = () => ctx.mockHub.requests(req => req.lastUserText.split(/\r?\n/).includes(followup)).length > 0;
-      // Droid starts a separate JSON-RPC process for each session in the same project.
-      const previousPids = ctx.spec.id === 'droid' ? await directCliPids(ctx) : [];
+      // Droid and DSH start a separate process for each session in the same project.
+      const previousPids = ctx.spec.id === 'droid' || ctx.spec.id === 'dsh' ? await directCliPids(ctx) : [];
       const originalRequests: number[] = [];
       const removeRoute = ctx.mockHub.addRoute(routeByTag(original, req => {
         originalRequests.push(req.id);
@@ -3801,11 +3801,14 @@ async function findCliSignalTarget(ctx: TckContext, sessionId: string, previousP
 }
 
 async function directCliPids(ctx: TckContext): Promise<number[]> {
+  const needle = ctx.bin ?? ctx.spec.defaultCommand;
+  let resolvedNeedle = needle;
+  try { resolvedNeedle = realpathSync(needle); } catch { /* bare command or missing */ }
   const { stdout } = await execFileAsync('ps', ['-eo', 'pid=,ppid=,command='], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 });
   return stdout.split(/\r?\n/).flatMap(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
     if (!match || Number(match[2]) !== process.pid) return [];
-    if (!match[3].includes(ctx.bin ?? ctx.spec.defaultCommand)) return [];
+    if (!match[3].includes(needle) && !match[3].includes(resolvedNeedle)) return [];
     return [Number(match[1])];
   });
 }

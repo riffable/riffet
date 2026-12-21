@@ -73,7 +73,7 @@ function requireVersion(backendId: string, wanted: string | undefined, published
 
 const TRAEX_PLATFORMS: Record<string, string> = { 'darwin-arm64': 'macos-aarch64', 'darwin-x64': 'macos-x86_64', 'linux-arm64': 'linux-aarch64', 'linux-x64': 'linux-x86_64' };
 
-interface TraexFile { name?: string; filename: string; url: string; sha256: string }
+interface TraexFile { name?: string; filename: string; url: string; sha256: string; compression?: string }
 
 async function fetchTraex(version: string | undefined, dir: string): Promise<string> {
   const platform = TRAEX_PLATFORMS[`${process.platform}-${process.arch}`];
@@ -83,7 +83,17 @@ async function fetchTraex(version: string | undefined, dir: string): Promise<str
   requireVersion('traex', version, parsed.version);
   const artifact = parsed.artifacts?.find(item => item.platform === platform);
   if (!artifact) throw new Error(`TRAE CLI's manifest has no ${platform} build`);
-  // The sidecars are found next to the binary, named without the platform suffix.
+  if (artifact.compression === 'tar.gz' || artifact.filename.endsWith('.tar.gz')) {
+    const packed = await download(artifact.url);
+    checkDigest(packed, 'sha256', artifact.sha256, artifact.filename);
+    const archivePath = join(dir, artifact.filename);
+    writeFileSync(archivePath, packed);
+    await execFileAsync('tar', ['-xzf', archivePath, '-C', dir]);
+    const target = existing(join(dir, 'traex'));
+    chmodSync(target, 0o755);
+    return target;
+  }
+  // Legacy layout: raw gzipped binary plus separate sidecars found next to the binary.
   for (const file of [{ ...artifact, name: 'traex' }, ...(artifact.sidecars ?? []).map(sidecar => ({ ...sidecar, name: `traex-${sidecar.name!.replaceAll('_', '-')}` }))]) {
     const packed = await download(file.url);
     checkDigest(packed, 'sha256', file.sha256, file.filename);

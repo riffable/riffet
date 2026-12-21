@@ -116,10 +116,10 @@ export function validateDshNativeSessionId(value: string): void {
 }
 
 /**
- * The bridge is written against dsh 0.2.0-rc.2. 0.2.2-rc.5 has been exercised through approval,
- * interrupt, and recovery of a conversation created by 0.2.1-rc.2.
+ * The bridge is written against dsh 0.2.0-rc.2 and verified through 0.3.0-rc.4 (including recovery of
+ * conversations created on 0.2.x).
  */
-export const DSH_CLI_VERSIONS: CliVersionRange = { minimum: '0.2.0-rc.2', testedThrough: '0.2.2-rc.5' };
+export const DSH_CLI_VERSIONS: CliVersionRange = { minimum: '0.2.0-rc.2', testedThrough: '0.3.0-rc.4' };
 const DSH_MINIMUM = DSH_CLI_VERSIONS.minimum!;
 
 /** Finds a compatible configured CLI without writing profiles or installing packages. */
@@ -140,7 +140,7 @@ export async function probeDshCli(profile: NativeBackendProfileConfig): Promise<
     const parsed = parseVersion(version);
     if (!parsed) return { available: false, reason: `Could not read DeepSeek Harness version from ${command.executable}.` };
     if (!isSupportedDshVersion(parsed)) {
-      return { available: false, reason: `DeepSeek Harness ${parsed.text} is incompatible; configure a built dsh 0.2.x CLI (minimum ${DSH_MINIMUM}).`, version };
+      return { available: false, reason: `DeepSeek Harness ${parsed.text} is incompatible; configure a built dsh 0.2.x/0.3.x CLI (minimum ${DSH_MINIMUM}).`, version };
     }
     return { available: true, version };
   } catch (error) {
@@ -160,9 +160,9 @@ export async function probeDshCli(profile: NativeBackendProfileConfig): Promise<
   }
 }
 
-/** The bridge speaks the 0.2 line's protocol: another minor is incompatible whichever way it moved. */
+/** The bridge speaks the 0.2 and 0.3 lines' protocol: another minor is incompatible whichever way it moved. */
 function isSupportedDshVersion(version: CliVersion): boolean {
-  return version.major === 0 && version.minor === 2 && versionAtLeast(version, DSH_MINIMUM);
+  return version.major === 0 && (version.minor === 2 || version.minor === 3) && versionAtLeast(version, DSH_MINIMUM);
 }
 
 export function resolveExecutable(settings: DshRuntimeSettings): { executable: string; args: string[]; cwd: string } | undefined {

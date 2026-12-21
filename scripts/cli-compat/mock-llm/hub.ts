@@ -86,8 +86,8 @@ function matchAuxiliaryRequest(req: NormalizedRequest): MockReplySpec | null {
   const sys = req.system;
   const user = req.lastUserText.trim();
 
-  if ((!req.toolNames.length && sys.startsWith('You are a conversation title generator.')) || TITLE_SYSTEM_RE.test(sys) || (req.toolNames.length === 0 && TITLE_SYSTEM_RE.test(user) && !user.includes('[TCK:'))) {
-    if (TITLE_JSON_RE.test(sys) || TITLE_JSON_RE.test(user)) {
+  if ((!req.toolNames.length && sys.startsWith('You are a conversation title generator.')) || (!user.startsWith('[TCK:side-chat]') && TITLE_SYSTEM_RE.test(sys)) || (req.toolNames.length === 0 && TITLE_SYSTEM_RE.test(user) && !user.includes('[TCK:'))) {
+    if (TITLE_JSON_RE.test(sys) || (TITLE_JSON_RE.test(user) && !/\bplain text\b/i.test(sys))) {
       return replyText(JSON.stringify({ isNewTopic: true, title: 'Mock Session Title' }));
     }
     return replyText('Mock Session Title');

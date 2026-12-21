@@ -51,11 +51,11 @@ jobs:
           node -e '
             const results = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             const { BACKEND, VERSION } = process.env;
-            // Droid and Cursor publish no installable release; TRAE CLI is sandboxed by Seatbelt, so it runs on macOS.
+            // Droid and Cursor publish no installable release; all installable backends run on Linux.
             const installable = r => r.channel.kind === "npm" || r.channel.kind === "json-manifest";
             const picked = results.filter(r => installable(r) && (BACKEND ? r.backendId === BACKEND : r.upstreamAhead && r.upstreamVersion));
             if (BACKEND && !picked.length) throw new Error(`${BACKEND} cannot be installed in CI`);
-            const matrix = picked.map(r => ({ backend: r.backendId, version: (BACKEND && VERSION) || r.upstreamVersion, os: r.backendId === "traex" ? "macos-latest" : "ubuntu-latest" }));
+            const matrix = picked.map(r => ({ backend: r.backendId, version: (BACKEND && VERSION) || r.upstreamVersion, os: "ubuntu-latest" }));
             require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify(matrix)}\n`);
             console.log(matrix.length ? matrix.map(m => `${m.backend} ${m.version} on ${m.os}`).join("\n") : "every installable backend is within testedThrough");
           ' "$RUNNER_TEMP/upstream.json"
