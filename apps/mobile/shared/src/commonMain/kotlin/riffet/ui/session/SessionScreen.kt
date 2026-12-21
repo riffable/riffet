@@ -6,59 +6,37 @@ import riffet.ui.page.dropsWithScrollAway
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 
-import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.page.LocalAdaptiveWorkbenchLayout
 import riffet.ui.page.LocalTightTabletopDock
-import riffet.ui.page.TabletopInputModal
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.material3.MaterialTheme
-import riffet.ui.design.floatingShadow
 import riffet.ui.page.PageBarAction
-import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.layout.heightIn
 import riffet_mobile.shared.generated.resources.slash_btw
 import riffet_mobile.shared.generated.resources.slash_fast
 import riffet_mobile.shared.generated.resources.slash_question
 import riffet.ui.composer.fastSelection
 import riffet_mobile.shared.generated.resources.session_details
-import riffet_mobile.shared.generated.resources.pickers_close
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import riffet.ui.design.AlertDialog
-import riffet.ui.design.ConfirmDialog
-import riffet.ui.design.RiffetProgressIndicator as CircularProgressIndicator
-import riffet.ui.icons.Icon
 import androidx.compose.ui.semantics.Role
 
-import riffet.ui.design.RiffetTextField as OutlinedTextField
 import androidx.compose.material3.Text
-import riffet.ui.design.RiffetTextButton as TextButton
 import androidx.compose.ui.draw.clip
 import riffet.contracts.Project
 import riffet.ui.composer.ComposerSettings
-import riffet.ui.pickers.SendSettingRow
-import riffet.ui.pickers.SendSettingsPage
-import riffet.ui.pickers.ToolsPickerPage
 import riffet.ui.pickers.extensionsPick
 import riffet.ui.pickers.rememberExtensionsListed
 import riffet.ui.pickers.rememberToolDevices
@@ -99,8 +77,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import riffet.contracts.NativeActivityKind
-import riffet.contracts.NativeStatus
-import riffet.contracts.NativeStatusPhase
 import riffet.contracts.RunStatus
 import riffet.contracts.Session
 import riffet.shared.SessionUpdate
@@ -111,8 +87,6 @@ import androidx.compose.runtime.setValue
 import riffet.core.isTurnRunning
 import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import riffet.shared.RiffetApi
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.LocalTabletPanes
@@ -123,30 +97,18 @@ import riffet.shared.gitBranch
 import androidx.compose.runtime.produceState
 import riffet.ui.composer.Composer
 import riffet.ui.composer.Reveal
-import riffet.ui.feedback.FeedbackValue
-import riffet.ui.feedback.VisibleFeedback
 import riffet.ui.feedback.FeedbackVisible
 import riffet.ui.feedback.rememberFeedback
 import riffet.i18n.L10n
 import riffet.ui.agents.settingsLabel
-import riffet.ui.pickers.ApprovalPickerPage
-import riffet.ui.pickers.ContextBreakdownSheet
-import riffet.ui.pickers.ModePickerPage
-import riffet.ui.pickers.ModelPickerPages
 import riffet.ui.pickers.sessionProviderGroups
-import riffet.ui.pickers.PickerSheet
-import riffet.ui.pickers.optionLabelOf
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.interaction.InteractionCard
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.EmptyState
-import riffet.ui.design.Notice
 import riffet.ui.design.RiffetButton
-import riffet.ui.design.RiffetIconButton
 import riffet.ui.design.SkeletonBlock
-import riffet.ui.settings.SettingsNoticeKind
 import riffet.ui.state.SessionStore
-import riffet.ui.state.sessionIsWaiting
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -189,39 +151,20 @@ import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.state.traced
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.visualWorkActive
-import riffet.ui.theme.localizedAppearanceTitle
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.LocalRiffetPageMotion
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.rememberResourceEnvironment
-import riffet_mobile.shared.generated.resources.confirm_restart_session_title
-import riffet_mobile.shared.generated.resources.session_profile_restart_title
-import riffet_mobile.shared.generated.resources.session_profile_restart_effect
-import riffet_mobile.shared.generated.resources.session_profile_restart
-import riffet_mobile.shared.generated.resources.session_profile_pending
 import riffet_mobile.shared.generated.resources.session_resume_failed
-import riffet_mobile.shared.generated.resources.session_restore
-import riffet_mobile.shared.generated.resources.timeline_interaction_answer_in_terminal
-import riffet_mobile.shared.generated.resources.session_last_change_failed
-import riffet_mobile.shared.generated.resources.pickers_catalog_failed
-import riffet_mobile.shared.generated.resources.pickers_retry
-import riffet_mobile.shared.generated.resources.session_state_starting
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.pickers_approval_title
-import riffet_mobile.shared.generated.resources.pickers_tools_next_launch
-import riffet_mobile.shared.generated.resources.pickers_tools_title
-import riffet_mobile.shared.generated.resources.session_cancel
 import riffet_mobile.shared.generated.resources.session_changes
 import riffet_mobile.shared.generated.resources.session_context
-import riffet_mobile.shared.generated.resources.session_history_sync_failed
 import riffet_mobile.shared.generated.resources.session_connection_failed
 import riffet_mobile.shared.generated.resources.session_info_actions
 import riffet_mobile.shared.generated.resources.session_mark_failed
 import riffet_mobile.shared.generated.resources.session_mode
-import riffet_mobile.shared.generated.resources.session_model
-import riffet_mobile.shared.generated.resources.session_model_fallback
 import riffet_mobile.shared.generated.resources.session_no_messages
-import riffet_mobile.shared.generated.resources.session_not_set
 import riffet_mobile.shared.generated.resources.session_terminal
 import riffet_mobile.shared.generated.resources.app_back
 import riffet_mobile.shared.generated.resources.assistant_title
@@ -229,15 +172,12 @@ import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.session_permission
 import riffet_mobile.shared.generated.resources.session_rename_session
 import riffet_mobile.shared.generated.resources.session_retry
-import riffet_mobile.shared.generated.resources.session_save
 import riffet_mobile.shared.generated.resources.session_select_model
-import riffet_mobile.shared.generated.resources.session_title
 import riffet_mobile.shared.generated.resources.session_turn_image
 import riffet_mobile.shared.generated.resources.session_turn_plan
 import riffet_mobile.shared.generated.resources.session_turn_thought
 import riffet_mobile.shared.generated.resources.session_turn_tool
 import riffet_mobile.shared.generated.resources.session_turn_user
-import riffet_mobile.shared.generated.resources.session_waiting_for_you
 import riffet_mobile.shared.generated.resources.sq_help_title
 import riffet_mobile.shared.generated.resources.sq_mcp_title
 import riffet_mobile.shared.generated.resources.sq_skills_title
@@ -645,24 +585,21 @@ fun SessionScreen(
         }
     }
     if (profileRestartTarget != null) {
-        ConfirmDialog(
-            title = stringResource(Res.string.confirm_restart_session_title, current.shownTitle),
-            message = stringResource(Res.string.session_profile_restart_effect),
-            confirmLabel = stringResource(Res.string.session_profile_restart),
-            danger = true,
+        ProfileRestartConfirmDialog(
+            sessionTitle = current.shownTitle,
             onDismiss = { profileRestartTarget = null },
             onConfirm = {
-                    val binding = profileRestartTarget
-                    profileRestartTarget = null
-                    if (api != null && binding != null && !restartingProfile) {
-                        restartingProfile = true
-                        scope.launch {
-                            try { store.restartSelected(current.id, binding.fingerprint, binding.address) }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
-                            finally { restartingProfile = false }
-                        }
+                val binding = profileRestartTarget
+                profileRestartTarget = null
+                if (api != null && binding != null && !restartingProfile) {
+                    restartingProfile = true
+                    scope.launch {
+                        try { store.restartSelected(current.id, binding.fingerprint, binding.address) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                        finally { restartingProfile = false }
                     }
+                }
             },
         )
     }
@@ -797,12 +734,6 @@ fun SessionScreen(
     // A pending InteractionCard lives inside the scrollable transcript tail, so scroll-away stays natural.
     ComposerStays(scrollAway, holding = visibleBlockage != null || composerError != null)
     LaunchedEffect(scrollAway, current.id) { scrollAway.show() }
-    val connectionMessage = status?.connection?.takeIf { it.state == "failed" || it.state == "conflict" }?.let {
-        it.message ?: stringResource(Res.string.session_connection_failed)
-    }
-    val historyMessage = status?.history?.takeIf { it.state == "error" }?.let {
-        it.message ?: stringResource(Res.string.session_history_sync_failed)
-    }?.takeIf { it != connectionMessage }
     // Info is routine progress, not something to act on: it never becomes a banner. A missing level is a warning.
     val noticeState by remember(openSession, current.id) {
         derivedStateOf {
@@ -811,67 +742,25 @@ fun SessionScreen(
         }
     }
     val (notice, noticeLevel) = noticeState
-    val nativeNotice = (notice ?: foreground?.progress?.retryDetail)
-        ?.takeIf { blockage == null && it.isNotBlank() && noticeLevel != "info" && it != connectionMessage && it != historyMessage }
     var noticeDetail by remember(store, current.id) { mutableStateOf<Pair<String, SessionBanner>?>(null) }
-    val profilePendingText = stringResource(Res.string.session_profile_pending)
-    val profileRestartLabel = stringResource(Res.string.session_profile_restart)
-    val profileBanner = if (blockage == null && status?.profilePending == true && current.archivedAt == null) {
-        FeedbackValue(
-            "profile",
-            SessionBanner(
-                kind = "profile",
-                text = profilePendingText,
-                tone = SettingsNoticeKind.INFO,
-                actionLabel = profileRestartLabel.takeIf { api != null && current.nativeRuntime != null && !restartingProfile },
-            ),
-        )
-    } else {
-        null
-    }
-    val runtimeBanner = status?.runtimeControl?.takeIf {
-        blockage == null && selected?.id == current.id && current.archivedAt == null && connection is RiffetConnectionState.Live
-    }?.let { control ->
-        val runtimeNotice = control.notice ?: return@let null
-        val tone = runtimeNotice.tone
-        val label = runtimeNotice.label?.let { localizedAppearanceTitle(it) }?.takeIf { it.isNotBlank() }
-        val detailText = runtimeNotice.detail?.takeIf { it.isNotBlank() }
-        val title = label?.takeIf { tone == "danger" && detailText != null }
-        val body = if (title != null) detailText!! else label ?: detailText ?: return@let null
-        val action = runtimeNotice.action?.takeIf { !runtimePending && tone != "progress" && it.disabled != true && controller != null }
-        val actionLabel = action?.let { localizedAppearanceTitle(it.label).takeIf(String::isNotBlank) }
-        FeedbackValue(
-            "runtime:${control.owner}:${control.revision}:$tone:${title.orEmpty()}:$body",
-            SessionBanner(
-                kind = "runtime",
-                text = body,
-                tone = if (tone == "danger") SettingsNoticeKind.ERROR else SettingsNoticeKind.INFO,
-                title = title,
-                actionLabel = actionLabel,
-                runtimeRevision = control.revision,
-                runtimeAction = action,
-            ),
-        )
-    }
     // `control` belongs to the single open lane and rides in the same atomic OpenSessionState as
     // sessionId; during the one-frame navigation hand-off that lane is still the previous session's,
     // so gate on this screen's lane to keep its fallback/approval warning from bleeding over.
     val laneControl = openSession.value.control?.takeIf { openSession.value.sessionId == current.id }
-    val fallbackNotice = (status?.modelFallback ?: laneControl?.modelFallback)?.let { fb ->
-        val text = fb.reason?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.session_model_fallback, fb.model)
-        FeedbackValue("fallback:${fb.model}:$text", SessionBanner("notice", text, SettingsNoticeKind.WARNING))
-    }
-    val approvalWarningNotice = (status?.approvalWarning ?: laneControl?.approvalWarning)?.values?.firstOrNull { it.isNotBlank() }?.let { warn ->
-        FeedbackValue("approvalWarn:$warn", SessionBanner("notice", warn, SettingsNoticeKind.WARNING))
-    }
-    val bannerSource = listOfNotNull(
-        connectionMessage?.let { FeedbackValue("connection:$it", SessionBanner("connection", it, SettingsNoticeKind.WARNING)) },
-        historyMessage?.let { FeedbackValue("history:$it", SessionBanner("history", it, SettingsNoticeKind.WARNING)) },
-        nativeNotice?.let { FeedbackValue("notice:$it", SessionBanner("notice", it, if (noticeLevel == "error") SettingsNoticeKind.ERROR else SettingsNoticeKind.WARNING)) },
-        fallbackNotice,
-        approvalWarningNotice,
-        profileBanner,
-        runtimeBanner,
+    val bannerSource = buildSessionBannerSource(
+        current = current,
+        selectedId = selected?.id,
+        status = status,
+        laneControl = laneControl,
+        connection = connection,
+        blockage = blockage,
+        notice = notice,
+        noticeLevel = noticeLevel,
+        retryDetail = foreground?.progress?.retryDetail,
+        apiAvailable = api != null,
+        restartingProfile = restartingProfile,
+        runtimePending = runtimePending,
+        hasController = controller != null,
     )
     val feedbackVisible = sheet == null && !contextOpen && profileRestartTarget == null && noticeDetail == null
     // Every notice stays in the feedback source, so one that is only hidden is not read as resolved.
@@ -882,88 +771,16 @@ fun SessionScreen(
         .sortedWith(compareBy({ !it.current }, { noticeSeverity(it.value.tone) }))
         .take(1)
     var bannersEntered by remember(store, current.id) { mutableStateOf(false) }
-    @Composable fun banner(entry: VisibleFeedback<SessionBanner>) {
-        rememberResourceEnvironment()
-        val liveEntry = if (entry.current) bannerSource.firstOrNull { it.key == entry.key }?.value else null
-        val live = liveEntry != null
-        val shown = liveEntry ?: entry.value
-        val recovered = !live && when (shown.kind) {
-            "connection" -> status?.connection?.state == "connected"
-            "history" -> status?.history?.state == "ready"
-            else -> false
-        }
-        var overflow by remember(entry.key) { mutableStateOf(false) }
-        val floating = shown.kind == "notice"
-        val detailsLabel = stringResource(Res.string.session_details)
-        val retryLabel = stringResource(Res.string.session_retry)
-        val text = if (recovered) L10n.uiText("feedback.recovered") + " · " + shown.text else shown.text
-        val actionText = when {
-            overflow -> detailsLabel
-            !live || floating -> null
-            shown.kind == "connection" || shown.kind == "history" -> retryLabel
-            else -> shown.actionLabel
-        }
-        val onAction: (() -> Unit)? = when {
-            overflow -> ({ noticeDetail = entry.key to shown })
-            !live || floating -> null
-            shown.kind == "connection" || shown.kind == "history" -> ({ if (bannerSource.any { it.key == entry.key }) store.retry() })
-            shown.kind == "profile" -> ({ profileRestartTarget = current.nativeRuntime })
-            shown.kind == "runtime" -> ({
-                val action = shown.runtimeAction
-                val revision = shown.runtimeRevision
-                if (action != null && revision != null) controller?.runRuntimeAction(action, revision)
-            })
-            else -> null
-        }
-        Notice(
-            message = text,
-            kind = if (!live) SettingsNoticeKind.INFO else shown.tone,
-            title = shown.title,
-            action = actionText,
-            onAction = onAction,
-            background = LocalRiffetSurfaces.current.floating,
-            modifier = Modifier.floatingShadow(RoundedCornerShape(designMetrics.groupRadius)),
-            maxLines = 3,
-            onOverflow = { overflow = it },
-        )
-    }
     noticeDetail?.let { (key, banner) ->
-        riffet.ui.pickers.PickerOverlay(title = stringResource(Res.string.session_details), onDismiss = { noticeDetail = null }) {
-            SelectionContainer {
-                Column(
-                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = riffet.ui.pickers.SheetInset),
-                    verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 2),
-                ) {
-                    banner.title?.let { Text(it, style = LocalRiffetTypography.current.label, color = colors.fg) }
-                    Text(banner.text)
-                }
-            }
-            val liveBanner = bannerSource.firstOrNull { it.key == key }?.value
-            if (liveBanner != null && liveBanner.kind != "notice") {
-                val detailActionLabel = when (liveBanner.kind) {
-                    "connection", "history" -> stringResource(Res.string.session_retry)
-                    else -> liveBanner.actionLabel
-                }
-                if (detailActionLabel != null) {
-                    riffet.ui.design.GroupRow(
-                        title = detailActionLabel,
-                        titleColor = LocalRiffetColors.current.accent,
-                        onClick = {
-                            when (liveBanner.kind) {
-                                "connection", "history" -> store.retry()
-                                "profile" -> profileRestartTarget = current.nativeRuntime
-                                "runtime" -> {
-                                    val action = liveBanner.runtimeAction
-                                    val revision = liveBanner.runtimeRevision
-                                    if (action != null && revision != null) controller?.runRuntimeAction(action, revision)
-                                }
-                            }
-                            noticeDetail = null
-                        },
-                    )
-                }
-            }
-        }
+        SessionNoticeDetailOverlay(
+            key = key,
+            banner = banner,
+            bannerSource = bannerSource,
+            onDismiss = { noticeDetail = null },
+            onRetry = store::retry,
+            onRestartProfile = { profileRestartTarget = current.nativeRuntime },
+            onRunRuntimeAction = { action, revision -> controller?.runRuntimeAction(action, revision) },
+        )
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
     val truncatedRows = remember(store, truncatedKeys) { riffet.ui.timeline.TruncatedRows(truncatedKeys, store::expandRow) }
@@ -1284,7 +1101,19 @@ fun SessionScreen(
                                             Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
                                             verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
                                         ) {
-                                            banners.forEach { entry -> FeedbackVisible(entry, bannersEntered) { banner(entry) } }
+                                            banners.forEach { entry ->
+                                                FeedbackVisible(entry, bannersEntered) {
+                                                    SessionBannerNotice(
+                                                        entry = entry,
+                                                        bannerSource = bannerSource,
+                                                        status = status,
+                                                        onShowDetail = { detailKey, detailBanner -> noticeDetail = detailKey to detailBanner },
+                                                        onRetry = store::retry,
+                                                        onRestartProfile = { profileRestartTarget = current.nativeRuntime },
+                                                        onRunRuntimeAction = { action, revision -> controller?.runRuntimeAction(action, revision) },
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1606,210 +1435,72 @@ fun SessionScreen(
             }
     // The model picker overlays the scaffold in the same frame as the new viewport.
     sheet?.let { page ->
-        // The model panel is the root; 更多设置 opens the rest a level down, and each of those a level further.
-        TabletopInputModal {
-        PickerSheet(
+        SessionPickerSheet(
             page = page,
-            onDismiss = { sheet = null },
-            depth = { if (it == SessionSheet.Tools && !toolsFromSettings) 0 else it.ordinal },
-            anchor = modelAnchor,
-            embedAnchored = true,
-        ) { shown ->
-            when (shown) {
-                SessionSheet.Settings -> {
-                    // One notice, the most actionable first: a failed restore, why writes are blocked, then a
-                    // catalog that could not be read. Each carries its one safe remedy.
-                    val archived = current.archivedAt != null
-                    val restore = if (archived && controller != null && detail?.actionBusy != true) {
-                        stringResource(Res.string.session_restore) to { controller.update(SessionUpdate(archived = false)) }
-                    } else {
-                        null
-                    }
-                    val changeError = detail?.error?.takeIf { archived }
-                    val catalogError = detail?.catalogError?.takeIf { writeBlocked == null }
-                    SendSettingsPage(
-                        notice = when {
-                            changeError != null -> stringResource(Res.string.session_last_change_failed, changeError)
-                            writeBlocked != null -> writeBlocked
-                            catalogError != null -> stringResource(Res.string.pickers_catalog_failed, catalogError)
-                            else -> null
-                        },
-                        noticeKind = if (changeError != null || (writeBlocked == null && catalogError != null)) SettingsNoticeKind.ERROR else SettingsNoticeKind.INFO,
-                        noticeAction = when {
-                            changeError != null || writeBlocked != null -> restore
-                            catalogError != null && controller != null -> stringResource(Res.string.pickers_retry) to {
-                                controller.retryCatalog(current.agent ?: "cursor", current.backendProfileId, current.projectId)
-                            }
-                            else -> null
-                        },
-                        context = context.takeUnless { quickChat },
-                        // The breakdown is a sheet of its own (it has no page form), so this one steps aside for it.
-                        onOpenContext = { sheet = null; contextOpen = true },
-                        onBack = if (detail != null) ({ sheet = SessionSheet.Model }) else null,
-                        rows = buildList {
-                            // A quick chat can switch between 对话 and its presets; only a backend with a single
-                            // mode has nothing to offer.
-                            capabilities?.modes?.takeIf { modes -> if (quickChat) modes.size > 1 else modes.isNotEmpty() }?.let { modes ->
-                                add(SendSettingRow(label = stringResource(Res.string.session_mode), value = optionLabelOf(modes, intended.mode, stringResource(Res.string.session_mode)), enabled = writeBlocked == null && !writeBusy) { sheet = SessionSheet.Mode })
-                            }
-                            if (!quickChat) {
-                                capabilities?.permissions?.takeIf { it.isNotEmpty() }?.let {
-                                    add(
-                                        SendSettingRow(
-                                            label = stringResource(Res.string.session_permission),
-                                            value = currentApprovalLabel ?: stringResource(Res.string.session_not_set),
-                                            enabled = writeBlocked == null && !writeBusy,
-                                        ) { sheet = SessionSheet.Approval },
-                                    )
-                                }
-                            }
-                            if (toolsShown) {
-                                add(
-                                    SendSettingRow(
-                                        label = stringResource(Res.string.pickers_tools_title),
-                                        value = toolsSummary(toolGroups, if (extensions != null) extensionsOff else emptyList(), switches = extensions != null),
-                                        icon = RiffetIcons.Puzzle,
-                                        enabled = writeBlocked == null,
-                                    ) { toolsFromSettings = true; sheet = SessionSheet.Tools },
-                                )
-                            }
-                        },
-                    )
-                }
-
-                SessionSheet.Model -> if (controller != null && detail != null) {
-                    ModelPickerPages(
-                        catalog = detail.catalog,
-                        catalogLoading = detail.catalogLoading,
-                        catalogError = detail.catalogError,
-                        // The newest pick, not the session: a parameter changed while the last write is still in
-                        // flight must build on it, or the earlier change is overwritten.
-                        selection = intended.model ?: "",
-                        disabledReason = writeBlocked ?: "".takeIf { writeBusy },
-                        onSelect = { controller.setModel(it) },
-                        // Fast / Max / the thinking level keep the sheet open, as the web's `onParamChange` does.
-                        onParamChange = { controller.setModel(it) },
-                        // A quick chat leaves out only its mode, and only when it has more than one.
-                        onMore = if (!quickChat || (capabilities?.modes?.size ?: 0) > 1) ({ sheet = SessionSheet.Settings }) else null,
-                        onRetryCatalog = { controller.retryCatalog(current.agent ?: "cursor", current.backendProfileId, current.projectId) },
-                        loadUsage = { controller.usage(current.agent ?: "cursor") },
-                        usageScopeKey = "${api?.baseUrl}|${ownerId.orEmpty()}|${current.backendId}|${current.id}|${current.backendProfileId.orEmpty()}",
-                        usageServerId = ownerId.orEmpty(),
-                        usageAvailable = if (ownerId == null) !store.list.value.unreachable else linkedStatus[ownerId] != riffet.contracts.LinkedServerStatus.OFFLINE,
-                        usageRevision = store.list.value.backendRevision,
-                        groups = providerGroups,
-                        activeProfileId = current.backendProfileId,
-                        onSelectChoice = { profileId, selection ->
-                            if (profileId == current.backendProfileId) controller.setModel(selection) else controller.switchProfile(profileId, selection)
-                        },
-                    )
-                }
-
-                SessionSheet.Mode -> if (controller != null) capabilities?.let { caps ->
-                    ModePickerPage(
-                        options = caps.modes,
-                        value = intended.mode,
-                        currentLabel = optionLabelOf(caps.modes, intended.mode, stringResource(Res.string.session_mode)),
-                        disabledReason = writeBlocked ?: "".takeIf { writeBusy },
-                        onSelect = { controller.setMode(it) },
-                        onBack = { sheet = SessionSheet.Settings },
-                    )
-                }
-
-                SessionSheet.Tools -> if (controller != null) {
-                    ToolsPickerPage(
-                        value = toolGroups,
-                        devices = activeDevices,
-                        plugins = activePlugins,
-                        servers = activeServers,
-                        linkedStatus = linkedStatus,
-                        agents = callsOffered,
-                        allowServers = allowServers,
-                        onChange = { next ->
-                            // Only a change of the machines is remembered: switching a plugin here says nothing about them.
-                            val servers = { groups: List<String> -> groups.filter { it.startsWith(riffet.shared.ToolGroups.SERVER_PREFIX) } }
-                            if (!remoteSession && servers(next) != servers(toolGroups)) preferences?.let { saved ->
-                                val scope = if (project?.system == "task-workspace") riffet.shared.ToolGroups.PROJECTLESS_SCOPE else current.projectId
-                                saved.setString(
-                                    riffet.shared.PreferenceKeys.TOOL_SERVERS,
-                                    riffet.shared.ToolGroups.encodeServers(saved.string(riffet.shared.PreferenceKeys.TOOL_SERVERS), scope, next),
-                                )
-                            }
-                            controller.setToolGroups(next)
-                        },
-                        extensions = extensions,
-                        footnote = stringResource(Res.string.pickers_tools_next_launch).takeIf { current.terminalId != null || current.nativeSessionId != null },
-                        error = detail?.error,
-                        enabled = writeBlocked == null,
-                        onBack = if (toolsFromSettings) ({ sheet = SessionSheet.Settings }) else null,
-                    )
-                }
-
-                SessionSheet.Approval -> if (controller != null) capabilities?.let { caps ->
-                    ApprovalPickerPage(
-                        options = caps.permissions,
-                        value = intended.approval ?: "",
-                        currentLabel = optionLabelOf(caps.permissions, intended.approval ?: "", stringResource(Res.string.pickers_approval_title)),
-                        disabledReason = writeBlocked ?: "".takeIf { writeBusy },
-                        onSelect = { controller.setApproval(it) },
-                        onBack = { sheet = SessionSheet.Settings },
-                    )
-                }
-            }
-        }
-        }
-    }
-        }
-    }
-    if (contextOpen && context != null) {
-        val compact = riffet.ui.composer.compactPrompt(capabilities, null)
-        val canCompact = current.archivedAt == null && current.terminalHold == null && !remoteOffline && !quickChat && connection is RiffetConnectionState.Live
-        ContextBreakdownSheet(
-            usage = context,
-            onDismiss = { contextOpen = false },
-            onBack = { contextOpen = false; sheet = SessionSheet.Settings },
-            onCompact = if (canCompact && compact != null) ({
-                (writeScope ?: scope).launch {
-                    store.enqueueCompaction(current, compact)
-                }
-            }) else null,
+            toolsFromSettings = toolsFromSettings,
+            modelAnchor = modelAnchor,
+            current = current,
+            intended = intended,
+            quickChat = quickChat,
+            remoteSession = remoteSession,
+            ownerId = ownerId,
+            project = project,
+            preferences = preferences,
+            api = api,
+            store = store,
+            controller = controller,
+            detail = detail,
+            capabilities = capabilities,
+            context = context,
+            providerGroups = providerGroups,
+            writeBlocked = writeBlocked,
+            writeBusy = writeBusy,
+            currentApprovalLabel = currentApprovalLabel,
+            toolsShown = toolsShown,
+            toolGroups = toolGroups,
+            activeDevices = activeDevices,
+            activePlugins = activePlugins,
+            activeServers = activeServers,
+            linkedStatus = linkedStatus,
+            callsOffered = callsOffered,
+            allowServers = allowServers,
+            extensions = extensions,
+            extensionsOff = extensionsOff,
+            onSelectSheet = { sheet = it },
+            onOpenToolsFromSettings = { toolsFromSettings = true; sheet = SessionSheet.Tools },
+            onOpenContext = { sheet = null; contextOpen = true },
         )
     }
-    slashQuery?.let { kind ->
-        SlashQuerySheet(
-            kind = kind,
-            session = current,
-            // Read from the server that owns this conversation, like the project branch fetch.
-            api = api?.forServer(ownerId),
-            extraCommands = workbenchSlashItems,
-            modelCatalog = detail?.catalog.orEmpty(),
-            onDismiss = { slashQuery = null },
-        )
-    }
-    if (workflowSheetOpen) {
-        workflowState?.activeRun?.let { activeRun ->
-            WorkflowRunSheet(
-                run = activeRun,
-                busy = activeRun.id in workflowState.busyRunIds,
-                error = workflowState.error,
-                onAction = { action -> workflowState.perform(activeRun, action) },
-                onOpenSession = { targetId ->
-                    workflowSheetOpen = false
-                    store.list.value.sessions.firstOrNull { it.id == targetId }?.let { target ->
-                        onOpenSession?.invoke(target)
-                    }
-                },
-                onDismiss = { workflowSheetOpen = false },
-            )
         }
     }
+    SessionAuxiliarySheets(
+        contextOpen = contextOpen,
+        context = context,
+        capabilities = capabilities,
+        current = current,
+        remoteOffline = remoteOffline,
+        quickChat = quickChat,
+        connection = connection,
+        store = store,
+        writeScope = writeScope,
+        scope = scope,
+        onDismissContext = { contextOpen = false },
+        onBackFromContext = { contextOpen = false; sheet = SessionSheet.Settings },
+        slashQuery = slashQuery,
+        api = api,
+        ownerId = ownerId,
+        workbenchSlashItems = workbenchSlashItems,
+        detail = detail,
+        onDismissSlashQuery = { slashQuery = null },
+        workflowSheetOpen = workflowSheetOpen,
+        workflowState = workflowState,
+        onOpenSession = onOpenSession,
+        onDismissWorkflowSheet = { workflowSheetOpen = false },
+    )
 }
 
 /** How long a transcript may take to load before the page shows that it is loading. */
 private const val SLOW_TRANSCRIPT_MILLIS = 400L
-
-/** The pages of the composer's one sheet, by depth: the model panel, its 更多设置, and what those rows open. */
-private enum class SessionSheet { Model, Settings, Mode, Approval, Tools }
 
 /**
  * The last frame's transcript projection, which the next frame is diffed against.
@@ -1821,31 +1512,6 @@ internal class PreviousTimeline {
     var grouping: TimelineGrouping? = null
     var layout: TimelineLayout? = null
     var ticks: List<TurnTick> = emptyList()
-}
-
-/** The one rename dialog, shared by the details drawer and the list row menu. */
-@Composable
-fun RenameSessionDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(Res.string.session_rename_session)) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                label = { Text(text = stringResource(Res.string.session_title)) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(text.trim()) }, enabled = text.isNotBlank()) { Text(text = stringResource(Res.string.session_save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(text = stringResource(Res.string.session_cancel)) }
-        },
-    )
 }
 
 /**
@@ -1936,99 +1602,6 @@ private fun SessionTopBar(
     }
 }
 
-/**
- * The single most useful thing a phone can show: the agent has stopped and needs the human. A
- * waiting session state and an `attention` status are the two ways the server expresses that, and
- * an interaction carries the question that is actually being asked.
- *
- * One fact in one place (mobile.md §5): while the question is on its card above the composer
- * ([cardShown]), the card is where it is read and answered, and this strip stays away. It shows
- * only for a wait the app cannot answer, with the way to the terminal.
- */
-@Composable
-private fun WaitingStrip(
-    session: Session,
-    /** The roster of the server the conversation lives on, for the Agent's name. */
-    roster: riffet.shared.AgentRoster,
-    status: NativeStatus?,
-    blockage: riffet.contracts.SessionBlockage?,
-    scope: Any,
-    visible: Boolean,
-    cardShown: Boolean,
-    onOpenAgentSettings: ((Boolean) -> Unit)?,
-    onSync: () -> Unit,
-    floating: Boolean = false,
-) {
-    val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown &&
-        (blockage == null || it.reason != "terminal") }
-    val requiredLabel = requiredAction?.let {
-        L10n.requiredActionTitle(it.reason, it.target, roster.settingsLabel(session.agent ?: "cursor"))
-    }
-    val startupLabel = status?.notice?.takeIf { blockage == null && status.phase == NativeStatusPhase.STARTING && status.noticeLevel == "info" && it.isNotBlank() }?.let(L10n::startupNotice)
-    val label = requiredLabel ?: startupLabel
-    // Live status wins over the session snapshot, which can still say WAITING after an answer.
-    val waiting = session.archivedAt == null && !cardShown && (label != null || blockage == null && sessionIsWaiting(status?.phase, session.state))
-    val interaction = status?.interaction
-    val terminal = LocalTerminalOpen.current
-    val openTerminal = terminal.takeIf {
-        if (requiredLabel != null) requiredAction.target == "terminal" && status.phase != NativeStatusPhase.OFFLINE
-        else status != null && interaction == null
-    }
-    val openSettings = onOpenAgentSettings?.takeIf { requiredLabel != null && (requiredAction.target == "settings" || requiredAction.target == "provider") }
-    val agentSettings = requiredAction?.target == "settings"
-    val action = when {
-        openTerminal != null -> (if (label == null) stringResource(Res.string.timeline_interaction_answer_in_terminal) else L10n.openTerminalLabel()) to openTerminal
-        openSettings != null -> L10n.requiredSettingsLabel(agentSettings) to { openSettings(agentSettings) }
-        startupLabel != null -> L10n.startupSyncLabel() to onSync
-        else -> null
-    }
-    // The heading already says the agent is waiting; the line under it only carries the question.
-    val text = if (requiredLabel != null) {
-        L10n.requiredActionDetail(requiredAction.target, action != null, status.phase == NativeStatusPhase.ATTENTION && status.queue?.next != null)
-    } else interaction?.message?.takeIf { it.isNotBlank() } ?: interaction?.title?.takeIf { it.isNotBlank() }
-    val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}:${text.orEmpty()}"
-    val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(label, text))) else emptyList()
-    val entries = rememberFeedback(scope, source, visible)
-        .filter { blockage == null || requiredLabel != null && it.key == key }
-    var entered by remember(scope) { mutableStateOf(false) }
-    androidx.compose.runtime.key(scope) {
-        Reveal(entries.takeIf { it.isNotEmpty() }, onEnteredChanged = { entered = it }) { retained ->
-            Column {
-                retained.forEach { entry ->
-                    val current = entry.current && waiting && entry.key == key
-                    FeedbackVisible(entry, entered) {
-                        WaitingRow(entry.value, action.takeIf { current }, current, floating = floating)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class WaitingContent(val label: String?, val text: String?)
-
-@Composable
-private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean, floating: Boolean = false) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val surfaces = LocalRiffetSurfaces.current
-    val fallbackTitle = stringResource(Res.string.session_waiting_for_you)
-    val heading = if (current || content.label != null) content.label ?: fallbackTitle else null
-    val message = content.text ?: heading ?: fallbackTitle
-    val title = if (content.text != null) heading else null
-    Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)) {
-        Notice(
-            message = message,
-            title = title,
-            kind = if (current) SettingsNoticeKind.WARNING else SettingsNoticeKind.INFO,
-            action = action?.first,
-            onAction = action?.second,
-            background = if (floating) surfaces.floating else surfaces.card,
-            modifier = if (floating) Modifier.floatingShadow(RoundedCornerShape(metrics.groupRadius)) else Modifier,
-            maxLines = 3,
-        )
-    }
-}
-
 @Composable
 internal fun TranscriptMessage(
     modifier: Modifier = Modifier,
@@ -2086,23 +1659,6 @@ private class LastRows {
 
 /** What the transcript's slot shows; a change of kind cross-fades. */
 private enum class TranscriptBody { FAILED, LOADING, EMPTY, ENTERING, TRANSCRIPT }
-
-private data class SessionBanner(
-    val kind: String,
-    val text: String,
-    val tone: SettingsNoticeKind,
-    val title: String? = null,
-    val actionLabel: String? = null,
-    val runtimeRevision: String? = null,
-    val runtimeAction: riffet.contracts.NativeRuntimeAction? = null,
-)
-
-private fun noticeSeverity(kind: SettingsNoticeKind): Int = when (kind) {
-    SettingsNoticeKind.ERROR -> 0
-    SettingsNoticeKind.WARNING -> 1
-    SettingsNoticeKind.INFO -> 2
-    SettingsNoticeKind.SUCCESS -> 3
-}
 
 /**
  * Mirrors web's `showsRunningCompaction`: inspects **rendered** entries (ignoring compaction rows
