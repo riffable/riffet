@@ -25320,72 +25320,6 @@
         }
       }
     },
-    "%lld 个会话等待处理": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld conversation waiting"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld conversations waiting"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld 个会话运行中": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld conversation running"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld conversations running"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld 个未读会话": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld unread conversation"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld unread conversations"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "置顶项目": {
       "localizations": {
         "en": {
@@ -28018,6 +27952,106 @@
           "stringUnit": {
             "state": "translated",
             "value": "Needs confirmation · View"
+          }
+        }
+      }
+    },
+    "Compare with version %lld · Clear": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare with version %lld · Clear"
+          }
+        }
+      }
+    },
+    "Difference unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Difference unavailable"
+          }
+        }
+      }
+    },
+    "First Page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First Page"
+          }
+        }
+      }
+    },
+    "More Files": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Files"
+          }
+        }
+      }
+    },
+    "Newest Versions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Newest Versions"
+          }
+        }
+      }
+    },
+    "No differences": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No differences"
+          }
+        }
+      }
+    },
+    "No saved versions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved versions"
+          }
+        }
+      }
+    },
+    "Older Versions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older Versions"
+          }
+        }
+      }
+    },
+    "Preview Undo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Undo"
+          }
+        }
+      }
+    },
+    "Set as Comparison Base": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set as Comparison Base"
           }
         }
       }
