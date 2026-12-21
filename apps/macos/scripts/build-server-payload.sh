@@ -467,12 +467,6 @@ else
   ditto "$MODULES" "$OUT/node_modules"
 fi
 
-# node-pty ships prebuilt binaries for every platform; keep this Mac's, so nothing else gets signed.
-PREBUILDS="$OUT/node_modules/node-pty/prebuilds"
-if [[ -d "$PREBUILDS" ]]; then
-  find "$PREBUILDS" -mindepth 1 -maxdepth 1 ! -name "darwin-$ARCH" -exec rm -rf {} +
-  chmod +x "$PREBUILDS/darwin-$ARCH/spawn-helper"
-fi
 find "$OUT/node_modules" -name '*.md' -not -iname 'licen[cs]e*' -not -iname 'notice*' -not -iname 'copying*' -not -iname 'third*party*' -delete 2>/dev/null || true
 node "$REPO/scripts/build-info.mjs" --verify "$RIFFET_BUILD_INFO_FILE"
 # Keep the frozen record with the payload so bundle-server can verify both identities.
