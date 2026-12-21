@@ -93,17 +93,24 @@ BUILD="$(plist CFBundleVersion)"
 [[ "$SHORT_VERSION" == "${VERSION%%-*}" ]] || { echo "release: the app is $SHORT_VERSION, package.json is $VERSION; run pnpm version:check" >&2; exit 1; }
 
 # Fail loudly if the native prose engine did not actually link: a release must not silently ship the
-# old swift-markdown fallback. The symbol survives normal -S stripping; the archive dSYM is the fallback.
+# old swift-markdown fallback. Release archives strip all symbols (`STRIP_STYLE = all`) and
+# `libriffet_prose.a` is built with `strip = "symbols"`, so check the baked 64-char `sourceHash`
+# first (survives stripping in `__TEXT,__cstring`), falling back to `nm` on the binary or dSYM.
 if [[ "$PROSE_DISABLED" != "1" ]]; then
   BIN="$APP/Contents/MacOS/Riffet"
-  if ! nm "$BIN" 2>/dev/null | grep -q 'riffet_prose'; then
+  PROSE_HASH="$(node -e "try{const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));if(m&&m.sourceHash)process.stdout.write(m.sourceHash)}catch{}" "$REPO/bin/prose/RiffetProse.xcframework.meta.json")"
+  if [[ -n "$PROSE_HASH" ]] && LC_ALL=C grep -qaF "$PROSE_HASH" "$BIN"; then
+    echo "release: RiffetProse linked ($PROSE_HASH)"
+  elif nm "$BIN" 2>/dev/null | grep -q 'riffet_prose'; then
+    echo "release: RiffetProse linked"
+  else
     DSYM="$(find "$ARCHIVE/dSYMs" -path '*/Riffet.app.dSYM/Contents/Resources/DWARF/Riffet' 2>/dev/null | head -1 || true)"
     if [[ -z "$DSYM" ]] || ! nm "$DSYM" 2>/dev/null | grep -q 'riffet_prose'; then
       echo "error: RiffetProse is not linked into $BIN; refusing to ship the swift-markdown fallback" >&2
       exit 1
     fi
+    echo "release: RiffetProse linked"
   fi
-  echo "release: RiffetProse linked"
 fi
 
 notary=()

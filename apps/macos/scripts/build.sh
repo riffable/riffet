@@ -97,13 +97,17 @@ else
   echo "note: RiffetProse.xcframework absent; building without native prose (run node scripts/build-prose.mjs --xcframework to link it)"
 fi
 
-# Confirm the native prose engine is actually linked into a built app. A release refuses an
-# incomplete package; the symbol survives normal -S stripping and the dSYM is the fallback.
+# Confirm the native prose engine is actually linked into a built app. Release builds strip symbols
+# (`STRIP_STYLE = all`) and `libriffet_prose.a` uses `strip = "symbols"`, so check the baked
+# `sourceHash` first and keep `nm` on the binary/dSYM as fallback.
 verify_prose_linked() {
   local app="$1"
   local bin="$app/Contents/MacOS/Riffet"
   if [[ "$PROSE_DISABLED" == "1" ]]; then return 0; fi
   [[ -f "$bin" ]] || { echo "error: app binary missing: $bin" >&2; exit 1; }
+  local prose_hash
+  prose_hash="$(node -e "try{const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));if(m&&m.sourceHash)process.stdout.write(m.sourceHash)}catch{}" "$REPO/bin/prose/RiffetProse.xcframework.meta.json")"
+  if [[ -n "$prose_hash" ]] && LC_ALL=C grep -qaF "$prose_hash" "$bin"; then return 0; fi
   if nm "$bin" 2>/dev/null | grep -q 'riffet_prose'; then return 0; fi
   local dsym
   dsym="$(find "$MACOS/build" -path '*/dSYMs/Riffet.app.dSYM/Contents/Resources/DWARF/Riffet' -o -path '*/Riffet.app.dSYM/Contents/Resources/DWARF/Riffet' 2>/dev/null | head -1 || true)"
