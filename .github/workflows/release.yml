@@ -207,6 +207,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Install Rust Apple targets for RiffetProse
+        run: rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
       - name: Signing keychain, notary key and Sparkle key
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
