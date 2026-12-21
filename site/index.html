@@ -127,10 +127,10 @@ nav .icon-btn svg { width: 15px; height: 15px; display: block; }
         <span class="ic" aria-hidden="true"><svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 3.2v-.2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.2"/></svg></span>
       </button>
       <div class="clients">
-        <span><a href="https://github.com/riffable/riffet/releases">macOS · Riffet.dmg</a><small data-t="upcoming"></small></span>
+        <a href="https://github.com/riffable/riffet/releases">macOS · Riffet.dmg</a>
         <span><a href="https://testflight.apple.com/join/36v3hkpB">iPhone &amp; iPad · TestFlight</a> · <button type="button" id="qr-btn" aria-expanded="false" data-t="qr"></button></span>
         <a href="https://github.com/riffable/riffet/releases">Android · APK</a>
-        <a href="https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md#english" id="wsl-link">Windows · WSL 2</a>
+        <a href="https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md" id="wsl-link">Windows · WSL 2</a>
       </div>
       <div class="qr-pop" id="qr-pop" hidden>
         <img src="assets/testflight-qr.svg" width="112" height="112" alt="TestFlight QR code">
@@ -163,7 +163,7 @@ const COPY = {
   en: {
     endH: 'Install Riffet',
     n0: 'Features', n1: 'Plugins', n2: 'Docs', lang: '中文',
-    upcoming: '(upcoming)', qr: 'QR', qrHide: 'Hide QR', qrNote: 'Scan on iPhone or iPad to open TestFlight.',
+    qr: 'QR', qrHide: 'Hide QR', qrNote: 'Scan on iPhone or iPad to open TestFlight.',
     arch: 'Architecture', releases: 'Releases', cl: 'Changelog',
     /* Act I */
     h1: 'Read agent sessions beyond the terminal',
@@ -260,7 +260,7 @@ const COPY = {
   zh: {
     endH: '安装 Riffet',
     n0: '功能', n1: '插件', n2: '文档', lang: 'EN',
-    upcoming: '（即将发布）', qr: '二维码', qrHide: '收起', qrNote: '使用 iPhone 或 iPad 扫码打开 TestFlight。',
+    qr: '二维码', qrHide: '收起', qrNote: '使用 iPhone 或 iPad 扫码打开 TestFlight。',
     arch: '架构', releases: '发布', cl: '变更记录',
     h1: '在终端之外读 Agent 会话',
     subs1: [
@@ -1874,7 +1874,7 @@ function applyCopy() {
   document.querySelectorAll('[data-t]').forEach(el => { if (C[el.dataset.t] !== undefined) el.textContent = C[el.dataset.t]; });
   document.getElementById('lang').textContent = C.lang;
   document.getElementById('mode').setAttribute('aria-label', lang === 'zh' ? '切换浅色与暗色模式' : 'Toggle light and dark mode');
-  document.getElementById('wsl-link').href = lang === 'zh' ? 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md' : 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md#english';
+  document.getElementById('wsl-link').href = lang === 'zh' ? 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.zh-CN.md' : 'https://github.com/riffable/riffet/blob/main/docs/guide/wsl.md';
   document.getElementById('cl-link').href = lang === 'zh' ? 'https://github.com/riffable/riffet/blob/main/CHANGELOG.zh-CN.md' : 'https://github.com/riffable/riffet/blob/main/CHANGELOG.md';
   const qrBtn = document.getElementById('qr-btn');
   qrBtn.textContent = qrBtn.getAttribute('aria-expanded') === 'true' ? C.qrHide : C.qr;
