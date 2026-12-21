@@ -3,175 +3,6 @@ import Observation
 import QuartzCore
 import RiffetKit
 
-/// The rows a feed hands the layout queue, read there (Kotlin objects are safe to read off the
-/// main thread; converting them is what costs).
-struct TranscriptRows {
-    var rows: [any TimelineRow] = []
-    var compact: [Bool] = []
-    var speeds: [String: SpeedTag] = [:]
-    var tokens: [String: TokenTag] = [:]
-    var turns: [TurnTick] = []
-    /// Facts about the rows the view around the transcript needs, found while reading them.
-    var flags: Set<String> = []
-    /// The row holding the running turn's footer (`TimelinePresentation.heldFooter`): the working
-    /// line goes in its place there, and is a row of its own below the rest only when this is nil.
-    var heldFooter: String?
-}
-
-/// What the transcript shows, read on the main thread from observable state. `rows` runs on the
-/// layout queue; `identity` changes whenever it would return something else.
-struct TranscriptFeed {
-    enum Older: Equatable { case idle, loading, failed }
-
-    var sessionId: String?
-    var identity: AnyObject?
-    var rows: @Sendable () -> TranscriptRows
-    var older: Older?
-    var working: WorkingSpec?
-    /// A visible compaction activity owns the progress line; its turn needs no empty footer slot.
-    var suppressesHeldFooter = false
-    var sessionWorking: Bool
-    var root: String?
-    var projectId: String?
-    /// Show "还没有消息" when there are no rows.
-    var emptyText: Bool
-    /// Show "正在启动…" when there are no rows (the session is working and has produced nothing yet).
-    var startingText = false
-    /// The origin line, shown as the first row once the start of the history is reached.
-    var lineage: LineageSpec?
-    /// The successor line, shown as the last row when this conversation was handed off.
-    var handedOff: HandedOffSpec?
-    var supportsRecovery = false
-    var failureActions: Set<String> = []
-    var blockageNoticeRunId: String?
-    var messageCheckRunId: String?
-    var messageCheckLabel: String?
-    var unconfirmedStopTarget: SessionBlockageTarget?
-    /// `AppSettings.sessionView`: the footer elements are dropped at layout, the working line's in the feed.
-    var hidden: Set<String> = []
-    /// Resolved model display labels keyed by runId, plus the conversation fallback, when `footerModel` is shown.
-    var footerModels: [String: String] = [:]
-    var fallbackFooterModel: String? = nil
-    /// What plugin commands run on this conversation's answers have answered, drawn under those answers.
-    var commandResults: [CommandResultSpec] = []
-    /// Live Agent calls initiated by this session (`GET /api/sessions/:id/calls`), plus the call currently open in `CallSplitPane`.
-    var callContext = CallRowContext()
-    /// Transient inline `/` query cards rendered at the tail of the transcript.
-    var slashCards: [SlashCardSpec] = []
-
-    func same(as other: TranscriptFeed) -> Bool {
-        unconfirmedStopTarget == other.unconfirmedStopTarget && messageCheckLabel == other.messageCheckLabel && messageCheckRunId == other.messageCheckRunId && blockageNoticeRunId == other.blockageNoticeRunId && hidden == other.hidden && footerModels == other.footerModels && fallbackFooterModel == other.fallbackFooterModel && commandResults == other.commandResults && callContext == other.callContext && slashCards == other.slashCards && supportsRecovery == other.supportsRecovery && identity === other.identity && older == other.older && sessionWorking == other.sessionWorking && root == other.root
-            && failureActions == other.failureActions && suppressesHeldFooter == other.suppressesHeldFooter
-            && emptyText == other.emptyText && startingText == other.startingText && working?.step == other.working?.step && working?.since == other.working?.since
-            && working?.speed?.label == other.working?.speed?.label && working?.tokens?.label == other.working?.tokens?.label && working?.tokens?.estimated == other.working?.tokens?.estimated && working?.stopping == other.working?.stopping && working?.progressLabel == other.working?.progressLabel
-            && working?.background == other.working?.background && (working == nil) == (other.working == nil) && lineage == other.lineage && handedOff == other.handedOff
-    }
-}
-
-/// What a finished turn can be taken back to: a new conversation from it, or its code before it ran.
-enum TurnAction {
-    case fork
-    case rewind
-}
-
-/// What the transcript's clicks reach outside it.
-struct TranscriptActions {
-    var loadOlder: () -> Void = {}
-    var retryHistory: () -> Void = {}
-    var openSubagent: ((String, String) -> Void)?
-    var quote: ((String) -> Void)?
-    /// Restores a rejected input from its own user row, rather than a persistent composer banner.
-    var restoreInput: ((Run) -> Void)?
-    var checkRun: ((Run) -> Void)?
-    var retryRun: ((Run) -> Void)?
-    var openFailureRecovery: ((String, String) -> Void)?
-    var openVisualization: (String, String, Bool) -> Void = { _, _, _ in }
-    /// A click on a path or a file link (path, line): previews it in the window the transcript is in.
-    var openFile: (String, Int?) -> Void = { _, _ in }
-    /// File location and actions for a link's context menu, resolved in the owning server/project.
-    var fileMenu: ((String) -> [NSMenuItem])?
-    /// The file a link written in the conversation's text names (`resolveFileMention`): one its tools touched.
-    var resolveFile: (String) -> String = { $0 }
-    /// Asks the server to stop a background task; false when the request failed.
-    var stopActivity: (String) async -> Bool = { _ in false }
-    /// The full text behind an activity's preview; nil when it cannot be read.
-    var activityText: (String) async -> String? = { _ in nil }
-    var referencePages: (String) async -> [String]? = { _ in nil }
-    /// Replaces a row sent as a preview (`truncated`) with all of it; false when it was whole or cannot be read.
-    var expandRow: (String) async -> Bool = { _ in false }
-    /// Fork or rewind from a finished answer's run; nil where the transcript offers neither (a subagent's).
-    var turn: ((TurnAction, String) -> Void)?
-    /// Saves, highlights and edits marks (收藏); nil where answers cannot be marked (a subagent's).
-    var mark: ((MarkCommand) -> Void)?
-    /// Opens 导出图片 for an answer or a passage; the conversation fills in where it was said.
-    var exportImage: ((ShareSource) -> Void)?
-    /// A focus that reads older pages (a saved reply) did not find its message.
-    var focusMissed: () -> Void = {}
-    /// Opens another conversation (the lineage row's parent).
-    var openSession: (String) -> Void = { _ in }
-    /// Opens the conversation's session info (the background line).
-    var openSessionInfo: () -> Void = {}
-    /// The plugin commands an answer's menu offers, with the glyph of each; empty where answers take none.
-    var messageCommands: [(title: String, symbol: String, id: String)] = []
-    /// Runs a message command on an answer (command id, answer text, run id).
-    var runMessageCommand: (String, String, String?) -> Void = { _, _, _ in }
-    /// Closes the result of a message command, by its id.
-    var dismissCommandResult: (String) -> Void = { _ in }
-    /// Runs a failed message command again, by its result id.
-    var retryCommandResult: (String) -> Void = { _ in }
-    /// Opens model settings for a message command (`use`: Auxiliary models, otherwise Quick chat).
-    var chooseCommandModel: (Bool) -> Void = { _ in }
-    /// Opens an `agent_call` / `agent_wait` target in `CallSplitPane` (or full-page on narrow windows).
-    var openCall: (String) -> Void = { _ in }
-    /// Dismisses a transient inline `/` query card by id.
-    var dismissSlashCard: (String) -> Void = { _ in }
-    /// Retries a failed inline `/` query card by id.
-    var retrySlashCard: (String) -> Void = { _ in }
-    /// Runs a follow-up slash command from an inline `/` card (such as `/compact`).
-    var runSlashCommand: (String) -> Void = { _ in }
-}
-
-/// Where the transcript scrolls next: a search hit's event, or a saved reply's message.
-struct TranscriptFocus: Equatable {
-    /// The conversation it is for; a transcript of another one (still on screen while the switch
-    /// lands) leaves it alone. Nil for whichever is open.
-    var sessionId: String?
-    var sequence: Int64?
-    /// Native ids of the message, matched before the sequence.
-    var messageIds: [String] = []
-    /// A highlight's words: the transcript scrolls to them rather than to the whole answer.
-    var quote: MarkQuote?
-    /// Read older pages until the message is loaded (up to `TranscriptController.focusPageLimit`);
-    /// otherwise the nearest loaded row is taken.
-    var exact = false
-    /// Repeating the same focus scrolls again.
-    var token = UUID()
-}
-
-/// Where a focus is in the loaded transcript.
-enum TranscriptFocusMatch {
-    /// The row, and the item inside it when the row is a process block (a picture, a tool call).
-    case row(String, item: String?)
-    /// Older than the loaded part: read another page.
-    case older
-}
-
-/// The transcript's scroll state for the SwiftUI around it (turn rail, back-to-bottom button).
-@MainActor
-@Observable
-final class TranscriptScrollState {
-    var atBottom = true
-    var activeTurn = 0
-    var turns: [TurnTick] = []
-    var hasRows = false
-    /// The conversation whose list owns this state.
-    var sessionId: String?
-    /// The first rows are on screen.
-    var loaded = false
-    var flags: Set<String> = []
-    @ObservationIgnored weak var controller: TranscriptController?
-}
-
 /// The conversation transcript in AppKit: an `NSTableView` whose rows are laid out on a background
 /// queue (`RowBuilder`) and only placed on the main thread. Rows keep their layout until their
 /// content, width, style or the reader's disclosures change; a streamed chunk re-lays out the row it
@@ -199,7 +30,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         return visible.reversed().lazy.compactMap(\.controller).first { $0.view.window === window && (includingCovered || !$0.covered) }
     }
 
-    private struct LayoutKey: Equatable {
+    struct LayoutKey: Equatable {
         let source: ObjectIdentifier?
         let width: CGFloat
         let style: String
@@ -218,7 +49,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         let callStateKey: String?
     }
 
-    private final class Entry: @unchecked Sendable {
+    final class Entry: @unchecked Sendable {
         let key: String
         let source: RowSource
         let identity: AnyObject?
@@ -275,18 +106,18 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     }
     private let feedProvider: @MainActor () -> TranscriptFeed?
 
-    private let scrollView = TranscriptScrollView()
-    private let table = TranscriptTable()
+    let scrollView = TranscriptScrollView()
+    let table = TranscriptTable()
     private let layoutWorker = TranscriptLayoutWorker()
     private let toolMemo = ToolPresentationMemo()
-    private var entries: [Entry] = []
-    private var feed: TranscriptFeed?
-    private var style: TranscriptStyle
+    var entries: [Entry] = []
+    var feed: TranscriptFeed?
+    var style: TranscriptStyle
     private var building = false
     private var dirty = false
     private var deferredBuild = false
     private var deferredBuildTimer: DispatchWorkItem?
-    private var revealed = false
+    var revealed = false
     /// Set a moment after the first reveal; see [prefetchWhenIdle].
     private var idle = false
     private var following = true
@@ -296,33 +127,34 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     private var programmatic = false
     private var lastWidth: CGFloat = 0
     private var refresh: [String: Int] = [:]
-    private var clock: Timer?
+    var clock: Timer?
     private var observers: [NSObjectProtocol] = []
-    private var benchTail: (any TimelineRow)?
+    var benchTail: (any TimelineRow)?
     private var pendingFocus: TranscriptFocus?
     private var focusProvider: (@MainActor () -> TranscriptFocus?)?
     private var focusHandled: UUID?
     /// 会话内查找: its state read inside the observation, and how a hit's key maps to a row here.
     var findProvider: (@MainActor () -> FindState?)?
     var findRow: ((String) -> (row: String, item: String?)?)?
-    private var findHandled: Int64 = 0
-    private var pendingFind: FindTarget?
+    var findHandled: Int64 = 0
+    var pendingFind: FindTarget?
     /// The occurrence on show, held until the next target or the end of find.
-    private var findShown: (row: String, nth: Int, needle: String)?
+    var findShown: (row: String, nth: Int, needle: String)?
     /// The row find landed on without marking words in it (a folded tool's command, several items
     /// in one row): tinted until the next step or the end of find, as marked words stay.
-    private var findHeld: String?
+    var findHeld: String?
+    var findNeedle = ""
     /// Older pages read for the pending focus.
     private var focusPages = 0
     /// Holds a focused row in place while the transcript settles (`settle(on:quote:)`).
     private var settleTimer: Timer?
     /// The conversation's marks (收藏), read inside the observation like the feed.
     var marksProvider: (@MainActor () -> [Mark])?
-    private let markIndex = TranscriptMarkIndex()
+    let markIndex = TranscriptMarkIndex()
     private var turnKeys: [String: Int] = [:]
     /// The turn rail, back-to-bottom button and width handle (off for a subagent's transcript).
     var showsChrome = true
-    private let rail = TurnRailView()
+    let rail = TurnRailView()
     /// The overview column carries the turn navigation, so the rail is not drawn as well.
     var railHidden = false {
         didSet { if railHidden != oldValue { layoutChrome() } }
@@ -341,18 +173,18 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             layoutBottomChrome()
         }
     }
-    private let chapters = ChapterNavigationView()
-    private let chapterClip = ChapterNavigationClipView()
-    private var chapterRowKey: String?
-    private var chapterRowIndex: Int?
+    let chapters = ChapterNavigationView()
+    let chapterClip = ChapterNavigationClipView()
+    var chapterRowKey: String?
+    var chapterRowIndex: Int?
     private var chapterActive = 0
     private var chapterNavigationEnabled = true
     private let preview = TurnPreviewView()
-    private let back = BackToBottomView()
-    private let interactionPill = InteractionPillView()
-    private let handle = WidthHandleView()
+    let back = BackToBottomView()
+    let interactionPill = InteractionPillView()
+    let handle = WidthHandleView()
     private var interactionModel: HostedInteractionModel?
-    private var interactionHost: TranscriptInteractionCell?
+    var interactionHost: TranscriptInteractionCell?
     private var hasInteraction = false
     private var interactionId: String?
     private var interactionRevision: String?
@@ -364,6 +196,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// reading, and applied once, when the first rows go on screen.
     private let memory: TranscriptMemory?
     private var pendingRestore: TranscriptMemory.Anchor?
+    weak var hoverTarget: (NSView & HoverTarget)?
+    var cursorShown: NSCursor?
+    var hoveredRow: String?
+    var restingRow: String?
+    var restTimer: Timer?
+    var tipOwner: (view: NSView, text: String, id: UUID)?
 
     init(ui: TranscriptUIStore, scrollState: TranscriptScrollState, feed: @escaping @MainActor () -> TranscriptFeed?, focus: (@MainActor () -> TranscriptFocus?)? = nil, memory: TranscriptMemory? = nil) {
         self.ui = ui
@@ -648,7 +486,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         scrolled()
     }
 
-    private func layoutChrome() {
+    func layoutChrome() {
         let bounds = view.bounds
         guard showsChrome, bounds.width > 0 else { return }
         let readableHeight = max(0, bounds.height - bottomInset)
@@ -862,7 +700,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
 
     // MARK: Building
 
-    private func requestBuild(immediate: Bool = false) {
+    func requestBuild(immediate: Bool = false) {
         guard feed != nil else { return }
         if !immediate, userScrolling, revealed, !entries.isEmpty, pendingFocus == nil, pendingFind == nil {
             deferredBuild = true
@@ -1351,222 +1189,6 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         cell.rowHovered = entry.key == hoveredRow
     }
 
-    // MARK: Marks
-
-    private static func assistant(_ entry: Entry) -> TimelineItemAssistant? {
-        guard case let .timeline(row, _, _) = entry.source, let single = row as? TimelineRowSingle else { return nil }
-        return single.item as? TimelineItemAssistant
-    }
-
-    private func rowMarks(_ entry: Entry, layout: RowLayout) -> RowMarks {
-        var result = markIndex.isEmpty ? RowMarks.none : markIndex.rowMarks(key: entry.key, item: Self.assistant(entry), layout: layout)
-        if let shown = findShown, shown.row == entry.key {
-            let text = RowText(layout)
-            if let range = Self.occurrence(shown.nth, of: shown.needle, in: text.text) {
-                for (block, local) in text.pieces(range) {
-                    result.highlights[block.fragment, default: [:]][block.cell, default: []].append(TextHighlight(range: local, color: .yellow, markId: "", find: true))
-                }
-            }
-        }
-        return result
-    }
-
-    // MARK: Find
-
-    /// The item key of the topmost row on screen, in the key space of the hits; nil when none is shown.
-    func topItemKey() -> String? {
-        guard let row = table.rows(in: scrollView.contentView.bounds).location as Int?, row != NSNotFound, row < entries.count,
-              table.rows(in: scrollView.contentView.bounds).length > 0,
-              case let .timeline(source, _, _) = entries[row].source else { return nil }
-        if let process = source as? TimelineRowProcess { return process.items.first?.key }
-        if let trigger = source as? TimelineRowTrigger { return trigger.notices.first?.key }
-        return entries[row].key
-    }
-
-    private static func occurrence(_ nth: Int, of needle: String, in text: NSString) -> NSRange? {
-        guard !needle.isEmpty else { return nil }
-        var search = NSRange(location: 0, length: text.length)
-        var count = 0
-        while search.length > 0 {
-            let found = text.range(of: needle, options: [.caseInsensitive], range: search)
-            guard found.location != NSNotFound else { return nil }
-            if count == nth { return found }
-            count += 1
-            let next = NSMaxRange(found)
-            search = NSRange(location: next, length: text.length - next)
-        }
-        return nil
-    }
-
-    /// The words of the occurrence on show as a quote, so the scroll reuses [quoteRect].
-    private func findQuote(row index: Int, nth: Int, needle: String) -> MarkQuote? {
-        guard let layout = entries[index].layout else { return nil }
-        let text = RowText(layout)
-        guard let range = Self.occurrence(nth, of: needle, in: text.text) else { return nil }
-        return MarkQuote(exact: text.text.substring(with: range), prefix: "", suffix: "", start: KotlinInt(int: Int32(range.location)), end: KotlinInt(int: Int32(NSMaxRange(range))))
-    }
-
-    /// Takes what find asks of the transcript: a new target to scroll to, or the end of it.
-    private func applyFind(_ state: FindState?) {
-        guard let state, state.open, !state.needle.isEmpty else {
-            pendingFind = nil
-            if findShown != nil || findHeld != nil {
-                findShown = nil
-                findHeld = nil
-                refreshMarks()
-            }
-            return
-        }
-        if let shown = findShown, shown.needle != state.needle {
-            findShown = nil
-            findHeld = nil
-            refreshMarks()
-        }
-        guard let target = state.target, target.request != findHandled else { return }
-        findHandled = target.request
-        pendingFind = target
-        findNeedle = state.needle
-        landFind()
-    }
-
-    private var findNeedle = ""
-
-    /// Scrolls to the pending target once its row is among the rows held, then highlights it.
-    private func landFind() {
-        guard let target = pendingFind, revealed, let found = findRow?(target.key),
-              entries.contains(where: { $0.key == found.row }) else { return }
-        pendingFind = nil
-        let nth = Int(target.nth), needle = findNeedle
-        // [nth] counts within the target item. A row holding several items (a process, a batch of
-        // notices) runs their texts together, where that nth could be an earlier item's: the item
-        // flashes instead of the wrong words being marked.
-        guard found.item == nil else {
-            findShown = nil
-            findHeld = found.row
-            refreshMarks()
-            settle(on: found.row, item: found.item, quote: nil)
-            return
-        }
-        findShown = (found.row, nth, needle)
-        let index = entries.firstIndex(where: { $0.key == found.row })
-        findHeld = index.flatMap { findQuote(row: $0, nth: nth, needle: needle) } == nil ? found.row : nil
-        refreshMarks()
-        settle(on: found.row, item: nil, quote: nil, find: (nth, needle))
-    }
-
-    /// The marks changed: every row view the table holds shows the new ones.
-    private func refreshMarks() {
-        table.enumerateAvailableRowViews { rowView, row in
-            guard row < entries.count, let layout = entries[row].layout,
-                  let cell = rowView.view(atColumn: 0) as? TranscriptCell else { return }
-            cell.applyMarks(rowMarks(entries[row], layout: layout))
-            cell.holdTint(entries[row].key == findHeld)
-        }
-    }
-
-    /// What the menu of row [key] needs to mark its answer; nil for a row that is not a finished
-    /// answer, or where the transcript does not mark.
-    /// What the menu of fragment [index] of row [key] needs to save the picture or file its process
-    /// item shows; nil outside a process item, or where the transcript does not mark.
-    func assetContext(row key: String, fragment index: Int) -> (item: any TimelineItem, marks: [Mark], perform: (MarkCommand) -> Void)? {
-        guard let perform = actions.mark, let entry = entries.first(where: { $0.key == key }), let layout = entry.layout,
-              let span = layout.items.first(where: { $0.fragments.contains(index) }), MarksStore.markable(span.item) else { return nil }
-        return (span.item, markIndex.marks(for: span.item), perform)
-    }
-
-    func markContext(row key: String) -> TranscriptMarkContext? {
-        guard let perform = actions.mark, let entry = entries.first(where: { $0.key == key }),
-              let item = Self.assistant(entry), MarksStore.markable(item) else { return nil }
-        return TranscriptMarkContext(item: item, marks: markIndex.marks(for: item), perform: perform)
-    }
-
-    /// The finished answer of row [key] for 导出为图片, with the question that started its turn when
-    /// that is loaded; nil for any other row, or where the transcript does not export.
-    func shareAnswer(row key: String) -> ShareSource? {
-        guard let entry = entries.first(where: { $0.key == key }) else { return nil }
-        if let item = Self.assistant(entry), MarksStore.markable(item) {
-            return shareSource(row: key, kind: .message, text: item.text)
-        }
-        // A turn without a final answer keeps its prose on the process or result carrying its footer.
-        if case let .timeline(row, _, _) = entry.source,
-           let answer = (row as? TimelineRowSingle)?.answerText ?? (row as? TimelineRowProcess)?.answerText, !answer.isEmpty {
-            return shareSource(row: key, kind: .message, text: answer)
-        }
-        return nil
-    }
-
-    /// [text] of row [key] for 导出图片, dated by the row's message or, in a process block, by the
-    /// turn it ended.
-    func shareSource(row key: String, kind: ShareSource.Kind, text: String) -> ShareSource? {
-        guard actions.exportImage != nil, let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
-        var at: Date?
-        if case let .timeline(row, _, _) = entries[index].source {
-            if let single = row as? TimelineRowSingle { at = ServerTime.date(single.item.event.createdAt) }
-            else if let process = row as? TimelineRowProcess { at = process.endedAt.flatMap(ServerTime.date) }
-        }
-        var runId: String?
-        var fullText: String?
-        if case let .timeline(row, _, _) = entries[index].source {
-            let turnKey = (row as? TimelineRowSingle)?.turnKey ?? (row as? TimelineRowProcess)?.turnKey
-            runId = turnKey.flatMap { runIdFromTurnKey(turnKey: $0) }
-            if kind == .span { fullText = Self.assistant(entries[index])?.text ?? Self.answer(of: row)?.text }
-        }
-        var question: String?
-        if kind == .message {
-            for entry in entries[..<index].reversed() {
-                guard case let .timeline(row, _, _) = entry.source, let single = row as? TimelineRowSingle,
-                      let user = single.item as? TimelineItemUser else { continue }
-                question = user.text
-                break
-            }
-        }
-        return ShareSource(kind: kind, text: text, projectId: feed?.projectId, at: at, fullText: fullText, runId: runId, prompt: { [question] in (question, nil) })
-    }
-
-    /// The settled answer of [row] and its run: what a plugin command runs on and a result is matched by.
-    nonisolated static func answer(of row: any TimelineRow) -> (text: String, runId: String?)? {
-        switch onEnum(of: row) {
-        case let .single(single):
-            guard single.settled, !(single.item is TimelineItemUser) else { return nil }
-            let text = single.answerText ?? (single.item as? TimelineItemAssistant)?.text
-            return text.map { ($0, runIdFromTurnKey(turnKey: single.turnKey)) }
-        case let .process(process):
-            guard process.settled, let text = process.answerText else { return nil }
-            return (text, runIdFromTurnKey(turnKey: process.turnKey))
-        default:
-            return nil
-        }
-    }
-
-    /// Runs the message command [id] on the answer of row [key], when it has one a command can take.
-    func runMessageCommand(_ id: String, row key: String) {
-        guard let entry = entries.first(where: { $0.key == key }), case let .timeline(row, _, _) = entry.source,
-              let answer = Self.answer(of: row) else { return }
-        actions.runMessageCommand(id, answer.text, answer.runId)
-    }
-
-    /// Whether the answer of row [key] can take a message command: settled, not empty, within the budget.
-    func takesMessageCommands(row key: String) -> Bool {
-        guard !actions.messageCommands.isEmpty, let entry = entries.first(where: { $0.key == key }), case let .timeline(row, _, _) = entry.source,
-              let answer = Self.answer(of: row) else { return false }
-        return !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answer.text.utf16.count <= Int(BudgetsKt.PLUGIN_COMMAND_BUDGET_MESSAGE_CHARS)
-    }
-
-    /// Opens 导出图片 once the menu that asked for it has closed.
-    func exportImage(_ source: ShareSource) {
-        DispatchQueue.main.async { [weak self] in self?.actions.exportImage?(source) }
-    }
-
-    func restoreInput(row key: String) -> (() -> Void)? {
-        guard let restore = actions.restoreInput,
-              let entry = entries.first(where: { $0.key == key }),
-              case let .timeline(row, _, _) = entry.source,
-              let single = row as? TimelineRowSingle, let user = single.item as? TimelineItemUser,
-              let run = user.run, SessionComposerKt.canRestoreUnsentMessage(run: run),
-              user.failureShown || TimelineFormatKt.presentSendFailure(run: run) == nil else { return nil }
-        return { restore(run) }
-    }
-
     private func noteHeight(of key: String) {
         guard let index = entries.firstIndex(where: { $0.key == key }) else { return }
         let anchor = captureAnchor()
@@ -1605,7 +1227,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         return (rows.location..<NSMaxRange(rows)).map { entries[$0].key }
     }
 
-    private func visibleCells() -> [TranscriptCell] {
+    func visibleCells() -> [TranscriptCell] {
         let rows = table.rows(in: scrollView.contentView.bounds)
         guard rows.length > 0 else { return [] }
         return (rows.location..<NSMaxRange(rows)).compactMap { table.view(atColumn: 0, row: $0, makeIfNecessary: false) as? TranscriptCell }
@@ -2085,7 +1707,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// around it settle: rows above are measured and older pages land after the first placement, and
     /// each moves the content under a fixed scroll offset. A short target is centred; a tall one
     /// starts near the top, so its beginning is what the reader sees. Scrolling by hand ends it.
-    private func settle(on key: String, item: String?, quote: MarkQuote?, chapter: String? = nil, find: (nth: Int, needle: String)? = nil) {
+    func settle(on key: String, item: String?, quote: MarkQuote?, chapter: String? = nil, find: (nth: Int, needle: String)? = nil) {
         settleTimer?.invalidate()
         settleTimer = nil
         following = false
@@ -2180,339 +1802,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     /// Where [focus] is among the loaded rows (`TimelineGrouping.rowOfItem`); nil until the rows are there.
     var focusRowKey: (TranscriptFocus) -> TranscriptFocusMatch? = { _ in nil }
 
-    // MARK: Hover and clock
-
     override func mouseMoved(with event: NSEvent) { updateHover(event.locationInWindow, moved: true) }
     override func mouseEntered(with event: NSEvent) { updateHover(event.locationInWindow, moved: true) }
-    override func mouseExited(with event: NSEvent) {
-        updateChapterEmphasis()
-        setHoverTarget(nil)
-        showTip(nil, for: nil)
-        restFooter(on: nil, moved: true)
-        if let shown = cursorShown, shown !== NSCursor.arrow { NSCursor.arrow.set() }
-        cursorShown = nil
-    }
-
-    private weak var hoverTarget: (NSView & HoverTarget)?
-    private var cursorShown: NSCursor?
-
-    /// Hover for the fragment under the pointer, from the list's one tracking area.
-    /// The cursor changes only when the pointer moves: setting it is expensive
-    /// with a customised system pointer, and content scrolling under a still pointer needs none.
-    private func updateHover(_ location: NSPoint?, moved: Bool = false) {
-        guard !covered else {
-            setHoverTarget(nil)
-            restFooter(on: nil, moved: true)
-            showTip(nil, for: nil)
-            cursorShown = nil
-            return
-        }
-        updateChapterEmphasis(location)
-        guard let window = view.window else { return setHoverTarget(nil) }
-        let point = location ?? window.mouseLocationOutsideOfEventStream
-        let localInView = view.convert(point, from: nil)
-        guard scrollView.bounds.contains(scrollView.convert(point, from: nil)), let superview = table.superview else {
-            setHoverTarget(nil)
-            restFooter(on: nil, moved: true)
-            return
-        }
-        // Floating overlays above the transcript (composer dock + anchored overlays at the bottom,
-        // plus our own chrome subviews) own the pointer over their region. Check their bounds
-        // directly instead of walking the full SwiftUI window tree on every scroll frame.
-        let overlayTop = view.bounds.height - bottomInset - aboveOverlayHeight
-        let overBottomOverlay = (bottomInset + aboveOverlayHeight) > 0 && localInView.y >= overlayTop
-        let overChrome = showsChrome && (
-            (back.shown && back.frame.contains(localInView))
-                || (interactionPill.shown && interactionPill.frame.contains(localInView))
-                || (!rail.isHidden && rail.alphaValue > 0.01 && rail.frame.contains(localInView))
-                || (!handle.isHidden && handle.frame.contains(localInView))
-                || (!chapters.isHidden && chapterClip.frame.contains(localInView) && chapters.bounds.contains(chapters.convert(point, from: nil)))
-        )
-        // Top floating notices / FindBar live near the top edge; only check window hit-test there on pointer move.
-        let overTopOverlay = moved && (localInView.y < 140 || findProvider?() != nil) && {
-            guard let contentView = window.contentView,
-                  let topHit = contentView.hitTest(contentView.convert(point, from: nil)) else { return false }
-            return !topHit.isDescendant(of: scrollView)
-        }()
-        if overBottomOverlay || overChrome || overTopOverlay {
-            setHoverTarget(nil)
-            restFooter(on: nil, moved: true)
-            showTip(nil, for: nil)
-            cursorShown = nil
-            return
-        }
-        // Single table hit-test, walked once to detect the interaction host, hover target and tooltip.
-        let hitView = table.hitTest(superview.convert(point, from: nil))
-        if let host = interactionHost, let hitView, hitView.isDescendant(of: host) {
-            setHoverTarget(nil)
-            restFooter(on: nil, moved: true)
-            showTip(nil, for: nil)
-            cursorShown = nil
-            return
-        }
-        restFooter(on: footerKey(at: point), moved: moved)
-        var target: (NSView & HoverTarget)?
-        var help: String?
-        var helpView: NSView?
-        var cursorView = hitView
-        while let current = cursorView, current !== table {
-            if target == nil, let candidate = current as? (NSView & HoverTarget) {
-                target = candidate
-            }
-            if moved, help == nil, let fragmentHelp = (current as? FragmentView)?.help {
-                help = fragmentHelp
-                helpView = current
-            }
-            if target != nil && (!moved || help != nil) { break }
-            cursorView = current.superview
-        }
-        setHoverTarget(target)
-        guard moved else { return }
-        // Only on pointer moves: changing the tooltip re-sets the cursor, too costly while scrolling.
-        showTip(help, for: helpView)
-        let cursor = target.map { $0.cursor(at: $0.convert(point, from: nil)) } ?? .arrow
-        if cursor !== cursorShown {
-            cursor.set()
-            cursorShown = cursor
-        }
-    }
-
-    /// A footer's invisible padding may cross into the next row's gap. Check only nearby,
-    /// already materialised cells, keeping the current target when padded regions overlap.
-    private func footerKey(at windowPoint: NSPoint) -> String? {
-        let point = table.convert(windowPoint, from: nil)
-        let above = style.rhythm.footerHoverPadding
-        let below = style.rhythm.block
-        let rows = table.rows(in: CGRect(x: table.bounds.minX, y: point.y - below, width: table.bounds.width, height: above + below))
-        guard rows.location != NSNotFound, rows.length > 0, rows.location < entries.count else { return nil }
-        let end = rows.location + min(rows.length, entries.count - rows.location)
-        var first: String?
-        var resting: String?
-        for row in rows.location..<end {
-            guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell,
-                  cell.showsFooter(at: windowPoint) else { continue }
-            let key = entries[row].key
-            if key == hoveredRow { return key }
-            if key == restingRow { resting = key }
-            if first == nil { first = key }
-        }
-        return resting ?? first
-    }
-
-    /// The prose, its navigation and their narrow connecting gutter are one hover region.
-    private func updateChapterEmphasis(_ location: NSPoint? = nil) {
-        guard let window = view.window, let key = chapters.ownerKey, key == chapterRowKey,
-              let index = chapterRowIndex, entries.indices.contains(index), entries[index].key == key,
-              let body = entries[index].layout?.answerBody,
-              let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? TranscriptCell else {
-            chapters.emphasized = false
-            return
-        }
-        let prose = view.convert(body, from: cell)
-        let navigation = view.convert(chapters.bounds, from: chapters)
-        let region = prose.union(navigation).intersection(view.convert(scrollView.contentView.bounds, from: scrollView.contentView))
-        let point = view.convert(location ?? window.mouseLocationOutsideOfEventStream, from: nil)
-        chapters.emphasized = region.contains(point)
-    }
-
-    /// The row under the pointer shows its message footer; the others keep it hidden.
-    private var hoveredRow: String?
-
-    /// The footer the pointer is on, until it has rested there long enough to show.
-    private var restingRow: String?
-    private var restTimer: Timer?
-    /// How long the pointer stays still on a footer's line before its time and actions appear.
-    private static let footerRest: TimeInterval = 0.15
-
-    /// A footer shows once the pointer has rested on its line for `footerRest`, and hides as soon
-    /// as the pointer leaves it. Moving along the line starts the wait again; scrolling does not.
-    private func restFooter(on key: String?, moved: Bool) {
-        guard let key else {
-            restTimer?.invalidate()
-            restTimer = nil
-            restingRow = nil
-            setHoveredRow(nil)
-            return
-        }
-        if key == hoveredRow { return }
-        if hoveredRow != nil { setHoveredRow(nil) }
-        if key == restingRow, !moved { return }
-        restingRow = key
-        restTimer?.invalidate()
-        restTimer = Timer.scheduledTimer(withTimeInterval: Self.footerRest, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.restingRow == key else { return }
-                self.restingRow = nil
-                self.restTimer = nil
-                self.setHoveredRow(key)
-            }
-        }
-    }
-
-    private func setHoveredRow(_ key: String?) {
-        guard key != hoveredRow else { return }
-        hoveredRow = key
-        for cell in visibleCells() { cell.rowHovered = cell.key == key }
-    }
-
-    /// The newest row keeps its footer on screen: its time, speed and copy are what one reaches for.
-    private func pinsFooter(_ row: Int) -> Bool {
-        row == entries.lastIndex { $0.key != "§bottom" && $0.key != "§interaction" }
-    }
-
-    /// The fragment under the pointer whose tooltip is up (or waiting to show), with its words.
-    private var tipOwner: (view: NSView, text: String, id: UUID)?
-
-    /// The app's tooltip for a fragment (`FragmentView.help`); one tracking area serves the list.
-    private func showTip(_ text: String?, for view: NSView?) {
-        if let owner = tipOwner, owner.view !== view || owner.text != text {
-            TipCenter.shared.leave(owner.id)
-            tipOwner = nil
-        }
-        guard let text, let view, let window = view.window else { return }
-        let owner = tipOwner ?? (view, text, UUID())
-        tipOwner = owner
-        TipCenter.shared.hover(owner.id, content: TipContent(text), anchor: window.convertToScreen(view.convert(view.bounds, to: nil)))
-    }
-
-    /// A relayout hands the row's views to other fragments: the view under the pointer may now be
-    /// another one, and the one that was lit may show something else.
-    private func rehover() {
-        let previous = hoverTarget
-        hoverTarget = nil
-        updateHover(nil)
-        if let previous, previous !== hoverTarget { previous.setHovered(false) }
-    }
-
-    private func setHoverTarget(_ target: (NSView & HoverTarget)?) {
-        guard target !== hoverTarget else { return }
-        hoverTarget?.setHovered(false)
-        target?.setHovered(true)
-        hoverTarget = target
-    }
-
-    private func updateClock() {
-        let needed = entries.contains { $0.layout?.ticking == true }
-        if needed, clock == nil {
-            clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.visibleCells().forEach { $0.tick() } }
-            }
-        } else if !needed {
-            clock?.invalidate()
-            clock = nil
-        }
-    }
-
-    // MARK: Bench
-
-    func debugDump() -> String {
-        var out = "clip=\(scrollView.contentView.bounds) table=\(table.frame.size) rows=\(entries.count)\n"
-        let visible = table.rows(in: scrollView.contentView.bounds)
-        for row in max(0, min(visible.location, entries.count - 4))..<entries.count {
-            let entry = entries[row]
-            let rect = table.rect(ofRow: row)
-            let rowView = table.rowView(atRow: row, makeIfNecessary: false)
-            let misplaced = rowView.map { abs($0.frame.minY - rect.minY) > 0.5 || abs($0.frame.height - rect.height) > 0.5 } ?? false
-            out += "\(misplaced ? "!! " : "")row \(row) key=\(entry.key.prefix(60)) entryH=\(entry.height) layoutH=\(entry.layout?.height ?? -1) rect=\(rect) rowView=\(rowView?.frame ?? .zero)\n"
-            if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell {
-                out += "  cell frame=\(cell.frame) subviews=\(cell.subviews.count) \(cell.debugShown)\n"
-            }
-            for (i, f) in (entry.layout?.fragments ?? []).enumerated().suffix(12) {
-                out += "  f\(i) \(String(describing: f.kind).prefix(60)) \(f.frame)\n"
-            }
-        }
-        return out
-    }
-
-    fileprivate var benchRevealed: Bool { revealed }
-    fileprivate var benchRows: Int { entries.count }
-
-    /// The [index]th disclosure counted from the end, scrolled into view.
-    fileprivate func benchDisclosure(_ index: Int) -> (String, TranscriptAction)? {
-        var found: [(String, TranscriptAction)] = []
-        for entry in entries.reversed() {
-            for fragment in entry.layout?.fragments ?? [] {
-                guard case let .disclosure(spec) = fragment.kind else { continue }
-                switch spec.action {
-                case .toggleProcess, .toggle: found.append((entry.key, spec.action))
-                default: continue
-                }
-            }
-            if found.count > index { break }
-        }
-        guard found.indices.contains(index) else { return nil }
-        let (key, action) = found[index]
-        scroll(to: key, center: false, animated: false)
-        return (key, action)
-    }
-
-    fileprivate func benchSetTail(_ tail: (any TimelineRow)?) {
-        benchTail = tail
-        requestBuild()
-    }
-
-    fileprivate var benchEvent: ProjectedEvent? {
-        for entry in entries.reversed() {
-            if case let .timeline(row, _, _) = entry.source, let single = row as? TimelineRowSingle { return single.item.event }
-        }
-        return nil
-    }
-}
-
-extension TranscriptController: TranscriptBenchTarget {
-    var benchSessionId: String? { feed?.sessionId }
-    var benchScrollView: NSScrollView? { scrollView }
-    var benchReady: Bool { benchRevealed && benchRows > 0 }
-    var benchRowCount: Int { benchRows }
-
-    func benchToggle(_ index: Int) -> Bool {
-        guard let (key, action) = benchDisclosure(index) else { return false }
-        perform(action, row: key)
-        return true
-    }
-
-    func benchStream(text: String, chunk: Int, interval: Double) async {
-        guard let event = benchEvent else { return }
-        var end = text.startIndex
-        while end < text.endIndex {
-            end = text.index(end, offsetBy: chunk, limitedBy: text.endIndex) ?? text.endIndex
-            let item = TimelineItemAssistant(key: "bench-stream", text: String(text[..<end]), event: event, phase: nil)
-            let settled = end == text.endIndex
-            benchSetTail(TimelineRowSingle(key: "bench-stream", item: item, turnKey: "bench-stream", settled: settled, footer: settled ? .shown : .held, answerText: nil, stopped: false))
-            try? await Task.sleep(for: .seconds(interval))
-        }
-        try? await Task.sleep(for: .milliseconds(300))
-        benchSetTail(nil)
-    }
-}
-
-/// Holds the transcript and reports what the controller must react to.
-final class TranscriptRootView: NSView {
-    var onAppearanceChange: (() -> Void)?
-    var onLayout: (() -> Void)?
-
-    override var isFlipped: Bool { true }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        onAppearanceChange?()
-    }
-
-    override func layout() {
-        super.layout()
-        onLayout?()
-    }
-}
-
-final class TranscriptScrollView: NSScrollView {
-    var onWheel: ((NSEvent) -> Void)?
-
-    override func scrollWheel(with event: NSEvent) {
-        onWheel?(event)
-        super.scrollWheel(with: event)
-    }
-}
-
-final class TranscriptTable: NSTableView {
-    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+    override func mouseExited(with event: NSEvent) { handleMouseExited() }
 }
