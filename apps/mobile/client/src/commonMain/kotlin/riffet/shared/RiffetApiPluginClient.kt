@@ -1,10 +1,14 @@
 package riffet.shared
 
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.contentLength
+import io.ktor.http.contentType
 import io.ktor.utils.io.readAvailable
 import kotlinx.serialization.Serializable
+import riffet.contracts.PLUGIN_PACKAGE_BUDGET_ICON_BYTES
 import riffet.i18n.L10n
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -12,7 +16,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import riffet.contracts.RiffetJson
-import riffet.contracts.PLUGIN_PACKAGE_BUDGET_ICON_BYTES
 
 // RiffetApi endpoints for plugin UI on the phones and the Mac (docs/design/plugin-clients.md §5.1): approvals, the
 // plugin page with subpages, and icon paths. Which kinds and views the server returns follows the capability header
@@ -131,6 +134,22 @@ suspend fun RiffetApi.agentIconPaths(agentId: String): IconPaths? = iconPaths("/
 @Throws(Exception::class)
 suspend fun RiffetApi.viewIconPaths(viewId: String): IconPaths? = iconPaths("/api/view-icons/${viewId.enc()}")
 
+/**
+ * A plugin's declared package icon SVG (`GET /api/plugin-icons/:id?v=<version>`); null when absent (404),
+ * not an SVG, or larger than [PLUGIN_PACKAGE_BUDGET_ICON_BYTES].
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.pluginIconSvg(pluginId: String, version: String? = null): ByteArray? = try {
+    val query = if (version.isNullOrEmpty()) emptyList() else listOf("v" to version)
+    streamGet("/api/plugin-icons/${pluginId.enc()}", query) { response ->
+        val type = response.contentType()
+        if (type != null && !type.match(ContentType.Image.SVG)) return@streamGet null
+        readBoundedBytes(response, PLUGIN_PACKAGE_BUDGET_ICON_BYTES)
+    }
+} catch (error: RiffetHttpException) {
+    if (error.status == 404) null else throw error
+}
+
 private suspend fun RiffetApi.iconPaths(path: String): IconPaths? = try {
     get(path, listOf("format" to "paths")).decode<IconPaths>()
 } catch (error: RiffetHttpException) {
@@ -223,20 +242,24 @@ suspend fun RiffetApi.pluginIcon(pluginId: String, version: String): ByteArray =
 
 private suspend fun RiffetApi.pluginAsset(path: String, query: List<Pair<String, String>>, maxBytes: Long): ByteArray =
     streamGet(path, query) { response ->
-        val declared = response.contentLength()
-        if (declared != null && declared !in 0..maxBytes) error("Plugin file exceeds $maxBytes bytes")
-        val channel = response.bodyAsChannel()
-        val buffer = ByteArray(16 * 1024)
-        var out = ByteArray(declared?.toInt()?.coerceAtLeast(0) ?: minOf(maxBytes, 64 * 1024L).toInt())
-        var size = 0
-        while (true) {
-            val read = channel.readAvailable(buffer, 0, buffer.size)
-            if (read < 0) break
-            if (read == 0) continue
-            if (size.toLong() + read > maxBytes) error("Plugin file exceeds $maxBytes bytes")
-            if (size + read > out.size) out = out.copyOf(maxOf(minOf(out.size.toLong() * 2, maxBytes).toInt(), size + read))
-            buffer.copyInto(out, size, 0, read)
-            size += read
-        }
-        out.copyOf(size)
+        readBoundedBytes(response, maxBytes)
     }
+
+private suspend fun readBoundedBytes(response: HttpResponse, maxBytes: Long): ByteArray {
+    val declared = response.contentLength()
+    if (declared != null && declared !in 0..maxBytes) error("Plugin file exceeds $maxBytes bytes")
+    val channel = response.bodyAsChannel()
+    val buffer = ByteArray(16 * 1024)
+    var out = ByteArray(declared?.toInt()?.coerceAtLeast(0) ?: minOf(maxBytes, 64 * 1024L).toInt())
+    var size = 0
+    while (true) {
+        val read = channel.readAvailable(buffer, 0, buffer.size)
+        if (read < 0) break
+        if (read == 0) continue
+        if (size.toLong() + read > maxBytes) error("Plugin file exceeds $maxBytes bytes")
+        if (size + read > out.size) out = out.copyOf(maxOf(minOf(out.size.toLong() * 2, maxBytes).toInt(), size + read))
+        buffer.copyInto(out, size, 0, read)
+        size += read
+    }
+    return out.copyOf(size)
+}

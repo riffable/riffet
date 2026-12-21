@@ -73,6 +73,7 @@ kotlin {
             // token. Both cover Android + iOS + jvm from commonMain.
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            implementation(libs.coil.svg)
             // Compose Resources (`Res.string.*`), so user-visible copy lives in
             // composeResources/values(-en)/strings.xml instead of Kotlin literals.
             implementation(compose.components.resources)

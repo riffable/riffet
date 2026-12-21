@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import WebKit
 import RiffetKit
 
 // 设置 › 插件 (docs/design/plugin-clients.md §5.2): one row per plugin with its state. A plugin with a `main` view
@@ -143,33 +145,54 @@ struct PluginStateWord {
     }
 }
 
-/// A plugin's mark, as the web's `PluginMark`: its Agent's logo when it is in the Agent group, the icon of the view that
-/// places it, else its name's first letter, so a group never repeats one glyph down its rows (foundations §12.5).
+/// A plugin's mark, as the web's `PluginMark`: its package `icon.svg` (full-colour image, skipped when rejected),
+/// else its Agent's logo when it is in the Agent group, else the icon of the view that places it, else its name's
+/// first letter, so a group never repeats one glyph down its rows (foundations §12.5).
 struct PluginGlyph: View {
     let plugin: PluginDescriptor?
     let name: String
     var size: CGFloat = 18
+    var serverID: String = ""
     @Environment(\.pluginState) private var plugins
     @Environment(\.palette) private var palette
+    @Environment(\.displayScale) private var displayScale
 
     /// The view locations that put a plugin in each group, for the view whose icon stands for it.
     private static let groupLocations: [PluginGroup: Set<String>] = [
         .pages: ["main", "navigation"], .panels: ["sidebar", "panel", "file"], .sessions: ["session-view"],
     ]
 
+    private var hasPackageIcon: Bool { plugin?.icon?.svg != nil && plugin?.rejected == false }
+    private var packageImage: UIImage? {
+        guard hasPackageIcon, let plugin else { return nil }
+        return plugins?.pluginIcon(plugin, serverID: serverID)
+    }
     private var group: PluginGroup? { plugin?.placement }
     private var agent: String? { group == .agents ? plugin?.agentIDs.first : nil }
     private var view: ViewDeclaration? {
         guard let group, let locations = Self.groupLocations[group] else { return nil }
         return plugin?.declared?.views?.first { $0.locations.contains(where: locations.contains) }
     }
+    private var taskKey: String { "\(serverID)|\(plugin?.id ?? "")|\(plugin?.version ?? "")|\(view?.id ?? "")|\(hasPackageIcon)" }
 
     var body: some View {
-        mark.task(id: view?.id) { if let view, view.icon?.svg != nil { await plugins?.loadViewIcon(view.id) } }
+        mark.task(id: taskKey) {
+            if hasPackageIcon, let plugin {
+                await plugins?.loadPluginIcon(plugin, serverID: serverID, scale: displayScale)
+            }
+            if packageImage == nil, let view, view.icon?.svg != nil {
+                await plugins?.loadViewIcon(view.id)
+            }
+        }
     }
 
     @ViewBuilder private var mark: some View {
-        if let agent {
+        if let packageImage {
+            Image(uiImage: packageImage)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+        } else if let agent {
             AgentGlyph(agent: agent, size: size, color: palette.fg2)
         } else if let view, let icon = plugins?.viewIcon(view.id) {
             IconPathsView(icon: icon, size: size, color: palette.fg2)
@@ -183,6 +206,182 @@ struct PluginGlyph: View {
                 .riffetFont(size > 18 ? .headline : .label, weight: .medium)
                 .foregroundStyle(palette.fg2)
                 .frame(width: size, height: size)
+        }
+    }
+}
+
+/// Renders full-colour plugin package SVGs into cached transparent `UIImage`s via one shared off-screen `WKWebView`.
+/// The SVG loads inside an `<img>` data URL (isolated image mode, so nothing inside the SVG executes) while the CSP
+/// blocks all external network loads and only allows the inline host bridge script that reports load completion.
+@MainActor
+final class PluginIconImages: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    private static let shared = PluginIconImages()
+    private static let handlerName = "riffetPluginIcon"
+    private static let renderPoints: CGFloat = 32
+    private static let timeout: Duration = .seconds(10)
+    private static let idleDelay: Duration = .seconds(60)
+    private static let cache: NSCache<NSString, UIImage> = CacheRegistry.cache("plugins.packageIcons", count: Int(BudgetsKt.PLUGIN_VIEW_ICON_BUDGET_ENTRIES))
+
+    private struct Job {
+        let key: String
+        let data: Data
+        let scale: CGFloat
+    }
+
+    private var waiting: [String: [UUID: CheckedContinuation<UIImage?, Never>]] = [:]
+    private var queue: [Job] = []
+    private var current: Job?
+    private var generation = 0
+    private var web: WKWebView?
+    private var deadline: Task<Void, Never>?
+    private var idleRelease: Task<Void, Never>?
+
+    static func clearCache() { cache.removeAllObjects() }
+
+    static func image(key: String, data: Data, scale: CGFloat) async -> UIImage? {
+        guard !data.isEmpty, data.count <= Int(BudgetsKt.PLUGIN_PACKAGE_BUDGET_ICON_BYTES) else { return nil }
+        let cacheKey = "\(key)|\(Int(scale.rounded(.up)))"
+        if let cached = cache.object(forKey: cacheKey as NSString) { return cached }
+        return await shared.render(key: cacheKey, data: data, scale: max(1, min(scale, 4)))
+    }
+
+    private func render(key: String, data: Data, scale: CGFloat) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let exists = waiting[key] != nil
+                waiting[key, default: [:]][id] = continuation
+                if !exists { queue.append(Job(key: key, data: data, scale: scale)) }
+                pump()
+            }
+        } onCancel: {
+            Task { @MainActor in self.cancel(key: key, id: id) }
+        }
+    }
+
+    private func cancel(key: String, id: UUID) {
+        guard let continuation = waiting[key]?.removeValue(forKey: id) else { return }
+        continuation.resume(returning: nil)
+        guard waiting[key]?.isEmpty == true else { return }
+        waiting.removeValue(forKey: key)
+        if current?.key == key { finish(nil) } else { queue.removeAll { $0.key == key } }
+    }
+
+    private func pump() {
+        guard current == nil, !queue.isEmpty else { return }
+        let job = queue.removeFirst()
+        idleRelease?.cancel(); idleRelease = nil
+        current = job
+        generation += 1
+        let token = generation
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.timeout)
+            guard !Task.isCancelled, let self, self.generation == token, self.current != nil else { return }
+            self.finish(nil)
+        }
+        let view = ensureWebView()
+        let box = Self.renderPoints
+        view.frame = CGRect(x: 0, y: 0, width: box, height: box)
+        let b64 = job.data.base64EncodedString()
+        let html = """
+        <!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;width:\(Int(box))px;height:\(Int(box))px}img{display:block;width:\(Int(box))px;height:\(Int(box))px;object-fit:contain}</style></head><body><img id="i" src="data:image/svg+xml;base64,\(b64)"><script>var i=document.getElementById('i'),send=function(ok){webkit.messageHandlers.\(Self.handlerName).postMessage([\(token),ok?1:0]);};if(i.complete){send(i.naturalWidth>0);}else{i.onload=function(){send(true);};i.onerror=function(){send(false);};}</script></body></html>
+        """
+        view.loadHTMLString(html, baseURL: nil)
+    }
+
+    private func ensureWebView() -> WKWebView {
+        if let web { return web }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.userContentController.add(WeakHandler(self), name: Self.handlerName)
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isOpaque = false; view.backgroundColor = .clear
+        view.scrollView.isScrollEnabled = false
+        view.navigationDelegate = self
+        web = view
+        return view
+    }
+
+    private final class WeakHandler: NSObject, WKScriptMessageHandler {
+        weak var target: PluginIconImages?
+        init(_ target: PluginIconImages) { self.target = target }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            target?.userContentController(controller, didReceive: message)
+        }
+    }
+
+    nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let values = message.body as? [Double], values.count == 2 else { return }
+        Task { @MainActor in self.received(values) }
+    }
+
+    private func received(_ values: [Double]) {
+        guard let job = current, Int(values[0]) == generation, let view = web else { return }
+        guard values[1] == 1 else { finish(nil); return }
+        let token = generation
+        let box = Self.renderPoints
+        let configuration = WKPDFConfiguration()
+        configuration.rect = CGRect(x: 0, y: 0, width: box, height: box)
+        configuration.allowTransparentBackground = true
+        Task { [weak self, weak view] in
+            guard let view else { return }
+            let pdf = try? await view.pdf(configuration: configuration)
+            guard let self, self.generation == token, self.current != nil else { return }
+            guard let pdf else { self.finish(nil); return }
+            let image = await Task.detached(priority: .userInitiated) { Self.rasterize(pdf, size: CGSize(width: box, height: box), scale: job.scale) }.value
+            guard self.generation == token, self.current != nil else { return }
+            if let image { Self.cache.setObject(image, forKey: job.key as NSString) }
+            self.finish(image)
+        }
+    }
+
+    nonisolated private static func rasterize(_ data: Data, size: CGSize, scale: CGFloat) -> UIImage? {
+        guard let provider = CGDataProvider(data: data as CFData), let document = CGPDFDocument(provider), let page = document.page(at: 1) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
+            let context = renderer.cgContext
+            context.translateBy(x: 0, y: size.height); context.scaleBy(x: 1, y: -1)
+            context.concatenate(page.getDrawingTransform(.mediaBox, rect: CGRect(origin: .zero, size: size), rotate: 0, preserveAspectRatio: true))
+            context.drawPDFPage(page)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(action.request.url?.scheme == "about" ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { navigationFailed(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { navigationFailed(error) }
+    private func navigationFailed(_ error: Error) {
+        guard (error as NSError).code != NSURLErrorCancelled, current != nil else { return }
+        finish(nil)
+    }
+
+    private func finish(_ image: UIImage?) {
+        guard let job = current else { return }
+        deadline?.cancel(); deadline = nil
+        current = nil
+        generation += 1
+        web?.stopLoading()
+        let callbacks = waiting.removeValue(forKey: job.key) ?? [:]
+        for callback in callbacks.values { callback.resume(returning: image) }
+        pump()
+        if current == nil { scheduleRelease() }
+    }
+
+    private func scheduleRelease() {
+        idleRelease?.cancel()
+        idleRelease = Task { [weak self] in
+            try? await Task.sleep(for: Self.idleDelay)
+            guard !Task.isCancelled, let self, self.current == nil, self.queue.isEmpty, let view = self.web else { return }
+            view.navigationDelegate = nil
+            view.stopLoading()
+            view.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
+            self.web = nil
+            self.idleRelease = nil
         }
     }
 }

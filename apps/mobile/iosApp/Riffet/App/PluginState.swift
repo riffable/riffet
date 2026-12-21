@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 import RiffetKit
 
 /// An Agent is named by its raw wire id: a built-in id such as `claude`, or a plugin's such as `acme.gemini`
@@ -46,7 +47,9 @@ final class PluginState {
     private var agentIcons: [String: IconPaths] = [:]
     private(set) var agentIconsVersion = 0
     private var viewIcons: [String: IconPaths] = [:]
+    private var pluginIcons: [String: UIImage] = [:]
     @ObservationIgnored private var requested: Set<String> = []
+    @ObservationIgnored private var hubGeneration = 0
 
     init(host: IOSHost) {
         subscriptions.observe(host.plugins) { [weak self] hub in self?.attach(hub) }
@@ -60,7 +63,8 @@ final class PluginState {
     private func attach(_ hub: PluginHub?) {
         serverSubscriptions.cancelAll()
         serverSubscriptions = FlowSubscriptions()
-        agentIcons = [:]; viewIcons = [:]; requested = []; rosters = [:]; watched = []
+        hubGeneration &+= 1
+        agentIcons = [:]; viewIcons = [:]; pluginIcons = [:]; requested = []; rosters = [:]; watched = []
         allApprovals = []; approvalStates = [:]; approvalServers = []
         self.hub = hub
         guard let hub else { server = nil; return }
@@ -70,7 +74,10 @@ final class PluginState {
         serverSubscriptions.observe(server.plugins.state) { [weak self] state in
             guard let self else { return }
             // A changed directory may come with changed icons; the shared cache already dropped them.
-            if self.directory.plugins != state.plugins { self.agentIcons = [:]; self.viewIcons = [:]; self.requested = []; self.agentIconsVersion &+= 1 }
+            if self.directory.plugins != state.plugins {
+                self.agentIcons = [:]; self.viewIcons = [:]; self.pluginIcons = [:]; self.requested = []; self.agentIconsVersion &+= 1
+                PluginIconImages.clearCache()
+            }
             self.directory = state
         }
         serverSubscriptions.observe(hub.allApprovals) { [weak self] in self?.allApprovals = $0 }
@@ -111,6 +118,33 @@ final class PluginState {
     }
     func agentIcon(_ id: String, serverID: String = "") -> IconPaths? { agentIcons[serverID + "|" + id] }
     func viewIcon(_ id: String) -> IconPaths? { viewIcons[id] }
+    func pluginIcon(_ plugin: PluginDescriptor, serverID: String = "") -> UIImage? {
+        pluginIcons[Self.pluginIconKey(plugin, serverID: serverID)]
+    }
+
+    private static func pluginIconKey(_ plugin: PluginDescriptor, serverID: String) -> String {
+        "\(serverID)|\(plugin.id)|\(plugin.version ?? "")"
+    }
+
+    /// Fetches and renders a plugin's package `icon.svg` from the server it lives on.
+    func loadPluginIcon(_ plugin: PluginDescriptor, serverID: String = "", scale: CGFloat) async {
+        guard plugin.icon?.svg != nil, !plugin.rejected else { return }
+        let key = Self.pluginIconKey(plugin, serverID: serverID)
+        let requestKey = "plugin:" + key
+        let startedAt = hubGeneration
+        guard let hub, pluginIcons[key] == nil, requested.insert(requestKey).inserted else { return }
+        guard let bytes = try? await hub.server(serverId: serverID).icons.pluginIcon(id: plugin.id, version: plugin.version) else {
+            if hubGeneration == startedAt && Task.isCancelled { requested.remove(requestKey) }
+            return
+        }
+        guard hubGeneration == startedAt else { return }
+        let data = dataFromByteArray(bytes: bytes) as Data
+        if let image = await PluginIconImages.image(key: key, data: data, scale: scale) {
+            if hubGeneration == startedAt { pluginIcons[key] = image }
+        } else if hubGeneration == startedAt && Task.isCancelled {
+            requested.remove(requestKey)
+        }
+    }
 
     /// Fetches a plugin Agent's icon from the server it runs on: two servers may give one id different plugins.
     func loadAgentIcon(_ id: String, serverID: String = "") async {

@@ -19,6 +19,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Reopening a flow restores its AI editing history in the editor. These conversations stay out of the sidebar. The canvas follows the workbench theme even when the system theme differs.
 - On the web, design and add flows from a conversation. AI editing opens a separate conversation where you can adjust reasoning effort, follow up, stop, and preview changes. Export the flow from More actions.
 - The Web plugin center now has category tabs and cards showing each plugin’s icon, source, and version. Disabled plugins stay in their category.
+- Android and iPhone now display each plugin’s custom package icon in Plugin Center, approvals, and inbox items, falling back to its Agent, view, or initial mark.
 - In Flows on the web, drag steps, rewire dependencies, insert steps on a connection, and undo edits. Preview AI changes before applying them. Enter a task separately when starting a run.
 - On Android, you can scroll to the right edge of a wide terminal even after it exits or disconnects.
 - On Android and iPhone, edit team member settings, delete individual memories, and update the About me profile shared with your team.

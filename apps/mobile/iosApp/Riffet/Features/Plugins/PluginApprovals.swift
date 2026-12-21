@@ -38,7 +38,7 @@ struct PluginApprovalRow: View {
         let name = plugins?.pluginTitle(approval, serverID: entry.serverId) ?? approval.pluginLabel(locale: AppLocalization.shared.language)
         Button(action: open) {
             HStack(spacing: 12) {
-                PluginGlyph(plugin: plugins?.plugin(of: approval, serverID: entry.serverId), name: name, size: SessionMark.size)
+                PluginGlyph(plugin: plugins?.plugin(of: approval, serverID: entry.serverId), name: name, size: SessionMark.size, serverID: entry.serverId)
                     .frame(width: SessionMark.size, height: SessionMark.size)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {

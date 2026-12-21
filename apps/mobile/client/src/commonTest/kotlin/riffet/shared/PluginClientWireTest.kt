@@ -41,4 +41,18 @@ class PluginClientWireTest {
         )
         assertEquals("library", view.renderer?.root)
     }
+
+    @Test
+    fun pluginDescriptorIconDecodes() {
+        val withIcon = RiffetJson.instance.decodeFromString(
+            PluginDescriptor.serializer(),
+            """{"id":"riffet.avatars","icon":{"svg":"assets/icon.svg"},"version":"1.0.0"}""",
+        )
+        assertEquals("assets/icon.svg", withIcon.icon?.svg)
+        val withoutIcon = RiffetJson.instance.decodeFromString(
+            PluginDescriptor.serializer(),
+            """{"id":"acme.plain"}""",
+        )
+        assertEquals(null, withoutIcon.icon)
+    }
 }

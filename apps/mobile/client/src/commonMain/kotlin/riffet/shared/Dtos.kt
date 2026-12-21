@@ -349,6 +349,8 @@ data class PluginDescriptor(
     /** BCP-47 tag -> text. */
     val title: Map<String, String>? = null,
     val description: Map<String, String>? = null,
+    /** Package path in the manifest. Fetch the image via `/api/plugin-icons/<id>`. */
+    val icon: PluginPackageIcon? = null,
     /** `builtin`, `development` or `installed`. */
     val source: String? = null,
     /** A saved local development link that can be explicitly removed. */
@@ -592,6 +594,10 @@ data class PluginLogsResponse(val logs: List<PluginLogEntry> = emptyList())
 /** A provider of project tasks (docs/TASKS.md); [projectType] is what a view's `when.projectType` is matched against. */
 @Serializable
 data class TaskProviderDeclaration(val id: String, val title: Map<String, String> = emptyMap(), val projectType: String? = null)
+
+/** Package path in the manifest for a plugin's brand icon (`GET /api/plugin-icons/<id>`). */
+@Serializable
+data class PluginPackageIcon(val svg: String? = null)
 
 /** [svg] is a path inside the package; [sfSymbol] is for the Mac. */
 @Serializable
