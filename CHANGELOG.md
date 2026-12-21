@@ -6,6 +6,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Added the Code workbench (`/code`) backed by `codeHostingProviders` plugins (with built-in GitHub support), offering a full-width repository browser, branch and merge-request inspection, CI checks, inline review comments, and optional Agent tools gated by inbox approval for merges and high-risk actions.
+- Web, Mac, iPhone, and Android now keep the composer dock separate from temporary above-composer overlays (autocomplete menus, blockage alerts, send feedback, expanded task cards, and background run reports) and top session banners, so alerts and menus open without shifting or jumping the conversation scroll height. Pending approval and question cards now sit at the end of the conversation with a floating jump pill when scrolled out of view.
+- Android and iPhone now apply a tiered foreground/background execution policy that pauses live streams, background polling, and timers while idle in the background and trims idle memory and socket pools, reducing background battery drain and resume stutter.
+- The server now automatically scales background concurrency, helper process residency, and default Agent memory limits to the host’s CPU and memory capacity, reducing memory footprint and idle resource usage on constrained machines.
 - The Mac plugin center groups installed and available plugins by purpose. Switch plugins on or off without dimming the page. Both detail views now render Markdown tables and code blocks. Mac Markdown tables use row separators and skip empty headers.
 - Fixed mid-turn follow-ups (including remote job completion notices) being rejected when text contains inline Unix paths such as `/tmp`, and prevented rejected programmatic follow-ups from leaving a failed message card in the conversation.
 - Fixed inline `@` session and file references popping back into the composer chip bar when typing IME preedit or ASCII text immediately before `@`.
@@ -40,7 +44,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Mac
 
-- Improved overall Mac responsiveness across scrolling, session switching, clicks, and typing: replaced the sidebar list with a recycling AppKit table backed by background grouping and O(1) lookups, isolated runtime state writes from `@AppStorage` invalidation storms, deferred routine streaming rebuilds and removed full-window hover hit-testing while scrolling transcripts, enabled native Rust syntax highlighting and offline vector math when `RiffetProse` is linked, and ensured Debug builds link the optimized Kotlin framework.
+- Improved overall Mac responsiveness across sidebar scrolling, conversation switching, transcript scrolling, and typing: the sidebar now reuses row views with background grouping, routine streaming updates defer cleanly while scrolling, plain typing skips unnecessary mention scans, and code highlighting and math formulas render natively without web-view overhead.
 - The main conversation and subagent now share the same background in split and full-page views.
 - Return and the Send button now work in conversations on linked servers, including separate windows and split views. Closing a window keeps other conversations connected to their server.
 - Side panel tabs now mark the current tab with an underline. Floating panels follow the pointer and snap to edges on release. Dragging the top handle is less likely to resize the panel by mistake.
