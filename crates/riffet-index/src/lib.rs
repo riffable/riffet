@@ -17,6 +17,26 @@ pub mod trigram;
 pub mod watcher;
 
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static CONFIGURED_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Configure the global worker thread count (rayon pool + parallel directory walk).
+/// Passing `0` leaves default sizing untouched; non-zero values are clamped to `1..=64`.
+pub fn configure_threads(n: usize) {
+    if n == 0 {
+        return;
+    }
+    let clamped = n.clamp(1, 64);
+    CONFIGURED_THREADS.store(clamped, Ordering::Relaxed);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(clamped)
+        .build_global();
+}
+
+pub(crate) fn worker_threads() -> usize {
+    CONFIGURED_THREADS.load(Ordering::Relaxed)
+}
 
 /// Error codes returned to RPC clients. The wire shape is
 /// `{ "ok": false, "code": "<CODE>", "error": "<message>" }`.

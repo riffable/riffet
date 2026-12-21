@@ -68,12 +68,16 @@ export interface ChangesTransport {
 
 export class ChangesClient implements ChangesPort {
   private readonly daemon: ChangesTransport;
+  private readonly ephemeral: boolean;
+  private readonly maxPending: number;
   private pending = 0;
-  constructor(daemon: ChangesTransport, private readonly ephemeral = false) {
+  constructor(daemon: ChangesTransport, options: boolean | { ephemeral?: boolean; maxPending?: number } = false) {
     this.daemon = daemon;
+    this.ephemeral = typeof options === 'boolean' ? options : Boolean(options.ephemeral);
+    this.maxPending = typeof options === 'boolean' ? budget.maxPending : Math.max(1, options.maxPending ?? budget.maxPending);
   }
   async request(body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    if (this.pending >= budget.maxPending) throw new AppError('CHANGES_BUSY', 'Too many history requests', 429);
+    if (this.pending >= this.maxPending) throw new AppError('CHANGES_BUSY', 'Too many history requests', 429);
     this.pending++;
     try { return await this.daemon.rpc(body, { timeoutMs: budget.requestMs, signal }); }
     finally { this.pending--; }

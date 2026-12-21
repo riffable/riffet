@@ -6,6 +6,7 @@ import { TERMINAL_BUDGET, TERMINAL_SCROLLBACK_ROWS } from '../../../../packages/
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { normalizeWarmup } from '../session-identity.js';
 import { AppError } from '../errors.js';
+import type { ServerResourcePolicy } from '../memory/resource-policy.js';
 import type { MuxInputLease, MuxSessionClient } from './mux-client.js';
 import type { QueryStripper } from './query-stripper.js';
 
@@ -46,6 +47,8 @@ export interface TerminalServiceOptions {
   ephemeral?: boolean;
   /** Override idle-detach delay for ordinary shells (defaults to `TERMINAL_BUDGET.idleDetachMs`). */
   idleDetachMs?: number;
+  /** Host-tier / profile limits for `riffet-mux` scrollback and post-exit retention. */
+  muxLimits?: ServerResourcePolicy['mux'];
   /** Server-local B-class terminal settings (default shell, shell integration, profiles). */
   shellSettings?: () => TerminalServerSettings | undefined;
   onTerminalNotice?: (notice: TerminalNotice) => void;

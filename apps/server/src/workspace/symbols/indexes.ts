@@ -186,6 +186,19 @@ export class SymbolIndexes implements SymbolLookup {
     try { entry.store.close(); } catch { /* closed already */ }
   }
 
+  /** Releases idle open symbol databases and the outline worker pool under idle or memory pressure. */
+  trim(_reason: 'idle' | 'pressure'): void {
+    clearTimeout(this.outlineTimer);
+    this.outlineTimer = undefined;
+    const pool = this.outlinePool;
+    this.outlinePool = undefined;
+    if (pool) void pool.terminate().catch(() => undefined);
+    for (const entry of [...this.entries.values()]) {
+      if (entry.building || entry.watchers.size > 0) continue;
+      void this.closeEntry(entry).catch(() => undefined);
+    }
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     clearTimeout(this.outlineTimer);

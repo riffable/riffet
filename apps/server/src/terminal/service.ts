@@ -116,6 +116,7 @@ export class TerminalService {
       socketDirectory: this.socketDirectory,
       runtime: this.runtime,
       getTerminalIds: () => new Map(this.store.listTerminals().map(item => [item.id, item])),
+      ...(options.muxLimits ? { limits: options.muxLimits } : {}),
     });
     this.snapshots = new TerminalSnapshotStore(stateDir);
     this.recordings = new TerminalRecordings(stateDir, this.muxHost, id => this.store.findTerminal(id));

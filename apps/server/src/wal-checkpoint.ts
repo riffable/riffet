@@ -130,6 +130,7 @@ export function startWalCheckpoints(
     if (stopping || worker) return Boolean(worker);
     let created: Worker;
     try {
+      // perf-rules: allow singleton WAL worker bounded by SERVER_PROFILE_BUDGET.walWorkerIdleMs (disabled in lite)
       created = new Worker(WORKER, {
         eval: true,
         name: 'riffet-wal',

@@ -15,6 +15,7 @@ import {
   type MuxSurfaceWatchConfig,
 } from './mux-surface.js';
 import { AppError } from '../errors.js';
+import type { ServerResourcePolicy } from '../memory/resource-policy.js';
 import { delegatedCgroupRoot } from '../process/cgroup.js';
 import { terminalAppearanceTone } from './appearance.js';
 import { normalizeTerminalKeys } from './key-names.js';
@@ -240,6 +241,7 @@ export interface MuxHostDeps {
   socketDirectory: string;
   runtime: Map<string, TerminalRuntime>;
   getTerminalIds(): Map<string, TerminalInfo>;
+  limits?: ServerResourcePolicy['mux'];
 }
 
 // Keep the same connection through acknowledgement. A new socket at the same
@@ -300,12 +302,13 @@ export class MuxHost {
     }
     const sockPath = this.socketPath(options.terminalId);
     const cgroupRoot = await delegatedCgroupRoot('RIFFET_TERMINAL_CGROUP_ROOT');
+    const limits = this.deps.limits;
     const { pid: daemonPid } = await spawnMuxDaemon({
       bin,
       socketPath: sockPath,
       stateDir: this.deps.stateDir,
       terminalId: options.terminalId,
-      deadRetentionMs: TERMINAL_BUDGET.muxDeadRetentionMs,
+      deadRetentionMs: limits?.deadRetentionMs ?? TERMINAL_BUDGET.muxDeadRetentionMs,
       ...(cgroupRoot ? { cgroupRoot } : {}),
     });
 
@@ -332,8 +335,12 @@ export class MuxHost {
             scheme: terminalAppearanceTone(options.appearance),
           },
         } : {}),
-        scrollbackMaxBytes: agent ? TERMINAL_BUDGET.muxScrollbackBytesAgent : TERMINAL_BUDGET.muxScrollbackBytesShell,
-        scrollbackMaxLines: agent ? TERMINAL_BUDGET.muxScrollbackLinesAgent : TERMINAL_BUDGET.muxScrollbackLinesShell,
+        scrollbackMaxBytes: agent
+          ? (limits?.scrollbackBytesAgent ?? TERMINAL_BUDGET.muxScrollbackBytesAgent)
+          : (limits?.scrollbackBytesShell ?? TERMINAL_BUDGET.muxScrollbackBytesShell),
+        scrollbackMaxLines: agent
+          ? (limits?.scrollbackLinesAgent ?? TERMINAL_BUDGET.muxScrollbackLinesAgent)
+          : (limits?.scrollbackLinesShell ?? TERMINAL_BUDGET.muxScrollbackLinesShell),
         ...(options.launchMarker ? { meta: { launchMarker: options.launchMarker } } : {}),
       }, 10_000);
       const childPid = created.childPid ?? created.pid;

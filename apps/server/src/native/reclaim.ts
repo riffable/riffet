@@ -33,6 +33,8 @@ export interface AgentReclaimDeps {
   nativeBackends: NativeBackendService;
   runtime: SessionLockHandle;
   settings(): Pick<AppSettings, 'idleReclaimMinutes' | 'maxAgentMemoryMb'>;
+  /** Tier-derived default ceilings used only when the corresponding user setting is `undefined`. */
+  defaults?: { idleMinutes: number; memoryBytes: number };
   log(message: string, fields: Record<string, unknown>): void;
   /** Where `lastUsedAt` and pane captures persist across restarts; in memory only when absent. */
   usageFile?: string;
@@ -581,8 +583,10 @@ export class AgentReclaimer {
 
   private limits(pressure: MemoryPressure): { idleMs: number; memoryLimit: number } {
     const settings = this.deps.settings();
-    const idleMs = (settings.idleReclaimMinutes ?? AGENT_PROCESS_BUDGET.idleMinutes) * 60_000;
-    const memoryLimit = settings.maxAgentMemoryMb !== undefined ? settings.maxAgentMemoryMb * MIB : AGENT_PROCESS_BUDGET.memoryBytes;
+    const defaultIdleMinutes = this.deps.defaults?.idleMinutes ?? AGENT_PROCESS_BUDGET.idleMinutes;
+    const defaultMemoryBytes = this.deps.defaults?.memoryBytes ?? AGENT_PROCESS_BUDGET.memoryBytes;
+    const idleMs = (settings.idleReclaimMinutes ?? defaultIdleMinutes) * 60_000;
+    const memoryLimit = settings.maxAgentMemoryMb !== undefined ? settings.maxAgentMemoryMb * MIB : defaultMemoryBytes;
     return { idleMs: pressure === 'normal' ? idleMs : Math.round(idleMs / AGENT_PROCESS_BUDGET.pressureIdleDivisor), memoryLimit };
   }
 

@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILTIN_DIAGRAM_LANGUAGES } from '../../../../packages/contracts/src/plugins.js';
-import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { FILE_BUDGET, SERVER_RESOURCE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import type { RegisteredServerCache } from '../memory/cache-registry.js';
+import type { ServerResourcePolicy } from '../memory/resource-policy.js';
 import type { DiagramAssets } from '../diagram-assets.js';
 import { AppError } from '../errors.js';
 import { browserScript, mathStyles } from './browser-assets.js';
@@ -17,9 +19,26 @@ import { decodePreviewText, diagramLanguage, downloadOnlyPreview, extensionOf, M
 
 type Parsed = { body: string; styles?: string; scripts?: string[]; asset?: 'structured'; data?: unknown; images?: { token: string; sources: string[] }[] };
 type Input = { data: Uint8Array; name: string; kind: PreviewKind; theme: PreviewTheme; databasePath?: string };
-const MAX_CONCURRENT = 2, MAX_QUEUED = 8;
+const MAX_QUEUED = 8;
+let previewLimits: ServerResourcePolicy['preview'] = {
+  maxConcurrent: SERVER_RESOURCE_BUDGET.ample.previewMaxConcurrent,
+  workerHeapMb: SERVER_RESOURCE_BUDGET.ample.previewWorkerHeapMb,
+  cacheEntries: SERVER_RESOURCE_BUDGET.ample.previewCacheEntries,
+  cacheBytes: SERVER_RESOURCE_BUDGET.ample.previewCacheBytes,
+};
 let active = 0;
 const waiting: (() => void)[] = [];
+
+/** Applies host-tier and profile preview concurrency, worker heap, and page cache limits. */
+export function configurePreviews(limits: Partial<ServerResourcePolicy['preview']>): void {
+  previewLimits = {
+    maxConcurrent: Math.max(1, Math.floor(limits.maxConcurrent ?? previewLimits.maxConcurrent)),
+    workerHeapMb: Math.max(64, Math.floor(limits.workerHeapMb ?? previewLimits.workerHeapMb)),
+    cacheEntries: Math.max(1, Math.floor(limits.cacheEntries ?? previewLimits.cacheEntries)),
+    cacheBytes: Math.max(0, Math.floor(limits.cacheBytes ?? previewLimits.cacheBytes)),
+  };
+  enforcePreviewCacheBudget();
+}
 
 /** Read-only permission flags for the built database preview worker: blocks fs writes, child processes, workers, addons and WASI. */
 function databasePermissionArgs(entry: string): string[] {
@@ -42,7 +61,7 @@ function databasePermissionArgs(entry: string): string[] {
 
 /** Expensive parsers live outside the API process, with a memory budget and a hard deadline. */
 async function parse(input: Input): Promise<Parsed> {
-  if (active >= MAX_CONCURRENT) {
+  if (active >= previewLimits.maxConcurrent) {
     if (waiting.length >= MAX_QUEUED) throw new AppError('PREVIEW_BUSY', 'Too many previews are queued; try again shortly', 503);
     await new Promise<void>(resolve => waiting.push(resolve));
   } else active++;
@@ -58,9 +77,10 @@ async function parse(input: Input): Promise<Parsed> {
       const development = import.meta.url.endsWith('.ts');
       const entry = fileURLToPath(new URL(development ? './worker.ts' : './preview-worker.js', import.meta.url));
       const execArgv = [
-        '--max-old-space-size=512',
+        `--max-old-space-size=${previewLimits.workerHeapMb}`,
         ...(development ? ['--import', createRequire(import.meta.url).resolve('tsx')] : input.kind === 'database' ? databasePermissionArgs(entry) : []),
       ];
+      // perf-rules: allow bounded by previewLimits.maxConcurrent and previewLimits.workerHeapMb with a 12s kill timer
       const child = fork(entry, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv, env: { ...process.env, NODE_OPTIONS: '' } });
       let settled = false;
       const done = (error?: Error, result?: Parsed) => {
@@ -97,6 +117,30 @@ const pages = new Map<string, { page: Page; bytes: number; at: number }>();
 const pending = new Map<string, Promise<Page>>();
 let cachedBytes = 0;
 
+function enforcePreviewCacheBudget(incomingBytes = 0, reserveSlot = false): void {
+  const maxEntries = reserveSlot ? Math.max(0, previewLimits.cacheEntries - 1) : previewLimits.cacheEntries;
+  while (pages.size && (pages.size > maxEntries || cachedBytes + incomingBytes > previewLimits.cacheBytes)) {
+    const oldest = pages.keys().next().value!;
+    cachedBytes -= pages.get(oldest)!.bytes;
+    pages.delete(oldest);
+  }
+}
+
+/** `ServerCacheRegistry` entry for the bounded rendered file-preview cache. */
+export const previewCache: RegisteredServerCache = {
+  name: 'file-preview',
+  stats: () => ({ count: pages.size, bytes: cachedBytes, limitBytes: previewLimits.cacheBytes }),
+  trim: (reason) => {
+    const now = Date.now();
+    for (const [key, entry] of [...pages.entries()]) {
+      if (reason === 'idle' || reason === 'pressure' || now - entry.at >= 30_000) {
+        cachedBytes -= entry.bytes;
+        pages.delete(key);
+      }
+    }
+  },
+};
+
 /** A short, bounded cache avoids parsing twice when a client validates a document before loading
  * its isolated HTTP frame. Callers still resolve scope and read the current bytes on every request. */
 export async function renderFilePreview(data: Buffer, name: string, query: PreviewQuery = {}, resource?: Resource, diagrams?: DiagramAssets): Promise<Page> {
@@ -119,11 +163,8 @@ export async function renderFilePreview(data: Buffer, name: string, query: Previ
   if (running) return running;
   const task = renderUncached(data, name, query).then(page => {
     const bytes = Buffer.byteLength(page.html) + Buffer.byteLength(page.csp);
-    if (bytes <= FILE_BUDGET.previewCacheBytes) {
-      while (pages.size && (pages.size >= 8 || cachedBytes + bytes > FILE_BUDGET.previewCacheBytes)) {
-        const oldest = pages.keys().next().value!;
-        cachedBytes -= pages.get(oldest)!.bytes; pages.delete(oldest);
-      }
+    if (bytes <= previewLimits.cacheBytes && previewLimits.cacheEntries > 0) {
+      enforcePreviewCacheBudget(bytes, true);
       pages.set(key, { page, bytes, at: Date.now() }); cachedBytes += bytes;
     }
     return page;

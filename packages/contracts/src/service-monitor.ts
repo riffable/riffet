@@ -105,6 +105,37 @@ export interface ClientMetrics {
   /** Oldest first, without `caches`. */
   series: Omit<ClientMetricsSample, 'caches'>[];
 }
+/** Host hardware capacity tier derived from CPU count and effective RAM (`docs/guide/performance.md` §3.9). */
+export type ServerHostTier = 'constrained' | 'standard' | 'ample';
+/** Effective server resource governance summary reported by `GET /api/system/monitor`. */
+export interface ServerResourceSummary {
+  profile: 'full' | 'lite';
+  tier: ServerHostTier;
+  host: {
+    cpuCount: number;
+    totalMemBytes: number;
+    effectiveMemBytes: number;
+    cgroupMemLimitBytes?: number;
+  };
+  limits: {
+    managedSoftLimitBytes: number;
+    indexThreads: number;
+    indexMaxWorkspaces: number;
+    indexWorkspaceIdleMs: number;
+    indexDaemonIdleExitMs: number;
+    indexMaxWatches: number;
+    changesObjectSyncWorkers: number;
+    changesMaxWatches: number;
+    changesIdleExitMs: number;
+    legacySymbolWorkers: number;
+    previewMaxConcurrent: number;
+    previewWorkerHeapMb: number;
+    muxScrollbackBytesAgent: number;
+    muxScrollbackBytesShell: number;
+    agentDefaultMemoryBytes: number;
+    agentDefaultIdleMinutes: number;
+  };
+}
 /** `GET /api/system/monitor`: the running service at a glance, for the settings page. */
 export interface ServiceMonitorSnapshot {
   generatedAt: string;
@@ -116,6 +147,8 @@ export interface ServiceMonitorSnapshot {
     profile?: 'full' | 'lite';
   };
   host: { hostname: string; cpuModel: string; cpuCount: number; loadAvg: [number, number, number]; totalMemBytes: number; freeMemBytes: number; uptimeSec: number };
+  /** Resolved two-axis resource governance policy (`HostTier` × `ServerProfile`). */
+  resources?: ServerResourceSummary;
   eventLoop: { p50Ms: number; p99Ms: number; maxMs: number; utilization: number; stalls: number; lastStallAt?: string; recentLagMs: number };
   /** Since the service started. Long-lived streams (SSE, WebSocket) are counted as connections, not requests. */
   requests: {

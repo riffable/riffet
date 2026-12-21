@@ -30,7 +30,7 @@ pub fn run(args: Vec<String>) -> i32 {
 
 fn print_usage() {
     eprintln!(
-        "usage:\n  riffet-index version [--json]\n  riffet-index serve --socket <path> --state-dir <dir> [--idle-exit-ms <ms>] [--max-workspaces <n>] [--max-watches <n>]\n  riffet-index find --root <dir> --query <q> [--limit N] [--within dir]\n  riffet-index outline --root <dir> --path <rel>\n  riffet-index search --root <dir> --query <q> [--within dir] [--case] [--word] [--regex] [--include m] [--exclude m] [--limit N] [--offset N] [--index-dir dir]\n  riffet-index index-build --root <dir> --state-dir <dir>"
+        "usage:\n  riffet-index version [--json]\n  riffet-index serve --socket <path> --state-dir <dir> [--idle-exit-ms <ms>] [--workspace-idle-ms <ms>] [--max-workspaces <n>] [--max-watches <n>] [--threads <n>]\n  riffet-index find --root <dir> --query <q> [--limit N] [--within dir] [--threads <n>]\n  riffet-index outline --root <dir> --path <rel>\n  riffet-index search --root <dir> --query <q> [--within dir] [--case] [--word] [--regex] [--include m] [--exclude m] [--limit N] [--offset N] [--index-dir dir] [--threads <n>]\n  riffet-index index-build --root <dir> --state-dir <dir> [--threads <n>]"
     );
 }
 
@@ -151,6 +151,26 @@ fn cmd_version(args: &[String]) -> i32 {
     0
 }
 
+fn resolve_threads(parsed: &Args) -> Result<usize, i32> {
+    let env_val = std::env::var("RIFFET_INDEX_THREADS").ok();
+    resolve_threads_with_env(parsed, env_val.as_deref())
+}
+
+fn resolve_threads_with_env(parsed: &Args, env_val: Option<&str>) -> Result<usize, i32> {
+    let cli_threads = parsed.int("threads", 0)?;
+    if cli_threads > 0 {
+        return Ok(cli_threads.clamp(1, 64));
+    }
+    let env_threads = env_val
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    if env_threads > 0 {
+        Ok(env_threads.clamp(1, 64))
+    } else {
+        Ok(0)
+    }
+}
+
 fn cmd_serve(args: &[String]) -> i32 {
     let parsed = match parse_args(args) {
         Ok(p) => p,
@@ -172,6 +192,10 @@ fn cmd_serve(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
+    let workspace_idle_ms = match parsed.u64_opt("workspace-idle-ms", 0) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
     let max_workspaces = match parsed.int("max-workspaces", 4) {
         Ok(v) => v,
         Err(code) => return code,
@@ -180,13 +204,22 @@ fn cmd_serve(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
+    let threads = match resolve_threads(&parsed) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if threads > 0 {
+        crate::configure_threads(threads);
+    }
 
     if let Err(e) = server::serve(
         &socket,
         &state_dir,
         idle_exit_ms,
+        workspace_idle_ms,
         max_workspaces,
         max_watches,
+        threads,
     ) {
         eprintln!("riffet-index: serve failed: {e}");
         return 1;
@@ -215,6 +248,13 @@ fn cmd_find(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
+    let threads = match resolve_threads(&parsed) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if threads > 0 {
+        crate::configure_threads(threads);
+    }
     let within = parsed.get("within").unwrap_or("");
 
     let table = match scan_workspace_paths(&root, None) {
@@ -284,6 +324,13 @@ fn cmd_search(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
+    let threads = match resolve_threads(&parsed) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if threads > 0 {
+        crate::configure_threads(threads);
+    }
     let req = SearchRequest {
         within: parsed.get("within").unwrap_or("").to_string(),
         query,
@@ -366,6 +413,13 @@ fn cmd_index_build(args: &[String]) -> i32 {
         Ok(v) => PathBuf::from(v),
         Err(code) => return code,
     };
+    let threads = match resolve_threads(&parsed) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    if threads > 0 {
+        crate::configure_threads(threads);
+    }
     match server::build_index_for_cli(&root, &state_dir) {
         Ok(()) => {
             println!("{}", serde_json::json!({ "ok": true }));
@@ -375,5 +429,41 @@ fn cmd_index_build(args: &[String]) -> i32 {
             eprintln!("riffet-index: index-build failed: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn resolves_threads_from_cli_or_env_with_clamping() {
+        let none = parse_args(&to_args(&[])).unwrap();
+        assert_eq!(resolve_threads_with_env(&none, None).unwrap(), 0);
+        assert_eq!(resolve_threads_with_env(&none, Some("0")).unwrap(), 0);
+        assert_eq!(resolve_threads_with_env(&none, Some("bad")).unwrap(), 0);
+        assert_eq!(resolve_threads_with_env(&none, Some("3")).unwrap(), 3);
+        assert_eq!(resolve_threads_with_env(&none, Some("128")).unwrap(), 64);
+
+        // Explicit --threads overrides RIFFET_INDEX_THREADS.
+        let cli = parse_args(&to_args(&["--threads", "2"])).unwrap();
+        assert_eq!(resolve_threads_with_env(&cli, Some("8")).unwrap(), 2);
+
+        // Explicit --threads 0 falls back to RIFFET_INDEX_THREADS.
+        let cli_zero = parse_args(&to_args(&["--threads", "0"])).unwrap();
+        assert_eq!(resolve_threads_with_env(&cli_zero, Some("4")).unwrap(), 4);
+
+        // Invalid --threads returns exit code 2.
+        let cli_bad = parse_args(&to_args(&["--threads", "abc"])).unwrap();
+        assert_eq!(resolve_threads_with_env(&cli_bad, Some("4")), Err(2));
+
+        // --workspace-idle-ms parses u64 with 0 default.
+        let ws_idle = parse_args(&to_args(&["--workspace-idle-ms", "45000"])).unwrap();
+        assert_eq!(ws_idle.u64_opt("workspace-idle-ms", 0).unwrap(), 45_000);
+        assert_eq!(none.u64_opt("workspace-idle-ms", 0).unwrap(), 0);
     }
 }

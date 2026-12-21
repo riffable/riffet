@@ -1042,6 +1042,11 @@ pub fn scan_workspace_paths(root: &Path, state_dir: Option<&Path>) -> std::io::R
             true
         });
 
+    let t = crate::worker_threads();
+    if t > 0 {
+        builder.threads(t);
+    }
+
     let visitor_files = Arc::clone(&files);
     let visitor_root = root_abs.clone();
     builder.build_parallel().run(move || {

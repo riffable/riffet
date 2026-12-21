@@ -47,9 +47,11 @@ function parsePolicy(input: FileHistorySettings, current: Policy, projects: Proj
 }
 
 /** Only this server controls its own recorder. Project reads and manual captures use the project's normal routing. */
-export function createFileRecorder({ store, changes, workspace }: {
+export function createFileRecorder({ store, changes, workspace, maxWatches }: {
   store: Store; changes?: ChangesClient; workspace: Pick<WorkspaceService, 'prepareHistoryWatch' | 'hasNativeWatch'>;
+  maxWatches?: number;
 }, warn: (error: unknown) => void) {
+  const watchLimit = Math.max(1, maxWatches ?? budget.maxWatches);
   let policy = store.getSetting<Policy>(settingsKey, defaults);
   const leases = new Map<string, Lease>();
   // Recent foreground projects only. A project returning after eviction resumes from its Index cursor.
@@ -82,14 +84,14 @@ export function createFileRecorder({ store, changes, workspace }: {
       if (p.system || p.archivedAt || (all ? ids.has(p.id) : !ids.has(p.id))) excluded.push(p.cwd);
       else projects.push(p);
     }
-    if (projects.length > budget.maxWatches) {
+    if (projects.length > watchLimit) {
       if (!recent.size && !leases.size) {
         // On first enable and restart, use the existing conversation order, not project creation order.
         const eligible = new Set(projects.map(p => p.id));
         const seed = new Set<string>();
         for (const session of store.listSessions()) {
           if (eligible.has(session.projectId) && !session.archivedAt) seed.add(session.projectId);
-          if (seed.size === budget.maxWatches) break;
+          if (seed.size === watchLimit) break;
         }
         for (const id of [...seed].reverse()) recent.add(id);
       }
@@ -99,7 +101,7 @@ export function createFileRecorder({ store, changes, workspace }: {
         || (rank.get(b.id) ?? 0) - (rank.get(a.id) ?? 0) || b.updatedAt.localeCompare(a.updatedAt));
     }
     // Project roots are canonicalized on registration. The parent must not record an excluded child.
-    for (const project of projects.slice(0, budget.maxWatches)) {
+    for (const project of projects.slice(0, watchLimit)) {
       const excludePaths = excluded.filter(root => isWithin(project.cwd, root))
         .map(root => toProjectRelative(project.cwd, root)).sort();
       selected.set(project.id, { project, excludePaths });

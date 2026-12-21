@@ -51,6 +51,13 @@ impl Workspace {
         }
     }
 
+    pub fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .map(|t| t.elapsed())
+            .unwrap_or(Duration::ZERO)
+    }
+
     fn degraded_sync_ttl(&self, file_count: usize) -> Duration {
         if file_count <= 5_000 {
             return Duration::from_millis(250);
@@ -370,6 +377,8 @@ pub struct ManagerInner {
     pub max_workspaces: usize,
     pub max_watches: usize,
     pub idle_exit_ms: u64,
+    pub workspace_idle_ms: u64,
+    pub threads: usize,
     /// Single mutex owning both the workspace map and its LRU order (prevents
     /// AB-BA deadlocks and ensures evicted workspaces are dropped outside lock).
     registry: Mutex<WorkspaceRegistry>,
@@ -406,13 +415,27 @@ impl ManagerInner {
         max_watches: usize,
         idle_exit_ms: u64,
     ) -> Manager {
+        Self::with_options(state_dir, max_workspaces, max_watches, idle_exit_ms, 0, 0)
+    }
+
+    pub fn with_options(
+        state_dir: PathBuf,
+        max_workspaces: usize,
+        max_watches: usize,
+        idle_exit_ms: u64,
+        workspace_idle_ms: u64,
+        threads: usize,
+    ) -> Manager {
         let (tx, rx) = channel::<WatchWake>();
         let now = Instant::now();
+        let effective_threads = if threads > 0 { threads.clamp(1, 64) } else { 0 };
         let mgr = Arc::new(Self {
             state_dir,
             max_workspaces: max_workspaces.max(1),
             max_watches,
             idle_exit_ms,
+            workspace_idle_ms,
+            threads: effective_threads,
             registry: Mutex::new(WorkspaceRegistry::new()),
             cancel: Mutex::new(HashMap::new()),
             client_cancel: Mutex::new(HashMap::new()),
@@ -440,6 +463,14 @@ impl ManagerInner {
             .spawn(move || reconcile_loop(reconciler, rx))
             .ok();
         mgr
+    }
+
+    pub fn conn_worker_limit(&self) -> usize {
+        if self.threads > 0 {
+            self.threads.saturating_mul(2).clamp(2, MAX_CONN_WORKERS)
+        } else {
+            MAX_CONN_WORKERS
+        }
     }
 
     pub fn touch_activity(&self) {
@@ -851,6 +882,41 @@ impl ManagerInner {
         drop(subscribers);
     }
 
+    /// Evict workspaces that have been idle for at least `max_idle` and have no
+    /// background refresh in flight. Drops evicted workspaces outside the
+    /// registry lock so watcher joins cannot deadlock, then trims allocator pages.
+    pub fn evict_idle(&self, max_idle: Duration) -> usize {
+        let evicted: Vec<Arc<Workspace>> = {
+            let mut reg = self.registry.lock().unwrap();
+            let idle_roots: Vec<PathBuf> = reg
+                .map
+                .iter()
+                .filter(|(_, ws)| {
+                    ws.idle_for() >= max_idle && !ws.bg_refresh_in_flight.load(Ordering::SeqCst)
+                })
+                .map(|(root, _)| root.clone())
+                .collect();
+            if idle_roots.is_empty() {
+                return 0;
+            }
+            let mut out = Vec::with_capacity(idle_roots.len());
+            for root in &idle_roots {
+                if let Some(ws) = reg.map.remove(root) {
+                    out.push(ws);
+                }
+            }
+            let reg = &mut *reg;
+            reg.lru.retain(|p| reg.map.contains_key(p));
+            out
+        };
+        let count = evicted.len();
+        drop(evicted);
+        if count > 0 {
+            crate::trigram::release_allocator_memory();
+        }
+        count
+    }
+
     /// Pressure trim: keep only the most-recently-used workspace (dropping
     /// evicted workspaces outside the registry lock).
     pub fn evict_to_mru(&self) -> usize {
@@ -954,6 +1020,10 @@ impl ManagerInner {
             "rssBytes": rss,
             // Best-effort estimate; RSS already covers tables/mmap-resident pages.
             "estimatedMemoryBytes": rss,
+            "threads": self.threads,
+            "workspaceIdleMs": self.workspace_idle_ms,
+            "maxWorkspaces": self.max_workspaces,
+            "maxWatches": self.max_watches,
         })
     }
 }
@@ -1240,6 +1310,10 @@ fn dispatch_request(
                             "workspaces": 1,
                             "uptimeMs": mgr.uptime_ms(),
                             "index": ws.index.status(),
+                            "threads": mgr.threads,
+                            "workspaceIdleMs": mgr.workspace_idle_ms,
+                            "maxWorkspaces": mgr.max_workspaces,
+                            "maxWatches": mgr.max_watches,
                         });
                     }
                     Err(e) => return err(&e.code, e.message),
@@ -1864,8 +1938,10 @@ pub fn serve(
     socket: &Path,
     state_dir: &Path,
     idle_exit_ms: u64,
+    workspace_idle_ms: u64,
     max_workspaces: usize,
     max_watches: usize,
+    threads: usize,
 ) -> io::Result<()> {
     #[cfg(unix)]
     unsafe {
@@ -1887,11 +1963,13 @@ pub fn serve(
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
 
-    let mgr = ManagerInner::new(
+    let mgr = ManagerInner::with_options(
         state_dir.to_path_buf(),
         max_workspaces,
         max_watches,
         idle_exit_ms,
+        workspace_idle_ms,
+        threads,
     );
     mgr.set_socket_path(socket.to_path_buf());
 
@@ -1899,13 +1977,21 @@ pub fn serve(
     let _ = io::stdout().flush();
     redirect_stdio_to_devnull();
 
-    // Idle auto-exit monitor. The TypeScript client keeps a multiplexed
-    // connection open, so idleness is measured by request activity rather than
-    // connection count; the client transparently respawns on the next call.
-    // Never idle-exit while change subscribers are active.
+    // Idle workspace eviction & daemon auto-exit monitor. The TypeScript client
+    // keeps a multiplexed connection open, so idleness is measured by request
+    // activity rather than connection count; the client transparently respawns
+    // on the next call. Heavy workspace caches are evicted on idle even while
+    // lightweight change subscribers are active, whereas daemon exit stays
+    // guarded by `!has_change_subscribers()`.
     let monitor_mgr = Arc::clone(&mgr);
     let monitor_socket = socket.to_path_buf();
     std::thread::spawn(move || {
+        let mut last_ws_evict_check = Instant::now();
+        let ws_evict_interval = if monitor_mgr.workspace_idle_ms > 0 {
+            Duration::from_millis((monitor_mgr.workspace_idle_ms / 2).clamp(250, 5_000))
+        } else {
+            Duration::from_secs(5)
+        };
         while !monitor_mgr.shutdown.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(500));
             if monitor_mgr.shutdown.load(Ordering::SeqCst) {
@@ -1917,10 +2003,16 @@ pub fn serve(
                 monitor_mgr.shutdown.store(true, Ordering::SeqCst);
                 break;
             }
-            if monitor_mgr.idle_exit_ms == 0 {
+            if monitor_mgr.active_requests.load(Ordering::SeqCst) != 0 {
                 continue;
             }
-            if monitor_mgr.active_requests.load(Ordering::SeqCst) != 0 {
+            if monitor_mgr.workspace_idle_ms > 0
+                && last_ws_evict_check.elapsed() >= ws_evict_interval
+            {
+                last_ws_evict_check = Instant::now();
+                monitor_mgr.evict_idle(Duration::from_millis(monitor_mgr.workspace_idle_ms));
+            }
+            if monitor_mgr.idle_exit_ms == 0 {
                 continue;
             }
             if monitor_mgr.has_change_subscribers() {
@@ -2105,7 +2197,7 @@ fn handle_connection(mgr: Manager, conn_id: u64, stream: std::os::unix::net::Uni
     };
     let (tx, rx) = sync_channel::<(u8, u32, Vec<u8>)>(512);
     let conn_closed = Arc::new(AtomicBool::new(false));
-    let sem = Arc::new(ConnSemaphore::new(MAX_CONN_WORKERS));
+    let sem = Arc::new(ConnSemaphore::new(mgr.conn_worker_limit()));
 
     // Single writer for this connection.
     let writer_mgr = Arc::clone(&mgr);
@@ -2404,5 +2496,152 @@ mod outline_text_tests {
         );
         assert_eq!(manager.snapshot_status()["workspaces"], 0);
         assert_eq!(manager.snapshot_status()["watchCount"], 0);
+    }
+}
+
+#[cfg(test)]
+mod resource_governance_tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "riffet-index-gov-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn conn_worker_limit_scales_with_threads_and_status_reports_limits() {
+        let cases = [
+            (0usize, 16usize),
+            (1, 2),
+            (2, 4),
+            (4, 8),
+            (8, 16),
+            (32, 16),
+            (100, 16),
+        ];
+        for (threads, expected_limit) in cases {
+            let mgr = ManagerInner::with_options(
+                PathBuf::from("/unused"),
+                3,
+                4096,
+                120_000,
+                30_000,
+                threads,
+            );
+            assert_eq!(
+                mgr.conn_worker_limit(),
+                expected_limit,
+                "threads={threads}"
+            );
+            let status = mgr.snapshot_status();
+            assert_eq!(status["threads"], if threads > 0 { threads.clamp(1, 64) } else { 0 });
+            assert_eq!(status["workspaceIdleMs"], 30_000);
+            assert_eq!(status["maxWorkspaces"], 3);
+            assert_eq!(status["maxWatches"], 4096);
+        }
+    }
+
+    #[test]
+    fn evict_idle_reclaims_idle_workspaces_but_keeps_recent_inflight_and_subscribed_watchers() {
+        let tmp = TempDir::new("evict-idle");
+        let state_dir = tmp.0.join("state");
+        fs::create_dir_all(&state_dir).unwrap();
+        let idle_root = tmp.0.join("ws-idle");
+        let active_root = tmp.0.join("ws-active");
+        let inflight_root = tmp.0.join("ws-inflight");
+        for root in [&idle_root, &active_root, &inflight_root] {
+            fs::create_dir_all(root).unwrap();
+            fs::write(root.join("hello.txt"), "hello\n").unwrap();
+        }
+
+        let mgr = ManagerInner::with_options(state_dir, 4, 1024, 0, 30_000, 2);
+
+        // Subscribe to change events on `idle_root` before warming workspaces.
+        let (writer, _events) = sync_channel(4);
+        let closed = AtomicBool::new(false);
+        let sub_watch = mgr.root_watch(&idle_root).unwrap();
+        assert!(mgr.add_change_subscription(
+            &idle_root,
+            Arc::clone(&sub_watch),
+            1,
+            writer,
+            &closed
+        ));
+
+        let ws_idle = mgr.workspace(idle_root.to_str().unwrap()).unwrap();
+        let ws_active = mgr.workspace(active_root.to_str().unwrap()).unwrap();
+        let ws_inflight = mgr.workspace(inflight_root.to_str().unwrap()).unwrap();
+
+        // Backdate `ws_idle` and `ws_inflight` past the 30s threshold; keep `ws_active` fresh.
+        let old = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .expect("monotonic clock supports subtracting 60s");
+        *ws_idle.last_used.lock().unwrap() = old;
+        *ws_inflight.last_used.lock().unwrap() = old;
+        ws_inflight
+            .bg_refresh_in_flight
+            .store(true, Ordering::SeqCst);
+        ws_active.touch();
+
+        // Drop local strong references so eviction actually drops the Workspace.
+        drop(ws_idle);
+        drop(ws_active);
+
+        let evicted = mgr.evict_idle(Duration::from_secs(30));
+        assert_eq!(evicted, 1);
+
+        {
+            let reg = mgr.registry.lock().unwrap();
+            assert!(!reg.map.contains_key(&idle_root));
+            assert!(!reg.lru.contains(&idle_root));
+            assert!(reg.map.contains_key(&active_root));
+            assert!(reg.lru.contains(&active_root));
+            assert!(reg.map.contains_key(&inflight_root));
+            assert!(reg.lru.contains(&inflight_root));
+        }
+
+        // The subscribed watcher on `idle_root` must still be alive via `change_subs`.
+        assert!(mgr.has_change_subscribers());
+        let still_watched = mgr
+            .existing_watch(&idle_root)
+            .expect("subscribed watcher must survive workspace idle eviction");
+        assert!(Arc::ptr_eq(&sub_watch, &still_watched));
+        drop(still_watched);
+
+        // Once background refresh finishes, `ws_inflight` becomes eligible for idle eviction.
+        ws_inflight
+            .bg_refresh_in_flight
+            .store(false, Ordering::SeqCst);
+        drop(ws_inflight);
+        assert_eq!(mgr.evict_idle(Duration::from_secs(30)), 1);
+        {
+            let reg = mgr.registry.lock().unwrap();
+            assert!(!reg.map.contains_key(&inflight_root));
+            assert!(reg.map.contains_key(&active_root));
+            assert_eq!(reg.map.len(), 1);
+        }
+
+        // Cleanup subscription so watcher thread exits cleanly.
+        drop(sub_watch);
+        mgr.close_connection_subscriptions(1, &closed);
+        assert!(!mgr.has_change_subscribers());
     }
 }

@@ -50,6 +50,8 @@ export interface RouteDeps {
   changes?: import('../changes/client.js').ChangesClient;
   /** Active server memory profile (`full` hub vs `lite` low-footprint node). */
   profile?: 'full' | 'lite';
+  /** Unified server resource policy (`HostTier` × `ServerProfile`). */
+  resourcePolicy?: import('../memory/resource-policy.js').ServerResourcePolicy;
   /** Team & members (docs/TEAM.md): evolves the singleton personal assistant into configurable members. */
   team?: () => AgentTeamService | undefined;
   /** Workflows service; made after the routes' dependencies. */

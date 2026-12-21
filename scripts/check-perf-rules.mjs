@@ -28,6 +28,14 @@
 //     iosUnthrottledTimeline
 //                        iPhone TimelineView(.animation): drives 120 Hz redraws and saturates RenderBox;
 //                        use .periodic(from:by:) and stop at 0 Hz when settled/off-screen/backgrounded (§2.7)
+//     serverHostCapacityProbe
+//                        Server direct `os.cpus()` / `availableParallelism()` calls outside `resource-policy.ts`,
+//                        `monitor.ts`, and `links/remote-info.ts`: read `ServerResourcePolicy` instead (§3.9)
+//     serverHardcodedHeapLimit
+//                        Server hardcoded `--max-old-space-size=<digits>` literals: derive from `budgets.ts` /
+//                        `ServerResourcePolicy` (§3.9)
+//     serverWorkerSpawn  Server `new Worker(...)` / child_process `fork(...)` calls: must be bounded by
+//                        `ServerResourcePolicy` / `budgets.ts` with idle reap and documented via `perf-rules: allow` (§3.9)
 //
 // A deliberate exception carries `perf-rules: allow <reason>` on the line or the line above.
 //
@@ -132,6 +140,26 @@ const RATCHETS = {
     lang: /^apps\/mobile\/iosApp\/Riffet\/.*\.swift$/,
     test: (line) => /\bTimelineView\s*\(\s*\.animation\b/.test(line.replace(/\/\/.*$/, '')),
     hint: 'unthrottled TimelineView(.animation) — drives 120 Hz redraws and saturates RenderBox; use .periodic(from:by:) and stop at 0 Hz when settled, off-screen, or backgrounded (ios-performance.md §2.7)',
+  },
+  serverHostCapacityProbe: {
+    lang: /^apps\/server\/src\/(?!memory\/resource-policy\.ts$|monitor\.ts$|links\/remote-info\.ts$).*\.ts$/,
+    test: (line) => /\b(?:os\.)?(?:cpus|availableParallelism)\s*\(/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'direct host CPU probe outside resource-policy.ts — consume ServerResourcePolicy so concurrency scales uniformly across tiers (performance.md §3.9)',
+  },
+  serverHardcodedHeapLimit: {
+    lang: /^apps\/server\/src\/.*\.ts$/,
+    test: (line) => /--max-old-space-size=\d+/.test(line.replace(/\/\/.*$/, '')),
+    hint: 'hardcoded V8 heap limit literal — derive from budgets.ts / ServerResourcePolicy (performance.md §3.9)',
+  },
+  serverWorkerSpawn: {
+    lang: /^apps\/server\/src\/.*\.ts$/,
+    test: (line) => {
+      const code = line.replace(/\/\/.*$/, '');
+      if (/^\s*(\/\*|\*)/.test(code)) return false;
+      if (/\bnew\s+Worker\s*\(/.test(code)) return true;
+      return /(?<![.\w])fork\s*\(/.test(code) && !/^\s*(?:(?:private|public|protected|async|static)\s+)*fork\s*\(/.test(code);
+    },
+    hint: 'unreviewed Worker/fork spawn — bound concurrency, heap, and idle exit via ServerResourcePolicy and document with perf-rules: allow (performance.md §3.9)',
   },
 };
 

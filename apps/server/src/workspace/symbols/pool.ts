@@ -49,6 +49,7 @@ export class WorkerPool {
 
   private spawn(): Slot {
     // No `execArgv`: a server run through tsx would otherwise load its loader into every child for a plain `.mjs`.
+    // perf-rules: allow legacy tree-sitter worker pool bounded by ServerResourcePolicy.legacySymbols.workers and recycled every workerRecycleFiles
     const child = fork(this.script, [], {
       execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       env: { ...process.env, [PARSE_DATA_ENV]: JSON.stringify(this.data) },

@@ -317,6 +317,7 @@ export class StorageInspector {
     for (const step of steps) {
       let worker: Worker;
       try {
+        // perf-rules: allow on-demand single-flight storage scan workers terminated on completion or server close
         worker = new Worker(WORKER, { eval: true, name: `riffet-storage-${step}`, workerData: { stateDir: this.options.stateDir, databases: [...DATABASE_NAMES], split: Object.keys(PROJECT_FOLDERS), step } });
       } catch (reason) {
         // The steps already started are stopped; their exits settle the scan as failed.

@@ -22,7 +22,9 @@ import { isPrivateMemberInteractiveSession } from './session-audience.js';
 import { startWalCheckpoints } from './wal-checkpoint.js';
 import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js';
 import { ServerCacheRegistry } from './memory/cache-registry.js';
-import { serverProfileBudget, type ServerProfile } from './memory/profile.js';
+import { type ServerProfile } from './memory/profile.js';
+import { resolveServerResourcePolicy, toResourcePolicySummary, type HostCapacity, type ServerResourcePolicy } from './memory/resource-policy.js';
+import { configurePreviews, previewCache } from './previews/index.js';
 import { startIntegrityCheck } from './storage/integrity.js';
 import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
 import { AppError } from './errors.js';
@@ -212,6 +214,10 @@ export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; t
   trustedNetworks?:string[];
   /** Runtime memory profile: `full` (default hub) or `lite` (low-footprint peer node). */
   profile?:ServerProfile;
+  /** Overrides hardware probing for `ServerResourcePolicy`; tests only. */
+  hostCapacity?:HostCapacity;
+  /** Pre-resolved resource policy (`HostTier` × `ServerProfile`); tests only. */
+  resourcePolicy?:ServerResourcePolicy;
   /** The trusted launcher may provide the system Documents directory; saved settings win. */
   taskWorkspaceDefaultRoot?:string;
   /** CPU-profile severe event-loop stalls into `<stateDir>/diagnostics`; only the served daemon does. */
@@ -232,8 +238,10 @@ export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; t
   onStartupPhase?:(phase:StartupPhase)=>void; }
 export async function createApp(options: AppOptions = {}) {
   const profile:ServerProfile=options.profile??'full';
-  const profileBudget=serverProfileBudget(profile);
+  const resourcePolicy=options.resourcePolicy??resolveServerResourcePolicy({profile,...(options.hostCapacity?{capacity:options.hostCapacity}:{})});
+  const profileBudget=resourcePolicy.server;
   const lite=profile==='lite';
+  configurePreviews(resourcePolicy.preview);
   const defaultStateDir=resolve(join(homedir(),'.local/share/riffet'));
   if(process.env.VITEST){
     const raw=options.stateDir?.trim();
@@ -387,8 +395,10 @@ export async function createApp(options: AppOptions = {}) {
   });
   // A save from the workbench is the user's edit: a command running meanwhile does not claim the file.
   const changesBin=changesExecutable();
-  const changes=changesBin?new ChangesClient(changesTransport(stateDir,changesBin,isTempStateDir(stateDir)),isTempStateDir(stateDir)):undefined;
-  const workspace=new WorkspaceService({stateDir,ephemeral:isTempStateDir(stateDir),projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
+  const ephemeral=isTempStateDir(stateDir);
+  const { idleExitMs: changesIdleExitMs, ...changesBudgets } = resourcePolicy.changes;
+  const changes=changesBin?new ChangesClient(changesTransport(stateDir,changesBin,{ephemeral,idleExitMs:changesIdleExitMs,budgets:changesBudgets}),{ephemeral,maxPending:resourcePolicy.changes.maxPending}):undefined;
+  const workspace=new WorkspaceService({stateDir,ephemeral,resourcePolicy,projects:()=>store.listProjects(),noteWrite:file=>workspaceObserver(stateDir).noteEdit(file)});
   void workspace.writes.prune().catch(()=>undefined);
   // Paired devices' calls and leases (docs/DEVICES.md §3); leases follow the scheduler's wake-ups.
   const devices=new DeviceChannel({store,auth,workspace,pendingWakeups:()=>orchestrationRef?.pendingWakeups()??[],tlsFingerprint:serverTls.fingerprint});
@@ -451,7 +461,7 @@ export async function createApp(options: AppOptions = {}) {
   };
   const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:()=>settings.getSettings().workItems?.composerSessions===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
-  const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral:isTempStateDir(stateDir),shellSettings:()=>settings.getSettings().terminal,
+  const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral,muxLimits:resourcePolicy.mux,shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},
     onTerminalNotice:({terminalId,projectId,title,body})=>{notices.add({sessionId:'',terminalId,projectId,title,body,source:'terminal'});},
   });
@@ -677,7 +687,7 @@ export async function createApp(options: AppOptions = {}) {
   const effectiveSettings=async(headers?:import('node:http').IncomingHttpHeaders)=>({...await effectiveSettingsForClient(headers,settings.getSettings(),nativeBackends),allowOutsideRead:allowOutsideRead(headers)});
   const {accessOf,recordSecurity,requireAccess}=createRequestAccessHelpers({auth,settings,securityAudit,routePatterns,links:()=>linksRef,...(options.trustedNetworks?{trustedNetworks:options.trustedNetworks}:{})});
   const cacheRegistry=new ServerCacheRegistry();
-  const monitor=new ServiceMonitor({store,terminal,streams,profile,agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
+  const monitor=new ServiceMonitor({store,terminal,streams,profile,resources:toResourcePolicySummary(resourcePolicy),agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
   monitor.observe(app);
   app.addHook('onRequest',async(request,reply)=>{
     // A connection that came through a server link (docs/SERVER-LINKS.md §4): the tunnel authenticated it, so only
@@ -747,11 +757,6 @@ export async function createApp(options: AppOptions = {}) {
   const timeline=new TimelineService({db:store.derivedDb,journal:store.journal,listRuns:id=>store.listRuns(id),hasUnfinishedRuns:id=>store.hasUnfinishedRuns(id),onRunChanged:listener=>store.onRunChanged(listener),
     hotLanes:profileBudget.timelineHotLanes,summaryEntries:profileBudget.timelineSummaryEntries,
     outputDiffCacheEntries:lite?OUTPUT_BUDGET.liteDiffCacheEntries:OUTPUT_BUDGET.diffCacheEntries,
-    ...(changes ? { outputLineDelta: async (before: Buffer, after: Buffer) => {
-      const delta = await changes.request({ op: 'line_delta', beforeBase64: before.toString('base64'), afterBase64: after.toString('base64') });
-      if (typeof delta.added !== 'number' || typeof delta.removed !== 'number') throw new Error('Invalid Changes line counts');
-      return { added: delta.added, removed: delta.removed };
-    } } : {}),
     expandedRowCacheEntries:profileBudget.expandedRowCacheEntries,expandedRowCacheBytes:profileBudget.expandedRowCacheBytes,
     listJobs:id=>nativeBackends.listJobs(id),onJobChanged:listener=>nativeBackends.onJobChanged(listener),
     activity:id=>store.sessionActivity(id),
@@ -762,6 +767,7 @@ export async function createApp(options: AppOptions = {}) {
   cacheRegistry.register({name:'timeline',stats:()=>timeline.cacheStats(),trim:()=>timeline.trimCaches()});
   cacheRegistry.register({name:'exec-worker',stats:()=>execWorkerStats(),trim:()=>trimExecWorker()});
   cacheRegistry.register(imageOcrCache);
+  cacheRegistry.register(previewCache);
   cacheRegistry.register(terminal.surfaceFrameCache);
   cacheRegistry.register(workspace.indexCache);
   // Canvas summaries are written on request, one turn at a time (docs/PLUGIN_ARCHITECTURE.md, canvas).
@@ -832,7 +838,7 @@ export async function createApp(options: AppOptions = {}) {
   // docs/WEBHOOKS.md: an accepted delivery goes to the delegations naming the endpoint; they exist once the assistant does.
   const webhooks=new WebhookEndpoints({db:store.db,stateDir,deliver:(id,delivery)=>{if(!assistantDelegationsRef)throw new AppError('SERVICE_STARTING','The assistant is starting; send the delivery again',503);return assistantDelegationsRef.webhookEvent(id,delivery);}});
   const restartMemberSessions=()=>{for(const member of team.list()){for(const session of team.privateSessions(member.id)){reclaimerRef?.restartWhenRested(session.id);}}};
-  const deps:RouteDeps={changes,profile,webhooks,team:()=>team,workflows:()=>workflowsRef,agentCalls:()=>agentCallsRef,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
+  const deps:RouteDeps={changes,profile,resourcePolicy,webhooks,team:()=>team,workflows:()=>workflowsRef,agentCalls:()=>agentCallsRef,links:()=>linksRef,bindWorkbench:(request,session,run)=>{
     if(!request.headers['x-riffet-workbench'] && !request.headers.authorization) return;
     if(!isPrivateMemberInteractiveSession(session)) return;
     const project=store.getProject(session.projectId);
@@ -1002,7 +1008,7 @@ export async function createApp(options: AppOptions = {}) {
   // Not app.log: the daemon runs without a Fastify logger, and a stall nobody sees is the problem this reports.
   const loopHealthMonitor=startLoopHealth({warn:(fields,message)=>console.warn(`[riffet] ${message}`,fields)},options.profileStalls?join(stateDir,'diagnostics'):undefined);
   monitor.start();
-  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostMux===false?undefined:table=>sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000},table)});
+  const reclaimer=new AgentReclaimer({store,terminal,nativeBackends,runtime:sessionLock,settings:()=>settings.getSettings(),defaults:{idleMinutes:resourcePolicy.agents.defaultIdleMinutes,memoryBytes:resourcePolicy.agents.defaultMemoryBytes},log:(message,fields)=>console.info(`[riffet] ${message}`,fields),usageFile:join(stateDir,'agent-usage.json'),sweepOrphans:options.sweepHostMux===false?undefined:table=>sweepOrphanMuxDaemons({ownSocketDir:terminal.socketDir,ownStateDir:stateDir,graceMs:AGENT_PROCESS_BUDGET.orphanGraceMinutes*60_000},table)});
   reclaimer.start();
   reclaimerRef=reclaimer;
   // Made before anyone can ask for it, so a phone opening the list sees it at once. A failure costs quick chat, not the server.

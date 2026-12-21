@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, FilePreview, Project, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { resolveServerResourcePolicy, type ServerResourcePolicy } from '../memory/resource-policy.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
 import { canonicalPath, canonicalPathSync, directoryReadError, expandHomePath, externalEntryFilter, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef, type ReadOptions } from './scope.js';
 import { AttachmentUploads, attachmentInfo } from './attachment-uploads.js';
@@ -251,7 +252,7 @@ export function pickerCancelled(platform: NodeJS.Platform, exit: { code: number;
 
 export class WorkspaceService {
   readonly stateDir: string;
-  private readonly fileIndex = new FileIndex();
+  private readonly fileIndex: FileIndex;
   private readonly nativeIndex: WorkspaceIndexEngine;
   private readonly ephemeral: boolean;
   /** Per-project declaration indexes (`symbols/`), opened on first use and closed by `close()`. */
@@ -263,17 +264,19 @@ export class WorkspaceService {
   /** Saves, creations, moves and deletions (`write.ts`). */
   readonly writes: FileWrites;
   readonly uploads: AttachmentUploads;
-  /** ServerCacheRegistry adapter covering both `FileIndex` and the native `riffet-index` daemon. */
+  /** ServerCacheRegistry adapter covering `FileIndex`, the native `riffet-index` daemon, and legacy symbol caches. */
   readonly indexCache: {
     name: string;
     stats: () => { entries: number; bytes: number };
     trim: (reason: 'idle' | 'pressure') => void;
   };
 
-  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[]; indexBackend?: 'native' | 'legacy'; indexBin?: string; ephemeral?: boolean }) {
+  constructor(options: { stateDir: string; noteWrite?: (absolutePath: string) => void; projects?: () => readonly Project[]; indexBackend?: 'native' | 'legacy'; indexBin?: string; ephemeral?: boolean; resourcePolicy?: ServerResourcePolicy }) {
     if (!options?.stateDir || !path.isAbsolute(options.stateDir)) throw new AppError('INVALID_STATE_DIR', 'stateDir must be an absolute path');
     this.stateDir = path.resolve(options.stateDir);
     this.uploads = new AttachmentUploads(this.stateDir);
+    const policy = options.resourcePolicy ?? resolveServerResourcePolicy();
+    this.fileIndex = new FileIndex(policy.index.maxCachedProjects);
     const resolvedTmp = path.resolve(tmpdir());
     let realTmp: string | undefined;
     try { realTmp = realpathSync(resolvedTmp); } catch { /* ignore */ }
@@ -283,7 +286,15 @@ export class WorkspaceService {
       || (realTmp !== undefined && (isWithin(realTmp, this.stateDir) || isWithin(realTmp, canonicalState)))
     );
     if (options.projects) this.projects = options.projects;
-    this.nativeIndex = new WorkspaceIndexEngine({ stateDir: this.stateDir, ephemeral: this.ephemeral, ...(options.indexBackend ? { backend: options.indexBackend } : {}), ...(options.indexBin ? { bin: options.indexBin } : {}) });
+    this.nativeIndex = new WorkspaceIndexEngine({
+      stateDir: this.stateDir,
+      ephemeral: this.ephemeral,
+      policy: policy.index,
+      watchRoots: policy.changes.maxWatches,
+      replayBytes: policy.changes.replayBytes,
+      ...(options.indexBackend ? { backend: options.indexBackend } : {}),
+      ...(options.indexBin ? { bin: options.indexBin } : {}),
+    });
     this.writes = new FileWrites({
       stateDir: this.stateDir,
       noteWrite: (absolutePath) => {
@@ -291,7 +302,10 @@ export class WorkspaceService {
         this.noteWorkspaceWrite(absolutePath);
       },
     });
-    this.symbols = new SymbolIndexes({ stateDir: this.stateDir, paths: root => this.fileIndex.paths(root), untracked: root => this.fileIndex.untracked(root) });
+    this.symbols = new SymbolIndexes(
+      { stateDir: this.stateDir, paths: root => this.fileIndex.paths(root), untracked: root => this.fileIndex.untracked(root) },
+      { ...CODE_INDEX_BUDGET, ...policy.legacySymbols },
+    );
     this.indexCache = {
       name: 'workspace-index',
       stats: () => {
@@ -302,6 +316,7 @@ export class WorkspaceService {
       trim: (reason) => {
         this.fileIndex.trim(reason);
         this.nativeIndex.trim(reason);
+        this.symbols.trim(reason);
       },
     };
   }

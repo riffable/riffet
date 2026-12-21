@@ -122,6 +122,7 @@ function lost(from: Worker, error: Error): void {
 function ensureWorker(): Worker | undefined {
   if (worker || unavailable) return worker;
   let created: Worker;
+  // perf-rules: allow singleton exec worker bounded by SERVER_PROFILE_BUDGET.execWorkerIdleMs idle exit
   try { created = new Worker(WORKER, { eval: true, env: SHARE_ENV, name: 'riffet-exec' }); }
   catch { unavailable = true; return undefined; }
   created.on('message', (reply: Reply) => {

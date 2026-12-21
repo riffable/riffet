@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { SERVER_PROFILE_AUTO_RAM_BYTES } from '../../../../packages/contracts/src/index.js';
 import { ServerCacheRegistry } from './cache-registry.js';
 import { isServerProfileInput, parseIdleExitMs, resolveServerProfile } from './profile.js';
+import {
+  backgroundWorkers,
+  classifyHostTier,
+  resolveServerResourcePolicy,
+  toResourcePolicySummary,
+} from './resource-policy.js';
 
 describe('server memory profile and idle-exit parsing', () => {
   it('resolves explicit and auto profiles based on host RAM threshold', () => {
@@ -96,5 +102,120 @@ describe('ServerCacheRegistry', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const GIB = 1024 * 1024 * 1024;
+const MIB = 1024 * 1024;
+
+describe('ServerResourcePolicy (two-axis HostTier x ServerProfile)', () => {
+  it('classifies host tiers from CPU count and effective RAM and reserves foreground cores', () => {
+    expect(classifyHostTier({ cpuCount: 2, effectiveMemBytes: 8 * GIB })).toBe('constrained');
+    expect(classifyHostTier({ cpuCount: 2, effectiveMemBytes: 32 * GIB })).toBe('constrained');
+    expect(classifyHostTier({ cpuCount: 8, effectiveMemBytes: 8 * GIB })).toBe('constrained');
+    expect(classifyHostTier({ cpuCount: 4, effectiveMemBytes: 16 * GIB })).toBe('standard');
+    expect(classifyHostTier({ cpuCount: 8, effectiveMemBytes: 16 * GIB })).toBe('standard');
+    expect(classifyHostTier({ cpuCount: 8, effectiveMemBytes: 32 * GIB })).toBe('ample');
+
+    expect(backgroundWorkers(1, 'full', 8)).toBe(1);
+    expect(backgroundWorkers(2, 'full', 8)).toBe(1);
+    expect(backgroundWorkers(4, 'full', 8)).toBe(2);
+    expect(backgroundWorkers(8, 'full', 8)).toBe(4);
+    expect(backgroundWorkers(16, 'full', 8)).toBe(8);
+    expect(backgroundWorkers(16, 'lite', 8)).toBe(1);
+  });
+
+  it('derives constrained full-profile budgets for a 2-CPU 8 GiB machine without disabling full mode', () => {
+    const policy = resolveServerResourcePolicy({
+      profile: 'full',
+      capacity: { cpuCount: 2, totalMemBytes: 8 * GIB, effectiveMemBytes: 8 * GIB },
+      env: {},
+    });
+
+    expect(policy.profile).toBe('full');
+    expect(policy.tier).toBe('constrained');
+    expect(policy.index.threads).toBe(1);
+    expect(policy.index.maxWorkspaces).toBe(2);
+    expect(policy.index.workspaceIdleMs).toBe(3 * 60_000);
+    expect(policy.index.daemonIdleExitMs).toBe(5 * 60_000);
+    expect(policy.index.maxWatches).toBe(16_384);
+    expect(policy.changes.objectSyncWorkers).toBe(1);
+    expect(policy.changes.maxWatches).toBe(4);
+    expect(policy.legacySymbols.workers).toBe(1);
+    expect(policy.preview.maxConcurrent).toBe(1);
+    expect(policy.preview.workerHeapMb).toBe(256);
+    expect(policy.mux.scrollbackBytesAgent).toBe(4 * MIB);
+    expect(policy.agents.defaultMemoryBytes).toBe(Math.floor((8 * 1024 * 35) / 100) * MIB);
+    expect(policy.agents.defaultIdleMinutes).toBe(120);
+  });
+
+  it('clamps ceilings further under lite profile and respects cgroup effective RAM', () => {
+    const policy = resolveServerResourcePolicy({
+      profile: 'lite',
+      capacity: {
+        cpuCount: 8,
+        totalMemBytes: 32 * GIB,
+        effectiveMemBytes: 2 * GIB,
+        cgroupMemLimitBytes: 2 * GIB,
+      },
+      env: {},
+    });
+
+    expect(policy.tier).toBe('constrained');
+    expect(policy.index.threads).toBe(1);
+    expect(policy.index.maxWorkspaces).toBe(1);
+    expect(policy.index.workspaceIdleMs).toBe(2 * 60_000);
+    expect(policy.index.daemonIdleExitMs).toBe(3 * 60_000);
+    expect(policy.index.maxWatches).toBe(8_192);
+    expect(policy.changes.maxWatches).toBe(2);
+    expect(policy.changes.captureBytes).toBe(64 * MIB);
+    expect(policy.mux.scrollbackBytesAgent).toBe(2 * MIB);
+    expect(policy.agents.defaultMemoryBytes).toBe(Math.floor((2 * 1024 * 35) / 100) * MIB);
+    expect(policy.agents.defaultIdleMinutes).toBe(60);
+
+    const summary = toResourcePolicySummary(policy);
+    expect(summary.host.cgroupMemLimitBytes).toBe(2 * GIB);
+    expect(summary.limits.indexThreads).toBe(1);
+    expect(summary.limits.changesMaxWatches).toBe(2);
+  });
+
+  it('preserves full ample ceilings on 12-CPU 32 GiB hosts and supports validated env overrides', () => {
+    const ample = resolveServerResourcePolicy({
+      profile: 'full',
+      capacity: { cpuCount: 12, totalMemBytes: 32 * GIB, effectiveMemBytes: 32 * GIB },
+      env: {},
+    });
+    expect(ample.tier).toBe('ample');
+    expect(ample.index.threads).toBe(6);
+    expect(ample.index.maxWorkspaces).toBe(4);
+    expect(ample.changes.objectSyncWorkers).toBe(4);
+    expect(ample.agents.defaultMemoryBytes).toBe(4 * GIB);
+    expect(ample.agents.defaultIdleMinutes).toBe(360);
+
+    const overridden = resolveServerResourcePolicy({
+      profile: 'full',
+      capacity: { cpuCount: 12, totalMemBytes: 32 * GIB, effectiveMemBytes: 32 * GIB },
+      env: {
+        RIFFET_HOST_TIER: 'constrained',
+        RIFFET_INDEX_THREADS: '3',
+        RIFFET_AGENT_MEMORY_MB: '1536',
+      },
+    });
+    expect(overridden.tier).toBe('constrained');
+    expect(overridden.index.threads).toBe(3);
+    expect(overridden.agents.defaultMemoryBytes).toBe(1536 * MIB);
+
+    const invalidEnv = resolveServerResourcePolicy({
+      profile: 'full',
+      capacity: { cpuCount: 12, totalMemBytes: 32 * GIB, effectiveMemBytes: 32 * GIB },
+      env: {
+        RIFFET_HOST_TIER: 'unknown',
+        RIFFET_INDEX_THREADS: '999',
+        RIFFET_AGENT_MEMORY_MB: 'abc',
+      },
+    });
+    expect(invalidEnv.tier).toBe('ample');
+    expect(invalidEnv.index.threads).toBe(6);
+    expect(invalidEnv.agents.defaultMemoryBytes).toBe(4 * GIB);
   });
 });

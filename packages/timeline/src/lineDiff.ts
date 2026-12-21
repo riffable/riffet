@@ -10,6 +10,9 @@ export interface DiffLine { type: 'same' | 'add' | 'del' | 'gap'; text: string; 
 export interface AlignedDiff { full: DiffLine[]; added: number; removed: number }
 
 const DIFF_CELL_LIMIT = 1_200_000;
+const MYERS_MAX_D = 8_192;
+const MYERS_STEP_BUDGET = 4_000_000;
+const fatalUtf8 = new TextDecoder('utf-8', { fatal: true });
 
 export function computeAlignment(before: string, after: string): AlignedDiff | null {
   const a = before === '' ? [] : before.split('\n');
@@ -53,6 +56,44 @@ export function logicalLines(text: string): string[] {
   return trimmed.split(/\r?\n/);
 }
 
+/** Linear-space forward Myers edit distance (`added + removed`), bounded so adversarial inputs cannot stall the loop. */
+export function myersEditDistance(
+  a: readonly string[],
+  b: readonly string[],
+  maxD = MYERS_MAX_D,
+  stepBudget = MYERS_STEP_BUDGET,
+): number | null {
+  const n = a.length;
+  const m = b.length;
+  if (n === 0) return m;
+  if (m === 0) return n;
+  const bound = Math.min(maxD, n + m);
+  if (Math.abs(n - m) > bound) return null;
+  const offset = bound;
+  const v = new Int32Array(2 * bound + 1);
+  let steps = 0;
+  for (let d = 0; d <= bound; d += 1) {
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)) {
+        x = v[offset + k + 1]!;
+      } else {
+        x = v[offset + k - 1]! + 1;
+      }
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x += 1;
+        y += 1;
+        if (++steps > stepBudget) return null;
+      }
+      v[offset + k] = x;
+      if (++steps > stepBudget) return null;
+      if (x >= n && y >= m) return d;
+    }
+  }
+  return null;
+}
+
 /** Exact net added/removed line counts between two whole-file UTF-8 texts, aligned with `git diff --numstat`. */
 export function textLineDelta(before: string, after: string): { added: number; removed: number; estimated?: true } {
   if (before === after) return { added: 0, removed: 0 };
@@ -60,14 +101,42 @@ export function textLineDelta(before: string, after: string): { added: number; r
   const b = logicalLines(after);
   if (!a.length) return { added: b.length, removed: 0 };
   if (!b.length) return { added: 0, removed: a.length };
-  // The shared sentinel keeps a logical empty line distinct from the zero-line document.
-  const aligned = computeAlignment(`${a.join('\n')}\n`, `${b.join('\n')}\n`);
-  if (aligned) return { added: aligned.added, removed: aligned.removed };
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head += 1;
   let tail = 0;
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
-  return { added: b.length - head - tail, removed: a.length - head - tail, estimated: true };
+  const midA = a.slice(head, a.length - tail);
+  const midB = b.slice(head, b.length - tail);
+  if (!midA.length) return { added: midB.length, removed: 0 };
+  if (!midB.length) return { added: 0, removed: midA.length };
+  const dist = myersEditDistance(midA, midB);
+  if (dist !== null) {
+    const delta = midB.length - midA.length;
+    return { added: (dist + delta) / 2, removed: (dist - delta) / 2 };
+  }
+  return { added: midB.length, removed: midA.length, estimated: true };
+}
+
+/**
+ * Exact line delta for raw UTF-8 file buffers, matching `crates/riffet-changes#line_delta`:
+ * returns `undefined` when either buffer exceeds `maxBytes`, contains a NUL byte, or is not valid UTF-8.
+ */
+export function bufferLineDelta(
+  before: Uint8Array,
+  after: Uint8Array,
+  maxBytes?: number,
+): { added: number; removed: number; estimated?: true } | undefined {
+  if (maxBytes !== undefined && (before.byteLength > maxBytes || after.byteLength > maxBytes)) return undefined;
+  if (before.includes(0) || after.includes(0)) return undefined;
+  let beforeText: string;
+  let afterText: string;
+  try {
+    beforeText = fatalUtf8.decode(before);
+    afterText = fatalUtf8.decode(after);
+  } catch {
+    return undefined;
+  }
+  return textLineDelta(beforeText, afterText);
 }
 
 /**

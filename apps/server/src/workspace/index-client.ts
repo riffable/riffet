@@ -71,6 +71,10 @@ export interface NativeDaemonStatus {
   rssBytes?: number;
   estimatedMemoryBytes?: number;
   watchCount?: number;
+  threads?: number;
+  workspaceIdleMs?: number;
+  maxWorkspaces?: number;
+  maxWatches?: number;
 }
 
 interface PendingRpc {
@@ -161,23 +165,43 @@ function connectSocket(socketPath: string, timeoutMs = 2_000): Promise<Socket> {
   });
 }
 
-function spawnDaemon(options: { bin: string; socketPath: string; stateDir: string; idleExitMs: number; extraArgs?: string[] }): Promise<number> {
+function spawnDaemon(options: {
+  bin: string;
+  socketPath: string;
+  stateDir: string;
+  idleExitMs: number;
+  maxWorkspaces?: number;
+  maxWatches?: number;
+  workspaceIdleMs?: number;
+  threads?: number;
+  watchRoots?: number;
+  replayBytes?: number;
+  extraArgs?: string[];
+}): Promise<number> {
   return new Promise((resolve, reject) => {
     mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+    const defaultArgs = [
+      '--max-workspaces', String(options.maxWorkspaces ?? WORKSPACE_INDEX_BUDGET.maxWorkspaces),
+      '--max-watches', String(options.maxWatches ?? WORKSPACE_INDEX_BUDGET.maxWatchesPerWorkspace),
+      ...(options.workspaceIdleMs && options.workspaceIdleMs > 0 ? ['--workspace-idle-ms', String(options.workspaceIdleMs)] : []),
+      ...(options.threads && options.threads > 0 ? ['--threads', String(options.threads)] : []),
+    ];
     const child = spawn(options.bin, [
       'serve',
       '--socket', options.socketPath,
       '--state-dir', options.stateDir,
       '--idle-exit-ms', String(options.idleExitMs),
-      ...(options.extraArgs ?? [
-        '--max-workspaces', String(WORKSPACE_INDEX_BUDGET.maxWorkspaces),
-        '--max-watches', String(WORKSPACE_INDEX_BUDGET.maxWatchesPerWorkspace),
-      ]),
+      ...(options.extraArgs ?? defaultArgs),
     ], {
-      env: { ...process.env, RIFFET_INDEX_SINGLE_SAVE_MS: String(WORKSPACE_INDEX_BUDGET.singleSaveMs),
+      env: {
+        ...process.env,
+        ...(options.threads && options.threads > 0 ? { RIFFET_INDEX_THREADS: String(options.threads) } : {}),
+        RIFFET_INDEX_SINGLE_SAVE_MS: String(WORKSPACE_INDEX_BUDGET.singleSaveMs),
         RIFFET_INDEX_REPLAY_EVENTS: String(CHANGES_BUDGET.replayEvents),
-        RIFFET_INDEX_REPLAY_PATHS: String(CHANGES_BUDGET.replayPaths), RIFFET_INDEX_WATCH_ROOTS: String(CHANGES_BUDGET.maxWatches),
-        RIFFET_INDEX_REPLAY_BYTES: String(CHANGES_BUDGET.replayBytes) },
+        RIFFET_INDEX_REPLAY_PATHS: String(CHANGES_BUDGET.replayPaths),
+        RIFFET_INDEX_WATCH_ROOTS: String(options.watchRoots ?? CHANGES_BUDGET.maxWatches),
+        RIFFET_INDEX_REPLAY_BYTES: String(options.replayBytes ?? CHANGES_BUDGET.replayBytes),
+      },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -222,11 +246,20 @@ function spawnDaemon(options: { bin: string; socketPath: string; stateDir: strin
   });
 }
 
-export function changesTransport(stateDir: string, bin: string, ephemeral = false) {
+export function changesTransport(
+  stateDir: string,
+  bin: string,
+  ephemeralOrOptions: boolean | { ephemeral?: boolean; idleExitMs?: number; budgets?: Partial<Record<keyof typeof CHANGES_BUDGET, number>> } = false,
+) {
+  const opts = typeof ephemeralOrOptions === 'boolean' ? { ephemeral: ephemeralOrOptions } : ephemeralOrOptions;
+  const mergedBudgets = opts.budgets ? { ...CHANGES_BUDGET, ...opts.budgets } : CHANGES_BUDGET;
+  const idleExitMs = opts.ephemeral
+    ? Math.min(15_000, opts.idleExitMs ?? 15_000)
+    : opts.idleExitMs;
   return new IndexDaemonClient({
     bin, stateDir, socketPath: indexSocketPath(stateDir, 'changes'), service: 'riffet-changes',
-    extraArgs: ['--budgets', JSON.stringify(CHANGES_BUDGET), '--index-socket', indexSocketPath(stateDir)],
-    ...(ephemeral ? { idleExitMs: 15_000 } : {}),
+    extraArgs: ['--budgets', JSON.stringify(mergedBudgets), '--index-socket', indexSocketPath(stateDir)],
+    ...(idleExitMs !== undefined ? { idleExitMs } : {}),
   });
 }
 
@@ -253,7 +286,20 @@ export class IndexDaemonClient {
   private statsRefreshing = false;
   private readonly idleExitMs: number;
 
-  constructor(private readonly options: { bin: string; stateDir: string; socketPath?: string; idleExitMs?: number; extraArgs?: string[]; service?: string }) {
+  constructor(private readonly options: {
+    bin: string;
+    stateDir: string;
+    socketPath?: string;
+    idleExitMs?: number;
+    maxWorkspaces?: number;
+    maxWatches?: number;
+    workspaceIdleMs?: number;
+    threads?: number;
+    watchRoots?: number;
+    replayBytes?: number;
+    extraArgs?: string[];
+    service?: string;
+  }) {
     this.socketPath = options.socketPath ?? indexSocketPath(options.stateDir);
     this.idleExitMs = options.idleExitMs ?? WORKSPACE_INDEX_BUDGET.daemonIdleExitMs;
   }
@@ -331,7 +377,19 @@ export class IndexDaemonClient {
         socket = await connectSocket(this.socketPath);
       } catch {
         if (this.closed) throw new Error('riffet-index client closed');
-        await spawnDaemon({ bin: this.options.bin, socketPath: this.socketPath, stateDir: this.options.stateDir, idleExitMs: this.idleExitMs, extraArgs: this.options.extraArgs });
+        await spawnDaemon({
+          bin: this.options.bin,
+          socketPath: this.socketPath,
+          stateDir: this.options.stateDir,
+          idleExitMs: this.idleExitMs,
+          ...(this.options.maxWorkspaces !== undefined ? { maxWorkspaces: this.options.maxWorkspaces } : {}),
+          ...(this.options.maxWatches !== undefined ? { maxWatches: this.options.maxWatches } : {}),
+          ...(this.options.workspaceIdleMs !== undefined ? { workspaceIdleMs: this.options.workspaceIdleMs } : {}),
+          ...(this.options.threads !== undefined ? { threads: this.options.threads } : {}),
+          ...(this.options.watchRoots !== undefined ? { watchRoots: this.options.watchRoots } : {}),
+          ...(this.options.replayBytes !== undefined ? { replayBytes: this.options.replayBytes } : {}),
+          extraArgs: this.options.extraArgs,
+        });
         if (this.closed) return await this.abortClosedConnect();
         socket = await connectSocket(this.socketPath, 5_000);
       }
@@ -733,6 +791,10 @@ export class IndexDaemonClient {
       ...(typeof res.rssBytes === 'number' ? { rssBytes: res.rssBytes } : {}),
       ...(typeof res.estimatedMemoryBytes === 'number' ? { estimatedMemoryBytes: res.estimatedMemoryBytes } : {}),
       ...(typeof res.watchCount === 'number' ? { watchCount: res.watchCount } : {}),
+      ...(typeof res.threads === 'number' ? { threads: res.threads } : {}),
+      ...(typeof res.workspaceIdleMs === 'number' ? { workspaceIdleMs: res.workspaceIdleMs } : {}),
+      ...(typeof res.maxWorkspaces === 'number' ? { maxWorkspaces: res.maxWorkspaces } : {}),
+      ...(typeof res.maxWatches === 'number' ? { maxWatches: res.maxWatches } : {}),
     };
   }
 

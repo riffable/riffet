@@ -103,6 +103,7 @@ export function runIntegrityChecks(stateDir: string, checks: readonly IntegrityC
   const results: IntegrityResult[] = [];
   return new Promise(resolve => {
     let worker: Worker;
+    // perf-rules: allow one-shot integrity worker bounded by INTEGRITY_BUDGET.timeoutMs (skipped in lite)
     try { worker = new Worker(WORKER, { eval: true, name: 'riffet-integrity', workerData: { paths: storageLayoutForStateDir(stateDir), checks, budget: INTEGRITY_BUDGET } }); }
     catch { resolve(results); return; }
     const timer = setTimeout(() => { void worker.terminate(); }, INTEGRITY_BUDGET.timeoutMs);

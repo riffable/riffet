@@ -1597,3 +1597,66 @@ export const WORKFLOW_BUDGET = {
   answerSettleMs: 2_000,
   answerSettleIntervalMs: 150,
 } as const;
+
+/**
+ * Orthogonal host-capacity ceilings for server sidecars, worker pools, and default Agent CLI reclamation
+ * (docs/guide/performance.md §3.9). Composed with `SERVER_PROFILE_BUDGET` (`full` vs `lite`) at boot.
+ */
+export const SERVER_RESOURCE_BUDGET = {
+  /** Host tier classification cutoffs (`constrained`: `<=`, `standard`: `<=`, above: `ample`). */
+  constrainedMaxCpus: 2,
+  constrainedMaxRamBytes: 8 * 1024 * MIB,
+  standardMaxCpus: 6,
+  standardMaxRamBytes: 16 * 1024 * MIB,
+  /** Background CPU concurrency caps (`riffet-index` Rayon/walk threads and legacy/changes worker pools). */
+  indexThreadsMax: 8,
+  /** Dynamic default Agent CLI memory floor, lite cap, and per-tier percentage share of effective RAM. */
+  agentMemoryMinBytes: 512 * MIB,
+  agentMemoryLiteMaxBytes: 1024 * MIB,
+  agentMemorySharePercent: { constrained: 35, standard: 40, ample: 50 },
+  /** Per-tier sidecar, worker-pool, cache, and terminal scrollback ceilings (`lite` further clamps these). */
+  constrained: {
+    indexMaxWorkspaces: 2, indexWorkspaceIdleMs: 3 * 60_000, indexDaemonIdleExitMs: 5 * 60_000,
+    indexMaxWatches: 16_384, indexMaxCachedProjects: 2,
+    legacySymbolsOpenIndexes: 1, legacySymbolsIdleCloseMs: 3 * 60_000,
+    changesIdleExitMs: 5 * 60_000, changesMaxWatches: 4, changesMaxClients: 8, changesMaxPending: 16,
+    changesCaptureBytes: 128 * MIB, changesReplayBytes: 2 * MIB,
+    muxScrollbackBytesAgent: 4 * MIB, muxScrollbackBytesShell: 8 * MIB,
+    muxScrollbackLinesAgent: 5_000, muxScrollbackLinesShell: 5_000, muxDeadRetentionMs: 2 * 60_000,
+    previewMaxConcurrent: 1, previewWorkerHeapMb: 256, previewCacheEntries: 4, previewCacheBytes: 8 * MIB,
+    agentIdleMinutes: 120,
+  },
+  standard: {
+    indexMaxWorkspaces: 3, indexWorkspaceIdleMs: 5 * 60_000, indexDaemonIdleExitMs: 10 * 60_000,
+    indexMaxWatches: 32_768, indexMaxCachedProjects: 3,
+    legacySymbolsOpenIndexes: 2, legacySymbolsIdleCloseMs: 5 * 60_000,
+    changesIdleExitMs: 10 * 60_000, changesMaxWatches: 8, changesMaxClients: 12, changesMaxPending: 32,
+    changesCaptureBytes: 256 * MIB, changesReplayBytes: 4 * MIB,
+    muxScrollbackBytesAgent: 6 * MIB, muxScrollbackBytesShell: 12 * MIB,
+    muxScrollbackLinesAgent: 8_000, muxScrollbackLinesShell: 8_000, muxDeadRetentionMs: 3 * 60_000,
+    previewMaxConcurrent: 2, previewWorkerHeapMb: 512, previewCacheEntries: 6, previewCacheBytes: 16 * MIB,
+    agentIdleMinutes: 240,
+  },
+  ample: {
+    indexMaxWorkspaces: 4, indexWorkspaceIdleMs: 10 * 60_000, indexDaemonIdleExitMs: 15 * 60_000,
+    indexMaxWatches: 65_536, indexMaxCachedProjects: 4,
+    legacySymbolsOpenIndexes: 3, legacySymbolsIdleCloseMs: 10 * 60_000,
+    changesIdleExitMs: 15 * 60_000, changesMaxWatches: 16, changesMaxClients: 16, changesMaxPending: 64,
+    changesCaptureBytes: 256 * MIB, changesReplayBytes: 4 * MIB,
+    muxScrollbackBytesAgent: 8 * MIB, muxScrollbackBytesShell: 16 * MIB,
+    muxScrollbackLinesAgent: 10_000, muxScrollbackLinesShell: 10_000, muxDeadRetentionMs: 5 * 60_000,
+    previewMaxConcurrent: 2, previewWorkerHeapMb: 512, previewCacheEntries: 8, previewCacheBytes: 24 * MIB,
+    agentIdleMinutes: 360,
+  },
+  lite: {
+    indexMaxWorkspaces: 1, indexWorkspaceIdleMs: 2 * 60_000, indexDaemonIdleExitMs: 3 * 60_000,
+    indexMaxWatches: 8_192, indexMaxCachedProjects: 1,
+    legacySymbolsOpenIndexes: 1, legacySymbolsIdleCloseMs: 2 * 60_000,
+    changesIdleExitMs: 3 * 60_000, changesMaxWatches: 2, changesMaxClients: 8, changesMaxPending: 16,
+    changesCaptureBytes: 64 * MIB, changesReplayBytes: 1 * MIB,
+    muxScrollbackBytesAgent: 2 * MIB, muxScrollbackBytesShell: 4 * MIB,
+    muxScrollbackLinesAgent: 3_000, muxScrollbackLinesShell: 3_000, muxDeadRetentionMs: 60_000,
+    previewMaxConcurrent: 1, previewWorkerHeapMb: 256, previewCacheEntries: 2, previewCacheBytes: 4 * MIB,
+    agentIdleMinutes: 60,
+  },
+} as const;

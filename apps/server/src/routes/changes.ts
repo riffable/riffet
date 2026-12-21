@@ -18,7 +18,12 @@ const field = (input: unknown, max = 256) => requireString(input, 'value', max);
 
 export function registerChangesRoutes(app: FastifyInstance, deps: RouteDeps, timeline: TimelineService) {
   const { changes, store, workspace } = deps;
-  const recording = createFileRecorder(deps, err => app.log.warn({ err }, 'File history recording update failed'));
+  const recording = createFileRecorder({
+    store,
+    changes,
+    workspace,
+    ...(deps.resourcePolicy ? { maxWatches: deps.resourcePolicy.changes.maxWatches } : {}),
+  }, err => app.log.warn({ err }, 'File history recording update failed'));
   app.addHook('onReady', recording.start);
   app.addHook('preClose', recording.close);
   app.get('/api/settings/file-history', async () => recording.settings());

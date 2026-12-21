@@ -1,8 +1,8 @@
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
-import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { CHANGES_BUDGET, OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { FileChange, FileChangeStatus, OutputAccuracy, SessionOutputDiff, SessionOutputDiffSegment, SessionOutputsSummary, SyncLane } from '../../../../packages/contracts/src/sync.js';
-import { textLineDelta, toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
+import { bufferLineDelta, textLineDelta, toolFileChanges } from '../../../../packages/timeline/src/lineDiff.js';
 import type { RowContent } from '../../../../packages/timeline/src/rows.js';
 
 /*
@@ -311,9 +311,11 @@ function segmentDelta(
     const beforeBuf = segment.preHash === null ? Buffer.alloc(0) : readBlob(segment.preHash);
     const afterBuf = segment.postHash === null ? Buffer.alloc(0) : readBlob(segment.postHash);
     if (beforeBuf !== undefined && afterBuf !== undefined) {
-      const delta = textLineDelta(beforeBuf.toString('utf8'), afterBuf.toString('utf8'));
-      diffCache?.set(cacheKey, delta);
-      return delta;
+      const delta = bufferLineDelta(beforeBuf, afterBuf, CHANGES_BUDGET.diffTextBytes);
+      if (delta) {
+        diffCache?.set(cacheKey, delta);
+        return delta;
+      }
     }
   }
   return { added: segment.fallbackAdded, removed: segment.fallbackRemoved, ...(segment.edits > 1 ? { estimated: true } : {}) };

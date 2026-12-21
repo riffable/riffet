@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { CodeIndexStatus, CodeModule, CodeOutline, CodeSymbolResults, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import type { ServerResourcePolicy } from '../memory/resource-policy.js';
 import type { NavSymbolLookup } from './code-nav.js';
 import { indexExecutable, preferredIndexBackend } from './index-bin.js';
 import { IndexDaemonClient, type NativeIndexStatus, type RankedPathItem, type WorkspaceChangeEvent } from './index-client.js';
@@ -88,12 +89,35 @@ export class WorkspaceIndexEngine {
   private readonly buildingRoots = new Map<string, { promise: Promise<void>; abort: AbortController }>();
   private readonly failedRoots = new Map<string, BuildFailure>();
 
-  constructor(private readonly options: { stateDir: string; bin?: string; backend?: 'native' | 'legacy'; ephemeral?: boolean }) {
+  constructor(private readonly options: {
+    stateDir: string;
+    bin?: string;
+    backend?: 'native' | 'legacy';
+    ephemeral?: boolean;
+    policy?: ServerResourcePolicy['index'];
+    watchRoots?: number;
+    replayBytes?: number;
+  }) {
     const backend = options.backend ?? preferredIndexBackend();
     const bin = options.bin ?? (backend === 'native' ? indexExecutable() : undefined);
     this.enabled = backend === 'native' && Boolean(bin);
     if (this.enabled && bin) {
-      this.client = new IndexDaemonClient({ bin, stateDir: options.stateDir, ...(options.ephemeral ? { idleExitMs: 15_000 } : {}) });
+      const idleExitMs = options.ephemeral
+        ? Math.min(15_000, options.policy?.daemonIdleExitMs ?? 15_000)
+        : options.policy?.daemonIdleExitMs;
+      this.client = new IndexDaemonClient({
+        bin,
+        stateDir: options.stateDir,
+        ...(idleExitMs !== undefined ? { idleExitMs } : {}),
+        ...(options.policy ? {
+          maxWorkspaces: options.policy.maxWorkspaces,
+          maxWatches: options.policy.maxWatches,
+          workspaceIdleMs: options.policy.workspaceIdleMs,
+          threads: options.policy.threads,
+        } : {}),
+        ...(options.watchRoots !== undefined ? { watchRoots: options.watchRoots } : {}),
+        ...(options.replayBytes !== undefined ? { replayBytes: options.replayBytes } : {}),
+      });
     }
   }
 
