@@ -90,7 +90,7 @@ struct InspectorView: View {
                     items: items, selected: current,
                     select: { tab in
                         if let id = tab.terminalId { dock.focusTarget = id }
-                        workbench.setInspector { $0.tab = tab }
+                        workbench.selectInspectorTab(tab)
                     },
                     close: { close($0, shown: items.map(\.tab)) },
                     newTab: { workbench.showInspector(.start) },
@@ -135,6 +135,13 @@ struct InspectorView: View {
             let openTerminals = Set(tabs.compactMap(\.terminalId))
             visitedTerminals.removeAll { !openTerminals.contains($0) }
         }
+        .onChange(of: workbench.inspectorKey) { _, _ in
+            visited.removeAll()
+            visitedTerminals.removeAll()
+        }
+        .onChange(of: views.filter(\.isPerSession).map(\.id), initial: true) { _, _ in
+            workbench.prunePerSessionInspectorTabs()
+        }
         .sheet(item: $processesTarget) { target in
             TerminalProcessesSheet(workbench: workbench, terminalId: target.id, title: target.title)
         }
@@ -164,7 +171,7 @@ struct InspectorView: View {
     /// Closing a plain shell's tab ends the shell, after asking once when a command runs in it; any
     /// other tab only leaves the panel.
     private func close(_ tab: InspectorTab, shown: [InspectorTab]) {
-        dock.close(tab, projectId: project?.id ?? workbench.inspectorKey, among: shown)
+        dock.close(tab, projectId: project?.id ?? workbench.inspectorKey, panelKey: workbench.inspectorKey, among: shown)
     }
 
     @ViewBuilder
@@ -185,7 +192,7 @@ struct InspectorView: View {
                         workbench: workbench, projectId: project.id, terminalId: id,
                         title: dock.shells(of: project.id).first { $0.id == id }.map(dock.name(of:)) ?? String(localized: "Agent 终端"),
                         isShell: dock.isPlainShell(id),
-                        end: { dock.requestEnd(id, projectId: project.id) }
+                        end: { dock.requestEnd(id, projectId: project.id, panelKey: workbench.inspectorKey) }
                     )
                     .keptAlive(hidden: current != .terminal(id))
                 }

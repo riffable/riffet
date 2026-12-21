@@ -9,6 +9,15 @@ export const terminalTab = (terminalId: string) => `${TERMINAL_PREFIX}${terminal
 /** The shell a tab shows, or undefined for a view or the start page. */
 export const terminalOfTab = (key: string) => (key.startsWith(TERMINAL_PREFIX) ? key.slice(TERMINAL_PREFIX.length) : undefined);
 
+/**
+ * Panel scope key: regular projects use `projectId`; team members (even when bound to a code
+ * directory) get their own scope so opening a panel or tabs inside a member never bleeds into
+ * regular conversations of that same directory or another member on it.
+ */
+export const panelScopeKey = (projectId: string, memberId?: string) => (
+  projectId ? (memberId ? `member:${memberId}:${projectId}` : projectId) : ''
+);
+
 /** Where the panel sits: docked beside the conversation, docked under it, or floating over it. */
 export type PanelPlacement = 'right' | 'bottom' | 'float';
 /** The window's shape, by which the placement is remembered: a portrait window gets its own. */

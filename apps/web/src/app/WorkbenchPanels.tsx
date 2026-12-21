@@ -33,8 +33,10 @@ export interface PanelTerminalActions {
  * desktop; a sheet on phones. It owns its mount/animation state and reads the panel state itself,
  * so opening, resizing or switching tabs re-renders this, not the workbench.
  */
-export function PanelHost({ project, sessionId, desktop, placement, orientation, canDockRight, pageOpen, belowTabStrip = false, shells, customPanel, onReference, onQuoteToChat, onOpenWorktree, onWorktreeMerged, onError }: {
+export function PanelHost({ project, panelKey, sessionId, desktop, placement, orientation, canDockRight, pageOpen, belowTabStrip = false, shells, customPanel, onReference, onQuoteToChat, onOpenWorktree, onWorktreeMerged, onError }: {
   project?: ProjectRecord;
+  /** Panel scope key (project or member+project); isolates ContextPanel state across same-directory members and regular sessions. */
+  panelKey?: string;
   sessionId?: string;
   desktop: boolean;
   /** Where the panel sits (`usePanelPlacement`); the workbench lays the conversation out around it. */
@@ -85,7 +87,8 @@ export function PanelHost({ project, sessionId, desktop, placement, orientation,
   // Fullscreen covers the conversation, so anything that asks for it back (another project, the
   // stats page) or closes the panel ends it.
   useEffect(() => { if (!panelOpen || pageOpen) ui.set({ panelFullscreen: false }); }, [panelOpen, pageOpen, ui]);
-  useEffect(() => { ui.set({ panelFullscreen: false }); }, [projectId, ui]);
+  const scopeKey = panelKey || projectId;
+  useEffect(() => { ui.set({ panelFullscreen: false }); }, [scopeKey, ui]);
 
   // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
   const lastFullscreen = useRef(fullscreen);
@@ -142,7 +145,7 @@ export function PanelHost({ project, sessionId, desktop, placement, orientation,
   const panel = (current: ProjectRecord) => customPanel ? (
     <div ref={customOnSlot} className="flex h-full min-h-0 min-w-0 w-full flex-col" />
   ) : (
-    <ErrorBoundary resetKey={current.id}><Suspense fallback={loadingPanel}><ContextPanel key={current.id}
+    <ErrorBoundary resetKey={panelKey || current.id}><Suspense fallback={loadingPanel}><ContextPanel key={panelKey || current.id}
       project={current} sessionId={sessionId} previewTarget={previewTarget} chrome={chrome} shells={shells}
       onReference={onReference} onQuoteToChat={onQuoteToChat} onError={onError} onOpenWorktree={onOpenWorktree} onWorktreeMerged={onWorktreeMerged}
     /></Suspense></ErrorBoundary>

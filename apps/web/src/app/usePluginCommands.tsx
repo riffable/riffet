@@ -77,7 +77,7 @@ export function usePluginCommands({ project, sessionId, openSession }: {
     } else if (result.kind === 'open') {
       if (result.sessionId) openSession(result.sessionId);
       if (!here) return;
-      if (result.view) { ui.set({ panelTab: result.view }); ui.setPanelOpen(true); }
+      if (result.view) ui.openPanelTab(result.view);
       if (result.path) ui.preview(result.path);
     } else if (result.kind === 'task') {
       const task = await tasksApi.get(result.taskId).catch(() => undefined);
@@ -85,8 +85,7 @@ export function usePluginCommands({ project, sessionId, openSession }: {
       const view = catalog.find((entry) => entry.location === 'sidebar' && entry.render?.kind === 'declarative' && entry.render.declaration.renderer?.provider === task.providerId);
       if (!here || !view) return;
       focusTask(task.id);
-      ui.set({ panelTab: view.id });
-      ui.setPanelOpen(true);
+      ui.openPanelTab(view.id);
     }
   }, [catalog, i18n.locale, nav, openSession, ui]);
 

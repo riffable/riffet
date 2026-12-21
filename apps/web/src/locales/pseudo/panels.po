@@ -140,7 +140,6 @@ msgstr ""
 msgid "Based on (optional)"
 msgstr ""
 
-#: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/GitPanel.tsx
 #: src/app/panels/MergeDiff.tsx
 msgid "Binary file"
@@ -646,7 +645,6 @@ msgstr ""
 msgid "Preview incomplete"
 msgstr ""
 
-#: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/GitPanel.tsx
 msgid "Preview truncated"
 msgstr ""
@@ -911,7 +909,6 @@ msgstr ""
 msgid "Whole file"
 msgstr ""
 
-#: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/GitPanel.tsx
 msgid "Working tree changes"
 msgstr ""
@@ -970,6 +967,7 @@ msgstr ""
 msgid "与另一会话重叠"
 msgstr ""
 
+#: src/app/panels/FileDiffDialog.tsx
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 #: src/app/panels/RevisionFile.tsx
@@ -1246,6 +1244,10 @@ msgstr ""
 #: src/app/panels/FileHistoryDialog.tsx
 #: src/app/panels/UndoGroup.tsx
 msgid "已撤销，但未能保存新版本。"
+msgstr ""
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "已暂存"
 msgstr ""
 
 #: src/app/panels/FilesPanel.tsx
@@ -1846,6 +1848,10 @@ msgstr ""
 
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "项目历史"
+msgstr ""
+
+#: src/app/panels/FileDiffDialog.tsx
+msgid "预览已截断"
 msgstr ""
 
 #: src/app/panels/FileHistoryDialog.tsx

@@ -117,7 +117,7 @@ struct WorkbenchView: View {
     }
 
     private var inspectorTab: Binding<InspectorTab> {
-        Binding(get: { workbench.inspector.tab }, set: { tab in workbench.setInspector { $0.tab = tab } })
+        Binding(get: { workbench.inspector.tab }, set: { tab in workbench.selectInspectorTab(tab) })
     }
 
     private var chrome: PanelChrome {
@@ -1369,7 +1369,7 @@ struct SessionMenu: View {
         }
         if !quickChat, !panelsInHeader, !infoInHeader {
             for view in workbench.inspectorViews {
-                let item = add(view.title, view.symbol) { inspectorTab = view.tab; inspectorOpen = true }
+                let item = add(view.title, view.symbol) { workbench.showInspector(view.tab) }
                 if view.tab == .changes, let changeSummary { item.subtitle = changeSummary }
             }
             if !assistant {

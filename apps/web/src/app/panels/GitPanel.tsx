@@ -535,8 +535,8 @@ export function GitPanel({ project, sessionId, active, onError, onOpenWorktree, 
               {diffOpen && diff && <FileHistoryButton key={projectId + diff.path} git project={project} path={diff.path} disabled={server.offline}
                 onChanged={() => { setDiffOpen(false); void refreshStatus(); void refreshCheckpoints(); }} />}
             </div>
-            {/* The switch below already says which side is on show. */}
-            <DialogDescription className={bothSides && diff && !diff.binary && !diff.truncated ? 'sr-only' : undefined}>{diff?.binary ? t`Binary file` : diff?.truncated ? t`Preview truncated` : target?.commit ? target.commit.slice(0, 8) : target?.base ? (target.base.startsWith('checkpoint:') ? t`Changes since the turn started` : t`Changes since ${target.ref ?? target.base.slice(0, 8)}`) : target?.staged ? t`Staged` : t`Working tree changes`}</DialogDescription>
+            {/* The switch below already says which side is on show; keep it hidden while loading too so it never shifts the tabs. */}
+            <DialogDescription className={bothSides && (!diff || (!diff.binary && !diff.truncated)) ? 'sr-only' : undefined}>{diff?.binary ? t`Binary file` : diff?.truncated ? t`Preview truncated` : target?.commit ? target.commit.slice(0, 8) : target?.base ? (target.base.startsWith('checkpoint:') ? t`Changes since the turn started` : t`Changes since ${target.ref ?? target.base.slice(0, 8)}`) : target?.staged ? t`Staged` : t`Working tree changes`}</DialogDescription>
             {bothSides && target && <Segmented size="xs" value={target.staged ? 'staged' : 'unstaged'} onChange={(value) => void showDiff({ path: target.path, staged: value === 'staged' })} ariaLabel={t`Side`} options={[{ value: 'unstaged', label: t`Unstaged` }, { value: 'staged', label: t`Staged` }]} />}
           </DialogHeader>
           {/* A truncated preview would number lines that are not the file's, so remarks need the whole text. */}

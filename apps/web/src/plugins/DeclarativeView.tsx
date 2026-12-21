@@ -31,13 +31,13 @@ export function DeclarativeView({ declaration, context }: DeclarativeViewProps) 
     if (result.kind === 'done') setMessage(text(result.message));
     else if (result.kind === 'open') {
       if (result.sessionId) { const session = lists.get().sessions.find(item => item.id === result.sessionId); if (session) handlers.selectSession(session); }
-      if (result.view) { ui.set({ panelTab: result.view }); ui.setPanelOpen(true); }
+      if (result.view) ui.openPanelTab(result.view);
       if (result.path) openFile(result.path);
     } else if (result.kind === 'task') {
       const task = await tasksApi.get(result.taskId, context.signal);
       if (context.signal.aborted || nav.get().projectId !== task.projectId) return;
       const view = catalog.find(entry => entry.location === 'sidebar' && entry.render?.kind === 'declarative' && entry.render.declaration.renderer?.provider === task.providerId);
-      if (view) { focusTask(task.id); ui.set({ panelTab: view.id }); ui.setPanelOpen(true); }
+      if (view) { focusTask(task.id); ui.openPanelTab(view.id); }
     }
   };
   const execute = async (command: string, args?: Record<string, string | number | boolean>, confirm?: string) => {

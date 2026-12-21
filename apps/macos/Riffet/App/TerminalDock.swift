@@ -42,6 +42,7 @@ final class TerminalDock {
     struct PendingEnd: Equatable {
         var id: String
         var projectId: String
+        var panelKey: String
         var childProcesses: [String] = []
         var foregroundCommand: String?
         var listeningPorts: [String] = []
@@ -182,15 +183,17 @@ final class TerminalDock {
         terminals = named
         let known = Set(shells(of: projectId).map(\.id))
         let agent = workbench.selected?.terminalId
-        let gone = workbench.inspectorState(of: projectId).tabs.filter { tab in
-            guard let id = tab.terminalId, id != agent else { return false }
-            if known.contains(id) { return false }
-            // A terminal that is not a plain shell (another conversation's) has no place here; one the
-            // server no longer lists, or that has exited, is gone.
-            guard let info = named[id] else { return true }
-            return info.state == .exited || !(info.kind == .shell && info.sessionId == nil)
+        for key in workbench.panels.keys(forProject: projectId) {
+            let gone = workbench.inspectorState(of: key).tabs.filter { tab in
+                guard let id = tab.terminalId, id != agent else { return false }
+                if known.contains(id) { return false }
+                // A terminal that is not a plain shell (another conversation's) has no place here; one the
+                // server no longer lists, or that has exited, is gone.
+                guard let info = named[id] else { return true }
+                return info.state == .exited || !(info.kind == .shell && info.sessionId == nil)
+            }
+            workbench.dropInspectorTabs(gone, projectId: key)
         }
-        workbench.dropInspectorTabs(gone, projectId: projectId)
     }
 
     /// Shared by the conversation menu, home page, command palette and keyboard shortcut: the shell
@@ -245,34 +248,36 @@ final class TerminalDock {
 
     /// Closes [tab]: a plain shell ends, after asking once when a command runs in it; any other tab
     /// (the agent's terminal, a view) only leaves the panel.
-    func close(_ tab: InspectorTab, projectId: String, among shown: [InspectorTab]? = nil) {
+    func close(_ tab: InspectorTab, projectId: String, panelKey: String? = nil, among shown: [InspectorTab]? = nil) {
         guard let workbench else { return }
+        let key = panelKey ?? workbench.inspectorKey
         // A terminal no read has named yet (a tab restored at launch) is read first: `requestEnd`
         // decides once it knows whether it is a plain shell.
         guard let id = tab.terminalId, isPlainShell(id) || terminals[id] == nil else {
-            workbench.closeInspectorTab(tab, projectId: projectId, among: shown)
+            workbench.closeInspectorTab(tab, projectId: key, among: shown)
             return
         }
-        requestEnd(id, projectId: projectId)
+        requestEnd(id, projectId: projectId, panelKey: key)
     }
 
     /// Ends a plain shell. The server's own reading decides whether to ask: only a shell known to be at
     /// its prompt with no child processes or listening ports ends without a question.
-    func requestEnd(_ id: String, projectId: String) {
-        guard workbench != nil, pendingEnd == nil else { return }
+    func requestEnd(_ id: String, projectId: String, panelKey: String? = nil) {
+        guard let workbench, pendingEnd == nil else { return }
+        let key = panelKey ?? workbench.inspectorKey
         Task {
             await refresh(projectId: projectId)
             // Gone, exited, or not a plain shell after all (an agent's terminal): the tab only leaves.
             guard let info = terminals[id], info.state != .exited, isPlainShell(id) else {
-                workbench?.closeInspectorTab(.terminal(id), projectId: projectId)
+                self.workbench?.closeInspectorTab(.terminal(id), projectId: key)
                 return
             }
-            let processes = try? await workbench?.host.api?.terminalProcesses(id: id)
+            let processes = try? await self.workbench?.host.api?.terminalProcesses(id: id)
             let hasRunningCommand = info.commandRunning?.boolValue != false || processes?.commandRunning?.boolValue == true
             let hasChildren = (processes?.processCount ?? 0) > 1
             let activePorts = processes?.listeningPorts ?? info.listeningPorts ?? []
             if !hasRunningCommand && !hasChildren && activePorts.isEmpty {
-                endShell(id, projectId: projectId)
+                endShell(id, projectId: projectId, panelKey: key)
                 return
             }
             let rootPid = processes?.rootPid?.int64Value
@@ -295,6 +300,7 @@ final class TerminalDock {
             pendingEnd = PendingEnd(
                 id: id,
                 projectId: projectId,
+                panelKey: key,
                 childProcesses: childNames,
                 foregroundCommand: foreground?.isEmpty == false ? foreground : nil,
                 listeningPorts: portLabels
@@ -304,14 +310,14 @@ final class TerminalDock {
 
     /// Ends a shell and takes its tab away at once; if the server cannot stop it the tab comes back,
     /// where it was, shown if it was.
-    private func endShell(_ id: String, projectId: String) {
+    private func endShell(_ id: String, projectId: String, panelKey: String) {
         guard let workbench else { return }
         let tab = InspectorTab.terminal(id)
-        let before = workbench.inspectorState(of: projectId)
+        let before = workbench.inspectorState(of: panelKey)
         let index = before.tabs.firstIndex(of: tab)
         let info = terminals[id]
         ending.insert(id)
-        workbench.closeInspectorTab(tab, projectId: projectId)
+        workbench.closeInspectorTab(tab, projectId: panelKey)
         shells[projectId]?.removeAll { $0.id == id }
         terminals[id] = nil
         evictController(for: id)
@@ -327,7 +333,7 @@ final class TerminalDock {
                 }
                 // Ended from the new-tab page's list, it had no tab to come back to.
                 if index != nil {
-                    workbench.restoreInspectorTab(tab, at: index, projectId: projectId, selected: before.tab == tab, open: before.open)
+                    workbench.restoreInspectorTab(tab, at: index, projectId: panelKey, selected: before.tab == tab, open: before.open)
                 }
                 endError = error.riffetMessage
             }
@@ -338,7 +344,7 @@ final class TerminalDock {
     func confirmEnd() {
         guard let pending = pendingEnd else { return }
         pendingEnd = nil
-        endShell(pending.id, projectId: pending.projectId)
+        endShell(pending.id, projectId: pending.projectId, panelKey: pending.panelKey)
     }
 
     // MARK: The conversation's own terminal

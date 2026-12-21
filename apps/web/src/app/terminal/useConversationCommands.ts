@@ -187,7 +187,7 @@ export function useConversationCommands(options: Options) {
       query('skills', t`会话技能`),
       query('help', t`可用命令`),
       query('status', t`会话状态`),
-      open('diff', t`查看变更`, paneActive && changes, () => { ui.set({ panelTab: 'changes' }); ui.setPanelOpen(true); }),
+      open('diff', t`查看变更`, paneActive && changes, () => { ui.openPanelTab('changes'); }),
       open('terminal', t`打开终端`, terminal, current => current.openTerminal?.()),
       open('handoff', t`交接会话…`, handoff && !working, current => current.openHandoff?.()),
       { name: 'checkpoint', description: t`保存检查点`, enabled: changes && !working, run: async title => {

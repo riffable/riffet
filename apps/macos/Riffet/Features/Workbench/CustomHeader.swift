@@ -52,7 +52,7 @@ struct CustomHeader<Status: View>: View {
     }
 
     private var inspectorTab: Binding<InspectorTab> {
-        Binding(get: { workbench.inspector.tab }, set: { tab in workbench.setInspector { $0.tab = tab } })
+        Binding(get: { workbench.inspector.tab }, set: { tab in workbench.selectInspectorTab(tab) })
     }
 
     private var inspectorOpen: Binding<Bool> {

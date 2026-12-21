@@ -28,6 +28,8 @@ struct InspectorViewEntry: Identifiable {
     let makeView: @MainActor (Workbench, Project) -> AnyView
     /// The task provider a `tasks` view shows, so a command that started a task finds the view to open.
     var taskProvider: String?
+    /// Declared `instances: "per-session"` (e.g. browser, phone screen): scoped to one conversation, never persisted per project.
+    var isPerSession = false
     var id: String { tab.id }
 }
 
@@ -165,7 +167,8 @@ enum InspectorViewRegistry {
                     symbol: view.icon?.sfSymbol ?? "puzzlepiece.extension", makeView: { workbench, project in
                         compatible ? AnyView(PluginViewActivation(workbench: workbench, pluginId: plugin.id, viewId: view.id, content: make(workbench, project))) : make(workbench, project)
                     },
-                    taskProvider: view.renderer?.kind == "tasks" ? view.renderer?.provider : nil
+                    taskProvider: view.renderer?.kind == "tasks" ? view.renderer?.provider : nil,
+                    isPerSession: view.instances == "per-session"
                 ))
             }
         }

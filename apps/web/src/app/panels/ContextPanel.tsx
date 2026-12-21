@@ -176,7 +176,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
           scrollable
           value={current}
           options={options}
-          onChange={(key) => ui.set({ panelTab: key })}
+          onChange={(key) => ui.selectPanelTab(key)}
           onClose={close}
           closeLabel={(option) => t`关闭${names.get(option.value) ?? ''}`}
           ariaLabel={t`面板页签`}

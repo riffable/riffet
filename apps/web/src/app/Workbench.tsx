@@ -57,6 +57,7 @@ import { useSessionViews, setViewVisible } from './session/viewPrefs';
 import { useSidebarViews } from './panels/useSidebarViews';
 import { loadingPanel, PanelHost } from './WorkbenchPanels';
 import type { PanelChrome } from './panels/PanelChrome';
+import { panelScopeKey } from './panels/panelTabs';
 import { PanelPlacementContext, usePanelPlacement } from './panels/usePanelPlacement';
 import { PageScaffold } from './PageScaffold';
 import { PluginView } from '@/plugins/PluginView';
@@ -304,22 +305,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     onChrome: setCustomPanelChrome,
   } : undefined), [usesModelChatPanel, isModelChatSession, t]);
   const editingMember = useMemo(() => editingMemberId ? teamMembers.find((item) => item.id === editingMemberId) : undefined, [teamMembers, editingMemberId]);
-  // On a phone the panel covers the conversation, so another conversation puts it away.
-  const panelSession = useRef(selectedSessionId);
-  useLayoutEffect(() => {
-    if (panelSession.current === selectedSessionId) return;
-    ui.switchSession();
-    panelSession.current = selectedSessionId;
-  }, [selectedSessionId, ui]);
-  // The panel holds the project's changes, files and shells, so it follows the project, not the
-  // conversation; swapped before paint so the project entered never shows the last one's.
-  // Starts empty so the first project, too, brings back its saved tabs.
-  const panelProject = useRef('');
-  useLayoutEffect(() => {
-    if (panelProject.current === selectedProjectId) return;
-    ui.switchProject(panelProject.current, selectedProjectId);
-    panelProject.current = selectedProjectId;
-  }, [selectedProjectId, ui]);
+  const panelMemberId = activeMember?.id ?? session?.agentMemberId ?? project?.agentMemberId ?? selectedMemberId;
+  const panelScope = panelScopeKey(selectedProjectId, panelMemberId);
   const homeServerOptions = useHomeServerOptions();
   /** Only set when the reader picked a linked server that has no registered projects yet. */
   const [pickedServerId, setPickedServerId] = useState('');
@@ -411,6 +398,19 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const backend = currentCatalog ? currentCatalog.entry : catalogBackends.find((entry) => entry.backendId === catalogBackendId);
   const nativeCatalog = currentCatalog ? currentCatalog.entry.models : [];
   const viewCatalog = useViewCatalog();
+  const perSessionPanelViews = useMemo(
+    () => viewCatalog.filter((entry) => entry.location === 'sidebar' && entry.instances === 'per-session').map((entry) => entry.id),
+    [viewCatalog],
+  );
+  useLayoutEffect(() => {
+    ui.setPerSessionViews(perSessionPanelViews);
+  }, [perSessionPanelViews, ui]);
+  // The panel follows the project/member scope for project tabs (changes, files, shells) and the
+  // active conversation for `per-session` views (browser, phone screen); swapped before paint so
+  // switching between a member and a regular conversation in the same directory never leaks panel state.
+  useLayoutEffect(() => {
+    ui.switchPanelContext(panelScope, selectedSessionId);
+  }, [panelScope, selectedSessionId, ui]);
   const mainViews = useMemo(() => mainViewsIn(viewCatalog), [viewCatalog]);
   const pluginsList = usePlugins();
   const mailProviders = useMemo(() => (pluginsList ?? []).filter((plugin) => plugin.enabled).flatMap((plugin) => plugin.declared?.mailProviders ?? []), [pluginsList]);
@@ -1444,6 +1444,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <SplitDirectionContext.Provider value={useWorkspaceCanvas ? splitDirection : undefined}>
         <PanelHost
           project={project}
+          panelKey={panelScope}
           sessionId={session?.id}
           desktop={desktop}
           placement={panelPlacement}

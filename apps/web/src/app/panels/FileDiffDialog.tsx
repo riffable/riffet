@@ -17,10 +17,9 @@ import { UndoGroup } from './UndoGroup';
 import { useOverlappingSessions, useSessionLiveOutputs } from '../workspace/sessionLiveOutputs';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { FileIcon, splitPath } from './fileVisuals';
+import { resolveFileDiffDialogHeader, type DiffScope } from './fileDiffHeader';
 
 const MergeDiff = lazy(() => import('./MergeDiff'));
-
-type DiffScope = 'session' | 'git';
 
 export interface FileDiffViewProps {
   /** 'pinned' binds to explicit projectId/path/sessionId; 'follow' dynamically tracks followSessionId. */
@@ -564,22 +563,28 @@ export function FileDiffDialog({
   };
 
   const showScopeToggle = Boolean(path && diffLoad.canCompareWorkingTree && diffLoad.canUseSession);
-  const description = current?.segments
-    ? t`本会话`
-    : diff?.binary
-    ? t`Binary file`
-    : diff?.truncated
-      ? t`Preview truncated`
-      : current?.scope === 'session'
-        ? current.externalEdits ? t`期间含外部改动` : t`本会话`
-        : current?.staged ? t`Staged` : t`Working tree changes`;
-
+  const { effectiveScope, hideDescription: hideDialogDescription, descriptionKind } = resolveFileDiffDialogHeader({
+    showScopeToggle,
+    requestedScope,
+    current,
+  });
+  const description = descriptionKind === 'binary'
+    ? t`二进制文件`
+    : descriptionKind === 'truncated'
+      ? t`预览已截断`
+      : descriptionKind === 'external-edits'
+        ? t`期间含外部改动`
+        : descriptionKind === 'session'
+          ? t`本会话`
+          : descriptionKind === 'staged'
+            ? t`已暂存`
+            : t`工作区`;
   const scopeInHeader = (effectiveTurn || showScopeToggle || (current?.scope === 'git' && current.bothSides) || turns?.length) && path ? (
     <div className="flex flex-wrap items-center gap-2">
       {showScopeToggle && (
         <Segmented
           size="xs"
-          value={current?.scope ?? requestedScope}
+          value={effectiveScope}
           onChange={(value) => setScopeChoice({ path, scope: value as DiffScope })}
           ariaLabel={t`对比范围`}
           options={[{ value: 'session', label: t`本会话` }, { value: 'git', label: t`工作区` }]}
@@ -596,6 +601,15 @@ export function FileDiffDialog({
       )}
       {showTurnPicker && requestedScope === 'session' && turns && turns.length > 0 &&
         <OutputTurnMenu turns={turns} value={selectedTurn} onChange={setSelectedTurn} />}
+      {hideDialogDescription && current?.externalEdits && !current.segments && (
+        <Badge tone="warning"><Trans>期间含外部改动</Trans></Badge>
+      )}
+      {hideDialogDescription && diff?.binary && (
+        <Badge><Trans>二进制文件</Trans></Badge>
+      )}
+      {hideDialogDescription && diff?.truncated && (
+        <Badge tone="warning"><Trans>预览已截断</Trans></Badge>
+      )}
       {effectiveTurn && sessionId && current?.scope === 'session' && diff && !current.incomplete && !current.externalEdits && !current.segments && !diff.binary && !diff.truncated && !outsideProject &&
         <UndoGroup projectId={projectId} source={{ kind: 'turn', sessionId, turn: effectiveTurn, lane }} onChanged={close} />}
     </div>
@@ -629,7 +643,7 @@ export function FileDiffDialog({
               />
             )}
           </DialogTitle>
-          <DialogDescription className={(current?.bothSides || showScopeToggle) && diff && !diff.binary && !diff.truncated && !current?.externalEdits ? 'sr-only' : undefined}>
+          <DialogDescription className={hideDialogDescription ? 'sr-only' : undefined}>
             {description}
           </DialogDescription>
           {scopeInHeader}

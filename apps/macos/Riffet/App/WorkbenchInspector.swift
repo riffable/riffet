@@ -15,12 +15,32 @@ struct PreviewTarget: Equatable {
 extension Workbench {
     // MARK: Side panel
 
-    /// The key of what the panel holds: the project on screen, or `home` where there is none. The panel
-    /// belongs to the project, so it stays across the project's conversations.
-    var inspectorKey: String { currentProjectId ?? "home" }
+    /// The panel scope key: regular projects use `projectId`; team members (even when bound to a code
+    /// directory) get `member:<memberId>:<projectId>` so member panel state never leaks into regular sessions.
+    func inspectorKey(for session: Session) -> String {
+        if let memberId = session.agentMemberId ?? member(of: session)?.id ?? project(session.projectId)?.agentMemberId {
+            return "member:\(memberId):\(session.projectId)"
+        }
+        return session.projectId
+    }
 
-    /// The panel's state for the project on screen.
-    var inspector: InspectorPanelState { panels.state(inspectorKey) }
+    var inspectorKey: String {
+        if !showingHome, let selected { return inspectorKey(for: selected) }
+        return currentProjectId ?? "home"
+    }
+
+    var currentInspectorSessionId: String? { !showingHome ? selected?.id : nil }
+
+    func isPerSessionInspectorTab(_ tab: InspectorTab) -> Bool {
+        inspectorViews.first { $0.tab == tab }?.isPerSession == true
+    }
+
+    func prunePerSessionInspectorTabs() {
+        panels.prunePerSessionTabs(Set(inspectorViews.filter(\.isPerSession).map(\.tab)))
+    }
+
+    /// The panel's combined state for the current project/member scope and active conversation.
+    var inspector: InspectorPanelState { panels.mergedState(key: inspectorKey, sessionId: currentInspectorSessionId) }
 
     func inspectorState(of key: String) -> InspectorPanelState { panels.state(key) }
 
@@ -37,7 +57,11 @@ extension Workbench {
     func setInspectorOpen(_ open: Bool) {
         guard !inspectorUnavailable else { return }
         if open { page = nil }
-        setInspector { $0.open = open }
+        panels.setOpen(open, key: inspectorKey, sessionId: currentInspectorSessionId)
+    }
+
+    func selectInspectorTab(_ tab: InspectorTab) {
+        panels.selectTab(tab, key: inspectorKey, sessionId: currentInspectorSessionId, perSession: isPerSessionInspectorTab(tab))
     }
 
     /// The panel button is lit while the panel shows what it stands for (a view or the new-tab page).
@@ -102,7 +126,8 @@ extension Workbench {
         let serial = pendingPanelSerial
         if panel == InspectorTab.changes.id || panel == InspectorTab.files.id {
             pendingPanel = nil
-            setInspector(list.sessions.first { $0.id == sessionId }?.projectId ?? inspectorKey) { $0.open = true; $0.tab = InspectorTab(rawValue: panel) }
+            let targetKey = list.sessions.first { $0.id == sessionId }.map(inspectorKey(for:)) ?? inspectorKey
+            panels.openTab(InspectorTab(rawValue: panel), key: targetKey, sessionId: sessionId, perSession: false)
             return
         }
         pendingPanel = (sessionId, panel)
@@ -117,7 +142,7 @@ extension Workbench {
         guard serial == pendingPanelSerial, let pending = pendingPanel else { return }
         if !showingHome, selected?.id == pending.sessionId, let tab = inspectorTab(panel: pending.panel) {
             pendingPanel = nil
-            setInspector { $0.open = true; $0.tab = tab }
+            showInspector(tab)
             return
         }
         // Re-judged on the next change to anything the offered list is made of.
@@ -135,28 +160,17 @@ extension Workbench {
     func showInspector(_ tab: InspectorTab) {
         guard !inspectorUnavailable else { return }
         page = nil
-        setInspector { $0.open = true; $0.tab = tab }
+        panels.openTab(tab, key: inspectorKey, sessionId: currentInspectorSessionId, perSession: isPerSessionInspectorTab(tab))
     }
 
     /// Opens a tab of the panel, such as a shell's.
     func openInspectorTab(_ tab: InspectorTab) { showInspector(tab) }
 
-    /// Closes [tab] of the panel of [projectId] (the project on screen when nil). Its neighbour shows;
+    /// Closes [tab] of the panel of [projectId] (the scope on screen when nil). Its neighbour shows;
     /// closing the last one closes the panel, which opens on the new-tab page next time.
     /// [shown] is the tabs on screen: a view that is not offered now keeps its place without showing.
     func closeInspectorTab(_ tab: InspectorTab, projectId: String? = nil, among shown: [InspectorTab]? = nil) {
-        panels.update(projectId ?? inspectorKey) { state in
-            guard let index = state.tabs.firstIndex(of: tab) else { return }
-            let visible = shown ?? state.tabs
-            let remaining = visible.filter { $0 != tab }
-            state.tabs.remove(at: index)
-            if remaining.isEmpty {
-                state.open = false
-                state.tab = state.tabs.first ?? .start
-            } else if state.tab == tab {
-                state.tab = remaining[min(visible.firstIndex(of: tab) ?? 0, remaining.count - 1)]
-            }
-        }
+        panels.closeTab(tab, key: projectId ?? inspectorKey, sessionId: currentInspectorSessionId, among: shown, isPerSession: isPerSessionInspectorTab)
     }
 
     /// Takes away tabs that cannot stay (a shell that ended on its own, another conversation's terminal).
@@ -210,14 +224,14 @@ extension Workbench {
             exitInspectorMaximized()
         } else {
             showsTerminalPage = false
-            setInspector { $0.open = true; $0.maximized = true }
+            panels.setMaximized(true, key: inspectorKey, sessionId: currentInspectorSessionId)
             // The conversation stays laid out under the panel; its composer must not keep the keys.
             if let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
         }
     }
 
     func exitInspectorMaximized(_ key: String? = nil) {
-        setInspector(key) { $0.maximized = false }
+        panels.setMaximized(false, key: key ?? inspectorKey, sessionId: key == nil ? currentInspectorSessionId : nil)
     }
 
     func noteProjectTypes(_ projectId: String) {
