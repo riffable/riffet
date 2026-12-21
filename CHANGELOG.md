@@ -66,6 +66,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed iPhone first launch showing raw network error text on the setup card while local-network permission settled; agent loading now shows a plain-language network message and retries automatically when connectivity returns or the app comes back to the foreground.
+- Fixed a stray background block behind the title on iOS 26 when opening "Choose another directory on Mac" from the project picker.
 - Resizing a zsh terminal no longer repeats the prompt or fills command history with empty entries.
 - On Mac, failed queue actions now show a dismissible alert that fades automatically without moving the composer.
 - On Mac, updating a plugin keeps your place in the list. Plugin details keep the title and Close button visible in short windows. You can check for updates from Installed and use compatible file previews and live plugin panels.

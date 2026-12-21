@@ -343,20 +343,25 @@ struct RemoteDirectoryPicker: View {
     }
 
     var body: some View {
-        RiffetList {
-            RiffetNotice.section(.error, error)
-            if loading { ProgressView() }
-            if let directory {
-                ForEach(directory.entries.filter { !$0.hidden }, id: \.name) { entry in
-                    let child = (directory.path as NSString).appendingPathComponent(entry.name)
-                    Button { Task { await load(child) } } label: {
-                        Label(entry.name, systemImage: "folder").riffetFont(.body).foregroundStyle(palette.fg)
+        // The path bar is a normal header rather than a top safeAreaInset: on iOS 26 the
+        // sheet→push + top-inset + hidden-background insetGrouped List combination leaves a
+        // misplaced bgSubtle layer behind the inline title (transition compositing glitch).
+        VStack(spacing: 0) {
+            pathBar
+            RiffetList {
+                RiffetNotice.section(.error, error)
+                if loading { ProgressView() }
+                if let directory {
+                    ForEach(directory.entries.filter { !$0.hidden }, id: \.name) { entry in
+                        let child = (directory.path as NSString).appendingPathComponent(entry.name)
+                        Button { Task { await load(child) } } label: {
+                            Label(entry.name, systemImage: "folder").riffetFont(.body).foregroundStyle(palette.fg)
+                        }
+                        .disabled(loading || selecting)
                     }
-                    .disabled(loading || selecting)
                 }
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { pathBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .alert(title, isPresented: $editingPath) {

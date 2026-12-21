@@ -248,9 +248,14 @@ final class AppModel {
     }
     private func networkChanged(usable: Bool) {
         if !usable { networkLost = true; host.networkLost(); return }
-        guard networkLost else { return }
+        let wasLost = networkLost
         networkLost = false
-        host.networkRestored()
+        if wasLost { host.networkRestored() }
+        // The first backend read may have failed in the local-network permission race; the path
+        // becoming usable is the signal to clear that stale setup-card error.
+        if let workbench, workbench.backendError != nil {
+            Task { await workbench.retryBackendsIfNeeded() }
+        }
     }
     func scene(_ phase: ScenePhase) {
         if phase == .background { workbench?.drafts.flush() }
@@ -270,6 +275,9 @@ final class AppModel {
                 RiffetPush.shared.report()
             }
             workbench?.withdrawSettledNotifications()
+            // Returning from the local-network permission prompt or Settings can make a failed
+            // first backend read reachable again; clear the stale error without a manual tap.
+            Task { await workbench?.retryBackendsIfNeeded() }
         }
     }
     func consumeNotification() {

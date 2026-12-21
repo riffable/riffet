@@ -135,6 +135,12 @@ final class Workbench {
     private(set) var backendError: String?
     /// The first agent list has been read (or failed); until then "no agent" is not yet an answer.
     private(set) var backendsLoaded = false
+    /// Prevents concurrent /api/backends reads from the cold-start retry loop and foreground/path callbacks.
+    @ObservationIgnored private var backendsLoading = false
+    /// The last backend read failed before any HTTP answer (local-network race, offline); worth a quiet retry.
+    @ObservationIgnored private var backendErrorTransport = false
+    /// Invalidates an in-flight auto-retry loop when this workbench is closed or replaced.
+    @ObservationIgnored private var backendRetryGeneration = 0
     /// Per-linked-server agents, read-only settings and errors (`docs/SERVER-LINKS.md §5`).
     private(set) var remoteBackends: [String: [NativeBackendCatalogEntry]] = [:]
     private(set) var remoteSettings: [String: AppSettings] = [:]
@@ -250,7 +256,22 @@ final class Workbench {
                 }
             }
         }
-        Task { await loadBackends() }
+        Task { await loadBackendsWithAutoRetry() }
+    }
+
+    /// The initial backend read can race the iOS local-network permission/path on first launch
+    /// (-1009 "Denied over Wi-Fi"); that settles within seconds, so retry transport failures a
+    /// few times instead of leaving the setup card on a stale error until the user taps retry.
+    private func loadBackendsWithAutoRetry() async {
+        let generation = backendRetryGeneration
+        let delays: [UInt64] = [1_500_000_000, 4_000_000_000]
+        await loadBackends()
+        for delay in delays {
+            guard generation == backendRetryGeneration, backendError != nil, backendErrorTransport else { return }
+            try? await Task.sleep(nanoseconds: delay)
+            guard generation == backendRetryGeneration, !Task.isCancelled else { return }
+            await loadBackends()
+        }
     }
 
     /// Update control together with the conversation and connection it describes.
@@ -270,6 +291,7 @@ final class Workbench {
     }
 
     func close() {
+        backendRetryGeneration += 1
         subscriptions.cancelAll()
         plugins.close()
         inbox.close()
@@ -530,9 +552,25 @@ final class Workbench {
         owner = info
     }
     func loadBackends() async {
-        defer { backendsLoaded = true }
-        do { backends = try await api?.backends() ?? []; backendError = nil }
-        catch { backendError = error.riffetMessage }
+        guard !backendsLoading else { return }
+        backendsLoading = true
+        defer { backendsLoading = false; backendsLoaded = true }
+        do { backends = try await api?.backends() ?? []; backendError = nil; backendErrorTransport = false }
+        // Transport failures arrive as Ktor-wrapped NSError dumps ("Exception in http request:
+        // Error Domain=NSURLErrorDomain…"); route them through the same human wording as pairing
+        // and the session list instead of showing the ObjC description on the setup card.
+        catch {
+            // A Kotlin network exception bridges with status 0; an HTTP answer (4xx/5xx) is authoritative.
+            backendErrorTransport = error.riffetStatus == 0
+            backendError = AppModel.connectionMessage(error.riffetMessage)
+        }
+    }
+
+    /// Retry a failed transport-level backend read when the network path recovers or the app returns
+    /// to the foreground; a successful read clears the error. No-op once healthy or on HTTP errors.
+    func retryBackendsIfNeeded() async {
+        guard backendError != nil, backendErrorTransport, !backendsLoading else { return }
+        await loadBackends()
     }
     /// Reads a linked server's agents and read-only defaults (`docs/SERVER-LINKS.md §5`).
     func loadRemoteConfig(serverID: String, reload: Bool = false) async {
@@ -548,7 +586,7 @@ final class Workbench {
                 remoteSettings[serverID] = fetchedSettings
             }
         } catch {
-            remoteBackendErrors[serverID] = error.riffetMessage
+            remoteBackendErrors[serverID] = AppModel.connectionMessage(error.riffetMessage)
         }
     }
     /// The catalog [loadCatalog] would answer without a request, so a page can show it in its first pass.
