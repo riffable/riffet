@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { publishBackendLabels } from '@/lib/backends';
-import { AGENT_PICKER_SLOT, inlineMentionRanges, keepWrittenReferences, readRememberedAgentMentionModel, rememberAgentMentionModel, restoreAgentPickerSlots, stripAgentPickerSlots } from './agentMentions';
+import { AGENT_PICKER_SLOT, inlineMentionRanges, keepWrittenReferences, mentionRanges, readRememberedAgentMentionModel, rememberAgentMentionModel, restoreAgentPickerSlots, stripAgentPickerSlots } from './agentMentions';
 
 describe('agent mentions in a draft', () => {
   it('stay matched to the label they were written with when the served Agent names change', () => {
@@ -32,6 +32,16 @@ describe('agent mentions in a draft', () => {
     expect(draft).toBe(`@Claude Code${AGENT_PICKER_SLOT} 和 @Reviewer，最后交给 @Claude Code${AGENT_PICKER_SLOT}`);
     expect(restoreAgentPickerSlots(draft, references)).toBe(draft);
     expect(stripAgentPickerSlots(draft)).toBe(sent);
+  });
+
+  it('keeps structured draft references matched when ASCII or IME text immediately precedes @', () => {
+    const title = '排查会话封面图深浅模式不一致';
+    const text = `出现了 le@${title}`;
+    const references = [{ kind: 'session' as const, sessionId: 'sess-1', title, inline: true as const }];
+    expect(inlineMentionRanges(text, references)).toEqual([{ index: 0, start: 6, end: 6 + 1 + title.length }]);
+    expect(keepWrittenReferences(text, references)).toEqual(references);
+    // Plain-text scanning without structured references still rejects email-like adjacency.
+    expect(mentionRanges(text, [title])).toEqual([]);
   });
 
   it('remembers and validates the last picked provider & model per server and backend', () => {

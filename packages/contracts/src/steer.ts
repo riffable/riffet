@@ -1,6 +1,5 @@
 import type { NativeBackendCapabilities } from './backends.js';
 
-const SLASH_TOKEN = /(^|\s)\/([A-Za-z0-9][\w.:-]*)(?=\s|$)/;
 const LEADING_SLASH_TOKEN = /^\s*\/([A-Za-z0-9][\w.:-]*)(?=\s|$)/;
 const STEER_CARRIER_OPEN = '<riffet-steer v="1" data="';
 const STEER_CARRIER_CLOSE = '</riffet-steer>';
@@ -83,11 +82,13 @@ export function steerInputRejectReason(
   }
 
   const skillsAllowed = steer?.skills ?? true;
+  const leading = LEADING_SLASH_TOKEN.exec(input.text)?.[1];
   if (!skillsAllowed) {
-    if (input.text.trimStart().startsWith('/') || SLASH_TOKEN.test(input.text)) return 'skill';
-  } else {
-    const leading = LEADING_SLASH_TOKEN.exec(input.text)?.[1];
-    if (leading && isKnownCliCommand(leading, capabilities)) return 'slash_command';
+    // Without a backend skill catalog, inline `/token` matches single-segment paths like `/tmp`;
+    // only a leading `/token` is treated as an invocation here. Drivers verify inline tokens against their catalog.
+    if (leading) return 'skill';
+  } else if (leading && isKnownCliCommand(leading, capabilities)) {
+    return 'slash_command';
   }
 
   const maxChars = steer?.maxChars;

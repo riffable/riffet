@@ -789,9 +789,11 @@ export class CursorBackend implements AgentBackend {
     const { steering, port, live, profile: base } = this.parts(host, request.context.profile);
     if (!await probeCursorHookSteer(this.launchFor(request.context.profile))) throw new AppError('STEER_REJECTED', 'This Cursor CLI version has not been verified for safe steering', 409);
     if (request.input.attachmentIds.length) throw new AppError('STEER_REJECTED', 'Cursor steering does not support attachments; send a text steer message', 409);
-    const commands = slashTokens(request.sourceText ?? request.input.text);
+    const sourceText = request.sourceText ?? request.input.text;
+    const leadingOffset = sourceText.length - sourceText.trimStart().length;
+    const hasLeadingCommand = slashTokens(sourceText).some(token => token.start === leadingOffset);
     const { text } = await materializeNativeInput(host, request.input);
-    if (!text.trim() || text.length > 6000 || commands.length) {
+    if (!text.trim() || text.length > 6000 || hasLeadingCommand) {
       throw new AppError('STEER_REJECTED', 'Cursor steering supports at most 6000 characters of text; use a new message for CLI commands and skills', 409);
     }
     if (this.options.nativeSteerEnabled?.(request.context.profile.id)) {

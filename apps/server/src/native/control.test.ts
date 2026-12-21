@@ -101,11 +101,12 @@ describe('buildSessionControlSnapshot', () => {
     const actionsFor = (run: Run, capabilities: ControlSnapshotInput['capabilities']) =>
       snap({ status: running, queue: held, runs: [run], capabilities, attachmentMime: id => mimeById[id] }).inbox[0]!.actions;
 
-    // Claude: blocks images, unknown attachment MIME, inline/leading /skill, and oversized text; allows non-image files.
+    // Claude: blocks images, unknown attachment MIME, leading /skill, and oversized text; allows non-image files and inline paths like /tmp.
     expect(actionsFor(runWith('r1', { attachmentIds: ['img1'] }), claudeCaps)).not.toContain('steer');
     expect(actionsFor(runWith('r2', { attachmentIds: ['unknown-id'] }), claudeCaps)).not.toContain('steer');
     expect(actionsFor(runWith('r3', { attachmentIds: ['txt1'] }), claudeCaps)).toContain('steer');
-    expect(actionsFor(runWith('r4', { text: '请用 /review 检查代码' }), claudeCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r4', { text: '/review 检查代码' }), claudeCaps)).not.toContain('steer');
+    expect(actionsFor(runWith('r4b', { text: 'find /tmp /var/folders' }), claudeCaps)).toContain('steer');
     expect(actionsFor(runWith('r5', { text: 'a'.repeat(6001) }), claudeCaps)).not.toContain('steer');
 
     // Cursor: blocks any attachment (even plain text) and /skill.

@@ -186,7 +186,7 @@ export function useComposerDraftSync(options: {
       .map(item => {
         if (!isFileReference(item) && !isSessionReference(item)) return item;
         const label = inlineReferenceLabel(item);
-        return label && mentionRanges(nextText, [label]).length > 0 ? { ...item, inline: true as const } : item;
+        return label && mentionRanges(nextText, [label], { allowAdjacentBefore: true }).length > 0 ? { ...item, inline: true as const } : item;
       });
     if (context?.length) updateReferences(mergeRestoredReferences(referencesRef.current, context));
     if (restoreDraft.missingAttachments) updatePendingUploads(current => [...current, ...restoreDraft.missingAttachments!.filter(item => !current.some(other => other.key === item.key))]);

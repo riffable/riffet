@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { SendLaterMenu } from '../automations/SendLater';
 import { useLists, useSettings } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
-import { ComposerMentionLayer, isInlineReference } from './agentMentions';
+import { ComposerMentionLayer, isInlineOwnedReference, isInlineReference } from './agentMentions';
 import { useComposerAtomicMentions } from './useComposerAtomicMentions';
 import { ComposerAttachments } from './ComposerAttachments';
 import { ComposerActionButton, ComposerLeadingActions, ComposerWindowDropOverlay } from './ComposerControls';
@@ -616,7 +616,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
   const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !text.trim()));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
-  const inlineReferenceMask = visibleReferences.map((item) => (isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
+  const inlineReferenceMask = visibleReferences.map((item) => (isInlineOwnedReference(item) || isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
   const chipReferenceCount = visibleReferences.filter((_item, index) => inlineReferenceMask[index] !== '1').length;
   const referenceCount = chipReferenceCount + quotes.length;
   const attachedSummary = [

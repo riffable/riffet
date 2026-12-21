@@ -49,7 +49,10 @@ function writableTurn(runtime: Runtime) {
 
 export async function steer(hub: Hub, host: AgentHost, request: AgentSendRequest & { target: NativeTurnTarget }) {
   const { input, sourceText } = request;
-  if (input.attachmentIds.length || slashTokens(sourceText ?? input.text).length) {
+  const candidateText = sourceText ?? input.text;
+  const leadingOffset = candidateText.length - candidateText.trimStart().length;
+  const hasLeadingCommand = slashTokens(candidateText).some(token => token.start === leadingOffset);
+  if (input.attachmentIds.length || hasLeadingCommand) {
     throw host.error('STEER_REJECTED', 'Send attachments and slash commands in a new turn', 409);
   }
   // The host renders available session excerpts and agent mentions into input.text.

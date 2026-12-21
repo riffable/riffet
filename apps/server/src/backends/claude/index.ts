@@ -126,10 +126,22 @@ const MAX_SLASH_CATALOGS = 32;
 /** How stale a catalog a send may decide by; skills change when files do, not per message. */
 const SEND_SLASH_CATALOG_MAX_AGE_MS = 10 * 60_000;
 
-function claudeSlashItems(profile: NativeBackendProfileConfig, cwd: string, maxAgeMs: number, standing?: StandingLaunch, extensionsOff?: readonly string[]): Promise<NativeSlashItem[]> {
+function slashCatalogKey(profile: NativeBackendProfileConfig, cwd: string, standing?: StandingLaunch, extensionsOff?: readonly string[]): { key: string; disabled: string[] } {
   // The menu lists disabled skills too. Dispatch only promotes skills the member actually loaded.
   const disabled = standing ? extensionsOffNames(extensionsOff, 'skill').sort() : [];
   const key = JSON.stringify([profile.id, executableOf(profile), configDirOf(profile), cwd, standing?.pluginDirs, standing?.skillsDir, standing?.mcpConfigFiles, standing?.publicStateRoot, disabled]);
+  return { key, disabled };
+}
+
+function cachedClaudeSlashItems(profile: NativeBackendProfileConfig, cwd: string, maxAgeMs: number, standing?: StandingLaunch, extensionsOff?: readonly string[]): NativeSlashItem[] | undefined {
+  const { key } = slashCatalogKey(profile, cwd, standing, extensionsOff);
+  const entry = slashCatalogs.get(key);
+  if (!entry?.items || Date.now() - entry.at > maxAgeMs) return undefined;
+  return entry.items;
+}
+
+function claudeSlashItems(profile: NativeBackendProfileConfig, cwd: string, maxAgeMs: number, standing?: StandingLaunch, extensionsOff?: readonly string[]): Promise<NativeSlashItem[]> {
+  const { key, disabled } = slashCatalogKey(profile, cwd, standing, extensionsOff);
   const entry = slashCatalogs.get(key) ?? { at: 0 };
   slashCatalogs.delete(key);
   slashCatalogs.set(key, entry);
@@ -495,7 +507,18 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     if (!runtime) throw new AppError('NATIVE_STEER_TARGET_GONE', 'Claude has no live hook connection for this turn.', 409);
     // Attachment reads happen outside the short target/fence lock. The target is checked again
     // when enqueuing and when the matching native tool returns.
-    if (slashTokens(request.sourceText ?? request.input.text).length) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude guidance cannot invoke commands or skills.', 400);
+    const sourceText = request.sourceText ?? request.input.text;
+    const tokens = slashTokens(sourceText);
+    if (tokens.length) {
+      const leadingOffset = sourceText.length - sourceText.trimStart().length;
+      const hasLeading = tokens.some(token => token.start === leadingOffset);
+      const cached = cachedClaudeSlashItems(request.profile, request.project.cwd, SEND_SLASH_CATALOG_MAX_AGE_MS, host.standing?.launch(request.project, request.session), request.session.extensionsOff);
+      // Only reject inline skills confirmed in the cached catalog; single-segment paths like `/tmp` and inline command names are prose.
+      const invokesKnownSkill = cached?.some(item => item.kind === 'skill' && tokens.some(token => token.name === item.name)) ?? false;
+      if (hasLeading || invokesKnownSkill) {
+        throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude guidance cannot invoke commands or skills.', 400);
+      }
+    }
     for (const id of request.input.attachmentIds) {
       const { attachment } = await inputAttachment(host, id);
       if (attachment.mimeType.startsWith('image/')) throw new AppError('NATIVE_STEER_UNSUPPORTED_INPUT', 'Claude hook guidance cannot carry images.', 400);

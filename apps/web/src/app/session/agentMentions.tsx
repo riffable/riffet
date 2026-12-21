@@ -78,7 +78,11 @@ const BEFORE_MENTION_REJECT = /[A-Za-z0-9._%+-]/;
 const AFTER_MENTION_REJECT = /[A-Za-z0-9_.-]/;
 
 /** Every place one of `labels` is written as a mention, in text order; `index` names the label. */
-export function mentionRanges(text: string, labels: readonly string[]): Array<{ start: number; end: number; index: number }> {
+export function mentionRanges(
+  text: string,
+  labels: readonly string[],
+  options?: { allowAdjacentBefore?: boolean },
+): Array<{ start: number; end: number; index: number }> {
   const candidates: Array<{ start: number; end: number; index: number; beforeBlocked: boolean }> = [];
   labels.forEach((label, index) => {
     if (!label) return;
@@ -89,7 +93,8 @@ export function mentionRanges(text: string, labels: readonly string[]): Array<{ 
       const after = text[at + token.length];
       if (endsWithAsciiIdent && after !== undefined && AFTER_MENTION_REJECT.test(after)) continue;
       const hasSlot = after === AGENT_PICKER_SLOT;
-      candidates.push({ start: at, end: at + token.length + (hasSlot ? 1 : 0), index, beforeBlocked: Boolean(before && BEFORE_MENTION_REJECT.test(before)) });
+      const beforeBlocked = !options?.allowAdjacentBefore && Boolean(before && BEFORE_MENTION_REJECT.test(before));
+      candidates.push({ start: at, end: at + token.length + (hasSlot ? 1 : 0), index, beforeBlocked });
     }
   });
   candidates.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -150,7 +155,7 @@ export function isInlineReference(text: string, reference: PromptContextReferenc
 }
 
 /** Whether a reference should be dropped if its inline `@label` is edited out of `text`. */
-function isInlineOwnedReference(reference: PromptContextReference): boolean {
+export function isInlineOwnedReference(reference: PromptContextReference): boolean {
   return isAgentReference(reference) || (isSessionReference(reference) || isFileReference(reference)) && reference.inline === true;
 }
 
@@ -540,7 +545,7 @@ export function inlineMentionRanges(text: string, references: readonly PromptCon
   if (!inlineRefs.length) return [];
   const merged: InlineMentionRange[] = [];
   let cursor = 0;
-  for (const range of mentionRanges(text, inlineRefs.map(entry => entry.label))) {
+  for (const range of mentionRanges(text, inlineRefs.map(entry => entry.label), { allowAdjacentBefore: true })) {
     if (range.start < cursor) continue;
     merged.push({ index: inlineRefs[range.index]!.index, start: range.start, end: range.end });
     cursor = range.end;

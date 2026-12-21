@@ -287,6 +287,17 @@ export class OrchestrationService {
     if (!active) return { status: 'unavailable', reason: 'no_active_turn' };
     this.deps.sessionCommands.admit(current, 'steer');
     this.deps.nativeBackends.assertAvailable(current);
+    const input = textInput(text);
+    if (this.deps.nativeBackends.assertSteerInput) {
+      try {
+        await this.deps.nativeBackends.assertSteerInput(current, input);
+      } catch (error) {
+        if (error instanceof AppError && ['NATIVE_STEER_UNSUPPORTED_INPUT', 'NATIVE_STEER_INPUT_TOO_LARGE', 'STEER_UNSUPPORTED', 'STEER_REJECTED'].includes(error.code)) {
+          return { status: 'unavailable', reason: 'unsupported' };
+        }
+        throw error;
+      }
+    }
     const runs = this.deps.store.listRuns(session.id);
     const owner = (active.ownerRunId
       ? runs.find(run => run.id === active.ownerRunId && !steerRun(run, 'orchestration/service.steerOwner'))
@@ -295,7 +306,7 @@ export class OrchestrationService {
     const config = owner?.native?.resolvedConfig ?? owner?.native?.config ?? { model: current.model, mode: current.mode, approval: current.approval };
     let accepted: Run;
     try {
-      accepted = this.deps.store.acceptNativeRun(session.id, commandId, textInput(text), config, undefined,
+      accepted = this.deps.store.acceptNativeRun(session.id, commandId, input, config, undefined,
         { target: { nativeSessionId: active.nativeSessionId, turnId: active.turnId }, ownerRunId: owner?.id });
     } catch (error) {
       if (error instanceof AppError && error.code === 'STEER_TARGET_CHANGED') {
