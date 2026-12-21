@@ -46,17 +46,35 @@ final class CatalogCache {
         }
     }
 
+    private func projectSlot(_ agent: String, profileId: String?, projectId: String?) -> CatalogSlot {
+        slot("\(agent)|\(profileId ?? "")|\(projectId ?? "")")
+    }
+
+    func profileMissing(for session: Session) -> Bool {
+        projectSlot(session.agentID, profileId: session.backendProfileId, projectId: session.projectId).profileMissing
+    }
+
     /// The backend's models and capabilities; throws so a picker can offer a retry.
     func loadCatalog(_ agent: String, profileId: String?, projectId: String?, reload: Bool = false) async throws -> NativeBackendCatalogEntry? {
-        let slot = slot("\(agent)|\(profileId ?? "")|\(projectId ?? "")")
+        let slot = projectSlot(agent, profileId: profileId, projectId: projectId)
         let connectionRevision = self.connectionRevision
         let backendRevision = self.backendRevision
         if !reload, let entry = slot.entry, slot.connectionRevision == connectionRevision, slot.backendRevision == backendRevision,
            let savedAt = slot.savedAt, Date().timeIntervalSince(savedAt) < Self.catalogTTL { return entry }
         guard let api = host.api else { return nil }
         let request = staleness()
-        let entry = try await api.agentCatalog(agentId: agent, profileId: profileId, projectId: projectId, allModels: false, global: projectId == nil)
+        let entry: NativeBackendCatalogEntry
+        do {
+            entry = try await api.agentCatalog(agentId: agent, profileId: profileId, projectId: projectId, allModels: false, global: projectId == nil)
+        } catch {
+            if request.isCurrent, error.riffetCode == "NATIVE_PROFILE_NOT_FOUND" {
+                slot.profileMissing = true
+                slot.savedAt = nil
+            }
+            throw error
+        }
         guard request.isCurrent else { throw CancellationError() }
+        slot.profileMissing = false
         if slot.entry !== entry { slot.entry = entry }
         slot.connectionRevision = connectionRevision
         slot.backendRevision = backendRevision
@@ -74,7 +92,7 @@ final class CatalogCache {
     /// The catalog already loaded for a backend, profile and project, without a request; a page
     /// shows it on its first frame while [loadCatalog] checks it.
     func cached(_ agent: String, profileId: String?, projectId: String?) -> NativeBackendCatalogEntry? {
-        slot("\(agent)|\(profileId ?? "")|\(projectId ?? "")").entry
+        projectSlot(agent, profileId: profileId, projectId: projectId).entry
     }
 
     /// Providers [session] can continue on in place, from its own catalog; empty until read, and
@@ -150,10 +168,38 @@ final class CatalogCache {
 @MainActor
 @Observable
 final class CatalogSlot {
+    var profileMissing = false
     var entry: NativeBackendCatalogEntry?
     @ObservationIgnored var connectionRevision = 0
     /// The backend revision [entry] was read under; a newer one makes it stale, not gone.
     @ObservationIgnored var backendRevision: Int64 = 0
     /// When [entry] was read; nil for an entry that came from an older cache.
     @ObservationIgnored var savedAt: Date?
+}
+
+extension Workbench {
+    /// What the sidebar warns about: the default agent is unavailable, or not signed in.
+    var backendNotice: (label: String, detail: String?)? {
+        guard let entry = defaultBackend else { return nil }
+        if entry.needsLogin?.boolValue == true { return (String(localized: "\(entry.label) 未登录"), entry.reason) }
+        return entry.available ? nil : (String(localized: "\(entry.label) 不可用"), entry.reason)
+    }
+
+    /// The Agent a session started without a choice runs on.
+    var newSessionAgent: String? { defaultBackend?.agent }
+
+    /// The catalog entry new sessions start on: the saved default, else the first Agent that is available.
+    var defaultBackend: NativeBackendCatalogEntry? {
+        let pickable = backends.filter(\.isPickable)
+        return pickable.first { $0.agent == settings?.defaultAgent } ?? pickable.first { $0.available } ?? pickable.first
+    }
+
+    /// The entry server's profiles only describe its own sessions. A peer validates its
+    /// profile when loading the project's catalog, even when the same Agent exists here.
+    func providerMissing(for session: Session) -> Bool {
+        guard let profileId = session.backendProfileId else { return false }
+        if isRemoteSession(session) { return catalogs.profileMissing(for: session) }
+        guard let entry = backends.first(where: { $0.agent == session.agentID }) else { return false }
+        return !entry.profiles.contains { $0.id == profileId }
+    }
 }

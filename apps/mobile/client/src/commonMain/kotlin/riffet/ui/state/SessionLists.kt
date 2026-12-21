@@ -83,7 +83,9 @@ internal class SessionLists(
     private val prefetcher: SessionPrefetch? = null,
     /** Conversations the server deleted (here or on another device): their page, stream and device copy go. */
     private val onRemoved: (List<String>) -> Unit = {},
-    private val onUnlinked: (String) -> Unit,
+    private val onPeerUnlinked: (String) -> Unit,
+    /** Additional windows have their own open session, but only the main store owns the linked peers. */
+    private val routingOwner: SessionLists? = null,
     /** The entry server answered a read ([ServerReachability.reached]). */
     private val onReached: () -> Unit = {},
     /** A read of the entry server failed at the network level ([ServerReachability.failed]). */
@@ -171,6 +173,10 @@ internal class SessionLists(
 
     fun captureServer(owner: String?): () -> Boolean {
         val instance = lifetime
+        if (routingOwner != null) {
+            val current = routingOwner.captureServer(owner)
+            return { instance === lifetime && !routingOwner.unauthenticated.value && current() }
+        }
         val peer = owner?.let(peerSnapshot::get)
         return {
             val snapshot = peerSnapshot
@@ -301,8 +307,7 @@ internal class SessionLists(
         peer.refreshJob?.cancel()
         peer.projectRefreshJob?.cancel()
         peer.saveJob?.cancel()
-        val open = openSessionId()?.takeIf { api.locator.serverOf(it) == serverId }
-        if (open != null) onUnlinked(open)
+        onPeerUnlinked(serverId)
         api.locator.forgetServer(serverId)
         val target = peer.cache ?: return
         // Cancelling a save cannot interrupt a blocking write. Re-linking must wait for the
@@ -320,6 +325,7 @@ internal class SessionLists(
 
     /** Re-reads `GET /api/servers` after the entry lists stream announces a `servers` event. */
     fun refreshServers() {
+        if (routingOwner != null) return routingOwner.refreshServers()
         if (unauthenticated.value) return
         if (serversRefreshJob?.isActive == true) return
         serversRefreshJob = scope.launch {
@@ -535,6 +541,7 @@ internal class SessionLists(
     }
 
     fun refresh() {
+        if (routingOwner != null) return routingOwner.refresh()
         if (!unauthenticated.value) startRefresh()
     }
 
@@ -1237,7 +1244,7 @@ internal class SessionLists(
         }
         peers.clear()
         peerSnapshot = emptyMap()
-        api.locator.clear()
+        if (routingOwner == null) api.locator.clear()
         prefetchJob?.cancel()
         prefetchJob = null
         knownStates = null

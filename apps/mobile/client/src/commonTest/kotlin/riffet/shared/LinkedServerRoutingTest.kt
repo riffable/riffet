@@ -137,6 +137,10 @@ class LinkedServerRoutingTest {
                     HttpStatusCode.OK,
                     jsonHeaders,
                 )
+                "POST /api/servers/peer-1/sessions/s-remote/native/send" -> respond(
+                    """{"id":"r-window","sessionId":"s-remote","commandId":"cmd-window","prompt":"reply","state":"running","createdAt":"2026-11-20T03:00:00Z","updatedAt":"2026-11-20T03:00:00Z"}""",
+                    HttpStatusCode.OK, jsonHeaders,
+                )
                 "POST /api/servers/peer-1/projects" -> respond(
                     """{"id":"p-remote-new","name":"new-repo","cwd":"/srv/new-repo","createdAt":"2026-11-20T02:00:00Z","updatedAt":"2026-11-20T02:00:00Z"}""",
                     HttpStatusCode.OK,
@@ -182,7 +186,11 @@ class LinkedServerRoutingTest {
         val priorWrite = CompletableDeferred<Unit>()
         val cache = TimelineCache(InMemoryLocalFiles(), api.baseUrl, io = EmptyCoroutineContext, previousWrites = priorWrite)
         val outbox = InMemoryOutboxStore()
-        val store = SessionStore(api = api, scope = storeScope, outboxStore = outbox, background = EmptyCoroutineContext, timelineCache = cache)
+        lateinit var window: SessionStore
+        val store = SessionStore(
+            api = api, scope = storeScope, outboxStore = outbox, background = EmptyCoroutineContext, timelineCache = cache,
+            onPeerUnlinked = { window.closeUnlinkedSession(it) },
+        )
 
         store.refresh()
         testScheduler.advanceUntilIdle()
@@ -194,6 +202,17 @@ class LinkedServerRoutingTest {
         assertEquals("peer-1", store.serverOf("p-remote"))
         assertEquals("peer-1", store.serverOf("s-remote"))
         assertEquals(LinkedServerStatus.FRESH, state.linkedStatus["peer-1"])
+
+        // Additional windows share the entry's routing, even though they never bootstrap their own lists.
+        fun openWindow() = SessionStore(
+            api, storeScope, InMemoryOutboxStore(), background = EmptyCoroutineContext, timelineCache = cache, routingOwner = store,
+        ).also { it.select(state.sessions.single()) }
+        window = openWindow()
+        assertTrue(window.enqueue("reply", emptyList(), emptyList()))
+        assertEquals(listOf("POST /api/servers/peer-1/sessions/s-remote/native/send"), paths.filter { it.endsWith("/native/send") })
+        window.clear()
+        assertEquals("peer-1", store.serverOf("s-remote"))
+        window = openWindow()
 
         // Opening a directory on peer-1 hits `/api/servers/peer-1/projects` and locates it.
         val createdProject = store.openDirectory("/srv/new-repo", serverId = "peer-1")
@@ -239,6 +258,9 @@ class LinkedServerRoutingTest {
         testScheduler.advanceUntilIdle()
         assertNull(store.serverOf("s-remote"))
         assertNull(store.selected.value)
+        assertNull(window.selected.value)
+        assertFalse(window.enqueue("after unlink", emptyList(), emptyList()))
+        assertEquals(1, paths.count { it.endsWith("/native/send") })
         assertTrue(unlinked.isCompleted)
         assertEquals("s-remote", unlinked.await())
         priorWrite.complete(Unit)

@@ -31,6 +31,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Mac
 
+- Return and the Send button now work in conversations on linked servers, including separate windows and split views. Closing a window keeps other conversations connected to their server.
 - Side panel tabs now mark the current tab with an underline. Floating panels follow the pointer and snap to edges on release. Dragging the top handle is less likely to resize the panel by mistake.
 - The frosted menu bar panel shows connection status, Agent icons, and elapsed time. Approvals and questions come first, completed sessions are collapsed, and tasks awaiting review stay on the board and in the inbox. Dock badges and actionable notifications stay in sync.
 - Native voice dictation is now built into the composer and via a global shortcut, alongside global Quick Prompt capturing the frontmost app and window title as a removable context chip.

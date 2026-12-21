@@ -146,7 +146,6 @@ class MacHost(private val secrets: SecretStore) {
     val store: StateFlow<SessionStore?> = _store.asStateFlow()
 
     private var storeScope: CoroutineScope? = null
-    private var cache: ListCache? = null
     private var cacheFinalizer: Job? = null
     private var timelines: TimelineCache? = null
     private val windows = mutableListOf<WindowSession>()
@@ -289,10 +288,12 @@ class MacHost(private val secrets: SecretStore) {
         storeScope = child
         // The search index belongs to the conversations' device copy.
         val lists = ListCache(createLocalFiles(), api.baseUrl, previousWrites = cacheFinalizer)
-        cache = lists
         val lanes = TimelineCache(createLocalFiles(), api.baseUrl, index = createTranscriptIndex(api.baseUrl), previousWrites = cacheFinalizer)
         timelines = lanes
-        val created = SessionStore(api = api, scope = child, listCache = lists, timelineCache = lanes)
+        val created = SessionStore(
+            api = api, scope = child, listCache = lists, timelineCache = lanes,
+            onPeerUnlinked = { id -> windows.toList().forEach { it.store.closeUnlinkedSession(id) } },
+        )
         presenter = TimelinePresenter(created, child, withOutputs = true)
         val savedMarks = SessionMarks(api, child)
         marks = savedMarks
@@ -329,10 +330,10 @@ class MacHost(private val secrets: SecretStore) {
      */
     fun openWindowStore(): WindowSession? {
         val api = api ?: return null
-        val lists = cache ?: return null
+        val main = _store.value ?: return null
         val parent = storeScope?.coroutineContext?.get(Job) ?: return null
         val child = CoroutineScope(SupervisorJob(parent) + Dispatchers.Main.immediate + failures)
-        val created = SessionStore(api = api, scope = child, listCache = lists, timelineCache = timelines)
+        val created = SessionStore(api = api, scope = child, routingOwner = main, timelineCache = timelines)
         val window = WindowSession(created, TimelinePresenter(created, child, withOutputs = true), child) { closed, finalWrite ->
             windows.remove(closed)
             writeAfterClose(listOf(finalWrite))
@@ -359,7 +360,6 @@ class MacHost(private val secrets: SecretStore) {
         _inbox.value = null
         storeScope?.cancel()
         storeScope = null
-        cache = null
         val previousTimelines = timelines
         timelines = null
         writeAfterClose(finalWrites, previousTimelines)

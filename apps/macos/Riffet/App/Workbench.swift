@@ -1737,32 +1737,6 @@ final class Workbench {
         Array(Set(list.sessions.filter { $0.archivedAt == nil }.flatMap(\.tags))).sorted()
     }
 
-    /// What the sidebar warns about: the default agent is unavailable, or not signed in.
-    var backendNotice: (label: String, detail: String?)? {
-        guard let entry = defaultBackend else { return nil }
-        if entry.needsLogin?.boolValue == true { return (String(localized: "\(entry.label) 未登录"), entry.reason) }
-        return entry.available ? nil : (String(localized: "\(entry.label) 不可用"), entry.reason)
-    }
-
-    /// The Agent a session started without a choice runs on.
-    var newSessionAgent: String? { defaultBackend?.agent }
-
-    /// The catalog entry new sessions start on: the saved default, else the first Agent that is available.
-    var defaultBackend: NativeBackendCatalogEntry? {
-        let pickable = backends.filter(\.isPickable)
-        return pickable.first { $0.agent == settings?.defaultAgent } ?? pickable.first { $0.available } ?? pickable.first
-    }
-
-    /// The session's provider no longer exists (removed, or never present on this host): the
-    /// history stays readable and the conversation can be handed off, but nothing can run on a
-    /// profile that is not there. Unknown backends say nothing — absence of evidence is not
-    /// evidence of removal.
-    func providerMissing(for session: Session) -> Bool {
-        guard let profileId = session.backendProfileId,
-              let entry = backends.first(where: { $0.agent == session.agentID }) else { return false }
-        return !entry.profiles.contains { $0.id == profileId }
-    }
-
     func updateProject(_ project: Project, name: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil) async -> String? {
         guard let api = host.api else { return String(localized: "尚未连接服务器") }
         do {

@@ -61,6 +61,10 @@ struct ConversationView: View {
 
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
+    private func sendEnabled(_ state: ConversationState) -> Bool {
+        !providerMissing && (catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live)
+    }
+
     private var defaultSendSteers: Bool {
         guard workbench.store.prefersSteerWhileRunning() else { return false }
         let canSteerNow = SteerRulesKt.canSteerTurn(
@@ -472,7 +476,7 @@ struct ConversationView: View {
             background: workbench.backgroundSubagents,
             sendState: workbench.sendState,
             features: features(state),
-            sendEnabled: catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live,
+            sendEnabled: sendEnabled(state),
             fullscreen: fullscreen,
             onSend: { interrupt in Task { await send(interrupt: interrupt, state: state) } },
             onStop: workbench.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt(sessionID: session.id) } } : nil,
@@ -831,7 +835,7 @@ struct ConversationView: View {
     private func send(interrupt: Bool, state: ConversationState, enqueue: Bool = false) async {
         // This conversation's composer, even if the page has moved on by the time the send returns.
         let composer = composer
-        guard composer.canSend, !providerMissing, catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live else { return }
+        guard isCurrentSession, composer.canSend, sendEnabled(state) else { return }
         let submission = composer.submission()
         let text = submission.text
         let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && supportsNewTopic

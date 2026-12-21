@@ -130,6 +130,8 @@ class SessionStore(
      * [riffet.shared.RiffetConnection.reach]. Without one, the installed address is asked.
      */
     probe: (suspend () -> Boolean)? = null,
+    routingOwner: SessionStore? = null,
+    onPeerUnlinked: (String) -> Unit = {},
 ) {
 
     private val creations by lazy { creationOutbox ?: NativeSessionCreationOutbox(createLocalFiles(), api.baseUrl) }
@@ -165,7 +167,7 @@ class SessionStore(
     )
 
     private val _unlinkedSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
-    private val lists = SessionLists(
+    private val lists: SessionLists = SessionLists(
         api = api,
         scope = scope,
         background = background,
@@ -175,9 +177,10 @@ class SessionStore(
         signedOut = ::signedOut,
         prefetcher = timelineCache?.let { SessionPrefetch(api, it, core, background, backgroundWork, _unauthenticated, ::signedOut) },
         onRemoved = { removed(it) },
-        onUnlinked = { id ->
-            closeSelected()
-            _unlinkedSession.tryEmit(id)
+        routingOwner = routingOwner?.lists,
+        onPeerUnlinked = { serverId ->
+            closeUnlinkedSession(serverId)
+            onPeerUnlinked(serverId)
         },
         onReached = { reachability.reached() },
         onUnreachable = { reachability.failed("list") },
@@ -718,6 +721,13 @@ class SessionStore(
      */
     @Throws(Exception::class)
     suspend fun deleteSession(id: String, sessionIds: List<String>): List<String> = lists.deleteSession(id, sessionIds)
+
+    /** Called for every window before the shared locator forgets the peer. */
+    internal fun closeUnlinkedSession(serverId: String) {
+        val id = openSessionId?.takeIf { api.serverOf(it) == serverId } ?: return
+        closeSelected()
+        _unlinkedSession.tryEmit(id)
+    }
 
     /** Invalidate the stream before the linked object's route can disappear. */
     private fun closeSelected() {

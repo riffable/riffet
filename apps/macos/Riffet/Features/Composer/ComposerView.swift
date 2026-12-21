@@ -595,7 +595,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 if let onStop {
                     Button("停止当前任务", action: onStop).disabled(interrupting)
                     if working {
-                        Button("停止并发送") { onSend(true) }.disabled(!model.canSend || sendState?.sending == true || interrupting)
+                        Button("停止并发送") { onSend(true) }.disabled(!sendEnabled || !model.canSend || sendState?.sending == true || interrupting)
                     }
                 }
             }
