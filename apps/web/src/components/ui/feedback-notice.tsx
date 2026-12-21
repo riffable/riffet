@@ -95,7 +95,7 @@ function FeedbackRow({ message, current, revision, onFinished, onClose, action, 
     <div ref={setRowRef} className="pointer-events-auto"
       onPointerEnter={() => setPointerReading(true)} onPointerLeave={() => setPointerReading(false)} onPointerCancel={() => setPointerReading(false)}
       onFocusCapture={() => setFocusReading(true)} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusReading(false); }}>
-      <Notice tone={current || closing ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line-strong bg-elevated! shadow-soft')}>
+      <Notice tone={current || closing ? message.tone : 'neutral'} action={action} icon={icon} className={cn(noticeClassName, floating && 'border border-line bg-elevated! shadow-soft')}>
         {!current && recovered && <span className="mr-2 text-xs text-fg-3"><Trans>已恢复</Trans></span>}
         {clampFloating ? <div className="flex min-w-0 items-start gap-2">
           <div ref={setPreview} className="min-w-0 flex-1 line-clamp-3 whitespace-pre-wrap break-words">{message.text}</div>

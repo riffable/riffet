@@ -7,16 +7,21 @@ import { Spinner } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
 import { confirmDialog } from '@/lib/dialogs';
 import { localizedText } from '@/lib/plugins';
+import { cn } from '@/lib/utils';
 import { useLingering, WAIT_GRACE_MS } from '../session/sessionLayout';
 
 type Action = SessionBlockage['actions'][number];
 
 function NoticeLayout({ label, actions, danger, progress }: { label: string; actions?: ReactNode; danger?: boolean; progress?: boolean }) {
   return (
-    <Notice tone={danger ? 'danger' : 'neutral'} icon={null} className="pointer-events-auto border border-line-strong bg-elevated! shadow-pop">
+    <Notice
+      tone={danger ? 'danger' : 'neutral'}
+      icon={null}
+      className={cn('pointer-events-auto border border-line bg-elevated! shadow-soft md:mx-auto md:w-fit md:max-w-full', actions ? 'py-1.5 pl-3 pr-2 md:min-w-md' : 'px-3 py-1.5')}
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {/* The glyph travels with the label: beside taller buttons the label is centred in the row, and the glyph with it. */}
-        <span className="flex items-start gap-2.5">
+        <span className="flex items-start gap-2">
           <span className="flex h-5 shrink-0 items-center">
             {progress ? <Spinner className="size-3.5 text-fg-3" /> : danger ? <IconCircleAlert className="size-4 text-danger" /> : <IconInfo className="size-4 text-fg-3" />}
           </span>
@@ -52,7 +57,7 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
     const blocked = disabled || Boolean(pendingAction && !busy);
     switch (kind) {
       case APPLY_CONFIG_ACTION:
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
+        return [<Button key={kind} size="xs" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
           if (await confirmDialog({
             title: t`结束后台任务并切换？`,
             description: typeof count === 'number' && count > 0 ? t`重启会结束这个终端的全部后台任务，已识别 ${count} 个` : t`重启会结束这个终端的全部后台任务`,
@@ -61,9 +66,9 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
           })) await onAction(blockage, action);
         }}>{t`结束后台任务并切换`}</Button>];
       case DISCARD_PENDING_CONFIG_ACTION.id:
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`取消切换`}</Button>];
+        return [<Button key={kind} size="xs" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`取消切换`}</Button>];
       case 'restart-backend':
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
+        return [<Button key={kind} size="xs" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={async () => {
           if (await confirmDialog({
             title: t`重启并应用？`,
             description: t`运行中的任务会中断，对话记录保留`,
@@ -74,11 +79,11 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
         if (!blockage.target?.runId) return [];
         const count = recovery?.queuedRunIds.length ?? 0;
         const recoveryButton = recovery?.canContinue && onContinue
-          ? [<Button key="continue" size="sm" variant="secondary" busy={checking} disabled={checking ? undefined : blocked} onClick={onContinue}>{count ? t`继续发送 ${count} 条消息` : t`继续对话`}</Button>]
+          ? [<Button key="continue" size="xs" variant="secondary" busy={checking} disabled={checking ? undefined : blocked} onClick={onContinue}>{count ? t`继续发送 ${count} 条消息` : t`继续对话`}</Button>]
           : onCheck
-            ? [<Button key="check" size="sm" variant="ghost" busy={checking} disabled={checking ? undefined : blocked} onClick={onCheck}>{t`检查状态`}</Button>]
+            ? [<Button key="check" size="xs" variant="ghost" busy={checking} disabled={checking ? undefined : blocked} onClick={onCheck}>{t`检查状态`}</Button>]
             : [];
-        return [...recoveryButton, <Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked || checking} onClick={async () => {
+        return [...recoveryButton, <Button key={kind} size="xs" variant="secondary" busy={busy} disabled={busy ? undefined : blocked || checking} onClick={async () => {
           if (await confirmDialog({
             title: t`强制结束会话？`,
             description: t`会同时中止后台任务和子 Agent`,
@@ -87,9 +92,9 @@ export function BlockageNotice({ blockage, disabled, pendingAction, onAction, on
         }}>{t`强制结束`}</Button>];
       }
       case 'return-after-terminal-exit':
-        return [<Button key={kind} size="sm" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`在此继续`}</Button>];
+        return [<Button key={kind} size="xs" variant="secondary" busy={busy} disabled={busy ? undefined : blocked} onClick={() => void onAction(blockage, action)}>{t`在此继续`}</Button>];
       case 'open-terminal':
-        return onOpenTerminal && token === terminalToken ? [<Button key={kind} size="sm" variant="ghost" disabled={blocked} onClick={onOpenTerminal}>{t`打开终端`}</Button>] : [];
+        return onOpenTerminal && token === terminalToken ? [<Button key={kind} size="xs" variant="ghost" disabled={blocked} onClick={onOpenTerminal}>{t`打开终端`}</Button>] : [];
       // check-status belongs to the affected message.
       default: return [];
     }
@@ -228,9 +233,9 @@ function LegacyConfigNotice({ control, waitingForTurn, waitingForMessage, canKee
   };
   const hasActions = applyLabel || keepLabel || onOpenTerminal || onRestart;
   return <NoticeLayout label={label} danger={notice?.tone === 'danger'} actions={hasActions ? <>
-    {onOpenTerminal && <Button size="sm" variant="ghost" disabled={disabled} onClick={onOpenTerminal}>{t`打开终端`}</Button>}
-    {onRestart && <Button size="sm" variant="ghost" disabled={disabled || Boolean(pendingAction)} onClick={onRestart}>{t`重启并应用`}</Button>}
-    {applyId && applyLabel && <Button size="sm" variant="secondary" busy={applying} disabled={apply?.disabled || disabled || keeping} onClick={() => void applyConfirmed()}>{applyLabel}</Button>}
-    {keepId && keepLabel && <Button size="sm" variant="secondary" busy={keeping} disabled={disabled || applying} onClick={() => void onAction({ id: keepId }, String(revision))}>{keepLabel}</Button>}
+    {onOpenTerminal && <Button size="xs" variant="ghost" disabled={disabled} onClick={onOpenTerminal}>{t`打开终端`}</Button>}
+    {onRestart && <Button size="xs" variant="ghost" disabled={disabled || Boolean(pendingAction)} onClick={onRestart}>{t`重启并应用`}</Button>}
+    {applyId && applyLabel && <Button size="xs" variant="secondary" busy={applying} disabled={apply?.disabled || disabled || keeping} onClick={() => void applyConfirmed()}>{applyLabel}</Button>}
+    {keepId && keepLabel && <Button size="xs" variant="secondary" busy={keeping} disabled={disabled || applying} onClick={() => void onAction({ id: keepId }, String(revision))}>{keepLabel}</Button>}
   </> : undefined} />;
 }

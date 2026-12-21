@@ -36,7 +36,7 @@ export function useComposerFullscreen(): boolean {
 
 /** The visual chrome of the panel while open. Nothing here translates or scales: centering is the
  *  positioner's job, so `prefers-reduced-motion` stays covered by the stylesheet's global rule. */
-const PANEL_CLASS = 'pointer-events-auto flex flex-col rounded-floating border border-line-strong bg-elevated shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)]';
+const PANEL_CLASS = 'pointer-events-auto flex flex-col rounded-floating bg-elevated shadow-pop animate-in fade-in-0 duration-[var(--duration-fast)]';
 
 /** Editor state a DOM move can drop: the caret, the selection, and the field's own scroll offset. */
 interface EditorState {
