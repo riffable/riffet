@@ -4,10 +4,12 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
-## 0.16.0 - 2026-12-21
+## 0.16.0 - 2026-12-22
 
 ### Workbench
 
+- Android and iPhone now keep inline Agent call cards and single-action notices compact on a single row with clear spacing, enforce a single above-dock notice and two-card dock budget to protect reading height, and replace Android's single-slot cross-session view with a full swipe-back session stack that preserves scroll position and avoids cycle loops.
+- Web and Mac now scope side panel state separately for team members and regular projects—and isolate per-session views such as Browser and Phone Screen—so panels no longer bleed across conversations in the same directory; switching between session and workspace diffs in the File Diff dialog also no longer flashes the wrong scope label.
 - Default quick-chat presets, new team member templates, review messages, task briefs, and unattended member reports now follow your client language while keeping UI language local to each device. Built-in agent prompts and skills are unified in English so English and Chinese sessions behave consistently, and core user, operations, security, team, task board, and plugin guides now ship in both English and Chinese.
 - Added the Code workbench (`/code`) backed by `codeHostingProviders` plugins (with built-in GitHub support), offering a full-width repository browser, branch and merge-request inspection, CI checks, inline review comments, and optional Agent tools gated by inbox approval for merges and high-risk actions.
 - Web, Mac, iPhone, and Android now keep the composer dock separate from temporary above-composer overlays (autocomplete menus, blockage alerts, send feedback, expanded task cards, and background run reports) and top session banners, so alerts and menus open without shifting or jumping the conversation scroll height. Pending approval and question cards now sit at the end of the conversation with a floating jump pill when scrolled out of view.
