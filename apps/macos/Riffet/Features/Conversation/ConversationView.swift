@@ -95,6 +95,7 @@ struct ConversationView: View {
 
     var body: some View {
         let state = state
+        @Bindable var workbench = workbench
         Group {
             if workbench.showsTerminalPage, state.supportsTerminal {
                 terminalPage(state)
@@ -107,6 +108,7 @@ struct ConversationView: View {
             }
         }
         .environment(\.conversationProjectId, session.projectId)
+        .riffetToast($workbench.actionToast, alignment: .top, inset: Space.md)
         .stylePopover(isPresented: Binding(get: { nativeNoticeDetail != nil }, set: { if !$0 { nativeNoticeDetail = nil } })) {
             if let nativeNoticeDetail {
                 VStack(alignment: .trailing, spacing: Space.sm) {
@@ -828,7 +830,7 @@ struct ConversationView: View {
             composer.flushDraft()
             workbench.pageModels.tasks.reload()
         } catch {
-            composer.notice = String(localized: "无法安排稍后发送：\(error.riffetMessage)")
+            if isCurrentSession { workbench.actionToast = .error(String(localized: "无法安排稍后发送：\(error.riffetMessage)")) }
         }
     }
 
@@ -860,7 +862,7 @@ struct ConversationView: View {
                 if fullscreen && composer.text.isEmpty && composer.items.isEmpty { withAnimation(reduceMotion ? nil : Motion.standard) { fullscreen = false } }
                 return
             case .failed(let message):
-                composer.notice = message
+                if isCurrentSession { workbench.actionToast = .error(message) }
                 return
             case .notRoomRoute:
                 break
@@ -1014,7 +1016,7 @@ private struct ChatMotion<Content: View>: View {
             error: workbench.configurationError ?? workbench.recoveryError?.text,
             attachments: composer.items.map(\.id),
             references: workbench.references.map { $0.sessionId ?? $0.path },
-            status: workbench.sendState.error ?? composer.notice,
+            status: composer.notice,
             uploading: composer.uploading
         )
         let assembled = workbench.assembledSession == sessionId

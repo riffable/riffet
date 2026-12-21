@@ -48,6 +48,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On Mac, failed queue actions now show a dismissible alert that fades automatically without moving the composer.
 - On Mac, updating a plugin keeps your place in the list. Plugin details keep the title and Close button visible in short windows. You can check for updates from Installed and use compatible file previews and live plugin panels.
 - Fixed crashes on Mac, Android, and iPhone when displaying long, truncated Agent replies, complex commands, or long error messages. Mac also handles damaged session references and duplicate plugin form fields safely.
 - Dragging a floating panel over the Mac title bar now moves only the panel. Typing a custom answer to an Agent question highlights just the input field.

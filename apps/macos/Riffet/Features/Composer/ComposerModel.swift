@@ -32,6 +32,7 @@ final class ComposerModel {
     var text = "" {
         didSet {
             if text != oldValue {
+                notice = nil
                 textRevision += 1
                 pruneRemovedMentions()
             }

@@ -27,6 +27,7 @@ macOS 原生客户端的工作台核心状态桥接、会话操作命令与服�
 
 ## 排障
 
+- 排队消息开始执行后再撤回，服务器会返回 `RUN_ALREADY_DISPATCHED`。工作台将操作错误交给当前会话的 `actionToast` 并清掉已读错误，送达待确认的操作仍留在消息旁。
 - 互联会话能读但发不出去时，检查 `providerMissing`。入口的 `backends` 只判断本机会话，对端以项目目录返回的 `NATIVE_PROFILE_NOT_FOUND` 为准。
 - 切换服务器后 Agent 列表回退时，检查 `loadBackends` 返回时的连接和请求 ID。窗口关闭或新请求开始后，旧结果不能写回共享的 `AgentDirectory`。
 - 会话状态串台或切会话闪回：核对 `Workbench.swift#Workbench` 的快照应用与当前会话 ID 守卫。

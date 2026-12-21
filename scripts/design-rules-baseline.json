@@ -90,7 +90,7 @@
     "apps/macos/Riffet/Features/Canvas/Page/CanvasPage.swift": 1,
     "apps/macos/Riffet/Features/CommandPalette/PluginCommands.swift": 2,
     "apps/macos/Riffet/Features/CommandPalette/QuickOpen.swift": 7,
-    "apps/macos/Riffet/Features/Composer/ComposerView.swift": 21,
+    "apps/macos/Riffet/Features/Composer/ComposerView.swift": 20,
     "apps/macos/Riffet/Features/Conversation/ConversationComponents.swift": 12,
     "apps/macos/Riffet/Features/Conversation/ConversationView.swift": 30,
     "apps/macos/Riffet/Features/Conversation/FindBar.swift": 3,

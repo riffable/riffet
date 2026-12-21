@@ -282,6 +282,7 @@ final class Workbench {
     @ObservationIgnored private weak var findReturn: NSResponder?
     /// Shown above the composer while its conversation is open, until dismissed.
     var notice: SessionNotice?
+    var actionToast: RiffetToast?
     /// The attempt group comparison page, when it covers the detail column.
     var attemptGroupSelection: AttemptGroupSelection? {
         didSet {
@@ -444,6 +445,7 @@ final class Workbench {
         let previous = selected
         let switched = session?.id != previous?.id
         if switched {
+            actionToast = nil
             configurationError = nil
             if showsCanvasPage { showsCanvasPage = false }
         }
@@ -478,6 +480,12 @@ final class Workbench {
         if state.interaction != interaction { interaction = state.interaction }
         if state.canStopStartingRun != canStopStartingRun { canStopStartingRun = state.canStopStartingRun }
         if state.sendState != sendState { sendState = state.sendState }
+        // The store keeps operation failures until acknowledged. Delivery recovery and
+        // ongoing blockers have their own rows, independent of this one-shot feedback.
+        if let error = state.sendState.error, session != nil {
+            actionToast = .error(error)
+            store.clearComposerMessages()
+        }
 
         let connection = state.connection
         catalogs.follow(connection)
@@ -1431,7 +1439,15 @@ final class Workbench {
     }
 
     func takeBack(_ run: Run) async -> QueuedDraft? {
-        guard let draft = try? await store.takeBackQueued(run: run) else { return nil }
+        let request = RequestContext { self.store.openSession.value.epoch }
+        let draft: QueuedDraft
+        do {
+            guard let restored = try await store.takeBackQueued(run: run) else { return nil }
+            draft = restored
+        } catch {
+            if request.isCurrent, selected?.id == run.sessionId { actionToast = .error(error.riffetMessage) }
+            return nil
+        }
         if referencesSessionId == run.sessionId {
             references = mergeRestoredReferences(current: references, restored: draft.context)
         } else {

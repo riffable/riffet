@@ -76,7 +76,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         reduceMotion || shownDraft !== model ? nil : ComposerMotion.resize
     }
 
-    /// What changes the card's height besides the text: the attachment row and the status line.
+    /// Attachments, references and validation feedback can change the height independently of the text.
     private struct LayoutKey: Equatable {
         let items: [UUID]
         let references: [String]
@@ -155,43 +155,54 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     }
 
     var body: some View {
-        box
-            .frame(maxHeight: isFullscreen ? .infinity : nil)
-            .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, context: model.desktopContext != nil, status: statusMessage))
-            // Opening the new-session page or a conversation leaves the keyboard where it was: the
-            // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
-            .onAppear { shownDraft = model; claimGlobalDictation() }
-            .onChange(of: ObjectIdentifier(model)) { _, _ in
-                dictation.close()
-                shownDraft?.cancelUploads()
-                shownDraft = model
-            }
-            .onDisappear { dictation.close(); shownDraft?.cancelUploads() }
-            .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
-                if note.targets(scope), !covered { model.focus() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .riffetQuoteToComposer)) { note in
-                guard note.targets(scope), !covered,
-                      let quote = note.userInfo?["text"] as? String, !quote.isEmpty else { return }
-                model.quote(quote)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .riffetStartDictation)) { note in
-                if note.targets(scope), !covered { claimGlobalDictation() }
-            }
-            .onChange(of: covered) { _, isCovered in
-                if !isCovered { claimGlobalDictation() }
-            }
-            .onChange(of: trigger) { old, new in
-                highlight = 0
-                if case .slash? = new, old == nil || { if case .slash? = old { return false } else { return true } }() {
-                    features.onSlashOpen?()
+        VStack(spacing: Space.sm) {
+            FeedbackRegion(value: model.notice) { message, live in
+                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: message) {
+                    if live {
+                        Button { model.notice = nil } label: { Image(icon: "xmark") }
+                            .buttonStyle(IconButtonStyle(size: 20)).tip("关闭").accessibilityLabel("关闭")
+                    }
                 }
             }
-            .task(id: mentionQuery) { await searchFiles() }
-            .zIndex(menuOpen ? 10 : 0)
+            .id(ObjectIdentifier(model))
+            box
+        }
+        .frame(maxHeight: isFullscreen ? .infinity : nil)
+        .animation(motion, value: LayoutKey(items: model.items.map(\.id), references: features.references.map { $0.sessionId ?? $0.path }, context: model.desktopContext != nil, status: model.notice))
+        // Opening the new-session page or a conversation leaves the keyboard where it was: the
+        // composer takes it on a click, or when a keyboard command asks (⌘N, ↩ in the sidebar).
+        .onAppear { shownDraft = model; claimGlobalDictation() }
+        .onChange(of: ObjectIdentifier(model)) { _, _ in
+            dictation.close()
+            shownDraft?.cancelUploads()
+            shownDraft = model
+        }
+        .onDisappear { dictation.close(); shownDraft?.cancelUploads() }
+        .onReceive(NotificationCenter.default.publisher(for: .riffetFocusComposer)) { note in
+            if note.targets(scope), !covered { model.focus() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .riffetQuoteToComposer)) { note in
+            guard note.targets(scope), !covered,
+                  let quote = note.userInfo?["text"] as? String, !quote.isEmpty else { return }
+            model.quote(quote)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .riffetStartDictation)) { note in
+            if note.targets(scope), !covered { claimGlobalDictation() }
+        }
+        .onChange(of: covered) { _, isCovered in
+            if !isCovered { claimGlobalDictation() }
+        }
+        .onChange(of: trigger) { old, new in
+            highlight = 0
+            if case .slash? = new, old == nil || { if case .slash? = old { return false } else { return true } }() {
+                features.onSlashOpen?()
+            }
+        }
+        .task(id: mentionQuery) { await searchFiles() }
+        .zIndex(menuOpen ? 10 : 0)
     }
 
-    /// The input surface: attachments, the text view, the status line and the toolbar.
+    /// The input surface: attachments, the text view and the toolbar.
     private var box: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.items.isEmpty || !features.references.isEmpty || model.desktopContext != nil {
@@ -265,20 +276,6 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .allowsHitTesting(!dictation.isRecording && !dictation.isFinishing)
             .onTapGesture { model.focus() }
 
-            FeedbackRegion(value: statusMessage.map { StatusFeedback(text: $0, error: statusError != nil) }) { message, live in
-                HStack {
-                    Text(message.text)
-                        .font(.riffet(size: S(12)))
-                        .foregroundStyle(live && message.error ? palette.danger : palette.fg3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, Space.lg)
-                .padding(.top, Space.xs)
-                .transition(.opacity)
-            }
-            .id(ObjectIdentifier(model))
             Group {
                 if let barModel = dictation.barModel {
                     MacDictationBar(
@@ -603,19 +600,6 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     }
 
     private var sendKey: String { features.enterSends ? "↩" : "⌘↩" }
-
-    private var statusError: String? { sendState?.error ?? model.notice }
-
-    private struct StatusFeedback: Equatable {
-        let text: String
-        let error: Bool
-    }
-
-    private var statusMessage: String? {
-        if let error = statusError { return error }
-        // Delivery recovery is owned by the request dock, including in fullscreen.
-        return nil
-    }
 }
 
 /// The send / stop button: a solid circle.

@@ -1,4 +1,5 @@
 import AppKit
+import RiffetKit
 import SwiftUI
 
 /// One short report of an operation's result (macos.md §4.4). The surface is neutral in every tone;
@@ -131,68 +132,60 @@ private struct RiffetToastModifier: ViewModifier {
     let inset: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.covered) private var covered
+    @State private var hovering = false
+    @State private var timing: FeedbackTiming?
     @State private var dismissTask: Task<Void, Never>?
-    @State private var deadline: Date?
-    @State private var pausedRemaining: TimeInterval?
+
+    private var reading: Bool { !hovering && !covered && scenePhase == .active }
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: alignment) {
                 if let toast {
-                    RiffetToastView(toast: toast, onClose: dismiss)
+                    RiffetToastView(toast: toast, onClose: { dismiss(toast.id) })
                         .padding(.horizontal, Space.lg)
-                        .padding(.bottom, inset)
-                        .id(toast.id)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.md)))
-                        .onHover { hovering in
-                            if hovering { pause() } else { resume() }
+                        .padding(alignment.vertical == .top ? .top : .bottom, inset)
+                        .onHover { over in
+                            if self.toast?.id == toast.id { hovering = over }
                         }
                         .onAppear {
+                            guard self.toast?.id == toast.id else { return }
                             announce(toast.message)
-                            arm(toast.tone.duration)
+                            timing = FeedbackTiming(minimumVisibleMillis: toast.tone.duration * 1000)
+                            refresh()
                         }
+                        .id(toast.id)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: alignment.vertical == .top ? -Space.md : Space.md)))
                 }
             }
             .animation(reduceMotion ? nil : Motion.standard, value: toast?.id)
+            .onChange(of: reading) { _, _ in refresh() }
+            .onChange(of: toast?.id) { _, _ in hovering = false }
             .onDisappear { cancel() }
     }
 
-    private func arm(_ seconds: TimeInterval) {
+    private func refresh() {
         dismissTask?.cancel()
-        deadline = Date().addingTimeInterval(seconds)
-        pausedRemaining = nil
+        guard let id = toast?.id, let timing else { return }
+        let remaining = timing.update(nowMillis: ProcessInfo.processInfo.systemUptime * 1000, visible: reading)
+        guard reading else { return }
         dismissTask = Task { @MainActor in
-            do {
-                try await Task.sleep(for: .seconds(seconds))
-            } catch {
-                return
-            }
+            do { try await Task.sleep(for: .milliseconds(remaining)) } catch { return }
             guard !Task.isCancelled else { return }
-            dismiss()
+            dismiss(id)
         }
-    }
-
-    private func pause() {
-        guard let deadline else { return }
-        pausedRemaining = max(0, deadline.timeIntervalSinceNow)
-        dismissTask?.cancel()
-        dismissTask = nil
-    }
-
-    private func resume() {
-        let remaining = pausedRemaining ?? deadline?.timeIntervalSinceNow ?? 0
-        guard remaining > 0 else { dismiss(); return }
-        arm(remaining)
     }
 
     private func cancel() {
         dismissTask?.cancel()
         dismissTask = nil
-        deadline = nil
-        pausedRemaining = nil
+        timing = nil
     }
 
-    private func dismiss() {
+    private func dismiss(_ id: UUID) {
+        guard toast?.id == id else { return }
         cancel()
         toast = nil
     }

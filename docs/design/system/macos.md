@@ -135,7 +135,7 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 | 锚定在触发点旁、改动即时生效的小块内容 | `StylePopover`（`Theme/AnchoredPopup.swift`） |
 | 需要集中处理、有提交和取消的任务 | `.sheet` 加 `SheetScaffold`（§4.2） |
 | 确认一次不可逆的操作 | `.confirmSheet`（`Theme/DrawnDialog.swift`，`SheetScaffold` 的确认档）；需要等待请求结果、在弹窗里显示错误的确认直接用 `SheetScaffold` 的确认档。报错用 `.noticeSheet`，要一行输入用 `.promptSheet` |
-| 报告一次操作的结果 | `Toast`（新增，§4.4） |
+| 报告一次操作的结果 | `Toast`（§4.4） |
 | 一个持续存在的状态 | `NoticeBar`（[决定](../DECISIONS.md) 2026-11-13） |
 | 列表或页面没有内容 | `ContentUnavailableView`；设置里用 `SettingsEmptyState` |
 
@@ -192,9 +192,9 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 
 - 提示气泡统一用 `.tip`（`Theme/Tooltip.swift`），与 Web 的 `Tip` 同样子：`toast` 底、白字 12、最宽 288，在元素下方 6；停 0.6 秒出现，移到相邻元素时立即出现；按下、按键、滚动时消失，不取焦点。文字末尾括号里的快捷键画成小块。只有图标的按钮必须带 `.tip`，文字按钮不写。不用系统的 `.help`（`pnpm check:design` 拦截）。AppKit 视图用 `setTip(_:)` 代替 `toolTip`；会话正文的片段由列表的指针跟踪统一出气泡（`FragmentView.help`）。只有菜单项保留系统提示。
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。
-- 播报：`FeedbackRegion` 负责 VoiceOver 的即时播报，`Toast` 和 `NoticeBar` 都经过它。
-
-**现状**：共用 `Toast` 已在 `Theme/Toast.swift` 建立（`RiffetToast` / `.riffetToast`），`Features/Share/ShareSheet.swift` 的私有 `ToastFeedback` 已删除并迁移；输入框的状态提示仍有单独写法。
+- 会话操作失败且没有持久结果时，用会话顶部居中的 `.riffetToast`，可以关闭。悬停、切到后台或会话被覆盖时暂停计时。切换会话时移除旧提示。
+- 草稿的命令参数和附件校验提示用输入框上方的 `NoticeBar`，随修改清除。消息送达状态和恢复操作留在对应消息旁。
+- `Toast` 出现时向 VoiceOver 播报消息，行内反馈用 `FeedbackRegion` 保证最短可见时间。
 
 ## 5. 选择控件
 
@@ -282,6 +282,6 @@ Mac 的规范分两处看，内容不重复：
 3. **弹窗**：`SheetScaffold` 已建，除 §4.2「现状」所列，其余 sheet 都已迁移。
 4. **页面**：已完成，六个页面都在 `PageScaffold` 上。
 5. **菜单**：已完成，SwiftUI `Menu` 只剩屏幕顶部菜单栏里的子菜单，其余走 `popUpStyled`；表单里的选择是 `FormPicker`。
-6. **通知**：`Toast` 已建（`Theme/Toast.swift`）并替换 `ShareSheet`；输入框里的单独状态提示待统一。
+6. **通知**：分享和会话操作结果复用 `Theme/Toast.swift`，输入框校验复用 `NoticeBar`。
 7. **设计规范页**：Mac 原生页随第 1–6 步逐节加入（§8）。
 8. **尺寸归入 `layout`**：右侧面板与终端的宽高归入 `interface-styles.ts` 的 `layout`，Web 改读它。
