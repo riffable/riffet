@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENT_CALL_BUDGET, type Project, type Session } from '../../../../../packages/contracts/src/index.js';
+import { buildHookCommandPrefix, buildStatuslineCommandPrefix } from '../shared/hook-command.js';
 import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
@@ -103,7 +104,7 @@ export class ClaudeHookOverlay {
     }
     // The descriptor is how a CLI finds the server again after it restarts: it is read on every hook.
     const descriptor = this.deps.bridge.descriptorPath ? ` --descriptor ${shellQuote(this.deps.bridge.descriptorPath)}` : '';
-    const hookCommand = `${shellQuote(process.execPath)} ${shellQuote(hookScriptPath)}`;
+    const hookCommand = buildHookCommandPrefix(hookScriptPath);
     const ownerArg = ` --owner ${shellQuote(draft ? this.deps.nativeSessionId : this.deps.session().id)}`;
     const hookWith = (timeoutMs: number) => ({ type: 'command', command: `${hookCommand} ${timeoutMs}${descriptor}${ownerArg}`, timeout: Math.ceil(timeoutMs / 1000) });
     const commandHook = hookWith(HOOK_TIMEOUT_MS);
@@ -115,7 +116,7 @@ export class ClaudeHookOverlay {
      * own status line command is handed the same bytes so their bar keeps rendering.
      */
     const forward = await readStatusLineForward(configDirOf(this.deps.profile()), this.deps.project.cwd);
-    const statusLineCommand = `${shellQuote(process.execPath)} ${shellQuote(statuslineScriptPath)}`
+    const statusLineCommand = buildStatuslineCommandPrefix(statuslineScriptPath)
       + descriptor + (forward ? ` --forward ${shellQuote(forward)}` : '');
     // Claude Code composes hook registrations across managed/user/project/--settings sources.
     // This overlay only adds our hooks, so existing user and project hooks remain intact.

@@ -1,6 +1,7 @@
 pub mod allocator;
 pub mod cli;
 pub mod ffi;
+pub mod hook;
 pub mod keys;
 pub mod mouse;
 pub mod proc_info;

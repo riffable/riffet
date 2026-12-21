@@ -1052,7 +1052,15 @@ pub fn scan_workspace_paths(root: &Path, state_dir: Option<&Path>) -> std::io::R
     builder.build_parallel().run(move || {
         let files = Arc::clone(&visitor_files);
         let root = visitor_root.clone();
+        // `ignore::WalkParallel::visit` invokes the outer factory on the caller
+        // thread before spawning workers; lower priority lazily inside the
+        // per-worker visitor closure so only walker threads are demoted.
+        let mut lowered = false;
         Box::new(move |result: Result<ignore::DirEntry, ignore::Error>| {
+            if !lowered {
+                lowered = true;
+                crate::lower_background_thread_priority();
+            }
             if let Ok(entry) = result {
                 let path = entry.path();
                 // Authoritative no-follow regular-file check (symlinks excluded).

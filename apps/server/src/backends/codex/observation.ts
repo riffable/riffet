@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
+import { buildHookCommandPrefix, resolveNativeHookBinary } from '../shared/hook-command.js';
 import { NativeHookServer } from '../shared/hook-server.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 import { asArray, asRecord, str } from './util.js';
@@ -160,7 +161,14 @@ export class CodexObservation {
     const entry = asArray<Record<string, unknown>>(answer?.data)[0];
     const logicalMarker = join(this.scriptDir, 'hook-cli.mjs');
     const canonicalMarker = canonicalPathSync(logicalMarker);
-    const markers = canonicalMarker === logicalMarker ? [logicalMarker] : [logicalMarker, canonicalMarker];
+    const nativeBin = resolveNativeHookBinary();
+    const canonicalNative = nativeBin ? canonicalPathSync(nativeBin) : undefined;
+    const markers = [...new Set([
+      logicalMarker,
+      canonicalMarker,
+      ...(nativeBin ? [nativeBin] : []),
+      ...(canonicalNative ? [canonicalNative] : []),
+    ])];
     const own: Array<{ key: string; currentHash: string; trustStatus: string }> = [];
     const externalUntrusted: CodexUntrustedHook[] = [];
     for (const hook of asArray<Record<string, unknown>>(entry?.hooks)) {
@@ -306,7 +314,7 @@ export class CodexObservation {
     this.heartbeat.unref?.();
     const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
     // Everything in this string is part of the hook's identity: a change asks the user to confirm again.
-    return `${quote(process.execPath)} ${quote(join(this.scriptDir, 'hook-cli.mjs'))} ${HOOK_CLI_TIMEOUT_MS} --descriptor ${quote(this.descriptorPath)}`;
+    return `${buildHookCommandPrefix(join(this.scriptDir, 'hook-cli.mjs'))} ${HOOK_CLI_TIMEOUT_MS} --descriptor ${quote(this.descriptorPath)}`;
   }
 
   private async onHook(payload: Record<string, unknown>): Promise<Record<string, unknown>> {

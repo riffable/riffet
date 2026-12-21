@@ -26,6 +26,7 @@
     "bench:workspace": "tsx scripts/bench-workspace.ts",
     "bench:process:linux": "bash scripts/bench-process-linux.sh",
     "soak:process": "tsx scripts/soak-process.ts",
+    "soak:constrained": "tsx scripts/soak-constrained.ts",
     "start": "node dist/cli.js serve",
     "pack:npm": "node scripts/pack-npm.mjs",
     "typecheck": "tsc --noEmit",

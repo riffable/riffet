@@ -180,6 +180,7 @@ impl Worker {
         index: Option<PathBuf>,
         ready: &std::sync::mpsc::SyncSender<bool>,
     ) -> io::Result<()> {
+        riffet_changes::lower_background_thread_priority();
         let socket = index.ok_or(io::ErrorKind::NotFound)?;
         let mut stream = UnixStream::connect(socket)?;
         protocol::verify_peer_uid(stream.as_raw_fd())?;

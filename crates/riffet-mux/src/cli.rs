@@ -202,6 +202,8 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> i32 {
         "snapshot" => cmd_snapshot(&args[2..]),
         "record" => cmd_record(&args[2..]),
         "replay" => cmd_replay(&args[2..]),
+        "hook" => crate::hook::cmd_hook(&args[2..]),
+        "statusline" => crate::hook::cmd_statusline(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             0
@@ -227,7 +229,9 @@ fn print_usage() {
          \x20 riffet-mux search --socket <sockPath> <needle> [--max N] [--json]\n\
          \x20 riffet-mux snapshot --socket <sockPath> --out <file>\n\
          \x20 riffet-mux record --socket <sockPath> --out <file> [--max-bytes N] [--no-seed]\n\
-         \x20 riffet-mux replay --trace <path> [--cols N] [--rows M] [--at-actions]"
+         \x20 riffet-mux replay --trace <path> [--cols N] [--rows M] [--at-actions]\n\
+         \x20 riffet-mux hook [--descriptor <path>] [--config <path>] [--owner <id>] [<timeoutMs>]\n\
+         \x20 riffet-mux statusline [--descriptor <path>] [--forward <cmd>]"
     );
 }
 

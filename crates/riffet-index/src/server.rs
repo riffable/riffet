@@ -105,6 +105,7 @@ impl Workspace {
                 if std::thread::Builder::new()
                     .name("riffet-index-refresh".into())
                     .spawn(move || {
+                        crate::lower_background_thread_priority();
                         struct Reset<'a>(&'a AtomicBool);
                         impl Drop for Reset<'_> {
                             fn drop(&mut self) {
@@ -1118,6 +1119,7 @@ fn native_index_status(ws: &Workspace) -> Value {
 }
 
 fn reconcile_loop(manager: Weak<ManagerInner>, rx: std::sync::mpsc::Receiver<WatchWake>) {
+    crate::lower_background_thread_priority();
     while let Ok((root, changes)) = rx.recv() {
         let Some(mgr) = manager.upgrade() else { break };
         if mgr.shutdown.load(Ordering::SeqCst) {

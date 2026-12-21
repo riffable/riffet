@@ -225,7 +225,14 @@ function recentLag(state: Monitor): number {
   return Math.round(Math.max(0, ...state.lags.filter(lag => lag.at >= cutoff).map(lag => lag.ms)));
 }
 
-/** Whether the loop is lagging; background jobs defer work while it is. False when not monitoring. */
+let cpuPressured = false;
+
+/** Marks whether the host is currently under OS CPU pressure (Linux PSI); background jobs yield while true. */
+export function setCpuPressured(pressured: boolean): void {
+  cpuPressured = pressured;
+}
+
+/** Whether the loop is lagging or the host is under CPU pressure; background jobs defer work while true. */
 export function eventLoopBusy(thresholdMs = 100): boolean {
-  return monitor !== undefined && recentLag(monitor) > thresholdMs;
+  return cpuPressured || (monitor !== undefined && recentLag(monitor) > thresholdMs);
 }

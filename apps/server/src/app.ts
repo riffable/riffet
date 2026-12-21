@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { awakeClock, eventLoopBusy, startLoopHealth } from './loop-health.js';
+import { awakeClock, eventLoopBusy, setCpuPressured, startLoopHealth } from './loop-health.js';
 import { closeCompatSignals, configureCompatSignals } from './compat-signals.js';
 import { LAUNCHED_BY, SERVER_BUILD, SERVER_VERSION } from './version.js';
 import Fastify, { type FastifyRequest } from 'fastify';
@@ -22,8 +22,10 @@ import { isPrivateMemberInteractiveSession } from './session-audience.js';
 import { startWalCheckpoints } from './wal-checkpoint.js';
 import { configureExecWorker, execWorkerStats, trimExecWorker } from './exec.js';
 import { ServerCacheRegistry } from './memory/cache-registry.js';
+import { SystemPressureMonitor } from './memory/pressure-monitor.js';
 import { type ServerProfile } from './memory/profile.js';
 import { resolveServerResourcePolicy, toResourcePolicySummary, type HostCapacity, type ServerResourcePolicy } from './memory/resource-policy.js';
+import { memoryPressure } from './native/agent-processes.js';
 import { configurePreviews, previewCache } from './previews/index.js';
 import { startIntegrityCheck } from './storage/integrity.js';
 import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } from './auth.js';
@@ -690,7 +692,13 @@ export async function createApp(options: AppOptions = {}) {
   const effectiveSettings=async(headers?:import('node:http').IncomingHttpHeaders)=>({...await effectiveSettingsForClient(headers,settings.getSettingsForLocale(requestLocale(headers)),nativeBackends),allowOutsideRead:allowOutsideRead(headers)});
   const {accessOf,recordSecurity,requireAccess}=createRequestAccessHelpers({auth,settings,securityAudit,routePatterns,links:()=>linksRef,...(options.trustedNetworks?{trustedNetworks:options.trustedNetworks}:{})});
   const cacheRegistry=new ServerCacheRegistry();
-  const monitor=new ServiceMonitor({store,terminal,streams,profile,resources:toResourcePolicySummary(resourcePolicy),agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
+  const pressureMonitor=new SystemPressureMonitor({
+    probeMemory:memoryPressure,
+    onMemoryTrim:()=>{cacheRegistry.trim('pressure');},
+    onMemoryReclaim:()=>{void reclaimerRef?.tick();},
+    onCpuPressureChange:level=>{setCpuPressured(level!=='normal');},
+  });
+  const monitor=new ServiceMonitor({store,terminal,streams,profile,resources:toResourcePolicySummary(resourcePolicy),pressure:()=>pressureMonitor.snapshot(),agentProcesses:()=>reclaimerRef?.report(),caches:()=>cacheRegistry.report()});
   monitor.observe(app);
   app.addHook('onRequest',async(request,reply)=>{
     // A connection that came through a server link (docs/SERVER-LINKS.md §4): the tunnel authenticated it, so only
@@ -1186,6 +1194,7 @@ export async function createApp(options: AppOptions = {}) {
     statsBackfill.start();
     titles.start();
   }
+  const stopPressureMonitor=pressureMonitor.start();
   const stopCacheTrim=cacheRegistry.startAutoTrim({
     isBusy:()=>{
       if(streams.size>0||terminal.viewerCount()>0||monitor.inFlightRequests>0)return true;
@@ -1194,12 +1203,12 @@ export async function createApp(options: AppOptions = {}) {
     },
     idleMs:profileBudget.idleTrimMs,
     managedSoftLimitBytes:profileBudget.managedSoftLimitBytes,
-    pressure:()=>reclaimer.report()?.pressure??'normal',
+    pressure:()=>pressureMonitor.snapshot().memory,
   });
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['pressure-monitor',()=>stopPressureMonitor()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

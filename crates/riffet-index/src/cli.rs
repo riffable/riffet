@@ -208,9 +208,7 @@ fn cmd_serve(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if threads > 0 {
-        crate::configure_threads(threads);
-    }
+    crate::init_background_pool(threads);
 
     if let Err(e) = server::serve(
         &socket,
@@ -252,9 +250,7 @@ fn cmd_find(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if threads > 0 {
-        crate::configure_threads(threads);
-    }
+    crate::init_background_pool(threads);
     let within = parsed.get("within").unwrap_or("");
 
     let table = match scan_workspace_paths(&root, None) {
@@ -328,9 +324,7 @@ fn cmd_search(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if threads > 0 {
-        crate::configure_threads(threads);
-    }
+    crate::init_background_pool(threads);
     let req = SearchRequest {
         within: parsed.get("within").unwrap_or("").to_string(),
         query,
@@ -417,9 +411,7 @@ fn cmd_index_build(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(code) => return code,
     };
-    if threads > 0 {
-        crate::configure_threads(threads);
-    }
+    crate::init_background_pool(threads);
     match server::build_index_for_cli(&root, &state_dir) {
         Ok(()) => {
             println!("{}", serde_json::json!({ "ok": true }));

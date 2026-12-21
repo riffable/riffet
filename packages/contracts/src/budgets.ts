@@ -1614,6 +1614,12 @@ export const SERVER_RESOURCE_BUDGET = {
   agentMemoryMinBytes: 512 * MIB,
   agentMemoryLiteMaxBytes: 1024 * MIB,
   agentMemorySharePercent: { constrained: 35, standard: 40, ample: 50 },
+  /** Reactive Linux PSI / macOS pressure polling interval, action cooldowns, and CPU stall thresholds (percent). */
+  pressurePollMs: 10_000,
+  pressureTrimCooldownMs: 30_000,
+  pressureReclaimCooldownMs: 60_000,
+  cpuPressureWarnPercent: 25,
+  cpuPressureCriticalPercent: 50,
   /** Per-tier sidecar, worker-pool, cache, and terminal scrollback ceilings (`lite` further clamps these). */
   constrained: {
     indexMaxWorkspaces: 2, indexWorkspaceIdleMs: 3 * 60_000, indexDaemonIdleExitMs: 5 * 60_000,

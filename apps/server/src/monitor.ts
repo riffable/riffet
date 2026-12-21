@@ -7,6 +7,7 @@ import { appServerCredentialDirs, listWorkbenchAppServers } from './backends/sha
 import { appServerOwner } from './backends/shared/codex-app-server.js';
 import { loopHealth } from './loop-health.js';
 import { SERVER_VERSION } from './version.js';
+import type { SystemPressureSnapshot } from './memory/pressure-monitor.js';
 import type { Store } from './store.js';
 import type { TerminalService } from './terminal/index.js';
 import type { AgentProcessReport, ClientCacheSample, ClientMetrics, ClientMetricsPlatform, ClientMetricsSample, ServerResourceSummary, ServiceMonitorSample, ServiceMonitorSnapshot, ServiceProcess, ServiceRouteStat } from '../../../packages/contracts/src/index.js';
@@ -45,6 +46,8 @@ export interface ServiceMonitorDeps {
   profile?: 'full' | 'lite';
   /** Resolved two-axis server resource governance summary (`docs/guide/performance.md` §3.9). */
   resources?: ServerResourceSummary;
+  /** Live OS memory/CPU pressure observer (`SystemPressureMonitor`). */
+  pressure?: () => SystemPressureSnapshot;
   /** The reclaimer's last pass (docs/guide/performance.md §3.10). */
   agentProcesses?: () => AgentProcessReport | undefined;
   /** Server-side registered caches (`ServerCacheRegistry`). */
@@ -157,7 +160,12 @@ export class ServiceMonitor {
       sessions: { total: Object.values(counts.sessions).reduce((sum, n) => sum + n, 0), running: sessions('starting', 'running', 'cancelling'), waiting: sessions('waiting') },
       series: [...this.series],
       processes: await this.processes(),
-      ...(this.deps.resources ? { resources: this.deps.resources } : {}),
+      ...(this.deps.resources ? {
+        resources: {
+          ...this.deps.resources,
+          ...(this.deps.pressure ? { pressure: this.deps.pressure() } : {}),
+        },
+      } : {}),
       ...(agentProcesses ? { agentProcesses } : {}),
       ...(caches?.length ? { caches } : {}),
       clients: this.clients.list(now),

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,21 @@ const moduleDir = dirname(fileURLToPath(import.meta.url));
 // The hook transport is shared with the core's other CLIs. A build copies it next to the bundle; a source checkout reads it where it lives.
 const sourceHook = resolve(moduleDir, '../../../../apps/server/src/backends/shared/hook-cli.mjs');
 const hookScript = existsSync(sourceHook) ? sourceHook : resolve(moduleDir, 'hook-cli.mjs');
+
+function resolveNativeMuxHook(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.RIFFET_NATIVE_HOOK === '0' || env.RIFFET_NATIVE_HOOK === 'false') return undefined;
+  const platformName = `riffet-mux-${process.platform}-${process.arch}`;
+  const configured = env.RIFFET_MUX_BIN || env.RIFFET_BUNDLED_MUX;
+  const candidates = configured ? [configured] : [
+    resolve(moduleDir, '../../../../bin/mux', platformName),
+    resolve(moduleDir, '../../bin/mux', platformName),
+    resolve(moduleDir, '../bin/mux', platformName),
+  ];
+  for (const bin of candidates) {
+    try { accessSync(bin, constants.X_OK); return bin; } catch { /* not present */ }
+  }
+  return undefined;
+}
 
 const HOOK_STEER_MIN_VERSION = '2026.10.01';
 
@@ -38,6 +53,8 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 export const CURSOR_HOOK_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'stop', 'sessionEnd', 'preCompact'] as const;
 
 export function cursorHookCommand(configPath: string): string {
+  const native = resolveNativeMuxHook();
+  if (native) return `${quote(native)} hook 8000 --config ${quote(configPath)}`;
   return `${quote(process.execPath)} ${quote(hookScript)} 8000 --config ${quote(configPath)}`;
 }
 

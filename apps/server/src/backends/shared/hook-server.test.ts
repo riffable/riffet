@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildHookCommandPrefix, buildStatuslineCommandPrefix, resolveNativeHookBinary } from './hook-command.js';
 import { NativeHookServer } from './hook-server.js';
 
 const cleanups: Array<() => unknown | Promise<unknown>> = [];
@@ -112,5 +113,49 @@ describe('native hook loopback transport', () => {
     await write({ url: `http://127.0.0.1:${address.port}`, token: 'test' });
     expect(await invoke(args, payload)).toEqual({ code: 0, stdout: '', stderr: '' });
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('delivers hooks and statusline via native riffet-mux subcommands with full parity and RIFFET_NATIVE_HOOK=0 fallback', async () => {
+    expect(buildHookCommandPrefix('/tmp/hook.mjs', { RIFFET_NATIVE_HOOK: '0' })).toContain('/tmp/hook.mjs');
+    expect(buildStatuslineCommandPrefix('/tmp/statusline.mjs', { RIFFET_NATIVE_HOOK: '0' })).toContain('/tmp/statusline.mjs');
+
+    const muxBin = resolveNativeHookBinary();
+    if (!muxBin) return;
+
+    expect(buildHookCommandPrefix('/tmp/hook.mjs')).toBe(`'${muxBin}' hook`);
+    expect(buildStatuslineCommandPrefix('/tmp/statusline.mjs')).toBe(`'${muxBin}' statusline`);
+
+    const root = await mkdtemp(join(tmpdir(), 'riffet-native-hook-')); cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const descriptor = join(root, 'claude-hook.json');
+    const seen: Record<string, unknown>[] = [];
+    const server = new NativeHookServer(async (payload) => {
+      seen.push(payload);
+      return { decision: 'allow', ownerSeen: payload.riffet_owner ?? null };
+    });
+    cleanups.push(() => server.close());
+    const { url, token } = await server.start();
+    await writeFile(descriptor, JSON.stringify({ version: 1, url, token, pid: process.pid, heartbeatAt: Date.now() }), { mode: 0o600 });
+
+    const runMux = (args: string[], input: string) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(muxBin, args, {
+        env: { ...process.env, RIFFET_HOOK_URL: '', RIFFET_HOOK_TOKEN: '', RIFFET_CLAUDE_HOOK_URL: '', RIFFET_CLAUDE_HOOK_TOKEN: '' },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', chunk => { stdout += chunk; });
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.on('error', reject);
+      child.on('close', code => resolve({ code, stdout, stderr }));
+      child.stdin.end(input);
+    });
+
+    const hookRes = await runMux(['hook', '5000', '--descriptor', descriptor, '--owner', 'conv-42'], JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's1' }));
+    expect(hookRes).toEqual({ code: 0, stdout: '{"decision":"allow","ownerSeen":"conv-42"}\n', stderr: '' });
+    expect(seen[0]).toMatchObject({ hook_event_name: 'PreToolUse', session_id: 's1', riffet_owner: 'conv-42' });
+
+    const statusPayload = JSON.stringify({ context_window: { used_percentage: 42 } });
+    const statusRes = await runMux(['statusline', '--descriptor', descriptor, '--forward', 'cat'], statusPayload);
+    expect(statusRes).toEqual({ code: 0, stdout: statusPayload, stderr: '' });
+    expect(seen[1]).toMatchObject({ context_window: { used_percentage: 42 } });
   });
 });

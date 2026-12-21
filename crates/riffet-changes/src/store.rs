@@ -1013,7 +1013,10 @@ fn sync_objects<T: Sync>(
     std::thread::scope(|scope| {
         let mut jobs = Vec::new();
         for batch in objects.chunks(objects.len().div_ceil(workers)) {
-            match std::thread::Builder::new().spawn_scoped(scope, move || flush(batch)) {
+            match std::thread::Builder::new().spawn_scoped(scope, move || {
+                crate::lower_background_thread_priority();
+                flush(batch)
+            }) {
                 Ok(job) => jobs.push(job),
                 Err(_) => flush(batch)?,
             }

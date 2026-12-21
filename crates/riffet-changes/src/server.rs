@@ -168,12 +168,22 @@ pub fn serve(
     io::stdout().flush()?;
     let sweep = Duration::from_millis(budget["gcIntervalMs"].as_u64().unwrap_or(21600000));
     let mut next_gc = Instant::now() + sweep;
+    let mut gc_job: Option<thread::JoinHandle<bool>> = None;
     let mut pfd = libc::pollfd {
         fd: listener.as_raw_fd(),
         events: libc::POLLIN,
         revents: 0,
     };
     loop {
+        if let Some(job) = gc_job.take() {
+            if job.is_finished() {
+                if job.join().unwrap_or(false) {
+                    next_gc = Instant::now() + sweep;
+                }
+            } else {
+                gc_job = Some(job);
+            }
+        }
         let n = unsafe { libc::poll(&mut pfd, 1, 500) };
         if n < 0 {
             let err = io::Error::last_os_error();
@@ -200,15 +210,28 @@ pub fn serve(
                 host.clients.fetch_sub(1, Ordering::AcqRel);
             }
         }
-        if n == 0 && Instant::now() >= next_gc && !host.stopping.load(Ordering::Acquire) {
-            if let Ok(mut slot) = host.engine.try_lock() {
-                if let Some(engine) = slot.as_mut() {
-                    let answer = engine.handle(json!({"op":"gc","workspaceId":"maintenance"}));
-                    // Leave the engine available to foreground requests between bounded batches.
-                    if answer["more"] != true && answer["code"] != "GC_HELD" {
-                        next_gc = Instant::now() + sweep;
+        if n == 0
+            && gc_job.is_none()
+            && Instant::now() >= next_gc
+            && !host.stopping.load(Ordering::Acquire)
+        {
+            let gc_host = Arc::clone(&host);
+            if let Ok(job) = thread::Builder::new()
+                .name("riffet-changes-gc".into())
+                .spawn(move || {
+                    riffet_changes::lower_background_thread_priority();
+                    if let Ok(mut slot) = gc_host.engine.try_lock() {
+                        if let Some(engine) = slot.as_mut() {
+                            let answer =
+                                engine.handle(json!({"op":"gc","workspaceId":"maintenance"}));
+                            // Leave the engine available to foreground requests between bounded batches.
+                            return answer["more"] != true && answer["code"] != "GC_HELD";
+                        }
                     }
-                }
+                    false
+                })
+            {
+                gc_job = Some(job);
             }
         }
         if host.active.load(Ordering::Acquire) == 0
@@ -222,6 +245,9 @@ pub fn serve(
         }
     }
     host.stopping.store(true, Ordering::Release);
+    if let Some(job) = gc_job.take() {
+        let _ = job.join();
+    }
     host.watches.stop_all();
     // Do not remove the socket or release the single-writer lock until an in-flight capture commits.
     drop(host.engine.lock().unwrap().take());

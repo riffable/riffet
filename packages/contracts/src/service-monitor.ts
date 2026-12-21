@@ -117,6 +117,11 @@ export interface ServerResourceSummary {
     effectiveMemBytes: number;
     cgroupMemLimitBytes?: number;
   };
+  /** Live host pressure observed by `SystemPressureMonitor` (`normal` where unsupported). */
+  pressure?: {
+    memory: 'normal' | 'warning' | 'critical';
+    cpu: 'normal' | 'warning' | 'critical';
+  };
   limits: {
     managedSoftLimitBytes: number;
     indexThreads: number;

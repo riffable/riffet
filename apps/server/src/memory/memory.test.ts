@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SERVER_PROFILE_AUTO_RAM_BYTES } from '../../../../packages/contracts/src/index.js';
 import { ServerCacheRegistry } from './cache-registry.js';
+import { parsePsiAvg10, SystemPressureMonitor } from './pressure-monitor.js';
 import { isServerProfileInput, parseIdleExitMs, resolveServerProfile } from './profile.js';
 import {
   backgroundWorkers,
@@ -217,5 +218,71 @@ describe('ServerResourcePolicy (two-axis HostTier x ServerProfile)', () => {
     expect(invalidEnv.tier).toBe('ample');
     expect(invalidEnv.index.threads).toBe(6);
     expect(invalidEnv.agents.defaultMemoryBytes).toBe(4 * GIB);
+  });
+});
+
+describe('SystemPressureMonitor (reactive PSI trim, reclaim wake, and CPU backoff)', () => {
+  it('parses Linux PSI avg10 lines accurately', () => {
+    const sample = 'some avg10=28.50 avg60=12.00 avg300=4.20 total=12345\nfull avg10=6.25 avg60=1.00 avg300=0.10 total=999\n';
+    expect(parsePsiAvg10(sample, 'some')).toBe(28.5);
+    expect(parsePsiAvg10(sample, 'full')).toBe(6.25);
+    expect(parsePsiAvg10('', 'some')).toBe(0);
+  });
+
+  it('triggers cooldown-gated memory trim & reclaim wake and toggles CPU pressure transitions', async () => {
+    let mem: 'normal' | 'warning' | 'critical' = 'normal';
+    let cpu: 'normal' | 'warning' | 'critical' = 'normal';
+    let clock = 100_000;
+    const trims: string[] = [];
+    const reclaims: string[] = [];
+    const cpuChanges: string[] = [];
+
+    const mon = new SystemPressureMonitor({
+      trimCooldownMs: 30_000,
+      reclaimCooldownMs: 60_000,
+      probeMemory: async () => mem,
+      probeCpu: async () => cpu,
+      onMemoryTrim: level => trims.push(level),
+      onMemoryReclaim: level => reclaims.push(level),
+      onCpuPressureChange: level => cpuChanges.push(level),
+      now: () => clock,
+    });
+
+    expect(await mon.poll()).toEqual({ memory: 'normal', cpu: 'normal' });
+    expect(trims).toEqual([]);
+    expect(reclaims).toEqual([]);
+    expect(cpuChanges).toEqual([]);
+
+    // Rising memory + CPU pressure fires immediately.
+    mem = 'warning';
+    cpu = 'warning';
+    expect(await mon.poll()).toEqual({ memory: 'warning', cpu: 'warning' });
+    expect(trims).toEqual(['warning']);
+    expect(reclaims).toEqual(['warning']);
+    expect(cpuChanges).toEqual(['warning']);
+    expect(mon.isCpuPressured()).toBe(true);
+
+    // Within cooldowns -> suppressed.
+    clock += 15_000;
+    await mon.poll();
+    expect(trims).toEqual(['warning']);
+    expect(reclaims).toEqual(['warning']);
+    expect(cpuChanges).toEqual(['warning']);
+
+    // Past trim cooldown (30s) but still inside reclaim cooldown (60s) -> trims again, reclaim still cooled down.
+    clock += 20_000;
+    mem = 'critical';
+    await mon.poll();
+    expect(trims).toEqual(['warning', 'critical']);
+    expect(reclaims).toEqual(['warning']);
+
+    // Past reclaim cooldown -> wakes reclaimer; CPU returning to normal fires transition.
+    clock += 30_000;
+    cpu = 'normal';
+    await mon.poll();
+    expect(trims).toEqual(['warning', 'critical', 'critical']);
+    expect(reclaims).toEqual(['warning', 'critical']);
+    expect(cpuChanges).toEqual(['warning', 'normal']);
+    expect(mon.isCpuPressured()).toBe(false);
   });
 });
