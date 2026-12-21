@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-21
+
 ### Workbench
 
 - Default quick-chat presets, new team member templates, review messages, task briefs, and unattended member reports now follow your client language while keeping UI language local to each device. Built-in agent prompts and skills are unified in English so English and Chinese sessions behave consistently, and core user, operations, security, team, task board, and plugin guides now ship in both English and Chinese.
