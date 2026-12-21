@@ -135,29 +135,29 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private struct ReadingAnchor { let id: String; let distanceFromTop: CGFloat }
         private enum InteractionEvent { case began, ended(Bool) }
 
-        private var configuration: ConversationTranscriptList
-        private let hostingEnvironment: TranscriptHostingEnvironment
+        var configuration: ConversationTranscriptList
+        let hostingEnvironment: TranscriptHostingEnvironment
         private var pendingParentEnvironment: EnvironmentValues?
-        private var rowsByID: [String: Row] = [:]
+        var rowsByID: [String: Row] = [:]
         private var orderedRows: [Row] = []
-        private var orderedIDs: [String] = []
+        var orderedIDs: [String] = []
         private var lastRowsToken: Int?
         private var appliedRevisions: [String: AnyHashable] = [:]
         /// Cell kind tag per applied row (`0` hosted SwiftUI, `1..4` native UIKit, `10` prose) so kind transitions reload instead of reconfigure.
         private var appliedKindTag: [String: UInt8] = [:]
-        private var viewportHeight: CGFloat?
+        var viewportHeight: CGFloat?
         /// Rows to refit for a new viewport height, at the next snapshot.
         private var viewportChanged: Set<String> = []
         private var lastSettledWidth: CGFloat = 0
-        private var environmentRevision = 0
+        var environmentRevision = 0
         private var appliedEnvironmentRevision = 0
         private var appliedCriticalRefreshRevision: AnyHashable?
         private var appliedRequestedRefreshRevision: Int64?
         private var environmentRefreshScheduled = false
-        private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+        var dataSource: UICollectionViewDiffableDataSource<Int, String>!
         private var registration: UICollectionView.CellRegistration<TranscriptCell, String>!
-        private var layout: TranscriptLayout!
-        private var collection: TranscriptCollectionView!
+        var layout: TranscriptLayout!
+        var collection: TranscriptCollectionView!
         private var applyingSnapshot = false
         private var needsSnapshot = false
         private var appliedTopKey: String?
@@ -181,8 +181,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var detachedByUser = false
         private var waitingForDeceleration = false
         private var scrollInteractionActive = false
-        private var active = true
-        private var lifetime = UUID()
+        var active = true
+        var lifetime = UUID()
         private var readyDelivered = false
         private var readyPending = false
         private var callbacksScheduled = false
@@ -197,7 +197,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var animateChangesUntil: CFTimeInterval = 0
         private var appliedEnvironmentFingerprint: String?
         /// The revision each row's height was last fitted at.
-        private var measuredFingerprints: [String: String] = [:]
+        var measuredFingerprints: [String: String] = [:]
         /// The list stays transparent until the first position and visible heights have settled.
         private var revealed = false
         private var feedbackRevealed = false
@@ -206,22 +206,22 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var singleLineNativeRegistration: UICollectionView.CellRegistration<TranscriptSingleLineNativeCell, String>!
         private var userBubbleRegistration: UICollectionView.CellRegistration<TranscriptUserBubbleCell, String>!
         /// Prose rows laid out, by row id, with the fingerprint they were laid out for.
-        private var proseLayouts: [String: (fingerprint: String, layout: TranscriptProseLayout, cost: Int)] = [:]
-        private var proseCost = 0
+        var proseLayouts: [String: (fingerprint: String, layout: TranscriptProseLayout, cost: Int)] = [:]
+        var proseCost = 0
         /// What was left after the last trim when the rows it may not drop held more than the budget: no trim
         /// again until the cost grows past it by a quarter of the budget, or every layout stored would sort all rows.
-        private var proseTrimFloor = 0
+        var proseTrimFloor = 0
         /// Fingerprints on the layout queue.
-        private var proseQueued: Set<String> = []
-        private var proseScheduled = false
-        private var proseStyle: (revision: Int, codeTheme: String?, palette: String, style: TranscriptProseStyle)?
+        var proseQueued: Set<String> = []
+        var proseScheduled = false
+        var proseStyle: (revision: Int, codeTheme: String?, palette: String, style: TranscriptProseStyle)?
         /// Inline formulas already asked for, so a formula that fails to render is not asked for on every pass.
-        private var requestedFormulas: Set<ConversationInlineMathRequest> = []
+        var requestedFormulas: Set<ConversationInlineMathRequest> = []
         /// Code highlighted or being highlighted, by `hashValue`: each is asked for once, so a result too large
         /// for the highlighter's cache cannot start a highlight and relayout loop.
-        private var requestedHighlights: Set<Int> = []
+        var requestedHighlights: Set<Int> = []
         /// Bounded concurrent off-main worker pool scaled by `IOSTempo` (3 workers on nominal A18 Pro, 1 under thermal/LPM).
-        private static let proseQueue: OperationQueue = {
+        static let proseQueue: OperationQueue = {
             let q = OperationQueue()
             q.name = "io.github.riffable.transcript.prose"
             q.qualityOfService = .userInitiated
@@ -370,233 +370,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             cell.isAccessibilityElement = false
         }
 
-        // MARK: Prose rows (ios-performance.md §2.16)
-
-        private var proseWidth: CGFloat { TranscriptLayout.columnWidth(collection.bounds.width) }
-
-        private func currentProseStyle() -> TranscriptProseStyle? {
-            guard let origin = configuration.origin else { return nil }
-            let codeTheme = configuration.codeTheme
-            let palette = hostingEnvironment.values.palette
-            if let proseStyle, proseStyle.revision == environmentRevision, proseStyle.codeTheme == codeTheme?.id, proseStyle.palette == palette.id { return proseStyle.style }
-            let style = TranscriptProseStyle(palette: palette, codeTheme: codeTheme ?? RiffetCodeThemeCatalog.resolve(selection: "auto", uiThemeId: palette.id),
-                                             traits: collection.traitCollection, origin: origin, viewportHeight: viewportHeight ?? collection.bounds.height)
-            proseStyle = (environmentRevision, codeTheme?.id, palette.id, style)
-            return style
-        }
-
-        private func proseFingerprint(_ row: Row, width: CGFloat, style: TranscriptProseStyle) -> String {
-            "\(row.revision)|\(row.prose?.top ?? 0)|\(Int(width))|\(style.key)"
-        }
-
-        /// The row's layout at the current width: the one laid out for it, or laid out now (a row the list
-        /// must show at once). `stale` allows the last layout of this row when the current one is on the
-        /// layout queue, so a streaming reply keeps its text until the longer version is ready.
-        private func proseLayout(_ row: Row, allowStale: Bool) -> TranscriptProseLayout? {
-            guard let content = row.prose, let style = currentProseStyle() else { return nil }
-            let width = proseWidth
-            guard width > 0 else { return nil }
-            let fingerprint = proseFingerprint(row, width: width, style: style)
-            if let entry = proseLayouts[row.id] {
-                if entry.fingerprint == fingerprint { return entry.layout }
-                if allowStale, entry.layout.width == width {
-                    queueProse([(row.id, content, fingerprint)], style: style, width: width)
-                    return entry.layout
-                }
-            }
-            let layout = TranscriptProse.layout(content, width: width, style: style)
-            storeProse(row.id, fingerprint: fingerprint, layout: layout)
-            return layout
-        }
-
-        private func storeProse(_ id: String, fingerprint: String, layout: TranscriptProseLayout) {
-            let cost = max(1, layout.copyText.utf16.count * 64)
-            if let old = proseLayouts.updateValue((fingerprint, layout, cost), forKey: id) { proseCost -= old.cost }
-            proseCost += cost
-            self.layout.remember(height: layout.height, width: layout.width, for: id)
-            measuredFingerprints[id] = nil
-            trimProse()
-        }
-
-        /// Keeps laid-out rows within their share of the text budget, dropping those farthest from the reader.
-        /// Rows on screen and within reach of it (`scheduleProse`'s window) stay, over budget if need be:
-        /// dropping them would lay them out again on the next scroll, and again after that.
-        private func trimProse() {
-            let budget = CacheRegistry.Budget.proseLayouts / 2
-            guard proseCost > max(budget, proseTrimFloor + budget / 4) else { return }
-            let around = viewport.insetBy(dx: 0, dy: -3 * max(collection.bounds.height, 1))
-            let kept = Set((layout.layoutAttributesForElements(in: around) ?? []).compactMap { dataSource.itemIdentifier(for: $0.indexPath) })
-            let visible = collection.indexPathsForVisibleItems.map(\.item)
-            let center = visible.isEmpty ? orderedIDs.count : visible.reduce(0, +) / visible.count
-            var index: [String: Int] = [:]
-            for (i, id) in orderedIDs.enumerated() { index[id] = i }
-            let farthest = proseLayouts.keys.sorted { abs((index[$0] ?? Int.max / 2) - center) > abs((index[$1] ?? Int.max / 2) - center) }
-            for id in farthest where proseCost > budget * 3 / 4 && !kept.contains(id) {
-                if let entry = proseLayouts.removeValue(forKey: id) { proseCost -= entry.cost }
-            }
-            proseTrimFloor = proseCost > budget ? proseCost : 0
-        }
-
-        private func configureProse(_ cell: TranscriptProseCell, row: Row) {
-            guard let content = row.prose else { return }
-            cell.backgroundConfiguration = .clear()
-            let prose = cell.prose
-            prose.actions = configuration.proseActions
-            prose.environment = hostingEnvironment
-            prose.probe = configuration.probe
-            prose.onRead = { [weak self] id in self?.beginReading(id) }
-            prose.onResized = { [weak self] id, resized in self?.proseResized(id, resized) }
-            prose.onCodeToggled = { [weak self] id in self?.relayoutProse(id) }
-            guard let layout = proseLayout(row, allowStale: true) else { return }
-            prose.apply(layout, row: row.id, highlight: content.highlight, palette: hostingEnvironment.values.palette)
-            proseShown(row.id, layout)
-        }
-
-        /// A prose layout went on screen: fetch what it drew without (formulas, highlighting).
-        private func proseShown(_ id: String, _ layout: TranscriptProseLayout) {
-            if let pending = layout.pendingFormulas.first(where: { !requestedFormulas.contains($0) }) { renderFormulas(for: id, starting: pending, in: layout) }
-            if layout.pendingHighlights.contains(where: { !requestedHighlights.contains($0.hashValue) }) { renderHighlights(for: id, in: layout) }
-        }
-
-        private func dropProse(_ id: String) {
-            if let entry = proseLayouts.removeValue(forKey: id) { proseCost -= entry.cost }
-        }
-
-        /// Lays a row out again now, in place: a code block was expanded or collapsed, formulas arrived.
-        private func relayoutProse(_ id: String) {
-            guard active else { return }
-            dropProse(id)
-            guard let row = rowsByID[id], let path = dataSource.indexPath(for: id),
-                  let cell = collection.cellForItem(at: path) as? TranscriptProseCell, cell.prose.rowID == id,
-                  let layout = proseLayout(row, allowStale: false) else { return }
-            cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: hostingEnvironment.values.palette)
-            updateVisibleProse(cell)
-            proseShown(id, layout)
-            contentHeightChanged(id, layout.height)
-        }
-
-        /// Highlights a row's code blocks off the main thread, then lays the row out again on the layout
-        /// queue. Waits a moment first, as `ConversationCode` does: a block still streaming is not highlighted
-        /// at every revision.
-        private func renderHighlights(for id: String, in layout: TranscriptProseLayout) {
-            let missing = layout.pendingHighlights.filter { !requestedHighlights.contains($0.hashValue) }
-            requestedHighlights.formUnion(missing.map(\.hashValue))
-            let token = lifetime
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(100))
-                var any = false
-                for request in missing {
-                    guard let self, self.lifetime == token else { return }
-                    // Superseded (the block grew) or scrolled away: let a later layout ask again.
-                    guard self.proseLayouts[id]?.layout.pendingHighlights.contains(request) == true else { self.requestedHighlights.remove(request.hashValue); continue }
-                    if await ConversationSyntax.shared.highlight(request.text, language: request.language) != nil { any = true }
-                }
-                guard any, let self, self.active, self.lifetime == token, let row = self.rowsByID[id], let content = row.prose,
-                      let style = self.currentProseStyle() else { return }
-                let width = self.proseWidth
-                self.queueProse([(id, content, self.proseFingerprint(row, width: width, style: style))], style: style, width: width, replacing: true)
-            }
-        }
-
-        /// A prose cell moved what is below a hosted block that settled to a new height (`TranscriptProseView`).
-        /// The cell has the layout already, including one being prepared and not on screen yet.
-        private func proseResized(_ id: String, _ resized: TranscriptProseLayout) {
-            guard active else { return }
-            if let entry = proseLayouts[id], entry.layout.width == resized.width { proseLayouts[id] = (entry.fingerprint, resized, entry.cost) }
-            contentHeightChanged(id, resized.height)
-        }
-
-        /// Asks for a row's inline formulas once; the row is laid out again when they arrive.
-        private func renderFormulas(for id: String, starting first: ConversationInlineMathRequest, in layout: TranscriptProseLayout) {
-            let missing = layout.pendingFormulas.filter { !requestedFormulas.contains($0) }
-            requestedFormulas.formUnion(missing)
-            let token = lifetime
-            Task { @MainActor [weak self] in
-                var any = false
-                for request in missing where await ConversationInlineMathRenderer.shared.image(request) != nil { any = true }
-                guard any, let self, self.lifetime == token else { return }
-                self.relayoutProse(id)
-            }
-        }
-
-        /// Lays out on the layout queue the prose rows within a few screens of the viewport that have no layout
-        /// at this width yet, nearest first, so a row is ready before it scrolls in.
-        private func scheduleProse() {
-            guard active, !proseScheduled else { return }
-            proseScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.active else { return }
-                self.proseScheduled = false
-                guard let style = self.currentProseStyle() else { return }
-                let width = self.proseWidth
-                guard width > 0 else { return }
-                let screen = max(self.collection.bounds.height, 1)
-                let around = self.viewport.insetBy(dx: 0, dy: -3 * screen)
-                let middle = self.viewport.midY
-                let attributes = (self.layout.layoutAttributesForElements(in: around) ?? []).sorted { abs($0.frame.midY - middle) < abs($1.frame.midY - middle) }
-                var jobs: [(String, TranscriptProseContent, String)] = []
-                for attribute in attributes {
-                    guard let id = self.dataSource.itemIdentifier(for: attribute.indexPath), let row = self.rowsByID[id], let content = row.prose else { continue }
-                    let fingerprint = self.proseFingerprint(row, width: width, style: style)
-                    if self.proseLayouts[id]?.fingerprint == fingerprint { continue }
-                    jobs.append((id, content, fingerprint))
-                }
-                self.queueProse(jobs, style: style, width: width)
-            }
-        }
-
-        /// `replacing` lays out again rows whose layout is current: what they drew without has arrived.
-        private func queueProse(_ jobs: [(String, TranscriptProseContent, String)], style: TranscriptProseStyle, width: CGFloat, replacing: Bool = false) {
-            let fresh = replacing ? jobs : jobs.filter { !proseQueued.contains($0.2) }
-            guard !fresh.isEmpty else { return }
-            proseQueued.formUnion(fresh.map(\.2))
-            let token = lifetime
-            Self.proseQueue.maxConcurrentOperationCount = IOSTempo.shared.recommendedLayoutConcurrency
-            // Fan out prose layouts across the bounded concurrent pool (up to 3 workers on A18 Pro)
-            // so initial open and history prepends prepare multiple replies in parallel.
-            for (id, content, fingerprint) in fresh {
-                Self.proseQueue.addOperation { [weak self] in
-                    let layout = TranscriptProse.layout(content, width: width, style: style)
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        self.proseQueued.remove(fingerprint)
-                        guard self.active, self.lifetime == token, let row = self.rowsByID[id], row.prose != nil,
-                              replacing || self.proseLayouts[id]?.fingerprint != fingerprint,
-                              let current = self.currentProseStyle(), self.proseFingerprint(row, width: self.proseWidth, style: current) == fingerprint else { return }
-                        let shownHeight = self.layout.knownHeight(id)?.height
-                        self.storeProse(id, fingerprint: fingerprint, layout: layout)
-                        if let path = self.dataSource.indexPath(for: id) {
-                            if let cell = self.collection.cellForItem(at: path) as? TranscriptProseCell {
-                                cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: self.hostingEnvironment.values.palette)
-                                self.updateVisibleProse(cell)
-                                self.proseShown(id, layout)
-                            }
-                            if shownHeight.map({ abs($0 - layout.height) > 0.5 }) ?? true { self.contentHeightChanged(id, layout.height) }
-                        }
-                    }
-                }
-            }
-        }
-
-        /// Tells each prose cell on screen which part of it shows, so it builds views only for that part.
-        /// The row's frame from the layout, not the cell's: a cell being dequeued or prepared is not placed yet.
-        /// The list's whole bounds, insets included: rows under the bars show through them.
-        private func updateVisibleProse(_ only: TranscriptProseCell? = nil) {
-            for path in collection.indexPathsForVisibleItems {
-                guard let cell = collection.cellForItem(at: path) as? TranscriptProseCell, only == nil || only === cell,
-                      let frame = layout.layoutAttributesForItem(at: path)?.frame else { continue }
-                cell.showVisible(of: collection, frame: frame)
-            }
-        }
-
-        func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-            guard let prose = cell as? TranscriptProseCell, let frame = layout.layoutAttributesForItem(at: indexPath)?.frame else { return }
-            prose.showVisible(of: collection, frame: frame)
-        }
-
         /// Content that settles after the cell is shown (a loaded image, rendered math, a disclosure)
         /// reports its own height; this does not depend on UIKit's self-sizing invalidation.
-        private func contentHeightChanged(_ id: String, _ height: CGFloat) {
+        func contentHeightChanged(_ id: String, _ height: CGFloat) {
             guard active, height > 0 else { return }
             reportedHeights[id] = height
             guard !heightFlushScheduled else { return }
@@ -680,7 +456,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
 
         /// A cell can invalidate its height before SwiftUI delivers the parent's updated
         /// followsTail value. Detach synchronously, before the disclosure changes its state.
-        private func beginReading(_ id: String) {
+        func beginReading(_ id: String) {
             guard active else { return }
             animateChangesUntil = CACurrentMediaTime() + 0.6
             detachedByUser = true
@@ -1159,7 +935,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         /// The unobscured part of the list, in content coordinates: below the bars and above the composer.
-        private var viewport: CGRect {
+        var viewport: CGRect {
             let insets = collection.adjustedContentInset
             return CGRect(x: collection.contentOffset.x, y: collection.contentOffset.y + insets.top, width: collection.bounds.width, height: max(0, collection.bounds.height - insets.top - insets.bottom))
         }
@@ -1351,380 +1127,5 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             revealDeadline?.cancel(); revealDeadline = nil
             pendingParentEnvironment = nil
         }
-    }
-}
-
-/// A stable observed root forwards the complete parent environment without recreating cell
-/// configurations on every SwiftUI update. Publication happens outside representable updates.
-@MainActor @Observable
-final class TranscriptHostingEnvironment {
-    var values: EnvironmentValues
-    var viewportHeight: CGFloat?
-    init(values: EnvironmentValues) { self.values = values }
-}
-
-private struct TranscriptHostedRow: View {
-    let row: ConversationTranscriptList.Row
-    let environment: TranscriptHostingEnvironment
-    let onRead: () -> Void
-    var onHeight: (CGFloat) -> Void = { _ in }
-    var body: some View {
-        // The row always takes its ideal height, never one squeezed by a stale cell frame, and
-        // reports it so the layout can follow content that settles later.
-        TranscriptTopAligned {
-            row.content.id(row.id)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
-        }
-            .environment(\.conversationReadAction, {
-                onRead()
-                environment.values.conversationReadAction()
-            })
-            .environment(\.conversationViewportHeight, environment.viewportHeight)
-            .environment(\.self, environment.values)
-    }
-}
-
-/// Fills the cell's height and hangs the row from its top, so a cell that is momentarily the
-/// wrong height clips or pads the row's end rather than centring it. Fitting probes (no height
-/// proposed, or none to speak of) get the row's ideal height.
-private struct TranscriptTopAligned: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let ideal = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
-        let width = proposal.width ?? ideal.width
-        if let height = proposal.height, height.isFinite, height >= 1 { return CGSize(width: width, height: height) }
-        return CGSize(width: width, height: ideal.height)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-}
-
-@MainActor
-private final class TranscriptCollectionView: UICollectionView {
-    var didLayout: (() -> Void)?
-    var didChangeContentSize: (() -> Void)?
-    /// A VoiceOver page scroll is the reader scrolling, though nothing is dragged.
-    var willScrollForAccessibility: (() -> Void)?
-    override var contentSize: CGSize {
-        didSet { if contentSize != oldValue { didChangeContentSize?() } }
-    }
-    override func layoutSubviews() { super.layoutSubviews(); didLayout?() }
-    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        willScrollForAccessibility?()
-        return super.accessibilityScroll(direction)
-    }
-}
-
-/// Hosted rows are clipped to their frame: a height that has not been adopted yet can
-/// never paint over the neighbouring row.
-@MainActor
-final class TranscriptCell: UICollectionViewCell {
-    var knownHeight: () -> CGFloat? = { nil }
-    var didFit: () -> Void = {}
-    override init(frame: CGRect) { super.init(frame: frame); clipsToBounds = true }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        contentView.layer.removeAllAnimations(); contentView.alpha = 1; contentView.transform = .identity
-    }
-
-    /// Fit the height at the layout's width; the width is never the cell's to choose.
-    override func preferredLayoutAttributesFitting(_ layoutAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
-        let fitted = layoutAttributes.copy() as! UICollectionViewLayoutAttributes
-        let width = layoutAttributes.size.width
-        if let known = knownHeight() {
-            fitted.size = CGSize(width: width, height: known)
-            return fitted
-        }
-        defer { didFit() }
-        let size = contentView.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-                                                       withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let scale = max(1, traitCollection.displayScale)
-        fitted.size = CGSize(width: width, height: max(1, (size.height * scale).rounded(.up) / scale))
-        return fitted
-    }
-}
-
-/// A single vertical column whose item heights come from the cells themselves. Heights are
-/// remembered by row id, so reconfigured, reused and history-shifted rows keep their real
-/// height; unseen rows start from an estimate. When a row above the reader settles to a
-/// different height, the content offset absorbs the difference so nothing on screen moves.
-@MainActor
-final class TranscriptLayout: UICollectionViewLayout {
-    var identifier: (IndexPath) -> String? = { _ in nil }
-    var willResize: (() -> Void)?
-    private static let estimate: CGFloat = 96
-    private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
-    private var frames: [UICollectionViewLayoutAttributes] = []
-    private var contentHeight: CGFloat = 0
-    /// The column rows are laid out and measured at, centred in `boundsWidth`.
-    private var width: CGFloat = 0
-    private var boundsWidth: CGFloat = 0
-    private var columnX: CGFloat = 0
-    private var rebuild = true
-    private var reflowFrom: Int?
-    /// The frames before a batch update, kept until the update's animation is set up.
-    private var previousFrames: [UICollectionViewLayoutAttributes] = []
-    /// The frames before the last reflow (a row changed height in place), for the rows that come into or go
-    /// out of view as it animates.
-    private var reflowedFrames: [UICollectionViewLayoutAttributes] = []
-
-    override var collectionViewContentSize: CGSize { CGSize(width: boundsWidth, height: contentHeight) }
-
-    /// Rows keep a readable measure on a wide window; the scroll view still spans it, so the margins scroll too.
-    static func columnWidth(_ boundsWidth: CGFloat) -> CGFloat { min(boundsWidth, RiffetMetrics.readingWidth) }
-
-    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
-        if context.invalidateEverything || context.invalidateDataSourceCounts { rebuild = true }
-        super.invalidateLayout(with: context)
-    }
-
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        if newBounds.width != boundsWidth {
-            willResize?()
-            rebuild = true
-            return true
-        }
-        return false
-    }
-
-    override func prepare() {
-        super.prepare()
-        guard let collectionView else { return }
-        let count = collectionView.numberOfSections > 0 ? collectionView.numberOfItems(inSection: 0) : 0
-        if collectionView.bounds.width != boundsWidth || count != frames.count { rebuild = true }
-        boundsWidth = collectionView.bounds.width
-        width = Self.columnWidth(boundsWidth)
-        let scale = max(1, collectionView.traitCollection.displayScale)
-        columnX = ((boundsWidth - width) / 2 * scale).rounded() / scale
-        let start: Int
-        if rebuild { start = 0; previousFrames = frames; reflowedFrames = []; frames.removeAll(keepingCapacity: true) }
-        else if let from = reflowFrom, from < frames.count { start = from; reflowedFrames = frames; frames.removeSubrange(from...) }
-        else { reflowFrom = nil; return }
-        rebuild = false; reflowFrom = nil
-        var y = start > 0 ? frames[start - 1].frame.maxY : 0
-        frames.reserveCapacity(count)
-        for item in start..<count {
-            let path = IndexPath(item: item, section: 0)
-            let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
-            let height = height(for: identifier(path))
-            attributes.frame = CGRect(x: columnX, y: y, width: width, height: height)
-            frames.append(attributes)
-            y += height
-        }
-        contentHeight = y
-        if heights.count > 8192 {
-            let live = Set((0..<count).compactMap { identifier(IndexPath(item: $0, section: 0)) })
-            heights = heights.filter { live.contains($0.key) }
-        }
-    }
-
-    func knownHeight(_ id: String) -> (width: CGFloat, height: CGFloat)? { heights[id] }
-    /// A height fitted before the row is inserted (see `measureEntering`).
-    func remember(height: CGFloat, width: CGFloat, for id: String) { heights[id] = (width, height) }
-
-    // MARK: Opening and closing
-    // The stock insert fades rows in at their place while the rows below slide across them: text
-    // over text. Here an inserted run of rows unfolds from the line above it, each row clipped to its
-    // growing frame (the cell clips and hangs its content from the top), so the run always fills
-    // exactly the gap the rows below have opened. A removed run folds back the same way.
-
-    /// An update made only of inserts and deletes; any other keeps the stock animation.
-    private struct Update {
-        let previous: [UICollectionViewLayoutAttributes]
-        /// Sorted; after and before the update respectively.
-        let inserted: [Int]
-        let deleted: [Int]
-        var unfoldLines: [Int: CGFloat] = [:]
-        var foldLines: [Int: CGFloat] = [:]
-
-        func new(forOld old: Int) -> Int {
-            var new = old - deleted.prefix { $0 < old }.count
-            for item in inserted where item <= new { new += 1 }
-            return new
-        }
-        func old(forNew new: Int) -> Int {
-            var old = new - inserted.prefix { $0 < new }.count
-            for item in deleted where item <= old { old += 1 }
-            return old
-        }
-    }
-    private var update: Update?
-
-    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
-        super.prepare(forCollectionViewUpdates: updateItems)
-        update = nil
-        defer { previousFrames = [] }
-        var inserted: [Int] = [], deleted: [Int] = []
-        for item in updateItems {
-            switch item.updateAction {
-            case .insert: guard let path = item.indexPathAfterUpdate, path.section == 0 else { return }; inserted.append(path.item)
-            case .delete: guard let path = item.indexPathBeforeUpdate, path.section == 0 else { return }; deleted.append(path.item)
-            default: return
-            }
-        }
-        guard previousFrames.count == frames.count - inserted.count + deleted.count else { return }
-        var update = Update(previous: previousFrames, inserted: inserted.sorted(), deleted: deleted.sorted())
-        for run in Self.runs(update.inserted) where run.upperBound < frames.count {
-            let line = frames[run.lowerBound].frame.minY
-            for item in run { update.unfoldLines[item] = line }
-        }
-        for run in Self.runs(update.deleted) {
-            // The row above the run, where it is after the update.
-            let above = run.lowerBound > 0 ? update.new(forOld: run.lowerBound - 1) : -1
-            guard above < frames.count else { continue }
-            if update.unfoldLines[above + 1] != nil {
-                // Replaced in place: both runs would share one gap, so both keep the stock crossfade.
-                var item = above + 1
-                while update.unfoldLines.removeValue(forKey: item) != nil { item += 1 }
-                continue
-            }
-            let line = above >= 0 ? frames[above].frame.maxY : 0
-            for item in run { update.foldLines[item] = line }
-        }
-        self.update = update
-    }
-
-    override func finalizeCollectionViewUpdates() {
-        super.finalizeCollectionViewUpdates()
-        update = nil
-    }
-
-    override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        let item = itemIndexPath.item
-        guard let update else { return reflowed(itemIndexPath) ?? super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
-        guard itemIndexPath.section == 0, item < frames.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
-        if let line = update.unfoldLines[item] {
-            // Opacity is the content's (`Controller.fadeIn`): the row itself only unfolds.
-            let attributes = frames[item].copy() as! UICollectionViewLayoutAttributes
-            attributes.frame = CGRect(x: attributes.frame.minX, y: line, width: attributes.frame.width, height: 0)
-            return attributes
-        }
-        // A row that comes in from beyond the edge slides from where it was, not in place.
-        let old = update.old(forNew: item)
-        guard update.inserted.firstIndex(of: item) == nil, old < update.previous.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
-        let attributes = UICollectionViewLayoutAttributes(forCellWith: itemIndexPath)
-        attributes.frame = update.previous[old].frame
-        return attributes
-    }
-
-    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        let item = itemIndexPath.item
-        guard let update else {
-            // A row pushed out of view by one that grew in place slides out with the rest; left alone, it would
-            // hold still under the rows sliding over it and vanish when they stop.
-            guard itemIndexPath.section == 0, item < frames.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
-            return frames[item].copy() as? UICollectionViewLayoutAttributes
-        }
-        guard itemIndexPath.section == 0, item < update.previous.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
-        let attributes = UICollectionViewLayoutAttributes(forCellWith: itemIndexPath)
-        if let line = update.foldLines[item] {
-            let frame = update.previous[item].frame
-            attributes.frame = CGRect(x: frame.minX, y: line, width: frame.width, height: 0)
-            return attributes
-        }
-        // A row that leaves past the edge slides to where it now is.
-        let new = update.new(forOld: item)
-        guard update.deleted.firstIndex(of: item) == nil, new < frames.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
-        attributes.frame = frames[new].frame
-        return attributes
-    }
-
-    /// Where a row was before the last reflow, for one that comes into view as a row above it shrinks in place.
-    private func reflowed(_ path: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard path.section == 0, path.item < reflowedFrames.count, path.item < frames.count else { return nil }
-        let attributes = frames[path.item].copy() as! UICollectionViewLayoutAttributes
-        attributes.frame = reflowedFrames[path.item].frame
-        return attributes
-    }
-
-    /// Consecutive items of a sorted list, as ranges.
-    private static func runs(_ items: [Int]) -> [ClosedRange<Int>] {
-        var result: [ClosedRange<Int>] = []
-        for item in items {
-            if let last = result.last, last.upperBound + 1 == item { result[result.count - 1] = last.lowerBound...item }
-            else { result.append(item...item) }
-        }
-        return result
-    }
-
-    private func height(for id: String?) -> CGFloat {
-        guard let id, let known = heights[id] else { return Self.estimate }
-        // A height from another width is still a better guess than the estimate.
-        return known.height
-    }
-
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        var low = 0, high = frames.count
-        while low < high {
-            let mid = (low + high) / 2
-            if frames[mid].frame.maxY <= rect.minY { low = mid + 1 } else { high = mid }
-        }
-        var result: [UICollectionViewLayoutAttributes] = []
-        var index = low
-        while index < frames.count, frames[index].frame.minY < rect.maxY { result.append(frames[index]); index += 1 }
-        return result
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        indexPath.section == 0 && indexPath.item < frames.count ? frames[indexPath.item] : nil
-    }
-
-    override func shouldInvalidateLayout(forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
-                                         withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes) -> Bool {
-        guard preferredAttributes.representedElementCategory == .cell, preferredAttributes.size.width == width else { return false }
-        let path = originalAttributes.indexPath
-        guard path.item < frames.count else { return false }
-        if abs(preferredAttributes.size.height - frames[path.item].frame.height) > 0.5 { return true }
-        // Same height: remember it as measured so it is no longer an estimate.
-        if let id = identifier(path) { heights[id] = (width, frames[path.item].frame.height) }
-        return false
-    }
-
-    override func invalidationContext(forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
-                                      withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forPreferredLayoutAttributes: preferredAttributes, withOriginalAttributes: originalAttributes)
-        record(height: preferredAttributes.size.height, at: originalAttributes.indexPath, in: context)
-        return context
-    }
-
-    /// Adopt a height a row reported after display (see `adoptReportedHeights`).
-    func adopt(height: CGFloat, at path: IndexPath) {
-        guard height > 0, path.section == 0, path.item < frames.count, abs(height - frames[path.item].frame.height) > 0.5 else { return }
-        let context = UICollectionViewLayoutInvalidationContext()
-        context.invalidateItems(at: [path])
-        record(height: height, at: path, in: context)
-        invalidateLayout(with: context)
-    }
-
-    private func record(height: CGFloat, at path: IndexPath, in context: UICollectionViewLayoutInvalidationContext) {
-        guard path.section == 0, path.item < frames.count, let id = identifier(path) else { return }
-        let frame = frames[path.item].frame
-        heights[id] = (width, height)
-        reflowFrom = min(reflowFrom ?? path.item, path.item)
-        let delta = height - frame.height
-        if delta != 0, keepsReaderStill(for: frame) { context.contentOffsetAdjustment.y += delta }
-        if delta != 0 { invalidateFollowing(path.item, in: context) }
-    }
-
-    /// A partial invalidation only refreshes the items it names; the rows below a row that changed
-    /// height move too, or a grown row (an opened thought, a loaded image) paints under the next one.
-    private func invalidateFollowing(_ item: Int, in context: UICollectionViewLayoutInvalidationContext) {
-        guard let collectionView, item + 1 < frames.count else { return }
-        let lastVisible = collectionView.indexPathsForVisibleItems.lazy.filter { $0.section == 0 }.map(\.item).max() ?? item
-        let end = min(frames.count - 1, max(lastVisible, item) + 8)
-        guard end > item else { return }
-        context.invalidateItems(at: (item + 1...end).map { IndexPath(item: $0, section: 0) })
-    }
-
-    /// A row entirely above the viewport always grows upward. A row crossing the top edge
-    /// does so only while the reader is scrolling (it is being revealed); at rest it grows
-    /// downward, so a tapped disclosure stays where the finger is.
-    private func keepsReaderStill(for frame: CGRect) -> Bool {
-        guard let collectionView else { return false }
-        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-        if frame.maxY <= top + 0.5 { return true }
-        return frame.minY < top && (collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating)
     }
 }
